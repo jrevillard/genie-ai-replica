@@ -263,3 +263,4 @@ HF-Tokens.txt
 
 # local ansible-rendered GPU-node smoke configs (deploy-time artifacts)
 configs/nginx-gpu/
+.playwright-mcp/

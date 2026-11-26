@@ -8,9 +8,6 @@
 // (utils/displayPrefKeys.js). Both depend downward on this module; neither
 // depends on the other.
 //
-// One key per concern, reusing the mechanism the collapsed state already
-// used (localStorage) rather than inventing a second store.
-//
 // `sidebarOpen` is the app's existing key for the left panel's open state
 // and is read verbatim, so an upgrade does not reset anyone's preference.
 // Both open keys store "open".

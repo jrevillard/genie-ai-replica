@@ -6,4 +6,4 @@
 //
 // This module stays the path the components import, so no component had to
 // change where it gets the bus from.
-export { eventBus } from './core/eventBus.js';
+export { eventBus } from './core/eventBus';

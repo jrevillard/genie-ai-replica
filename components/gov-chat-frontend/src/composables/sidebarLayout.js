@@ -17,7 +17,7 @@
 // preference contract (utils/displayPrefKeys.js) has to name the same
 // keys without depending on this composable. They are re-exported below,
 // where this module has always published them.
-import { KEY_OPEN_LEFT, KEY_OPEN_RIGHT, KEY_WIDTH_LEFT, KEY_WIDTH_RIGHT } from '../utils/sidebarKeys.js';
+import { KEY_OPEN_LEFT, KEY_OPEN_RIGHT, KEY_WIDTH_LEFT, KEY_WIDTH_RIGHT } from '../utils/sidebarKeys';
 
 // --- The numbers -----------------------------------------------------
 //

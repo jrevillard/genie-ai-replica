@@ -18,6 +18,7 @@ module.exports = {
   setupFiles: ['<rootDir>/src/__tests__/setup.js'],
   collectCoverageFrom: [
     'src/components/**/*.vue',
+    'src/core/**/*.js',
     'src/services/**/*.js',
     'src/store/**/*.js',
     'src/utils/**/*.js',

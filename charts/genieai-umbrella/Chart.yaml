@@ -11,6 +11,7 @@ version: 0.2.189
 # layout, not the GENIE.AI product release (the two versions on independent
 # axes; deployed image tags are governed by values, not by appVersion).
 # Never "latest" — OCI registries reject it for immutable promotion.
+<<<<<<< HEAD
 appVersion: 0.2.189
 # The Kubernetes versions the chart is validated on: CI renders and
 # dry-runs against 1.33 (kind) and the laptop cluster runs 1.37 (Calico,

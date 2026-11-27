@@ -1,0 +1,196 @@
+# Copyright (C) 2026 International Telecommunication Union (ITU)
+# SPDX-License-Identifier: Apache-2.0
+"""The step executors' pins: an agent step is ONE run on the runtime port
+(``AgentLoop``) with the step's scoped registry and instruction, a
+non-answered outcome raises (the runner's failure contract applies), and a
+direct step is plain code wrapped as an executor (ADR agentic-006 §5.2)."""
+
+import asyncio
+
+import pytest
+from conftest import run_budget
+
+from agent.budget import RunBudgetMonitor
+from agent.cancellation import CancellationToken
+from agent.events import EventEmitter
+from agent.loop import AgentLoop
+from agent.registry import ToolDefinition, ToolRegistry
+from agent.runtime import OUTCOME_ERROR, RunResult, build_run_inputs
+from capabilities.model import ModelTurn
+from pipelines.base import StepBudget, StepSpec
+from pipelines.steps import make_direct_executor, run_agent_step
+
+
+class ScriptedModel:
+    """Returns one scripted assistant turn, then a final text turn. The
+    signature matches the loop's real call surface — the bounded client
+    always passes ``max_output_tokens`` (keyword-only, required on
+    LoopModelClient.complete, capabilities/model.py) — so the stub takes
+    it and ignores it. tests/test_agent_loop.py carries the existing
+    stub to mirror."""
+
+    def __init__(self, turns):
+        self._turns = list(turns)
+
+    async def complete(self, messages, tools, *, max_output_tokens=None):
+        return self._turns.pop(0)
+
+
+def _registry_with_two_tools():
+    registry = ToolRegistry()
+
+    def _make(name):
+        async def executor(arguments):
+            return {"name": name}
+
+        return executor
+
+    registry.register(
+        ToolDefinition(name="web_search", description="w", parameters={"type": "object", "properties": {}}),
+        _make("web_search"),
+    )
+    registry.register(
+        ToolDefinition(name="search_knowledge", description="k", parameters={"type": "object", "properties": {}}),
+        _make("search_knowledge"),
+    )
+    return registry
+
+
+def _base_inputs(model):
+    """The run-level inputs a pipeline inherits — assembled by the ONE
+    wiring (build_run_inputs), exactly as the orchestrator does."""
+    return build_run_inputs(
+        question="q",
+        instruction="base",
+        registry=ToolRegistry(),
+        monitor=RunBudgetMonitor(run_budget(max_steps=8, max_model_calls=8, max_tool_calls=8)),
+        token=CancellationToken(),
+        emitter=EventEmitter(run_id="run-test", sink=None),
+        model_client=model,
+    )
+
+
+def test_agent_step_drives_the_loop_with_the_scoped_registry_and_instruction():
+    async def _scenario():
+        # The step's loop must see ONLY the scoped definitions and the step's
+        # instruction — pinned on what the stub model RECEIVED.
+        seen = {}
+
+        class RecordingModel(ScriptedModel):
+            async def complete(self, messages, tools, *, max_output_tokens=None):
+                seen["tools"] = [t["function"]["name"] for t in tools]
+                seen["system"] = messages[0]["content"]
+                seen["user"] = messages[-1]["content"]
+                return await super().complete(messages, tools, max_output_tokens=max_output_tokens)
+
+        final = ModelTurn(content="the synthesized answer", tool_calls=(), prompt_tokens=10, completion_tokens=5)
+        model = RecordingModel([final])
+        base = _base_inputs(model)
+        registry = _registry_with_two_tools()
+        spec = StepSpec(
+            name="synth",
+            kind="agent",
+            tools=(),
+            required=True,
+            budget=StepBudget(max_model_calls=1, wall_clock_share=0.1),
+        )
+        text = await run_agent_step(
+            base, spec, registry, model, None, instruction="SYNTH INSTRUCTION", question="the question"
+        )
+        assert text == "the synthesized answer"
+        assert seen["tools"] == []
+        assert seen["system"] == "SYNTH INSTRUCTION"
+        assert seen["user"] == "the question"
+
+    asyncio.run(_scenario())
+
+
+def test_agent_step_scopes_the_registry_to_the_spec_tools():
+    async def _scenario():
+        seen = {}
+
+        class RecordingModel(ScriptedModel):
+            async def complete(self, messages, tools, *, max_output_tokens=None):
+                seen["tools"] = [t["function"]["name"] for t in tools]
+                return ModelTurn(content="done", tool_calls=(), prompt_tokens=1, completion_tokens=1)
+
+        model = RecordingModel([])
+        base = _base_inputs(model)
+        registry = _registry_with_two_tools()
+        spec = StepSpec(
+            name="search",
+            kind="agent",
+            tools=("web_search",),
+            required=True,
+            budget=StepBudget(max_model_calls=1, wall_clock_share=0.1),
+        )
+        await run_agent_step(base, spec, registry, model, None, instruction="I", question="q")
+        assert seen["tools"] == ["web_search"]
+
+    asyncio.run(_scenario())
+
+
+def test_agent_step_raises_on_a_non_answered_outcome():
+    async def _scenario():
+        final_turn = ModelTurn(content="x", tool_calls=(), prompt_tokens=1, completion_tokens=1)
+        base = _base_inputs(ScriptedModel([final_turn]))
+        spec = StepSpec(
+            name="a",
+            kind="agent",
+            tools=(),
+            required=True,
+            budget=StepBudget(max_model_calls=1, wall_clock_share=0.1),
+        )
+
+        class ErrorLoop(AgentLoop):
+            async def run(self, inputs):
+                return RunResult(
+                    outcome=OUTCOME_ERROR,
+                    final_text=None,
+                    steps=1,
+                    model_calls=1,
+                    aux_model_calls=0,
+                    tool_calls=0,
+                    evidence_bytes=0,
+                    wall_clock_seconds=0.0,
+                    prompt_tokens=1,
+                    completion_tokens=1,
+                    error="boom",
+                )
+
+        import pipelines.steps as steps
+
+        original = steps.AgentLoop
+        steps.AgentLoop = ErrorLoop
+        try:
+            # The executor translates a non-answered outcome into an exception
+            # so the runner's required/optional contract applies to loop
+            # failures.
+            with pytest.raises(RuntimeError, match="boom"):
+                await run_agent_step(base, spec, _registry_with_two_tools(), None, None, instruction="I", question="q")
+        finally:
+            steps.AgentLoop = original
+
+    asyncio.run(_scenario())
+
+
+def test_make_direct_executor_wraps_a_plain_callable():
+    async def _scenario():
+        calls = {}
+
+        async def plain(spec, step_input):
+            calls["name"] = spec.name
+            return f"direct:{step_input['question']}"
+
+        executor = make_direct_executor(plain)
+        spec = StepSpec(
+            name="count",
+            kind="direct",
+            tools=(),
+            required=True,
+            budget=StepBudget(max_model_calls=0, wall_clock_share=0.1),
+        )
+        assert await executor(spec, {"question": "q"}) == "direct:q"
+        assert calls["name"] == "count"
+
+    asyncio.run(_scenario())

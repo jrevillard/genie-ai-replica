@@ -92,10 +92,11 @@ EXTENDED_RESEARCH = PipelineSpec(
             required=True,
             # The fan-out cap covers the SUM of its branches (the runner
             # reads one monitor): PLAN_MAX_QUERIES branches x a branch's
-            # 2-call shape (one tool-call turn + the final text turn), +2
-            # margin for a retry — measured on the venue: a 4-cap stopped
-            # healthy branches mid-loop on 3 of 4 questions.
-            budget=StepBudget(max_model_calls=10, wall_clock_share=0.35),
+            # measured 3-call shape on the venue (two tool-call turns +
+            # the final text turn), +2 margin — the 4- and 10-caps both
+            # stopped healthy branches mid-loop (12 spent on a question
+            # that would have answered).
+            budget=StepBudget(max_model_calls=PLAN_MAX_QUERIES * 3 + 2, wall_clock_share=0.35),
         ),
         StepSpec(
             name="synthesize",

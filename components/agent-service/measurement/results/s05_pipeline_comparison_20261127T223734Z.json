@@ -1,0 +1,188 @@
+{
+  "producer": "measurement.s05_pipeline_comparison",
+  "venue": "forge-k3s-live",
+  "captured_at_utc": "2026-11-27T22:37:34+00:00",
+  "identity": {
+    "generation_endpoint": "https://ai.assembly.govstack.global:444/llm",
+    "version_raw": "{\"version\": \"0.29.0\"}",
+    "version_note": null,
+    "model_id": "ibm-granite/granite-4.1-8b",
+    "max_model_len": null,
+    "served_at_utc": "2026-11-27T22:35:17+00:00",
+    "venue": "forge-k3s-live"
+  },
+  "posture": {
+    "model_endpoint_reachable": true,
+    "web_search": {
+      "reachable": true,
+      "detail": "answered"
+    },
+    "corpus_source": "not_wired",
+    "notes": [
+      "the web source's search sidecars (pii + searxng) may be undeployed: a transient search failure flows back to the model as tool data and the run continues on the evidence it has \u2014 that posture is the record's subject here, not a defect of the arms"
+    ]
+  },
+  "questions": [
+    {
+      "id": "sample-ans-pub-1",
+      "query": "How do I submit the quarterly service report?"
+    },
+    {
+      "id": "sample-cite-pub-1",
+      "query": "Which document defines the complaint-filing deadline?"
+    },
+    {
+      "id": "sample-mh-pub-1",
+      "query": "Which unit reviews request SR-1, and which desk handles commercial filings?"
+    },
+    {
+      "id": "sample-mh-pub-2",
+      "query": "Where does an applicant follow up on a request, and where is that desk located?"
+    }
+  ],
+  "arms": {
+    "simple": {
+      "questions": 4,
+      "outcome_counts": {
+        "answered": 4
+      },
+      "answered": 4,
+      "model_calls": 15,
+      "tool_calls": 11,
+      "wall_clock_seconds": 59.034
+    },
+    "pipeline": {
+      "questions": 4,
+      "outcome_counts": {
+        "answered": 2,
+        "error": 2
+      },
+      "answered": 2,
+      "model_calls": 44,
+      "tool_calls": 24,
+      "wall_clock_seconds": 76.563
+    }
+  },
+  "outcomes": [
+    {
+      "question_id": "sample-ans-pub-1",
+      "arm": "simple",
+      "plan": null,
+      "outcome": "answered",
+      "steps": 5,
+      "model_calls": 5,
+      "aux_model_calls": 0,
+      "tool_calls": 4,
+      "wall_clock_seconds": 14.570738739101216,
+      "prompt_tokens": 9691,
+      "completion_tokens": 334,
+      "answer_preview": "I\u2019m sorry, but the available tools did not return any specific guidance on how to submit a quarterly service report. The web searches focused on topics such as detecting and handling personally identi",
+      "error": null
+    },
+    {
+      "question_id": "sample-ans-pub-1",
+      "arm": "pipeline",
+      "plan": "extended_research",
+      "outcome": "error",
+      "steps": 13,
+      "model_calls": 13,
+      "aux_model_calls": 0,
+      "tool_calls": 8,
+      "wall_clock_seconds": 23.49876287812367,
+      "prompt_tokens": 11624,
+      "completion_tokens": 2690,
+      "answer_preview": null,
+      "error": "pipeline 'extended_research' required step 'search' failed: step 'search' breached its model-call cap (12 > 10)"
+    },
+    {
+      "question_id": "sample-cite-pub-1",
+      "arm": "simple",
+      "plan": null,
+      "outcome": "answered",
+      "steps": 3,
+      "model_calls": 3,
+      "aux_model_calls": 0,
+      "tool_calls": 2,
+      "wall_clock_seconds": 9.06583401397802,
+      "prompt_tokens": 2137,
+      "completion_tokens": 214,
+      "answer_preview": "The document that defines the complaint\u2011filing deadline is **Section\u202f31 of the Access to Information Act**, which specifies that complainants have **60 calendar days** to submit a complaint. This info",
+      "error": null
+    },
+    {
+      "question_id": "sample-cite-pub-1",
+      "arm": "pipeline",
+      "plan": "extended_research",
+      "outcome": "answered",
+      "steps": 12,
+      "model_calls": 12,
+      "aux_model_calls": 0,
+      "tool_calls": 6,
+      "wall_clock_seconds": 23.89577256492339,
+      "prompt_tokens": 8812,
+      "completion_tokens": 2003,
+      "answer_preview": "The document that defines the complaint-filing deadline is **Chapter 5 of the Management Directive on Agency Processing of Formal Complaints** issued by the U.S. Equal Employment Opportunity Commissio",
+      "error": null
+    },
+    {
+      "question_id": "sample-mh-pub-1",
+      "arm": "simple",
+      "plan": null,
+      "outcome": "answered",
+      "steps": 4,
+      "model_calls": 4,
+      "aux_model_calls": 0,
+      "tool_calls": 3,
+      "wall_clock_seconds": 18.109802396968007,
+      "prompt_tokens": 6706,
+      "completion_tokens": 599,
+      "answer_preview": "**Answer**\n\n- **Unit that reviews request SR\u20111:**  \n  The search results for \u201cSR\u20111 request review unit\u201d returned documents that describe SR\u20111 forms (e.g., Illinois Motorist Report, New York DMV re\u2011eva",
+      "error": null
+    },
+    {
+      "question_id": "sample-mh-pub-1",
+      "arm": "pipeline",
+      "plan": "extended_research",
+      "outcome": "answered",
+      "steps": 6,
+      "model_calls": 6,
+      "aux_model_calls": 0,
+      "tool_calls": 2,
+      "wall_clock_seconds": 23.47561758896336,
+      "prompt_tokens": 2397,
+      "completion_tokens": 831,
+      "answer_preview": "To answer the question, we need to identify two pieces of information from the provided evidence:\n\n1. **Which unit reviews request SR-1?**\n2. **Which desk handles commercial filings?**\n\n**1. Which uni",
+      "error": null
+    },
+    {
+      "question_id": "sample-mh-pub-2",
+      "arm": "simple",
+      "plan": null,
+      "outcome": "answered",
+      "steps": 3,
+      "model_calls": 3,
+      "aux_model_calls": 0,
+      "tool_calls": 2,
+      "wall_clock_seconds": 17.287981857080013,
+      "prompt_tokens": 3823,
+      "completion_tokens": 598,
+      "answer_preview": "**Answer**\n\nAn applicant typically follows up on a job application by contacting the **Human Resources (HR) department** or the **Recruitment/ Hiring Desk** that handled the original application. The ",
+      "error": null
+    },
+    {
+      "question_id": "sample-mh-pub-2",
+      "arm": "pipeline",
+      "plan": "extended_research",
+      "outcome": "error",
+      "steps": 13,
+      "model_calls": 13,
+      "aux_model_calls": 0,
+      "tool_calls": 8,
+      "wall_clock_seconds": 5.692703241016716,
+      "prompt_tokens": 4841,
+      "completion_tokens": 476,
+      "answer_preview": null,
+      "error": "pipeline 'extended_research' required step 'search' failed: step 'search' breached its model-call cap (12 > 10)"
+    }
+  ]
+}

@@ -1165,7 +1165,7 @@ git commit -m "feat(pipelines): plan in the wire — resolution, the port driver
 **Interfaces:**
 - Produces: `pipelines.extended_research.EXTENDED_RESEARCH: PipelineSpec` — steps in §5.6's order with §5.6's kinds/policies:
   - `plan_queries` — agent, `tools=()`, OPTIONAL, budget `(1, 0.15)`
-  - `search` — fanout, `tools=("web_search", "search_knowledge")`, REQUIRED (branches optional per branch — the fan-out's own semantics), budget `(10, 0.35)`
+  - `search` — fanout, `tools=("web_search", "search_knowledge")`, REQUIRED (branches optional per branch — the fan-out's own semantics), budget `(PLAN_MAX_QUERIES*3+2, 0.35)`
   - `synthesize` — agent, `tools=()`, REQUIRED, budget `(1, 0.25)`
 - The executor wiring: `pipelines.driver.build_executors(base_inputs, model_client, verifier, registry)` (Task 4's ONE shape) returns the kind→executor map; the agent executor for `plan_queries`/`synthesize` uses the instructions below; the fan-out executor derives its branches from `prior_state` (the plan_queries output) — a zero-branch state is a step failure, never a fallback to the raw question (the zero-branch honesty note below).
 - The prompt bounds (arithmetic pinned by a test):

@@ -294,7 +294,24 @@ async def run_arm(arm: str, plan: str | None, question: dict, registry, model_cl
     the probe-shaped run, so the comparison measures the runtimes and
     never the citation verdict.
     """
-    monitor = RunBudgetMonitor(PROBE_RUN_BUDGET)
+    # The segment budget: the probe's for the simple arm; for the
+    # pipeline arm, DERIVED from the pipeline's own declaration (ADR
+    # agentic-006 §6 reads both ways — the steps' cap sum must fit the
+    # segment, so the harness sizes the segment from the caps: the
+    # model-call sum + the judge's margin, and each loop iteration is a
+    # step, so the step budget is the call sum doubled + 2). The probe's
+    # 8-step/8-call budget measured on 2026-11-27: the search fan-out
+    # alone exhausted it before synthesize ever ran.
+    budget = PROBE_RUN_BUDGET
+    if plan is not None:
+        pipeline = resolve_pipeline(plan)
+        call_sum = sum(spec.budget.max_model_calls for spec in pipeline.steps)
+        budget = replace(
+            PROBE_RUN_BUDGET,
+            max_model_calls=call_sum + 2,
+            max_steps=call_sum * 2 + 2,
+        )
+    monitor = RunBudgetMonitor(budget)
     token = CancellationToken()
     emitter = EventEmitter(run_id=f"s5-{arm}-{question['id']}")
     # The inputs are the OWN builder's (agent.runtime.build_run_inputs):

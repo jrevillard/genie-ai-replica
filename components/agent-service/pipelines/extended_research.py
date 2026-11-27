@@ -132,14 +132,14 @@ def bind_executors(base_inputs, model_client, verifier, scoped) -> dict:
         )
         return json.dumps(outputs)
 
-        async def run_agent(spec, step_input):
-            if spec.name == "plan_queries":
-                return await run_plan_queries(spec, step_input)
-            if spec.name == "synthesize":
-                return await run_synthesize(spec, step_input)
-            raise PipelineStepError(f"pipeline step {spec.name!r} declares an agent step with no instruction wired")
+    async def run_agent(spec, step_input):
+        if spec.name == "plan_queries":
+            return await run_plan_queries(spec, step_input)
+        if spec.name == "synthesize":
+            return await run_synthesize(spec, step_input)
+        raise PipelineStepError(f"pipeline step {spec.name!r} declares an agent step with no instruction wired")
 
-        return {"agent": run_agent, "fanout": run_search}
+    return {"agent": run_agent, "fanout": run_search}
 
 
 EXTENDED_RESEARCH = PipelineSpec(

@@ -124,7 +124,7 @@ def test_the_registry_carries_both_declared_tools():
     assert scoped.names() == ("web_search", "search_knowledge")
 
 
-def test_the_corpus_refusal_is_a_transient_error_the_dispatcher_maps_to_data():
+def test_the_corpus_refusal_raises_the_transient_error_the_dispatcher_maps():
     async def _scenario():
         with pytest.raises(TransientError, match="no retrieval stack is wired"):
             await _corpus_refusal_executor()({"query": "anything"})

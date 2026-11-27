@@ -105,7 +105,11 @@ def test_agent_step_drives_the_loop_with_the_scoped_registry_and_instruction():
     asyncio.run(_scenario())
 
 
-def test_agent_step_scopes_the_registry_to_the_spec_tools():
+def test_agent_step_dispatches_only_what_the_delivered_registry_carries():
+    """The registry arrives PRE-SCOPED from the wiring (the build-time
+    refusal owns the filtering): the step consumes it as given — what
+    the model sees is exactly the delivered registry's definitions."""
+
     async def _scenario():
         seen = {}
 
@@ -116,7 +120,7 @@ def test_agent_step_scopes_the_registry_to_the_spec_tools():
 
         model = RecordingModel([])
         base = _base_inputs(model)
-        registry = _registry_with_two_tools()
+        registry = _registry_with_two_tools().scoped(("web_search",))
         spec = StepSpec(
             name="search",
             kind="agent",

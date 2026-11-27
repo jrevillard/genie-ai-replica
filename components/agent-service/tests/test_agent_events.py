@@ -67,13 +67,11 @@ def test_no_kind_value_is_a_bff_frame_name():
         assert kind.value not in BFF_FRAME_NAMES
 
 
-def test_step_events_are_seam_owned_additions():
-    # The pipeline additions exist and stay seam-owned: they are pipeline
-    # progress, not client frames.
-    assert EventKind.STEP_STARTED.value == "step_started"
-    assert EventKind.STEP_FINISHED.value == "step_finished"
-    # A BFF frame name never enters the vocabulary (the existing
-    # convention, now pinned against the additions too).
+def test_the_step_additions_stay_out_of_the_bff_frame_namespace():
+    # The S5 additions are pipeline progress, not client frames: no
+    # vocabulary value ever carries a BFF frame name (the convention the
+    # closed-set pin above enforces by membership, this enforces by
+    # prefix against FUTURE additions).
     for kind in EventKind:
         assert not kind.value.startswith("agent_")
 

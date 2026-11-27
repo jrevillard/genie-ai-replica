@@ -38,7 +38,10 @@ def test_scoped_refuses_an_unknown_name_at_assembly():
         registry.scoped(("web_search",))
 
 
-def test_scoped_dispatch_goes_to_the_shared_executor():
+def test_scoped_dispatch_runs_the_same_executor():
+    import asyncio
+
     registry = _registry_with("a", "b")
     scoped = registry.scoped(("b",))
-    assert registry._tools["b"] is scoped._tools["b"]
+    result = asyncio.run(scoped.dispatch("b", {}))
+    assert result == {"name": "b"}

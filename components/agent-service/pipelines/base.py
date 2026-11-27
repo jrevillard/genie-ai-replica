@@ -9,6 +9,7 @@ which the core's envelope turns into the honest terminal); an optional
 step is skipped and recorded. No silent fallback.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 
@@ -36,10 +37,31 @@ class StepSpec:
     budget: StepBudget
 
 
+SEGMENT_STEP_RESERVE = 2
+"""The margin a pipeline's declared step-caps keep free in the segment
+budget (the envelope's own bookkeeping — loop iterations the steps do
+not declare). One home: the orchestrator's fit check and any segment
+sizer (the measurement harness) read the same number."""
+
+
 @dataclass(frozen=True)
 class PipelineSpec:
+    """One pipeline's declaration: its ordered steps and the binder
+    that wires them (the binder is the per-pipeline executor binding —
+    instructions, parse hooks, branch building — so the driver stays
+    kind-generic and two pipelines can never collide on a step name)."""
+
     name: str
     steps: tuple[StepSpec, ...]
+    binder: Callable[..., dict]
+
+    @property
+    def declared_model_calls(self) -> int:
+        """The step-cap sum — the segment budget's minimum call size
+        (ADR agentic-006 §6 read from the deployment side). One home for
+        the arithmetic: the orchestrator's fit check and any segment
+        sizer consume THIS, never a re-pasted sum."""
+        return sum(spec.budget.max_model_calls for spec in self.steps)
 
 
 class PipelineStepError(RuntimeError):

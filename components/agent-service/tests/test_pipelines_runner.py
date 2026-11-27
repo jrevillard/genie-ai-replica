@@ -52,8 +52,12 @@ class CountingMonitor:
         return self.calls
 
 
+def _noop_binder(base_inputs, model_client, verifier, scoped):
+    raise AssertionError("the runner tests wire executors directly; the binder is never called")
+
+
 def _spec(*steps, name="p1"):
-    return PipelineSpec(name=name, steps=steps)
+    return PipelineSpec(name=name, steps=steps, binder=_noop_binder)
 
 
 AGENT = "agent"

@@ -52,6 +52,7 @@ from capabilities.contract import CallerContext, OperationBudget
 from capabilities.model import LoopModelClient
 from noagent.config import required_positive_float, required_positive_int, tolerant_positive_int
 from noagent.lane import Lane, LaneBusyError
+from pipelines.base import SEGMENT_STEP_RESERVE
 from pipelines.driver import PipelineDriver, build_executors, resolve_pipeline
 from preparation.config import PreparationConfig
 from preparation.prepare import QueryPreparer
@@ -452,7 +453,8 @@ class RequestOrchestrator:
         terminal state, exactly the loop's existing contract.
         """
         run_id = f"run-{uuid.uuid4().hex}"
-        monitor = RunBudgetMonitor(self._config.budget_for(request.deadline_ms))
+        budget = self._config.budget_for(request.deadline_ms)
+        monitor = RunBudgetMonitor(budget)
         token = CancellationToken()
         emitter = EventEmitter(run_id=run_id, sink=sink)
         # The execution-version record is built at run assembly,
@@ -501,14 +503,15 @@ class RequestOrchestrator:
                 # sums — never mid-run as an opaque budget_exhausted
                 # cascade (measured: an 8/8 posture exhausts inside the
                 # search fan-out before synthesize ever runs).
-                budget = self._config.budget_for(request.deadline_ms)
-                declared_calls = sum(spec.budget.max_model_calls for spec in pipeline.steps)
-                if declared_calls > budget.max_model_calls or (declared_calls + 2) > budget.max_steps:
+                declared_calls = pipeline.declared_model_calls
+                minimum_steps = declared_calls + SEGMENT_STEP_RESERVE
+                if declared_calls > budget.max_model_calls or minimum_steps > budget.max_steps:
                     raise RuntimeError(
                         f"plan {pipeline.name!r} declares {declared_calls} model calls across its steps, "
                         "which does not fit this deployment's segment budget "
                         f"(AGENT_RUN_MAX_MODEL_CALLS={budget.max_model_calls}, "
-                        f"AGENT_RUN_MAX_STEPS={budget.max_steps}); raise the knobs or shorten the pipeline"
+                        f"AGENT_RUN_MAX_STEPS={budget.max_steps}; this plan's minimum is "
+                        f"{declared_calls} calls and {minimum_steps} steps); raise the knobs or shorten the pipeline"
                     )
             # The runtime is wired INSIDE the try, with the per-request
             # assembly: the record names the runtime, and the record rides

@@ -18,7 +18,6 @@ from pipelines.extended_research import (
     PLAN_MAX_QUERIES,
     PLAN_QUERY_MAX_CHARS,
     SYNTH_EVIDENCE_MAX_CHARS,
-    VERIFICATION_RESERVE_FRACTION,
     build_evidence_block,
     parse_plan_queries,
 )
@@ -41,7 +40,7 @@ def test_the_budget_sum_fits_the_deadline_minus_the_reserve():
     # segment deadline minus the verification reserve — the fractions are
     # the chosen semantics, pinned HERE, never a runtime knob.
     shares = sum(s.budget.wall_clock_share for s in EXTENDED_RESEARCH.steps)
-    assert shares <= 1.0 - VERIFICATION_RESERVE_FRACTION
+    assert shares <= 0.75  # the judge's reserve: 0.25 of the clock, stated in the module docstring
 
 
 def test_plan_queries_output_is_parsed_and_bounded():

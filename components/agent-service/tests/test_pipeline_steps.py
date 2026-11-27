@@ -176,7 +176,7 @@ def test_agent_step_raises_on_a_non_answered_outcome():
 
 def test_fanout_runs_one_loop_per_branch_and_returns_surviving_outputs():
     async def _scenario():
-        queries = [("b1", "query one"), ("b2", "query two"), ("b3", "query three")]
+        queries = ("query one", "query two", "query three")
         seen_prompts = []
 
         class RecordingModel(ScriptedModel):
@@ -195,7 +195,9 @@ def test_fanout_runs_one_loop_per_branch_and_returns_surviving_outputs():
             required=True,
             budget=StepBudget(max_model_calls=4, wall_clock_share=0.3),
         )
-        outputs = await run_fanout_step(base, spec, _registry_with_two_tools(), model, None, branches=queries)
+        outputs = await run_fanout_step(
+            base, spec, _registry_with_two_tools(), model, None, branches=queries, branch_instruction="SEARCH"
+        )
         assert outputs == ("hits:query one", "hits:query two", "hits:query three")
         assert sorted(seen_prompts) == ["query one", "query three", "query two"]
 
@@ -204,7 +206,7 @@ def test_fanout_runs_one_loop_per_branch_and_returns_surviving_outputs():
 
 def test_fanout_branch_failure_is_skipped_and_survivors_return():
     async def _scenario():
-        queries = [("ok", "fine"), ("bad", "explode")]
+        queries = ("fine", "explode")
 
         class HalfFailingModel(ScriptedModel):
             async def complete(self, messages, tools, *, max_output_tokens=None):
@@ -221,7 +223,9 @@ def test_fanout_branch_failure_is_skipped_and_survivors_return():
             required=True,
             budget=StepBudget(max_model_calls=4, wall_clock_share=0.3),
         )
-        outputs = await run_fanout_step(base, spec, _registry_with_two_tools(), model, None, branches=queries)
+        outputs = await run_fanout_step(
+            base, spec, _registry_with_two_tools(), model, None, branches=queries, branch_instruction="SEARCH"
+        )
         assert outputs == ("good",)
 
     asyncio.run(_scenario())
@@ -244,7 +248,9 @@ def test_fanout_required_with_every_branch_failed_raises():
             budget=StepBudget(max_model_calls=4, wall_clock_share=0.3),
         )
         with pytest.raises(RuntimeError, match="all dead"):
-            await run_fanout_step(base, spec, _registry_with_two_tools(), model, None, branches=[("b", "x")])
+            await run_fanout_step(
+                base, spec, _registry_with_two_tools(), model, None, branches=("x",), branch_instruction="SEARCH"
+            )
 
     asyncio.run(_scenario())
 
@@ -266,7 +272,13 @@ def test_fanout_shares_the_monitor_no_forks():
             budget=StepBudget(max_model_calls=4, wall_clock_share=0.3),
         )
         await run_fanout_step(
-            base, spec, _registry_with_two_tools(), model, None, branches=[("b1", "p1"), ("b2", "p2")]
+            base,
+            spec,
+            _registry_with_two_tools(),
+            model,
+            None,
+            branches=("p1", "p2"),
+            branch_instruction="SEARCH",
         )
         # ONE monitor, counted by the loop through the bounded client: the
         # base monitor saw BOTH branches' calls (2), not 2 copies of 1.

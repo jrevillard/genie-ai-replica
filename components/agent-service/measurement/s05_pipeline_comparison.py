@@ -59,7 +59,7 @@ from pathlib import Path
 
 from agent.budget import RunBudgetMonitor
 from agent.cancellation import CancellationToken
-from agent.events import EventEmitter
+from agent.events import MESSAGE_TRUNCATION, EventEmitter
 from agent.governance import governed_run
 from agent.loop import AgentLoop
 from agent.orchestrator import default_runtime_factory
@@ -73,6 +73,7 @@ from capabilities.contract import CallerContext, OperationBudget, OperationName,
 from measurement.probe import PROBE_OPERATION_BUDGET, PROBE_RUN_BUDGET, RUNTIME_ID
 from measurement.v06_harness import VerificationTransientError, _error_preview, read_endpoint_identity
 from noagent.config import NoAgentConfig
+from pipelines.base import SEGMENT_STEP_RESERVE
 from pipelines.driver import PipelineDriver, build_executors, resolve_pipeline
 from pipelines.extended_research import EXTENDED_RESEARCH
 
@@ -104,7 +105,7 @@ QUESTION_COUNT = 4
 """How many assessment questions one pass runs — the subset's four
 public, single-turn, answerable-surface entries."""
 
-ANSWER_PREVIEW_CHARS = 200
+
 # The answer preview's width — the seam's MESSAGE_TRUNCATION bound, so a
 # record never carries more answer text than an event does.
 
@@ -242,10 +243,10 @@ async def probe_web_search(web_port: WebSearchPort) -> dict:
 
 
 def answer_preview(text: str | None) -> str | None:
-    """The record's answer preview: the first ``ANSWER_PREVIEW_CHARS``."""
+    """The record's answer preview: the seam's truncation bound."""
     if not isinstance(text, str) or not text.strip():
         return None
-    return text[:ANSWER_PREVIEW_CHARS]
+    return text[:MESSAGE_TRUNCATION]
 
 
 @dataclass(frozen=True)
@@ -296,21 +297,17 @@ async def run_arm(arm: str, plan: str | None, question: dict, registry, model_cl
     """
     # The segment budget: the probe's for the simple arm; for the
     # pipeline arm, DERIVED from the pipeline's own declaration (ADR
-    # agentic-006 §6 reads both ways — the steps' cap sum must fit the
-    # segment, so the harness sizes the segment from the caps: the
-    # model-call sum + the judge's margin, and each loop iteration is a
-    # step, so the step budget is the call sum doubled + 2). The probe's
-    # 8-step/8-call budget measured on 2026-11-27: the search fan-out
-    # alone exhausted it before synthesize ever ran.
-    budget = PROBE_RUN_BUDGET
-    if plan is not None:
-        pipeline = resolve_pipeline(plan)
-        call_sum = sum(spec.budget.max_model_calls for spec in pipeline.steps)
-        budget = replace(
-            PROBE_RUN_BUDGET,
-            max_model_calls=call_sum + 2,
-            max_steps=call_sum * 2 + 2,
-        )
+    # agentic-006 §6 reads both ways — the declared caps must fit the
+    # segment, so the sizer reads the SAME declared_model_calls property
+    # the orchestrator's fit check consumes, plus SEGMENT_STEP_RESERVE).
+    # The probe's 8-step/8-call budget measured on 2026-11-27: the
+    # search fan-out alone exhausted it before synthesize ever ran.
+    pipeline = resolve_pipeline(plan)
+    if pipeline is None:
+        budget = PROBE_RUN_BUDGET
+    else:
+        minimum_calls = pipeline.declared_model_calls + SEGMENT_STEP_RESERVE
+        budget = replace(PROBE_RUN_BUDGET, max_model_calls=minimum_calls, max_steps=minimum_calls * 2)
     monitor = RunBudgetMonitor(budget)
     token = CancellationToken()
     emitter = EventEmitter(run_id=f"s5-{arm}-{question['id']}")
@@ -325,9 +322,9 @@ async def run_arm(arm: str, plan: str | None, question: dict, registry, model_cl
         emitter=emitter,
         model_client=model_client,
     )
-    runtime = AgentLoop()
-    if plan is not None:
-        pipeline = resolve_pipeline(plan)
+    if pipeline is None:
+        runtime = AgentLoop()
+    else:
         runtime = PipelineDriver(pipeline, build_executors(pipeline, inputs, model_client, None, registry))
     result = await governed_run(runtime, inputs, verifier=None)
     return QuestionOutcome(

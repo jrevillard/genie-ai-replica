@@ -10,13 +10,15 @@ runs after the final draft — the pipeline never re-implements it.
 
 The prompts are code-declared constants (fixed pipelines first, spec
 §5.1); the caps below are ADR agentic-006 §6's per-step shares AS FRACTIONS
-of the run's effective clock, and the fraction-sum assertion is a TEST,
-not a runtime knob.
+of the run's effective clock — they sum to 0.75, leaving 0.25 of the
+clock for the envelope's own verification leg (the judge), outside any
+step. The fraction-sum assertion is a TEST, not a runtime knob.
 """
 
 import json
 
-from .base import PipelineSpec, StepBudget, StepSpec
+from .base import PipelineSpec, PipelineStepError, StepBudget, StepSpec
+from .steps import run_agent_step, run_fanout_step
 
 PLAN_MAX_QUERIES = 4
 PLAN_QUERY_MAX_CHARS = 200
@@ -78,8 +80,71 @@ def build_evidence_block(branch_outputs, *, question: str) -> str:
     return "\n\n".join(entries)
 
 
+def bind_executors(base_inputs, model_client, verifier, scoped) -> dict:
+    """THIS pipeline's executor binding: the instructions and the parse/
+    evidence hooks live HERE, beside the declaration — the driver stays
+    kind-generic, and no other pipeline can collide with these step
+    names. The scoped registries arrive from the wiring (the build-time
+    refusal already happened); ``step_input`` carries ``question`` +
+    ``prior_state``."""
+
+    async def run_plan_queries(spec, step_input):
+        raw = await run_agent_step(
+            base_inputs,
+            spec,
+            scoped[spec.name],
+            model_client,
+            verifier,
+            instruction=PLAN_INSTRUCTION,
+            question=step_input["question"],
+        )
+        return json.dumps(parse_plan_queries(raw))
+
+    async def run_synthesize(spec, step_input):
+        branch_outputs = json.loads(step_input["prior_state"].get("search") or "[]")
+        block = build_evidence_block(tuple(branch_outputs), question=step_input["question"])
+        return await run_agent_step(
+            base_inputs,
+            spec,
+            scoped[spec.name],
+            model_client,
+            verifier,
+            instruction=SYNTHESIZE_INSTRUCTION_PREFIX + block,
+            question=step_input["question"],
+        )
+
+    async def run_search(spec, step_input):
+        # The plan step is OPTIONAL (§5.6): when it was skipped, prior_state
+        # lacks plan_queries and this REQUIRED step refuses honestly — the
+        # runner's contract ends the run naming the chain. Searching the raw
+        # question instead would be the silent fallback the contract forbids.
+        queries = json.loads(step_input["prior_state"].get("plan_queries") or "[]")
+        if not queries:
+            raise RuntimeError("the search fan-out has no queries (the plan step was skipped and produced none)")
+        outputs = await run_fanout_step(
+            base_inputs,
+            spec,
+            scoped[spec.name],
+            model_client,
+            verifier,
+            branches=tuple(queries),
+            branch_instruction=SEARCH_INSTRUCTION,
+        )
+        return json.dumps(outputs)
+
+        async def run_agent(spec, step_input):
+            if spec.name == "plan_queries":
+                return await run_plan_queries(spec, step_input)
+            if spec.name == "synthesize":
+                return await run_synthesize(spec, step_input)
+            raise PipelineStepError(f"pipeline step {spec.name!r} declares an agent step with no instruction wired")
+
+        return {"agent": run_agent, "fanout": run_search}
+
+
 EXTENDED_RESEARCH = PipelineSpec(
     name="extended_research",
+    binder=bind_executors,
     steps=(
         StepSpec(
             name="plan_queries",

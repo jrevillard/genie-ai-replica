@@ -14,13 +14,13 @@ import time
 from collections.abc import Callable
 
 import tracing
-from agent.events import EventKind
+from agent.events import MESSAGE_TRUNCATION, EventKind
 
 from .base import PipelineSpec, PipelineStepError, StepRecord, StepSpec
 
-# The runner's own message clamp: a step failure's reason rides the
-# record and the events — never raw tool or model text.
-_REASON_LIMIT = 200
+# The step failure's reason rides the record and the events — never raw
+# tool or model text. The seam's own truncation bound is the ONE clamp
+# (agent.events.MESSAGE_TRUNCATION); no private copy here.
 
 
 class PipelineRunner:
@@ -64,35 +64,44 @@ class PipelineRunner:
             try:
                 output = await executor(spec, dict(step_input, prior_state=dict(state)))
             except Exception as failed:  # noqa: BLE001 — the failure IS the recorded outcome
-                reason = f"{type(failed).__name__}: {str(failed)[:_REASON_LIMIT]}"
+                reason = f"{type(failed).__name__}: {str(failed)[:MESSAGE_TRUNCATION]}"
                 return self._finish(
-                    step_span, spec, "failed" if spec.required else "skipped", reason, output=None, error=failed
+                    step_span, spec, failed=True, reason=reason, output=None, error=failed
                 )
             spent = self._monitor.model_calls - calls_before
             if spent > spec.budget.max_model_calls:
                 reason = f"step {spec.name!r} breached its model-call cap ({spent} > {spec.budget.max_model_calls})"
-                return self._finish(step_span, spec, "failed" if spec.required else "skipped", reason, output=None)
+                return self._finish(step_span, spec, failed=True, reason=reason, output=None)
             step_elapsed = time.monotonic() - step_started
             allowed = spec.budget.wall_clock_share * self._monitor.clock_seconds
             if step_elapsed > allowed:
                 reason = f"step {spec.name!r} breached its wall-clock share ({step_elapsed:.1f}s > {allowed:.1f}s)"
-                return self._finish(step_span, spec, "failed" if spec.required else "skipped", reason, output=None)
+                return self._finish(step_span, spec, failed=True, reason=reason, output=None)
             state[spec.name] = output
-            return self._finish(step_span, spec, "finished", None, output=output)
+            return self._finish(step_span, spec, failed=False, reason=None, output=output)
 
     def _finish(
-        self, step_span, spec: StepSpec, status: str, reason: str | None, *, output, error: Exception | None = None
+        self,
+        step_span,
+        spec: StepSpec,
+        *,
+        failed: bool,
+        reason: str | None,
+        output,
+        error: Exception | None = None,
     ) -> StepRecord:
         """One terminal path: the span's attribute, the step_finished
-        event, the record, and — for a REQUIRED failure — the raise."""
-        step_span.set_attribute("errored", "true" if status in ("failed", "skipped") else "false")
+        event, the record — and for a REQUIRED failure the raise, before
+        any record is built (a required failure's record is the terminal
+        event, not a returned value)."""
+        status = "finished" if not failed else ("failed" if spec.required else "skipped")
+        step_span.set_attribute("errored", "true" if failed else "false")
         payload: dict = {"step": spec.name, "status": status, "plan": self._spec.name}
         if reason is not None:
             payload["reason"] = reason
         self._emitter.emit(EventKind.STEP_FINISHED, payload)
-        record = StepRecord(name=spec.name, status=status, output=output, reason=reason)
         if status == "failed":
             raise PipelineStepError(
                 f"pipeline {self._spec.name!r} required step {spec.name!r} failed: {reason}"
             ) from error
-        return record
+        return StepRecord(name=spec.name, status=status, output=output, reason=reason)

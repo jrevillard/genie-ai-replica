@@ -11,12 +11,14 @@ step's output is the draft the core delivers (a zero-step pipeline ends
 
 import asyncio
 
+import pytest
 from conftest import run_budget
 
 from agent.budget import RunBudgetMonitor
 from agent.events import EventEmitter
+from agent.registry import ToolRegistry, UnregisteredToolError
 from pipelines.base import PipelineSpec, StepBudget, StepSpec
-from pipelines.driver import PipelineDriver
+from pipelines.driver import PipelineDriver, build_executors
 
 
 def test_driver_implements_the_port_and_runs_the_pipeline_once():
@@ -29,6 +31,7 @@ def test_driver_implements_the_port_and_runs_the_pipeline_once():
 
         spec = PipelineSpec(
             name="p",
+            binder=lambda base_inputs, model_client, verifier, scoped: {"agent": executor},
             steps=(
                 StepSpec(
                     name="a",
@@ -39,7 +42,7 @@ def test_driver_implements_the_port_and_runs_the_pipeline_once():
                 ),
             ),
         )
-        driver = PipelineDriver(spec, {"agent": executor, "direct": None})
+        driver = PipelineDriver(spec, {"agent": executor})
         assert driver.runtime_id == "pipeline:p"
 
         # The port's run(inputs) — the driver reads monitor/token/emitter/
@@ -61,3 +64,31 @@ def test_driver_implements_the_port_and_runs_the_pipeline_once():
         assert ran == ["a"]
 
     asyncio.run(_scenario())
+
+
+def test_the_wiring_refuses_an_unwired_tool_at_build():
+    """The scoped registries are built at WIRING time (build_executors —
+    before the handshake): a pipeline step naming a tool the registry
+    does not carry is a BUILD failure (UnregisteredToolError, the
+    orchestrator's honest terminal), never a mid-run step refusal that
+    already spent earlier steps (the r1 review's scoping-ownership
+    contract)."""
+
+    async def binder(base_inputs, model_client, verifier, scoped):
+        return {}
+
+    spec = PipelineSpec(
+        name="p",
+        binder=binder,
+        steps=(
+            StepSpec(
+                name="search",
+                kind="fanout",
+                tools=("web_search",),
+                required=True,
+                budget=StepBudget(max_model_calls=1, wall_clock_share=0.1),
+            ),
+        ),
+    )
+    with pytest.raises(UnregisteredToolError):
+        build_executors(spec, None, None, None, ToolRegistry())

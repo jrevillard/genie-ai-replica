@@ -1,9 +1,9 @@
 // src/__tests__/core/eventBus.test.js
 //
 // The bus is reached through two public paths: the components import
-// '@/eventBus', the services import '@/core/eventBus'. They must be the
-// same bus — otherwise a notification the service emits never reaches the
-// handler the component registered, and the failure is silent.
+// '../eventBus.js' (the shim), the services import '../core/eventBus'. They
+// must be the same bus — otherwise a notification the service emits never
+// reaches the handler the component registered, and the failure is silent.
 //
 // The shim is imported by its relative path on purpose: in the test
 // resolver the alias '@/eventBus' names the core module, so importing it
@@ -18,7 +18,7 @@ describe('the event bus', () => {
 
     notificationService.show('saved', 'info', 1500);
 
-    expect(handler).toHaveBeenCalledWith(expect.objectContaining({ message: 'saved' }));
+    expect(handler).toHaveBeenCalledWith({ message: 'saved', type: 'info', duration: 1500 });
 
     eventBus.$off('notification:show', handler);
   });

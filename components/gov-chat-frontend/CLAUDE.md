@@ -22,7 +22,7 @@ Vue 3 web app with Vuex state management and vue-i18n internationalization.
 | `src/components/` | Vue components — use DS primitives (DsButton, DsModal, etc.) |
 | `src/stores/` | Vuex store modules (auth, chat, categories, folders, settings) |
 | `src/services/` | API clients (axios) with 401 retry logic |
-| `src/core/` | Leaf modules the app shell and the services share (the event bus) |
+| `src/core/` | The event bus — a leaf module below the app shell and the services |
 | `src/router/` | Vue Router with auth guards |
 | `src/views/` | Page-level components |
 | `src/i18n/` | vue-i18n locale messages |

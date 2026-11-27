@@ -13,9 +13,11 @@ module.exports = {
   moduleNameMapper: {
     '^\.\./\.\./i18n$': '<rootDir>/src/__tests__/mocks/i18n.js',
     // The bus has two public paths: the src/eventBus.js shim the components
-    // import and the src/core module the services import. In the test
-    // resolver both spellings must name ONE module, or a mock of the bus
-    // misses the service that emits on it.
+    // import and the src/core/eventBus.js module the services import. In a
+    // spec, '@/eventBus' names the CORE module — the very object the shim
+    // re-exports — so a mock of the bus also reaches the service that emits
+    // on it. The shim must therefore stay a pure re-export: the day it
+    // wrapped the bus, the two resolvers would diverge in silence.
     '^@/eventBus$': '<rootDir>/src/core/eventBus.js',
     '^@/(.*)$': '<rootDir>/src/$1',
     '^@vue/test-utils$': '<rootDir>/node_modules/@vue/test-utils/dist/vue-test-utils.cjs.js'

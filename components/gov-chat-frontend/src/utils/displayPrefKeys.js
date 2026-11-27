@@ -1,7 +1,7 @@
 // The sidebar layout keys, named in utils/sidebarKeys.js — the single
 // source of truth for the storage contract: the sidebar composable imports
-// the same names, so a rename there lands here too and cannot silently
-// wipe the user's layout on the next reset.
+// the same names, so a rename in that file lands here too and cannot
+// silently wipe the user's layout on the next reset.
 import { KEY_OPEN_LEFT, KEY_OPEN_RIGHT, KEY_WIDTH_LEFT, KEY_WIDTH_RIGHT } from './sidebarKeys';
 import { RENEW_LEASE_KEY, RENEW_USER_KEY } from '../services/keycloakAuthService';
 

@@ -103,8 +103,9 @@ export const SIDEBAR_INFLOW_MIN_WIDTH = 1400;
 
 // --- Persistence -----------------------------------------------------
 //
-// One key per concern, reusing the mechanism the collapsed state
-// already used (localStorage) rather than inventing a second store.
+// One key per concern, reusing the mechanism the collapsed state already
+// used (localStorage) rather than inventing a second store. The key names
+// themselves live in utils/sidebarKeys.js.
 
 export function readStoredWidth(side) {
   const key = side === 'left' ? KEY_WIDTH_LEFT : KEY_WIDTH_RIGHT;

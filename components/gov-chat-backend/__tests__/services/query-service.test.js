@@ -2107,6 +2107,36 @@ describe('QueryService', () => {
       }
     });
   });
+
+  describe('agentRunTurns', () => {
+    it('pairs the assembler with the deployment bounds — concrete output, not mock echoes', () => {
+      // The wrapper is the ONE thing a run-body site calls; if it paired the
+      // assembler with wrong bounds (or returned nothing), every run body
+      // would carry a silently wrong history. Concrete expectation over the
+      // real chain: bounds 2/12000 keep the MOST RECENT two turns.
+      const savedMessages = process.env.AGENT_TURNS_MAX_MESSAGES;
+      const savedChars = process.env.AGENT_TURNS_MAX_CHARS;
+      process.env.AGENT_TURNS_MAX_MESSAGES = '2';
+      delete process.env.AGENT_TURNS_MAX_CHARS;
+      try {
+        const turns = queryService.agentRunTurns([
+          { role: 'user', content: 'oldest' },
+          { role: 'assistant', content: 'middle' },
+          { role: 'user', content: 'newer' },
+          { role: 'assistant', content: 'newest' },
+          { role: 'user', content: 'the current question' }
+        ]);
+        expect(turns).toEqual([
+          { role: 'user', content: 'newer' },
+          { role: 'assistant', content: 'newest' }
+        ]);
+      } finally {
+        if (savedMessages !== undefined) process.env.AGENT_TURNS_MAX_MESSAGES = savedMessages;
+        else delete process.env.AGENT_TURNS_MAX_MESSAGES;
+        if (savedChars !== undefined) process.env.AGENT_TURNS_MAX_CHARS = savedChars;
+      }
+    });
+  });
 });
 
 describe('query routing — one flag, both entries', () => {

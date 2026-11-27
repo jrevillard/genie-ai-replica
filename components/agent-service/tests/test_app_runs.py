@@ -191,7 +191,16 @@ def test_a_malformed_request_answers_422(monkeypatch, broken_body):
 
 def test_turns_accept_a_well_formed_dialogue(tmp_path, monkeypatch):
     grounded_script = multihop_turns(judge_reply='{"verdict": "grounded"}')
-    monkeypatch.setattr(app_module, "_RUNTIME", _runtime(ScriptedLoopModel(grounded_script), tmp_path))
+    model = ScriptedLoopModel(grounded_script)
+    monkeypatch.setattr(app_module, "_RUNTIME", _runtime(model, tmp_path))
+    # TEN turns — over the shipped 8-message bound — so the pin below kills
+    # BOTH mutations: the re-bound dropped at the orchestrator (the raw ten
+    # would arrive) and the turns pass-through dropped at the request
+    # construction (nothing would arrive between system and question).
+    turns = [
+        {"role": "user" if i % 2 == 0 else "assistant", "content": f"t{i}"}
+        for i in range(10)
+    ]
     with TestClient(app_module.app) as client:
         response = client.post(
             "/v1/runs",
@@ -199,13 +208,19 @@ def test_turns_accept_a_well_formed_dialogue(tmp_path, monkeypatch):
                 "question": "q",
                 "deadline_ms": 1000,
                 "context": CONTEXT,
-                "turns": [
-                    {"role": "user", "content": "what is the policy?"},
-                    {"role": "assistant", "content": "it is in the handbook."},
-                ],
+                "turns": turns,
             },
         )
         assert response.status_code == 200
+        # END-TO-END pin: the posted turns rode the whole chain — the
+        # request surface → the orchestrator's re-bound (TRUNCATED to the
+        # shipped 8, the most recent kept: t2..t9) → build_run_inputs → the
+        # loop's messages between the system instruction and the question.
+        # The scripted model captured the FIRST model request.
+        assert model.requests[0]["messages"][1:-1] == [
+            {"role": "user" if i % 2 == 0 else "assistant", "content": f"t{i}"}
+            for i in range(2, 10)
+        ]
 
 
 @pytest.mark.parametrize(

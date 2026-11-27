@@ -3126,6 +3126,8 @@ export default {
         keepHint: 'Eine Kopie behalten — den Rest löschen.'
       },
       wireDone: '{n} Seite(n) mit „{hub}“ verlinkt.',
+      wireAlias: 'Die vorhandene Seite "{hub}" wird als Quellen-Seite verwendet — {n} weitere Seite(n) verlinkt.',
+      wireNothing: 'Nichts zu verlinken — jede zitierende Seite verlinkt bereits "{hub}".',
       wireCreated: 'Quellen-Seite erstellt und {n} Seite(n) verlinkt.',
       mergedPages: '{n} pages',
       preview: {
@@ -3649,6 +3651,17 @@ export default {
         colScore: 'Rerank-Score',
         colFile: 'Datei',
         colContent: 'Chunk-Inhalt'
+      }
+    },
+    opwait: {
+      title: 'Arbeit läuft…',
+      cancel: 'Abbrechen',
+      ops: {
+        conceptList: 'Konzepte werden geladen',
+        reposList: 'Repositorien werden geladen',
+        links: 'Links werden geladen',
+        ragas: 'Benchmark wird erzeugt',
+        topicLinkStart: 'Themenverknüpfung wird gestartet'
       }
     },
     ragas: {

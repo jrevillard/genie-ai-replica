@@ -3058,6 +3058,8 @@ export default {
         keepHint: 'เก็บไว้หนึ่งสำเนา — ลบที่เหลือ'
       },
       wireDone: 'เชื่อมโยง {n} หน้าไปยัง "{hub}" แล้ว',
+      wireAlias: 'ใช้หน้าที่มีอยู่ "{hub}" เป็นหน้าแหล่งอ้างอิง — เชื่อมโยงเพิ่มอีก {n} หน้า',
+      wireNothing: 'ไม่มีอะไรต้องเชื่อมโยง — ทุกหน้าที่อ้างอิงเชื่อมโยงไปยัง "{hub}" แล้ว',
       wireCreated: 'สร้างหน้า Sources และเชื่อมโยง {n} หน้าแล้ว',
       mergedPages: '{n} หน้า',
       preview: {
@@ -3555,6 +3557,17 @@ export default {
         colScore: 'คะแนน rerank',
         colFile: 'ไฟล์',
         colContent: 'เนื้อหาชังก์'
+      }
+    },
+    opwait: {
+      title: 'กำลังทำงาน…',
+      cancel: 'ยกเลิก',
+      ops: {
+        conceptList: 'กำลังโหลดแนวคิด',
+        reposList: 'กำลังโหลดคลังข้อมูล',
+        links: 'กำลังโหลดลิงก์',
+        ragas: 'กำลังสร้างเกณฑ์มาตรฐาน',
+        topicLinkStart: 'กำลังเริ่มเชื่อมโยงหัวข้อ'
       }
     },
     ragas: {

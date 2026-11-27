@@ -3122,6 +3122,8 @@ export default {
         keepHint: 'Conservez une seule copie — supprimez les autres.'
       },
       wireDone: '{n} page(s) liée(s) à « {hub} ».',
+      wireAlias: 'La page existante « {hub} » est utilisée comme page Sources — {n} page(s) supplémentaire(s) liée(s).',
+      wireNothing: 'Rien à lier — chaque page citante pointe déjà vers « {hub} ».',
       wireCreated: 'Page Sources créée et {n} page(s) liée(s).',
       mergedPages: '{n} pages',
       preview: {
@@ -3636,6 +3638,17 @@ export default {
         colScore: 'Score de rerank',
         colFile: 'Fichier',
         colContent: 'Contenu du segment'
+      }
+    },
+    opwait: {
+      title: 'Traitement en cours…',
+      cancel: 'Annuler',
+      ops: {
+        conceptList: 'Chargement des concepts',
+        reposList: 'Chargement des dépôts',
+        links: 'Chargement des liens',
+        ragas: 'Génération du benchmark',
+        topicLinkStart: 'Démarrage de la liaison des sujets'
       }
     },
     ragas: {

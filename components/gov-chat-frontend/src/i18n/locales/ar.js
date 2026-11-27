@@ -3049,6 +3049,8 @@ export default {
         keepHint: 'أبقِ نسخة واحدة — واحذف الباقي.'
       },
       wireDone: 'تم ربط {n} صفحة بـ «{hub}».',
+      wireAlias: 'تُستخدم الصفحة الحالية "{hub}" كصفحة المصادر — تم ربط {n} صفحة إضافية.',
+      wireNothing: 'لا شيء لربطه — كل صفحة تستشهد ترتبط بالفعل بـ "{hub}".',
       wireCreated: 'تم إنشاء صفحة المصادر وربط {n} صفحة.',
       mergedPages: '{n} صفحة',
       preview: {
@@ -3547,6 +3549,17 @@ export default {
         colScore: 'نتيجة إعادة الترتيب',
         colFile: 'ملف',
         colContent: 'محتوى المقطع'
+      }
+    },
+    opwait: {
+      title: 'جارٍ العمل…',
+      cancel: 'إلغاء',
+      ops: {
+        conceptList: 'جارٍ تحميل المفاهيم',
+        reposList: 'جارٍ تحميل المستودعات',
+        links: 'جارٍ تحميل الروابط',
+        ragas: 'جارٍ إنشاء المعيار',
+        topicLinkStart: 'جارٍ بدء ربط المواضيع'
       }
     },
     ragas: {

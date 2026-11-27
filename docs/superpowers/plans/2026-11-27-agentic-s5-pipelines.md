@@ -22,15 +22,16 @@
 - NO pause code: no `pause_requested`, no `run_paused`, no `resume` field, no continuation model. S6 owns them.
 - The existing suites stay green: agent-service pytest, BFF jest, config-validator jest (its pin counts e2e specs — untouched here).
 - Every new test must be able to RED (mutation gate): each pin names the production change that flips it.
+- ASYNC TESTS use the component's own idiom: `def test_x():` with an inner `async def _scenario():` and `asyncio.run(_scenario())` — there is NO pytest-asyncio (`requirements-test.txt` carries httpx/pytest/pytestarch; the existing suite has zero asyncio marks and pytest 9 fails async test functions at collection). No `@pytest.mark.asyncio` anywhere in this slice.
 
 ---
 
 ### Task 1: The step model, the runner and the step events
 
 **Files:**
-- Modify: `components/agent-service/agent/events.py` (EventKind + vocabulary), `components/agent-service/tests/test_architecture.py` (SERVICE_LAYOUT)
+- Modify: `components/agent-service/agent/events.py` (EventKind + vocabulary), `components/agent-service/agent/budget.py` (the `clock_seconds` property), `components/agent-service/tests/test_architecture.py` (SERVICE_LAYOUT)
 - Create: `components/agent-service/pipelines/__init__.py`, `components/agent-service/pipelines/base.py`, `components/agent-service/pipelines/runner.py`
-- Test: `components/agent-service/tests/test_pipelines_runner.py` (new), `components/agent-service/tests/test_agent_events.py` (extend — the closed-vocabulary pins live HERE: `_vocabulary_never_carries_a_bff_frame_name` + the `== BFF_FRAME_NAMES` pin, around lines 60-79)
+- Test: `components/agent-service/tests/test_pipelines_runner.py` (new), `components/agent-service/tests/test_agent_events.py` (extend — the closed-vocabulary pins live HERE: `test_no_kind_value_is_a_bff_frame_name` (:63) + `test_the_bff_frame_snapshot_is_exactly_the_v05_inventory` (:46, the `== BFF_FRAME_NAMES` pin at :60))
 
 **Interfaces:**
 - Consumes: `EventEmitter.emit(kind, payload, call_id=None)` (`agent/events.py`).
@@ -118,10 +119,12 @@ class RecorderEmitter:
 
 class CountingMonitor:
     """A stand-in for RunBudgetMonitor exposing ONLY what the runner
-    reads: the model-call count (the wall-clock share check reads the
-    monitor's clock — the real monitor gains `clock_seconds` in this
-    task; the stand-in omits it because these tests use 0.0-spend
-    executor fixtures that never trip the share check)."""
+    reads: the model-call count and the effective clock (the runner's
+    wall-clock share check reads `clock_seconds` unconditionally after a
+    successful step — the fake pins a fixed clock so the 0.1-share tests
+    never trip it: 0.1 x 30.0 = 3 s of allowance)."""
+
+    clock_seconds = 30.0
 
     def __init__(self):
         self.calls = 0
@@ -129,10 +132,6 @@ class CountingMonitor:
     @property
     def model_calls(self):
         return self.calls
-
-    @property
-    def elapsed_seconds(self):
-        return 0.0
 
 
 def _spec(*steps, name="p1"):
@@ -153,98 +152,108 @@ def _agent_step(name, *, required=True, calls=1, max_calls=2):
     ), calls
 
 
-@pytest.mark.asyncio
-async def test_steps_run_in_order_with_one_event_pair_each():
-    spec = _spec(_agent_step("a")[0], _agent_step("b")[0])
-    emitter = RecorderEmitter().as_emitter()
-    monitor = CountingMonitor()
+def test_steps_run_in_order_with_one_event_pair_each():
+    async def _scenario():
+        spec = _spec(_agent_step("a")[0], _agent_step("b")[0])
+        emitter = RecorderEmitter().as_emitter()
+        monitor = CountingMonitor()
 
-    async def executor(step_spec, step_input):
-        return f"out:{step_spec.name}"
+        async def executor(step_spec, step_input):
+            return f"out:{step_spec.name}"
 
-    runner = PipelineRunner(spec, {AGENT: executor, DIRECT: None}, monitor, emitter)
-    records, state = await runner.run({"question": "q"})
-    assert [r.name for r in records] == ["a", "b"]
-    assert all(r.status == "finished" for r in records)
-    assert state == {"a": "out:a", "b": "out:b"}
-    kinds = [k for k, _ in emitter.events]
-    assert kinds == ["step_started", "step_finished", "step_started", "step_finished"]
-    assert emitter.events[0][1] == {"step": "a", "plan": "p1"}
-    assert emitter.events[1][1] == {"step": "a", "status": "finished", "plan": "p1"}
+        runner = PipelineRunner(spec, {AGENT: executor, DIRECT: None}, monitor, emitter)
+        records, state = await runner.run({"question": "q"})
+        assert [r.name for r in records] == ["a", "b"]
+        assert all(r.status == "finished" for r in records)
+        assert state == {"a": "out:a", "b": "out:b"}
+        kinds = [k for k, _ in emitter.events]
+        assert kinds == ["step_started", "step_finished", "step_started", "step_finished"]
+        assert emitter.events[0][1] == {"step": "a", "plan": "p1"}
+        assert emitter.events[1][1] == {"step": "a", "status": "finished", "plan": "p1"}
 
-
-@pytest.mark.asyncio
-async def test_required_failure_raises_and_stops_the_pipeline():
-    spec = _spec(_agent_step("a")[0], _agent_step("b")[0])
-
-    async def executor(step_spec, step_input):
-        if step_spec.name == "a":
-            raise RuntimeError("the model refused")
-        return "out:b"
-
-    runner = PipelineRunner(spec, {AGENT: executor, DIRECT: None}, CountingMonitor(), RecorderEmitter().as_emitter())
-    with pytest.raises(PipelineStepError, match="the model refused"):
-        await runner.run({"question": "q"})
+    asyncio.run(_scenario())
 
 
-@pytest.mark.asyncio
-async def test_optional_failure_is_skipped_and_recorded_and_the_run_continues():
-    failing = StepSpec(
-        name="plan_queries", kind=AGENT, tools=(), required=False,
-        budget=StepBudget(max_model_calls=2, wall_clock_share=0.1),
-    )
-    after = StepSpec(
-        name="synthesize", kind=AGENT, tools=(), required=True,
-        budget=StepBudget(max_model_calls=2, wall_clock_share=0.1),
-    )
-    spec = _spec(failing, after)
+def test_required_failure_raises_and_stops_the_pipeline():
+    async def _scenario():
+        spec = _spec(_agent_step("a")[0], _agent_step("b")[0])
 
-    async def executor(step_spec, step_input):
-        if step_spec.name == "plan_queries":
-            raise RuntimeError("transient")
-        return "out:syn"
+        async def executor(step_spec, step_input):
+            if step_spec.name == "a":
+                raise RuntimeError("the model refused")
+            return "out:b"
 
-    runner = PipelineRunner(spec, {AGENT: executor, DIRECT: None}, CountingMonitor(), RecorderEmitter().as_emitter())
-    records, state = await runner.run({"question": "q"})
-    assert records[0].status == "skipped"
-    assert "transient" in records[0].reason
-    assert records[1].status == "finished"
-    assert state["synthesize"] == "out:syn"
-    assert state.get("plan_queries") is None
+        runner = PipelineRunner(spec, {AGENT: executor, DIRECT: None}, CountingMonitor(), RecorderEmitter().as_emitter())
+        with pytest.raises(PipelineStepError, match="the model refused"):
+            await runner.run({"question": "q"})
+
+    asyncio.run(_scenario())
 
 
-@pytest.mark.asyncio
-async def test_a_step_over_its_model_call_cap_is_a_step_failure():
-    step, _ = _agent_step("a", required=True, max_calls=1)
-    spec = _spec(step)
+def test_optional_failure_is_skipped_and_recorded_and_the_run_continues():
+    async def _scenario():
+        failing = StepSpec(
+            name="plan_queries", kind=AGENT, tools=(), required=False,
+            budget=StepBudget(max_model_calls=2, wall_clock_share=0.1),
+        )
+        after = StepSpec(
+            name="synthesize", kind=AGENT, tools=(), required=True,
+            budget=StepBudget(max_model_calls=2, wall_clock_share=0.1),
+        )
+        spec = _spec(failing, after)
 
-    async def executor(step_spec, step_input):
-        return "out:a"
+        async def executor(step_spec, step_input):
+            if step_spec.name == "plan_queries":
+                raise RuntimeError("transient")
+            return "out:syn"
 
-    class ThreeCallMonitor(CountingMonitor):
-        @property
-        def model_calls(self):
-            return 3  # the delta 3 > the cap 1
+        runner = PipelineRunner(spec, {AGENT: executor, DIRECT: None}, CountingMonitor(), RecorderEmitter().as_emitter())
+        records, state = await runner.run({"question": "q"})
+        assert records[0].status == "skipped"
+        assert "transient" in records[0].reason
+        assert records[1].status == "finished"
+        assert state["synthesize"] == "out:syn"
+        assert state.get("plan_queries") is None
 
-    runner = PipelineRunner(spec, {AGENT: executor, DIRECT: None}, ThreeCallMonitor(), RecorderEmitter().as_emitter())
-    with pytest.raises(PipelineStepError, match="model-call cap"):
-        await runner.run({"question": "q"})
+    asyncio.run(_scenario())
 
 
-@pytest.mark.asyncio
-async def test_a_direct_step_receives_the_state_and_returns_its_output():
-    step = StepSpec(
-        name="count", kind=DIRECT, tools=(), required=True,
-        budget=StepBudget(max_model_calls=0, wall_clock_share=0.0),
-    )
-    spec = _spec(step)
+def test_a_step_over_its_model_call_cap_is_a_step_failure():
+    async def _scenario():
+        step, _ = _agent_step("a", required=True, max_calls=1)
+        spec = _spec(step)
 
-    async def executor(step_spec, step_input):
-        return f"direct:{step_input['question']}"
+        async def executor(step_spec, step_input):
+            return "out:a"
 
-    runner = PipelineRunner(spec, {AGENT: None, DIRECT: executor}, CountingMonitor(), RecorderEmitter().as_emitter())
-    records, state = await runner.run({"question": "q"})
-    assert state["count"] == "direct:q"
+        class ThreeCallMonitor(CountingMonitor):
+            @property
+            def model_calls(self):
+                return 3  # the delta 3 > the cap 1
+
+        runner = PipelineRunner(spec, {AGENT: executor, DIRECT: None}, ThreeCallMonitor(), RecorderEmitter().as_emitter())
+        with pytest.raises(PipelineStepError, match="model-call cap"):
+            await runner.run({"question": "q"})
+
+    asyncio.run(_scenario())
+
+
+def test_a_direct_step_receives_the_state_and_returns_its_output():
+    async def _scenario():
+        step = StepSpec(
+            name="count", kind=DIRECT, tools=(), required=True,
+            budget=StepBudget(max_model_calls=0, wall_clock_share=0.1),
+        )
+        spec = _spec(step)
+
+        async def executor(step_spec, step_input):
+            return f"direct:{step_input['question']}"
+
+        runner = PipelineRunner(spec, {AGENT: None, DIRECT: executor}, CountingMonitor(), RecorderEmitter().as_emitter())
+        records, state = await runner.run({"question": "q"})
+        assert state["count"] == "direct:q"
+
+    asyncio.run(_scenario())
 ```
 
 Run: `cd components/agent-service && pytest tests/test_pipelines_runner.py -x -q`
@@ -325,6 +334,19 @@ class StepRecord:
     status: str
     output: str | None = None
     reason: str | None = None
+```
+
+`components/agent-service/agent/budget.py` — ONE property (the runner's
+wall-clock share check needs the effective clock; it is already resolved
+at budget build — `budget_for(request.deadline_ms)` min-ed the env ceiling
+with the request deadline, and the value sits on `RunBudget`):
+
+```python
+    @property
+    def clock_seconds(self) -> float:
+        """The run's effective wall clock in seconds — what
+        ``check_wall_clock`` compares ``elapsed_seconds`` against."""
+        return self._budget.wall_clock_seconds
 ```
 
 `components/agent-service/pipelines/runner.py`:
@@ -436,7 +458,7 @@ class PipelineRunner:
 
 **Correction to Step 3's tests** (the interface the impl settles): the executor's `step_input` carries `prior_state` (the state so far, serializable). Fix the two tests that read `step_input['question']` / return simple outputs — they already work with this shape (`step_input` is the dict the runner passes; `question` stays a key of it). Keep `state` assertions as written.
 
-Run: `cd components/agent-service && pytest tests/test_pipelines_runner.py tests/test_event_vocabulary.py -x -q`
+Run: `cd components/agent-service && pytest tests/test_pipelines_runner.py tests/test_agent_events.py -x -q`
 Expected: PASS.
 
 - [ ] **Step 5: Mutation check** — change the impl's `"failed" if spec.required else "skipped"` to a constant `"skipped"`: the required-failure pin (`pytest.raises(PipelineStepError)`) goes red. Revert.
@@ -444,7 +466,7 @@ Expected: PASS.
 - [ ] **Step 6: Commit**
 
 ```bash
-git add components/agent-service/pipelines components/agent-service/agent/events.py components/agent-service/tests/test_pipelines_runner.py components/agent-service/tests/test_event_vocabulary.py
+git add components/agent-service/pipelines components/agent-service/agent/events.py components/agent-service/agent/budget.py components/agent-service/tests/test_pipelines_runner.py components/agent-service/tests/test_agent_events.py
 git commit -m "feat(pipelines): the step model, the runner and the step events (S5 task 1)"
 ```
 
@@ -528,7 +550,10 @@ Run: PASS.
 - [ ] **Step 3: Failing agent-step tests** (`tests/test_pipeline_steps.py`) — the agent step drives the REAL `AgentLoop` against a stub model client (the file `tests/` already has the stub pattern; reuse the existing loop-test fixtures — `grep -n "class.*ModelClient\|def.*model" tests/test_agent_loop.py | head`).
 
 ```python
+import asyncio
 import json
+
+import asyncio
 
 import pytest
 
@@ -554,115 +579,121 @@ class ScriptedModel:
         return self._turns.pop(0)
 
 
-@pytest.mark.asyncio
-async def test_agent_step_drives_the_loop_with_the_scoped_registry_and_instruction():
-    # The step's loop must see ONLY the scoped definitions and the step's
-    # instruction — pinned on what the stub model RECEIVED.
-    seen = {}
+def test_agent_step_drives_the_loop_with_the_scoped_registry_and_instruction():
+    async def _scenario():
+        # The step's loop must see ONLY the scoped definitions and the step's
+        # instruction — pinned on what the stub model RECEIVED.
+        seen = {}
 
-    class RecordingModel(ScriptedModel):
-        async def complete(self, messages, tools, *, max_output_tokens=None):
-            seen["tools"] = [t["function"]["name"] for t in tools]
-            seen["system"] = messages[0]["content"]
-            seen["user"] = messages[-1]["content"]
-            return await super().complete(messages, tools, max_output_tokens=max_output_tokens)
+        class RecordingModel(ScriptedModel):
+            async def complete(self, messages, tools, *, max_output_tokens=None):
+                seen["tools"] = [t["function"]["name"] for t in tools]
+                seen["system"] = messages[0]["content"]
+                seen["user"] = messages[-1]["content"]
+                return await super().complete(messages, tools, max_output_tokens=max_output_tokens)
 
-    from capabilities.model import ModelTurn
-    final = ModelTurn(content="the synthesized answer", tool_calls=(), prompt_tokens=10, completion_tokens=5)
-    model = RecordingModel([final])
-    base = _base_inputs(model)
-    registry = _registry_with_two_tools()
-    spec = StepSpec(name="synth", kind="agent", tools=(), required=True,
-                    budget=StepBudget(max_model_calls=1, wall_clock_share=0.1))
-    text = await run_agent_step(base, spec, registry, model, None, instruction="SYNTH INSTRUCTION", question="the question")
-    assert text == "the synthesized answer"
-    assert seen["tools"] == []
-    assert seen["system"] == "SYNTH INSTRUCTION"
-    assert seen["user"] == "the question"
+        from capabilities.model import ModelTurn
+        final = ModelTurn(content="the synthesized answer", tool_calls=(), prompt_tokens=10, completion_tokens=5)
+        model = RecordingModel([final])
+        base = _base_inputs(model)
+        registry = _registry_with_two_tools()
+        spec = StepSpec(name="synth", kind="agent", tools=(), required=True,
+                        budget=StepBudget(max_model_calls=1, wall_clock_share=0.1))
+        text = await run_agent_step(base, spec, registry, model, None, instruction="SYNTH INSTRUCTION", question="the question")
+        assert text == "the synthesized answer"
+        assert seen["tools"] == []
+        assert seen["system"] == "SYNTH INSTRUCTION"
+        assert seen["user"] == "the question"
 
-
-@pytest.mark.asyncio
-async def test_agent_step_scopes_the_registry_to_the_spec_tools():
-    seen = {}
-
-    class RecordingModel(ScriptedModel):
-        async def complete(self, messages, tools, *, max_output_tokens=None):
-            seen["tools"] = [t["function"]["name"] for t in tools]
-            from capabilities.model import ModelTurn
-            return ModelTurn(content="done", tool_calls=(), prompt_tokens=1, completion_tokens=1)
-
-    model = RecordingModel([])
-    base = _base_inputs(model)
-    registry = _registry_with_two_tools()
-    spec = StepSpec(name="search", kind="agent", tools=("web_search",), required=True,
-                    budget=StepBudget(max_model_calls=1, wall_clock_share=0.1))
-    await run_agent_step(base, spec, registry, model, None, instruction="I", question="q")
-    assert seen["tools"] == ["web_search"]
+    asyncio.run(_scenario())
 
 
-@pytest.mark.asyncio
-async def test_agent_step_raises_on_a_non_answered_outcome():
-    from agent.runtime import OUTCOME_ERROR
-    from capabilities.model import ModelTurn
-    base = _base_inputs(ScriptedModel([ModelTurn(content="x", tool_calls=(), prompt_tokens=1, completion_tokens=1)]))
-    spec = StepSpec(name="a", kind="agent", tools=(), required=True,
-                    budget=StepBudget(max_model_calls=1, wall_clock_share=0.1))
-    # Force the loop's error surface: a stub whose _answered is not the
-    # question — the honest way is a loop that returns an error RunResult.
-    # The executor translates a non-answered outcome into an exception so
-    # the runner's required/optional contract applies to loop failures.
-    class ErrorLoop(AgentLoop):
-        async def run(self, inputs):
-            return RunResult(outcome=OUTCOME_ERROR, final_text=None, steps=1, model_calls=1,
-                             aux_model_calls=0, tool_calls=0, evidence_bytes=0, wall_clock_seconds=0.0,
-                             prompt_tokens=1, completion_tokens=1, error="boom")
-    base_dict = base  # RunInputs (the dataclass), passed straight through
-    import pipelines.steps as steps
-    original = steps.AgentLoop
-    steps.AgentLoop = ErrorLoop
-    try:
-        with pytest.raises(RuntimeError, match="boom"):
-            await run_agent_step(base_dict, spec, _registry_with_two_tools(), None, None, instruction="I", question="q")
-    finally:
-        steps.AgentLoop = original
+def test_agent_step_scopes_the_registry_to_the_spec_tools():
+    async def _scenario():
+        seen = {}
+
+        class RecordingModel(ScriptedModel):
+            async def complete(self, messages, tools, *, max_output_tokens=None):
+                seen["tools"] = [t["function"]["name"] for t in tools]
+                from capabilities.model import ModelTurn
+                return ModelTurn(content="done", tool_calls=(), prompt_tokens=1, completion_tokens=1)
+
+        model = RecordingModel([])
+        base = _base_inputs(model)
+        registry = _registry_with_two_tools()
+        spec = StepSpec(name="search", kind="agent", tools=("web_search",), required=True,
+                        budget=StepBudget(max_model_calls=1, wall_clock_share=0.1))
+        await run_agent_step(base, spec, registry, model, None, instruction="I", question="q")
+        assert seen["tools"] == ["web_search"]
+
+    asyncio.run(_scenario())
 
 
-def _registry_with_two_tools():
-    registry = ToolRegistry()
+def test_agent_step_raises_on_a_non_answered_outcome():
+    async def _scenario():
+        from agent.runtime import OUTCOME_ERROR
+        from capabilities.model import ModelTurn
+        base = _base_inputs(ScriptedModel([ModelTurn(content="x", tool_calls=(), prompt_tokens=1, completion_tokens=1)]))
+        spec = StepSpec(name="a", kind="agent", tools=(), required=True,
+                        budget=StepBudget(max_model_calls=1, wall_clock_share=0.1))
+        # Force the loop's error surface: a stub whose _answered is not the
+        # question — the honest way is a loop that returns an error RunResult.
+        # The executor translates a non-answered outcome into an exception so
+        # the runner's required/optional contract applies to loop failures.
+        class ErrorLoop(AgentLoop):
+            async def run(self, inputs):
+                return RunResult(outcome=OUTCOME_ERROR, final_text=None, steps=1, model_calls=1,
+                                 aux_model_calls=0, tool_calls=0, evidence_bytes=0, wall_clock_seconds=0.0,
+                                 prompt_tokens=1, completion_tokens=1, error="boom")
+        base_dict = base  # RunInputs (the dataclass), passed straight through
+        import pipelines.steps as steps
+        original = steps.AgentLoop
+        steps.AgentLoop = ErrorLoop
+        try:
+            with pytest.raises(RuntimeError, match="boom"):
+                await run_agent_step(base_dict, spec, _registry_with_two_tools(), None, None, instruction="I", question="q")
+        finally:
+            steps.AgentLoop = original
 
-    def _make(name):
-        async def executor(arguments):
-            return {"name": name}
-        return executor
 
-    registry.register("web_search", "w", {"type": "object", "properties": {}}, _make("web_search"))
-    registry.register("search_knowledge", "k", {"type": "object", "properties": {}}, _make("search_knowledge"))
-    return registry
+    def _registry_with_two_tools():
+        registry = ToolRegistry()
+
+        def _make(name):
+            async def executor(arguments):
+                return {"name": name}
+            return executor
+
+        registry.register("web_search", "w", {"type": "object", "properties": {}}, _make("web_search"))
+        registry.register("search_knowledge", "k", {"type": "object", "properties": {}}, _make("search_knowledge"))
+        return registry
 
 
-def _base_inputs(model):
-    """The run-level inputs a pipeline inherits — assembled by the ONE
-    wiring (build_run_inputs), exactly as the orchestrator does."""
-    from agent.cancellation import CancellationToken
-    from agent.events import EventEmitter
-    from agent.budget import RunBudget, RunBudgetMonitor
-    from agent.runtime import build_run_inputs
-    # RunBudget's real fields (agent/budget.py:28-45): wall_clock_seconds
-    # (REQUIRED, not deadline_ms), max_steps, max_model_calls,
-    # max_tool_calls, max_evidence_bytes, max_total_tokens — read them and
-    # fill every required one; the values below are the shape, adapt to
-    # the real names.
-    return build_run_inputs(
-        question="q",
-        instruction="base",
-        registry=ToolRegistry(),
-        monitor=RunBudgetMonitor(RunBudget(wall_clock_seconds=30.0, max_steps=8, max_model_calls=8,
-                                           max_tool_calls=8, max_evidence_bytes=100000,
-                                           max_total_tokens=200000)),
-        token=CancellationToken(),
-        emitter=EventEmitter(run_id="run-test", sink=None),
-        model_client=model,
-    )
+    def _base_inputs(model):
+        """The run-level inputs a pipeline inherits — assembled by the ONE
+        wiring (build_run_inputs), exactly as the orchestrator does."""
+        from agent.cancellation import CancellationToken
+        from agent.events import EventEmitter
+        from agent.budget import RunBudget, RunBudgetMonitor
+        from agent.runtime import build_run_inputs
+        # RunBudget's real fields (agent/budget.py:28-45): wall_clock_seconds
+        # (REQUIRED, not deadline_ms), max_steps, max_model_calls,
+        # max_tool_calls, max_evidence_bytes, max_total_tokens — read them and
+        # fill every required one; the values below are the shape, adapt to
+        # the real names.
+        return build_run_inputs(
+            question="q",
+            instruction="base",
+            registry=ToolRegistry(),
+            monitor=RunBudgetMonitor(RunBudget(wall_clock_seconds=30.0, max_steps=8, max_model_calls=8,
+                                               max_tool_calls=8, max_evidence_bytes=100000,
+                                               max_total_tokens=200000)),
+            token=CancellationToken(),
+            emitter=EventEmitter(run_id="run-test", sink=None),
+            model_client=model,
+        )
+
+    asyncio.run(_scenario())
 ```
 
 Adapt `_base_inputs` to the REAL `RunBudget` fields (read `agent/budget.py:28` first) and the real `ModelTurn` signature (`grep -n "class ModelTurn" -A8 capabilities/model.py`). The pins above are the contract; the fixtures adapt.
@@ -751,79 +782,87 @@ git commit -m "feat(pipelines): the agent and direct steps drive the runtime por
 - [ ] **Step 1: Failing tests** (append to `tests/test_pipeline_steps.py`)
 
 ```python
-@pytest.mark.asyncio
-async def test_fanout_runs_one_loop_per_branch_and_returns_surviving_outputs():
-    queries = [("b1", "query one"), ("b2", "query two"), ("b3", "query three")]
-    seen_prompts = []
+def test_fanout_runs_one_loop_per_branch_and_returns_surviving_outputs():
+    async def _scenario():
+        queries = [("b1", "query one"), ("b2", "query two"), ("b3", "query three")]
+        seen_prompts = []
 
-    class RecordingModel(ScriptedModel):
-        async def complete(self, messages, tools, *, max_output_tokens=None):
-            seen_prompts.append(messages[-1]["content"])
-            from capabilities.model import ModelTurn
-            return ModelTurn(content=f"hits:{messages[-1]['content']}", tool_calls=(),
-                             prompt_tokens=1, completion_tokens=1)
+        class RecordingModel(ScriptedModel):
+            async def complete(self, messages, tools, *, max_output_tokens=None):
+                seen_prompts.append(messages[-1]["content"])
+                from capabilities.model import ModelTurn
+                return ModelTurn(content=f"hits:{messages[-1]['content']}", tool_calls=(),
+                                 prompt_tokens=1, completion_tokens=1)
 
-    model = RecordingModel([])
-    base = _base_inputs(model)
-    spec = StepSpec(name="search", kind="agent", tools=("search_knowledge",), required=True,
-                    budget=StepBudget(max_model_calls=4, wall_clock_share=0.3))
-    outputs = await run_fanout_step(base, spec, _registry_with_two_tools(), model, None, branches=queries)
-    assert outputs == ("hits:query one", "hits:query two", "hits:query three")
-    assert sorted(seen_prompts) == ["query one", "query three", "query two"]
+        model = RecordingModel([])
+        base = _base_inputs(model)
+        spec = StepSpec(name="search", kind="agent", tools=("search_knowledge",), required=True,
+                        budget=StepBudget(max_model_calls=4, wall_clock_share=0.3))
+        outputs = await run_fanout_step(base, spec, _registry_with_two_tools(), model, None, branches=queries)
+        assert outputs == ("hits:query one", "hits:query two", "hits:query three")
+        assert sorted(seen_prompts) == ["query one", "query three", "query two"]
 
-
-@pytest.mark.asyncio
-async def test_fanout_branch_failure_is_skipped_and_survivors_return():
-    queries = [("ok", "fine"), ("bad", "explode")]
-
-    class HalfFailingModel(ScriptedModel):
-        async def complete(self, messages, tools, *, max_output_tokens=None):
-            from capabilities.model import ModelTurn
-            if messages[-1]["content"] == "explode":
-                raise RuntimeError("branch died")
-            return ModelTurn(content="good", tool_calls=(), prompt_tokens=1, completion_tokens=1)
-
-    model = HalfFailingModel([])
-    base = _base_inputs(model)
-    spec = StepSpec(name="search", kind="agent", tools=(), required=True,
-                    budget=StepBudget(max_model_calls=4, wall_clock_share=0.3))
-    outputs = await run_fanout_step(base, spec, _registry_with_two_tools(), model, None, branches=queries)
-    assert outputs == ("good",)
+    asyncio.run(_scenario())
 
 
-@pytest.mark.asyncio
-async def test_fanout_required_with_every_branch_failed_raises():
-    class AlwaysFailingModel(ScriptedModel):
-        async def complete(self, messages, tools, *, max_output_tokens=None):
-            raise RuntimeError("all dead")
+def test_fanout_branch_failure_is_skipped_and_survivors_return():
+    async def _scenario():
+        queries = [("ok", "fine"), ("bad", "explode")]
 
-    model = AlwaysFailingModel([])
-    base = _base_inputs(model)
-    spec = StepSpec(name="search", kind="agent", tools=(), required=True,
-                    budget=StepBudget(max_model_calls=4, wall_clock_share=0.3))
-    with pytest.raises(RuntimeError, match="all dead"):
-        await run_fanout_step(base, spec, _registry_with_two_tools(), model, None, branches=[("b", "x")])
+        class HalfFailingModel(ScriptedModel):
+            async def complete(self, messages, tools, *, max_output_tokens=None):
+                from capabilities.model import ModelTurn
+                if messages[-1]["content"] == "explode":
+                    raise RuntimeError("branch died")
+                return ModelTurn(content="good", tool_calls=(), prompt_tokens=1, completion_tokens=1)
+
+        model = HalfFailingModel([])
+        base = _base_inputs(model)
+        spec = StepSpec(name="search", kind="agent", tools=(), required=True,
+                        budget=StepBudget(max_model_calls=4, wall_clock_share=0.3))
+        outputs = await run_fanout_step(base, spec, _registry_with_two_tools(), model, None, branches=queries)
+        assert outputs == ("good",)
+
+    asyncio.run(_scenario())
 
 
-@pytest.mark.asyncio
-async def test_fanout_shares_the_monitor_no_forks():
-    counter = {"calls": 0}
+def test_fanout_required_with_every_branch_failed_raises():
+    async def _scenario():
+        class AlwaysFailingModel(ScriptedModel):
+            async def complete(self, messages, tools, *, max_output_tokens=None):
+                raise RuntimeError("all dead")
 
-    class CountingModel(ScriptedModel):
-        async def complete(self, messages, tools, *, max_output_tokens=None):
-            counter["calls"] += 1
-            from capabilities.model import ModelTurn
-            return ModelTurn(content="t", tool_calls=(), prompt_tokens=1, completion_tokens=1)
+        model = AlwaysFailingModel([])
+        base = _base_inputs(model)
+        spec = StepSpec(name="search", kind="agent", tools=(), required=True,
+                        budget=StepBudget(max_model_calls=4, wall_clock_share=0.3))
+        with pytest.raises(RuntimeError, match="all dead"):
+            await run_fanout_step(base, spec, _registry_with_two_tools(), model, None, branches=[("b", "x")])
 
-    model = CountingModel([])
-    base = _base_inputs(model)
-    spec = StepSpec(name="search", kind="agent", tools=(), required=True,
-                    budget=StepBudget(max_model_calls=4, wall_clock_share=0.3))
-    await run_fanout_step(base, spec, _registry_with_two_tools(), model, None,
-                          branches=[("b1", "p1"), ("b2", "p2")])
-    # ONE monitor, counted by the loop through the bounded client: the
-    # base monitor saw BOTH branches' calls (2), not 2 copies of 1.
-    assert base.monitor.model_calls == 2
+    asyncio.run(_scenario())
+
+
+def test_fanout_shares_the_monitor_no_forks():
+    async def _scenario():
+        counter = {"calls": 0}
+
+        class CountingModel(ScriptedModel):
+            async def complete(self, messages, tools, *, max_output_tokens=None):
+                counter["calls"] += 1
+                from capabilities.model import ModelTurn
+                return ModelTurn(content="t", tool_calls=(), prompt_tokens=1, completion_tokens=1)
+
+        model = CountingModel([])
+        base = _base_inputs(model)
+        spec = StepSpec(name="search", kind="agent", tools=(), required=True,
+                        budget=StepBudget(max_model_calls=4, wall_clock_share=0.3))
+        await run_fanout_step(base, spec, _registry_with_two_tools(), model, None,
+                              branches=[("b1", "p1"), ("b2", "p2")])
+        # ONE monitor, counted by the loop through the bounded client: the
+        # base monitor saw BOTH branches' calls (2), not 2 copies of 1.
+        assert base.monitor.model_calls == 2
+
+    asyncio.run(_scenario())
 ```
 
 Run: `pytest tests/test_pipeline_steps.py -x -q` → FAIL (`ImportError: run_fanout_step`).
@@ -831,7 +870,7 @@ Run: `pytest tests/test_pipeline_steps.py -x -q` → FAIL (`ImportError: run_fan
 - [ ] **Step 2: Implement** in `pipelines/steps.py` — the explicit-parameter shape settled in Task 2 (`model_client` + `verifier` params; the tests pass `None` as the verifier — no ledger is asserted there):
 
 ```python
-async def run_fanout_step(base_inputs, spec, registry, model_client, verifier, *, branches, branch_instruction: str) -> tuple[str, ...]:
+async def run_fanout_step(base_inputs, spec, registry, model_client, verifier, *, branches, branch_instruction: str | None = None) -> tuple[str, ...]:
     """One loop run per branch, gathered; the ONE monitor serves every
     branch (AD-6). A failed branch is skipped from the results — the
     fan-out's branches are optional per branch (§5.6) — and a required
@@ -840,7 +879,7 @@ async def run_fanout_step(base_inputs, spec, registry, model_client, verifier, *
     async def one(branch_prompt: str) -> str:
         step_inputs = build_run_inputs(
             question=branch_prompt,
-            instruction=branch_instruction,
+            instruction=branch_instruction or spec.name,
             registry=registry.scoped(spec.tools),
             monitor=base_inputs.monitor,
             token=base_inputs.token,
@@ -923,24 +962,28 @@ def test_extra_forbid_still_holds():
 - [ ] **Step 2: Failing orchestrator tests** (append to `tests/test_agent_orchestrator.py` — the REAL helpers there: `_request(**overrides)` (line 83) builds the request, `_orchestrator(model, port, lane_dir)` (line 55) builds the orchestrator, and sinks are LOCAL `events` lists with `sink=events.append` (line 316's idiom). No `orch`/`sink` fixtures — follow the file's own idiom:)
 
 ```python
-@pytest.mark.asyncio
-async def test_unknown_plan_takes_the_build_failure_path():
-    events = []
-    orch = _orchestrator(...)             # the file's real helper, its real args
-    record = await orch.run(_request(plan="no_such_plan"), sink=events.append)
-    assert record.outcome == "error"
-    assert "no_such_plan" in record.error
-    kinds = [e.kind.value for e in events]
-    assert kinds[0] == "run_started"
-    assert kinds[-1] == "run_error"
+def test_unknown_plan_takes_the_build_failure_path():
+    async def _scenario():
+        events = []
+        orch = _orchestrator(...)             # the file's real helper, its real args
+        record = await orch.run(_request(plan="no_such_plan"), sink=events.append)
+        assert record.outcome == "error"
+        assert "no_such_plan" in record.error
+        kinds = [e.kind.value for e in events]
+        assert kinds[0] == "run_started"
+        assert kinds[-1] == "run_error"
+
+    asyncio.run(_scenario())
 
 
-@pytest.mark.asyncio
-async def test_the_record_carries_pipeline_id_and_simple_runs_carry_none():
-    events = []
-    orch = _orchestrator(...)
-    simple = await orch.run(_request(plan=None), sink=events.append)
-    assert simple.as_dict()["pipeline_id"] is None
+def test_the_record_carries_pipeline_id_and_simple_runs_carry_none():
+    async def _scenario():
+        events = []
+        orch = _orchestrator(...)
+        simple = await orch.run(_request(plan=None), sink=events.append)
+        assert simple.as_dict()["pipeline_id"] is None
+
+    asyncio.run(_scenario())
 ```
 
 (`_request(plan=...)` extends the file's `_request(**overrides)`; `_orchestrator(...)` takes the file's real arguments — read them; the assertions pin outcomes, the construction adapts.)
@@ -948,43 +991,45 @@ async def test_the_record_carries_pipeline_id_and_simple_runs_carry_none():
 - [ ] **Step 3: Failing driver test** (`tests/test_pipeline_driver.py`)
 
 ```python
-@pytest.mark.asyncio
-async def test_driver_implements_the_port_and_runs_the_pipeline_once():
-    from agent.events import EventEmitter
-    from pipelines.base import PipelineSpec, StepBudget, StepSpec
-    from pipelines.driver import PipelineDriver
+def test_driver_implements_the_port_and_runs_the_pipeline_once():
+    async def _scenario():
+        from agent.events import EventEmitter
+        from pipelines.base import PipelineSpec, StepBudget, StepSpec
+        from pipelines.driver import PipelineDriver
 
-    ran = []
+        ran = []
 
-    async def executor(spec, step_input):
-        ran.append(spec.name)
-        return f"out:{spec.name}"
+        async def executor(spec, step_input):
+            ran.append(spec.name)
+            return f"out:{spec.name}"
 
-    spec = PipelineSpec(name="p", steps=(
-        StepSpec(name="a", kind="agent", tools=(), required=True,
-                 budget=StepBudget(max_model_calls=1, wall_clock_share=0.1)),
-    ))
-    driver = PipelineDriver(spec, {"agent": executor, "direct": None}, base_parts=None)
-    assert driver.runtime_id == "pipeline:p"
-    # The port's run(inputs) — the driver needs the inputs' monitor/token/
-    # emitter; pass a minimal inputs-like object with those three attrs.
-    class InputsLike:
-        # a real RunBudgetMonitor over a real RunBudget (the runner reads
-        # model_calls; from_monitor reads the counters) — mirror the
-        # helper from tests/test_pipelines_runner.py or build the real one
-        monitor = RunBudgetMonitor(RunBudget(wall_clock_seconds=30.0, max_steps=8, max_model_calls=8,
-                                             max_tool_calls=8, max_evidence_bytes=100000,
-                                             max_total_tokens=200000))
-        token = None
-        emitter = EventEmitter(run_id="run-d", sink=None)
-        question = "q"
-    result = await driver.run(InputsLike())
-    assert result.outcome == "answered"
-    assert result.final_text == "out:a"
-    assert ran == ["a"]
+        spec = PipelineSpec(name="p", steps=(
+            StepSpec(name="a", kind="agent", tools=(), required=True,
+                     budget=StepBudget(max_model_calls=1, wall_clock_share=0.1)),
+        ))
+        driver = PipelineDriver(spec, {"agent": executor, "direct": None})
+        assert driver.runtime_id == "pipeline:p"
+        # The port's run(inputs) — the driver needs the inputs' monitor/token/
+        # emitter; pass a minimal inputs-like object with those three attrs.
+        class InputsLike:
+            # a real RunBudgetMonitor over a real RunBudget (the runner reads
+            # model_calls; from_monitor reads the counters) — mirror the
+            # helper from tests/test_pipelines_runner.py or build the real one
+            monitor = RunBudgetMonitor(RunBudget(wall_clock_seconds=30.0, max_steps=8, max_model_calls=8,
+                                                 max_tool_calls=8, max_evidence_bytes=100000,
+                                                 max_total_tokens=200000))
+            token = None
+            emitter = EventEmitter(run_id="run-d", sink=None)
+            question = "q"
+        result = await driver.run(InputsLike())
+        assert result.outcome == "answered"
+        assert result.final_text == "out:a"
+        assert ran == ["a"]
+
+    asyncio.run(_scenario())
 ```
 
-(The driver's constructor takes what it needs explicitly — adapt `base_parts` to the real shape decided in implementation: the driver needs only `spec`, `executors`, and it reads `monitor/token/emitter` FROM the inputs, exactly as the port dictates. The `base_parts` slot may vanish — KISS: the constructor is `PipelineDriver(spec, executors)`; the test constructs accordingly.)
+(The ctor is `PipelineDriver(spec, executors)` — the driver reads `monitor/token/emitter/question` FROM the inputs, exactly as the port dictates.)
 
 Run the three test files: FAIL on the missing fields/module.
 
@@ -1006,18 +1051,22 @@ Run the three test files: FAIL on the missing fields/module.
             pipeline = resolve_pipeline(request.plan)
 ```
 
-- the runtime selection:
+- the runtime selection + the swap — POSITIONS (r2 F4): the factory and its isinstance check stay where they are (orchestrator.py:492-498); `resolve_pipeline` runs FIRST in the try. The SWAP lands AFTER the registry (line 514), the verifier (line 517) and the inputs (line 531) exist — immediately BEFORE the `governed_run` call (line 551) — because `build_executors` binds exactly those four locals:
 
 ```python
-            runtime = self._runtime_factory()
-            if not isinstance(runtime, RuntimeDriver):
-                raise TypeError(...)
+            # ... existing: runtime factory + isinstance check (:492-498)
+            # ... existing: execution_versions (:500), registry (:514),
+            # verifier (:517), inputs = build_run_inputs(...) (:531)
             if pipeline is not None:
-                from pipelines.driver import pipeline_driver_for
-                runtime = pipeline_driver_for(pipeline, self._model_client)
+                runtime = PipelineDriver(pipeline, build_executors(inputs, self._model_client, verifier, registry))
+            result: RunResult = await governed_run(
+                runtime, inputs, verifier=verifier, execution_versions=execution_versions
+            )
 ```
 
-(the import at the module top, not inline — follow the file's import discipline; `pipeline_driver_for(pipeline, model_client)` wires the executors: agent/direct/fanout executors bound to the model client and a full-registry builder the DRIVER receives from the orchestrator. Exact signature decided in Task 5's assembly — keep Task 4 minimal: the driver takes `(pipeline, executors)` and the orchestrator builds the executors through ONE factory `pipelines.driver.build_executors(model_client, registry_provider)` — decided concretely in Task 5; for Task 4, a `plan`-present request with the extended_research registry only needs to resolve and swap the runtime; the DRIVER's internals are Task 3/5-tested. Interim: the orchestrator passes `executors=pipelines.driver.build_executors(self._model_client, registry)` where `registry` is the request's registry already built.)
+(the imports at the module top — the file's import discipline. `execution_versions` stays keyed on the UNDERLYING runtime's id — the swap happens after that step, deliberate: the versions record names the model-serving runtime, not the pipeline shape.)
+
+ONE `build_executors` shape across the whole plan: `build_executors(base_inputs, model_client, verifier, registry)` — closures bind the base inputs, the model client, the verifier (the orchestrator's local — tool results feed the SAME evidence ledger as the simple run) and the registry at wiring time; `step_input` carries only `question` + `prior_state`. `PipelineDriver(spec, executors)` — the port face of Task 3's tests.)
 
 - `UnknownPlanError` propagates naturally: `resolve_pipeline` raises → the existing `except Exception` build-failure path → `RUN_ERROR` + error record. NO new except clause.
 - `_record`: add `pipeline_id=request.plan` to the usage-record dict (find where the record dict is assembled — the fields ride `as_dict()`; add the key at the same place `language` rides).
@@ -1149,14 +1198,16 @@ def test_the_budget_sum_fits_the_deadline_minus_the_reserve():
     assert shares <= 1.0 - VERIFICATION_RESERVE_FRACTION
 
 
-@pytest.mark.asyncio
-async def test_plan_queries_output_is_parsed_and_bounded():
-    # The plan step's raw output is a JSON array of query strings; more
-    # than PLAN_MAX_QUERIES entries is TRUNCATED (the tunable bound
-    # truncates, it never refuses — the S4 rule).
-    raw = json.dumps([f"q{i}" for i in range(9)])
-    queries = parse_plan_queries(raw)
-    assert len(queries) == PLAN_MAX_QUERIES
+def test_plan_queries_output_is_parsed_and_bounded():
+    async def _scenario():
+        # The plan step's raw output is a JSON array of query strings; more
+        # than PLAN_MAX_QUERIES entries is TRUNCATED (the tunable bound
+        # truncates, it never refuses — the S4 rule).
+        raw = json.dumps([f"q{i}" for i in range(9)])
+        queries = parse_plan_queries(raw)
+        assert len(queries) == PLAN_MAX_QUERIES
+
+    asyncio.run(_scenario())
 
 
 def test_unparseable_plan_output_is_a_step_failure_not_a_fallback():
@@ -1326,7 +1377,7 @@ def build_executors(base_inputs, model_client, verifier, registry) -> dict:
 (a) the executor map is keyed by KIND but each executor DISPATCHES on `spec.name` internally (the three closures above share the map slots: `"agent"` → a router closure that calls plan/synth by name, `"fanout"` → search_executor, `"direct"` → unused-but-required slot raising `PipelineStepError` if reached);
 (b) per-step executor overrides. Option (a) keeps the runner untouched — choose it.
 
-The `step_input` the runner passes carries `prior_state`; the executors need the run's BASE inputs (monitor/token/emitter), registry and model client — they are bound AT WIRING TIME (closures over them), so `step_input` carries only `question` and `prior_state`. `build_executors(base_inputs, model_client, registry)` — the orchestrator calls it after its own registry assembly, and hands the map to `PipelineDriver`. The `question` field: the runner passes the run's question in `step_input` (Task 1's `run({"question": ...})` — already there).
+The `step_input` the runner passes carries `prior_state`; the executors bind `base_inputs`/`model_client`/`verifier`/`registry` AT WIRING TIME (closures — the 4-arg `build_executors` of Task 4), so `step_input` carries only `question` and `prior_state`. The `question` field: the runner passes the run's question in `step_input` (Task 1's `run({"question": ...})` — already there).
 
 **Zero-branch honesty (r1-verified end to end):** the plan step is OPTIONAL (§5.6 verbatim). When it fails: skipped+recorded with its reason → `prior_state` lacks `plan_queries` → the search executor raises "no queries" → the search step is REQUIRED → `PipelineStepError` → the driver returns the error outcome → the envelope's `run_error`. "Optional" keeps a real meaning: the plan's failure does not ITSELF end the run — it is recorded, and the DEPENDENT step's honest refusal ends it with a reason naming the chain. Searching the raw question instead would be the silent fallback the record forbids.
 
@@ -1379,6 +1430,17 @@ git commit -m "feat(pipelines): the extended-research pipeline — plan, fan-out
       assert.equal(stepFrames[1].step, 'plan_queries');
     });
 
+    it('a skipped step reports status completed + the reason (frame status comes from the KIND; payload.status is ignored — no invalid finished value can leak into the frame)', async () => {
+      const lines = [
+        'data: ' + JSON.stringify({ run_id, seq: 2, kind: 'step_finished', payload: { step: 'plan_queries', status: 'skipped', reason: 'transient', plan: 'extended_research' } }),
+      ];
+      const response = await runProxyWithUpstream(lines);
+      const frames = parseSSEEvents(response.text).filter((f) => f.type === 'agent_activity');
+      assert.equal(frames.length, 1);
+      assert.equal(frames[0].status, 'completed');
+      assert.equal(frames[0].reason, 'transient');
+    });
+
     it('keeps run_started frame-free (the handshake writes no frame — the existing contract)', async () => {
       const response = await runProxyWithUpstream(upstreamLines);
       const frames = parseSSEEvents(response.text);
@@ -1387,9 +1449,9 @@ git commit -m "feat(pipelines): the extended-research pipeline — plan, fan-out
   });
 ```
 
-(`runProxyWithUpstream` names the file's EXISTING fake-upstream invocation pattern — read how its agent_activity cases at ~line 2125 drive the proxy and copy that shape; the assertions above are the contract. `parseSSEEvents` is the file's existing helper.)
+(The real glue (r2 F11, read the file's cases at ~2100-2125): seam lines are built through the file's `envelope(kind, payload, {seq})` + `seamStream([...])` helpers, fed via `axios.post.mockResolvedValue({..., data: ...})`, driven through `authPost('/api/queries/stream', ...)` after `setupAgentQuery()`; results parsed with `parseSSEEvents(response.text)` (:296). Rename the sketch's `runProxyWithUpstream(lines)` to that real sequence — the assertions above are the contract.)
 
-- [ ] **Step 2: Implement** the mapping: two new `case` arms in the `onSeamEvent` switch — `step_started` → an `agent_activity` frame with `status: 'started'`, `step`, `plan`; `step_finished` → `status: 'completed'`, `step` (+ `reason` when the payload carries one). Unknown kinds STILL ignored at debug — the existing contract test must stay green untouched. The three existing agent_activity pins that `toEqual` tool-call frames stay byte-identical.
+- [ ] **Step 2: Implement** the mapping: two new `case` arms in the `onSeamEvent` switch — `step_started` → an `agent_activity` frame with `status: 'started'`, `step`, `plan`; `step_finished` → `status: 'completed'`, `step` (+ `reason` when the payload carries one). **Frame status comes from the KIND — the seam payload's `status` (finished/skipped/failed) is NEVER copied into the frame** (it would emit an invalid value outside the started/completed vocabulary); a skipped step surfaces through `reason`. Unknown kinds STILL ignored at debug — the existing contract test must stay green untouched. The three existing agent_activity pins that `toEqual` tool-call frames stay byte-identical.
 
 - [ ] **Step 3: The positioning pin** — AD-8: frames are additive AND positioned. If the file has an ordering test, extend it with the new kinds; if the ordering is data-driven (a kind list), the list IS the pin.
 

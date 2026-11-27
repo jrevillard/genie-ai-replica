@@ -195,6 +195,8 @@ KNOWN_MEASUREMENT_EDGES = {
     ("measurement.probe", "assembly"),
     ("measurement.probe", "capabilities.adapters"),
     ("measurement.v06_harness", "capabilities.adapters"),
+    ("measurement.s05_pipeline_comparison", "assembly"),
+    ("measurement.s05_pipeline_comparison", "capabilities.adapters"),
 }
 
 # R4 — the platform vocabulary the core's TEXT carries.

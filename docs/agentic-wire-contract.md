@@ -41,6 +41,7 @@ seam-owned), ADR agentic-006 (the client frames are additive and versioned).
 | `bearer` | no | the caller's bearer, forwarded only to the services that validate their own callers |
 | `language` | no | the UI locale the answer is displayed in; the BFF's translation leg translates on the same terms as any answer |
 | `turns` | no | the bounded prior dialogue (user/assistant, plain text); the service truncates keeping the MOST RECENT within `AGENT_TURNS_MAX_MESSAGES` / `AGENT_TURNS_MAX_CHARS` (defaults 8 / 12000); history tokens count against the run's token budget through the served `prompt_tokens` and the bounded client's room estimate (ADR agentic-010) |
+| `plan` | no | names a pipeline to run INSTEAD of the simple run; absent = a simple run (today's behavior, byte-identical at the envelope level). Declared values: `extended_research` (plan → fan-out web search → synthesize, `pipelines/extended_research.py`). An unknown or empty name is the run's honest `run_error` terminal through the orchestrator's existing build-failure path — never a silent fallback to the simple run (ADR agentic-006 §2). The terminal usage record names the plan in `pipeline_id` (`None` for a simple run, the raw string on a build failure) |
 
 The body is `extra="forbid"` (`app.py`, `RunRequestBody`): an unknown field
 is a 422, never a silent ignore.

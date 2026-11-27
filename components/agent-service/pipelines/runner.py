@@ -1,0 +1,98 @@
+# Copyright (C) 2026 International Telecommunication Union (ITU)
+# SPDX-License-Identifier: Apache-2.0
+"""The pipeline runner: ordered steps, one event pair each, the failure
+contract of ADR agentic-006 §1.
+
+The runner is core code and the ONLY emitter of the step events; the
+executors it calls (one per step kind) never emit them. The runner never
+knows HOW a kind runs — the executor map is the pipeline's wiring — and
+never touches the model, the dispatcher or the registry: a step's run ON
+the runtime port is its executor's business (``pipelines.steps``).
+"""
+
+import time
+from collections.abc import Callable
+
+import tracing
+from agent.events import EventKind
+
+from .base import PipelineSpec, PipelineStepError, StepRecord, StepSpec
+
+# The runner's own message clamp: a step failure's reason rides the
+# record and the events — never raw tool or model text.
+_REASON_LIMIT = 200
+
+
+class PipelineRunner:
+    """Executes a :class:`PipelineSpec` step by step under the segment's
+    ONE monitor (AD-6: everything counts once — the runner forks no
+    counters). The caps are checked BETWEEN phases: a step's model-call
+    delta over its declared cap is that step's failure (the required/
+    optional contract applies); the wall-clock share is checked the same
+    way, and the monitor's own ``check_wall_clock`` still governs every
+    dispatch inside a step."""
+
+    def __init__(self, spec: PipelineSpec, executors: dict[str, Callable], monitor, emitter) -> None:
+        self._spec = spec
+        self._executors = executors
+        self._monitor = monitor
+        self._emitter = emitter
+
+    async def run(self, step_input: dict) -> tuple[list[StepRecord], dict]:
+        """The whole pipeline to its records and its state (step name →
+        output). A required failure raises :class:`PipelineStepError`."""
+        state: dict = {}
+        records: list[StepRecord] = []
+        for spec in self._spec.steps:
+            records.append(await self._run_one(spec, step_input, state))
+        return records, state
+
+    async def _run_one(self, spec: StepSpec, step_input: dict, state: dict) -> StepRecord:
+        executor = self._executors.get(spec.kind)
+        if executor is None:
+            raise PipelineStepError(
+                f"pipeline {self._spec.name!r} step {spec.name!r} declares kind {spec.kind!r} with no executor wired"
+            )
+        self._emitter.emit(EventKind.STEP_STARTED, {"step": spec.name, "plan": self._spec.name})
+        calls_before = self._monitor.model_calls
+        step_started = time.monotonic()
+        # The span covers the step's WHOLE bookkeeping (execution, cap
+        # check, terminal emission) — attributes are set on a LIVE span.
+        with tracing.with_span(
+            "agent.pipeline_step", attributes={"step": spec.name, "plan": self._spec.name}
+        ) as step_span:
+            try:
+                output = await executor(spec, dict(step_input, prior_state=dict(state)))
+            except Exception as failed:  # noqa: BLE001 — the failure IS the recorded outcome
+                reason = f"{type(failed).__name__}: {str(failed)[:_REASON_LIMIT]}"
+                return self._finish(
+                    step_span, spec, "failed" if spec.required else "skipped", reason, output=None, error=failed
+                )
+            spent = self._monitor.model_calls - calls_before
+            if spent > spec.budget.max_model_calls:
+                reason = f"step {spec.name!r} breached its model-call cap ({spent} > {spec.budget.max_model_calls})"
+                return self._finish(step_span, spec, "failed" if spec.required else "skipped", reason, output=None)
+            step_elapsed = time.monotonic() - step_started
+            allowed = spec.budget.wall_clock_share * self._monitor.clock_seconds
+            if step_elapsed > allowed:
+                reason = f"step {spec.name!r} breached its wall-clock share ({step_elapsed:.1f}s > {allowed:.1f}s)"
+                return self._finish(step_span, spec, "failed" if spec.required else "skipped", reason, output=None)
+            state[spec.name] = output
+            return self._finish(step_span, spec, "finished", None, output=output)
+
+    def _finish(
+        self, step_span, spec: StepSpec, status: str, reason: str | None, *, output, error: Exception | None = None
+    ) -> StepRecord:
+        """One terminal path: the span's attribute, the step_finished
+        event, the record, and — for a REQUIRED failure — the raise."""
+        step_span.set_attribute("errored", "true" if status in ("failed", "skipped") else "false")
+        payload: dict = {"step": spec.name, "status": status, "plan": self._spec.name}
+        if reason is not None:
+            payload["reason"] = reason
+        self._emitter.emit(EventKind.STEP_FINISHED, payload)
+        record = StepRecord(name=spec.name, status=status, output=output, reason=reason)
+        if status == "failed":
+            raise PipelineStepError(
+                f"pipeline {self._spec.name!r} required step {spec.name!r} failed: {reason}"
+            ) from error
+        return record

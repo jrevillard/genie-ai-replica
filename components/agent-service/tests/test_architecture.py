@@ -78,7 +78,9 @@ class Layout(NamedTuple):
 
 SERVICE_LAYOUT = Layout(
     host=("app", "tracing", "lane", "assembly", "tool_catalog"),
-    core_packages=("agent", "noagent", "preparation"),
+    # "pipelines" — core code above the runtime port (ADR agentic-006):
+    # imports agent.*, never imported by agent.*
+    core_packages=("agent", "noagent", "preparation", "pipelines"),
     core_modules=(
         "capabilities",
         "capabilities.__init__",

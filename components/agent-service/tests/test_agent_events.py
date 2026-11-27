@@ -31,6 +31,8 @@ EXPECTED_KINDS = {
     "tool_call_started",
     "tool_call_finished",
     "verdict",
+    "step_started",
+    "step_finished",
 }
 
 
@@ -63,6 +65,17 @@ def test_the_bff_frame_snapshot_is_exactly_the_v05_inventory():
 def test_no_kind_value_is_a_bff_frame_name():
     for kind in EventKind:
         assert kind.value not in BFF_FRAME_NAMES
+
+
+def test_step_events_are_seam_owned_additions():
+    # The pipeline additions exist and stay seam-owned: they are pipeline
+    # progress, not client frames.
+    assert EventKind.STEP_STARTED.value == "step_started"
+    assert EventKind.STEP_FINISHED.value == "step_finished"
+    # A BFF frame name never enters the vocabulary (the existing
+    # convention, now pinned against the additions too).
+    for kind in EventKind:
+        assert not kind.value.startswith("agent_")
 
 
 def test_the_boundary_guard_fires_when_a_kind_collides_with_a_bff_frame(monkeypatch):

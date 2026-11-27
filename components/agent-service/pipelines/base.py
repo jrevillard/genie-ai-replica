@@ -1,0 +1,58 @@
+# Copyright (C) 2026 International Telecommunication Union (ITU)
+# SPDX-License-Identifier: Apache-2.0
+"""The pipeline's typed vocabulary: specs, budgets, records.
+
+A step is declared, never discovered. ``required`` and ``optional`` are
+ADR agentic-006's failure contract: a required step's failure ends the
+run with ``run_error`` (the runner raises :class:`PipelineStepError`,
+which the core's envelope turns into the honest terminal); an optional
+step is skipped and recorded. No silent fallback.
+"""
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class StepBudget:
+    """One step's share of the segment (ADR agentic-006 §6): a model-call
+    cap and a wall-clock share, whose sum across the pipeline fits the
+    segment's deadline minus the verification reserve. Code-declared
+    constants of the pipeline module — not deployment knobs."""
+
+    max_model_calls: int
+    wall_clock_share: float
+
+
+@dataclass(frozen=True)
+class StepSpec:
+    """One step's declaration. ``tools`` is the scoped subset of the run
+    registry the step may dispatch (empty = no tools); ``kind`` selects
+    the executor the runner calls."""
+
+    name: str
+    kind: str
+    tools: tuple[str, ...]
+    required: bool
+    budget: StepBudget
+
+
+@dataclass(frozen=True)
+class PipelineSpec:
+    name: str
+    steps: tuple[StepSpec, ...]
+
+
+class PipelineStepError(RuntimeError):
+    """A required step failed: the run ends with ``run_error``."""
+
+
+@dataclass(frozen=True)
+class StepRecord:
+    """One step's outcome, kept in run order: ``finished`` or ``skipped``
+    (an optional step's failure). ``output`` is the step's serializable
+    text output; a skipped step carries ``reason`` and no output."""
+
+    name: str
+    status: str
+    output: str | None = None
+    reason: str | None = None

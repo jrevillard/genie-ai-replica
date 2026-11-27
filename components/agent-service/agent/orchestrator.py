@@ -492,6 +492,24 @@ class RequestOrchestrator:
             # like any other — the honest terminal below, no stream side
             # door (ADR agentic-006 §2). ``None`` is a simple run.
             pipeline = resolve_pipeline(request.plan)
+            if pipeline is not None:
+                # ADR agentic-006 §6 read from the deployment side: the
+                # declared per-step caps must FIT the segment budget the
+                # knobs size (the knobs are sized for the simple run's
+                # posture). A pipeline that cannot fit fails HERE — the
+                # build-failure terminal naming the two knobs and the
+                # sums — never mid-run as an opaque budget_exhausted
+                # cascade (measured: an 8/8 posture exhausts inside the
+                # search fan-out before synthesize ever runs).
+                budget = self._config.budget_for(request.deadline_ms)
+                declared_calls = sum(spec.budget.max_model_calls for spec in pipeline.steps)
+                if declared_calls > budget.max_model_calls or (declared_calls + 2) > budget.max_steps:
+                    raise RuntimeError(
+                        f"plan {pipeline.name!r} declares {declared_calls} model calls across its steps, "
+                        "which does not fit this deployment's segment budget "
+                        f"(AGENT_RUN_MAX_MODEL_CALLS={budget.max_model_calls}, "
+                        f"AGENT_RUN_MAX_STEPS={budget.max_steps}); raise the knobs or shorten the pipeline"
+                    )
             # The runtime is wired INSIDE the try, with the per-request
             # assembly: the record names the runtime, and the record rides
             # the run-start handshake. A wiring defect (a factory that
@@ -563,10 +581,13 @@ class RequestOrchestrator:
             # runtime's id — it names the model-serving runtime, not the
             # pipeline shape.
             if pipeline is not None:
-                runtime = PipelineDriver(pipeline, build_executors(inputs, self._model_client, verifier, registry))
+                runtime = PipelineDriver(
+                    pipeline, build_executors(pipeline, inputs, self._model_client, verifier, registry)
+                )
             # The core's governed run: the handshake, the runtime, the
             # delivered text, the verdict and the terminal. The runtime
-            # emits no event of its own.
+            # emits no event of its own (the loop runtime; the pipeline runner
+            # emits the step pair per ADR agentic-006).
             result: RunResult = await governed_run(
                 runtime, inputs, verifier=verifier, execution_versions=execution_versions
             )

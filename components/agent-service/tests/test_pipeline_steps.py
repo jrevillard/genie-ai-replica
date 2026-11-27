@@ -18,7 +18,7 @@ from agent.registry import ToolDefinition, ToolRegistry
 from agent.runtime import OUTCOME_ERROR, RunResult, build_run_inputs
 from capabilities.model import ModelTurn
 from pipelines.base import StepBudget, StepSpec
-from pipelines.steps import make_direct_executor, run_agent_step, run_fanout_step
+from pipelines.steps import run_agent_step, run_fanout_step
 
 
 class ScriptedModel:
@@ -170,28 +170,6 @@ def test_agent_step_raises_on_a_non_answered_outcome():
                 await run_agent_step(base, spec, _registry_with_two_tools(), None, None, instruction="I", question="q")
         finally:
             steps.AgentLoop = original
-
-    asyncio.run(_scenario())
-
-
-def test_make_direct_executor_wraps_a_plain_callable():
-    async def _scenario():
-        calls = {}
-
-        async def plain(spec, step_input):
-            calls["name"] = spec.name
-            return f"direct:{step_input['question']}"
-
-        executor = make_direct_executor(plain)
-        spec = StepSpec(
-            name="count",
-            kind="direct",
-            tools=(),
-            required=True,
-            budget=StepBudget(max_model_calls=0, wall_clock_share=0.1),
-        )
-        assert await executor(spec, {"question": "q"}) == "direct:q"
-        assert calls["name"] == "count"
 
     asyncio.run(_scenario())
 

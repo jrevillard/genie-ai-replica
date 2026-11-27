@@ -7,7 +7,8 @@ what the core does with it: the handshake, the runtime call, the delivered
 text, the verdict, the terminal — and the honest failures.
 
 Every event of a governed run is emitted HERE or by the dispatcher. The
-runtime emits none. That is the point of the seam: a second runtime plugs
+runtime emits none — the loop runtime, that is (the pipeline runner emits
+the step pair per ADR agentic-006; both are the core's voice). That is the point of the seam: a second runtime plugs
 onto the port and inherits the whole vocabulary, the whole verdict and the
 whole failure policy, instead of re-implementing them.
 

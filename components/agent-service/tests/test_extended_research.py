@@ -16,6 +16,7 @@ import pytest
 from pipelines.extended_research import (
     EXTENDED_RESEARCH,
     PLAN_MAX_QUERIES,
+    PLAN_QUERY_MAX_CHARS,
     SYNTH_EVIDENCE_MAX_CHARS,
     VERIFICATION_RESERVE_FRACTION,
     build_evidence_block,
@@ -79,3 +80,16 @@ def test_the_drain_fires_on_an_over_budget_synthetic_input():
     assert len(block) <= SYNTH_EVIDENCE_MAX_CHARS
     assert "branch 0" in block
     assert "branch 7" not in block  # the LAST branch is cut first
+
+
+def test_the_parse_happens_before_any_bound():
+    """A bound applied to the RAW reply would cut a well-formed array
+    mid-string and manufacture the very JSONDecodeError it was meant to
+    cap (measured failure mode, 2026-11-27 review): the parse consumes
+    the WHOLE reply, the per-query bound lands after, on each parsed
+    query's text."""
+    long_a, long_b = "a" * 250, "b" * 250
+    raw = json.dumps([long_a, long_b, "", 42, None])
+    queries = parse_plan_queries(raw)
+    assert queries == [long_a[:PLAN_QUERY_MAX_CHARS], long_b[:PLAN_QUERY_MAX_CHARS]]
+    assert all(len(q) <= PLAN_QUERY_MAX_CHARS for q in queries)

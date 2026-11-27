@@ -714,3 +714,47 @@ def test_the_record_carries_pipeline_id_and_simple_runs_carry_none(tmp_path):
         assert record.as_dict()["pipeline_id"] is None
 
     asyncio.run(_scenario())
+
+
+def test_a_pipeline_that_cannot_fit_the_segment_budget_fails_at_build_naming_the_knobs(tmp_path):
+    """ADR agentic-006 §6 from the deployment side: the declared step-cap
+    sum must fit the knob-sized segment. extended_research declares 16
+    calls (1 plan + 14 fan-out + 1 synthesize); a 6/6 posture refuses
+    HERE (the knobs named, the sums named) — never mid-run as an opaque
+    budget_exhausted cascade."""
+
+    async def _scenario():
+        events: list[AgentEvent] = []
+        tiny = OrchestratorConfig.load(_full_env(AGENT_RUN_MAX_MODEL_CALLS="6", AGENT_RUN_MAX_STEPS="6"))
+        orchestrator, _, _ = _orchestrator(ScriptedLoopModel(multihop_turns()), fake_port(), tmp_path, config=tiny)
+        record = await orchestrator.run(_request(plan="extended_research"), sink=events.append)
+        assert record.outcome == OUTCOME_ERROR
+        assert "AGENT_RUN_MAX_MODEL_CALLS=6" in record.error
+        assert "AGENT_RUN_MAX_STEPS=6" in record.error
+        assert "16" in record.error
+        kinds = [event.kind.value for event in events]
+        assert kinds[0] == "run_started"
+        assert kinds[-1] == "run_error"
+
+    asyncio.run(_scenario())
+
+
+def test_a_pipeline_that_fits_the_segment_budget_runs(tmp_path):
+    async def _scenario():
+        events: list[AgentEvent] = []
+        big = OrchestratorConfig.load(
+            _full_env(AGENT_RUN_MAX_MODEL_CALLS="20", AGENT_RUN_MAX_STEPS="40")
+        )
+        orchestrator, _, _ = _orchestrator(
+            ScriptedLoopModel(multihop_turns(judge_reply='{"verdict": "grounded"}')), fake_port(), tmp_path, config=big
+        )
+        _ = events  # the sink stays wired: the run's events, whatever the terminal
+        record = await orchestrator.run(_request(plan="extended_research"), sink=events.append)
+        # THIS check's contract: the budget fit passes — the run may still
+        # fail later (this fixture wires no web_search, and the eager
+        # scoping honestly refuses THAT at build), but the failure must
+        # not be the segment-budget one.
+        assert "does not fit this deployment's segment budget" not in (record.error or "")
+        assert "AGENT_RUN_MAX_MODEL_CALLS=20" not in (record.error or "")
+
+    asyncio.run(_scenario())

@@ -19,7 +19,7 @@ import json
 from .base import PipelineSpec, StepBudget, StepSpec
 
 PLAN_MAX_QUERIES = 4
-PLAN_OUTPUT_MAX_CHARS = 400
+PLAN_QUERY_MAX_CHARS = 200
 BRANCH_EVIDENCE_MAX_CHARS = 2000
 SYNTH_EVIDENCE_MAX_CHARS = 12000
 # The envelope's verification (the judge) needs its share of the segment:
@@ -49,14 +49,17 @@ def parse_plan_queries(raw: str) -> list[str]:
     """The plan step's output → bounded queries. Unparseable output is a
     step FAILURE (the runner's contract) — never a silent fallback to
     the raw question."""
-    text = raw.strip()[:PLAN_OUTPUT_MAX_CHARS]
     try:
-        parsed = json.loads(text)
+        parsed = json.loads(raw.strip())
     except json.JSONDecodeError as failed:
         raise RuntimeError(f"the plan step's output is not JSON: {failed}") from failed
     if not isinstance(parsed, list) or not parsed:
         raise RuntimeError("the plan step's output is not a non-empty JSON array")
-    queries = [q.strip() for q in parsed if isinstance(q, str) and q.strip()]
+    # The bound lands AFTER the parse, per QUERY: a bound applied to the
+    # raw reply would cut a well-formed array mid-string and manufacture
+    # the very parse failure it was meant to cap (the turn-bounds rule:
+    # a bound truncates, it never refuses).
+    queries = [q.strip()[:PLAN_QUERY_MAX_CHARS] for q in parsed if isinstance(q, str) and q.strip()]
     if not queries:
         raise RuntimeError("the plan step's output carried no usable query")
     return queries[:PLAN_MAX_QUERIES]

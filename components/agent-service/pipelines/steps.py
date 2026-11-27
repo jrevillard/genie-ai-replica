@@ -88,13 +88,3 @@ async def run_fanout_step(
         first = next((r for r in results if isinstance(r, BaseException)), None)
         raise RuntimeError(f"every branch of {spec.name!r} failed: {first}")
     return survivors
-
-
-def make_direct_executor(fn):
-    """Wrap a plain ``async fn(spec, step_input) -> str`` as an executor —
-    the direct step's whole machinery."""
-
-    async def executor(spec, step_input):
-        return await fn(spec, step_input)
-
-    return executor

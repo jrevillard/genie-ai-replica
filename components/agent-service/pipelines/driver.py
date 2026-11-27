@@ -36,7 +36,7 @@ def resolve_pipeline(plan: str | None) -> PipelineSpec | None:
     raise UnknownPlanError(f"plan {plan!r} is not a declared pipeline (declared: {EXTENDED_RESEARCH.name})")
 
 
-def build_executors(base_inputs, model_client, verifier, registry) -> dict:
+def build_executors(pipeline, base_inputs, model_client, verifier, registry) -> dict:
     """The kind→executor map of the runner's wiring: closures binding the
     base inputs, the model client, the verifier (tool results feed the
     SAME evidence ledger as the simple run) and the registry at wiring
@@ -51,6 +51,13 @@ def build_executors(base_inputs, model_client, verifier, registry) -> dict:
     pass-through. The direct slot is an unused one: no shipped pipeline
     declares a direct step yet, and a spec that does is a step failure —
     never a silent pass-through."""
+    # The scoped registries are built HERE, at wiring time — BEFORE the
+    # handshake — so an unwired tool name (a deployment whose declared
+    # sources lack web_search) is a BUILD failure through the
+    # orchestrator's honest terminal, never a mid-run step refusal that
+    # already spent earlier steps.
+    scoped = {spec.name: registry.scoped(spec.tools) for spec in pipeline.steps}
+
     from .extended_research import (
         PLAN_INSTRUCTION,
         SEARCH_INSTRUCTION,
@@ -63,7 +70,7 @@ def build_executors(base_inputs, model_client, verifier, registry) -> dict:
         raw = await run_agent_step(
             base_inputs,
             spec,
-            registry,
+            scoped[spec.name],
             model_client,
             verifier,
             instruction=PLAN_INSTRUCTION,
@@ -77,7 +84,7 @@ def build_executors(base_inputs, model_client, verifier, registry) -> dict:
         return await run_agent_step(
             base_inputs,
             spec,
-            registry,
+            scoped[spec.name],
             model_client,
             verifier,
             instruction=SYNTHESIZE_INSTRUCTION_PREFIX + block,
@@ -107,7 +114,7 @@ def build_executors(base_inputs, model_client, verifier, registry) -> dict:
         outputs = await run_fanout_step(
             base_inputs,
             spec,
-            registry,
+            scoped[spec.name],
             model_client,
             verifier,
             branches=branches,
@@ -138,5 +145,9 @@ class PipelineDriver:
             records, _state = await runner.run({"question": inputs.question})
         except PipelineStepError as failed:
             return RunResult.from_monitor(inputs.monitor, OUTCOME_ERROR, error=str(failed)[:500])
-        final = records[-1].output if records else None
+        # The draft comes from the last FINISHED step — a trailing
+        # optional step that was skipped must not erase the answer the
+        # finished steps already produced (None here would turn the
+        # envelope's honest check into a wasted run_error).
+        final = next((r.output for r in reversed(records) if r.status == "finished"), None)
         return RunResult.from_monitor(inputs.monitor, OUTCOME_ANSWERED, final_text=final)

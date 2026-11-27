@@ -79,7 +79,11 @@ class Layout(NamedTuple):
 SERVICE_LAYOUT = Layout(
     host=("app", "tracing", "lane", "assembly", "tool_catalog"),
     # "pipelines" — core code above the runtime port (ADR agentic-006):
-    # imports agent.*, never imported by agent.*
+    # imports agent.*; the ONE agent.* module that imports pipelines is
+    # agent.orchestrator (the plan-resolution edge, sanctioned by
+    # ADR-006 — the dependency direction orchestrator > pipelines >
+    # agent is by design, and no agent.* module besides the
+    # orchestrator may import pipelines)
     core_packages=("agent", "noagent", "preparation", "pipelines"),
     core_modules=(
         "capabilities",

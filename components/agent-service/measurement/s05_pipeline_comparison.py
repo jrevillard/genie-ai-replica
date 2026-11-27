@@ -328,7 +328,7 @@ async def run_arm(arm: str, plan: str | None, question: dict, registry, model_cl
     runtime = AgentLoop()
     if plan is not None:
         pipeline = resolve_pipeline(plan)
-        runtime = PipelineDriver(pipeline, build_executors(inputs, model_client, None, registry))
+        runtime = PipelineDriver(pipeline, build_executors(pipeline, inputs, model_client, None, registry))
     result = await governed_run(runtime, inputs, verifier=None)
     return QuestionOutcome(
         question_id=question["id"],

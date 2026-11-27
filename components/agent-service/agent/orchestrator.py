@@ -50,7 +50,7 @@ from dataclasses import asdict, dataclass
 
 from capabilities.contract import CallerContext, OperationBudget
 from capabilities.model import LoopModelClient
-from noagent.config import _env_int, required_positive_float, required_positive_int
+from noagent.config import required_positive_float, required_positive_int, tolerant_positive_int
 from noagent.lane import Lane, LaneBusyError
 from preparation.config import PreparationConfig
 from preparation.prepare import QueryPreparer
@@ -189,12 +189,8 @@ class OrchestratorConfig:
                 f"(implemented: {', '.join(sorted(IMPLEMENTED_POLICIES))}) — verification runs on every "
                 "governed run; no policy value disables it"
             )
-        turns_max_messages = _env_int(source, "AGENT_TURNS_MAX_MESSAGES", 8)
-        if turns_max_messages < 1:
-            turns_max_messages = 8
-        turns_max_chars = _env_int(source, "AGENT_TURNS_MAX_CHARS", 12000)
-        if turns_max_chars < 1:
-            turns_max_chars = 12000
+        turns_max_messages = tolerant_positive_int(source, "AGENT_TURNS_MAX_MESSAGES", 8)
+        turns_max_chars = tolerant_positive_int(source, "AGENT_TURNS_MAX_CHARS", 12000)
         return cls(
             max_steps=max_steps,
             max_model_calls=max_model_calls,

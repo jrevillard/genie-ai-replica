@@ -25,6 +25,20 @@ const retrievalConfigClient = require('./retrieval-config-client');
 //      placeholder (isStreaming flag absent OR content empty) can never win.
 //
 // Returned values are always trimmed strings (never raw, never null).
+// The index of the LAST user-role entry carrying non-empty text, scanning
+// from the end — pickUserText's mechanism 2 and the turns assembler's
+// exclusion rule are ONE scan: the run body's `question` and the `turns`
+// must never disagree about which entry is the current question.
+function lastUserIndex(messages) {
+  if (!Array.isArray(messages)) return -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    const content = m && typeof m.content === 'string' ? m.content.trim() : '';
+    if (m && m.role === 'user' && content) return i;
+  }
+  return -1;
+}
+
 function pickUserText(messages, explicit) {
   if (explicit != null) {
     if (typeof explicit === 'string' && explicit.trim()) {
@@ -38,11 +52,8 @@ function pickUserText(messages, explicit) {
     }
   }
   if (Array.isArray(messages)) {
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const m = messages[i];
-      const content = m && typeof m.content === 'string' ? m.content.trim() : '';
-      if (m && m.role === 'user' && content) return content;
-    }
+    const i = lastUserIndex(messages);
+    if (i >= 0) return messages[i].content.trim();
     const tail = messages[messages.length - 1];
     const tailContent = tail && typeof tail.content === 'string' ? tail.content.trim() : '';
     if (tailContent) return tailContent;
@@ -77,17 +88,9 @@ function pickUserText(messages, explicit) {
 // names a text that is NOT in `messages` would have its newest PRIOR turn
 // excluded instead — accepted: the only caller is this BFF, which always
 // persists the question first.
-function buildConversationTurns(messages, { maxMessages = 8, maxChars = 12000 } = {}) {
+function buildConversationTurns(messages, { maxMessages, maxChars }) {
   if (!Array.isArray(messages)) return [];
-  let currentQuestionIndex = -1;
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i];
-    const content = m && typeof m.content === 'string' ? m.content.trim() : '';
-    if (m && m.role === 'user' && content) {
-      currentQuestionIndex = i;
-      break;
-    }
-  }
+  const currentQuestionIndex = lastUserIndex(messages);
   const dialogue = [];
   for (let i = 0; i < messages.length; i++) {
     if (i === currentQuestionIndex) continue;
@@ -117,6 +120,13 @@ function turnsBounds() {
     maxMessages: parsePositiveInt(process.env.AGENT_TURNS_MAX_MESSAGES, 8, { min: 1 }),
     maxChars: parsePositiveInt(process.env.AGENT_TURNS_MAX_CHARS, 12000, { min: 1 })
   };
+}
+
+// The one thing a run-body site needs: the turns pre-trimmed with the
+// deployment's own bounds. ONE pairing of the assembler and the bounds —
+// a call site cannot pair the assembler with the wrong bounds.
+function agentRunTurns(messages) {
+  return buildConversationTurns(messages, turnsBounds());
 }
 
 // The OPEA upstream is deployment configuration. Compose and the Helm chart
@@ -2685,11 +2695,14 @@ module.exports = instance;
 // updating the unit tests (query-service.test.js: pickUserText suite).
 module.exports.pickUserText = pickUserText;
 // Attached for unit-test access (query-service.test.js: the
-// buildConversationTurns / turnsBounds suites). Pure helpers, no instance
-// state — the run bodies (agent-frame-writer.js, agent-json-result.js) call
-// them through the injected service.
+// buildConversationTurns / turnsBounds / agentRunTurns suites). Pure
+// helpers, no instance state — the run bodies (agent-frame-writer.js,
+// agent-json-result.js) call agentRunTurns through the injected service;
+// buildConversationTurns and turnsBounds stay exported as the wrapper's
+// two halves.
 module.exports.buildConversationTurns = buildConversationTurns;
 module.exports.turnsBounds = turnsBounds;
+module.exports.agentRunTurns = agentRunTurns;
 // Attached for unit-test access (query-service.test.js: the routing suite).
 // Pure helper, no instance state — the production branch points are the two
 // request entries, which read it internally.

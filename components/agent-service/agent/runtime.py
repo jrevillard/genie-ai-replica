@@ -208,7 +208,7 @@ def apply_turn_bounds(turns: tuple[dict, ...], *, max_messages: int, max_chars: 
     """
 
     bounded = tuple(turns[-max_messages:]) if max_messages > 0 else ()
-    while bounded and sum(len(t.get("content", "")) for t in bounded) > max_chars:
+    while bounded and sum(len(t["content"]) for t in bounded) > max_chars:
         bounded = bounded[1:]
     return bounded
 

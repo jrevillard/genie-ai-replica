@@ -61,6 +61,7 @@ jest.mock('../../services/query-service', () => ({
   pickUserText: jest.fn(),
   buildConversationTurns: jest.fn(),
   turnsBounds: jest.fn(),
+  agentRunTurns: jest.fn(),
   createQuery: jest.fn(),
   getQuery: jest.fn(),
   addFeedback: jest.fn(),
@@ -229,6 +230,7 @@ beforeEach(() => {
   // query-service suite).
   queryService.turnsBounds.mockReturnValue({ maxMessages: 8, maxChars: 12000 });
   queryService.buildConversationTurns.mockReturnValue([]);
+  queryService.agentRunTurns.mockReturnValue([]);
   queryService.buildAgentCallerContext.mockImplementation((queryData, posture) => ({
     user_id: queryData?.userId ?? '',
     authorized_graph_names: posture?.available ? ['GRAPH'] : [],
@@ -468,7 +470,7 @@ describe('POST /api/queries/stream — the agentic happy path (frame order)', ()
       { role: 'user', content: 'the current question' }
     ];
     setupAgentQuery({ messages: history });
-    queryService.buildConversationTurns.mockReturnValue([
+    queryService.agentRunTurns.mockReturnValue([
       { role: 'user', content: 'first question' },
       { role: 'assistant', content: 'first answer' }
     ]);
@@ -490,8 +492,9 @@ describe('POST /api/queries/stream — the agentic happy path (frame order)', ()
       }),
       expect.anything()
     );
-    // ...assembled from the queryData messages with the module's bounds:
-    expect(queryService.buildConversationTurns).toHaveBeenCalledWith(history, { maxMessages: 8, maxChars: 12000 });
+    // ...assembled from the queryData messages through the ONE wrapper (the
+    // assembler + the module's bounds are paired inside query-service):
+    expect(queryService.agentRunTurns).toHaveBeenCalledWith(history);
   });
 
   it('derives a smaller deadline from a configured timeout and forwards the labels narrowing', async () => {

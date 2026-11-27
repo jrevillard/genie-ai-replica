@@ -288,7 +288,7 @@ async function proxyAgentRun({
     // The bounded prior dialogue, assembled from the persisted records (the
     // current question is excluded); the service re-bounds authoritatively,
     // this trim is payload hygiene.
-    turns: queryService.buildConversationTurns(queryData.messages, queryService.turnsBounds()),
+    turns: queryService.agentRunTurns(queryData.messages),
     deadline_ms: deriveDeadlineMs(effectiveTimeoutMs),
     context: callerContext,
     // The named-locale display hint the preparation module consumes (beats

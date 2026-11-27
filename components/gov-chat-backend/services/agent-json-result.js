@@ -201,7 +201,7 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     // current question is excluded); the service re-bounds authoritatively,
     // this trim is payload hygiene. Same field the streaming frame writer
     // sends.
-    turns: queryService.buildConversationTurns(queryData.messages, queryService.turnsBounds()),
+    turns: queryService.agentRunTurns(queryData.messages),
     deadline_ms: deriveDeadlineMs(effectiveTimeoutMs),
     context: callerContext,
     // The named-locale display hint the preparation module consumes (beats

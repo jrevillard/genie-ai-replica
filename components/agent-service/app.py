@@ -29,6 +29,7 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from functools import partial
+from typing import Literal
 
 import fastapi
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -75,14 +76,36 @@ RETRY_AFTER_SECONDS = "1"
 _TERMINAL_EVENT_KINDS = frozenset({EventKind.RUN_FINISHED, EventKind.RUN_ERROR})
 
 
+class TurnItem(BaseModel):
+    """One prior conversation turn: ONLY the role and the plain text —
+    no names, no tool messages, no metadata; the model sees a plain
+    dialogue (design §7.3). Unknown fields are refused per turn, the same
+    ``extra="forbid"`` discipline the request body itself keeps."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    role: Literal["user", "assistant"]
+    content: str
+
+    @field_validator("content")
+    @classmethod
+    def _content_carries_text(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("a turn's content must carry text")
+        return value
+
+
 class RunRequestBody(BaseModel):
     """One run request's body: the question, the agent-phase deadline
     (a REMAINING duration in milliseconds — the orchestrator caps it with
     the deployment ceiling), the trusted caller context the BFF assembled,
     and the optional UI locale the answer is displayed in (the orchestrator
     records it on the usage record; the BFF's translation leg translates
-    on the same terms as any answer). No budget value rides the request:
-    budgets are server configuration."""
+    on the same terms as any answer). ``turns`` is the bounded prior
+    dialogue (user/assistant, plain text): the service re-bounds it
+    server-authoritatively, so a long-but-valid history is truncated,
+    never a 422 — the 64-item ceiling refuses only a malformed burst. No
+    budget value rides the request: budgets are server configuration."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -91,6 +114,7 @@ class RunRequestBody(BaseModel):
     context: CallerContext
     bearer: str | None = None
     language: str | None = Field(default=None, max_length=32)
+    turns: tuple[TurnItem, ...] = Field(default=(), max_length=64)
 
     @field_validator("question")
     @classmethod
@@ -368,6 +392,7 @@ async def runs(body: RunRequestBody):
             context=body.context,
             bearer=body.bearer,
             language=body.language,
+            turns=tuple(t.model_dump() for t in body.turns),
         )
         return StreamingResponse(
             _run_stream(runtime, request, admit_ctx),

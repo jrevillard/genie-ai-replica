@@ -50,7 +50,7 @@ from dataclasses import asdict, dataclass
 
 from capabilities.contract import CallerContext, OperationBudget
 from capabilities.model import LoopModelClient
-from noagent.config import required_positive_float, required_positive_int
+from noagent.config import _env_int, required_positive_float, required_positive_int
 from noagent.lane import Lane, LaneBusyError
 from preparation.config import PreparationConfig
 from preparation.prepare import QueryPreparer
@@ -69,6 +69,7 @@ from .runtime import (
     OUTCOME_ERROR,
     RunResult,
     RuntimeDriver,
+    apply_turn_bounds,
     build_run_inputs,
 )
 from .sources import ToolSourceContext
@@ -148,6 +149,8 @@ class OrchestratorConfig:
     system_prompt: str
     verdict_policy: str
     judge_timeout_ms: int
+    turns_max_messages: int
+    turns_max_chars: int
 
     @classmethod
     def load(cls, env=None) -> "OrchestratorConfig":
@@ -156,7 +159,12 @@ class OrchestratorConfig:
         never falls into a number). The release policy is validated against
         the implemented set before the run: an unimplemented value raises
         ``ValueError`` naming the knob, the value and the not-implemented
-        reason — the run surface answers 503 (``run_surface_unconfigured``)."""
+        reason — the run surface answers 503 (``run_surface_unconfigured``).
+        The turns bounds are the EXCEPTION: server configuration with
+        SHIPPED DEFAULTS (``AGENT_TURNS_MAX_MESSAGES`` 8 — four exchanges —
+        ``AGENT_TURNS_MAX_CHARS`` 12000), read tolerantly; a read below 1
+        falls back to the default (a zero or negative bound would truncate
+        every history to nothing)."""
         source = os.environ if env is None else env
         failed: list[str] = []
         max_steps = required_positive_int(source, "AGENT_RUN_MAX_STEPS", failed)
@@ -181,6 +189,12 @@ class OrchestratorConfig:
                 f"(implemented: {', '.join(sorted(IMPLEMENTED_POLICIES))}) — verification runs on every "
                 "governed run; no policy value disables it"
             )
+        turns_max_messages = _env_int(source, "AGENT_TURNS_MAX_MESSAGES", 8)
+        if turns_max_messages < 1:
+            turns_max_messages = 8
+        turns_max_chars = _env_int(source, "AGENT_TURNS_MAX_CHARS", 12000)
+        if turns_max_chars < 1:
+            turns_max_chars = 12000
         return cls(
             max_steps=max_steps,
             max_model_calls=max_model_calls,
@@ -194,6 +208,8 @@ class OrchestratorConfig:
             system_prompt=str(source.get("AGENT_RUN_SYSTEM_PROMPT", "")).strip() or PRODUCTION_SYSTEM_PROMPT,
             verdict_policy=verdict_policy,
             judge_timeout_ms=judge_timeout_ms,
+            turns_max_messages=turns_max_messages,
+            turns_max_chars=turns_max_chars,
         )
 
     def budget_for(self, deadline_ms: int) -> RunBudget:
@@ -218,13 +234,20 @@ class AgentRunRequest:
     services that validate their own callers. ``language`` is the UI locale
     the caller asked the answer in (optional): the orchestrator does not
     answer in it — the BFF's translation leg does — and records it on the
-    usage record so the leg's pairing needs nothing outside the record."""
+    usage record so the leg's pairing needs nothing outside the record.
+    ``turns`` is the bounded prior dialogue (plain dicts of role/content,
+    the loop's message shape): the orchestrator re-bounds it server-side
+    before the run — the request's shape is the BFF's optimization, the
+    deployment's bounds are the authority. The field goes LAST: the
+    dataclass is frozen with defaulted fields only after the required
+    ones, and a defaulted field mid-class is a ``TypeError`` at import."""
 
     question: str
     deadline_ms: int
     context: CallerContext
     bearer: str | None = None
     language: str | None = None
+    turns: tuple[dict, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.question, str) or not self.question.strip():
@@ -503,7 +526,11 @@ class RequestOrchestrator:
                 bearer=request.bearer,
             )
             # The dispatcher is the core's tool dispatch: the runtime reaches
-            # the corpus through it and through nothing else.
+            # the corpus through it and through nothing else. The turns are
+            # RE-BOUNDED here — the service's re-bound is authoritative on
+            # every request (the BFF's trim is an optimization only): the
+            # deployment's bounds, not the request's shape, decide what the
+            # run carries.
             inputs = build_run_inputs(
                 question=request.question,
                 instruction=self._config.system_prompt,
@@ -513,6 +540,11 @@ class RequestOrchestrator:
                 emitter=emitter,
                 model_client=self._model_client,
                 verifier=verifier,
+                turns=apply_turn_bounds(
+                    request.turns,
+                    max_messages=self._config.turns_max_messages,
+                    max_chars=self._config.turns_max_chars,
+                ),
             )
             # The core's governed run: the handshake, the runtime, the
             # delivered text, the verdict and the terminal. The runtime

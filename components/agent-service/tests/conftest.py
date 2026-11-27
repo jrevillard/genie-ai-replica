@@ -253,6 +253,7 @@ class LoopRunner:
         verifier=None,
         instruction="the system prompt",
         execution_versions: dict | None = None,
+        turns: tuple[dict, ...] = (),
     ) -> None:
         self.loop = loop
         self.model = model
@@ -263,6 +264,7 @@ class LoopRunner:
         self.verifier = verifier
         self._instruction = instruction
         self._execution_versions = execution_versions
+        self._turns = turns
 
     async def run(self, question: str):
         """One governed run over the port's inputs."""
@@ -281,6 +283,7 @@ class LoopRunner:
             emitter=self.emitter,
             model_client=self.model,
             verifier=self.verifier,
+            turns=self._turns,
         )
         return await governed_run(
             self.loop,
@@ -693,6 +696,8 @@ def orchestrator_config(**overrides) -> OrchestratorConfig:
         system_prompt="the system prompt",
         verdict_policy="verdict-marked",
         judge_timeout_ms=5000,
+        turns_max_messages=8,
+        turns_max_chars=12000,
     )
     return OrchestratorConfig(**{**values, **overrides})
 

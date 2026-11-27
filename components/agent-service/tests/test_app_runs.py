@@ -185,6 +185,62 @@ def test_a_malformed_request_answers_422(monkeypatch, broken_body):
 
 
 # ---------------------------------------------------------------------
+# The turns: the bounded prior dialogue riding the request body
+# ---------------------------------------------------------------------
+
+
+def test_turns_accept_a_well_formed_dialogue(tmp_path, monkeypatch):
+    grounded_script = multihop_turns(judge_reply='{"verdict": "grounded"}')
+    monkeypatch.setattr(app_module, "_RUNTIME", _runtime(ScriptedLoopModel(grounded_script), tmp_path))
+    with TestClient(app_module.app) as client:
+        response = client.post(
+            "/v1/runs",
+            json={
+                "question": "q",
+                "deadline_ms": 1000,
+                "context": CONTEXT,
+                "turns": [
+                    {"role": "user", "content": "what is the policy?"},
+                    {"role": "assistant", "content": "it is in the handbook."},
+                ],
+            },
+        )
+        assert response.status_code == 200
+
+
+@pytest.mark.parametrize(
+    "turns",
+    [
+        [{"role": "tool", "content": "x"}],  # a tool message is not a dialogue turn
+        [{"role": "user", "content": "  "}],  # whitespace-only is empty
+        [{"role": "user", "content": "x", "name": "extra"}],  # extra="forbid" per turn
+        [{"role": "user", "content": f"t{i}"} for i in range(65)],  # over the request ceiling
+    ],
+)
+def test_malformed_turns_are_a_422(turns):
+    with TestClient(app_module.app) as client:
+        response = client.post(
+            "/v1/runs",
+            json={
+                "question": "q",
+                "deadline_ms": 1000,
+                "context": CONTEXT,
+                "turns": turns,
+            },
+        )
+        assert response.status_code == 422
+
+
+def test_turns_default_to_empty(tmp_path, monkeypatch):
+    """A request without turns runs exactly as today: the absence pin."""
+    grounded_script = multihop_turns(judge_reply='{"verdict": "grounded"}')
+    monkeypatch.setattr(app_module, "_RUNTIME", _runtime(ScriptedLoopModel(grounded_script), tmp_path))
+    with TestClient(app_module.app) as client:
+        response = client.post("/v1/runs", json={"question": "q", "deadline_ms": 1000, "context": CONTEXT})
+        assert response.status_code == 200
+
+
+# ---------------------------------------------------------------------
 # The stream: the seam envelope, then the terminal usage record
 # ---------------------------------------------------------------------
 

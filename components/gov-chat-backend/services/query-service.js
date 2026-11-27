@@ -70,6 +70,13 @@ function pickUserText(messages, explicit) {
 // authoritatively, this trim keeps the payload small. No other validation
 // lives here — a value the service would reject is the service's 422, not
 // a re-implementation of its rule.
+//
+// The exclusion ASSUMES the current question IS the last user-role entry
+// (the deployed invariant: the query record is built with the question in
+// `messages` before the run dispatches). A caller whose `userQuestion`
+// names a text that is NOT in `messages` would have its newest PRIOR turn
+// excluded instead — accepted: the only caller is this BFF, which always
+// persists the question first.
 function buildConversationTurns(messages, { maxMessages = 8, maxChars = 12000 } = {}) {
   if (!Array.isArray(messages)) return [];
   let currentQuestionIndex = -1;
@@ -104,8 +111,11 @@ function buildConversationTurns(messages, { maxMessages = 8, maxChars = 12000 } 
 // service's re-bound is authoritative, these only size the payload.
 function turnsBounds() {
   return {
-    maxMessages: parsePositiveInt(process.env.AGENT_TURNS_MAX_MESSAGES, 8),
-    maxChars: parsePositiveInt(process.env.AGENT_TURNS_MAX_CHARS, 12000)
+    // min: 1 mirrors the service-side contract (a read below 1 falls back to
+    // the default): "0" must not drain the dialogue here while the service
+    // would honour its own default.
+    maxMessages: parsePositiveInt(process.env.AGENT_TURNS_MAX_MESSAGES, 8, { min: 1 }),
+    maxChars: parsePositiveInt(process.env.AGENT_TURNS_MAX_CHARS, 12000, { min: 1 })
   };
 }
 

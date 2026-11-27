@@ -48,6 +48,14 @@ truncated.**
 - Positive: the wire change is ADDITIVE — the field is optional with
   defaults, so an older BFF that never sends `turns` runs unchanged; the
   contract's §1 records the row and the truncation rule.
+- Upgrade order: the REVERSE direction is a hard failure — an older
+  agent-service (no `turns` field, `extra="forbid"`) 422s every run body
+  that carries turns. The agent-service must roll BEFORE or WITH the BFF;
+  the pair is deployed as one release, so the window is a rolling-update
+  interval only.
+- Neutral: `extra="forbid"` still refuses every unknown field — `plan` and
+  `resume` (the pipelines' remaining request fields) stay refused until
+  the pipelines slice; only the `turns` bullet of §8 is resolved.
 - Neutral: `extra="forbid"` still refuses every unknown field — `plan` and
   `resume` (the pipelines' remaining request fields) stay refused until
   the pipelines slice; only the `turns` bullet of §8 is resolved.

@@ -2093,6 +2093,19 @@ describe('QueryService', () => {
         delete process.env.AGENT_TURNS_MAX_CHARS;
       }
     });
+
+    it('a read below one falls back to the default — the service-side contract', () => {
+      // "0" must not drain the dialogue: the service honours its default for
+      // a sub-1 read, and the pre-trim mirrors that contract.
+      process.env.AGENT_TURNS_MAX_MESSAGES = '0';
+      process.env.AGENT_TURNS_MAX_CHARS = '0';
+      try {
+        expect(queryService.turnsBounds()).toEqual({ maxMessages: 8, maxChars: 12000 });
+      } finally {
+        delete process.env.AGENT_TURNS_MAX_MESSAGES;
+        delete process.env.AGENT_TURNS_MAX_CHARS;
+      }
+    });
   });
 });
 

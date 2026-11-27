@@ -52,6 +52,7 @@ from capabilities.contract import CallerContext, OperationBudget
 from capabilities.model import LoopModelClient
 from noagent.config import required_positive_float, required_positive_int, tolerant_positive_int
 from noagent.lane import Lane, LaneBusyError
+from pipelines.driver import PipelineDriver, build_executors, resolve_pipeline
 from preparation.config import PreparationConfig
 from preparation.prepare import QueryPreparer
 from preparation.registry import LanguageRegistry
@@ -235,7 +236,9 @@ class AgentRunRequest:
     ``turns`` is the bounded prior dialogue (plain dicts of role/content,
     the loop's message shape): the orchestrator re-bounds it server-side
     before the run — the request's shape is the BFF's optimization, the
-    deployment's bounds are the authority. The field goes LAST: the
+    deployment's bounds are the authority. ``plan`` names a pipeline
+    (optional): ``None`` is a simple run, an unknown name is the build
+    failure the honest terminal reports. The field goes LAST: the
     dataclass is frozen with defaulted fields only after the required
     ones, and a defaulted field mid-class is a ``TypeError`` at import."""
 
@@ -245,6 +248,7 @@ class AgentRunRequest:
     bearer: str | None = None
     language: str | None = None
     turns: tuple[dict, ...] = ()
+    plan: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.question, str) or not self.question.strip():
@@ -281,7 +285,9 @@ class RunUsageRecord:
     ``preparation_status``) record through it);
     ``injection_findings`` — how many injection attempts the run's taint
     scan recorded (an attempt is a counted finding, the content
-    still passed as data).
+    still passed as data); ``pipeline_id`` — the plan the request named
+    (``None`` for a simple run, the request's raw string on a build
+    failure).
     """
 
     run_id: str
@@ -299,6 +305,7 @@ class RunUsageRecord:
     preparation_status: str | None = None
     abstention_reason: str | None = None
     injection_findings: int = 0
+    pipeline_id: str | None = None
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -481,6 +488,10 @@ class RequestOrchestrator:
             )
 
         try:
+            # The plan resolves FIRST: an unknown name is a build failure
+            # like any other — the honest terminal below, no stream side
+            # door (ADR agentic-006 §2). ``None`` is a simple run.
+            pipeline = resolve_pipeline(request.plan)
             # The runtime is wired INSIDE the try, with the per-request
             # assembly: the record names the runtime, and the record rides
             # the run-start handshake. A wiring defect (a factory that
@@ -543,6 +554,16 @@ class RequestOrchestrator:
                     max_chars=self._config.turns_max_chars,
                 ),
             )
+            # A resolved plan REPLACES the loop runtime: the pipeline is
+            # the runtime the envelope drives (the port face — the
+            # handshake, the delivery, the verification and the terminal
+            # stay the envelope's). The swap lands AFTER the inputs (the
+            # executors bind them at wiring time) and BEFORE the governed
+            # run; ``execution_versions`` stays keyed on the UNDERLYING
+            # runtime's id — it names the model-serving runtime, not the
+            # pipeline shape.
+            if pipeline is not None:
+                runtime = PipelineDriver(pipeline, build_executors(inputs, self._model_client, verifier, registry))
             # The core's governed run: the handshake, the runtime, the
             # delivered text, the verdict and the terminal. The runtime
             # emits no event of its own.
@@ -637,4 +658,5 @@ class RequestOrchestrator:
             preparation_status=preparation_statuses[0] if preparation_statuses else None,
             abstention_reason=abstention_reasons[0] if abstention_reasons else None,
             injection_findings=monitor.injection_findings,
+            pipeline_id=request.plan,
         )

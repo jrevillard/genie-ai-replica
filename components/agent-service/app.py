@@ -108,7 +108,11 @@ class RunRequestBody(BaseModel):
     here, because the bound is TUNABLE (``AGENT_TURNS_MAX_MESSAGES``) and a
     static ceiling would 422 the very dialogues the operator asked to
     carry. No budget value rides the request: budgets are server
-    configuration."""
+    configuration. ``plan`` names a pipeline (ADR agentic-006 §2); absent
+    means a simple run — today's behavior; an unknown or empty plan ends
+    with ``run_error`` through the build-failure path — ONE terminal for
+    every bad plan, no 422 side door (the wire contract states no bounds;
+    none is invented here)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -118,6 +122,7 @@ class RunRequestBody(BaseModel):
     bearer: str | None = None
     language: str | None = Field(default=None, max_length=32)
     turns: tuple[TurnItem, ...] = ()
+    plan: str | None = Field(default=None)
 
     @field_validator("question")
     @classmethod
@@ -396,6 +401,7 @@ async def runs(body: RunRequestBody):
             bearer=body.bearer,
             language=body.language,
             turns=tuple(t.model_dump() for t in body.turns),
+            plan=body.plan,
         )
         return StreamingResponse(
             _run_stream(runtime, request, admit_ctx),

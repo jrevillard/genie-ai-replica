@@ -341,6 +341,7 @@ def test_a_completed_run_answers_the_usage_record_of_the_shared_counters(tmp_pat
         "preparation_status",
         "abstention_reason",
         "injection_findings",
+        "pipeline_id",
     }
     assert [event.kind.value for event in events][-1] == "run_finished"
     # The verdict lands before the terminal, and the governed run's verdict
@@ -680,3 +681,36 @@ def test_a_custom_runtime_is_driven_and_named_in_the_execution_version_record(tm
     assert runtime.calls == 1
     assert record.outcome == OUTCOME_ANSWERED
     assert events[0].payload["execution_versions"]["runtime"]["id"] == "custom-runtime-under-test"
+
+
+# ---------------------------------------------------------------------
+# The plan: resolution, the build-failure path, the record's pipeline_id
+# ---------------------------------------------------------------------
+
+
+def test_unknown_plan_takes_the_build_failure_path(tmp_path):
+    async def _scenario():
+        events: list[AgentEvent] = []
+        orchestrator, _, _ = _orchestrator(ScriptedLoopModel(multihop_turns()), fake_port(), tmp_path)
+        record = await orchestrator.run(_request(plan="no_such_plan"), sink=events.append)
+        assert record.outcome == OUTCOME_ERROR
+        assert "no_such_plan" in record.error
+        kinds = [event.kind.value for event in events]
+        assert kinds[0] == "run_started"
+        assert kinds[-1] == "run_error"
+        assert record.as_dict()["pipeline_id"] == "no_such_plan"
+
+    asyncio.run(_scenario())
+
+
+def test_the_record_carries_pipeline_id_and_simple_runs_carry_none(tmp_path):
+    async def _scenario():
+        events: list[AgentEvent] = []
+        orchestrator, _, _ = _orchestrator(
+            ScriptedLoopModel(multihop_turns(judge_reply='{"verdict": "grounded"}')), fake_port(), tmp_path
+        )
+        record = await orchestrator.run(_request(plan=None), sink=events.append)
+        assert record.outcome == OUTCOME_ANSWERED
+        assert record.as_dict()["pipeline_id"] is None
+
+    asyncio.run(_scenario())

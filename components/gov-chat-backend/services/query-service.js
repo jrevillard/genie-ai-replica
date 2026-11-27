@@ -99,10 +99,18 @@ function buildConversationTurns(messages, { maxMessages, maxChars }) {
     if (typeof m.content !== 'string' || !m.content.trim()) continue;
     dialogue.push({ role: m.role, content: m.content });
   }
-  let bounded =
-    maxMessages > 0 && dialogue.length > maxMessages ? dialogue.slice(dialogue.length - maxMessages) : dialogue;
+  let bounded = dialogue;
+  if (maxMessages > 0 && dialogue.length > maxMessages) {
+    bounded = dialogue.slice(dialogue.length - maxMessages);
+  } else if (maxMessages <= 0) {
+    // the service returns () for a sub-1 message bound — the mirror here
+    bounded = [];
+  }
+  // the SAME floor the service's apply_turn_bounds keeps: the most recent
+  // turn survives a char drain — a single oversized turn must not erase the
+  // whole history.
   let totalChars = bounded.reduce((sum, turn) => sum + turn.content.length, 0);
-  while (bounded.length > 0 && totalChars > maxChars) {
+  while (bounded.length > 1 && totalChars > maxChars) {
     totalChars -= bounded[0].content.length;
     bounded = bounded.slice(1);
   }
@@ -110,8 +118,10 @@ function buildConversationTurns(messages, { maxMessages, maxChars }) {
 }
 
 // The BFF-side bounds for the turns pre-trim — the SAME defaults the agent
-// service ships (AGENT_TURNS_MAX_MESSAGES / AGENT_TURNS_MAX_CHARS); the
-// service's re-bound is authoritative, these only size the payload.
+// service ships (AGENT_TURNS_MAX_MESSAGES / AGENT_TURNS_MAX_CHARS; the
+// defaults' documented home: docs/agentic-wire-contract.md §1 — change both
+// sides together); the service's re-bound is authoritative, these only size
+// the payload.
 function turnsBounds() {
   return {
     // min: 1 mirrors the service-side contract (a read below 1 falls back to

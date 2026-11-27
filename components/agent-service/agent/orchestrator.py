@@ -162,9 +162,10 @@ class OrchestratorConfig:
         reason — the run surface answers 503 (``run_surface_unconfigured``).
         The turns bounds are the EXCEPTION: server configuration with
         SHIPPED DEFAULTS (``AGENT_TURNS_MAX_MESSAGES`` 8 — four exchanges —
-        ``AGENT_TURNS_MAX_CHARS`` 12000), read tolerantly; a read below 1
-        falls back to the default (a zero or negative bound would truncate
-        every history to nothing)."""
+        ``AGENT_TURNS_MAX_CHARS`` 12000; the defaults' documented home:
+        ``docs/agentic-wire-contract.md`` §1 — change both sides together),
+        read tolerantly; a read below 1 falls back to the default (a zero
+        or negative bound would truncate every history to nothing)."""
         source = os.environ if env is None else env
         failed: list[str] = []
         max_steps = required_positive_int(source, "AGENT_RUN_MAX_STEPS", failed)

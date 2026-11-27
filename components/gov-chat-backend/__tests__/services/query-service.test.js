@@ -2053,6 +2053,20 @@ describe('QueryService', () => {
       expect(turns[turns.length - 1].content).toBe('c11');
     });
 
+    it('the most recent turn survives a char drain — the floor', () => {
+      // the same floor the service's apply_turn_bounds keeps: a single
+      // oversized turn must not erase the whole history
+      const turns = queryService.buildConversationTurns(
+        [
+          { role: 'user', content: 'L'.repeat(12000) },
+          { role: 'assistant', content: 'ok' },
+          { role: 'user', content: 'the current question' }
+        ],
+        { maxMessages: 8, maxChars: 12000 }
+      );
+      expect(turns).toEqual([{ role: 'assistant', content: 'ok' }]);
+    });
+
     it('drops from the oldest end when the chars bound is exceeded', () => {
       // The chars rule mirrored from the service's apply_turn_bounds: keep the
       // most recent, then drop from the OLDEST end while the total content

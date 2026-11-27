@@ -307,6 +307,20 @@ def test_apply_turn_bounds_drops_from_the_oldest_end_on_chars():
     )
 
 
+def test_apply_turn_bounds_keeps_the_most_recent_turn_over_a_char_drain():
+    """The floor: a single oversized turn drains the OLDER turns only — the
+    most recent survives (a run whose whole history drained to nothing lost
+    the dialogue the run needs)."""
+    from agent.runtime import apply_turn_bounds
+
+    bounded = apply_turn_bounds(
+        ({"role": "user", "content": "L" * 12000}, {"role": "assistant", "content": "ok"}),
+        max_messages=8,
+        max_chars=12000,
+    )
+    assert bounded == ({"role": "assistant", "content": "ok"},)
+
+
 def test_the_registry_definitions_reach_the_model_call_verbatim():
     model = ScriptedLoopModel(MULTI_HOP_TURNS)
     loop, _, _ = _loop(model)

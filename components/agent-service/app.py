@@ -103,9 +103,12 @@ class RunRequestBody(BaseModel):
     records it on the usage record; the BFF's translation leg translates
     on the same terms as any answer). ``turns`` is the bounded prior
     dialogue (user/assistant, plain text): the service re-bounds it
-    server-authoritatively, so a long-but-valid history is truncated,
-    never a 422 — the 64-item ceiling refuses only a malformed burst. No
-    budget value rides the request: budgets are server configuration."""
+    server-authoritatively (``apply_turn_bounds`` at the orchestrator), so
+    a long-but-valid history is TRUNCATED, never refused — no item ceiling
+    here, because the bound is TUNABLE (``AGENT_TURNS_MAX_MESSAGES``) and a
+    static ceiling would 422 the very dialogues the operator asked to
+    carry. No budget value rides the request: budgets are server
+    configuration."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -114,7 +117,7 @@ class RunRequestBody(BaseModel):
     context: CallerContext
     bearer: str | None = None
     language: str | None = Field(default=None, max_length=32)
-    turns: tuple[TurnItem, ...] = Field(default=(), max_length=64)
+    turns: tuple[TurnItem, ...] = ()
 
     @field_validator("question")
     @classmethod

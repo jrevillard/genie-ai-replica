@@ -56,9 +56,6 @@ truncated.**
 - Neutral: `extra="forbid"` still refuses every unknown field — `plan` and
   `resume` (the pipelines' remaining request fields) stay refused until
   the pipelines slice; only the `turns` bullet of §8 is resolved.
-- Neutral: `extra="forbid"` still refuses every unknown field — `plan` and
-  `resume` (the pipelines' remaining request fields) stay refused until
-  the pipelines slice; only the `turns` bullet of §8 is resolved.
 - Future: the S6 paused-reply rides `turns` unchanged — a free-text reply
   that answers a paused question is an ordinary turn (design §7.3); this
   record's shape needs no further wire change when that slice lands.

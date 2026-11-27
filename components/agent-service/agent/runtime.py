@@ -204,11 +204,13 @@ def apply_turn_bounds(turns: tuple[dict, ...], *, max_messages: int, max_chars: 
     recent ``max_messages`` turns; then the character bound — drop from
     the OLDEST end while the total content characters exceed
     ``max_chars``. The BFF pre-trims with the same rule to keep payloads
-    small; this function is the authority.
+    small; this function is the authority. One FLOOR: the most recent turn
+    always survives — a single oversized turn drains the OLDER turns only,
+    never the whole history (the run's whole point is the dialogue).
     """
 
     bounded = tuple(turns[-max_messages:]) if max_messages > 0 else ()
-    while bounded and sum(len(t["content"]) for t in bounded) > max_chars:
+    while len(bounded) > 1 and sum(len(t["content"]) for t in bounded) > max_chars:
         bounded = bounded[1:]
     return bounded
 

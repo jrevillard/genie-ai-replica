@@ -197,10 +197,7 @@ def test_turns_accept_a_well_formed_dialogue(tmp_path, monkeypatch):
     # BOTH mutations: the re-bound dropped at the orchestrator (the raw ten
     # would arrive) and the turns pass-through dropped at the request
     # construction (nothing would arrive between system and question).
-    turns = [
-        {"role": "user" if i % 2 == 0 else "assistant", "content": f"t{i}"}
-        for i in range(10)
-    ]
+    turns = [{"role": "user" if i % 2 == 0 else "assistant", "content": f"t{i}"} for i in range(10)]
     with TestClient(app_module.app) as client:
         response = client.post(
             "/v1/runs",
@@ -218,9 +215,26 @@ def test_turns_accept_a_well_formed_dialogue(tmp_path, monkeypatch):
         # loop's messages between the system instruction and the question.
         # The scripted model captured the FIRST model request.
         assert model.requests[0]["messages"][1:-1] == [
-            {"role": "user" if i % 2 == 0 else "assistant", "content": f"t{i}"}
-            for i in range(2, 10)
+            {"role": "user" if i % 2 == 0 else "assistant", "content": f"t{i}"} for i in range(2, 10)
         ]
+
+
+def test_a_65_turn_history_is_truncated_not_refused(tmp_path, monkeypatch):
+    # NO item ceiling at the request surface: the bound is TUNABLE
+    # (AGENT_TURNS_MAX_MESSAGES) and truncation is authoritative — a
+    # 65-turn dialogue is served (truncated to the shipped 8), never 422'd.
+    model = ScriptedLoopModel(multihop_turns(judge_reply='{"verdict": "grounded"}'))
+    monkeypatch.setattr(app_module, "_RUNTIME", _runtime(model, tmp_path))
+    turns = [{"role": "user" if i % 2 == 0 else "assistant", "content": f"t{i}"} for i in range(65)]
+    with TestClient(app_module.app) as client:
+        response = client.post(
+            "/v1/runs", json={"question": "q", "deadline_ms": 1000, "context": CONTEXT, "turns": turns}
+        )
+        assert response.status_code == 200
+        bounded = model.requests[0]["messages"][1:-1]
+        assert len(bounded) == 8
+        assert bounded[0]["content"] == "t57"  # the oldest dropped are the FIRST
+        assert bounded[-1]["content"] == "t64"  # the most recent survives
 
 
 @pytest.mark.parametrize(
@@ -229,7 +243,6 @@ def test_turns_accept_a_well_formed_dialogue(tmp_path, monkeypatch):
         [{"role": "tool", "content": "x"}],  # a tool message is not a dialogue turn
         [{"role": "user", "content": "  "}],  # whitespace-only is empty
         [{"role": "user", "content": "x", "name": "extra"}],  # extra="forbid" per turn
-        [{"role": "user", "content": f"t{i}"} for i in range(65)],  # over the request ceiling
     ],
 )
 def test_malformed_turns_are_a_422(turns):

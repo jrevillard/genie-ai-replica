@@ -2157,12 +2157,13 @@ export default {
       repos: {
         reason: {
           not_ingested: 'Not ingested — publish it and let the drain finish',
-          no_head: 'No vectorized head yet',
           not_in_carrier: 'Not in this context’s carrier'
         },
         note: {
+          no_head: 'No vectorized head yet',
           serving: 'Serving — retract it first for a stable measurement'
-        }
+        },
+        currentUnavailable: 'The current repository cannot be measured'
       },
       grounding: {
         note: '{kept} of {requested} questions grounded — {discarded} could not be tied to the evaluated corpus (re-asked {rounds} round(s))'

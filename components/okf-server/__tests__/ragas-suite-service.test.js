@@ -337,7 +337,12 @@ describe('beginSuiteGeneration / getSuite', () => {
       expect(Object.keys(__mockDb._stores.okf_head_test_runs || {})).toHaveLength(0);
     });
 
-    it('refuses a pick whose vectorized head was never built', async () => {
+    it('does NOT refuse a pick whose vectorized head was never built — it is a note', async () => {
+      // The head is built BEST-EFFORT at publish (a TEI outage must not
+      // block the publish) and the corpus build never reads it, so a
+      // headless repository still has a buildable corpus. Refusing here
+      // would block a generation the system CAN do; the operator is told
+      // instead (the retriever cannot route what it cannot head).
       repositoryService.getById.mockImplementation(async (rid) => ({
         _key: rid,
         repo_id: rid,
@@ -345,11 +350,11 @@ describe('beginSuiteGeneration / getSuite', () => {
         version: 3,
         ingested_version: 3,
         ingested_at: '2026-11-01T00:00:00.000Z',
-        head: { version: 42 } // no vector → no_head
+        head: { version: 42 } // no vector → a no_head NOTE
       }));
-      await expect(svc.beginSuiteGeneration('me', { repo_ids: ['me'] }, {})).rejects.toMatchObject({
-        code: 'RAGAS_REPO_UNAVAILABLE'
-      });
+      const begun = await svc.beginSuiteGeneration('me', { repo_ids: ['me'], testset_size: 1 }, {});
+      await begun.done;
+      expect(begun.suite_key).toBeTruthy();
     });
 
     it('the refusal NAMES the repository and its reason', async () => {

@@ -3639,12 +3639,13 @@ export default {
       repos: {
         reason: {
           not_ingested: 'Não ingerido — publique-o e deixe a ingestão terminar',
-          no_head: 'Ainda sem cabeça vetorizada',
           not_in_carrier: 'Fora do portador deste contexto'
         },
         note: {
+          no_head: 'Ainda sem cabeça vetorizada',
           serving: 'Em serviço — retire-o primeiro para uma medição estável'
-        }
+        },
+        currentUnavailable: 'O repositório atual não pode ser medido'
       },
       grounding: {
         note: '{kept} de {requested} perguntas ancoradas — {discarded} não puderam ser vinculadas ao corpus avaliado (novo pedido: {rounds} rodada(s))'

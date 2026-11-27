@@ -1069,9 +1069,11 @@ describe('list summary projection (#2191 — 5.2 MB → KB)', () => {
     expect(item.availability).toBeTruthy();
     expect(item.availability.repo_id).toBe('r1');
     // The seeded row carries a head WITHOUT a vector — the head was never
-    // built, so the repository cannot serve as a corpus member.
-    expect(item.availability.available).toBe(false);
-    expect(item.availability.reason).toBe('no_head');
+    // built, so the repository is still MEASURABLE (the corpus build never
+    // reads the head) but the operator is told.
+    expect(item.availability.available).toBe(true);
+    expect(item.availability.reason).toBeNull();
+    expect(item.availability.note).toBe('no_head');
   });
 
   test('a drained repository with a BUILT head is available on the card (#2202)', async () => {

@@ -1195,22 +1195,33 @@ async function beginSuiteGeneration(repoId, payload = {}, opts = {}) {
   } else {
     repoIds = normalizeRepoIds(repoId, payload.repo_ids);
   }
-  const repoDocs = [];
+  const repoCards = [];
   for (const rid of repoIds) {
     // 404 now, not mid-poll
-    repoDocs.push(await repositoryService.getById(rid, { authz: opts.authz }));
+    const doc = await repositoryService.getById(rid, { authz: opts.authz });
+    // Only the fields the verdict reads are kept: the full document
+    // carries the head's per_field map (~143 KB) and its embedding
+    // vector (~19 KB) per repository, and the verdict needs neither.
+    // The vector is replaced by its LENGTH — the same shape #2191's
+    // projection uses, so one predicate answers both.
+    repoCards.push({
+      repo_id: doc.repo_id,
+      name: doc.name,
+      ingested_version: doc.ingested_version,
+      ingested_at: doc.ingested_at,
+      lifecycle_state: doc.lifecycle_state,
+      head: doc.head ? { vector: Array.isArray(doc.head.vector) ? doc.head.vector.length : doc.head.vector } : undefined
+    });
   }
   // #2202 — the AVAILABILITY gate, UP FRONT. The corpus build SKIPS a
   // repository with no chunks (`if (!total) continue;`), so a pick that
-  // was never drained (or never got a head) used to vanish from the
-  // measurement SILENTLY: the suite was minted over a smaller corpus than
-  // the operator named, and the shortfall surfaced later as a coverage
-  // number nobody asked for. The refusal names the repository and the
-  // reason, and it happens BEFORE any suite doc exists — the same
-  // discipline the pairing gate follows on the run path.
-  const measured = binding ? binding.repos || (binding.carrier && binding.carrier.repos) || [] : [];
-  const carrier = measured.length ? { repo_ids: measured.map((r) => r.repo_id) } : null;
-  const availability = availabilityService.assessAll(repoDocs, { carrier });
+  // was never drained used to vanish from the measurement SILENTLY: the
+  // suite was minted over a smaller corpus than the operator named, and
+  // the shortfall surfaced later as a coverage number nobody asked for.
+  // The refusal names the repository and the reason, and it happens BEFORE
+  // any suite doc exists — the same discipline the pairing gate follows
+  // on the run path.
+  const availability = availabilityService.assessAll(repoCards);
   const unavailable = availabilityService.unavailable(availability);
   if (unavailable.length) {
     logger.info('ragas-suite.generate.repo_unavailable', {

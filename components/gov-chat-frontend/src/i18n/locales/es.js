@@ -3652,12 +3652,13 @@ export default {
       repos: {
         reason: {
           not_ingested: 'No ingerido: publícalo y deja que la ingesta termine',
-          no_head: 'Aún no tiene cabeza vectorizada',
           not_in_carrier: 'Fuera del portador de este contexto'
         },
         note: {
+          no_head: 'Aún no tiene cabeza vectorizada',
           serving: 'En servicio: retíralo primero para una medición estable'
-        }
+        },
+        currentUnavailable: 'El repositorio actual no se puede medir'
       },
       grounding: {
         note: '{kept} de {requested} preguntas ancladas — {discarded} no pudieron vincularse al corpus evaluado (reintentos: {rounds} ronda(s))'

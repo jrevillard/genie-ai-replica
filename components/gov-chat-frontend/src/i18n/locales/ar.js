@@ -3566,12 +3566,13 @@ export default {
       repos: {
         reason: {
           not_ingested: 'لم يتم الاستيعاب — انشره ودع الاستخراج يكمل',
-          no_head: 'لا يوجد رأس متجهي بعد',
           not_in_carrier: 'ليس ضمن حامل هذا السياق'
         },
         note: {
+          no_head: 'لا يوجد رأس متجهي بعد',
           serving: 'في الخدمة — اسحبه أولاً لقياس مستقر'
-        }
+        },
+        currentUnavailable: 'لا يمكن قياس المستودع الحالي'
       },
       grounding: {
         note: 'تم تثبيت {kept} من {requested} أسئلة — تعذّر ربط {discarded} بالمتن المُقيَّم (إعادة طلب: {rounds})'

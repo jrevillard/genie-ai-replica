@@ -15,27 +15,36 @@
 // the same discipline the pairing gate already follows), and the panel
 // renders the SAME verdict on the row.
 //
-// THE REASONS (the vocabulary the panel shows and the server refuses
-// with):
+// THE VERDICT (three parts, each with its own honest weight):
 //
-//   not_ingested    — the repository was never drained: its concepts are
-//                     not in a graph, so there is no corpus to measure.
-//                     The generation path already refuses this shape with
-//                     NO_CORPUS ("publish and let ingestion drain first").
-//   no_head         — drained, but the vectorized head was never built:
-//                     the retriever has no gate vector for it, so nothing
-//                     it holds can be routed or retrieved.
-//   not_in_carrier  — a context is bound and this repository is not in
-//                     that context's carrier: the measurement would span
-//                     a corpus the context does not name.
-//   serving         — the repository is SERVING: its graph is the live,
-//                     versioned one and its content is READ ONLY (the
-//                     codebase's own rule — a serving repo refuses every
-//                     content change with 409 REPO_READ_ONLY, "retract it
-//                     to change"). It is NOT a block: measuring the live
-//                     corpus is exactly what a benchmark of the live
-//                     system is for. It is a NOTE, so the operator can
-//                     retract it if they want a stable corpus instead.
+//   available + reason — the BLOCKING answer. A corpus member must be
+//     DRAINED: its concepts must live in a graph, or the corpus build
+//     skips it (`if (!total) continue;`) and the suite is silently minted
+//     over a smaller corpus than the operator named.
+//       not_ingested — the repository was never drained.
+//
+//   note — an ADVISORY fact about a repository that IS measurable:
+//     no_head — drained, but the vectorized head was never built. The
+//     head is built BEST-EFFORT at publish and on every frontmatter
+//     update (a TEI outage must not block the publish), so a serving
+//     repository legitimately has none — and the corpus build never
+//     reads it, so this does NOT block a buildable generation. The
+//     operator is told, because the RETRIEVER cannot route that
+//     repository's content, so its questions cannot be scored.
+//
+//   serving — a FACT, not advice: the repository's graph is live and its
+//     content read only (the codebase's own rule — a serving repo
+//     refuses every content change with 409 REPO_READ_ONLY, "retract it
+//     to change"). Measuring the live corpus is what a benchmark of the
+//     live system is FOR, so it never blocks; the panel puts the advice
+//     where it is actionable (the repository under test).
+//
+// The CONTEXT question — "is this repository in the bound context's
+// carrier?" — is NOT answered here: it is not a property of the
+// repository. The server answers it with the pairing tiers (a run whose
+// subject is outside the carrier is refused 409 UNDER_TEST_OUT_OF_CARRIER)
+// and the panel answers it for the picker, where the bound context is
+// known (the context surface's carrier).
 //
 // The panel and the server must never disagree about a repository, so the
 // verdict is computed HERE, on the server, and travels on the repository
@@ -49,10 +58,15 @@
  * (a silent gap in the very surface that exists to close silent gaps).
  */
 const REASONS = {
-  NOT_INGESTED: 'not_ingested',
-  NO_HEAD: 'no_head',
-  NOT_IN_CARRIER: 'not_in_carrier',
-  SERVING: 'serving'
+  NOT_INGESTED: 'not_ingested'
+};
+
+/**
+ * The ADVISORY notes — facts about a measurable repository that the
+ * operator should know. Closed set, same reason.
+ */
+const NOTES = {
+  NO_HEAD: 'no_head'
 };
 
 /**
@@ -93,47 +107,44 @@ function isIngested(repo) {
  * Is this repository SERVING — its graph promoted to the live, versioned
  * name and its content read only?
  *
+ * The codebase's own definition (`repository-controller.js`isServingRepo):
+ * drained AND published. The lifecycle service's looser one
+ * (`ingested_version != null`) would call a repository serving after it
+ * was pulled out of service, which is the opposite of the truth.
+ *
  * @param {object} repo
  * @returns {boolean}
  */
 function isServing(repo) {
   if (!repo) return false;
-  if (repo.ingested_graph_name) return true;
-  // A drained repo whose lifecycle says 'publish' is serving even when the
-  // graph name is not on the card (an older registry row).
-  return isIngested(repo) && repo.lifecycle_state === 'publish';
+  return Boolean(repo.ingested_at) && repo.lifecycle_state === 'publish';
 }
 
 /**
  * The verdict for ONE repository.
  *
  * @param {object} repo - the repository card (summary projection or full doc)
- * @param {object} [opts]
- * @param {{repo_ids?: string[]}} [opts.carrier] - the bound context's carrier
- * @returns {{repo_id: string, name: string, available: boolean, reason: string|null, note: string|null}}
+ * @returns {{repo_id: string, name: string, available: boolean, reason: string|null, note: string|null, serving: boolean}}
  */
-function assess(repo, opts = {}) {
-  const carrier = opts.carrier || null;
+function assess(repo) {
   const repoId = (repo && repo.repo_id) || null;
   const name = (repo && repo.name) || repoId;
-  const verdict = { repo_id: repoId, name, available: true, reason: null, note: null };
+  const verdict = {
+    repo_id: repoId,
+    name,
+    available: true,
+    reason: null,
+    note: null,
+    serving: false
+  };
 
-  // The CARRIER gate first: a repository outside the bound context's
-  // carrier is not measurable whatever its own state is, and that is the
-  // most specific answer the operator can be given.
-  if (carrier && Array.isArray(carrier.repo_ids) && !carrier.repo_ids.includes(repoId)) {
-    return { ...verdict, available: false, reason: REASONS.NOT_IN_CARRIER };
-  }
+  // The BLOCKING answer first: not drained means no corpus to measure.
   if (!isIngested(repo)) {
     return { ...verdict, available: false, reason: REASONS.NOT_INGESTED };
   }
-  if (!hasHead(repo)) {
-    return { ...verdict, available: false, reason: REASONS.NO_HEAD };
-  }
-  // Serving is a NOTE, never a block — see the header.
-  if (isServing(repo)) {
-    return { ...verdict, note: REASONS.SERVING };
-  }
+  // The advisory facts about a measurable repository.
+  if (!hasHead(repo)) verdict.note = NOTES.NO_HEAD;
+  verdict.serving = isServing(repo);
   return verdict;
 }
 
@@ -141,11 +152,10 @@ function assess(repo, opts = {}) {
  * The verdicts for a LIST of repositories.
  *
  * @param {Array<object>} repos
- * @param {object} [opts]
- * @returns {Array<{repo_id: string, name: string, available: boolean, reason: string|null, note: string|null}>}
+ * @returns {Array<object>}
  */
-function assessAll(repos, opts = {}) {
-  return (repos || []).map((r) => assess(r, opts));
+function assessAll(repos) {
+  return (repos || []).map((r) => assess(r));
 }
 
 /**
@@ -167,19 +177,20 @@ function unavailable(verdicts) {
  * the repository named and the reason attached, instead of a run that
  * starts, animates, and fails a moment later with the same information.
  *
+ * The message names the CODE alongside the repository so a client can
+ * render its own localized sentence (the panel owns the reason strings);
+ * the details carry the same per-repository reasons.
+ *
  * @param {Array<object>} verdicts - the verdicts of the picked repositories
  * @returns {Error|null}
  */
 function refusalFor(verdicts) {
   const blocked = unavailable(verdicts);
   if (!blocked.length) return null;
-  const detail = blocked
-    .map((v) => `"${v.name || v.repo_id}" (${v.repo_id}) — ${v.reason}`)
-    .join('; ');
+  const detail = blocked.map((v) => `"${v.name || v.repo_id}" (${v.repo_id}) — ${v.reason}`).join('; ');
   const err = new Error(
-    `the benchmark cannot measure ${blocked.length} of the selected repositories: ${detail}. ` +
-      'A benchmark corpus member must be drained, carry a vectorized head, and — when a ' +
-      'context is bound — belong to that context\'s carrier.'
+    `RAGAS_REPO_UNAVAILABLE: ${blocked.length} of the selected repositories cannot be measured — ${detail}. ` +
+      'A benchmark corpus member must be drained: publish it and let the ingestion drain finish.'
   );
   err.code = 'RAGAS_REPO_UNAVAILABLE';
   err.status = 409;
@@ -189,6 +200,7 @@ function refusalFor(verdicts) {
 
 module.exports = {
   REASONS,
+  NOTES,
   assess,
   assessAll,
   unavailable,

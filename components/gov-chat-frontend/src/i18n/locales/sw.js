@@ -3618,12 +3618,13 @@ export default {
       repos: {
         reason: {
           not_ingested: 'Haijumingezwi — chapisha na acha mchakato wa kuingizaji ukamilike',
-          no_head: 'Hakuna kichwa cha vector',
           not_in_carrier: 'Si katika carrier ya muktadha huu'
         },
         note: {
+          no_head: 'Hakuna kichwa cha vector',
           serving: 'Inahudumia — iondoe kwanza ili kupima thabiti'
-        }
+        },
+        currentUnavailable: 'Hakiki hazina hawezi kupimwa'
       },
       grounding: {
         note: 'maswali {kept} kati ya {requested} yamegundwa — {discarded} hayakuweza kuhusishwa na mkusanyiko uliopimwa (kombora tena: {rounds})'

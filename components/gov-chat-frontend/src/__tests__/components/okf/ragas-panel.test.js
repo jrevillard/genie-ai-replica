@@ -1901,19 +1901,40 @@ describe('RagasPanel repo availability (#2202)', () => {
           repo_id: 'me',
           name: 'Agri',
           head: {},
-          availability: { repo_id: 'me', name: 'Agri', available: true, reason: null, note: 'serving' }
+          availability: {
+            repo_id: 'me',
+            name: 'Agri',
+            available: true,
+            reason: null,
+            note: null,
+            serving: true
+          }
         },
         {
           repo_id: 'fresh',
           name: 'Fresh',
           head: {},
-          availability: { repo_id: 'fresh', name: 'Fresh', available: false, reason: 'not_ingested', note: null }
+          availability: {
+            repo_id: 'fresh',
+            name: 'Fresh',
+            available: false,
+            reason: 'not_ingested',
+            note: null,
+            serving: false
+          }
         },
         {
           repo_id: 'nohead',
           name: 'No head',
           head: {},
-          availability: { repo_id: 'nohead', name: 'No head', available: false, reason: 'no_head', note: null }
+          availability: {
+            repo_id: 'nohead',
+            name: 'No head',
+            available: true,
+            reason: null,
+            note: 'no_head',
+            serving: false
+          }
         }
       ]
     };
@@ -1942,20 +1963,98 @@ describe('RagasPanel repo availability (#2202)', () => {
     expect(row.find('input[type="checkbox"]').attributes('disabled')).toBeDefined();
     // the reason travels to the row (no i18n in this harness → the code itself)
     expect(row.text()).toContain('not_ingested');
-    const nohead = w.find('[data-test-id="ragas-repo-row-nohead"]');
-    expect(nohead.find('input[type="checkbox"]').attributes('disabled')).toBeDefined();
-    expect(nohead.text()).toContain('no_head');
+    expect(w.find('[data-test-id="ragas-repo-unavailable-fresh"]').exists()).toBe(true);
   });
 
-  it('a SERVING repository is offered (not disabled) and carries the note', async () => {
-    // Measuring the LIVE corpus is what a benchmark of the live system is
-    // for: the operator is told, not stopped.
+  it('a headless repository is OFFERED (its corpus is buildable) and carries the note', async () => {
+    // The head is built best-effort and the corpus build never reads it, so
+    // a headless repository is measurable — the operator is told, not
+    // stopped.
     dispatchVerdicts();
     const w = mountPanel();
     await new Promise((r) => setTimeout(r, 0));
-    const row = w.find('[data-test-id="ragas-repo-row-me"]');
-    expect(row.find('input[type="checkbox"]').attributes('disabled')).toBeDefined(); // the CURRENT repo
-    expect(row.text()).toContain('serving');
+    const row = w.find('[data-test-id="ragas-repo-row-nohead"]');
+    expect(row.find('input[type="checkbox"]').attributes('disabled')).toBeUndefined();
+    expect(row.text()).toContain('no_head');
+  });
+
+  it('the SERVING advice rides the repository UNDER TEST only', async () => {
+    // Measuring the LIVE corpus is what a benchmark of the live system is
+    // for — the advice ("retract it first for a stable measurement") is
+    // actionable where the operator can act on it, and would be noise on
+    // every other row.
+    dispatchVerdicts();
+    const w = mountPanel();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(w.find('[data-test-id="ragas-repo-note-me"]').exists()).toBe(true);
+    expect(w.find('[data-test-id="ragas-repo-note-fresh"]').exists()).toBe(false);
+  });
+
+  it('a selection that is no longer measurable is DROPPED — never a stuck 409', async () => {
+    // The row's checkbox is disabled, so the operator could never clear a
+    // stale pick: it would ride into the generation as a 409 nobody can
+    // act on.
+    dispatch.mockImplementation(async (action) =>
+      action === 'okf/fetchRepos'
+        ? {
+            ok: true,
+            repos: [
+              { repo_id: 'me', name: 'Agri', head: {}, availability: { available: true, reason: null } },
+              {
+                repo_id: 'fresh',
+                name: 'Fresh',
+                head: {},
+                availability: { available: false, reason: 'not_ingested', note: null }
+              }
+            ]
+          }
+        : { ok: true, runs: [] }
+    );
+    const w = mountPanel();
+    await new Promise((r) => setTimeout(r, 0));
+    // the fresh repo was selected before the load resolved
+    w.vm.selectedRepoIds = ['me', 'fresh'];
+    await w.vm.loadRepoChoices();
+    expect(w.vm.selectedRepoIds).toContain('me');
+    expect(w.vm.selectedRepoIds).not.toContain('fresh');
+  });
+
+  it('the CURRENT repository cannot be measured → Generate is disabled with the reason', async () => {
+    // The current repo's checkbox is disabled by contract, so a disabled
+    // Generate is the only honest answer — the alternative is a 409 the
+    // operator cannot act on.
+    dispatch.mockImplementation(async (action) =>
+      action === 'okf/fetchRepos'
+        ? {
+            ok: true,
+            repos: [
+              {
+                repo_id: 'me',
+                name: 'Agri',
+                head: {},
+                availability: { available: false, reason: 'not_ingested', note: null, serving: false }
+              }
+            ]
+          }
+        : { ok: true, runs: [] }
+    );
+    const w = mountPanel();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(w.vm.currentRepoUnavailable).toBe('not_ingested');
+    expect(w.find('[data-test-id="ragas-current-unavailable"]').exists()).toBe(true);
+  });
+
+  it('a repository OUTSIDE the bound context carrier is disabled with the reason', async () => {
+    // The server REPLACES the caller's picks with the carrier's, so a pick
+    // outside the carrier is not measured at all — the operator has to be
+    // told, or their extra picks vanish silently.
+    dispatchVerdicts();
+    const w = mountPanel();
+    await new Promise((r) => setTimeout(r, 0));
+    await w.setData({ carrierRepoIds: ['me', 'nohead'] });
+    const outside = w.find('[data-test-id="ragas-repo-row-fresh"]');
+    expect(outside.find('input[type="checkbox"]').attributes('disabled')).toBeDefined();
+    expect(outside.text()).toContain('not_in_carrier');
   });
 
   it('a card with NO verdict is offered (the server refused nothing)', async () => {

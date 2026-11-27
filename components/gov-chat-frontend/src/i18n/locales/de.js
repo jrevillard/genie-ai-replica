@@ -3668,12 +3668,13 @@ export default {
       repos: {
         reason: {
           not_ingested: 'Nicht ingestiert — veröffentliche ihn und lass die Aufnahme abschließen',
-          no_head: 'Noch kein vektorisierter Head',
           not_in_carrier: 'Nicht im Träger dieses Kontexts'
         },
         note: {
+          no_head: 'Noch kein vektorisierter Head',
           serving: 'In Betrieb — zieh ihn zuerst zurück für eine stabile Messung'
-        }
+        },
+        currentUnavailable: 'Das aktuelle Repository kann nicht gemessen werden'
       },
       grounding: {
         note: '{kept} von {requested} Fragen verankert — {discarded} ließen sich nicht dem evaluierten Korpus zuordnen ({rounds} Nachfrage-Runde(n))'

@@ -67,28 +67,40 @@
           v-for="r in repoChoices"
           :key="r.repo_id"
           class="okf-ragas__repo-row"
-          :class="{ 'okf-ragas__repo-row--unavailable': r.available === false }"
+          :class="{ 'okf-ragas__repo-row--unavailable': !repoAvailable(r) }"
           :data-test-id="`ragas-repo-row-${r.repo_id}`"
         >
           <input
             v-model="selectedRepoIds"
             type="checkbox"
             :value="r.repo_id"
-            :disabled="r.repo_id === (repo && repo.repo_id) || generateBusy || r.available === false"
+            :disabled="r.repo_id === (repo && repo.repo_id) || generateBusy || !repoAvailable(r)"
           />
           <span>{{ r.name }}</span>
           <DsPill v-if="r.repo_id === (repo && repo.repo_id)" variant="accent">{{
             translate('okf.ragas.current', 'current')
           }}</DsPill>
           <span
-            v-if="r.available === false && r.reason"
+            v-if="repoReason(r)"
             class="okf-ragas__repo-reason"
-            data-test-id="ragas-repo-unavailable"
+            :data-test-id="`ragas-repo-unavailable-${r.repo_id}`"
           >
-            {{ translate('okf.ragas.repos.reason.' + r.reason, r.reason) }}
+            {{ translate('okf.ragas.repos.reason.' + repoReason(r), repoReason(r)) }}
           </span>
-          <span v-else-if="r.note" class="okf-ragas__repo-note" data-test-id="ragas-repo-note">
+          <span v-else-if="r.note" class="okf-ragas__repo-note" :data-test-id="`ragas-repo-note-${r.repo_id}`">
             {{ translate('okf.ragas.repos.note.' + r.note, r.note) }}
+          </span>
+          <!-- The SERVING advice belongs to the repository UNDER TEST: it
+               is the one whose live corpus the measurement reads, and the
+               one the operator can retract for a stable measurement. On
+               every other row it would be noise — every measurable
+               repository is serving. -->
+          <span
+            v-else-if="r.serving && r.repo_id === (repo && repo.repo_id)"
+            class="okf-ragas__repo-note"
+            :data-test-id="`ragas-repo-note-${r.repo_id}`"
+          >
+            {{ translate('okf.ragas.repos.note.serving', 'serving') }}
           </span>
         </label>
       </div>
@@ -176,16 +188,25 @@
           v-model="contextId"
           input-id="okf-ragas-context"
           :disabled="generateBusy"
+          @carrier="carrierRepoIds = $event"
         />
         <DsButton
           v-if="!readOnly"
           variant="primary"
           small
-          :disabled="generateBusy || !selectedRepoIds.length"
+          :disabled="generateBusy || !selectedRepoIds.length || !!currentRepoUnavailable"
           @click="onGenerate"
         >
           {{ translate('okf.ragas.generate.button', 'Generate') }}
         </DsButton>
+        <!-- #2202 — the current repository's own row says why it cannot be
+             measured; this says it where the operator presses Generate. Its
+             checkbox is disabled (the subject of the measurement is never
+             a choice), so a disabled Generate is the ONLY honest answer —
+             the alternative is a 409 the operator cannot act on. -->
+        <span v-if="currentRepoUnavailable" class="okf-ragas__repo-reason" data-test-id="ragas-current-unavailable">
+          {{ translate('okf.ragas.repos.currentUnavailable', 'The current repository cannot be measured') }}
+        </span>
         <DsSpinner v-if="generateBusy" size="sm">
           {{ translate('okf.ragas.generate.working', 'Generating — this takes minutes…') }}
         </DsSpinner>
@@ -1031,6 +1052,10 @@ export default {
   },
   data() {
     return {
+      // #2202 — the repository ids the BOUND context measures over. The
+      // context picker holds the catalogue and emits them; they are empty
+      // when no context is bound (then every repository is a candidate).
+      carrierRepoIds: [],
       // Cancel token for every Testing-Lab poll this panel starts (round 16,
       // #80124): the store's pollJob checks it each tick, so unmounting the
       // panel stops the client loop within one cadence. The SERVER job is
@@ -1106,6 +1131,20 @@ export default {
   computed: {
     // canUseContexts / suiteBindingLabel: evalContextSurfaceMixin (ONE
     // authority — the gate mirrors the server's superadmin predicate).
+    /**
+     * Why the repository UNDER TEST cannot be measured — or null.
+     *
+     * Its checkbox is disabled (the subject of the measurement is never a
+     * choice), so the operator cannot drop it: the Generate button is
+     * disabled with this reason instead of posting a pick the server will
+     * refuse with a 409 nobody can act on.
+     */
+    currentRepoUnavailable() {
+      const currentId = this.repo && this.repo.repo_id;
+      if (!currentId) return null;
+      const row = this.repoChoices.find((r) => r.repo_id === currentId);
+      return row ? this.repoReason(row) : null;
+    },
     /** DsDialog emits the action KEY (RepoEditor's piiBulkAsk discipline). */
     runDeleteActions() {
       return [
@@ -2102,6 +2141,30 @@ export default {
         }
       };
     },
+    /**
+     * Why a repository cannot be picked — or null when it can.
+     *
+     * The CARRIER rule comes first when a context is bound: the server
+     * REPLACES the caller's picks with the carrier's (a caller may not
+     * widen the corpus), so a pick outside the carrier is not measured at
+     * all — and the operator has to be told, or their extra picks vanish
+     * silently. The server's own verdict (the repository's own state) is
+     * the other half.
+     *
+     * @param {object} r - a row of repoChoices
+     * @returns {string|null} the reason code
+     */
+    repoReason(r) {
+      if (!r) return null;
+      if (this.carrierRepoIds.length && !this.carrierRepoIds.includes(r.repo_id)) {
+        return 'not_in_carrier';
+      }
+      return r.available === false ? r.reason || null : null;
+    },
+    /** The row's checkbox state — the current repository is never a choice. */
+    repoAvailable(r) {
+      return !this.repoReason(r);
+    },
     async loadRepoChoices() {
       const res = await this.$store.dispatch('okf/fetchRepos', { silent: true }).catch(() => null);
       const repos = (res && res.ok && res.repos) || [];
@@ -2123,24 +2186,38 @@ export default {
         name: r.name,
         available: !r.availability || r.availability.available !== false,
         reason: (r.availability && r.availability.reason) || null,
-        note: (r.availability && r.availability.note) || null
+        note: (r.availability && r.availability.note) || null,
+        serving: Boolean(r.availability && r.availability.serving)
       }));
       if (currentId && !choices.some((r) => r.repo_id === currentId)) {
-        // The injected current repo carries no verdict: it is the SUBJECT
-        // of the measurement (its row is disabled and badged 'current'),
-        // and the server refuses a pick it cannot measure.
+        // The injected current repo carries the verdict of the PROP (the
+        // Studio handed this panel the repository card, which carries the
+        // server's verdict too). Guessing "available" here is how the panel
+        // and the server would disagree about the ONE repository that is
+        // always in the pick set.
+        const verdict = this.repo && this.repo.availability;
         choices.unshift({
           repo_id: currentId,
           name: this.repo.name || currentId,
-          available: true,
-          reason: null,
-          note: null
+          available: !verdict || verdict.available !== false,
+          reason: (verdict && verdict.reason) || null,
+          note: (verdict && verdict.note) || null,
+          serving: Boolean(verdict && verdict.serving)
         });
       }
       this.repoChoices = choices;
       if (currentId && !this.selectedRepoIds.includes(currentId)) {
         this.selectedRepoIds = [currentId, ...this.selectedRepoIds];
       }
+      // A selection that is no longer measurable is DROPPED: its checkbox is
+      // disabled (the row says why), so the operator could never clear it —
+      // and a stale pick would ride into the generation as a 409 the
+      // operator cannot act on. The current repository is exempt (its
+      // checkbox is disabled by contract, so it cannot be dropped): the
+      // panel refuses the generation with the reason instead.
+      const measurable = new Set(choices.filter((r) => r.available).map((r) => r.repo_id));
+      const kept = this.selectedRepoIds.filter((id) => id === currentId || measurable.has(id));
+      if (kept.length !== this.selectedRepoIds.length) this.selectedRepoIds = kept;
     },
     async loadLatest() {
       const res = await this.$store.dispatch('okf/ragasListRuns', {

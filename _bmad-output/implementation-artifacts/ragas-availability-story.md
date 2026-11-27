@@ -108,6 +108,37 @@ minted over", which is exactly the gap this story closes. They now model a
 DRAINED repository with a BUILT head, and the new pins cover the refusal the
 fixtures used to paper over.
 
+## Live verification (local build, 2026-11-27)
+
+Deployed to the local build (the #2202 runtime files copied into
+`C:\Dev\builds\main`, frontend + okf-server images rebuilt, both containers
+recreated and healthy; the markers grepped INSIDE the running containers —
+`RAGAS_REPO_UNAVAILABLE` + `availabilityService.assessAll` in the running
+okf-server, `ragas-repo-unavailable` in the built frontend bundle).
+
+Playwright smoke against the rebuilt local build:
+
+```
+[smoke #2202] venue repos=13 unavailable=0 (none)
+[smoke #2202] venue repos=13 picker rows=13
+[smoke #2202] no unavailable repo on this venue; disabled rows=1
+  ok 1 [chromium] › smoke #2202: the picker shows every repo and says why one
+    cannot be measured (7.6s)
+```
+
+- **rows == repos (13 == 13)** — every repository renders. The old filter
+  dropped the headless ones SILENTLY; a shorter list here would mean the
+  filter is back.
+- **every card carries a verdict** — the smoke asserts an `availability`
+  object on every row of the API response, so the panel renders the server's
+  answer rather than re-deriving one.
+- **disabled rows == 1** — the current repository, which is disabled and
+  badged 'current' by the panel's own contract.
+- **unavailable == 0 on this venue** — every repository here is drained with
+  a built head, so the venue cannot exercise the unavailable rendering LIVE.
+  That path is pinned by the component tests (the row is disabled and names
+  its reason); the server-side refusal is pinned at the owner boundary.
+
 ## Ship checklist
 
 - BMAD: this story rides the MR.

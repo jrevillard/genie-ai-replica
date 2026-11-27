@@ -927,7 +927,7 @@ git commit -m "feat(pipelines): the fan-out step — parallel branches under one
 - Produces:
   - `RunRequestBody.plan: str | None` (optional, after `turns`).
   - `AgentRunRequest.plan: str | None = None` (LAST field — frozen dataclass, defaulted fields after required).
-  - `pipelines.driver.PipelineDriver(pipeline: PipelineSpec, executors, base_parts) -> RuntimeDriver` — `runtime_id = f"pipeline:{pipeline.name}"`; `run(inputs)` builds a `PipelineRunner` and executes; the FINAL step's output is the driver's `final_text` (the draft the core delivers/verifies — `RunResult(outcome=OUTCOME_ANSWERED, final_text=draft, ...)` with the counters `from_monitor(inputs.monitor)`).
+  - `pipelines.driver.PipelineDriver(pipeline: PipelineSpec, executors) -> RuntimeDriver` — `runtime_id = f"pipeline:{pipeline.name}"`; the driver reads `monitor/token/emitter/question` FROM the inputs (the port dictates); `run(inputs)` builds a `PipelineRunner` and executes; the FINAL step's output is the driver's `final_text` (the draft the core delivers/verifies — `RunResult(outcome=OUTCOME_ANSWERED, final_text=draft, ...)` with the counters `from_monitor(inputs.monitor)`).
   - `pipelines.driver.resolve_pipeline(plan: str | None) -> PipelineSpec | None` — the registry `{"extended_research": EXTENDED_RESEARCH}`; unknown → `UnknownPlanError`.
   - `UnknownPlanError(ValueError)` in `pipelines/driver.py`.
   - The orchestrator's `run()`: `resolve_pipeline(request.plan)` BEFORE the runtime factory; `UnknownPlanError` propagates into the EXISTING build-failure path (run_started degraded + `RUN_ERROR` + error record — no new terminal machinery). When a pipeline resolves, the driver REPLACES the loop runtime; the record carries `pipeline_id`.
@@ -1167,7 +1167,7 @@ git commit -m "feat(pipelines): plan in the wire — resolution, the port driver
   - `plan_queries` — agent, `tools=()`, OPTIONAL, budget `(1, 0.15)`
   - `search` — fanout, `tools=("web_search", "search_knowledge")`, REQUIRED (branches optional per branch — the fan-out's own semantics), budget `(4, 0.35)`
   - `synthesize` — agent, `tools=()`, REQUIRED, budget `(1, 0.25)`
-- The executor wiring: `pipelines.driver.build_executors(model_client, registry)` returns the kind→executor map; the agent executor for `plan_queries`/`synthesize` uses the instructions below; the fan-out executor derives its branches from `prior_state` (the plan_queries output), falls back to ONE branch on the question when the plan step was skipped — NO silent fallback: the zero-query case is the HONEST skip documented below.
+- The executor wiring: `pipelines.driver.build_executors(base_inputs, model_client, verifier, registry)` (Task 4's ONE shape) returns the kind→executor map; the agent executor for `plan_queries`/`synthesize` uses the instructions below; the fan-out executor derives its branches from `prior_state` (the plan_queries output) — a zero-branch state is a step failure, never a fallback to the raw question (the zero-branch honesty note below).
 - The prompt bounds (arithmetic pinned by a test):
   - `PLAN_MAX_QUERIES = 4`, `PLAN_OUTPUT_MAX_CHARS = 400`
   - per-branch evidence kept: `BRANCH_EVIDENCE_MAX_CHARS = 2000`

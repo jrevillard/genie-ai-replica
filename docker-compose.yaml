@@ -1564,6 +1564,13 @@ services:
       - AGENT_VERDICT_POLICY=${AGENT_VERDICT_POLICY:-}
       # Optional two-tier prompt override (empty = the governed default).
       - AGENT_RUN_SYSTEM_PROMPT=${AGENT_RUN_SYSTEM_PROMPT:-}
+      # The bounded prior dialogue carried in the run request: prior
+      # conversation turns carried to the run; the service truncates
+      # keeping the most recent; absent = the service defaults
+      # (8 messages / 12000 chars). DEFAULTED, unlike the run-budget
+      # knobs above: an unset bound never stops a run.
+      - AGENT_TURNS_MAX_MESSAGES=${AGENT_TURNS_MAX_MESSAGES:-}
+      - AGENT_TURNS_MAX_CHARS=${AGENT_TURNS_MAX_CHARS:-}
       # Port-assembly knobs the run surface reads fail-closed: an unset
       # base URL (or TEI endpoint) is answered 503 with the code
       # run_surface_unconfigured naming what is missing. The shared

@@ -307,7 +307,12 @@ async def run_arm(arm: str, plan: str | None, question: dict, registry, model_cl
         budget = PROBE_RUN_BUDGET
     else:
         minimum_calls = pipeline.declared_model_calls + SEGMENT_STEP_RESERVE
-        budget = replace(PROBE_RUN_BUDGET, max_model_calls=minimum_calls, max_steps=minimum_calls * 2)
+        budget = replace(
+            PROBE_RUN_BUDGET,
+            max_model_calls=minimum_calls,
+            max_steps=minimum_calls * 2,
+            max_tool_calls=max(pipeline.declared_tool_calls, PROBE_RUN_BUDGET.max_tool_calls),
+        )
     monitor = RunBudgetMonitor(budget)
     token = CancellationToken()
     emitter = EventEmitter(run_id=f"s5-{arm}-{question['id']}")

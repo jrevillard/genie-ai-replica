@@ -15,12 +15,21 @@ optional per branch) unless every branch failed.
 
 import asyncio
 
+from agent.events import MESSAGE_TRUNCATION
 from agent.loop import AgentLoop
 from agent.runtime import OUTCOME_ANSWERED, RunInputs, build_run_inputs
 
 
 async def run_agent_step(
-    base_inputs: RunInputs, spec, registry, model_client, verifier, *, instruction: str, question: str
+    base_inputs: RunInputs,
+    spec,
+    registry,
+    model_client,
+    verifier,
+    *,
+    instruction: str,
+    question: str,
+    carry_turns: bool = False,
 ) -> str:
     """One governed loop run for this step: the step's instruction is the
     system message, the caller's question is the user message, the
@@ -39,11 +48,11 @@ async def run_agent_step(
         emitter=base_inputs.emitter,
         model_client=model_client,
         verifier=verifier,
-        turns=(),
+        turns=base_inputs.turns if carry_turns else (),
     )
     result = await AgentLoop().run(step_inputs)
     if result.outcome != OUTCOME_ANSWERED:
-        raise RuntimeError(f"step {spec.name!r} ended {result.outcome}: {str(result.error)[:200]}")
+        raise RuntimeError(f"step {spec.name!r} ended {result.outcome}: {str(result.error)[:MESSAGE_TRUNCATION]}")
     return result.final_text
 
 
@@ -78,6 +87,13 @@ async def run_fanout_step(
         ),
         return_exceptions=True,
     )
+    # Cancellation is never a result: a token.cancel() that lands mid-gather
+    # arrives here as captured CancelledError instances — re-raised BEFORE
+    # the survivor filter, so a cancelled run propagates untouched (no
+    # fabricated all-branches-failed error terminal — the seam's contract).
+    for result in results:
+        if isinstance(result, asyncio.CancelledError):
+            raise result
     survivors = tuple(r for r in results if not isinstance(r, BaseException))
     if not survivors:
         first = next((r for r in results if isinstance(r, BaseException)), None)

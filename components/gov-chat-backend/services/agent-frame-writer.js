@@ -656,7 +656,7 @@ async function proxyAgentRun({
         const frame = {
           type: 'agent_activity',
           version: 1,
-          status: 'completed',
+          status: event.payload?.status === 'failed' ? 'failed' : 'completed',
           step: event.payload?.step
         };
         if (event.payload?.reason) {

@@ -31,7 +31,8 @@ VERIFICATION_RESERVE_FRACTION = 0.25
 
 PLAN_INSTRUCTION = (
     "You plan web-search queries for a research question. Reply with ONLY "
-    "a JSON array of 1 to 4 short query strings, no prose, no code fence."
+    "a JSON array of 1 to 4 short query strings, no prose, no code fence. "
+    "Write the queries in the question's language."
 )
 
 SEARCH_INSTRUCTION = (
@@ -72,7 +73,11 @@ def build_evidence_block(branch_outputs, *, question: str) -> str:
     trimmed to ``BRANCH_EVIDENCE_MAX_CHARS``; the TOTAL (block + question)
     fits ``SYNTH_EVIDENCE_MAX_CHARS`` — later branches are cut FIRST, the
     FIRST branch's evidence survives a drain (the floor rule: the earliest
-    evidence is never the first cut)."""
+    evidence is never the first cut). The question itself is bounded to
+    its share (a third of the block budget) — an over-bound question
+    would otherwise drain every entry and STILL violate the bound (the
+    r2 review)."""
+    question = question[:SYNTH_EVIDENCE_MAX_CHARS // 3]
     trimmed = [out[:BRANCH_EVIDENCE_MAX_CHARS] for out in branch_outputs]
     entries = [f"[{i + 1}] {text}" for i, text in enumerate(trimmed)]
     while entries and sum(len(e) for e in entries) + len(question) > SYNTH_EVIDENCE_MAX_CHARS:
@@ -159,12 +164,19 @@ EXTENDED_RESEARCH = PipelineSpec(
             tools=("web_search", "search_knowledge"),
             required=True,
             # The fan-out cap covers the SUM of its branches (the runner
-            # reads one monitor): PLAN_MAX_QUERIES branches x a branch's
-            # measured 3-call shape on the venue (two tool-call turns +
-            # the final text turn), +2 margin — the 4- and 10-caps both
-            # stopped healthy branches mid-loop (12 spent on a question
-            # that would have answered).
-            budget=StepBudget(max_model_calls=PLAN_MAX_QUERIES * 3 + 2, wall_clock_share=0.35),
+            # reads one monitor, and AUXILIARY claims — the per-branch
+            # preparation translation — count through the same budget):
+            # PLAN_MAX_QUERIES branches x a branch's measured shape (two
+            # tool-call turns + the final text turn + one aux
+            # translation on a non-English question), +2 margin — the
+            # drafted 4- then 10- then 14-caps all stopped healthy
+            # branches mid-loop (the venue runs are the evidence).
+            budget=StepBudget(
+                max_model_calls=PLAN_MAX_QUERIES * 4 + 2,
+                wall_clock_share=0.35,
+                # 4 branches x 2 tool-call turns x up to 2 registered tools
+                max_tool_calls=PLAN_MAX_QUERIES * 4,
+            ),
         ),
         StepSpec(
             name="synthesize",

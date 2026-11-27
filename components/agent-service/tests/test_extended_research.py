@@ -92,3 +92,14 @@ def test_the_parse_happens_before_any_bound():
     queries = parse_plan_queries(raw)
     assert queries == [long_a[:PLAN_QUERY_MAX_CHARS], long_b[:PLAN_QUERY_MAX_CHARS]]
     assert all(len(q) <= PLAN_QUERY_MAX_CHARS for q in queries)
+
+
+def test_an_over_bound_question_never_drains_all_the_evidence():
+    """The question is bounded to its share BEFORE the drain sums it: a
+    15k-char question pops NO evidence entry (the r2 review — an
+    unbounded question drained every entry and still violated the
+    bound)."""
+    branches = tuple(f"branch {i} evidence" for i in range(4))
+    block = build_evidence_block(branches, question="q" * 15000)
+    assert "branch 0 evidence" in block
+    assert len(block) <= SYNTH_EVIDENCE_MAX_CHARS

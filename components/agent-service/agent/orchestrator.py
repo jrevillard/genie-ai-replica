@@ -505,13 +505,18 @@ class RequestOrchestrator:
                 # search fan-out before synthesize ever runs).
                 declared_calls = pipeline.declared_model_calls
                 minimum_steps = declared_calls + SEGMENT_STEP_RESERVE
-                if declared_calls > budget.max_model_calls or minimum_steps > budget.max_steps:
+                declared_tools = pipeline.declared_tool_calls
+                if (
+                    declared_calls > budget.max_model_calls
+                    or minimum_steps > budget.max_steps
+                    or declared_tools > budget.max_tool_calls
+                ):
                     raise RuntimeError(
-                        f"plan {pipeline.name!r} declares {declared_calls} model calls across its steps, "
-                        "which does not fit this deployment's segment budget "
-                        f"(AGENT_RUN_MAX_MODEL_CALLS={budget.max_model_calls}, "
-                        f"AGENT_RUN_MAX_STEPS={budget.max_steps}; this plan's minimum is "
-                        f"{declared_calls} calls and {minimum_steps} steps); raise the knobs or shorten the pipeline"
+                        f"plan {pipeline.name!r} needs >= {declared_calls} calls, "
+                        f"{minimum_steps} steps, {declared_tools} tools; knobs are "
+                        f"AGENT_RUN_MAX_MODEL_CALLS={budget.max_model_calls}, "
+                        f"AGENT_RUN_MAX_STEPS={budget.max_steps}, "
+                        f"AGENT_RUN_MAX_TOOL_CALLS={budget.max_tool_calls}; raise them"
                     )
             # The runtime is wired INSIDE the try, with the per-request
             # assembly: the record names the runtime, and the record rides

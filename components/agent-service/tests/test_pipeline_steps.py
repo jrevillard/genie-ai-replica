@@ -6,6 +6,7 @@ non-answered outcome raises (the runner's failure contract applies), and a
 direct step is plain code wrapped as an executor (ADR agentic-006 §5.2)."""
 
 import asyncio
+from dataclasses import replace
 
 import pytest
 from conftest import run_budget
@@ -287,5 +288,58 @@ def test_fanout_shares_the_monitor_no_forks():
         # ONE monitor, counted by the loop through the bounded client: the
         # base monitor saw BOTH branches' calls (2), not 2 copies of 1.
         assert base.monitor.model_calls == 2
+
+    asyncio.run(_scenario())
+
+
+def test_a_cancelled_branch_propagates_cancellederror_never_an_error_terminal():
+    """Cancellation is never a result (the seam's contract): a
+    token.cancel() landing mid-gather re-raises CancelledError out of
+    the fan-out — the runner/orchestrator record a CANCELLED run, never
+    the fabricated 'every branch failed' error terminal (the r2
+    review)."""
+
+    async def _scenario():
+        class CancellingModel(ScriptedModel):
+            async def complete(self, messages, tools, *, max_output_tokens=None):
+                raise asyncio.CancelledError()
+
+        model = CancellingModel([])
+        base = _base_inputs(model)
+        spec = StepSpec(name="search", kind="fanout", tools=(), required=True,
+                        budget=StepBudget(max_model_calls=4, wall_clock_share=0.3))
+        with pytest.raises(asyncio.CancelledError):
+            await run_fanout_step(base, spec, _registry_with_two_tools(), model, None,
+                                  branches=("p1", "p2"), branch_instruction="SEARCH")
+
+    asyncio.run(_scenario())
+
+
+def test_the_plan_step_carries_the_conversation_turns():
+    """A pipeline step declared with carry_turns drives the loop with the
+    run's re-bounded turns — the simple run carries the conversation; a
+    plan run must not silently drop it (the r2 review)."""
+
+    async def _scenario():
+        seen = {}
+
+        class RecordingModel(ScriptedModel):
+            async def complete(self, messages, tools, *, max_output_tokens=None):
+                seen["turns"] = messages[1:-1]
+                return ModelTurn(content="q2", tool_calls=(), prompt_tokens=1, completion_tokens=1)
+
+        model = RecordingModel([])
+        base = replace(_base_inputs(model), turns=({"role": "user", "content": "first question"},
+                                                   {"role": "assistant", "content": "first answer"}))
+        spec = StepSpec(name="plan", kind="agent", tools=(), required=True,
+                        budget=StepBudget(max_model_calls=1, wall_clock_share=0.1))
+        await run_agent_step(base, spec, ToolRegistry(), model, None,
+                             instruction="PLAN", question="follow-up?", carry_turns=True)
+        assert [m["content"] for m in seen["turns"]] == ["first question", "first answer"]
+        # and the default stays off (the search branches run per-query, context-free)
+        seen.clear()
+        await run_agent_step(base, spec, ToolRegistry(), model, None,
+                             instruction="SEARCH", question="q")
+        assert seen["turns"] == []
 
     asyncio.run(_scenario())

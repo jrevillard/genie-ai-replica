@@ -22,6 +22,7 @@ class StepBudget:
 
     max_model_calls: int
     wall_clock_share: float
+    max_tool_calls: int = 0
 
 
 @dataclass(frozen=True)
@@ -62,6 +63,14 @@ class PipelineSpec:
         the arithmetic: the orchestrator's fit check and any segment
         sizer consume THIS, never a re-pasted sum."""
         return sum(spec.budget.max_model_calls for spec in self.steps)
+
+    @property
+    def declared_tool_calls(self) -> int:
+        """The tool-cap sum — the segment budget's minimum tool size,
+        consumed by the same fit check (the fan-out multiplies tool
+        demand; a knob sized for the simple run would exhaust it
+        mid-run)."""
+        return sum(spec.budget.max_tool_calls for spec in self.steps)
 
 
 class PipelineStepError(RuntimeError):

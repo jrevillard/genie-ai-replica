@@ -2331,6 +2331,33 @@ describe('POST /api/queries/stream — the step projection (S5)', () => {
     expect(frames[0].reason).toBe('transient');
   });
 
+  it('a REQUIRED step failure maps to frame status failed (the tool_call_finished precedent)', async () => {
+    setupAgentQuery();
+    axios.post.mockResolvedValue({
+      status: 200,
+      headers: {},
+      data: seamStream([
+        envelope(
+          'step_finished',
+          { step: 'synthesize', status: 'failed', reason: 'cap' },
+          { seq: 1 }
+        ),
+        envelope('run_error', { code: 'error', message: 'cap' }, { seq: 2 }),
+        { usage_record: USAGE_RECORD }
+      ])
+    });
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'hello' }]
+    });
+
+    const frames = parseSSEEvents(response.text).filter((f) => f.type === 'agent_activity');
+    expect(frames).toHaveLength(1);
+    expect(frames[0].status).toBe('failed');
+    expect(frames[0].reason).toBe('cap');
+  });
+
   it('keeps run_started frame-free (the handshake writes no frame — the existing contract)', async () => {
     setupAgentQuery();
     axios.post.mockResolvedValue({ status: 200, headers: {}, data: answeredRunStream() });

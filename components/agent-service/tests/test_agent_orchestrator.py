@@ -718,9 +718,10 @@ def test_the_record_carries_pipeline_id_and_simple_runs_carry_none(tmp_path):
 
 def test_a_pipeline_that_cannot_fit_the_segment_budget_fails_at_build_naming_the_knobs(tmp_path):
     """ADR agentic-006 §6 from the deployment side: the declared step-cap
-    sum must fit the knob-sized segment. extended_research declares 16
-    calls (1 plan + 14 fan-out + 1 synthesize); a 6/6 posture refuses
-    HERE (the knobs named, the sums named) — never mid-run as an opaque
+    sums must fit the knob-sized segment. extended_research declares 20
+    calls (1 plan + 18 fan-out + 1 synthesize — the fan-out's cap covers
+    the aux translation legs); a 6/6 posture refuses HERE (the knobs
+    named, the minimums named) — never mid-run as an opaque
     budget_exhausted cascade."""
 
     async def _scenario():
@@ -731,7 +732,7 @@ def test_a_pipeline_that_cannot_fit_the_segment_budget_fails_at_build_naming_the
         assert record.outcome == OUTCOME_ERROR
         assert "AGENT_RUN_MAX_MODEL_CALLS=6" in record.error
         assert "AGENT_RUN_MAX_STEPS=6" in record.error
-        assert "16" in record.error
+        assert ">= 20 calls" in record.error
         kinds = [event.kind.value for event in events]
         assert kinds[0] == "run_started"
         assert kinds[-1] == "run_error"
@@ -743,7 +744,7 @@ def test_a_pipeline_that_fits_the_segment_budget_runs(tmp_path):
     async def _scenario():
         events: list[AgentEvent] = []
         big = OrchestratorConfig.load(
-            _full_env(AGENT_RUN_MAX_MODEL_CALLS="20", AGENT_RUN_MAX_STEPS="40")
+            _full_env(AGENT_RUN_MAX_MODEL_CALLS="20", AGENT_RUN_MAX_STEPS="40", AGENT_RUN_MAX_TOOL_CALLS="32")
         )
         orchestrator, _, _ = _orchestrator(
             ScriptedLoopModel(multihop_turns(judge_reply='{"verdict": "grounded"}')), fake_port(), tmp_path, config=big
@@ -756,5 +757,27 @@ def test_a_pipeline_that_fits_the_segment_budget_runs(tmp_path):
         # not be the segment-budget one.
         assert "does not fit this deployment's segment budget" not in (record.error or "")
         assert "AGENT_RUN_MAX_MODEL_CALLS=20" not in (record.error or "")
+
+    asyncio.run(_scenario())
+
+
+def test_a_pipeline_that_cannot_fit_the_tool_axis_fails_naming_that_knob(tmp_path):
+    """The fit check covers ALL three axes (the r2 review: the fan-out
+    multiplies tool demand; a knob sized for the simple run exhausts the
+    branches mid-run — the exact opaque cascade the check exists to
+    prevent)."""
+
+    async def _scenario():
+        events: list[AgentEvent] = []
+        tiny_tools = OrchestratorConfig.load(
+            _full_env(AGENT_RUN_MAX_MODEL_CALLS="40", AGENT_RUN_MAX_STEPS="60", AGENT_RUN_MAX_TOOL_CALLS="4")
+        )
+        orchestrator, _, _ = _orchestrator(
+            ScriptedLoopModel(multihop_turns()), fake_port(), tmp_path, config=tiny_tools
+        )
+        record = await orchestrator.run(_request(plan="extended_research"), sink=events.append)
+        assert record.outcome == OUTCOME_ERROR
+        assert "AGENT_RUN_MAX_TOOL_CALLS" in record.error
+        assert "16 tools" in record.error
 
     asyncio.run(_scenario())

@@ -635,6 +635,36 @@ async function proxyAgentRun({
         });
         break;
       }
+      case 'step_started': {
+        // The pipeline step's progress rides the EXISTING agent_activity
+        // frame (AD-8): an optional `step` field beside the tool call's
+        // `operation`. The frame status comes from the KIND — the seam
+        // payload's own `status` (finished/skipped/failed) is never copied
+        // (it would emit a value outside the frame's started/completed
+        // vocabulary); a skipped step surfaces through `reason` on the
+        // finished frame.
+        writeSSEFrame(res, {
+          type: 'agent_activity',
+          version: 1,
+          status: 'started',
+          step: event.payload?.step,
+          plan: event.payload?.plan
+        });
+        break;
+      }
+      case 'step_finished': {
+        const frame = {
+          type: 'agent_activity',
+          version: 1,
+          status: 'completed',
+          step: event.payload?.step
+        };
+        if (event.payload?.reason) {
+          frame.reason = event.payload.reason;
+        }
+        writeSSEFrame(res, frame);
+        break;
+      }
       case 'verdict':
         // Captured, not written: the frame goes out at the terminal, after
         // the last chunk flushes and before the metadata frame.

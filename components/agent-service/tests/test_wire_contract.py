@@ -42,13 +42,11 @@ JSON_RESULT = BFF_SERVICES / "agent-json-result.js"
 # progress belongs to the stream for the same reason.
 JSON_RESULT_OMITS = frozenset({"tool_call_started", "tool_call_finished", "step_started", "step_finished"})
 
-# The seam kinds the frame writer does not project YET: the pipeline step
-# events exist on the seam (EventKind), and their agent_activity projection
-# is not landed. The guard keeps pinning every OTHER kind on both sides;
-# this set names the pending ones and MUST be emptied when the writer
-# projects them — surviving past that point it keeps this test red, which
-# is the reminder. An unexpected drift on any other kind still fires.
-PENDING_PROJECTION = frozenset({"step_started", "step_finished"})
+# The seam kinds the frame writer does not project YET — empty since the
+# writer's agent_activity projection of both step kinds landed (S5): the
+# guard now pins the FULL vocabulary on both sides. A future kind that
+# reaches the seam before its projection lands goes here.
+PENDING_PROJECTION = frozenset()
 
 
 def _projected_kinds(path: Path) -> set[str]:

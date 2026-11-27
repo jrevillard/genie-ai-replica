@@ -101,7 +101,11 @@ describe('#2061 phase 3 (E-7): the RAGAS suite is minted FOR a context', () => {
       repo_id: rid,
       name: rid,
       version: 3,
-      head: { version: 42 }
+      // #2202 — a corpus member is a DRAINED repository with a BUILT head:
+      // the availability gate refuses the others.
+      ingested_version: 3,
+      ingested_at: '2026-11-01T00:00:00.000Z',
+      head: { version: 42, vector: [0.1, 0.2] }
     }));
     global.fetch = jest.fn((url) => {
       const u = String(url);

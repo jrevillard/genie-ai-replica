@@ -24,6 +24,9 @@ const piiService = require('./pii-service');
 const { retractRepoGraph } = require('./graph-retract-service');
 const backingFileService = require('./backing-file-service');
 const { workingGraphName } = require('./graph-lifecycle-service');
+// #2202 — the availability verdict the repository card carries, so the
+// panel renders the server's own answer instead of re-deriving one.
+const availabilityService = require('./ragas-availability-service');
 // The naming SSOT (issue #1774): intentName is THE rule for "is this a
 // name?" — a string of only spaces is no name. The convert endpoints already
 // apply it; the write boundary applies it to every repository name.
@@ -192,6 +195,13 @@ function toSummary(doc) {
     out.head = { ...headRest, vector: Array.isArray(vector) ? vector.length : vector ? 1 : 0 };
     delete out.head.per_field; // the ~143 KB per-field map no list consumer reads
   }
+  // #2202 — the AVAILABILITY verdict on the card. The panel MUST NOT
+  // re-derive it: the server is the authority (it is the one that refuses
+  // an unavailable pick), so the verdict travels with the row and the
+  // panel renders it. The carrier gate is NOT applied here — it is
+  // context-specific and the summary is context-free; the server applies
+  // it on the bound paths.
+  out.availability = availabilityService.assess(out);
   return out;
 }
 

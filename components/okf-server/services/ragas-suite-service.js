@@ -49,6 +49,7 @@ const repositoryService = require('./repository-service');
 const headTestService = require('./head-test-service');
 // #2061 phase 3 (E-7): the pairing between a suite's binding and a run.
 const pairingService = require('./evaluation-pairing-service');
+const availabilityService = require('./ragas-availability-service');
 // #2061 phase 3 (E-7): the code a SKIPPED question carries. It is NOT a
 // pipeline failure — the question was never attempted, because the
 // repository it was minted from left the carrier. It must therefore never
@@ -1194,8 +1195,29 @@ async function beginSuiteGeneration(repoId, payload = {}, opts = {}) {
   } else {
     repoIds = normalizeRepoIds(repoId, payload.repo_ids);
   }
+  const repoDocs = [];
   for (const rid of repoIds) {
-    await repositoryService.getById(rid, { authz: opts.authz }); // 404 now, not mid-poll
+    // 404 now, not mid-poll
+    repoDocs.push(await repositoryService.getById(rid, { authz: opts.authz }));
+  }
+  // #2202 — the AVAILABILITY gate, UP FRONT. The corpus build SKIPS a
+  // repository with no chunks (`if (!total) continue;`), so a pick that
+  // was never drained (or never got a head) used to vanish from the
+  // measurement SILENTLY: the suite was minted over a smaller corpus than
+  // the operator named, and the shortfall surfaced later as a coverage
+  // number nobody asked for. The refusal names the repository and the
+  // reason, and it happens BEFORE any suite doc exists — the same
+  // discipline the pairing gate follows on the run path.
+  const measured = binding ? binding.repos || (binding.carrier && binding.carrier.repos) || [] : [];
+  const carrier = measured.length ? { repo_ids: measured.map((r) => r.repo_id) } : null;
+  const availability = availabilityService.assessAll(repoDocs, { carrier });
+  const unavailable = availabilityService.unavailable(availability);
+  if (unavailable.length) {
+    logger.info('ragas-suite.generate.repo_unavailable', {
+      repo_id: repoId,
+      unavailable: unavailable.map((v) => ({ repo_id: v.repo_id, reason: v.reason }))
+    });
+    throw availabilityService.refusalFor(availability);
   }
   const testsetSize = clampCount(
     payload.testset_size !== undefined ? payload.testset_size : TESTSET_SIZE_DEFAULT,

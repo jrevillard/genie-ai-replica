@@ -10,7 +10,7 @@ speaks the BFF's frames, never the seam's.
 
 **Read also:** `docs/superpowers/specs/2026-11-25-agentic-iteration-2-architecture-design.md`
 §6 (the design of this contract), ADR-005 (the vocabulary is closed and
-seam-owned), ADR-008 (additive and versioned).
+seam-owned), ADR agentic-006 (the client frames are additive and versioned).
 
 ---
 
@@ -25,7 +25,11 @@ seam-owned), ADR-008 (additive and versioned).
   "deadline_ms": 5000,
   "context": { "user_id": "u-1", "authorized_graph_names": ["GRAPH"], "authorized_repos": [] },
   "bearer": "…",
-  "language": "fr"
+  "language": "fr",
+  "turns": [
+    { "role": "user", "content": "what is the policy?" },
+    { "role": "assistant", "content": "it is in the handbook." }
+  ]
 }
 ```
 
@@ -36,6 +40,7 @@ seam-owned), ADR-008 (additive and versioned).
 | `context` | yes | the trusted caller context, assembled server-side by the BFF — never by the model (`capabilities/contract.py`, `CallerContext`) |
 | `bearer` | no | the caller's bearer, forwarded only to the services that validate their own callers |
 | `language` | no | the UI locale the answer is displayed in; the BFF's translation leg translates on the same terms as any answer |
+| `turns` | no | the bounded prior dialogue (user/assistant, plain text); the service truncates keeping the MOST RECENT within `AGENT_TURNS_MAX_MESSAGES` / `AGENT_TURNS_MAX_CHARS` (defaults 8 / 12000); history tokens count against the run's token budget through the served `prompt_tokens` and the bounded client's room estimate (ADR agentic-010) |
 
 The body is `extra="forbid"` (`app.py`, `RunRequestBody`): an unknown field
 is a 422, never a silent ignore.
@@ -167,7 +172,7 @@ older BFF. The pair is deployed together.
 
 1. The seam's vocabulary is CLOSED (ADR-005): a kind is added, never
    renamed, never repurposed.
-2. The BFF's frames are ADDITIVE and VERSIONED (ADR-008): a new frame
+2. The BFF's frames are ADDITIVE and VERSIONED (ADR agentic-006): a new frame
    carries its version; an existing frame's fields are only added.
 3. The agent service never speaks a client frame name; the BFF never
    renames a seam kind.
@@ -188,4 +193,4 @@ older BFF. The pair is deployed together.
 ## 8. Not in this contract
 
 - **The pause surface** (the design's §5.4): `pause_requested`, `run_paused`, the `agent_pause` client frame and the decision endpoint are NOT part of the frozen wire. They arrive with the pipelines, and their UX is an operator decision.
-- **The pipelines' request fields** (`plan`, `resume`, `turns`): the design's §6.1 proposes them; they are not in the request body today, and `extra="forbid"` refuses them.
+- **The pipelines' request fields** (`plan`, `resume`): the design's §6.1 proposes them; they are not in the request body today, and `extra="forbid"` refuses them. (`turns` was on this list and is RESOLVED: `turns` is in the request since S4 — ADR agentic-010.)

@@ -59,6 +59,8 @@ jest.mock('../../services/query-service', () => ({
   resolveFanoutPosture: jest.fn(),
   buildAgentCallerContext: jest.fn(),
   pickUserText: jest.fn(),
+  buildConversationTurns: jest.fn(),
+  turnsBounds: jest.fn(),
   createQuery: jest.fn(),
   getQuery: jest.fn(),
   addFeedback: jest.fn(),
@@ -221,6 +223,12 @@ beforeEach(() => {
     return '';
   });
   queryService.resolveFanoutPosture.mockResolvedValue(legacyPosture());
+  // The turns assembler defaults: the run body carries whatever the
+  // assembler returned for the records; tests that pin the body's turns
+  // override the return value (the real assembly lives in the
+  // query-service suite).
+  queryService.turnsBounds.mockReturnValue({ maxMessages: 8, maxChars: 12000 });
+  queryService.buildConversationTurns.mockReturnValue([]);
   queryService.buildAgentCallerContext.mockImplementation((queryData, posture) => ({
     user_id: queryData?.userId ?? '',
     authorized_graph_names: posture?.available ? ['GRAPH'] : [],
@@ -451,6 +459,39 @@ describe('POST /api/queries/stream — the agentic happy path (frame order)', ()
       messages: [{ role: 'user', content: 'What is the tax rate?' }]
     });
     expect(axios.post.mock.calls[1][1].language).toBeNull();
+  });
+
+  it('the run body carries the assembled conversation turns', async () => {
+    const history = [
+      { role: 'user', content: 'first question' },
+      { role: 'assistant', content: 'first answer' },
+      { role: 'user', content: 'the current question' }
+    ];
+    setupAgentQuery({ messages: history });
+    queryService.buildConversationTurns.mockReturnValue([
+      { role: 'user', content: 'first question' },
+      { role: 'assistant', content: 'first answer' }
+    ]);
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: answeredRunStream() });
+
+    const response = await authPost('/api/queries/stream', { sessionId: 's1', messages: history });
+    expect(response.status).toBe(200);
+
+    // The posted body carries EXACTLY what the assembler returned for the
+    // persisted records (the real assembly is pinned in the query-service
+    // suite — here the pin is the plumbing: the field rides the run body).
+    expect(axios.post).toHaveBeenCalledWith(
+      expect.stringContaining('/v1/runs'),
+      expect.objectContaining({
+        turns: [
+          { role: 'user', content: 'first question' },
+          { role: 'assistant', content: 'first answer' }
+        ]
+      }),
+      expect.anything()
+    );
+    // ...assembled from the queryData messages with the module's bounds:
+    expect(queryService.buildConversationTurns).toHaveBeenCalledWith(history, { maxMessages: 8, maxChars: 12000 });
   });
 
   it('derives a smaller deadline from a configured timeout and forwards the labels narrowing', async () => {

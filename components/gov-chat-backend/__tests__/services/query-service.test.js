@@ -2014,6 +2014,86 @@ describe('QueryService', () => {
       expect(queryService.pickUserText(messages, undefined)).toBe('How do I plant corn?');
     });
   });
+
+  describe('buildConversationTurns', () => {
+    it('carries the prior dialogue and excludes the current question', () => {
+      const messages = [
+        { role: 'user', content: 'first question' },
+        { role: 'assistant', content: 'first answer' },
+        { role: 'user', content: 'the current question' }
+      ];
+      expect(queryService.buildConversationTurns(messages, { maxMessages: 8, maxChars: 12000 })).toEqual([
+        { role: 'user', content: 'first question' },
+        { role: 'assistant', content: 'first answer' }
+      ]);
+    });
+
+    it('drops non-dialogue entries and non-string content', () => {
+      const messages = [
+        { role: 'system', content: 'hidden prompt' }, // never a turn
+        { role: 'user', content: 'real prior turn' },
+        { role: 'assistant', content: '' }, // empty content
+        { role: 'assistant', content: 42 }, // non-string
+        { role: 'user', content: 'the current question' }
+      ];
+      expect(queryService.buildConversationTurns(messages, { maxMessages: 8, maxChars: 12000 })).toEqual([
+        { role: 'user', content: 'real prior turn' }
+      ]);
+    });
+
+    it('keeps the most recent within the message bound', () => {
+      const messages = Array.from({ length: 12 }, (_, i) => ({
+        role: i % 2 === 0 ? 'user' : 'assistant',
+        content: `c${i}`
+      }));
+      messages.push({ role: 'user', content: 'the current question' });
+      const turns = queryService.buildConversationTurns(messages, { maxMessages: 8, maxChars: 12000 });
+      expect(turns).toHaveLength(8);
+      // the LAST kept prior turn is c11 — the message immediately before the question
+      expect(turns[turns.length - 1].content).toBe('c11');
+    });
+
+    it('drops from the oldest end when the chars bound is exceeded', () => {
+      // The chars rule mirrored from the service's apply_turn_bounds: keep the
+      // most recent, then drop from the OLDEST end while the total content
+      // characters exceed the bound. The last user entry is the current
+      // question (excluded), so the huge turn here is a PRIOR turn.
+      const messages = [
+        { role: 'user', content: 'L'.repeat(12000) },
+        { role: 'assistant', content: 'ok' },
+        { role: 'user', content: 'the current question' }
+      ];
+      expect(queryService.buildConversationTurns(messages, { maxMessages: 8, maxChars: 12000 })).toEqual([
+        { role: 'assistant', content: 'ok' }
+      ]);
+    });
+  });
+
+  describe('turnsBounds', () => {
+    it('defaults to 8 messages / 12000 chars when the env is unset', () => {
+      const savedMessages = process.env.AGENT_TURNS_MAX_MESSAGES;
+      const savedChars = process.env.AGENT_TURNS_MAX_CHARS;
+      delete process.env.AGENT_TURNS_MAX_MESSAGES;
+      delete process.env.AGENT_TURNS_MAX_CHARS;
+      try {
+        expect(queryService.turnsBounds()).toEqual({ maxMessages: 8, maxChars: 12000 });
+      } finally {
+        if (savedMessages !== undefined) process.env.AGENT_TURNS_MAX_MESSAGES = savedMessages;
+        if (savedChars !== undefined) process.env.AGENT_TURNS_MAX_CHARS = savedChars;
+      }
+    });
+
+    it('reads the env knobs when set', () => {
+      process.env.AGENT_TURNS_MAX_MESSAGES = '4';
+      process.env.AGENT_TURNS_MAX_CHARS = '900';
+      try {
+        expect(queryService.turnsBounds()).toEqual({ maxMessages: 4, maxChars: 900 });
+      } finally {
+        delete process.env.AGENT_TURNS_MAX_MESSAGES;
+        delete process.env.AGENT_TURNS_MAX_CHARS;
+      }
+    });
+  });
 });
 
 describe('query routing — one flag, both entries', () => {

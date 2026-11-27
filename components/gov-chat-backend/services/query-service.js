@@ -50,6 +50,65 @@ function pickUserText(messages, explicit) {
   return '';
 }
 
+// The prior conversation turns carried to the agent run request (the `turns`
+// field of POST /v1/runs). Assembled from the records the BFF already
+// persists — `queryData.messages`. Every dialogue message (role `user` |
+// `assistant`, non-empty string content) qualifies EXCEPT the current
+// question: the LAST user-role entry scanning from the end, exactly the one
+// `pickUserText`'s mechanism 2 picks. The dual-prompt swap REPLACED that
+// entry with a hidden persona prompt, so excluding it is exactly right there
+// too (a hidden prompt must never ride as a visible turn).
+//
+// Caveat (pickUserText's mechanism 3): when `messages` carries NO user-role
+// entry at all (a defensive fallback the deployed path never hits —
+// queryData always carries the user question), nothing is excluded and the
+// tail rides BOTH as the last turn and as the run body's `question`.
+// Accepted, kept for symmetry with pickUserText's scan.
+//
+// Pre-trim only (keep the most recent, drop from the OLDEST end — the same
+// rule the service's apply_turn_bounds applies): the SERVICE re-bounds
+// authoritatively, this trim keeps the payload small. No other validation
+// lives here — a value the service would reject is the service's 422, not
+// a re-implementation of its rule.
+function buildConversationTurns(messages, { maxMessages = 8, maxChars = 12000 } = {}) {
+  if (!Array.isArray(messages)) return [];
+  let currentQuestionIndex = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    const content = m && typeof m.content === 'string' ? m.content.trim() : '';
+    if (m && m.role === 'user' && content) {
+      currentQuestionIndex = i;
+      break;
+    }
+  }
+  const dialogue = [];
+  for (let i = 0; i < messages.length; i++) {
+    if (i === currentQuestionIndex) continue;
+    const m = messages[i];
+    if (!m || (m.role !== 'user' && m.role !== 'assistant')) continue;
+    if (typeof m.content !== 'string' || !m.content.trim()) continue;
+    dialogue.push({ role: m.role, content: m.content });
+  }
+  let bounded =
+    maxMessages > 0 && dialogue.length > maxMessages ? dialogue.slice(dialogue.length - maxMessages) : dialogue;
+  let totalChars = bounded.reduce((sum, turn) => sum + turn.content.length, 0);
+  while (bounded.length > 0 && totalChars > maxChars) {
+    totalChars -= bounded[0].content.length;
+    bounded = bounded.slice(1);
+  }
+  return bounded;
+}
+
+// The BFF-side bounds for the turns pre-trim — the SAME defaults the agent
+// service ships (AGENT_TURNS_MAX_MESSAGES / AGENT_TURNS_MAX_CHARS); the
+// service's re-bound is authoritative, these only size the payload.
+function turnsBounds() {
+  return {
+    maxMessages: parsePositiveInt(process.env.AGENT_TURNS_MAX_MESSAGES, 8),
+    maxChars: parsePositiveInt(process.env.AGENT_TURNS_MAX_CHARS, 12000)
+  };
+}
+
 // The OPEA upstream is deployment configuration. Compose and the Helm chart
 // both set OPEA_HOST; the fallback is the Compose service name so an unset
 // variable points at the documented topology rather than a hostname that
@@ -2615,6 +2674,12 @@ module.exports = instance;
 // on the singleton object; do not refactor into a class method without also
 // updating the unit tests (query-service.test.js: pickUserText suite).
 module.exports.pickUserText = pickUserText;
+// Attached for unit-test access (query-service.test.js: the
+// buildConversationTurns / turnsBounds suites). Pure helpers, no instance
+// state — the run bodies (agent-frame-writer.js, agent-json-result.js) call
+// them through the injected service.
+module.exports.buildConversationTurns = buildConversationTurns;
+module.exports.turnsBounds = turnsBounds;
 // Attached for unit-test access (query-service.test.js: the routing suite).
 // Pure helper, no instance state — the production branch points are the two
 // request entries, which read it internally.

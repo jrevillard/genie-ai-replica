@@ -718,11 +718,11 @@ def test_the_record_carries_pipeline_id_and_simple_runs_carry_none(tmp_path):
 
 def test_a_pipeline_that_cannot_fit_the_segment_budget_fails_at_build_naming_the_knobs(tmp_path):
     """ADR agentic-006 §6 from the deployment side: the declared step-cap
-    sums must fit the knob-sized segment. extended_research declares 20
-    calls (1 plan + 18 fan-out + 1 synthesize — the fan-out's cap covers
-    the aux translation legs); a 6/6 posture refuses HERE (the knobs
-    named, the minimums named) — never mid-run as an opaque
-    budget_exhausted cascade."""
+    sums must fit the knob-sized segment. extended_research declares 24
+    calls (1 plan + 22 fan-out + 1 synthesize — the fan-out's cap covers
+    the measured worst branch shape and the aux translation legs); a 6/6
+    posture refuses HERE (the knobs named, the minimums named) — never
+    mid-run as an opaque budget_exhausted cascade."""
 
     async def _scenario():
         events: list[AgentEvent] = []
@@ -732,7 +732,7 @@ def test_a_pipeline_that_cannot_fit_the_segment_budget_fails_at_build_naming_the
         assert record.outcome == OUTCOME_ERROR
         assert "AGENT_RUN_MAX_MODEL_CALLS=6" in record.error
         assert "AGENT_RUN_MAX_STEPS=6" in record.error
-        assert ">= 20 calls" in record.error
+        assert ">= 24 calls" in record.error
         kinds = [event.kind.value for event in events]
         assert kinds[0] == "run_started"
         assert kinds[-1] == "run_error"
@@ -744,7 +744,7 @@ def test_a_pipeline_that_fits_the_segment_budget_runs(tmp_path):
     async def _scenario():
         events: list[AgentEvent] = []
         big = OrchestratorConfig.load(
-            _full_env(AGENT_RUN_MAX_MODEL_CALLS="20", AGENT_RUN_MAX_STEPS="40", AGENT_RUN_MAX_TOOL_CALLS="32")
+            _full_env(AGENT_RUN_MAX_MODEL_CALLS="40", AGENT_RUN_MAX_STEPS="60", AGENT_RUN_MAX_TOOL_CALLS="32")
         )
         orchestrator, _, _ = _orchestrator(
             ScriptedLoopModel(multihop_turns(judge_reply='{"verdict": "grounded"}')), fake_port(), tmp_path, config=big

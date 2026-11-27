@@ -77,7 +77,7 @@ def build_evidence_block(branch_outputs, *, question: str) -> str:
     its share (a third of the block budget) — an over-bound question
     would otherwise drain every entry and STILL violate the bound (the
     r2 review)."""
-    question = question[:SYNTH_EVIDENCE_MAX_CHARS // 3]
+    question = question[: SYNTH_EVIDENCE_MAX_CHARS // 3]
     trimmed = [out[:BRANCH_EVIDENCE_MAX_CHARS] for out in branch_outputs]
     entries = [f"[{i + 1}] {text}" for i, text in enumerate(trimmed)]
     while entries and sum(len(e) for e in entries) + len(question) > SYNTH_EVIDENCE_MAX_CHARS:
@@ -172,7 +172,7 @@ EXTENDED_RESEARCH = PipelineSpec(
             # drafted 4- then 10- then 14-caps all stopped healthy
             # branches mid-loop (the venue runs are the evidence).
             budget=StepBudget(
-                max_model_calls=PLAN_MAX_QUERIES * 4 + 2,
+                max_model_calls=PLAN_MAX_QUERIES * 5 + 2,
                 wall_clock_share=0.35,
                 # 4 branches x 2 tool-call turns x up to 2 registered tools
                 max_tool_calls=PLAN_MAX_QUERIES * 4,

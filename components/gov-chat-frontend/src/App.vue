@@ -69,6 +69,7 @@ import { themeManager } from './utils/ThemeManager';
 import {
   SIDEBAR_MIN_WIDTHS,
   SIDEBAR_INFLOW_MIN_WIDTH,
+  KEY_WIDTH_RIGHT,
   clampWidth,
   computeMaxFor,
   persistWidth,
@@ -424,7 +425,7 @@ export default {
       // A `storage` event only fires in *other* tabs, so this is the
       // cross-tab path. The in-tab path is the event bus below, which
       // carries the in-force width directly.
-      if (e.key === 'sidebarWidthRight') {
+      if (e.key === KEY_WIDTH_RIGHT) {
         this.refreshRightWidth(readStoredWidth('right'));
       }
     },

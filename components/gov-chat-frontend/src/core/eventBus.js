@@ -1,12 +1,12 @@
 // src/core/eventBus.js
 //
-// The application-wide event bus: a tiny pub/sub singleton the app shell
-// (App.vue) and the services share.
+// The application-wide event bus: a tiny pub/sub singleton.
 //
-// It lives in its own leaf module on purpose. The shell imports the
-// services (the router guards need the auth service), so a service that
-// reaches up into the shell for the bus closes a dependency cycle between
-// the two. A leaf module both sides may depend on keeps that cycle open.
+// It lives in its own leaf module on purpose. The bus is emitted on from
+// the services and listened to from wherever something renders (the app
+// shell, the components); the shell imports the services, so a bus
+// reachable only from the shell would close a dependency cycle between the
+// two. A module below every layer that uses it cannot close one.
 const handlers = {};
 
 export const eventBus = {

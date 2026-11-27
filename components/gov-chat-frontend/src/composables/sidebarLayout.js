@@ -14,10 +14,12 @@
 // per key, so a read is always current.
 
 // The key names live in utils/sidebarKeys.js, not here: the display-
-// preference contract (utils/displayPrefKeys.js) has to name the same
-// keys without depending on this composable. They are re-exported below,
-// where this module has always published them.
+// preference contract (utils/displayPrefKeys.js) has to name the same keys
+// without depending on this composable. They are re-exported here so that
+// `@/composables/sidebarLayout` keeps publishing them.
 import { KEY_OPEN_LEFT, KEY_OPEN_RIGHT, KEY_WIDTH_LEFT, KEY_WIDTH_RIGHT } from '../utils/sidebarKeys';
+
+export { KEY_OPEN_LEFT, KEY_OPEN_RIGHT, KEY_WIDTH_LEFT, KEY_WIDTH_RIGHT };
 
 // --- The numbers -----------------------------------------------------
 //
@@ -103,7 +105,6 @@ export const SIDEBAR_INFLOW_MIN_WIDTH = 1400;
 //
 // One key per concern, reusing the mechanism the collapsed state
 // already used (localStorage) rather than inventing a second store.
-export { KEY_OPEN_LEFT, KEY_OPEN_RIGHT, KEY_WIDTH_LEFT, KEY_WIDTH_RIGHT };
 
 export function readStoredWidth(side) {
   const key = side === 'left' ? KEY_WIDTH_LEFT : KEY_WIDTH_RIGHT;

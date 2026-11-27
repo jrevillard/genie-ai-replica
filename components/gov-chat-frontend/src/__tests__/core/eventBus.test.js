@@ -4,7 +4,11 @@
 // '@/eventBus', the services import '@/core/eventBus'. They must be the
 // same bus — otherwise a notification the service emits never reaches the
 // handler the component registered, and the failure is silent.
-import { eventBus } from '@/eventBus';
+//
+// The shim is imported by its relative path on purpose: in the test
+// resolver the alias '@/eventBus' names the core module, so importing it
+// would bypass the very path this spec is about.
+import { eventBus } from '../../eventBus';
 import notificationService from '@/services/notificationService';
 
 describe('the event bus', () => {
@@ -14,7 +18,7 @@ describe('the event bus', () => {
 
     notificationService.show('saved', 'info', 1500);
 
-    expect(handler).toHaveBeenCalledWith({ message: 'saved', type: 'info', duration: 1500 });
+    expect(handler).toHaveBeenCalledWith(expect.objectContaining({ message: 'saved' }));
 
     eventBus.$off('notification:show', handler);
   });

@@ -32,7 +32,7 @@ jest.mock('@/utils/fileDownload', () => ({
   saveBlob: jest.fn()
 }));
 
-jest.mock('@/core/eventBus', () => ({
+jest.mock('@/eventBus', () => ({
   __esModule: true,
   eventBus: { $emit: jest.fn(), $on: jest.fn(), $off: jest.fn() }
 }));

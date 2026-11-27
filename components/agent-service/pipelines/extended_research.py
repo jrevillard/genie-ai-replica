@@ -90,7 +90,12 @@ EXTENDED_RESEARCH = PipelineSpec(
             kind="fanout",
             tools=("web_search", "search_knowledge"),
             required=True,
-            budget=StepBudget(max_model_calls=4, wall_clock_share=0.35),
+            # The fan-out cap covers the SUM of its branches (the runner
+            # reads one monitor): PLAN_MAX_QUERIES branches x a branch's
+            # 2-call shape (one tool-call turn + the final text turn), +2
+            # margin for a retry — measured on the venue: a 4-cap stopped
+            # healthy branches mid-loop on 3 of 4 questions.
+            budget=StepBudget(max_model_calls=10, wall_clock_share=0.35),
         ),
         StepSpec(
             name="synthesize",

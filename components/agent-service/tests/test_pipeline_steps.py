@@ -18,7 +18,7 @@ from agent.registry import ToolDefinition, ToolRegistry
 from agent.runtime import OUTCOME_ERROR, RunResult, build_run_inputs
 from capabilities.model import ModelTurn
 from pipelines.base import StepBudget, StepSpec
-from pipelines.steps import make_direct_executor, run_agent_step
+from pipelines.steps import make_direct_executor, run_agent_step, run_fanout_step
 
 
 class ScriptedModel:
@@ -192,5 +192,106 @@ def test_make_direct_executor_wraps_a_plain_callable():
         )
         assert await executor(spec, {"question": "q"}) == "direct:q"
         assert calls["name"] == "count"
+
+    asyncio.run(_scenario())
+
+
+def test_fanout_runs_one_loop_per_branch_and_returns_surviving_outputs():
+    async def _scenario():
+        queries = [("b1", "query one"), ("b2", "query two"), ("b3", "query three")]
+        seen_prompts = []
+
+        class RecordingModel(ScriptedModel):
+            async def complete(self, messages, tools, *, max_output_tokens=None):
+                seen_prompts.append(messages[-1]["content"])
+                return ModelTurn(
+                    content=f"hits:{messages[-1]['content']}", tool_calls=(), prompt_tokens=1, completion_tokens=1
+                )
+
+        model = RecordingModel([])
+        base = _base_inputs(model)
+        spec = StepSpec(
+            name="search",
+            kind="agent",
+            tools=("search_knowledge",),
+            required=True,
+            budget=StepBudget(max_model_calls=4, wall_clock_share=0.3),
+        )
+        outputs = await run_fanout_step(base, spec, _registry_with_two_tools(), model, None, branches=queries)
+        assert outputs == ("hits:query one", "hits:query two", "hits:query three")
+        assert sorted(seen_prompts) == ["query one", "query three", "query two"]
+
+    asyncio.run(_scenario())
+
+
+def test_fanout_branch_failure_is_skipped_and_survivors_return():
+    async def _scenario():
+        queries = [("ok", "fine"), ("bad", "explode")]
+
+        class HalfFailingModel(ScriptedModel):
+            async def complete(self, messages, tools, *, max_output_tokens=None):
+                if messages[-1]["content"] == "explode":
+                    raise RuntimeError("branch died")
+                return ModelTurn(content="good", tool_calls=(), prompt_tokens=1, completion_tokens=1)
+
+        model = HalfFailingModel([])
+        base = _base_inputs(model)
+        spec = StepSpec(
+            name="search",
+            kind="agent",
+            tools=(),
+            required=True,
+            budget=StepBudget(max_model_calls=4, wall_clock_share=0.3),
+        )
+        outputs = await run_fanout_step(base, spec, _registry_with_two_tools(), model, None, branches=queries)
+        assert outputs == ("good",)
+
+    asyncio.run(_scenario())
+
+
+def test_fanout_required_with_every_branch_failed_raises():
+    async def _scenario():
+
+        class AlwaysFailingModel(ScriptedModel):
+            async def complete(self, messages, tools, *, max_output_tokens=None):
+                raise RuntimeError("all dead")
+
+        model = AlwaysFailingModel([])
+        base = _base_inputs(model)
+        spec = StepSpec(
+            name="search",
+            kind="agent",
+            tools=(),
+            required=True,
+            budget=StepBudget(max_model_calls=4, wall_clock_share=0.3),
+        )
+        with pytest.raises(RuntimeError, match="all dead"):
+            await run_fanout_step(base, spec, _registry_with_two_tools(), model, None, branches=[("b", "x")])
+
+    asyncio.run(_scenario())
+
+
+def test_fanout_shares_the_monitor_no_forks():
+    async def _scenario():
+
+        class CountingModel(ScriptedModel):
+            async def complete(self, messages, tools, *, max_output_tokens=None):
+                return ModelTurn(content="t", tool_calls=(), prompt_tokens=1, completion_tokens=1)
+
+        model = CountingModel([])
+        base = _base_inputs(model)
+        spec = StepSpec(
+            name="search",
+            kind="agent",
+            tools=(),
+            required=True,
+            budget=StepBudget(max_model_calls=4, wall_clock_share=0.3),
+        )
+        await run_fanout_step(
+            base, spec, _registry_with_two_tools(), model, None, branches=[("b1", "p1"), ("b2", "p2")]
+        )
+        # ONE monitor, counted by the loop through the bounded client: the
+        # base monitor saw BOTH branches' calls (2), not 2 copies of 1.
+        assert base.monitor.model_calls == 2
 
     asyncio.run(_scenario())

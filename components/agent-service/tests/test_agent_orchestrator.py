@@ -125,6 +125,28 @@ def test_an_empty_environment_names_every_missing_knob():
 
 
 @pytest.mark.parametrize(
+    "overrides, bound, default",
+    [
+        ({"AGENT_TURNS_MAX_MESSAGES": "0"}, "turns_max_messages", 8),
+        ({"AGENT_TURNS_MAX_MESSAGES": "-3"}, "turns_max_messages", 8),
+        ({"AGENT_TURNS_MAX_CHARS": "0"}, "turns_max_chars", 12000),
+    ],
+)
+def test_a_turns_bound_below_one_falls_back_to_its_default(overrides, bound, default):
+    # the turns bounds are the OPTIONAL knobs: absent = the shipped default,
+    # and a read below 1 (which _env_int alone passes through) falls back to
+    # it too — a zero bound would truncate every history to nothing.
+    assert getattr(OrchestratorConfig.load(env=_full_env(**overrides)), bound) == default
+
+
+def test_the_turns_bounds_default_when_absent():
+    # the REQUIRED knobs still come from the full env — only the turns bounds
+    # are absent here
+    config = OrchestratorConfig.load(env=_full_env())
+    assert (config.turns_max_messages, config.turns_max_chars) == (8, 12000)
+
+
+@pytest.mark.parametrize(
     "unset", [{"AGENT_RUN_MAX_STEPS": ""}, {"AGENT_RUN_MAX_WALL_CLOCK_SECONDS": ""}, {"AGENT_TOOL_TIMEOUT_MS": ""}]
 )
 def test_an_empty_value_counts_as_missing(unset):

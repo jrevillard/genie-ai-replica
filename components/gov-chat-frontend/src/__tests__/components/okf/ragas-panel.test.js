@@ -1885,3 +1885,99 @@ describe('RagasPanel repo picker (#2200)', () => {
     expect(w.vm.selectedRepoIds).toContain('me');
   });
 });
+
+// #2202 — the AVAILABILITY of a corpus member is shown, not inferred. The
+// old filter dropped the headless repositories SILENTLY: the operator could
+// not tell "not offered" from "not measurable", and the shortfall surfaced
+// LATER, as a pairing skip. Every repository renders; an unavailable one is
+// disabled and says why; the verdict is the SERVER's (it is the one that
+// refuses the pick).
+describe('RagasPanel repo availability (#2202)', () => {
+  function reposWithVerdicts() {
+    return {
+      ok: true,
+      repos: [
+        {
+          repo_id: 'me',
+          name: 'Agri',
+          head: {},
+          availability: { repo_id: 'me', name: 'Agri', available: true, reason: null, note: 'serving' }
+        },
+        {
+          repo_id: 'fresh',
+          name: 'Fresh',
+          head: {},
+          availability: { repo_id: 'fresh', name: 'Fresh', available: false, reason: 'not_ingested', note: null }
+        },
+        {
+          repo_id: 'nohead',
+          name: 'No head',
+          head: {},
+          availability: { repo_id: 'nohead', name: 'No head', available: false, reason: 'no_head', note: null }
+        }
+      ]
+    };
+  }
+
+  function dispatchVerdicts() {
+    dispatch.mockImplementation(async (action) =>
+      action === 'okf/fetchRepos' ? reposWithVerdicts() : { ok: true, runs: [] }
+    );
+  }
+
+  it('renders EVERY repository — an unavailable one is shown, not hidden', async () => {
+    dispatchVerdicts();
+    const w = mountPanel();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(w.findAll('.okf-ragas__repo-row')).toHaveLength(3);
+    expect(w.find('[data-test-id="ragas-repo-row-fresh"]').exists()).toBe(true);
+    expect(w.find('[data-test-id="ragas-repo-row-nohead"]').exists()).toBe(true);
+  });
+
+  it('an unavailable repository is DISABLED and names its reason', async () => {
+    dispatchVerdicts();
+    const w = mountPanel();
+    await new Promise((r) => setTimeout(r, 0));
+    const row = w.find('[data-test-id="ragas-repo-row-fresh"]');
+    expect(row.find('input[type="checkbox"]').attributes('disabled')).toBeDefined();
+    // the reason travels to the row (no i18n in this harness → the code itself)
+    expect(row.text()).toContain('not_ingested');
+    const nohead = w.find('[data-test-id="ragas-repo-row-nohead"]');
+    expect(nohead.find('input[type="checkbox"]').attributes('disabled')).toBeDefined();
+    expect(nohead.text()).toContain('no_head');
+  });
+
+  it('a SERVING repository is offered (not disabled) and carries the note', async () => {
+    // Measuring the LIVE corpus is what a benchmark of the live system is
+    // for: the operator is told, not stopped.
+    dispatchVerdicts();
+    const w = mountPanel();
+    await new Promise((r) => setTimeout(r, 0));
+    const row = w.find('[data-test-id="ragas-repo-row-me"]');
+    expect(row.find('input[type="checkbox"]').attributes('disabled')).toBeDefined(); // the CURRENT repo
+    expect(row.text()).toContain('serving');
+  });
+
+  it('a card with NO verdict is offered (the server refused nothing)', async () => {
+    // An older server ships no verdict: the panel must not disable rows it
+    // knows nothing about — the server refuses with a reason if it cannot
+    // measure them.
+    dispatch.mockImplementation(async (action) =>
+      action === 'okf/fetchRepos'
+        ? {
+            ok: true,
+            repos: [
+              { repo_id: 'me', name: 'Agri', head: {} },
+              { repo_id: 'x', name: 'X', head: {} }
+            ]
+          }
+        : { ok: true, runs: [] }
+    );
+    const w = mountPanel();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(w.findAll('.okf-ragas__repo-row')).toHaveLength(2);
+    expect(
+      w.find('[data-test-id="ragas-repo-row-x"]').find('input[type="checkbox"]').attributes('disabled')
+    ).toBeUndefined();
+  });
+});

@@ -3649,6 +3649,16 @@ export default {
       }
     },
     ragas: {
+      repos: {
+        reason: {
+          not_ingested: 'No ingerido: publícalo y deja que la ingesta termine',
+          no_head: 'Aún no tiene cabeza vectorizada',
+          not_in_carrier: 'Fuera del portador de este contexto'
+        },
+        note: {
+          serving: 'En servicio: retíralo primero para una medición estable'
+        }
+      },
       grounding: {
         note: '{kept} de {requested} preguntas ancladas — {discarded} no pudieron vincularse al corpus evaluado (reintentos: {rounds} ronda(s))'
       },

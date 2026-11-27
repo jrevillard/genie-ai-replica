@@ -3502,6 +3502,16 @@ export default {
       }
     },
     ragas: {
+      repos: {
+        reason: {
+          not_ingested: '尚未摄取 — 请发布并等待索引完成',
+          no_head: '尚未构建向量头',
+          not_in_carrier: '不在此上下文的载体中'
+        },
+        note: {
+          serving: '正在提供服务 — 请先撤回以获得稳定测量'
+        }
+      },
       grounding: {
         note: '{kept}/{requested} 个问题已锚定语料 — {discarded} 个无法关联到被评测语料（重问 {rounds} 轮）'
       },

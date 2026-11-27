@@ -3637,6 +3637,16 @@ export default {
       }
     },
     ragas: {
+      repos: {
+        reason: {
+          not_ingested: 'Ha ho ingest — phatlalisa mme o lumise hore ho qeta',
+          no_head: 'Ha ho vector head',
+          not_in_carrier: 'Ha letho la carrier la context ena'
+        },
+        note: {
+          serving: 'E sebetsa — ehlula esemepe bakeng sa tekamiso e tshebang'
+        }
+      },
       grounding: {
         note: 'dipotseko {kept} ho tse {requested} li kwalehile — {discarded} ea ka ke ea hokahana le corpus eo e neng e hlajoa ({rounds} dikou tsa kopo hape)'
       },

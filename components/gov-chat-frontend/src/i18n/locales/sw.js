@@ -3615,6 +3615,16 @@ export default {
       }
     },
     ragas: {
+      repos: {
+        reason: {
+          not_ingested: 'Haijumingezwi — chapisha na acha mchakato wa kuingizaji ukamilike',
+          no_head: 'Hakuna kichwa cha vector',
+          not_in_carrier: 'Si katika carrier ya muktadha huu'
+        },
+        note: {
+          serving: 'Inahudumia — iondoe kwanza ili kupima thabiti'
+        }
+      },
       grounding: {
         note: 'maswali {kept} kati ya {requested} yamegundwa — {discarded} hayakuweza kuhusishwa na mkusanyiko uliopimwa (kombora tena: {rounds})'
       },

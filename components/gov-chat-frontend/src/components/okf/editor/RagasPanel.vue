@@ -57,17 +57,39 @@
         }}
       </p>
       <div v-if="!readOnly" class="okf-ragas__repos">
-        <label v-for="r in repoChoices" :key="r.repo_id" class="okf-ragas__repo-row">
+        <!-- #2202 — EVERY repository renders. The old filter dropped the
+             ones without a vectorized head SILENTLY, so the operator could
+             not tell "not offered" from "not measurable" — and the
+             shortfall surfaced LATER, as a pairing skip. An unavailable
+             repository is SHOWN, disabled, and says why; the verdict is the
+             SERVER's (it is the one that refuses the pick). -->
+        <label
+          v-for="r in repoChoices"
+          :key="r.repo_id"
+          class="okf-ragas__repo-row"
+          :class="{ 'okf-ragas__repo-row--unavailable': r.available === false }"
+          :data-test-id="`ragas-repo-row-${r.repo_id}`"
+        >
           <input
             v-model="selectedRepoIds"
             type="checkbox"
             :value="r.repo_id"
-            :disabled="r.repo_id === (repo && repo.repo_id) || generateBusy"
+            :disabled="r.repo_id === (repo && repo.repo_id) || generateBusy || r.available === false"
           />
           <span>{{ r.name }}</span>
           <DsPill v-if="r.repo_id === (repo && repo.repo_id)" variant="accent">{{
             translate('okf.ragas.current', 'current')
           }}</DsPill>
+          <span
+            v-if="r.available === false && r.reason"
+            class="okf-ragas__repo-reason"
+            data-test-id="ragas-repo-unavailable"
+          >
+            {{ translate('okf.ragas.repos.reason.' + r.reason, r.reason) }}
+          </span>
+          <span v-else-if="r.note" class="okf-ragas__repo-note" data-test-id="ragas-repo-note">
+            {{ translate('okf.ragas.repos.note.' + r.note, r.note) }}
+          </span>
         </label>
       </div>
       <div class="okf-ragas__dims">
@@ -2091,11 +2113,29 @@ export default {
       // await, so anything that cleared it mid-load gets re-asserted here;
       // the current repo's checkbox is disabled, so nothing else can.
       const currentId = this.repo && this.repo.repo_id;
-      const choices = repos
-        .filter((r) => !currentId || r.repo_id === currentId || r.head)
-        .map((r) => ({ repo_id: r.repo_id, name: r.name }));
+      // #2202 — the WHOLE catalogue renders, and every row carries the
+      // SERVER's availability verdict (the card carries it: the server is
+      // the authority, because it is the one that refuses an unavailable
+      // pick). The old filter dropped the headless repositories SILENTLY —
+      // the operator could not tell "not offered" from "not measurable".
+      const choices = repos.map((r) => ({
+        repo_id: r.repo_id,
+        name: r.name,
+        available: !r.availability || r.availability.available !== false,
+        reason: (r.availability && r.availability.reason) || null,
+        note: (r.availability && r.availability.note) || null
+      }));
       if (currentId && !choices.some((r) => r.repo_id === currentId)) {
-        choices.unshift({ repo_id: currentId, name: this.repo.name || currentId });
+        // The injected current repo carries no verdict: it is the SUBJECT
+        // of the measurement (its row is disabled and badged 'current'),
+        // and the server refuses a pick it cannot measure.
+        choices.unshift({
+          repo_id: currentId,
+          name: this.repo.name || currentId,
+          available: true,
+          reason: null,
+          note: null
+        });
       }
       this.repoChoices = choices;
       if (currentId && !this.selectedRepoIds.includes(currentId)) {
@@ -3100,6 +3140,20 @@ export default {
   align-items: center;
   gap: 6px;
   font-size: 13px;
+}
+
+/* #2202 — an unavailable repository is SHOWN, disabled, and says why. The
+   reason rides the muted palette (the same voice as the other secondary
+   labels here); the unavailable row itself is dimmed so the list of what
+   CAN be picked reads first. */
+.okf-ragas__repo-row--unavailable {
+  opacity: 0.65;
+}
+
+.okf-ragas__repo-reason,
+.okf-ragas__repo-note {
+  font-size: 12px;
+  color: var(--muted);
 }
 
 .okf-ragas__dims {

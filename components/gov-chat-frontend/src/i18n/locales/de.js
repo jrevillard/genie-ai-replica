@@ -3665,6 +3665,16 @@ export default {
       }
     },
     ragas: {
+      repos: {
+        reason: {
+          not_ingested: 'Nicht ingestiert — veröffentliche ihn und lass die Aufnahme abschließen',
+          no_head: 'Noch kein vektorisierter Head',
+          not_in_carrier: 'Nicht im Träger dieses Kontexts'
+        },
+        note: {
+          serving: 'In Betrieb — zieh ihn zuerst zurück für eine stabile Messung'
+        }
+      },
       grounding: {
         note: '{kept} von {requested} Fragen verankert — {discarded} ließen sich nicht dem evaluierten Korpus zuordnen ({rounds} Nachfrage-Runde(n))'
       },

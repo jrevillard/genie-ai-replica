@@ -1,43 +1,43 @@
 /* GENIE.AI Belarus Keycloak Login Theme — Light Mode
  * Overrides parent genie theme tokens for the belarus deployment.
  *
- * Palette (cornflower / rushnik):
- *   brand        #4A6FD8
- *   brand hover  #3A5CC4
- *   brand active #2E4FA3
- *   secondary    #7EA3F2
- *   ornament     #D3455B (rushnik red accents)
+ * Palette (« drapeau doux » — flag green + rushnik red):
+ *   brand        #1F6C43  (flag forest green)
+ *   brand hover  #174F31
+ *   brand active #0F3B24
+ *   secondary    #7FC29B  (light sage for dark surfaces)
+ *   ornament     #C23846  (rushnik red accents)
  *   text         #22303F
- *   bg           #F4F8FF
+ *   bg           #FAF8F3  (warm linen canvas)
  */
 
 :root {
   /* Primary */
-  --pf-v5-global--primary-color--100: #4a6fd8;
-  --pf-v5-global--primary-color--200: #3a5cc4;
+  --pf-v5-global--primary-color--100: #1f6c43;
+  --pf-v5-global--primary-color--200: #174f31;
 
   /* Link */
-  --pf-v5-global--link--Color: #4a6fd8;
-  --pf-v5-global--link--Color--hover: #3a5cc4;
+  --pf-v5-global--link--Color: #1f6c43;
+  --pf-v5-global--link--Color--hover: #174f31;
 
   /* Buttons */
-  --pf-v5-c-button--m-primary--BackgroundColor: #4a6fd8;
-  --pf-v5-c-button--m-primary--hover--BackgroundColor: #3a5cc4;
-  --pf-v5-c-button--m-primary--active--BackgroundColor: #2e4fa3;
-  --pf-v5-c-button--m-primary--focus--BackgroundColor: #4a6fd8;
-  --pf-v5-c-button--m-secondary--BorderColor: #4a6fd8;
-  --pf-v5-c-button--m-secondary--Color: #4a6fd8;
+  --pf-v5-c-button--m-primary--BackgroundColor: #1f6c43;
+  --pf-v5-c-button--m-primary--hover--BackgroundColor: #174f31;
+  --pf-v5-c-button--m-primary--active--BackgroundColor: #0f3b24;
+  --pf-v5-c-button--m-primary--focus--BackgroundColor: #1f6c43;
+  --pf-v5-c-button--m-secondary--BorderColor: #1f6c43;
+  --pf-v5-c-button--m-secondary--Color: #1f6c43;
 
   /* Form focus */
-  --pf-v5-c-form-control--focus--BorderColor: #4a6fd8;
-  --pf-v5-c-form-control--focus--BoxShadowColor: rgba(74, 111, 216, 0.25);
+  --pf-v5-c-form-control--focus--BorderColor: #1f6c43;
+  --pf-v5-c-form-control--focus--BoxShadowColor: rgba(31, 108, 67, 0.25);
 
-  /* Login header */
-  --pf-v5-c-login__main-header--BorderTopColor: #4a6fd8;
+  /* Login header — the rushnik red thread on the card edge. */
+  --pf-v5-c-login__main-header--BorderTopColor: #c23846;
 }
 
 #kc-header-wrapper {
-  color: #4a6fd8;
+  color: #1f6c43;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -54,14 +54,14 @@
   margin-bottom: 1rem;
 }
 
-/* Login ground — cornflower sky gradient over rushnik-tinted base, with the
-   belarus wave band anchored bottom. The parent paints its ground on
-   body.kc-theme-genie pseudo-elements, but the theme marker is stamped only
-   for a BASE theme (isBaseTheme is false for every child theme), so a child
-   must paint its own ground here, unscoped — this stylesheet only ever loads
-   under genie-belarus. */
+/* Login ground — warm linen fading into pale sage, with the belarus wave
+   band (re-tinted flag green) anchored bottom. The parent paints its ground
+   on body.kc-theme-genie pseudo-elements, but the theme marker is stamped
+   only for a BASE theme (isBaseTheme is false for every child theme), so a
+   child must paint its own ground here, unscoped — this stylesheet only
+   ever loads under genie-belarus. */
 body#keycloak-bg {
-  background-color: #f4f8ff;
+  background-color: #faf8f3;
 }
 
 body#keycloak-bg::before {
@@ -69,7 +69,7 @@ body#keycloak-bg::before {
   position: fixed;
   inset: 0;
   z-index: -2;
-  background-image: linear-gradient(160deg, #f4f8ff 0%, #dfeaff 55%, #c7daff 100%);
+  background-image: linear-gradient(160deg, #faf8f3 0%, #eaf0e6 55%, #d6e4d6 100%);
 }
 
 body#keycloak-bg::after {
@@ -89,4 +89,10 @@ body#keycloak-bg::after {
   body#keycloak-bg::after {
     display: none;
   }
+}
+
+/* The focus underline is PF's own ::after pseudo-element painted with a
+   hardcoded focus blue — our token never reaches it. Paint it directly. */
+.pf-v5-c-form-control:focus-within::after {
+  border-bottom-color: #1f6c43;
 }

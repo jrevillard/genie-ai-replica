@@ -952,6 +952,17 @@ const RUN_STATE_READ_AQL =
   'LET doc = DOCUMENT(@collection, @repo_id) FILTER doc != null ' +
   'RETURN { topic_links: doc.topic_links, heartbeat: doc.topic_links_heartbeat }';
 
+/**
+ * The LEASE only — the poll's read.
+ *
+ * The cursor grows with the run (one entry per certified batch — ~20 KB over
+ * a 1,002-batch pass), and the editor polls the run state every 3 s for the
+ * WHOLE hour the pass takes. The poll reads the lease (60 bytes) and never
+ * the cursor, so it must not fetch it: the poll asks for the lease alone.
+ */
+const LEASE_READ_AQL =
+  'LET doc = DOCUMENT(@collection, @repo_id) FILTER doc != null ' + 'RETURN { heartbeat: doc.topic_links_heartbeat }';
+
 async function readRunState(repoId) {
   const db = await dbService.getConnection('default');
   // `.all()` belongs on the AWAITED CURSOR, never on the promise: `db.query()`
@@ -961,6 +972,13 @@ async function readRunState(repoId) {
   // the one `loadConcepts` above already uses.
   const rows = await (await db.query(RUN_STATE_READ_AQL, { collection: REPOS_COLLECTION, repo_id: repoId })).all();
   return rows && rows[0] ? rows[0] : { topic_links: null, heartbeat: null };
+}
+
+/** The lease, alone — the poll's read (see LEASE_READ_AQL). */
+async function readLease(repoId) {
+  const db = await dbService.getConnection('default');
+  const rows = await (await db.query(LEASE_READ_AQL, { collection: REPOS_COLLECTION, repo_id: repoId })).all();
+  return rows && rows[0] ? rows[0].heartbeat || null : null;
 }
 
 /**
@@ -1637,7 +1655,13 @@ async function runTopicLinkPass(repoDoc, { dryRun = false, actor, actorName, sou
       status: terminal ? 'done' : 'running',
       stage: terminal ? 'done' : state.stage,
       error: null,
-      finished_at: terminal ? new Date().toISOString() : null
+      finished_at: terminal ? new Date().toISOString() : null,
+      // A FINISHED run's cursor is dead weight: a terminal run is never
+      // resumed (a fresh start begins from scratch — the contract the cursor
+      // tests pin), so the cursor would sit in the repository document for
+      // good — ~20 KB over a long pass, carried by EVERY read of that
+      // document. A run that FAILED keeps its cursor: that one IS resumed.
+      ...(terminal ? { cursor: null } : {})
     });
   };
   const runner = (async () => {
@@ -1726,8 +1750,10 @@ async function getTopicLinkRunState(repoDoc) {
     // so it is read from the store, where it lives. Without this the poll
     // reported a LIVE run as interrupted (the review round's finding), and
     // the operator was told to start a run that was already running.
-    const stored = await readRunState(repoDoc.repo_id);
-    const lease = liveHeartbeat(stored.heartbeat);
+    //
+    // The LEASE alone is read — the poll runs every 3 s for the whole pass,
+    // and the cursor it does not need grows to ~20 KB over a long pass.
+    const lease = liveHeartbeat(await readLease(repoDoc.repo_id));
     const aliveElsewhere = !!lease && lease.instance !== INSTANCE_ID;
     if (!aliveElsewhere) {
       return { ...rest, status: 'failed', error: 'the run was interrupted before it finished' };

@@ -235,6 +235,56 @@ mock parses AQL:
   TIMESTAMP cannot be read is the other way round: it cannot be shown to be
   fresh, and the statement treats it as stale — the same rule the
   `DATE_TIMESTAMP(...) == null` disjunct expresses.
+- **The cursor's premise is "those links are still on disk".** A re-import
+  REBUILDS the concepts from the source documents (the author's links are
+  resolved into the concept on the way in), so the authored links are gone
+  while a stored cursor still certifies them. The sequence needs an
+  INTERRUPTED pass, a re-import and a new start; the panel shows the skipped
+  count, and the start after the resumed run (a finished run is never
+  resumed) writes the links. There is no simple fix: the batch key cannot
+  include the links, because the pass's own writes change them.
+
+### The simplify pass — what was cleaned up, and what was left alone
+
+The standing workflow's simplify pass (four review agents over the whole
+branch diff — reuse, simplification, efficiency, altitude) read the branch
+for quality, not for bugs. Two findings were cheap and worth taking; the
+rest are deliberate, and saying so is the point.
+
+- **The poll fetched the whole run state to read the lease.** The editor
+  polls every 3 s for the whole pass, and the cursor it never uses grows to
+  ~20 KB over a long pass — so the poll transferred and parsed it ~1,000-
+  2,500 times over a pass. The poll now asks the store for the lease alone;
+  the start path keeps the full read, because it genuinely needs the cursor.
+- **A FINISHED run left its cursor in the repository document for good.** A
+  terminal run is never resumed, so the cursor was dead weight that every
+  read of that document carried. It is cleared on the terminal state; a run
+  that FAILED keeps its cursor, because that one IS resumed.
+
+Both are RED-verified against the pre-cleanup service (the two new tests
+fail there; the rest of the file stays green).
+
+And the findings that were left alone, with the reason:
+
+- **The cursor lives in the repository document.** Its own collection would
+  keep the document small and make the progress writes O(1) instead of
+  O(N) — but it is a new collection, a new read path and a migration, far
+  outside this wave. The cursor is ~20 KB on a 1,002-batch pass and every
+  write of it is throttled to one per 2 s: the cost is bounded, and visible.
+- **`advanceCursor` rebuilds the whole done-list per batch.** O(N log N) per
+  batch, ~2 M allocations over a 1,002-batch pass — seconds spread over one
+  to three hours. Not worth the churn.
+- **The per-batch write reads each concept three times.** The reads are
+  pre-existing; what the diff changed is that the write now happens PER
+  BATCH — which is what lets the cursor certify a batch whose links are ON
+  DISK. Writing once at the end would put the certification back on sand.
+- **The import's pass never resumes.** The import is the path that runs in
+  production, so an interrupted import re-asks every batch. It cannot
+  simply be given the editor's cursor: the import REBUILDS the corpus from
+  the source documents, so "those links are still on disk" — the premise
+  the cursor certifies — does not hold after a re-import (see the known
+  limits above). Answering that wrong would skip batches whose links were
+  just wiped.
 
 ## The visible delta
 

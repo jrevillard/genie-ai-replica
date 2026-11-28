@@ -684,6 +684,11 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
       query: queryMock((q, bind) => {
         if (String(q).includes('okf_concepts_meta')) return { all: async () => rows };
         if (String(q).includes('RETURN { topic_links:')) return { all: async () => [runState] };
+        // The poll reads the LEASE alone — the heartbeat the run state
+        // carries IS the lease.
+        if (String(q).includes('RETURN { heartbeat:')) {
+          return { all: async () => [{ heartbeat: runState.heartbeat }] };
+        }
         if (bind && bind.patch) written.push({ ...bind.patch });
         return { all: async () => [] };
       })
@@ -1404,6 +1409,41 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
       // report, and a zeroed state would read like a run that failed.
       const state = await svc.getTopicLinkRunState({ repo_id: 'r1' });
       expect(state).toBeNull();
+    });
+
+    it('the poll reads the LEASE, not the whole run state — the cursor grows with the pass', async () => {
+      // The editor polls the run state every 3 s for the whole pass, and the
+      // cursor it does not need grows to ~20 KB over a long pass. The poll
+      // asks the store for the lease alone.
+      const queries = [];
+      db.getConnection.mockResolvedValue({
+        query: queryMock((q, bind) => {
+          queries.push(String(q));
+          if (String(q).includes('okf_concepts_meta')) return { all: async () => rows };
+          if (String(q).includes('RETURN { heartbeat:')) return { all: async () => [{ heartbeat: null }] };
+          if (String(q).includes('RETURN { topic_links:')) return { all: async () => [runState] };
+          if (bind && bind.patch) written.push({ ...bind.patch });
+          return { all: async () => [] };
+        })
+      });
+      await svc.getTopicLinkRunState({ repo_id: 'r1', topic_links: { status: 'running' } });
+      expect(queries.some((q) => q.includes('RETURN { heartbeat:'))).toBe(true);
+      // …and it did NOT pull the whole run state (the cursor rides in it).
+      expect(queries.some((q) => q.includes('RETURN { topic_links:'))).toBe(false);
+    });
+
+    it('a FINISHED run leaves no cursor behind — the document does not carry it for good', async () => {
+      // A terminal run is never resumed, so its cursor is dead weight: it
+      // would sit in the repository document for good (~20 KB over a long
+      // pass), and every read of that document would carry it.
+      await svc.startTopicLinkRun({ repo_id: 'r1' });
+      for (let i = 0; i < 40 && !written.some((w) => w.status === 'done'); i += 1) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      await new Promise((r) => setTimeout(r, 40));
+      const last = written[written.length - 1];
+      expect(last.status).toBe('done');
+      expect(last.cursor).toBeNull();
     });
 
     it("a pass whose lease was TAKEN OVER stops — it writes nothing over the new holder's run", async () => {

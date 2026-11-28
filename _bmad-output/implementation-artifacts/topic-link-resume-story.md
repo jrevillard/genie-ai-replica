@@ -354,6 +354,66 @@ And the findings that were left alone, with the reason:
   window after a recreate for a two-writer hazard in a multi-replica
   deployment. The per-process hostname is the safe side of that trade.
 
+### The simplification round — one shape per contract
+
+The third review angle (simplification) read the same diff and found the
+same class of thing the other two had found: a contract written more than
+once. What was taken:
+
+- **The three lease writes share one helper.** Each of them re-typed the
+  async-cursor shape — `db.query()` resolves to a cursor, and `.all()` must
+  be called on the AWAITED one. That is the exact footgun the file's own
+  comment names (the live 500 of 2026-11-28), and it was written three
+  times. One helper owns it now.
+- **`certified` has ONE meaning.** The write hook states it ("every concept
+  of this batch landed"), and a hook that does not say so certifies nothing:
+  the cursor's contract is fail-closed, because a batch wrongly certified is
+  a batch the resume skips and whose links are then never written. The
+  previous fallback (`undefined` meaning "no failure") gave the same field
+  name a second, opposite meaning.
+- **The done batches are ONE structure.** The set of completed indices and
+  the map of content keys carried the same fact and were updated in
+  lockstep; the map's keys ARE the done set, so one structure now owns it.
+- **The reduce's counters have one shape.** The per-batch reduce and the
+  pass's accumulator were two literals of the same eight keys, and the merge
+  loop sums the ACCUMULATOR's keys — so a counter added to one and not the
+  other was silently dropped from the summary. One factory now builds both.
+- **The progress payload is emitted by one closure.** The skip branch and
+  the batch's own completion emitted the same nine fields, and a field added
+  to one of them would be missing from the other.
+- **The write hook derives its failure count from its failure list.** Two
+  representations of one set, incremented in lockstep: a divergence would
+  mark a batch certified while also counting its concepts unlinked.
+- **The "too few subjects" answer carries the same fields as the finished
+  pass.** The two shapes had drifted: one answered `undefined` where the
+  other answered `0`, so a consumer reading `result.self_loops` got a
+  different answer depending on which path produced the result.
+
+And the findings that were left alone, with the reason:
+
+- **The refresh and the release stay two statements.** They differ only in
+  the payload, and merging them would bind a null into a value-shaped
+  parameter — leaning on ArangoDB's `keepNull` default for the release to
+  remove the attribute. The explicit "clear the lease" statement is clearer
+  than a parameter that means "or null".
+- **The two entry points keep their own guarded-pass shapes** (see the
+  cleanup round above): the editor decides "resume or refuse" BEFORE the
+  lease is taken, the import takes it up front, and a shared primitive would
+  have to take the decision point as a parameter — which moves the risk
+  rather than removing it. What the two share (the slot, the lease
+  statements, the refusal) is in one place each.
+- **The batch hash is still computed twice on a resume.** Two SHA-1s per
+  batch against a pass that spends one to three hours in the assistant —
+  milliseconds for a signature change that ripples through an exported
+  contract and its tests.
+- **The two new harnesses keep their own copies of the harness helpers.**
+  The directory's convention is standalone scripts, and the duplication
+  includes the ROPC enable/revert dance that a shared module would own.
+  The pre-existing third copy would remain either way, so the extraction is
+  a separate, wider piece of work.
+- **`progressState` stays.** No caller passes it, so the spreads are no-ops
+  — but it predates this wave, and it is the pass's option surface.
+
 ## The visible delta
 
 The Validate panel's completion line was one sentence — "Added 42 link(s)
@@ -367,7 +427,7 @@ corpus moved under it says how many batches were asked again.
 
 - okf-server: the topic-link suite 90/90, the full suite 2682/2682 green
   with coverage ABOVE origin/main on all four metrics
-  (88.95 / 76.30 / 89.95 / 90.40 against 88.66 / 76 / 89.68 / 90.14) — and
+  (88.95 / 76.30 / 89.97 / 90.40 against 88.66 / 76 / 89.68 / 90.14) — and
   above the wave's own first commit on all four (88.85 / 76.20 / 89.85 /
   90.32, measured on the same tree with the same command).
 - The cleanup round's new tests are RED-verified against the pre-cleanup

@@ -752,22 +752,18 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
 
     it('the cursor advances over the contiguous prefix and keeps the in-flight window', () => {
       let cursor = svc.emptyCursor();
-      const done = new Set();
       const keys = new Map();
       // batches 0 and 1 complete, in order
-      done.add(0);
       keys.set(0, 'k0');
-      cursor = svc.advanceCursor(cursor, done, keys);
+      cursor = svc.advanceCursor(cursor, keys);
       expect(cursor.through).toBe(1);
       expect(cursor.batches).toEqual([[0, 'k0']]);
-      done.add(1);
       keys.set(1, 'k1');
-      cursor = svc.advanceCursor(cursor, done, keys);
+      cursor = svc.advanceCursor(cursor, keys);
       expect(cursor.through).toBe(2);
       // batch 3 completes while batch 2 is still in flight — the window
-      done.add(3);
       keys.set(3, 'k3');
-      cursor = svc.advanceCursor(cursor, done, keys);
+      cursor = svc.advanceCursor(cursor, keys);
       expect(cursor.through).toBe(2);
       expect(cursor.batches).toEqual([
         [0, 'k0'],
@@ -781,9 +777,8 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
       // the resumed run: a batch that was asked and written in the earlier
       // pass is still done, and dropping it would re-ask it for nothing.
       let cursor = { batches: [[5, 'k5']] };
-      const done = new Set([5]);
       const keys = new Map([[5, 'k5']]);
-      cursor = svc.advanceCursor(cursor, done, keys);
+      cursor = svc.advanceCursor(cursor, keys);
       expect(cursor.batches).toEqual([[5, 'k5']]);
       expect(cursor.through).toBe(0); // batch 5 alone is not a prefix
     });

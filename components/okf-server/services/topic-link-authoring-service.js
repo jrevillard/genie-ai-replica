@@ -442,6 +442,26 @@ function buildBatches(concepts, size) {
  * @param {number} [args.maxPerConcept]
  * @returns {{plan: Map<string, Array<{to_concept_id:string,label:string,type:string}>>, stats: object}}
  */
+/**
+ * The reduce's counters — ONE shape.
+ *
+ * The per-batch reduce and the pass's accumulator must agree on the keys:
+ * the merge loop sums the ACCUMULATOR's keys, so a counter that exists in
+ * one and not the other is silently dropped from the summary.
+ */
+function emptyReduceStats() {
+  return {
+    proposed: 0,
+    kept: 0,
+    self_loops: 0,
+    dangling: 0,
+    duplicates: 0,
+    already_linked: 0,
+    over_cap: 0,
+    unknown_from: 0
+  };
+}
+
 function reduceProposals({ concepts, proposals, maxPerConcept = DEFAULT_MAX_PER_CONCEPT, index = null }) {
   const cap = Math.max(1, maxPerConcept);
   let byId;
@@ -460,16 +480,7 @@ function reduceProposals({ concepts, proposals, maxPerConcept = DEFAULT_MAX_PER_
     // silently weakens.
     ({ byId, existing } = buildReduceIndex(concepts));
   }
-  const stats = {
-    proposed: 0,
-    kept: 0,
-    self_loops: 0,
-    dangling: 0,
-    duplicates: 0,
-    already_linked: 0,
-    over_cap: 0,
-    unknown_from: 0
-  };
+  const stats = emptyReduceStats();
   // Bucket by source first so the cap is applied per source, deterministically.
   const buckets = new Map(); // from -> Map<to, {label,type,order}>
   for (const p of proposals || []) {
@@ -648,15 +659,16 @@ function batchesToSkip(cursor, batches) {
  * Advance the cursor after a batch completed.
  *
  * @param {object} cursor
- * @param {Set<number>} done every completed batch index so far
- * @param {Map<number, string>} keyByIndex each completed batch's content key
+ * @param {Map<number, string>} keyByIndex every completed batch's index and
+ *   its content key. The map IS the done set — its keys are the done
+ *   indices — so the two cannot drift apart, and a batch cannot fall out of
+ *   the cursor because one of two lockstep structures was not updated.
  */
-function advanceCursor(cursor, done, keyByIndex) {
+function advanceCursor(cursor, keyByIndex) {
   const c = normalizeCursor(cursor);
   const entries = new Map();
   for (const [i, k] of c.batches) entries.set(i, k);
-  for (const i of done) {
-    const k = keyByIndex.get(i);
+  for (const [i, k] of keyByIndex) {
     if (typeof k === 'string') entries.set(i, k);
   }
   const batches = [...entries.entries()].sort((a, b) => a[0] - b[0]).map(([i, k]) => [i, k]);
@@ -705,7 +717,11 @@ async function mapProposals(concepts, neighbors, byId, { onProgress, progressSta
   // union of those batches' concepts — the honest answer to "what did this
   // run leave unlinked?".
   const unlinked = new Set();
-  const completed = new Set();
+  // The DONE batches, by index — with the content key that certifies each.
+  // ONE structure: the set of indices and the map of keys carried the same
+  // fact, and two structures updated in lockstep is how a batch falls out of
+  // the cursor silently — the resume then re-asks it and re-burns the
+  // assistant call the operator already paid for.
   const keyByIndex = new Map();
   const { skip, skipped, stale, dropped } = batchesToSkip(cursor, batches);
   // A cursor's recorded batches count as done even though they were done in an
@@ -713,25 +729,32 @@ async function mapProposals(concepts, neighbors, byId, { onProgress, progressSta
   let cursorState = normalizeCursor(cursor);
   const keys = batches.map((b) => batchKey(b));
 
+  /**
+   * The progress payload — ONE shape. The skip branch and the batch's own
+   * completion emitted the same nine fields, and a field added to one of
+   * them would be missing from the other.
+   */
+  const emit = () => {
+    if (!onProgress) return;
+    onProgress({
+      ...progressState,
+      batches_done: done,
+      batches_total: batches.length,
+      batches_failed: batchesFailed,
+      concepts_unlinked: unlinked.size,
+      written,
+      cursor: cursorState
+    });
+  };
+
   await runPool(batches, lanes, async (batch, index) => {
     if (skip.has(index)) {
       // Already asked AND written in an earlier pass — the LLM call is the
       // expensive part, so skipping it is the whole point of the cursor.
-      completed.add(index);
       keyByIndex.set(index, keys[index]);
       done += 1;
-      cursorState = advanceCursor(cursorState, completed, keyByIndex);
-      if (onProgress) {
-        onProgress({
-          ...progressState,
-          batches_done: done,
-          batches_total: batches.length,
-          batches_failed: batchesFailed,
-          concepts_unlinked: unlinked.size,
-          written,
-          cursor: cursorState
-        });
-      }
+      cursorState = advanceCursor(cursorState, keyByIndex);
+      emit();
       return;
     }
     const catalogIds = new Set();
@@ -790,15 +813,16 @@ async function mapProposals(concepts, neighbors, byId, { onProgress, progressSta
       written += applied.written || 0;
       writeFailed += applied.failed || 0;
       conceptsLinked += applied.concepts_linked || 0;
-      // `certified` is the write hook's word: a DRY RUN writes nothing, so it
-      // certifies nothing — a cursor that certified a dry-run batch would make
-      // the next REAL run skip it, and those concepts would never get a link.
-      const certified = applied.certified === undefined ? !applied.failed : applied.certified;
+      // `certified` is the write hook's word, and it has ONE meaning: every
+      // one of the batch's concepts landed. A hook that does not say so
+      // certifies nothing — the cursor's contract is fail-closed, because a
+      // batch wrongly certified is a batch the resume SKIPS and whose links
+      // are then never written.
+      const certified = applied.certified === true;
       if (certified) {
         // The batch is ON DISK — a restart must not ask it again. A batch whose
         // write failed is deliberately NOT marked done: its links are not all
         // there, so the restart asks it again (the write dedupes what landed).
-        completed.add(index);
         keyByIndex.set(index, keys[index]);
       } else if (applied.failed) {
         batchesFailed += 1;
@@ -827,18 +851,8 @@ async function mapProposals(concepts, neighbors, byId, { onProgress, progressSta
       });
     } finally {
       done += 1;
-      cursorState = advanceCursor(cursorState, completed, keyByIndex);
-      if (onProgress) {
-        onProgress({
-          ...progressState,
-          batches_done: done,
-          batches_total: batches.length,
-          batches_failed: batchesFailed,
-          concepts_unlinked: unlinked.size,
-          written,
-          cursor: cursorState
-        });
-      }
+      cursorState = advanceCursor(cursorState, keyByIndex);
+      emit();
     }
   });
   return {
@@ -874,14 +888,12 @@ async function mapProposals(concepts, neighbors, byId, { onProgress, progressSta
 async function applyLinkPlan(repoId, plan, { actor } = {}) {
   const conceptMeta = require('./concept-meta-service');
   let written = 0;
-  let failed = 0;
   const failedConcepts = [];
   const touched = [];
   for (const [from, links] of plan) {
     try {
       const current = await conceptMeta.getConceptMeta(repoId, from);
       if (!current) {
-        failed += 1;
         failedConcepts.push(from);
         continue;
       }
@@ -898,7 +910,6 @@ async function applyLinkPlan(repoId, plan, { actor } = {}) {
       // a silent no-op. Counting it as written would certify a batch whose
       // links are not on disk, and the resume would skip it for good.
       if (patched === null) {
-        failed += 1;
         failedConcepts.push(from);
         logger.warn('OKF topic links: the concept disappeared before its links could be written', {
           repo_id: repoId,
@@ -909,7 +920,6 @@ async function applyLinkPlan(repoId, plan, { actor } = {}) {
       written += add.length;
       touched.push(from);
     } catch (e) {
-      failed += 1;
       failedConcepts.push(from);
       logger.warn('OKF topic links: write failed for ' + from + ': ' + e.message, {
         repo_id: repoId,
@@ -922,13 +932,14 @@ async function applyLinkPlan(repoId, plan, { actor } = {}) {
   // on disk only when EVERY one of its concepts landed, and this hook is the
   // party that knows: the caller used to infer it from the failure count,
   // which made a load-bearing resume invariant rest on a duck-typed field
-  // the writer never set.
+  // the writer never set. The failure COUNT is derived from the list, so the
+  // two can never disagree.
   return {
     written,
-    failed,
+    failed: failedConcepts.length,
     concepts_linked: touched.length,
     failed_concepts: failedConcepts,
-    certified: failed === 0
+    certified: failedConcepts.length === 0
   };
 }
 
@@ -1102,21 +1113,36 @@ function leaseValue(at) {
 }
 
 /**
+ * The lease writes — ONE shape.
+ *
+ * `db.query()` is ASYNC: it resolves to a cursor, and `.all()` must be
+ * called on the AWAITED cursor, never on the promise. Each lease write
+ * re-typed that shape, and this file's own comment says what happens when
+ * one of them gets it wrong — the live 500 of 2026-11-28 ("db.query(...).all
+ * is not a function") behind a suite that was green all along. The helper
+ * owns it once.
+ *
+ * @returns {Promise<boolean>} whether the write matched a row (the lease is
+ *   ours). The release ignores the answer — it is best-effort either way.
+ */
+async function leaseWrite(aql, binds) {
+  const db = await dbService.getConnection('default');
+  const rows = await (await db.query(aql, binds)).all();
+  return rows.length > 0;
+}
+
+/**
  * Claim the lease. False when it is held, live, by another instance — the
  * start refuses it (409) rather than taking it.
  */
 async function takeLease(repoId, hb) {
-  const db = await dbService.getConnection('default');
-  const rows = await (
-    await db.query(LEASE_TAKE_AQL, {
-      collection: REPOS_COLLECTION,
-      repo_id: repoId,
-      instance: INSTANCE_ID,
-      hb,
-      fresh_ms: HEARTBEAT_FRESH_MS
-    })
-  ).all();
-  return rows.length > 0;
+  return leaseWrite(LEASE_TAKE_AQL, {
+    collection: REPOS_COLLECTION,
+    repo_id: repoId,
+    instance: INSTANCE_ID,
+    hb,
+    fresh_ms: HEARTBEAT_FRESH_MS
+  });
 }
 
 /**
@@ -1125,22 +1151,17 @@ async function takeLease(repoId, hb) {
  * write over its run.
  */
 async function refreshLease(repoId, hb) {
-  const db = await dbService.getConnection('default');
-  const rows = await (
-    await db.query(LEASE_REFRESH_AQL, {
-      collection: REPOS_COLLECTION,
-      repo_id: repoId,
-      instance: INSTANCE_ID,
-      hb
-    })
-  ).all();
-  return rows.length > 0;
+  return leaseWrite(LEASE_REFRESH_AQL, {
+    collection: REPOS_COLLECTION,
+    repo_id: repoId,
+    instance: INSTANCE_ID,
+    hb
+  });
 }
 
 /** Release the lease — OURS only. */
 async function releaseLease(repoId) {
-  const db = await dbService.getConnection('default');
-  await db.query(LEASE_RELEASE_AQL, {
+  await leaseWrite(LEASE_RELEASE_AQL, {
     collection: REPOS_COLLECTION,
     repo_id: repoId,
     instance: INSTANCE_ID
@@ -1261,11 +1282,22 @@ async function authorRepoTopicLinks(repo, opts = {}) {
         total: subjects.length,
         proposed: 0,
         kept: 0,
+        // The reduce's counters — the SAME fields the finished pass answers,
+        // so a consumer reads the same contract whichever path produced the
+        // result (the two shapes had already drifted: this one answered
+        // `undefined` where the other answered 0).
+        self_loops: 0,
+        dangling: 0,
+        duplicates: 0,
+        already_linked: 0,
+        over_cap: 0,
+        unknown_from: 0,
         written: 0,
         failed: 0,
         concepts_linked: 0,
         batches_total: 0,
         batches_done: 0,
+        batches_asked: 0,
         batches_failed: 0,
         concepts_unlinked: 0,
         batches_skipped: 0,
@@ -1276,6 +1308,7 @@ async function authorRepoTopicLinks(repo, opts = {}) {
         // that reads like a real one.
         dry_run: !!dryRun,
         skipped: 'TOO_FEW_SUBJECTS',
+        phase: 'authoring',
         elapsed_ms: Date.now() - t0
       };
       if (onProgress) onProgress({ ...opts.progressState, ...empty, final: true });
@@ -1293,16 +1326,7 @@ async function authorRepoTopicLinks(repo, opts = {}) {
     // exactly the plan the global reduce yielded, and the stats sum up.
     const plan = new Map();
     const reduceIndex = buildReduceIndex(subjects);
-    const stats = {
-      proposed: 0,
-      kept: 0,
-      self_loops: 0,
-      dangling: 0,
-      duplicates: 0,
-      already_linked: 0,
-      over_cap: 0,
-      unknown_from: 0
-    };
+    const stats = emptyReduceStats();
     const onBatchAnswered = async (batchProposals) => {
       // The FENCE: the lease was taken over by another instance while this
       // pass was stalled. This pass must not write over the new holder's run

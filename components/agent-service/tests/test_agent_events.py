@@ -13,6 +13,7 @@ guard itself is pinned, so deleting it reddens this suite.
 import pytest
 from pydantic import ValidationError
 
+from agent import events
 from agent.events import (
     BFF_FRAME_NAMES,
     AgentEvent,
@@ -25,6 +26,8 @@ EXPECTED_KINDS = {
     "run_started",
     "run_finished",
     "run_error",
+    "pause_requested",
+    "run_paused",
     "text_message_started",
     "text_message_content",
     "text_message_finished",
@@ -88,6 +91,33 @@ def test_the_import_time_guard_passes_on_the_shipped_vocabulary():
     # Calling it directly: the module-level call already ran at import —
     # this pin keeps it honest if the module-level call is deleted.
     _vocabulary_never_carries_a_bff_frame_name()
+
+
+# ---------------------------------------------------------------------
+# The pause pair: seam-owned kinds, the ONE terminal-kinds helper
+# ---------------------------------------------------------------------
+
+
+def test_the_pause_pair_is_seam_owned_and_terminal():
+    """ADR agentic-006 §3: a pause ends a segment. pause_requested carries
+    the pause for display; run_paused is the TERMINAL event of a paused
+    segment — the same rank as run_finished/run_error — and the helper
+    (not a hand-set) is what the governance, the driver and the app's
+    terminal set read. Neither name collides with a BFF frame (the guard
+    above enforces mechanically)."""
+    kinds = {kind.value for kind in EventKind}
+    assert {"pause_requested", "run_paused"} <= kinds
+    values = {kind.value for kind in events.terminal_kinds()}
+    assert {"run_finished", "run_error", "run_paused"} <= values
+
+
+def test_the_app_terminal_set_is_the_helpers_consumer():
+    """One source of truth: app._TERMINAL_EVENT_KINDS reads the helper —
+    a hand-edited second set would drift the first time a terminal kind
+    is added (r1 finding 1)."""
+    import app as app_module
+
+    assert events.terminal_kinds() == app_module._TERMINAL_EVENT_KINDS
 
 
 # ---------------------------------------------------------------------

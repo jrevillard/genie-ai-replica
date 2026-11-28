@@ -36,7 +36,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from agent.cancellation import cancel_and_join
-from agent.events import AgentEvent, EventKind
+from agent.events import AgentEvent, terminal_kinds
 from agent.orchestrator import (
     AdmissionRefused,
     AgentRunRequest,
@@ -74,7 +74,7 @@ setup_tracing(SERVICE_NAME)
 # signal is "busy now", not a queue.
 RETRY_AFTER_SECONDS = "1"
 
-_TERMINAL_EVENT_KINDS = frozenset({EventKind.RUN_FINISHED, EventKind.RUN_ERROR})
+_TERMINAL_EVENT_KINDS = terminal_kinds()
 
 
 class TurnItem(BaseModel):

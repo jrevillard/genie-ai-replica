@@ -1518,6 +1518,11 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 # AGENT_VERDICT_POLICY=
 # Optional system-prompt override for governed runs (empty = the governed default).
 # AGENT_RUN_SYSTEM_PROMPT=
+# The pause lifetime (seconds): the lifetime the core mints INTO a
+# continuation at pause time. The resume validates against the
+# CONTINUATION's carried value, so a knob change never strands a live
+# pause — it only moves the lifetime of pauses minted after it.
+# AGENT_PAUSE_TTL=86400
 # The bounded prior dialogue carried in the run request: prior conversation
 # turns carried to the run; the service truncates keeping the most recent;
 # absent = the service defaults (8 messages / 12000 chars).

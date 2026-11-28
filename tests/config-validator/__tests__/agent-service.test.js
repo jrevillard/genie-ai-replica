@@ -689,3 +689,34 @@ describe('the mock-scheduler sidecar and the agent MCP knob', () => {
     expect(groupVars).toMatch(/^agent_mcp_server_scheduler_url: ""$/m);
   });
 });
+
+describe('the pause lifetime knob', () => {
+  let agentBlock;
+  let envDocumented;
+  let envJ2;
+  let groupVars;
+
+  beforeAll(() => {
+    const composeText = fs.readFileSync(COMPOSE_PATH, 'utf-8');
+    agentBlock = parseComposeServiceBlock(composeText, 'agent-service');
+    envDocumented = parseEnvTemplate(ENV_PATH).documented;
+    envJ2 = fs.readFileSync(ENV_J2_PATH, 'utf-8');
+    groupVars = fs.readFileSync(GROUP_VARS_PATH, 'utf-8');
+  });
+
+  test('AGENT_PAUSE_TTL reaches the container and carries the documentation-channel coverage', () => {
+    // The four deployment channels move TOGETHER (the scheduler-knob
+    // pattern): a knob half-wired on one channel is a deployment whose
+    // channels disagree about how long a pause lives. The compose default
+    // ships 86400 — the service's own tolerant-read default — and the
+    // lifetime is consumed AT MINT: the resume validates against the
+    // CONTINUATION's carried value, so a knob change never strands a
+    // live pause.
+    expect(agentBlock).toMatch(/- AGENT_PAUSE_TTL=\$\{AGENT_PAUSE_TTL:-86400\}/);
+    const documented = envDocumented.find((entry) => entry.name === 'AGENT_PAUSE_TTL');
+    expect(documented).toBeDefined();
+    expect(documented.value).toBe('86400');
+    expect(envJ2).toMatch(/AGENT_PAUSE_TTL=\{\{ agent_pause_ttl \| default\('86400'\) \}\}/);
+    expect(groupVars).toMatch(/^agent_pause_ttl: "86400"$/m);
+  });
+});

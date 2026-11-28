@@ -122,6 +122,11 @@ agent_probe_bearer: ""
 # names the knob), never a refusal. Set it to point the agent at a
 # scheduler the venue itself runs.
 agent_mcp_server_scheduler_url: ""
+# The pause lifetime (seconds) the core mints into continuations at pause
+# time. The resume validates against the CONTINUATION's carried value, so
+# a change here never strands a live pause — it only moves the lifetime of
+# pauses minted after it.
+agent_pause_ttl: "86400"
 # The web-search knob pair: the agent declares the web source only when
 # BOTH are set (the query is redacted through the pii-service before the
 # meta-search call, failing closed). Empty = no web source (the shipped

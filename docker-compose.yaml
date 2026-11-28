@@ -1570,6 +1570,11 @@ services:
       - AGENT_VERDICT_POLICY=${AGENT_VERDICT_POLICY:-}
       # Optional two-tier prompt override (empty = the governed default).
       - AGENT_RUN_SYSTEM_PROMPT=${AGENT_RUN_SYSTEM_PROMPT:-}
+      # The pause lifetime (seconds): the lifetime the core mints INTO a
+      # continuation at pause time. The resume validates against the
+      # CONTINUATION's carried value, so a knob change never strands a
+      # live pause — it only moves the lifetime of pauses minted after it.
+      - AGENT_PAUSE_TTL=${AGENT_PAUSE_TTL:-86400}
       # The bounded prior dialogue carried in the run request: prior
       # conversation turns carried to the run; the service truncates
       # keeping the most recent; absent = the service defaults

@@ -29,7 +29,6 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from functools import partial
-from pathlib import Path
 from typing import Literal
 
 import fastapi
@@ -52,10 +51,10 @@ from agent.version_record import IMPLEMENTATION_VERSION
 from assembly import build_mcp_server_adapter, build_stateless_adapters, build_web_search_port, mcp_server_url_knob
 from capabilities.adapters.httpx import HttpxTransport
 from capabilities.adapters.vllm import VllmModelClient
-from capabilities.contract import CallerContext, TransientError
+from capabilities.contract import CallerContext
 from lane import AdmissionLane
 from noagent.config import NoAgentConfig
-from tool_catalog import DeclaredSource, build_tool_source_factory, load_catalog
+from tool_catalog import DeclaredSource, build_tool_source_factory, load_catalog, read_catalog_json
 from tracing import setup_tracing
 
 SERVICE_NAME = "agent-service"
@@ -301,12 +300,11 @@ def _raw_catalog_tools(env) -> tuple[dict, ...]:
     if not path:
         return ()
     try:
-        raw = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
-        # The decode error rides the same honest shape: a file carrying one
-        # invalid byte is unreadable exactly like a missing or non-JSON one,
-        # and a raw UnicodeDecodeError escaping past this catch would crash
-        # the lifespan's startup pass instead of taking the designed path.
+        raw = read_catalog_json(path)
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError, FileNotFoundError):
+        # The read failures ride the same honest shape: missing, unreadable,
+        # or non-JSON are all "no discovery input" — the LOADER phrases the
+        # verdict (its run-surface 503 lands a moment later either way).
         return ()
     tools = raw.get("tools") if isinstance(raw, dict) else None
     if not isinstance(tools, list):
@@ -336,6 +334,7 @@ async def _discover_mcp_servers(env) -> dict[str, dict[str, dict]]:
         server = entry.get("server")
         if isinstance(server, str) and server not in discovery:
             discovery[server] = {}
+    adapters: dict[str, object] = {}
     for server_name in discovery:
         adapter = build_mcp_server_adapter(env, server_name=server_name)
         if adapter is None:
@@ -346,30 +345,30 @@ async def _discover_mcp_servers(env) -> dict[str, dict[str, dict]]:
                 mcp_server_url_knob(server_name),
             )
             continue
-        try:
-            discovery[server_name] = await adapter.discover()
-        except TransientError as failed:
-            logger.error(
-                "the MCP server %r could not be discovered: %s — its catalog entries cost themselves",
-                server_name,
-                failed,
-            )
-    for entry in _mcp_entries(tools):
-        server, tool, name = entry.get("server"), entry.get("tool"), entry.get("name")
-        if (
-            isinstance(server, str)
-            and isinstance(tool, str)
-            and isinstance(name, str)
-            and tool not in discovery.get(server, {})
-        ):
-            logger.error(
-                "the tool catalog declares %r for server %r, which does not serve the tool %r: the entry "
-                "costs itself and the tool is absent",
-                name,
-                server,
-                tool,
-            )
+        adapters[server_name] = adapter
+    if adapters:
+        results = await asyncio.gather(*(adapter.discover() for adapter in adapters.values()), return_exceptions=True)
+        for server_name, result in zip(adapters, results, strict=True):
+            if isinstance(result, BaseException):
+                logger.error(
+                    "the MCP server %r could not be discovered: %s — its catalog entries cost themselves",
+                    server_name,
+                    result,
+                )
+                continue
+            discovery[server_name] = result
     return discovery
+
+
+def _mcp_entry_facts(entry: dict) -> tuple[str, str, str] | None:
+    """The (server, tool, name) facts of a raw server-scoped entry, or None
+    when the entry is not one (the three string fields must all carry). ONE
+    shape check for every consumer — the triple was spelled out in three
+    places that had to drift together (the simplify sweep)."""
+    server, tool, name = entry.get("server"), entry.get("tool"), entry.get("name")
+    if not all(isinstance(fact, str) for fact in (server, tool, name)):
+        return None
+    return server, tool, name
 
 
 def _mcp_discovered_names(env, discovery: dict[str, dict[str, dict]]) -> frozenset[str]:
@@ -379,14 +378,9 @@ def _mcp_discovered_names(env, discovery: dict[str, dict[str, dict]]) -> frozens
     against — a name missing here costs the entry."""
     names = set()
     for entry in _mcp_entries(_raw_catalog_tools(env)):
-        server, tool, name = entry.get("server"), entry.get("tool"), entry.get("name")
-        if (
-            isinstance(server, str)
-            and isinstance(tool, str)
-            and isinstance(name, str)
-            and tool in discovery.get(server, {})
-        ):
-            names.add(name)
+        facts = _mcp_entry_facts(entry)
+        if facts is not None and facts[1] in discovery.get(facts[0], {}):
+            names.add(facts[2])
     return frozenset(names)
 
 

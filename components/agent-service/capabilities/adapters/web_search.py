@@ -41,7 +41,7 @@ truncates one hit's text (the read path's per-result byte cut).
 from urllib.parse import quote
 
 from capabilities.adapters.httpx import HttpxTransport, TransportTimeoutError
-from capabilities.contract import WEB_SEARCH_SOURCE, OperationBudget, OutcomeCode, TransientError
+from capabilities.contract import WEB_SEARCH_SOURCE, OperationBudget, OutcomeCode, TransientError, byte_truncate
 
 # The scan request's language: the sidecar's only supported one. A constant,
 # so the pin and the payload cannot drift apart.
@@ -118,9 +118,7 @@ class WebSearchAdapter:
             text = item.get("content")
             if not isinstance(item_url, str) or not isinstance(text, str) or not text.strip():
                 continue
-            encoded = text.encode("utf-8")
-            if len(encoded) > budget.max_result_bytes:
-                text = encoded[: budget.max_result_bytes].decode("utf-8", "ignore")
+            text = byte_truncate(text, budget.max_result_bytes)
             hits.append(
                 {
                     "text": text,

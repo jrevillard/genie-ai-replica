@@ -168,6 +168,17 @@ class ToolCatalog:
         return self._by_name.get(name)
 
 
+def read_catalog_json(path) -> dict:
+    """The catalog file's parsed JSON — the ONE read home. ``FileNotFoundError``
+    propagates distinct (the loader phrases the missing case specially); every
+    other read failure rides the caller's tuple. The discovery ordering
+    (``app._raw_catalog_tools``) consumes THIS, never a second parser of the
+    same file (the drift proved itself: the decode-error fix had to land in
+    two copies before this extraction)."""
+    location = Path(path)
+    return json.loads(location.read_text(encoding="utf-8"))
+
+
 def load_catalog(
     path: str | Path,
     *,
@@ -205,16 +216,12 @@ def load_catalog(
     """
     location = Path(path)
     try:
-        raw = json.loads(location.read_text(encoding="utf-8"))
+        raw = read_catalog_json(location)
     except FileNotFoundError as missing:
         raise CatalogError(
             f"the tool catalog {location} is missing: the run surface declares no tool without it"
         ) from missing
     except (OSError, json.JSONDecodeError, UnicodeDecodeError) as broken:
-        # The decode error joins the tuple: ``read_text(encoding="utf-8")``
-        # raises ``UnicodeDecodeError`` for a file carrying one invalid
-        # byte, and a raw crash here would bypass the run surface's honest
-        # 503 mapping (a ``CatalogError`` is a ``ValueError`` on purpose).
         raise CatalogError(f"the tool catalog {location} is not readable JSON: {broken}") from broken
     try:
         document = CatalogDocument.model_validate(raw)

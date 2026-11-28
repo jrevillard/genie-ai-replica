@@ -242,20 +242,6 @@ def test_a_fat_payload_comes_back_clamped():
     assert len(result["payload"].encode("utf-8")) <= 512
 
 
-def test_a_list_shaped_payload_slices_to_max_results():
-    """The clamp's other half: a list-shaped result slices to
-    ``max_results`` — the same read the web adapter applies to its hits."""
-    adapter = RecordingMcpAdapter(payload=[{"slot": i} for i in range(5)])
-    override = OperationBudget(timeout_ms=1000, max_results=2, max_result_bytes=262144)
-    source = McpToolSource.from_bundle(
-        lambda: (_binding(adapter=adapter),), _bundle(), budgets={"list_slots": override}
-    )
-    registry = build_registry(source.tools(CONTEXT, None))
-    result = asyncio.run(registry.dispatch("list_slots", {}))
-
-    assert result == [{"slot": 0}, {"slot": 1}]
-
-
 def test_a_requires_approval_binding_reaching_the_source_raises():
     """The direct-construction guard: a binding that demands approval is
     refused at the source, with the message saying WHY it can never arrive

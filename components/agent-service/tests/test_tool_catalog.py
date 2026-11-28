@@ -14,15 +14,18 @@ refusal into a pass — or a warning into silence — turns them red.
 import asyncio
 import json
 import logging
+import re
 from functools import partial
 
 import pytest
 from conftest import SHIPPED_CATALOG, AgentFakePort, FakeWebSearchPort, canned_search_result, canned_web_result
 
+import assembly
 from agent.registry import UnregisteredToolError, build_registry
 from agent.sources import DocumentToolSource, ToolSourceContext, WebSearchToolSource
 from capabilities.contract import CallerContext, OperationBudget
 from tool_catalog import (
+    ENV_SAFE_SERVER_NAME,
     MAX_CATALOG_ENTRIES,
     CatalogError,
     DeclaredSource,
@@ -322,6 +325,20 @@ def test_a_server_name_outside_the_env_safe_charset_costs_the_entry(tmp_path, ca
     assert catalog.entries == ()
     assert "eu-scheduler" in caplog.text
     assert "AGENT_MCP_SERVER_" in caplog.text
+
+
+def test_every_charset_accepted_name_derives_an_env_safe_knob():
+    """The round-trip the refusal guards: a name ``ENV_SAFE_SERVER_NAME``
+    accepts ALWAYS derives a knob the environment can carry — upper-cased,
+    still inside ``[A-Za-z0-9_]``. The cross-module property (the loader's
+    regex × the assembly's derivation): loosening the regex to admit a
+    dash or a dot turns this red, because the derived knob then carries
+    the character no env file can export."""
+    for name in ("scheduler", "EU_Scheduler", "a", "S1_x9", "sched_uler_2"):
+        assert ENV_SAFE_SERVER_NAME.fullmatch(name), f"the fixture name {name!r} must stay accepted"
+        knob = assembly.mcp_server_url_knob(name)
+        assert knob == f"AGENT_MCP_SERVER_{name.upper()}_URL"
+        assert re.fullmatch(r"[A-Za-z0-9_]+", knob), f"{knob!r} is not an exportable env name"
 
 
 def _bundle(context=CONTEXT):

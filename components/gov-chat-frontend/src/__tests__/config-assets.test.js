@@ -63,7 +63,7 @@ describe('runtime config asset references', () => {
   it('points the base theme at the belarus splash', () => {
     expect(readConfig(BASE_CONFIG).app.splash).toStrictEqual({
       type: 'file',
-      value: '/config/belarus/splash.png'
+      value: '/config/belarus/splash.jpg'
     });
   });
 

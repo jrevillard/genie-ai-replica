@@ -294,7 +294,7 @@
     },
     "splash": {
       "type": "file",
-      "value": "/config/belarus/splash.png"
+      "value": "/config/belarus/splash.jpg"
     }
   },
   "theme": {

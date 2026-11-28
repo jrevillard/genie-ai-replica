@@ -14,10 +14,14 @@ optional per branch) unless every branch failed.
 """
 
 import asyncio
+from typing import NoReturn
 
 from agent.events import MESSAGE_TRUNCATION
 from agent.loop import AgentLoop
+from agent.registry import ApprovalRequired
 from agent.runtime import OUTCOME_ANSWERED, RunInputs, build_run_inputs
+
+from .base import PAUSE_SLOT_MARKER
 
 
 async def run_agent_step(
@@ -99,3 +103,35 @@ async def run_fanout_step(
         first = next((r for r in results if isinstance(r, BaseException)), None)
         raise RuntimeError(f"every branch of {spec.name!r} failed: {first}")
     return survivors
+
+
+async def run_pause_step(base_inputs: RunInputs, spec, *, prior_outputs: dict) -> NoReturn:
+    """The declared input pause (ADR agentic-006 §5.4): evaluate the
+    pause's options callable against the prior steps' outputs, cancel the
+    run's token, and raise the SAME trigger the approval interception
+    raises — kind ``input``, the call's arguments AS WRITTEN (the slot
+    marker still unfilled; the fill happens at resume via
+    ``PendingCall.arguments_for``). The runner converts it to the paused
+    segment outcome exactly as it converts an approval; the executor
+    emits NOTHING — the orchestrator's ONE emit home (``agent/pause.py``)
+    mints the continuation and emits the pause pair at the paused
+    outcome."""
+    pause = spec.pause
+    if pause is None:
+        raise RuntimeError(f"step {spec.name!r} declares kind 'pause' with no PauseSpec wired")
+    marked = [key for key, value in pause.template.items() if value == PAUSE_SLOT_MARKER]
+    if len(marked) != 1:
+        raise RuntimeError(
+            f"step {spec.name!r}'s pause template carries {len(marked)} slot markers "
+            f"({PAUSE_SLOT_MARKER!r}): exactly ONE argument is the slot the decision fills"
+        )
+    options = tuple(pause.options(dict(prior_outputs)))
+    base_inputs.token.cancel()
+    raise ApprovalRequired(
+        name=pause.tool,
+        arguments=dict(pause.template),
+        kind="input",
+        options=options,
+        template_slot=pause.slot,
+        label=pause.label,
+    )

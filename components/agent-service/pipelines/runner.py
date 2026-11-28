@@ -64,10 +64,22 @@ class PipelineRunner:
                 records.append(await self._run_one(spec, step_input, state))
             except ApprovalRequired as paused:
                 # The dispatcher intercepted an approved write inside this
-                # step: the pipeline stops here — the typed raise carries
-                # the pending call and THIS step's index (the resume
-                # position) to the driver.
-                raise PipelinePaused(paused.name, paused.arguments, index) from paused
+                # step — or the step is a declared input pause that raised
+                # the same trigger: the pipeline stops here — the typed
+                # raise carries the pending call, THIS step's index (the
+                # resume position), the trigger's metadata (an input
+                # pause's kind/options/slot/label) and the finished steps'
+                # outputs (the mint channel) to the driver.
+                raise PipelinePaused(
+                    paused.name,
+                    paused.arguments,
+                    index,
+                    kind=paused.kind,
+                    options=paused.options,
+                    template_slot=paused.template_slot,
+                    label=paused.label,
+                    step_outputs=tuple(record.output for record in records),
+                ) from paused
         return records, state
 
     async def _run_one(self, spec: StepSpec, step_input: dict, state: dict) -> StepRecord:

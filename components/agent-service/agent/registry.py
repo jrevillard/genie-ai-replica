@@ -55,12 +55,32 @@ class ApprovalRequired(BaseException):
 
     ``name`` is the intercepted tool's registered name; ``arguments`` is
     the model's call as written — the pending call the pause records.
+
+    This is the ONE trigger shape a pause travels on: the dispatcher's
+    interception is an approval, and a pipeline's declared input pause
+    (``pipelines.steps.run_pause_step``) raises the same exception
+    carrying the input metadata — the kind, the evaluated options, the
+    one template slot the decision fills, the display label — beside the
+    call as written. One trigger, one runner conversion, one mint.
     """
 
-    def __init__(self, name: str, arguments: dict) -> None:
+    def __init__(
+        self,
+        name: str,
+        arguments: dict,
+        *,
+        kind: str = "approval",
+        options: tuple[str, ...] = (),
+        template_slot: str | None = None,
+        label: str | None = None,
+    ) -> None:
         super().__init__(f"tool {name!r} requires approval; the dispatcher intercepted the call before it started")
         self.name = name
         self.arguments = arguments
+        self.kind = kind
+        self.options = tuple(options)
+        self.template_slot = template_slot
+        self.label = label
 
 
 @dataclass(frozen=True)

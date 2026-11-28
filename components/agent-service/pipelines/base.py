@@ -25,17 +25,60 @@ class StepBudget:
     max_tool_calls: int = 0
 
 
+PAUSE_STEP_KIND = "pause"
+"""The step kind that pauses the segment for an input decision (ADR
+agentic-006 §5.4): the wiring dispatches it to ``pipelines.steps.
+run_pause_step`` through the generic ``pause`` binding — the pipeline
+never wires it itself."""
+
+PAUSE_SLOT_MARKER = "{slot}"
+"""The ONE template value that marks the argument slot the decision's
+option fills at resume (``PendingCall.arguments_for``); a pause template
+carrying zero or several markers is a declaration error the pause step
+refuses."""
+
+
+@dataclass(frozen=True)
+class PauseSpec:
+    """The pipeline-declared input pause (ADR agentic-006 §5.4): the tool
+    whose call waits on a caller decision, the template of that call —
+    ONE value is ``PAUSE_SLOT_MARKER``, the argument the decision fills —
+    and the options the caller chooses among.
+
+    ``options`` is a callable evaluated ONCE, at pause time, with the
+    prior steps' outputs — the SAME step-name → output mapping every
+    executor receives as ``step_input['prior_state']`` — and returns the
+    option tuple (the errand's callable parses the slot ids out of the
+    find step's JSON output). The evaluated options ride the
+    continuation; the resume validates the decision against the CARRIED
+    set, never a re-evaluation.
+
+    ``label`` is the pause's display text; the mint (``agent/pause.py`` —
+    the ONE place any pause's display fields are built) stamps it over
+    the recorded tool name on the emitted item."""
+
+    tool: str
+    template: dict  # the call's arguments as written; ONE value is PAUSE_SLOT_MARKER
+    slot: str
+    options: Callable[..., tuple[str, ...]]
+    label: str
+
+
 @dataclass(frozen=True)
 class StepSpec:
     """One step's declaration. ``tools`` is the scoped subset of the run
     registry the step may dispatch (empty = no tools); ``kind`` selects
-    the executor the runner calls."""
+    the executor the runner calls. ``pause`` carries the input-pause
+    declaration for the ``pause`` kind (default ``None`` — a step of any
+    other kind never pauses by declaration, and every existing pipeline
+    is untouched)."""
 
     name: str
     kind: str
     tools: tuple[str, ...]
     required: bool
     budget: StepBudget
+    pause: PauseSpec | None = None
 
 
 SEGMENT_STEP_RESERVE = 2
@@ -86,16 +129,38 @@ class PipelineStepError(RuntimeError):
 
 
 class PipelinePaused(Exception):
-    """An approved write was intercepted inside a step (ADR agentic-006
-    §3): the pipeline stops, and the pending call with the resume
-    position rides to the driver — the segment outcome is ``paused``,
-    never a step failure."""
+    """An approved write was intercepted inside a step, or a declared
+    input pause fired (ADR agentic-006 §3/§5.4): the pipeline stops, and
+    the pending call with the resume position rides to the driver — the
+    segment outcome is ``paused``, never a step failure.
 
-    def __init__(self, name: str, arguments: dict, step_index: int) -> None:
+    Beyond the call and the position, the trigger's metadata rides: an
+    input pause's ``kind``/``options``/``template_slot``/``label``, and
+    the finished steps' outputs — the mint channel the orchestrator's
+    ONE mint consumes verbatim. The defaults keep the approval trigger's
+    conversion byte-identical."""
+
+    def __init__(
+        self,
+        name: str,
+        arguments: dict,
+        step_index: int,
+        *,
+        kind: str = "approval",
+        options: tuple[str, ...] = (),
+        template_slot: str | None = None,
+        label: str | None = None,
+        step_outputs: tuple[str | None, ...] = (),
+    ) -> None:
         super().__init__(f"tool {name!r} paused the pipeline at step {step_index}")
         self.name = name
         self.arguments = dict(arguments)
         self.step_index = step_index
+        self.kind = kind
+        self.options = tuple(options)
+        self.template_slot = template_slot
+        self.label = label
+        self.step_outputs = tuple(step_outputs)
 
 
 @dataclass(frozen=True)

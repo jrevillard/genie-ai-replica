@@ -79,10 +79,18 @@ class RunResult:
     # The paused segment's trigger record (ADR agentic-006 §3): the
     # (tool, arguments) pairs the dispatcher intercepted, arguments as
     # written, and the index of the step that paused (0 for a simple
-    # run's pause — the resume starts the segment from there). Defaults
-    # keep every untouched path byte-identical.
+    # run's pause — the resume starts the segment from there). The
+    # remaining fields are the mint channel — the trigger's metadata (an
+    # input pause's kind, options, slot and label) and the finished
+    # steps' outputs — which the orchestrator's ONE mint consumes
+    # verbatim. Defaults keep every untouched path byte-identical.
     pending_calls: tuple[tuple[str, dict], ...] = ()
     paused_step_index: int = 0
+    paused_kind: str = "approval"
+    paused_label: str | None = None
+    paused_options: tuple[str, ...] = ()
+    paused_template_slot: str | None = None
+    paused_step_outputs: tuple[str | None, ...] = ()
 
     @classmethod
     def from_monitor(
@@ -94,6 +102,11 @@ class RunResult:
         error: str | None = None,
         pending_calls: tuple[tuple[str, dict], ...] = (),
         paused_step_index: int = 0,
+        paused_kind: str = "approval",
+        paused_label: str | None = None,
+        paused_options: tuple[str, ...] = (),
+        paused_template_slot: str | None = None,
+        paused_step_outputs: tuple[str | None, ...] = (),
     ) -> "RunResult":
         """The record built from the run's budget monitor.
 
@@ -117,6 +130,11 @@ class RunResult:
             error=error,
             pending_calls=pending_calls,
             paused_step_index=paused_step_index,
+            paused_kind=paused_kind,
+            paused_label=paused_label,
+            paused_options=paused_options,
+            paused_template_slot=paused_template_slot,
+            paused_step_outputs=paused_step_outputs,
         )
 
 

@@ -761,10 +761,13 @@ class RequestOrchestrator:
                 # envelope emits nothing on the paused path). The
                 # continuation is minted HERE — pipeline id and resume
                 # position from the outcome, the idempotency key derived
-                # from the turn and the call, the TTL carried at mint —
-                # then the pair rides the run's own emitter, in order:
-                # pause_requested then run_paused (terminal). The
-                # usage record's outcome stays the core's `paused`.
+                # from the turn and the call, the TTL carried at mint, and
+                # the trigger's mint channel (an input pause's
+                # kind/options/slot/label, the finished steps' outputs)
+                # consumed verbatim — then the pair rides the run's own
+                # emitter, in order: pause_requested then run_paused
+                # (terminal). The usage record's outcome stays the core's
+                # `paused`.
                 continuation = mint_continuation(
                     pipeline=request.plan or PAUSE_PIPELINE_SIMPLE,
                     step_index=result.paused_step_index,
@@ -773,6 +776,11 @@ class RequestOrchestrator:
                     user_id=request.context.user_id,
                     run_id=run_id,
                     lifetime_s=self._config.pause_ttl_s,
+                    kind=result.paused_kind,
+                    options=result.paused_options,
+                    template_slot=result.paused_template_slot,
+                    label=result.paused_label,
+                    step_outputs=result.paused_step_outputs,
                 )
                 emit_pause(
                     emitter,
@@ -783,6 +791,7 @@ class RequestOrchestrator:
                     kind=next((call.kind for call in continuation.pending_calls), "approval"),
                     pending_calls=continuation.pending_calls,
                     continuation_raw=serialize_continuation(continuation),
+                    options=result.paused_options,
                 )
         except asyncio.CancelledError:
             logger.warning(

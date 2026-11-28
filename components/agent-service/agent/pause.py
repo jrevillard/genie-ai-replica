@@ -53,6 +53,7 @@ def mint_continuation(
     risk: Literal["read", "write"] = "write",
     options: tuple[str, ...] = (),
     template_slot: str | None = None,
+    label: str | None = None,
 ) -> Continuation:
     """Assemble the paused segment's continuation from the trigger's raw
     record.
@@ -63,15 +64,17 @@ def mint_continuation(
     derives the SAME key, so a retried resume cannot land the write
     twice). ``lifetime_s`` is the deployment's TTL, carried at mint — the
     resume validates against the carried value, never a re-read knob.
-    The display fields (label, summary) are bounded here, the ONE place
-    any pause's items are built.
+    ``label`` is the pause's display text (a pipeline's declared input
+    pause names one; ``None`` keeps the recorded tool name). The display
+    fields (label, summary) are bounded here, the ONE place any pause's
+    items are built.
     """
     calls = tuple(
         PendingCall(
             tool=name,
             arguments=dict(arguments),
             kind=kind,
-            label=name,
+            label=label if label is not None else name,
             argument_summary=_bounded_summary(arguments),
             risk=risk,
             idempotency_key=derive_idempotency_key(user_id, question, name, arguments),

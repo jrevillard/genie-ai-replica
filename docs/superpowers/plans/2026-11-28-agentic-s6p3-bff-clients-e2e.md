@@ -61,38 +61,41 @@ Mutation gate: delete the scalars from the emission → the BFF cannot check lif
 - [ ] **Step 1: failing BFF contract pins** (agent-frame-writer.test.js — the file's established envelope-capture shape; read the `agent_activity` case's test for the pattern):
 
 ```js
-test('the pause_requested seam projects the agent_pause frame verbatim in the safe fields', () => {
-  // frames = the capture harness the file already uses; PAUSE_REQUESTED
-  // mirrors the core's emitted payload (agent/pause.py emit_pause).
-  writer.handleSeamEvent({ kind: 'pause_requested', payload: PAUSE_REQUESTED });
-  expect(frames).toContainEqual(
-    expect.objectContaining({
-      type: 'agent_pause',
-      version: 1,
-      pauseId: PAUSE_REQUESTED.pause_id,
-      kind: PAUSE_REQUESTED.kind,
-      items: PAUSE_REQUESTED.items,          // forwarded verbatim — the BFF never re-derives
-      options: PAUSE_REQUESTED.options,
-      mintedAt: PAUSE_REQUESTED.minted_at,
-      lifetimeS: PAUSE_REQUESTED.lifetime_s,
-    })
-  );
-});
-
-test('a paused segment finalizes as paused with the pause block AND its usage record', () => {
-  writer.handleSeamEvent({ kind: 'pause_requested', payload: PAUSE_REQUESTED });
-  writer.handleSeamEvent({ kind: 'run_paused', payload: {} });   // captures
-  writer.handleSeamEvent({ kind: 'usage', payload: USAGE_RECORD }); // the segment's record, BEFORE the terminal
-  writer.endOfStream();                                            // the existing finalize path
-  expect(finalized.outcome).toBe('paused');
-  expect(persistedMetadata.agent_run.pause).toEqual(
-    expect.objectContaining({ pause_id: PAUSE_REQUESTED.pause_id, decided: false, continuation: PAUSE_REQUESTED.continuation })
-  );
-});
+// THE FILE'S REAL HARNESS (r2: the r1 draft invented writer.handleSeamEvent/
+// endOfStream — they do not exist; handleSeamEvent is a closure inside
+// proxyAgentRun, and usage rides a {usage_record} LINE, not a seam event):
+// mock the upstream axios stream, drive the route, assert on the frames and
+// the finalize call — the harness at agent-frame-writer.test.js:272-310 is
+// the pattern.
+const SEAM_STREAM = [
+  envelope('pause_requested', PAUSE_REQUESTED, { seq: 1 }),
+  envelope('run_paused', {}, { seq: 2 }),
+  { usage_record: USAGE_RECORD },   // the segment's record, BEFORE the stream end
+];
+axios.post.mockResolvedValue({ data: seamStream(SEAM_STREAM) });
+const response = await authPost('/api/queries/stream', BODY);  // the stream exhausts → 'end' fires the terminal path
+const frames = parseSSEEvents(response.text);
+expect(frames).toContainEqual(
+  expect.objectContaining({
+    type: 'agent_pause',
+    version: 1,
+    pauseId: PAUSE_REQUESTED.pause_id,
+    kind: PAUSE_REQUESTED.kind,
+    items: PAUSE_REQUESTED.items,          // forwarded verbatim — the BFF never re-derives
+    options: PAUSE_REQUESTED.options,
+    mintedAt: PAUSE_REQUESTED.minted_at,
+    lifetimeS: PAUSE_REQUESTED.lifetime_s,
+  })
+);
+expect(finalizeArg.metadata.agent_run.outcome).toBe('paused');
+expect(finalizeArg.metadata.agent_run.pause).toEqual(
+  expect.objectContaining({ pause_id: PAUSE_REQUESTED.pause_id, decided: false, continuation: PAUSE_REQUESTED.continuation })
+);
+expect(finalizeArg.usage_record).toEqual(USAGE_RECORD);  // the record SURVIVES the paused finalize
 ```
 
-Mutation gates: drop the `pause_requested` case → the frame pin red; finalize as answered at end-of-stream on a captured pause → the outcome pin red; finalize AT `run_paused` (before the usage record) → the usage-record pin red (the record must persist). The additive-envelope pin (:1070) is KEPT — swap its fed kind from `run_paused` to a still-unknown future kind; NEVER delete the pin (wire contract §7 names this file its pinner).
-- [ ] **Step 2: run red.** **Step 3: implement** both cases (read `run_error`'s :673 finalize for the pattern — the pause finalize is its sibling, NOT an error).
+Mutation gates: drop the `pause_requested` case → the frame pin red; finalize as answered at end-of-stream on a captured pause → the outcome pin red; finalize AT `run_paused` (before the stream end) → the usage-record pin red (the record must persist). The additive-envelope pin (:1070) is KEPT — swap its fed kind from `run_paused` to a still-unknown future kind; NEVER delete the pin (wire contract §7 names this file its pinner).
+- [ ] **Step 2: run red.** **Step 3: implement** both cases. **The sibling to mirror is `run_finished`'s end-of-stream path** (`doAgentTerminal`/`handleStreamDone` → `finalizeStreamQuery` :545 — the pause finalize is its paused variant, persisting the block + usage record), **NOT `run_error`'s** (`finishWithErrorFrame` :438 ends the response directly and deliberately does NOT persist the usage record — its :678-680 comment says so; mirroring it literally loses what this task promises).
 - [ ] **Step 4: the JSON consumer pins** (agent-json-result.test.js's home — the `{paused: true, pause: {...}}` render + no answer text; mutation: render an answer on a paused turn → red).
 - [ ] **Step 5: UNWIND the staging** — `components/agent-service/tests/test_wire_contract.py`: `PENDING_PROJECTION = frozenset()` and `JSON_RESULT_OMITS` drops the pause pair (KEEP the constant with its comment — the mechanism stays for the NEXT additive kind). The Python guard goes green BECAUSE the BFF suite pins the projection — run BOTH suites (the wire-contract guard's own test must show the equality restored).
 - [ ] **Step 6: commit** — `feat(pause): the agent_pause frame, the paused finalize and the projection unwound`.
@@ -102,7 +105,7 @@ Mutation gates: drop the `pause_requested` case → the frame pin red; finalize 
 ### Task 2: the queries record carries the pause; the decision endpoint
 
 **Files:**
-- Modify: `components/gov-chat-backend/services/query-service.js` (the pause persistence beside `persistAgentRunOutcome`; read the queries record's shape at initStreamQuery :327 and the update sites first)
+- Modify: `components/gov-chat-backend/services/query-service.js` (the pause persistence beside `persistAgentRunOutcome`; read the queries record's shape at initStreamQuery (query-service.js:676) and the update sites first)
 - Modify: `components/gov-chat-backend/routes/query-routes.js` (the new route; read the `/:queryId/responsetime` PATCH :210 for the file's route shape)
 - Test: `components/gov-chat-backend/__tests__/routes/query-routes.test.js` (or the queries service test's home — colocate)
 

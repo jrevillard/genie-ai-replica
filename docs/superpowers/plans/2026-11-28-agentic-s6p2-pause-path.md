@@ -210,7 +210,7 @@ Module docstring: "a write without an approval (the approval pause is the only w
 
 **Interfaces:**
 - Consumes: Task 1's `terminal_kinds()`; `Continuation` (Task 5 — Task 4 lands BEFORE Task 5 in file order but the orchestrator's serialization imports it; land Task 5 FIRST if the worker tasks run strictly in order — the DEPENDENCY ORDER is 1, 2, 3, 5, then 4. The task numbers below keep the plan's reading order; the executor runs 4 after 5.)
-- Produces: `OUTCOME_PAUSED`; `LoopResult.pending_calls: tuple[tuple[str, dict], ...]`; the orchestrator emits both events through the SAME payload helper every seam event uses; the continuation mint lives in ONE home (`agent/pause.py`: `mint_continuation(...)` + `emit_pause(...)` — the pause STEP of Task 7 consumes the same two functions; r1 finding 9 assigns the mint site HERE).
+- Produces: `OUTCOME_PAUSED`; `RunResult.pending_calls: tuple[tuple[str, dict], ...]` (the loop's result class is `RunResult` in runtime.py — r2's naming note); the orchestrator emits both events through the SAME payload helper every seam event uses; the continuation mint lives in ONE home (`agent/pause.py`: `mint_continuation(...)` + `emit_pause(...)` — the pause STEP of Task 7 consumes the same two functions; r1 finding 9 assigns the mint site HERE).
 
 - [ ] **Step 1: failing tests** — the loop-side pin (the trigger records + cancels, emits NOTHING):
 
@@ -267,16 +267,17 @@ def test_the_full_pause_path_ends_with_run_paused_never_run_error():
 ```python
 class PendingCall(BaseModel):
     """One call waiting for its decision (§5.4). The idempotency key is
-    minted ONCE at pause and carried in the continuation (§4.9's
-    turn-derived rule + §8.4's retry safety: every resume is a NEW run —
-    the key, not the run, makes the write exactly-once)."""
+    DERIVED (turn + call — §4.9) at pause and carried in the continuation
+    (§8.4's retry safety: every resume is a NEW run — the key, not the
+    run, makes the write exactly-once; a turn retry derives the same
+    key)."""
     tool: str
     arguments: dict
     kind: Literal["approval", "input"]
     label: str
     argument_summary: str
     risk: Literal["read", "write"]
-    idempotency_key: str          # uuid4 hex, minted at pause
+    idempotency_key: str          # DETERMINISTIC (§4.9): sha256(user_id + "\x00" + question + "\x00" + tool + "\x00" + canonical_json(arguments)).hexdigest()[:32] — minted at pause, carried. A user retrying the TURN (new run, new pause, same question) derives the SAME key → the mock's dedupe absorbs the second write; a different turn derives a different one. uuid4 would reintroduce the double-write hole §4.9 exists to close (r2 finding N2). The turn identity is (user_id, question) — the fields the §6.1 contract carries; NO new request field (no §6.1 divergence).
     options: tuple[str, ...] = ()
     template_slot: str | None = None
 
@@ -329,7 +330,7 @@ class ResumeBody(BaseModel):
     decisions: tuple[PauseDecision, ...]
 ```
 
-The resume branch, ORDERED: parse (None → `run_error`, ONE terminal like a bad plan) → `expired()` (→ `run_error` naming the lifetime) → `refuses_user(caller)` (→ `run_error`) → **plan binding: `request.plan or "simple"` must equal `continuation.pipeline`** (→ `run_error` naming both — the replay guard; r1 finding 8's option (a)) → decisions cover every pending call exactly once (count/index mismatch → `run_error` naming the indices) → an input decision outside `options` (→ `run_error` naming the option set; never reaches the tool). **Then the resumed registry assembles with the decided names REMOVED from its approval set** (the decision IS the approval — a resumed registry that still carries book_slot would intercept again forever; r1 finding 6). The pending call dispatches THROUGH the registry with the CARRIED `idempotency_key` as the adapter call's `meta={"idempotency_key": ...}` (Task 2's hop). A resumed segment that pauses again emits a NEW continuation (chaining allowed); its usage outcome is `paused` (the non-streaming `paused: true` mapping is the BFF's — plan-3; the CORE owes the usage record's outcome only, r1 finding 10).
+The resume branch, ORDERED: parse (None → `run_error`, ONE terminal like a bad plan) → `expired()` (→ `run_error` naming the lifetime) → `refuses_user(caller)` (→ `run_error`) → **plan binding: `request.plan or "simple"` must equal `continuation.pipeline`** (→ `run_error` naming both — the replay guard; r1 finding 8's option (a)) → decisions cover every pending call exactly once (count/index mismatch → `run_error` naming the indices) → an input decision outside `options` (→ `run_error` naming the option set; never reaches the tool). **Then the resumed registry assembles with the decided names REMOVED from its approval set** (the decision IS the approval — a resumed registry that still carries book_slot would intercept again forever; r1 finding 6). The pending call dispatches THROUGH the registry; the key's transport to the adapter is the EXECUTOR BINDING, not a Protocol change (r2 finding N1): at resume assembly the pending call's executor pair is rebuilt through `_make_mcp_executor` with the carried key bound in (one new keyword on that factory in `agent/sources.py` — the closure calls `binding.adapter.call(..., meta={"idempotency_key": key})`; Task 2's adapter hop receives it). No `ToolExecutor` Protocol change, no second dispatch path — the document executor and `measurement/probe.py` are untouched. `agent/sources.py` joins this task's file list for the factory keyword. A resumed segment that pauses again emits a NEW continuation (chaining allowed); its usage outcome is `paused` (the non-streaming `paused: true` mapping is the BFF's — plan-3; the CORE owes the usage record's outcome only, r1 finding 10).
 
 - [ ] **Step 1: failing wire pins**:
 
@@ -391,7 +392,7 @@ class PauseSpec:
 - Create: `components/agent-service/pipelines/errand.py`
 - Test: `components/agent-service/tests/test_errand_pipeline.py`
 
-Per §5.6: `find` (agent, tools `scheduler.list_slots` + `search_knowledge`, required) → pause (input: `scheduler.book_slot`, template `{slot: "{slot}", date: ...}` per the mock's real signature — read `components/mock-scheduler/server.py` `book_slot` FIRST and copy the actual argument shape), options = slot ids parsed from find's output) → `execute` (resume step — the recorded call, the CARRIED key, required) → `confirm` (direct step: `scheduler.get_appointment` with the booked id, then the verdict; required — the read-after-write settles an unknown write outcome, §8.4).
+Per §5.6: `find` (agent, tools `scheduler.list_slots` + `search_knowledge`, required) → pause (input: `scheduler.book_slot`, template `{slot_id: "{slot}", patient_name: ...}` — `book_slot`'s real arguments are `slot_id`/`patient_name` (the `date` belongs to `list_slots`); read `components/mock-scheduler/server.py` FIRST and copy the shape verbatim), options = slot ids parsed from find's output) → `execute` (resume step — the recorded call, the CARRIED key, required) → `confirm` (direct step: `scheduler.get_appointment` with the booked id, then the verdict; required — the read-after-write settles an unknown write outcome, §8.4).
 
 - [ ] **Step 1: failing test** — the FULL round-trip on scripted doubles: find answers slot ids → pause emits the pair + a continuation whose options are exactly the found ids and whose pending call carries the minted key → resume with a valid option dispatches `book_slot` ONCE with that key in meta (executor captures both) → confirm dispatches `get_appointment` → run_finished. Mutation gates: eager execution at pause time (write before the decision) → the exactly-once pin red; widened option validation → the outside-option pin red; a resumed approval set that still carries book_slot → the no-re-pause pin red.
 - [ ] **Step 2: run red.** **Step 3: implement.** **Step 4: green.**

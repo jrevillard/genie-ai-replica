@@ -317,9 +317,40 @@ def _mcp_entries(tools: tuple[dict, ...]) -> tuple[dict, ...]:
     return tuple(entry for entry in tools if entry.get("source") == McpToolSource.source_id)
 
 
+MCP_DISCOVERY_DIAL_ATTEMPTS = 3
+MCP_DISCOVERY_DIAL_GAP_S = 2.0
+
+
+async def _dial_discovery(adapter):
+    """One MCP server's discovery, RETRIED: a cold boot races the server's
+    own start (compose starts both containers in the same second, and
+    Swarm strips ``depends_on`` ordering entirely), and a one-shot refusal
+    would cost the server's catalog entries for the whole process life —
+    the recovery would be a manual agent restart. Bounded: ATTEMPTS dials
+    GAP apart, then the failure propagates (the caller's loud ERROR and
+    the entries' self-cost — a server that is genuinely down still fails
+    honestly, a few seconds later). A refused connection fails fast, so
+    the bound costs seconds, not the dial's full timeout, per attempt."""
+    for attempt in range(1, MCP_DISCOVERY_DIAL_ATTEMPTS + 1):
+        try:
+            return await adapter.discover()
+        except Exception as failure:  # noqa: BLE001 — every dial failure is retried, then raised
+            if attempt == MCP_DISCOVERY_DIAL_ATTEMPTS:
+                raise
+            logger.info(
+                "the MCP server discovery dial %d/%d failed (%s: %s); retrying in %ss",
+                attempt,
+                MCP_DISCOVERY_DIAL_ATTEMPTS,
+                type(failure).__name__,
+                failure,
+                MCP_DISCOVERY_DIAL_GAP_S,
+            )
+            await asyncio.sleep(MCP_DISCOVERY_DIAL_GAP_S)
+
+
 async def _discover_mcp_servers(env) -> dict[str, dict[str, dict]]:
     """The startup discovery pass: every MCP server the catalog names gets
-    one ``discover()`` round-trip.
+    its ``discover()`` round-trip (retried — see :func:`_dial_discovery`).
 
     A server whose URL knob is unset, or whose discovery fails, is logged
     LOUDLY — the ERROR names the knob (the assembly's own derivation) or
@@ -347,7 +378,8 @@ async def _discover_mcp_servers(env) -> dict[str, dict[str, dict]]:
             continue
         adapters[server_name] = adapter
     if adapters:
-        results = await asyncio.gather(*(adapter.discover() for adapter in adapters.values()), return_exceptions=True)
+        dials = [_dial_discovery(adapter) for adapter in adapters.values()]
+        results = await asyncio.gather(*dials, return_exceptions=True)
         for server_name, result in zip(adapters, results, strict=True):
             if isinstance(result, BaseException):
                 logger.error(

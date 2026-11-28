@@ -1707,6 +1707,15 @@ services:
       timeout: 10s
       retries: 3
       start_period: 10s
+    depends_on:
+      mock-scheduler:
+        # Compose-only boot ordering (Swarm strips depends_on — there the
+        # dial's own bounded retry, app.MCP_DISCOVERY_DIAL_ATTEMPTS, is
+        # the path): the startup discovery races the mock's first
+        # seconds, and a one-shot refusal costs the scheduler's catalog
+        # entries for the whole process life. The mock's healthcheck is a
+        # TCP probe — exactly the readiness the discovery dial needs.
+        condition: service_healthy
     networks:
       - genieai_network
     deploy:

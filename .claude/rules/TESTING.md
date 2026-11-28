@@ -8,6 +8,7 @@
 | Frontend (`gov-chat-frontend`) | Jest | `jest.config.js` | `src/__tests__/` |
 | Document Repository | Jest | `jest.config.js` | `__tests__/` |
 | OPEA Services (`genie-ai-overlay`) | pytest | `pytest.ini` | `tests/` (mocked), `contracts/` (real `comps`) |
+| Mock Scheduler (`mock-scheduler`) | pytest | `pyproject.toml` | `tests/` |
 | Mobile (`genie_ai_mobile`) | flutter_test | `pubspec.yaml` | `test/` |
 | E2E | Playwright | `playwright.config.js` | `tests/e2e/` |
 | Config Validation | Jest | `tests/config-validator/jest.config.js` | `tests/config-validator/` |

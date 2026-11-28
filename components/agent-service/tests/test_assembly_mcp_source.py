@@ -183,6 +183,7 @@ def test_a_dead_server_costs_its_entries_and_the_run_still_serves(monkeypatch, t
     port nothing listens on logs the loud ERROR naming the server, and the
     deployment serves the rest of the catalog."""
     model = _assembled(monkeypatch, tmp_path, [_entry("list_slots")])
+    monkeypatch.setattr(app_module, "MCP_DISCOVERY_DIAL_GAP_S", 0)  # the bound, not the wait, is the pin
     with socket.socket() as picker:
         picker.bind(("127.0.0.1", 0))
         dead_port = picker.getsockname()[1]
@@ -193,6 +194,28 @@ def test_a_dead_server_costs_its_entries_and_the_run_still_serves(monkeypatch, t
     assert response.status_code == 200
     assert _tool_names(model) == ["search_knowledge", "read_source"]
     assert "scheduler" in caplog.text
+
+
+def test_a_cold_boot_dial_is_retried_until_the_server_answers(monkeypatch):
+    """The startup race (r2): the mock's container may still be booting
+    when the lifespan dials — compose starts both at once and Swarm
+    strips depends_on ordering entirely. The dial RETRIES the bound: a
+    server that answers on the third dial is DISCOVERED, not costed for
+    the process life. Exhausting the bound stays the dead-server pin
+    above (the loud ERROR and the entries' self-cost)."""
+    monkeypatch.setattr(app_module, "MCP_DISCOVERY_DIAL_GAP_S", 0)
+    attempts = {"n": 0}
+
+    class BootingServer:
+        async def discover(self):
+            attempts["n"] += 1
+            if attempts["n"] < 3:
+                raise ConnectionError("connection refused")
+            return {"list_slots": {"name": "list_slots"}}
+
+    discovered = asyncio.run(app_module._dial_discovery(BootingServer()))
+    assert discovered == {"list_slots": {"name": "list_slots"}}
+    assert attempts["n"] == 3
 
 
 def test_the_bindings_resolve_only_the_catalog_declared_tools(scheduler_server, monkeypatch, tmp_path):

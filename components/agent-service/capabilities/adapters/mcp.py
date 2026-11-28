@@ -113,7 +113,19 @@ class McpServerAdapter:
         unwrapped from the task group's ``ExceptionGroup`` — a declared
         transient carrier re-raised as itself, everything else wrapped."""
         task = asyncio.ensure_future(scenario)
-        done, _pending = await asyncio.wait({task}, timeout=timeout)
+        try:
+            done, _pending = await asyncio.wait({task}, timeout=timeout)
+        except asyncio.CancelledError:
+            # The CALLER was cancelled (the dispatcher's step deadline)
+            # while this wait was parked: ``asyncio.wait`` does not cancel
+            # its own child on the way out, so without this the session
+            # task keeps running unsupervised — a live streamable-HTTP
+            # session held open past its caller's lifetime, and a
+            # "Task exception was never retrieved" log later. Cancel and
+            # reap it, then honor the cancellation.
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            raise
         if task not in done:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)

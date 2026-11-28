@@ -38,6 +38,7 @@ const request = require('supertest');
 const { createApp } = require('../index');
 const keycloakAuthService = require('../shared-lib/keycloak-auth-service');
 const keycloakAccess = require('../services/keycloak-access-service');
+const holdersService = require('../services/access-holders-service');
 const { writeAudit } = require('../services/audit-service');
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 
@@ -79,6 +80,8 @@ function seedRepo(overrides) {
 beforeEach(() => {
   jest.clearAllMocks();
   keycloakAccess.isConfigured.mockReturnValue(true);
+  // #2192 — the holders memo is module-level state; a suite must drop it.
+  holdersService._resetHoldersCache();
 });
 
 describe('GET /api/okf/repos/:repo_id/access', () => {

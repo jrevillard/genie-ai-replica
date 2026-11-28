@@ -7,7 +7,11 @@
 
 jest.mock('../../services/repoOkfService', () => ({
   getAccess: jest.fn(),
+  // #2192 — the panel's ONE read: the summary (holders + restriction +
+  // role state) replaces the read + the searches on mount.
+  getAccessSummary: jest.fn(),
   getAccessUsers: jest.fn(),
+  getAccessGroups: jest.fn(),
   putAccess: jest.fn(),
   grantAccess: jest.fn(),
   revokeAccess: jest.fn(),
@@ -34,8 +38,23 @@ function baseModel() {
   };
 }
 
+/** The SUMMARY shape — the panel's one read (#2192). */
+function baseSummary() {
+  const m = baseModel();
+  return {
+    restricted: m.restricted,
+    required_scopes: m.required_scopes,
+    users: m.user_holders,
+    groups: m.group_holders,
+    role_state: { [`okf:t:${REPO}:read`]: 'present' },
+    configured: m.configured
+  };
+}
+
 async function mountedPanel() {
   repoOkfService.getAccess.mockResolvedValue(baseModel());
+  repoOkfService.getAccessSummary.mockResolvedValue(baseSummary());
+  repoOkfService.getAccessGroups.mockResolvedValue({ groups: [] });
   const w = mount(AccessPanel, {
     props: { repoId: REPO },
     global: { stubs: { teleport: true } }
@@ -144,5 +163,34 @@ describe('OkfAccessPanel', () => {
     await w.vm.$nextTick();
     expect(repoOkfService.revokeAccess).toHaveBeenCalledWith(REPO, { username: 'alice' });
     expect(repoOkfService.getAccessUsers.mock.calls.length).toBeGreaterThan(1);
+  });
+});
+
+// #2192 — the panel reads ONCE. Measured 2026-11-26: every AccessPanel
+// mount fired ~12 Keycloak admin calls in one second — the panel's read,
+// its group search and its user search each asked the server the same
+// question about this repository's access.
+describe('OkfAccessPanel — the one read (#2192)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  test('the panel reads the SUMMARY, not the read model', async () => {
+    const w = await mountedPanel();
+    expect(repoOkfService.getAccessSummary).toHaveBeenCalledWith(REPO);
+    expect(repoOkfService.getAccess).not.toHaveBeenCalled();
+    // The holders still render — the summary carries them.
+    expect(w.findAll('.okf-access__table tbody tr').length).toBe(3);
+  });
+
+  test('the mount asks the server ONCE for the access facts', async () => {
+    const w = await mountedPanel();
+    const calls =
+      (repoOkfService.getAccessSummary.mock.calls || []).length +
+      (repoOkfService.getAccess.mock.calls || []).length +
+      (repoOkfService.getAccessGroups.mock.calls || []).length +
+      (repoOkfService.getAccessUsers.mock.calls || []).length;
+    expect(calls).toBeLessThanOrEqual(2); // the mount is one summary + at most one group search
+    w.unmount();
   });
 });

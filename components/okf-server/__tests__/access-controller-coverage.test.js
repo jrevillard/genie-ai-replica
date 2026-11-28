@@ -43,6 +43,7 @@ jest.mock('../services/keycloak-access-service', () => ({
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 const kc = require('../services/keycloak-access-service');
+const holdersService = require('../services/access-holders-service');
 const controller = require('../controllers/access-controller');
 
 const REPO = 'acc-0000-0000-0000-000000000001';
@@ -85,6 +86,10 @@ async function drive(handler, over = {}) {
 beforeEach(async () => {
   jest.clearAllMocks();
   mockDb._reset();
+  // #2192 — the holders memo is module-level state (the TTL governs in
+  // production); a suite must drop it so one test cannot read another
+  // test's answer.
+  holdersService._resetHoldersCache();
   kc.isConfigured.mockReturnValue(true);
   await mockDb.collection('okf_repositories').save({ repo_id: REPO, name: 'R' });
 });
@@ -303,5 +308,53 @@ describe('access-controller group grants', () => {
       { id: 'r1', name: 'okf:t:' + REPO + ':read' }, // the FULL representation the endpoint needs
       false
     );
+  });
+});
+
+// #2192 — the panel's ONE read. Measured 2026-11-26: every AccessPanel
+// mount fired ~12 Keycloak admin calls in one second — the panel's read,
+// its group search and its user search each asked the same question, and
+// each asked it again through a different door.
+describe("access-controller.getAccessSummary — the panel's ONE read (#2192)", () => {
+  test('one answer carries the holders, the restriction and the role state', async () => {
+    kc.usersWithAttribute.mockResolvedValue([{ id: 'u1', username: 'holder' }]);
+    kc.roleMembers.mockResolvedValue({
+      users: [],
+      groups: [{ id: 'g1', name: 'curators' }],
+      roleExists: true
+    });
+    const { res, next } = await drive(controller.getAccessSummary);
+    expect(next).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(200);
+    expect(res.body.users[0]).toMatchObject({ user_id: 'u1', username: 'holder' });
+    expect(res.body.groups[0]).toMatchObject({ group_id: 'g1', name: 'curators' });
+    expect(res.body.role_state['okf:t:' + REPO + ':read']).toBe('present');
+    expect(res.body.restricted).toBe(false);
+    expect(res.body.configured).toBe(true);
+  });
+
+  test('the summary and the read share ONE computation — the second asks Keycloak nothing', async () => {
+    await drive(controller.getAccess);
+    const calls = kc.usersWithAttribute.mock.calls.length + kc.roleMembers.mock.calls.length;
+    await drive(controller.getAccessSummary);
+    expect(kc.usersWithAttribute.mock.calls.length + kc.roleMembers.mock.calls.length).toBe(calls);
+  });
+
+  test('a grant invalidates the holders — the next read asks Keycloak again', async () => {
+    await drive(controller.getAccess);
+    const calls = kc.usersWithAttribute.mock.calls.length;
+    kc.findUserByUsername.mockResolvedValue({ id: 'u1', username: 'new-holder', attributes: {} });
+    await drive(controller.grantAccess, { body: { username: 'new-holder' } });
+    await drive(controller.getAccess);
+    expect(kc.usersWithAttribute.mock.calls.length).toBe(calls + 2); // the memo was dropped
+  });
+
+  test('an unconfigured facility reports the summary with no holders', async () => {
+    kc.isConfigured.mockReturnValue(false);
+    const { res } = await drive(controller.getAccessSummary);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.users).toEqual([]);
+    expect(res.body.groups).toEqual([]);
+    expect(kc.usersWithAttribute).not.toHaveBeenCalled();
   });
 });

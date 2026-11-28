@@ -208,11 +208,17 @@ async function searchGroups(term, limit = 50) {
 /** Ensure a realm role NAMED as the scope string exists; return its full representation. */
 async function ensureRole(scope) {
   try {
-    return await jsonOrThrow(await adminApi('GET', `/roles/${scope}`), 'role fetch');
+    const role = await jsonOrThrow(await adminApi('GET', `/roles/${scope}`), 'role fetch');
+    // The role EXISTS — a negative entry about it is stale.
+    missingRoles.delete(scope);
+    return role;
   } catch (err) {
     if (err.statusCode !== 404) throw err;
   }
   await jsonOrThrow(await adminApi('POST', '/roles', { name: scope }), 'role create');
+  // The role now exists — the negative entry would hide the members it
+  // just gained.
+  missingRoles.delete(scope);
   return jsonOrThrow(await adminApi('GET', `/roles/${scope}`), 'role fetch');
 }
 
@@ -304,6 +310,33 @@ async function setGroupRole(group, role, assign) {
   );
 }
 
+/**
+ * The roles that do NOT exist yet — the NEGATIVE cache (#2192).
+ *
+ * A role named as a scope string is created by the first grant, and a grant
+ * runs through THIS server (which drops the entry below). Until then every
+ * lookup 404s — and the Access panel asked Keycloak the same question
+ * three times in one second, on every mount (measured 2026-11-26: ~12
+ * admin calls, all 404s, for a repository with no grant yet).
+ *
+ * A 404 here is a FACT ("no grant ever ran"), not a transient failure, so
+ * it is cached: the entry lives for the SESSION TTL — a role created
+ * outside this server is picked up when it expires — and the grant that
+ * creates the role invalidates it at once.
+ */
+const missingRoles = new Map(); // scope -> { at }
+const MISSING_ROLE_TTL_MS = 30 * 60 * 1000; // the session TTL (Keycloak's SSO idle timeout)
+
+function roleIsMissing(scope) {
+  const entry = missingRoles.get(scope);
+  if (!entry) return false;
+  if (Date.now() - entry.at >= MISSING_ROLE_TTL_MS) {
+    missingRoles.delete(scope);
+    return false;
+  }
+  return true;
+}
+
 /** Direct user members + groups holding the role (raw-colon paths — verified live). */
 async function roleMembers(scope) {
   // A role that does not exist yet (no grant ever ran, or the realm lost it)
@@ -311,12 +344,23 @@ async function roleMembers(scope) {
   // treated that as empty; the users leg threw, surfacing "An error occurred"
   // in the Access panel the first time a repo without a prior grant was
   // opened (live 2026-10-24: "OKF access: role users failed").
+  //
+  // #2192 — the negative cache: a role that is known missing is answered
+  // without asking Keycloak at all.
+  if (roleIsMissing(scope)) {
+    // The negative cache HIT: the answer is known, and asking Keycloak
+    // again would cost a round-trip to learn the same thing.
+    logger.info('OKF access: role lookup answered from the negative cache', { scope });
+    return { users: [], groups: [], roleExists: false };
+  }
+  let roleExists = true;
   let users;
   try {
     users = await jsonOrThrow(await adminApi('GET', `/roles/${scope}/users?max=${USERS_PAGE}`), 'role users');
   } catch (err) {
     if (err.statusCode !== 404) throw err;
     users = [];
+    roleExists = false;
   }
   let groups;
   try {
@@ -324,8 +368,13 @@ async function roleMembers(scope) {
   } catch (err) {
     if (err.statusCode !== 404) throw err;
     groups = [];
+    roleExists = false;
   }
-  return { users, groups };
+  if (!roleExists) {
+    missingRoles.set(scope, { at: Date.now() });
+    logger.info('OKF access: role does not exist — negative-cached', { scope });
+  }
+  return { users, groups, roleExists };
 }
 
 /** Read a user's okf_scopes attribute (always an array). */
@@ -364,5 +413,10 @@ module.exports = {
   setUserScopes,
   _clearTokenCache() {
     if (_minter) _minter.invalidate();
-  }
+  },
+  /** Test hook: drop the negative role cache (the TTL governs in production). */
+  _resetRoleCache() {
+    missingRoles.clear();
+  },
+  MISSING_ROLE_TTL_MS
 };

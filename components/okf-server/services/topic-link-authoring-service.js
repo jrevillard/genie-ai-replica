@@ -80,6 +80,12 @@ const { withSpan } = require('../shared-lib/tracing');
 // four legacy duplicates the pool module's header names, and migrating it here
 // is what gives the batch INDEX the resume cursor needs.
 const { runPool } = require('./run-pool');
+// The in-process reservation gate (the repo's ONE async-job gate). This
+// file's own Set was a fresh copy of the check-then-set pattern the gate
+// module's header names — and the gate re-checks SYNCHRONOUSLY after the
+// caller's awaited pre-checks, which is exactly what a second start must not
+// slip through.
+const { AsyncJobGate } = require('./async-job-gate');
 
 /**
  * The relation vocabulary. Every entry is a domain-neutral predicate: it says
@@ -447,18 +453,12 @@ function reduceProposals({ concepts, proposals, maxPerConcept = DEFAULT_MAX_PER_
     byId = index.byId;
     existing = index.existing;
   } else {
-    byId = new Map();
-    existing = new Map();
-    for (const c of concepts || []) {
-      const id = norm(c.concept_id);
-      byId.set(id, c);
-      const have = new Set();
-      for (const l of Array.isArray(c.links) ? c.links : []) {
-        const t = norm(l && (l.to_concept_id || l.target));
-        if (t) have.add(t);
-      }
-      existing.set(id, have);
-    }
+    // The SAME index builder the per-batch path uses. The "already linked"
+    // authority must exist in ONE place: if the target-id extraction is
+    // corrected in one copy, the reduce stage and the index stage disagree
+    // about what counts as already-linked, and the idempotency guarantee
+    // silently weakens.
+    ({ byId, existing } = buildReduceIndex(concepts));
   }
   const stats = {
     proposed: 0,
@@ -848,8 +848,11 @@ async function mapProposals(concepts, neighbors, byId, { onProgress, progressSta
     cursor: cursorState,
     batches_skipped: skipped,
     // The batches THIS attempt asked the assistant about — the ones the
-    // cursor did not spare.
-    batches_asked: done,
+    // cursor did not spare. DERIVED, not counted: `done` counts every batch
+    // the pool touched (the skipped ones included), so it reported the whole
+    // corpus as "asked" and a reader could not tell a resumed pass from a
+    // full one.
+    batches_asked: batches.length - skipped,
     // How many recorded batches the corpus moved out from under — they are
     // asked again. Surfaced, never dropped: a silent re-ask reads as a slow
     // run, a reported one reads as a corpus that changed mid-pass.
@@ -915,7 +918,18 @@ async function applyLinkPlan(repoId, plan, { actor } = {}) {
       });
     }
   }
-  return { written, failed, concepts_linked: touched.length, failed_concepts: failedConcepts };
+  // `certified` is the WRITE HOOK's word — the cursor's contract. The batch is
+  // on disk only when EVERY one of its concepts landed, and this hook is the
+  // party that knows: the caller used to infer it from the failure count,
+  // which made a load-bearing resume invariant rest on a duck-typed field
+  // the writer never set.
+  return {
+    written,
+    failed,
+    concepts_linked: touched.length,
+    failed_concepts: failedConcepts,
+    certified: failed === 0
+  };
 }
 
 // ── the repo-doc progress channel (editor run state) ────────────────────────
@@ -1060,7 +1074,22 @@ const LEASE_RELEASE_AQL =
 const HEARTBEAT_INTERVAL_MS = parsePositiveInt(process.env.OKF_TOPIC_LINK_HEARTBEAT_MS, 10000);
 // How long a lease stays "alive". Six missed beats (the process died, or the
 // host froze it) and the run counts as dead.
-const HEARTBEAT_FRESH_MS = parsePositiveInt(process.env.OKF_TOPIC_LINK_HEARTBEAT_FRESH_MS, 60000);
+//
+// The two knobs encode ONE invariant — the lease must outlive the renewal
+// interval by a margin, or it expires BETWEEN two refreshes and the
+// cross-process protection silently becomes a no-op, with no error
+// anywhere. The fresh window is therefore floored at two beats: the
+// incoherent pair cannot be expressed, and an operator who asks for it is
+// told which value is in force.
+const HEARTBEAT_FRESH_CONFIGURED = parsePositiveInt(process.env.OKF_TOPIC_LINK_HEARTBEAT_FRESH_MS, 60000);
+const HEARTBEAT_FRESH_MS = Math.max(HEARTBEAT_FRESH_CONFIGURED, HEARTBEAT_INTERVAL_MS * 2);
+if (HEARTBEAT_FRESH_MS !== HEARTBEAT_FRESH_CONFIGURED) {
+  logger.warn('OKF topic links: the lease freshness window is shorter than the renewal interval — the floor wins', {
+    configured_fresh_ms: HEARTBEAT_FRESH_CONFIGURED,
+    heartbeat_ms: HEARTBEAT_INTERVAL_MS,
+    effective_fresh_ms: HEARTBEAT_FRESH_MS
+  });
+}
 
 /** The lease holder: the instance this process runs as (the container id in
  * Docker, the pod name in Kubernetes). Two processes of the same deployment
@@ -1128,17 +1157,45 @@ function liveHeartbeat(raw) {
 }
 
 /**
+ * The refusal's shape — ONE construction site.
+ *
+ * It was pasted at five places, and one of them drifting turns a "run
+ * already executing" refusal into a 500. The gate builds its own error for
+ * the in-process slot; the sites that refuse for the LEASE need the same
+ * shape, so both come from here.
+ */
+const RUN_IN_FLIGHT = {
+  code: 'RUN_IN_FLIGHT',
+  message: 'a topic-link run is already executing for this repository'
+};
+
+function runInFlightError() {
+  const err = new Error(RUN_IN_FLIGHT.message);
+  err.code = RUN_IN_FLIGHT.code;
+  err.status = 409;
+  return err;
+}
+
+/**
  * The IN-PROCESS slot. It is process-local: it sees a run in THIS process
  * and nothing else (the lease covers the rest).
+ *
+ * The GATE owns the map and the reservation: `reserve` re-checks
+ * synchronously and claims in one step, so the claim cannot be lost between
+ * the check and the set — the check-then-set race the gate module exists to
+ * close (the one that let two starts run two passes over one corpus).
  */
 function claimRun(repoId) {
-  if (inflight.has(repoId)) return false;
-  inflight.add(repoId);
-  return true;
+  try {
+    runGate.reserve(repoId, INSTANCE_ID, RUN_IN_FLIGHT);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function releaseRun(repoId) {
-  inflight.delete(repoId);
+  runGate.release(repoId);
 }
 
 /**
@@ -1388,7 +1445,7 @@ async function authorRepoTopicLinks(repo, opts = {}) {
 
 // ── editor entry point: detached run + polling state ────────────────────────
 
-const inflight = new Set();
+const runGate = new AsyncJobGate();
 
 /**
  * The COMPLETION audit row (#2196) — the run's evidence.
@@ -1464,10 +1521,7 @@ async function startTopicLinkRun(repoDoc, { dryRun = false, actor, actorName, so
   // landed together both passed the check and ran two passes over the same
   // concepts (double assistant cost, and two writers on one run state).
   if (!claimRun(repoId)) {
-    const err = new Error('a topic-link run is already executing for this repository');
-    err.code = 'RUN_IN_FLIGHT';
-    err.status = 409;
-    throw err;
+    throw runInFlightError();
   }
   try {
     return await runTopicLinkPass(repoDoc, { dryRun, actor, actorName, sourceIp });
@@ -1491,32 +1545,37 @@ async function startTopicLinkRun(repoDoc, { dryRun = false, actor, actorName, so
  */
 async function authorRepoTopicLinksGuarded(repo, { actor, onProgress, actorName, sourceIp } = {}) {
   const repoId = repo.repo_id;
+  // The import's pass has no run STATE of its own (it is not a started run),
+  // so its completion row carried no run identity — `run_started_at: null`,
+  // and a reader could not tell an import's row from a run's. The import's
+  // start IS knowable: it is here.
+  const startedAt = new Date().toISOString();
   if (!claimRun(repoId)) {
-    const err = new Error('a topic-link run is already executing for this repository');
-    err.code = 'RUN_IN_FLIGHT';
-    err.status = 409;
-    throw err;
+    throw runInFlightError();
   }
   const taken = await takeLease(repoId, leaseValue());
   if (!taken) {
     releaseRun(repoId);
-    const err = new Error('a topic-link run is already executing for this repository');
-    err.code = 'RUN_IN_FLIGHT';
-    err.status = 409;
-    throw err;
+    throw runInFlightError();
   }
   const leaseRefresh = startLeaseRefresh(repoId);
   try {
     const result = await authorRepoTopicLinks(repo, { onProgress, actor, isFenced: leaseRefresh.isFenced });
-    // The import's pass has no run id of its own (it is not a started run) —
-    // the row still carries the tally, which is what the import's own log
+    // The row still carries the tally, which is what the import's own log
     // and the governance trail read.
-    await writeCompletionAudit(repoId, result, { actor, actorName, sourceIp });
+    await writeCompletionAudit(repoId, result, { actor, actorName, sourceIp, startedAt });
     return result;
   } catch (err) {
     // The completion evidence on the failure path too — the import's pass
     // wrote no start row, so without this its outcome left no trace at all.
-    await writeCompletionAudit(repoId, { error: err.message, dry_run: false }, { actor, actorName, sourceIp });
+    // The CODE says why (the refusal's RUN_IN_FLIGHT, or the run's own
+    // failure) — a row that carries the error but not its cause is half a
+    // record.
+    await writeCompletionAudit(
+      repoId,
+      { error: err.message, code: err.code || 'TOPIC_LINK_RUN_FAILED', dry_run: false },
+      { actor, actorName, sourceIp, startedAt }
+    );
     throw err;
   } finally {
     leaseRefresh.stop();
@@ -1555,10 +1614,7 @@ async function runTopicLinkPass(repoDoc, { dryRun = false, actor, actorName, sou
   // was answered 409 — "a run is already executing" — for a run that was dead.
   const lease = liveHeartbeat(heartbeat);
   if (lease && lease.instance !== INSTANCE_ID) {
-    const err = new Error('a topic-link run is already executing for this repository');
-    err.code = 'RUN_IN_FLIGHT';
-    err.status = 409;
-    throw err;
+    throw runInFlightError();
   }
   if (lease) {
     logger.info('OKF topic links: the previous lease belongs to this instance — the run it left is resumable', {
@@ -1616,10 +1672,7 @@ async function runTopicLinkPass(repoDoc, { dryRun = false, actor, actorName, sou
   if (!dryRun) {
     const taken = await takeLease(repoId, leaseValue());
     if (!taken) {
-      const err = new Error('a topic-link run is already executing for this repository');
-      err.code = 'RUN_IN_FLIGHT';
-      err.status = 409;
-      throw err;
+      throw runInFlightError();
     }
     await patchRunState(repoId, initial);
   }
@@ -1743,7 +1796,7 @@ async function getTopicLinkRunState(repoDoc) {
   // A run left 'running' with no in-flight worker died with the process (the
   // same interruption the suite runner sweeps) — report it honestly rather
   // than showing a spinner that never resolves.
-  if (s.status === 'running' && !inflight.has(repoDoc.repo_id)) {
+  if (s.status === 'running' && !runGate.has(repoDoc.repo_id)) {
     // …but the run may be alive in ANOTHER instance, and the in-process flag
     // cannot see it. The lease says so — and the lease never leaves the
     // server (the projected document the caller handed in does not carry it),

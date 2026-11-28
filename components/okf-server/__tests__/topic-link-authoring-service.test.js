@@ -41,6 +41,10 @@ const {
   resolveHandle
 } = require('../services/topic-link-authoring-service');
 
+// The env isolation helper — the repo's ONE way to touch the shared vLLM env
+// keys (process.env belongs to every test file a Jest worker runs).
+const { isolateVllmEnv } = require('./vllm-env-helper');
+
 const concept = (id, title, extra = {}) => ({ concept_id: id, title, summary: '', links: [], ...extra });
 
 /**
@@ -566,7 +570,6 @@ describe('callVllm — model-id resolution (!631 policy)', () => {
     { concept_id: 'b', title: 'Beta subject', summary: 'beta', links: [] }
   ];
   const loadAll = () => ({ all: async () => rows });
-  const { isolateVllmEnv } = require('./vllm-env-helper');
   const ENV_KEYS = ['VLLM_MODEL_ID', 'VLLM_LLM_MODEL_ID', 'VLLM_ENDPOINT'];
 
   isolateVllmEnv(ENV_KEYS);
@@ -670,6 +673,11 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
     data: { choices: [{ message: { content: JSON.stringify({ links }) } }] }
   });
 
+  // The vLLM env keys are the SHARED helper's business: process.env belongs
+  // to every test file a Jest worker runs, and a hand-rolled afterEach that
+  // DELETES the keys destroys the ambient value for the suites that follow.
+  isolateVllmEnv(['VLLM_ENDPOINT', 'VLLM_MODEL_ID']);
+
   beforeEach(() => {
     jest.resetModules();
     for (const k of ['VLLM_ENDPOINT', 'VLLM_MODEL_ID']) process.env[k] = 'http://vllm.test:8000/v1';
@@ -698,11 +706,6 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
     conceptMeta.getConceptMeta.mockResolvedValue({ frontmatter: { links: [] } });
     conceptMeta.patchConceptFields.mockResolvedValue({ ok: true });
     http.post.mockResolvedValue(answered([{ from: 'D1', to: 'P1', type: 'is_a', label: 'x' }]));
-  });
-
-  afterEach(() => {
-    delete process.env.VLLM_ENDPOINT;
-    delete process.env.VLLM_MODEL_ID;
   });
 
   describe('the cursor', () => {
@@ -1054,6 +1057,13 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
         heartbeat: { at: new Date().toISOString(), instance: 'another-instance' }
       };
       await expect(svc.startTopicLinkRun({ repo_id: 'r1' })).rejects.toThrow(/already executing/);
+      // The 409 CONTRACT: the refusal is built in ONE place, so every
+      // refusal — the in-process slot's and the lease's — carries the same
+      // code and status. A copy that drifts turns a refusal into a 500.
+      await expect(svc.startTopicLinkRun({ repo_id: 'r1' })).rejects.toMatchObject({
+        code: 'RUN_IN_FLIGHT',
+        status: 409
+      });
     });
 
     it('a lease held by THIS instance is void — the container restarted, so the run resumes at once', async () => {
@@ -1200,6 +1210,12 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
       const first = await svc.startTopicLinkRun({ repo_id: 'r1' });
       expect(first.status).toBe('running');
       await expect(svc.startTopicLinkRun({ repo_id: 'r1' })).rejects.toThrow(/already executing/);
+      // The 409 CONTRACT — one construction site, so the slot's refusal and
+      // the lease's refusal are the same shape.
+      await expect(svc.startTopicLinkRun({ repo_id: 'r1' })).rejects.toMatchObject({
+        code: 'RUN_IN_FLIGHT',
+        status: 409
+      });
       // Let the first pass finish before the test ends — a detached run that
       // outlives its test would touch the NEXT test's mocks.
       for (let i = 0; i < 40 && !written.some((w) => w.status === 'done'); i += 1) {
@@ -1468,6 +1484,11 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
       await expect(svc.authorRepoTopicLinksGuarded({ repo_id: 'r1' }, { actor: 'editor' })).rejects.toThrow(
         /already executing/
       );
+      // The same 409 contract the editor's start refuses with.
+      await expect(svc.authorRepoTopicLinksGuarded({ repo_id: 'r1' }, { actor: 'editor' })).rejects.toMatchObject({
+        code: 'RUN_IN_FLIGHT',
+        status: 409
+      });
       await first;
     });
 
@@ -1547,6 +1568,8 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
       const row = audit.writeAudit.mock.calls.find((c) => c[0].action === 'repo.topic_links.complete');
       expect(row).toBeTruthy();
       expect(row[0].details.error).toContain('arango down');
+      // …and the row says WHY, not just that it failed.
+      expect(row[0].details.code).toBe('TOPIC_LINK_RUN_FAILED');
     });
 
     it("a pass is refused when the lease cannot be taken — the editor's start AND the import's pass", async () => {
@@ -1693,6 +1716,105 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
       expect(row[0].details).toMatchObject({ batches_failed: 0, concepts_unlinked: 0 });
       expect(row[0].actor).toBe('steward-1');
       expect(row[0].actor_name).toBe('Steward');
+    });
+
+    it("the IMPORT path's row names the pass it belongs to — it had no run identity", async () => {
+      // The import runs no run state of its own, so its row carried
+      // `run_started_at: null` — and a reader could not tell an import's row
+      // from a run's. The import's start IS knowable: it is the moment the
+      // guarded pass was entered.
+      const audit = require('../services/audit-service');
+      audit.writeAudit.mockClear();
+      await svc.authorRepoTopicLinksGuarded({ repo_id: 'r1' }, { actor: 'importer' });
+      const row = audit.writeAudit.mock.calls.find((c) => c[0].action === 'repo.topic_links.complete');
+      expect(row).toBeTruthy();
+      expect(row[0].details.run_started_at).toBeTruthy();
+      expect(Number.isNaN(Date.parse(row[0].details.run_started_at))).toBe(false);
+    });
+  });
+
+  // The CLEANUP round (2026-11-29) — the shared primitives, the honest
+  // counters, and the lease knobs that could express an incoherent state.
+  describe('the cleanup round — the shared primitives and the honest counters', () => {
+    it('the resumed run says how many batches it ASKED — the spared ones are not work', async () => {
+      // Two batches of four concepts. One of them is already done — its
+      // CONTENT address matches the cursor's — so the resumed run asks one
+      // batch. The counter used to report the whole corpus as "asked", which
+      // made a resumed pass indistinguishable from a full one.
+      process.env.OKF_TOPIC_LINK_BATCH = '4';
+      jest.resetModules();
+      svc = require('../services/topic-link-authoring-service');
+      db = require('../shared-lib/db-connection-service');
+      http = require('axios');
+      conceptMeta = require('../services/concept-meta-service');
+      const batches = svc.buildBatches(rows, 4);
+      expect(batches.length).toBe(2);
+      runState = {
+        topic_links: {
+          status: 'running',
+          started_at: '2026-11-26T00:00:00.000Z',
+          cursor: { batches: [[0, svc.batchKey(batches[0])]] }
+        },
+        heartbeat: null
+      };
+      db.getConnection.mockResolvedValue({
+        query: queryMock((q, bind) => {
+          if (String(q).includes('okf_concepts_meta')) return { all: async () => rows };
+          if (String(q).includes('RETURN { topic_links:')) return { all: async () => [runState] };
+          if (bind && bind.patch) written.push({ ...bind.patch });
+          return { all: async () => [] };
+        })
+      });
+      conceptMeta.getConceptMeta.mockResolvedValue({ frontmatter: { links: [] } });
+      conceptMeta.patchConceptFields.mockResolvedValue({ ok: true });
+      http.post.mockResolvedValue(answered([{ from: 'D1', to: 'P1', type: 'is_a', label: 'x' }]));
+
+      await svc.startTopicLinkRun({ repo_id: 'r1' });
+      for (let i = 0; i < 40 && !written.some((w) => w.status === 'done'); i += 1) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      await new Promise((r) => setTimeout(r, 40));
+      const last = written[written.length - 1];
+      expect(last.batches_skipped).toBe(1);
+      // ONE batch asked, not two — and the assistant was called once.
+      expect(last.batches_asked).toBe(1);
+      expect(http.post).toHaveBeenCalledTimes(1);
+      delete process.env.OKF_TOPIC_LINK_BATCH;
+    });
+
+    it('the lease window cannot be configured shorter than the renewal interval', async () => {
+      // The two knobs encode ONE invariant: the lease must outlive the
+      // renewal interval, or it expires BETWEEN two refreshes and the
+      // cross-process protection silently becomes a no-op. Configured
+      // incoherently (a 5 s window, a 10 s beat), the floor keeps the lease
+      // alive long enough to still refuse a foreign holder — the guard must
+      // not be settable to nothing.
+      process.env.OKF_TOPIC_LINK_HEARTBEAT_MS = '10000';
+      process.env.OKF_TOPIC_LINK_HEARTBEAT_FRESH_MS = '5000';
+      jest.resetModules();
+      svc = require('../services/topic-link-authoring-service');
+      db = require('../shared-lib/db-connection-service');
+      // A lease written 7 s ago: older than the CONFIGURED window (5 s), so a
+      // naive reading calls it dead — but younger than two beats, so the
+      // floor calls it ALIVE, and a foreign live holder is refused.
+      runState = {
+        topic_links: { status: 'running', cursor: { batches: [] } },
+        heartbeat: { at: new Date(Date.now() - 7000).toISOString(), instance: 'another-instance' }
+      };
+      db.getConnection.mockResolvedValue({
+        query: queryMock((q, bind) => {
+          if (String(q).includes('okf_concepts_meta')) return { all: async () => rows };
+          if (String(q).includes('RETURN { topic_links:')) return { all: async () => [runState] };
+          if (String(q).includes('RETURN { heartbeat:')) {
+            return { all: async () => [{ heartbeat: runState.heartbeat }] };
+          }
+          if (bind && bind.patch) written.push({ ...bind.patch });
+          return { all: async () => [] };
+        })
+      });
+      await expect(svc.startTopicLinkRun({ repo_id: 'r1' })).rejects.toThrow(/already executing/);
+      delete process.env.OKF_TOPIC_LINK_HEARTBEAT_MS;
+      delete process.env.OKF_TOPIC_LINK_HEARTBEAT_FRESH_MS;
     });
   });
 });

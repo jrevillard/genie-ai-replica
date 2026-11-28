@@ -286,6 +286,74 @@ And the findings that were left alone, with the reason:
   limits above). Answering that wrong would skip batches whose links were
   just wiped.
 
+### The cleanup round — the shared primitives, and the numbers that lied
+
+The simplify pass ran again over the finished branch (reuse, altitude and
+simplification agents over the whole diff). The reuse and altitude angles
+found real copies of mechanisms the repo already owns, and three numbers
+that did not say what their names claimed. What was taken:
+
+- **The in-process slot is the repo's `AsyncJobGate` now.** This file's own
+  `Set` was a fresh copy of the check-then-set reservation the gate module's
+  header names — and the gate re-checks SYNCHRONOUSLY after the caller's
+  awaited pre-checks, which is exactly what a second start must not slip
+  through. The gate owns the map AND the reservation.
+- **The 409 refusal is built in ONE place.** It was pasted at five sites, and
+  one of them drifting turns a "run already executing" refusal into a 500.
+- **The reduce stage reuses the one index builder.** The "already linked"
+  authority existed in two copies; if the target-id extraction is corrected
+  in one, the reduce stage and the index stage disagree about what counts as
+  already-linked, and the idempotency guarantee silently weakens.
+- **The WRITE hook states `certified`.** The cursor's contract — certify only
+  the batches whose links are ON DISK — was INFERRED by the caller from a
+  failure count, on an optional field the writer never set. The writer is the
+  party that knows which concepts landed; it now says so.
+- **`batches_asked` is derived.** It counted the SKIPPED batches too, so it
+  reported the whole corpus as "asked" and a resumed pass was
+  indistinguishable from a full one. It now reads
+  `batches_total - batches_skipped` — the batches this attempt actually
+  paid for.
+- **The two lease knobs cannot express an incoherent state.** The freshness
+  window must outlive the renewal interval, or the lease expires BETWEEN two
+  refreshes and the cross-process protection silently becomes a no-op, with
+  no error anywhere. The window is floored at two beats, and an operator who
+  asks for less is told which value is in force.
+- **The import's completion row names the pass it belongs to.** The import
+  runs no run state of its own, so its row carried `run_started_at: null` —
+  a reader could not tell an import's row from a run's.
+
+And the findings that were left alone, with the reason:
+
+- **The three lease statements are not one shared helper.** They are the same
+  conditional-write idiom with three DIFFERENT ownership predicates (the
+  settle lease's timestamp, the conversion's started-at, the topic-link
+  heartbeat), in three domains. The risk the review named — the date-function
+  vocabulary decided in three files — is what the live catch of 2026-11-29
+  was, and it is now pinned by a test in this branch.
+- **The query mock is not the shared Arango mock.** The shared one is a
+  generic default for suites that do not route; this file's helper is a
+  router over an INJECTED handler (the lease writes need a row, the run
+  state needs the projected document). Both produce the driver's real shape
+  — a promise that resolves to a cursor — which is the contract the live
+  catch of 2026-11-28 was about.
+- **The two entry points keep their own guarded-pass shapes.** The editor's
+  path must decide "resume or refuse" BEFORE the lease is taken (the resume
+  decision reads the previous run's cursor); the import's takes the lease up
+  front. The cursor and the run state are the editor's by contract — see the
+  known limits above for why the import cannot carry them. The parts that
+  must not drift — the slot, the lease statements, the refusal — are now in
+  one place each.
+- **The run state keeps the repository document as its home.** Its own
+  collection would keep the projection generic and stop the repository
+  service from knowing two field names of another service — but it is a new
+  collection, a new read path and a migration, far outside this wave.
+- **The lease holder stays the hostname.** A deployment-owned instance id
+  would make "ours" survive a reschedule, but the id it names is
+  per-DEPLOYMENT: a second replica would then treat the first replica's live
+  lease as void and take it over. That trades a delay of at most one lease
+  window after a recreate for a two-writer hazard in a multi-replica
+  deployment. The per-process hostname is the safe side of that trade.
+
 ## The visible delta
 
 The Validate panel's completion line was one sentence — "Added 42 link(s)
@@ -297,11 +365,15 @@ corpus moved under it says how many batches were asked again.
 
 ## Verification
 
-- okf-server: the topic-link suite 85/85, the full suite 2676/2676 green
+- okf-server: the topic-link suite 90/90, the full suite 2682/2682 green
   with coverage ABOVE origin/main on all four metrics
-  (88.93 / 76.27 / 89.94 / 90.39 against 88.66 / 76 / 89.68 / 90.14) — and
+  (88.95 / 76.30 / 89.95 / 90.40 against 88.66 / 76 / 89.68 / 90.14) — and
   above the wave's own first commit on all four (88.85 / 76.20 / 89.85 /
   90.32, measured on the same tree with the same command).
+- The cleanup round's new tests are RED-verified against the pre-cleanup
+  service: the honest `batches_asked`, the lease window's floor and the
+  import's row identity all fail there, and the rest of the file stays
+  green.
 - frontend: the Validate panel suite, the locale-consistency contract and
   the OKF-surface i18n contract all green; the full suite 4690/4690 with
   coverage equal to origin/main on all four metrics
@@ -330,3 +402,14 @@ corpus moved under it says how many batches were asked again.
   second pass wrote no duplicate edge (the idempotency check), and the job
   record and the completion audit row agreed on the tally and on the written
   count.
+- **After the cleanup round**, the wave was rebuilt on the local build and
+  BOTH live proofs were re-run against it (2026-11-29, GREEN): the LEASE
+  (`smoke-1-8g-p-lease.js`) — a lease held by another instance refused the
+  start (409 `RUN_IN_FLIGHT`, the refusal the one construction site builds),
+  a lease held by this instance was void (202); and the RESUME
+  (`smoke-1-8g-p-resume.js`) — the pass armed, the service was KILLED
+  mid-pass (3 batches done), the read path reported the dead run as failed,
+  the next start RESUMED it (the ORIGINAL start time), the 3 batches done
+  before the kill were not asked again (`batches_skipped: 3`), the counter
+  continued 3 → 18 of 18, and the completion row carried the tally
+  (`batches_skipped=3`, `dry_run=false`).

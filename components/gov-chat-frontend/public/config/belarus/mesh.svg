@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 580" role="img" aria-label="Belarus dot mesh">
-  <g stroke="#b9cbf4" stroke-width="1.5" opacity="0.8">
+  <g stroke="#B9DCC5" stroke-width="1.5" opacity="0.8">
     <line x1="120" y1="470" x2="340" y2="380"/>
     <line x1="340" y1="380" x2="580" y2="440"/>
     <line x1="580" y1="440" x2="820" y2="330"/>
@@ -25,7 +25,7 @@
     <line x1="1400" y1="200" x2="1520" y2="390"/>
     <line x1="1400" y1="200" x2="1560" y2="120"/>
   </g>
-  <g fill="#4a6fd8">
+  <g fill="#1F6C43">
     <circle cx="120" cy="470" r="7"/>
     <circle cx="340" cy="380" r="9"/>
     <circle cx="580" cy="440" r="7"/>
@@ -37,14 +37,14 @@
     <circle cx="1180" cy="240" r="7"/>
     <circle cx="1560" cy="120" r="5"/>
   </g>
-  <g fill="#d3455b" opacity="0.85">
+  <g fill="#C23846" opacity="0.85">
     <circle cx="380" cy="510" r="4"/>
     <circle cx="960" cy="500" r="4"/>
     <circle cx="1400" cy="200" r="4"/>
     <circle cx="660" cy="520" r="3"/>
     <circle cx="1240" cy="520" r="3"/>
   </g>
-  <g fill="#8fb2f7" opacity="0.9">
+  <g fill="#7FC29B" opacity="0.9">
     <circle cx="230" cy="420" r="3"/>
     <circle cx="460" cy="410" r="3"/>
     <circle cx="700" cy="385" r="3"/>

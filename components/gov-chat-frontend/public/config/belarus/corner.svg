@@ -1,12 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 580 920" role="img" aria-label="Belarus rushnik corner ornament">
   <defs>
     <g id="bc-diamond">
-      <rect x="-13" y="-13" width="26" height="26" transform="rotate(45)" fill="#4a6fd8"/>
+      <rect x="-13" y="-13" width="26" height="26" transform="rotate(45)" fill="#1F6C43"/>
       <rect x="-6.5" y="-6.5" width="13" height="13" transform="rotate(45)" fill="#ffffff"/>
-      <rect x="-3.5" y="-3.5" width="7" height="7" transform="rotate(45)" fill="#d3455b"/>
+      <rect x="-3.5" y="-3.5" width="7" height="7" transform="rotate(45)" fill="#C23846"/>
     </g>
     <g id="bc-hook">
-      <path d="M0 0 Q 22 -26 44 0 Q 22 -10 0 0 Z" fill="#9db8f0"/>
+      <path d="M0 0 Q 22 -26 44 0 Q 22 -10 0 0 Z" fill="#8FC7A5"/>
     </g>
   </defs>
   <g opacity="0.95">
@@ -28,7 +28,7 @@
     <use href="#bc-hook" transform="translate(300 350) scale(0.6)"/>
     <use href="#bc-hook" transform="translate(300 350) scale(-0.6 0.6)"/>
   </g>
-  <g stroke="#4a6fd8" stroke-width="3" opacity="0.5" fill="none">
+  <g stroke="#1F6C43" stroke-width="3" opacity="0.5" fill="none">
     <path d="M300 30 L 300 560" stroke-dasharray="2 14"/>
   </g>
 </svg>

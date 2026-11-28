@@ -134,6 +134,41 @@ const emptyStreamMetadata = () => ({
 });
 
 /**
+ * The persisted pause block, assembled from a `pause_requested` payload —
+ * ONE shape home for both consumers (the streaming finalize and the JSON
+ * result), the same reason assembleAgentMetadata exists. Every field is
+ * forwarded VERBATIM from the payload (the BFF never re-derives; the items
+ * keep the core's snake_case display shape — tool, label, the bounded
+ * argument_summary, a declared risk when the tool carries one), and
+ * `decided: false` is minted HERE: the single-use fact starts false and only
+ * the decision endpoint (the block's owner) records a decision on it.
+ * `options` rides only when the payload declared a set — the core omits the
+ * key for an approval pause, and an omitted key says "no options" where an
+ * empty array would claim a declared empty set.
+ *
+ * @param {Object|null} payload - The captured `pause_requested` payload.
+ * @returns {Object|null} The block, or null for an absent payload.
+ */
+function agentPauseBlock(payload) {
+  if (!payload || typeof payload !== 'object') {
+    return null;
+  }
+  const block = {
+    pause_id: payload.pause_id,
+    kind: payload.kind,
+    items: payload.items,
+    minted_at: payload.minted_at,
+    lifetime_s: payload.lifetime_s,
+    continuation: payload.continuation,
+    decided: false
+  };
+  if (payload.options !== undefined) {
+    block.options = payload.options;
+  }
+  return block;
+}
+
+/**
  * Assemble the metadata object one agentic turn persists and streams.
  *
  * Base: the legacy empty-stream shape (`emptyStreamMetadata()` — abstained
@@ -177,6 +212,10 @@ const emptyStreamMetadata = () => ({
  *   states the scope instead of the base's "not recorded" null; an empty
  *   array is the honest "ran unfiltered", the same value the noagent lane
  *   records. Omitted (or null) keeps the base's null.
+ * @param {Object|null} [params.pause] - The captured `pause_requested`
+ *   payload, on a turn the agent paused. Assembled into
+ *   `agent_run.pause` (agentPauseBlock — the payload's fields verbatim +
+ *   `decided: false`); the outcome the caller carries names `paused`.
  * @returns {Object}
  */
 function assembleAgentMetadata({
@@ -186,7 +225,8 @@ function assembleAgentMetadata({
   usageRecord,
   runStart,
   outcome,
-  filterLabels
+  filterLabels,
+  pause
 }) {
   // ONE deliberate override on the legacy empty-stream base:
   // analytics vocabulary parity with the legacy answered path.
@@ -218,6 +258,9 @@ function assembleAgentMetadata({
   }
   if (usageRecord) {
     metadata.agent_run.usage_record = usageRecord;
+  }
+  if (pause) {
+    metadata.agent_run.pause = agentPauseBlock(pause);
   }
   if (outcome) {
     metadata.agent_run.outcome = outcome;
@@ -402,6 +445,7 @@ module.exports = {
   deriveDeadlineMs,
   emptyStreamMetadata,
   assembleAgentMetadata,
+  agentPauseBlock,
   captureRunStart,
   seamRunOutcome,
   createAgentRunAttribution,

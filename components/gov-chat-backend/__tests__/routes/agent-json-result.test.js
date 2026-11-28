@@ -152,6 +152,7 @@ const {
   GROUNDED_VERDICT,
   INSUFFICIENCY_VERDICT,
   INSUFFICIENCY_RESPONSE,
+  PAUSE_REQUESTED,
   legacyPosture,
   envelope,
   seamStream,
@@ -1239,5 +1240,67 @@ describe('POST /api/queries — story 2.11, the run-start handshake', () => {
 
     const serialized = JSON.stringify(collections.update.mock.calls);
     expect(serialized).not.toMatch(/bearer|authorization|secret|api[_-]?key|password/i);
+  });
+});
+
+describe('POST /api/queries — the paused turn (the JSON consumer, plan-3 Task 1)', () => {
+  function pausedRunStream() {
+    return seamStream([
+      envelope('run_started', { question: 'Book a slot' }, { seq: 0 }),
+      envelope('pause_requested', PAUSE_REQUESTED, { seq: 1 }),
+      envelope('run_paused', { pause_id: PAUSE_REQUESTED.pause_id, kind: PAUSE_REQUESTED.kind }, { seq: 2 }),
+      { usage_record: USAGE_RECORD }
+    ]);
+  }
+
+  it('renders {paused: true, pause: {...}} with NO answer text', async () => {
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: pausedRunStream() });
+
+    const response = await postQuery();
+
+    expect(response.status).toBe(201);
+    // NO answer text: a paused turn is not an answer — even partial text
+    // streamed before the pause must never render as one.
+    expect(response.body.response).toBe('');
+    // The render block is DISPLAY-only: the payload's fields verbatim
+    // (snake_case payload inside the additive keys), no `decided` — that is
+    // the persisted block's single-use fact, not a client-facing one.
+    expect(response.body.paused).toBe(true);
+    expect(response.body.pause).toEqual({
+      pause_id: PAUSE_REQUESTED.pause_id,
+      kind: PAUSE_REQUESTED.kind,
+      items: PAUSE_REQUESTED.items,
+      options: PAUSE_REQUESTED.options,
+      minted_at: PAUSE_REQUESTED.minted_at,
+      lifetime_s: PAUSE_REQUESTED.lifetime_s,
+      continuation: PAUSE_REQUESTED.continuation
+    });
+    // The persisted metadata carries the same block WITH the single-use fact,
+    // the paused outcome and the segment's usage record.
+    expect(response.body.metadata.agent_run.outcome).toBe('paused');
+    expect(response.body.metadata.agent_run.pause).toEqual({
+      pause_id: PAUSE_REQUESTED.pause_id,
+      kind: PAUSE_REQUESTED.kind,
+      items: PAUSE_REQUESTED.items,
+      options: PAUSE_REQUESTED.options,
+      minted_at: PAUSE_REQUESTED.minted_at,
+      lifetime_s: PAUSE_REQUESTED.lifetime_s,
+      continuation: PAUSE_REQUESTED.continuation,
+      decided: false
+    });
+    expect(response.body.metadata.agent_run.usage_record).toEqual(USAGE_RECORD);
+  });
+
+  it('the persisted doc carries the paused block and the segment usage record (the same tail as an answer)', async () => {
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: pausedRunStream() });
+
+    await postQuery();
+
+    expect(collections.update).toHaveBeenCalledTimes(1);
+    const updateData = collections.update.mock.calls[0][1];
+    expect(updateData.response).toBe('');
+    expect(updateData.metadata.agent_run.outcome).toBe('paused');
+    expect(updateData.metadata.agent_run.pause.decided).toBe(false);
+    expect(updateData.metadata.agent_run.usage_record).toEqual(USAGE_RECORD);
   });
 });

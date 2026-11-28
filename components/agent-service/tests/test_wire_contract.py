@@ -39,31 +39,26 @@ JSON_RESULT = BFF_SERVICES / "agent-json-result.js"
 # activity frames belong to the STREAM's frames; the JSON answer carries
 # the text, the verdict and the terminal. It is a documented SUBSET, not a
 # hole — the streaming answer is the one that shows the activity. The step
-# progress belongs to the stream for the same reason.
-#
-# The pause pair (ADR agentic-006 §3) omits for now: the JSON consumer
-# does not project it yet — the projection moves these values out of this
-# set when the pause frames land.
+# progress belongs to the stream for the same reason. The pause pair is
+# projected since plan-3 Task 1 (the JSON consumer renders a paused turn),
+# so it no longer omits.
 JSON_RESULT_OMITS = frozenset(
     {
         "tool_call_started",
         "tool_call_finished",
         "step_started",
         "step_finished",
-        "pause_requested",
-        "run_paused",
     }
 )
 
 # The seam kinds the frame writer does not project YET — empty since the
-# writer's agent_activity projection of both step kinds landed (S5): the
-# guard now pins the FULL vocabulary on both sides. A future kind that
-# reaches the seam before its projection lands goes here.
-#
-# The pause pair (ADR agentic-006 §3) is such a kind set: it reaches the
-# seam while the frame writer still ignores unknown kinds at debug level;
-# the projection moves these values out of this set when the frames land.
-PENDING_PROJECTION = frozenset({"pause_requested", "run_paused"})
+# writer's agent_activity projection of both step kinds landed (S5), and
+# again since the pause pair's projection landed (plan-3 Task 1: the
+# agent_pause frame + the paused finalize): the guard pins the FULL
+# vocabulary on both sides. A future kind that reaches the seam before its
+# projection lands goes here — the mechanism stays for the NEXT additive
+# kind, the way the pause pair used it.
+PENDING_PROJECTION = frozenset()
 
 
 def _projected_kinds(path: Path) -> set[str]:

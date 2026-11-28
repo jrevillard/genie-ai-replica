@@ -1442,6 +1442,10 @@ class QueryService {
       // sibling of the streaming `done.translationFailed` flag). Legacy
       // branches never set it, so the flag-off return stays byte-identical.
       let jsonTranslationFailed = false;
+      // The paused render (the same additive discipline): the `paused` +
+      // `pause` keys ride the 201 body ONLY on a turn the agent paused —
+      // the payload the JSON consumer rendered, forwarded unchanged.
+      let jsonPausedPayload = null;
       // Whether THIS request was served by the agentic branch (the tail's
       // routed-graph skip is branch-driven, never sniffed off the metadata).
       let agenticTurn = false;
@@ -1475,6 +1479,7 @@ class QueryService {
         opeaMetadata = turn.metadata;
         opeaResponseTime = turn.responseTime;
         jsonTranslationFailed = turn.translationFailed === true;
+        jsonPausedPayload = turn.paused ? turn.pause : null;
         // This branch produced the answer: its finalize must not touch the
         // sticky routed-graph set (branch-driven skip — see
         // _persistRoutedGraphs; never sniffed off the metadata).
@@ -1597,6 +1602,13 @@ class QueryService {
       if (jsonTranslationFailed) {
         // Additive only: the legacy branches never carry the key.
         result.translationFailed = true;
+      }
+      if (jsonPausedPayload) {
+        // Additive only, the translationFailed sibling: the paused render
+        // keys ride beside the legacy shape, and the response is empty (a
+        // paused turn is not an answer).
+        result.paused = true;
+        result.pause = jsonPausedPayload;
       }
       return result;
     } catch (error) {

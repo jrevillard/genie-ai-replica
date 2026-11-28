@@ -40,10 +40,16 @@ const { createWholeAnswerTranslator } = require('./translation/agentic-translati
 //   - `agent_activity` (version 1) interleaves with the chunks — one frame
 //     per tool-call lifecycle event (started/completed, operation name);
 //   - `agent_verdict` (version 1) after the last chunk, before metadata;
+//   - `agent_pause` (version 1) on the `pause_requested` seam event, before
+//     the terminal metadata — the ENVELOPE keys are camelCase
+//     (pauseId/mintedAt/lifetimeS) while the items inside stay the core's
+//     snake_case payload VERBATIM (the same envelope-vs-payload split the
+//     verdict frame makes); the paused turn ends metadata + done, never the
+//     error contract;
 //   - on a genuine failure the legacy error-frame contract applies: error
 //     frame then end, no `done`, no metadata.
 //
-// Clients that ignore the two additive types behave exactly as today.
+// Clients that ignore the additive types behave exactly as today.
 //
 // The deadline pair, the citation mapping, the metadata assembly and the
 // upstream body reader are the SHARED contract module's (agent-run-contract.js)
@@ -128,6 +134,13 @@ async function proxyAgentRun({
   let fullResponseText = '';
   let runId = null;
   let capturedVerdict = null;
+  // The pause state: the `pause_requested` payload, captured at the event
+  // (the verdict idiom) — the client frame goes out AT the event, and this
+  // same capture feeds the END-OF-STREAM finalize's paused block. The
+  // `run_paused` terminal never finalizes by itself: the segment's usage
+  // record follows it on the stream, and the usage-record latch discards
+  // anything that arrives after the stream is finished.
+  let capturedPause = null;
   let usageRecord = null;
   // The attribution state. `runStart` is what the
   // `run_started` payload carried (persisted AT START, so a run whose final
@@ -202,7 +215,10 @@ async function proxyAgentRun({
       outcome: attribution.latchedOutcome() ?? outcome,
       // The scope the run applied (the request's own narrowing) — the doc
       // states it instead of the base's "not recorded" null.
-      filterLabels: callerContext?.requested_labels
+      filterLabels: callerContext?.requested_labels,
+      // The captured pause payload: the paused finalize's block
+      // (agent_pause's server-side twin), assembled in the ONE shape home.
+      pause: capturedPause
     });
 
   // The disconnect signal: `res.on('close')`. Registered before any await, so
@@ -513,22 +529,31 @@ async function proxyAgentRun({
       // `abstained: true` + reason on BOTH entries, an answered run false,
       // and a stream with NO verdict restores null ("decision never
       // reported"; the base's null rides untouched). The assembled
-      // metadata merges the run-start block + the `answered` outcome
-      // — the finalize COMPLETES the start write, never
-      // clobbers it.
-      const metadata = applyAbstentionOverlay(assembleMetadata('answered'), capturedVerdict);
+      // metadata merges the run-start block + the terminal outcome —
+      // `paused` on a captured pause, `answered` otherwise — and the
+      // finalize COMPLETES the start write, never clobbers it.
+      //
+      // The paused outcome finalizes HERE, on the end-of-stream terminal —
+      // the run_finished sibling, deliberately NOT at the run_paused event
+      // and NOT through run_error's finishWithErrorFrame: the segment's
+      // usage record arrives after run_paused, and only this path persists
+      // it alongside the pause block.
+      const metadata = applyAbstentionOverlay(assembleMetadata(capturedPause ? 'paused' : 'answered'), capturedVerdict);
       // The post-stream whole-answer translation: the AGENTIC LEG owns it on
       // the non-relay terminal (GPU-only keyed on the routing decision,
       // bounded by the run's residual budget — the terminal usage record —
       // and the remaining end-to-end deadline, fail-closed on the REQUIRED
       // knobs). The relay path skips the post-stream translation entirely
-      // (its units were the delivery) and never builds one. The writability
+      // (its units were the delivery) and never builds one. A paused turn
+      // skips it too: there is no answer to translate — the partial text a
+      // run may have streamed before the pause is not one. The writability
       // conditions are defense-in-depth — doAgentTerminal's entry guard
       // covers them (and construction is where a missing knob logs its
       // ERROR) — kept so the gate reads as one unit at the construction.
       let translateFullAnswer = null;
       if (
         !streamRelay &&
+        !capturedPause &&
         wantsTranslation(targetLanguage) &&
         fullResponseText &&
         !res.writableEnded &&
@@ -669,6 +694,41 @@ async function proxyAgentRun({
         // Captured, not written: the frame goes out at the terminal, after
         // the last chunk flushes and before the metadata frame.
         capturedVerdict = event.payload;
+        break;
+      case 'pause_requested': {
+        // The display frame goes out NOW (the agent_activity idiom): the
+        // client learns of the pending calls the moment the core reports
+        // them. The envelope keys are the JS-side camelCase of the payload's
+        // display-safe scalars; the items stay the core's snake_case payload
+        // VERBATIM (label + bounded argument_summary — never a raw argument,
+        // the BFF never re-derives). The continuation does NOT ride the
+        // frame: it is the signed opaque string the BFF stores on the
+        // persisted block (AD-12), server-side only. The same payload stays
+        // captured above for the end-of-stream finalize.
+        capturedPause = event.payload;
+        const pauseFrame = {
+          type: 'agent_pause',
+          version: 1,
+          pauseId: event.payload?.pause_id,
+          kind: event.payload?.kind,
+          items: event.payload?.items,
+          mintedAt: event.payload?.minted_at,
+          lifetimeS: event.payload?.lifetime_s
+        };
+        if (event.payload?.options !== undefined) {
+          pauseFrame.options = event.payload.options;
+        }
+        writeSSEFrame(res, pauseFrame);
+        break;
+      }
+      case 'run_paused':
+        // The paused segment's terminal — the run_finished sibling. No
+        // client frame (agent_pause already went out at pause_requested) and
+        // deliberately NO finalize here: the segment's usage record follows
+        // this event on the stream, and finalizing now would strand it
+        // behind the usage-record latch. The paused finalize rides the
+        // end-of-stream terminal (doAgentTerminal), which reads the captured
+        // pause payload.
         break;
       case 'run_error': {
         // The legacy error contract: error frame then end — no metadata, no

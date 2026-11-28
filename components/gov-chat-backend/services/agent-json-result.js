@@ -32,9 +32,12 @@ const { createWholeAnswerTranslator } = require('./translation/agentic-translati
 // insufficiency response answers the SUCCESS contract (201, the
 // INSUFFICIENCY text as the response, `abstained: true` + `abstention_reason`
 // in the metadata) — the same V05 §3 vocabulary the legacy metadata carries.
-// Only genuine failures (upstream errors, authorization failures, timeouts,
-// a mid-run `run_error`) surface as the JSON error contract, thrown as typed
-// errors the route's existing mapping renders (`statusCode` + `body`).
+// A paused run is not an error either: it renders the additive
+// `{paused: true, pause: {...}}` keys with NO answer text (the response is
+// empty — a paused turn is not an answer). Only genuine failures (upstream
+// errors, authorization failures, timeouts, a mid-run `run_error`) surface
+// as the JSON error contract, thrown as typed errors the route's existing
+// mapping renders (`statusCode` + `body`).
 
 /**
  * A typed agent-turn failure: the route's catch reads `statusCode` + `body`
@@ -322,6 +325,10 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   let buffer = '';
   let runId = null;
   let capturedVerdict = null;
+  // The pause state (the frame writer's same capture): the
+  // `pause_requested` payload, captured at the event; the paused render
+  // happens at the stream end, never at the event.
+  let capturedPause = null;
   let usageRecord = null;
   let failure = null;
 
@@ -374,6 +381,19 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
         }
         case 'verdict':
           capturedVerdict = event.payload;
+          break;
+        case 'pause_requested':
+          // The pause state arrives here; the render happens at the stream
+          // end (the same capture-at-event idiom as the verdict).
+          capturedPause = event.payload;
+          break;
+        case 'run_paused':
+          // The paused segment's terminal (the run_finished sibling): the
+          // completion is recorded — so a late abort cannot read as a
+          // timeout of a completed segment — and the render still happens
+          // at the stream end, where the usage record has arrived. The
+          // DEADLINE STAYS ARMED here, exactly as for run_finished.
+          runCompleted = true;
           break;
         case 'run_error': {
           // The typed 502: the doc stays unanswered, the leg must not keep
@@ -549,21 +569,44 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   // The assembled metadata — the same home the streaming terminal uses —
   // plus this module's own derivation: the V05 abstention vocabulary, mapped
   // from the verdict (no verdict → `abstained` stays null). The assembled
-  // block merges the run-start record + the `answered` outcome —
-  // createQuery's tail writes it, completing the start write.
+  // block merges the run-start record + the terminal outcome (`paused` on a
+  // captured pause, `answered` otherwise) — createQuery's tail writes it,
+  // completing the start write.
   const metadata = applyAbstentionOverlay(
     assembleAgentMetadata({
       verdict: capturedVerdict,
       runId,
       usageRecord,
       runStart,
-      outcome: 'answered',
+      outcome: capturedPause ? 'paused' : 'answered',
       // The scope the run applied (the request's own narrowing) — the doc
       // states it instead of the base's "not recorded" null.
-      filterLabels: callerContext?.requested_labels
+      filterLabels: callerContext?.requested_labels,
+      // The captured pause payload: the persisted block (the streaming
+      // finalize's twin), assembled in the ONE shape home.
+      pause: capturedPause
     }),
     capturedVerdict
   );
+
+  // A paused turn renders the pause and NO answer — the additive keys beside
+  // the legacy shape (the translationFailed sibling), through createQuery's
+  // tail. The whole-answer translation below has no answer to translate: the
+  // partial text a run may have streamed before the pause never renders as
+  // one. The render block is DISPLAY-only: the persisted block minus the
+  // `decided` single-use fact (that one belongs to the decision endpoint's
+  // turn state, not to a client-facing payload).
+  if (capturedPause) {
+    const pauseRender = { ...metadata.agent_run.pause };
+    delete pauseRender.decided;
+    return {
+      response: '',
+      metadata,
+      responseTime: Date.now() - turnStartTime,
+      paused: true,
+      pause: pauseRender
+    };
+  }
   // The leg's V05 status rides the persisted metadata (presence-keyed, like
   // the legacy passthrough: absent when no translation was asked for).
   if (translationStatus) {

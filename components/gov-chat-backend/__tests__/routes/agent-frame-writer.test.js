@@ -252,6 +252,7 @@ const {
   GROUNDED_VERDICT,
   INSUFFICIENCY_VERDICT,
   INSUFFICIENCY_RESPONSE,
+  PAUSE_REQUESTED,
   legacyPosture,
   envelope,
   seamStream,
@@ -1069,14 +1070,16 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
 
   it('ignores an unknown seam kind instead of breaking the stream (additive envelope)', async () => {
     setupAgentQuery();
-    // A kind the seam MAY add later (the design's pause surface names
-    // run_paused). This BFF does not know it — the envelope is additive by
+    // A kind the seam MAY add later (run_compacted — a plausible future
+    // compaction surface; the pause pair this file used to pin here is
+    // PROJECTED since plan-3 Task 1, so the pin moved to a still-unknown
+    // name). This BFF does not know it — the envelope is additive by
     // design, so a newer agent service must not break an older BFF.
     axios.post.mockResolvedValue({
       status: 200,
       headers: {},
       data: seamStream([
-        envelope('run_paused', { pause_id: 'p-1', kind: 'approval' }, { seq: 0 }),
+        envelope('run_compacted', { compacted_from: 'p-1' }, { seq: 0 }),
         envelope('text_message_content', { text: 'ok' }, { seq: 1 }),
         envelope('run_finished', { outcome: 'answered' }, { seq: 2 }),
         { usage_record: USAGE_RECORD }
@@ -2365,5 +2368,86 @@ describe('POST /api/queries/stream — the step projection (S5)', () => {
 
     const frames = parseSSEEvents(response.text);
     expect(frames.some((f) => f.type === 'run_started')).toBe(false);
+  });
+});
+
+describe('POST /api/queries/stream — the pause projection (plan-3 Task 1)', () => {
+  function pausedRunStream() {
+    return seamStream([
+      envelope('run_started', { question: 'Book a slot' }, { seq: 0 }),
+      envelope('pause_requested', PAUSE_REQUESTED, { seq: 1 }),
+      envelope('run_paused', { pause_id: PAUSE_REQUESTED.pause_id, kind: PAUSE_REQUESTED.kind }, { seq: 2 }),
+      // The segment's record arrives AFTER the run_paused event — the reason
+      // the finalize must ride the end-of-stream terminal, never the event.
+      { usage_record: USAGE_RECORD }
+    ]);
+  }
+
+  it('projects pause_requested as the agent_pause frame — camelCase envelope, verbatim payload', async () => {
+    setupAgentQuery();
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: pausedRunStream() });
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'Book a slot' }]
+    });
+
+    expect(response.status).toBe(200);
+    const frames = parseSSEEvents(response.text);
+    // The envelope keys are the JS-side camelCase of the payload's scalars;
+    // the items keep the core's snake_case payload VERBATIM (the verdict
+    // frame's envelope-vs-payload split — the BFF never re-derives, and the
+    // clients read item.argument_summary).
+    expect(frames).toContainEqual({
+      type: 'agent_pause',
+      version: 1,
+      pauseId: PAUSE_REQUESTED.pause_id,
+      kind: PAUSE_REQUESTED.kind,
+      items: PAUSE_REQUESTED.items,
+      options: PAUSE_REQUESTED.options,
+      mintedAt: PAUSE_REQUESTED.minted_at,
+      lifetimeS: PAUSE_REQUESTED.lifetime_s
+    });
+    // Nothing of the opaque continuation leaks onto the display frame (AD-12:
+    // the BFF never opens it, the client never sees it here — it travels on
+    // the decision endpoint's stored block, server-side).
+    expect(JSON.stringify(frames.find((f) => f.type === 'agent_pause'))).not.toContain('continuation');
+  });
+
+  it('finalizes paused on the END-OF-STREAM terminal — outcome, block and the usage record that outlives run_paused', async () => {
+    setupAgentQuery();
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: pausedRunStream() });
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'Book a slot' }]
+    });
+
+    const frames = parseSSEEvents(response.text);
+    // The paused turn ends the stream like an answered one (metadata + done),
+    // never the error contract — run_error's finishWithErrorFrame would skip
+    // the usage record, which is exactly what this finalize must carry.
+    expect(frames[frames.length - 1].type).toBe('done');
+    expect(frames.some((f) => f.type === 'error')).toBe(false);
+
+    expect(queryService.finalizeStreamQuery).toHaveBeenCalledTimes(1);
+    const finalizeArg = queryService.finalizeStreamQuery.mock.calls[0][3];
+    expect(finalizeArg.agent_run.outcome).toBe('paused');
+    // The persisted block: the payload's fields verbatim + the single-use
+    // fact minted false. The display scalars stay snake_case (server-side
+    // block — no envelope split here).
+    expect(finalizeArg.agent_run.pause).toEqual({
+      pause_id: PAUSE_REQUESTED.pause_id,
+      kind: PAUSE_REQUESTED.kind,
+      items: PAUSE_REQUESTED.items,
+      options: PAUSE_REQUESTED.options,
+      minted_at: PAUSE_REQUESTED.minted_at,
+      lifetime_s: PAUSE_REQUESTED.lifetime_s,
+      continuation: PAUSE_REQUESTED.continuation,
+      decided: false
+    });
+    // THE point of not finalizing at run_paused: the segment's usage record
+    // (which arrives after the event) survives into the persisted block.
+    expect(finalizeArg.agent_run.usage_record).toEqual(USAGE_RECORD);
   });
 });

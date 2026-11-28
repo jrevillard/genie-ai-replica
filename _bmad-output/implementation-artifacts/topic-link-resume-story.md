@@ -462,14 +462,15 @@ corpus moved under it says how many batches were asked again.
   second pass wrote no duplicate edge (the idempotency check), and the job
   record and the completion audit row agreed on the tally and on the written
   count.
-- **After the cleanup round**, the wave was rebuilt on the local build and
-  BOTH live proofs were re-run against it (2026-11-29, GREEN): the LEASE
-  (`smoke-1-8g-p-lease.js`) — a lease held by another instance refused the
-  start (409 `RUN_IN_FLIGHT`, the refusal the one construction site builds),
-  a lease held by this instance was void (202); and the RESUME
-  (`smoke-1-8g-p-resume.js`) — the pass armed, the service was KILLED
-  mid-pass (3 batches done), the read path reported the dead run as failed,
-  the next start RESUMED it (the ORIGINAL start time), the 3 batches done
-  before the kill were not asked again (`batches_skipped: 3`), the counter
-  continued 3 → 18 of 18, and the completion row carried the tally
+- **After the review rounds**, the wave was rebuilt on the local build and
+  BOTH live proofs were re-run against it (2026-11-29, GREEN — twice: once
+  after the cleanup round, once after the simplification round, the FINAL
+  build): the LEASE (`smoke-1-8g-p-lease.js`) — a lease held by another
+  instance refused the start (409 `RUN_IN_FLIGHT`, the refusal the one
+  construction site builds), a lease held by this instance was void (202);
+  and the RESUME (`smoke-1-8g-p-resume.js`) — the pass armed, the service was
+  KILLED mid-pass (3 batches done), the read path reported the dead run as
+  failed, the next start RESUMED it (the ORIGINAL start time), the 3 batches
+  done before the kill were not asked again (`batches_skipped: 3`), the
+  counter continued 3 → 18 of 18, and the completion row carried the tally
   (`batches_skipped=3`, `dry_run=false`).

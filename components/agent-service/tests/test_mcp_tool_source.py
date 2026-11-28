@@ -26,12 +26,14 @@ import logging
 import socket
 import threading
 import time
+from contextlib import asynccontextmanager
 from functools import partial
 
 import pytest
 
 from agent.registry import ToolDefinition, build_registry
 from agent.sources import McpToolBinding, McpToolSource, ToolSourceContext
+from capabilities.adapters import mcp as mcp_adapter_module
 from capabilities.adapters.mcp import McpServerAdapter
 from capabilities.contract import CallerContext, OperationBudget, TransientError
 from tool_catalog import load_catalog
@@ -116,6 +118,53 @@ def test_the_timeout_bounds_a_server_that_never_answers(silent_server):
         asyncio.run(_scenario())
     assert "did not answer within 0.5s" in str(raised.value)
     assert "scheduler" in str(raised.value)
+
+
+def test_the_meta_keyword_reaches_the_sdk_call(monkeypatch):
+    """The meta hop: ``call``'s ``meta`` keyword reaches the SDK's
+    ``call_tool`` verbatim — the request's ``_meta``, the write
+    deduplication's transport. ``None`` sends none: the default call
+    carries no ``_meta``. No caller transmits a key today — the pause
+    mints it, the resume carries it."""
+    seen: dict = {}
+
+    class FakeResult:
+        is_error = False
+        structured_content = {"ok": True}
+        content = ()
+
+    class FakeSession:
+        def __init__(self, read, write) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exception):
+            return False
+
+        async def initialize(self):
+            return None
+
+        async def call_tool(self, name, arguments, **kwargs):
+            seen["meta"] = kwargs.get("meta")
+            return FakeResult()
+
+    @asynccontextmanager
+    async def fake_client(url):
+        yield (None, None)
+
+    monkeypatch.setattr(mcp_adapter_module, "streamable_http_client", fake_client)
+    monkeypatch.setattr(mcp_adapter_module, "ClientSession", FakeSession)
+    adapter = McpServerAdapter("scheduler", "http://mock/mcp", CALL_TIMEOUT)
+
+    carried = asyncio.run(adapter.call("book_slot", {"slot_id": "s1"}, 1.0, meta={"idempotency_key": "k-1"}))
+    assert carried == {"ok": True}
+    assert seen["meta"] == {"idempotency_key": "k-1"}
+
+    bare = asyncio.run(adapter.call("book_slot", {"slot_id": "s1"}, 1.0))
+    assert bare == {"ok": True}
+    assert seen["meta"] is None
 
 
 # --- the source ------------------------------------------------------------

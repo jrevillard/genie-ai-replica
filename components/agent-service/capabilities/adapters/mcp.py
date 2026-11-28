@@ -54,11 +54,13 @@ class McpServerAdapter:
         told what the server declares, verbatim."""
         return await self._bounded(self._discover_session(), self._timeout)
 
-    async def call(self, tool_name: str, arguments: dict, timeout: float) -> dict:
+    async def call(self, tool_name: str, arguments: dict, timeout: float, *, meta: dict | None = None) -> dict:
         """One tool call on its own session: the served tool's name, the
-        model's arguments, the bound in seconds. The result is the tool's
-        JSON object, exactly as the server returned it."""
-        return await self._bounded(self._call_session(tool_name, arguments), timeout)
+        model's arguments, the bound in seconds. ``meta`` is the request's
+        ``_meta`` pass-through (the SDK's ``call_tool(meta=...)``); the
+        default ``None`` sends none. The result is the tool's JSON object,
+        exactly as the server returned it."""
+        return await self._bounded(self._call_session(tool_name, arguments, meta), timeout)
 
     async def _discover_session(self) -> dict[str, dict]:
         async with streamable_http_client(self._url) as (read, write), ClientSession(read, write) as session:
@@ -69,10 +71,10 @@ class McpServerAdapter:
                 for tool in listing.tools
             }
 
-    async def _call_session(self, tool_name: str, arguments: dict) -> dict:
+    async def _call_session(self, tool_name: str, arguments: dict, meta: dict | None = None) -> dict:
         async with streamable_http_client(self._url) as (read, write), ClientSession(read, write) as session:
             await session.initialize()
-            result = await session.call_tool(tool_name, arguments)
+            result = await session.call_tool(tool_name, arguments, meta=meta)
             return self._payload(tool_name, result)
 
     def _payload(self, tool_name: str, result) -> dict:

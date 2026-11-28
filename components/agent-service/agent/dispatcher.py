@@ -16,10 +16,15 @@ forgot one of them would be a hole, not a runtime.
 **The dispatcher never steers a run by raising.** A tool's declared error
 (an authorization refusal, a transient failure) and a model-argument
 validation error are DATA for the model, not run failures: they flow back
-as the structured tool result, and the model reacts to them. The registry's
-refusal of an unregistered name is the one exception — it is a refusal to
-dispatch at all, and it ends the run (the orchestrator's honest terminal),
-never a message the model may talk its way past.
+as the structured tool result, and the model reacts to them. Two refusals
+to dispatch at all are the exceptions, and both fire BEFORE the
+``tool_call_started`` event: the registry's refusal of an unregistered
+name (it ends the run — the orchestrator's honest terminal — and no
+``tool_call_finished`` reports it, because no tool ran), and the approval
+interception of a registered tool whose registration carries the approval
+fact (it pauses the run, ``ApprovalRequired`` — the call is recorded as
+pending, never half-announced). Neither is a message the model may talk
+its way past.
 """
 
 import logging
@@ -33,7 +38,7 @@ from capabilities.model import ToolCallRequest
 from .budget import RunBudgetMonitor
 from .cancellation import CancellationToken, run_cancellable
 from .events import MESSAGE_TRUNCATION, EventEmitter, EventKind
-from .registry import ToolRegistry
+from .registry import ApprovalRequired, ToolRegistry
 from .taint import scan_tool_result
 from .verification import VerificationPipeline
 
@@ -69,18 +74,27 @@ class ToolDispatcher:
 
         The checks precede the ``tool_call_started`` event, so a refused
         dispatch (budget spent, run cancelled) never announces a tool call
-        that will not run. The registry refuses an unregistered name (that
-        refusal propagates — it ends the run, and the run's terminal is
-        the error event: an unregistered name is NOT answered with a
-        ``tool_call_finished``, because no tool ran); a port error or an
-        invalid argument flows back to the model as the structured tool
-        result, and THAT path emits the ``tool_call_finished`` event that
-        reports what actually happened.
+        that will not run. TWO pre-emission exceptions propagate out of
+        this method, never as tool data: the registry's refusal of an
+        unregistered name (it ends the run, and the run's terminal is
+        the error event — an unregistered name is NOT answered with a
+        ``tool_call_finished``, because no tool ran), and the approval
+        interception (a registered tool whose registration carries the
+        approval fact raises :class:`ApprovalRequired` — the pending call
+        pauses the run, and no ``tool_call_started`` is emitted for it).
+        A port error or an invalid argument flows back to the model as
+        the structured tool result, and THAT path emits the
+        ``tool_call_finished`` event that reports what actually happened.
         """
         self._monitor.check_wall_clock()
         self._token.raise_if_cancelled()
         self._monitor.check_evidence_volume()
         self._monitor.take_tool_call()
+        if self._registry.approval_required(request.name):
+            # The interception: an approved tool never announces itself.
+            # The arguments are the model's, copied — the pending call the
+            # pause records is exactly the call as written.
+            raise ApprovalRequired(name=request.name, arguments=dict(request.arguments))
         self._emitter.emit(
             EventKind.TOOL_CALL_STARTED,
             {"name": request.name, "arguments": request.arguments},

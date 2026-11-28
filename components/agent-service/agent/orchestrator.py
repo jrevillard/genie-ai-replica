@@ -399,6 +399,7 @@ class RequestOrchestrator:
         concept_source,
         preparer_factory=None,
         runtime_factory=None,
+        approval_tool_names: frozenset[str] = frozenset(),
     ) -> None:
         self._config = config
         self._lane = lane
@@ -409,6 +410,11 @@ class RequestOrchestrator:
         # request's bundle — the caller's identity, the operation budget
         # and the run's own sinks — and answers the pairs to register.
         self._tool_source_factory = tool_source_factory
+        # The approval fact, read once from the sources' bindings: the names
+        # whose registration carries it. build_registry marks them, and the
+        # dispatcher intercepts an approved call BEFORE its started event —
+        # the pause path's one registration fact.
+        self._approval_tool_names = approval_tool_names
         # The document repository, through the port: the verdict's citation
         # cards carry the documents' names (ADR agentic-009, F5).
         self._metadata_source = metadata_source
@@ -548,7 +554,7 @@ class RequestOrchestrator:
                 on_preparation_status=preparation_statuses.append,
                 abstention_sink=abstention_reasons,
             )
-            registry = build_registry(self._tool_source_factory(bundle))
+            registry = build_registry(self._tool_source_factory(bundle), approval_names=self._approval_tool_names)
             verifier = VerificationPipeline(
                 policy=self._config.verdict_policy,
                 judge_timeout_ms=self._config.judge_timeout_ms,

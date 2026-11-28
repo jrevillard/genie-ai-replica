@@ -336,11 +336,13 @@ class McpToolBinding:
     description and schema), the SERVED tool name on the server, and the
     adapter that reaches it.
 
-    ``requires_approval`` is the direct-construction guard's surface: the
-    host never sets it (the loader refuses approval entries upstream, so
-    only usable entries become bindings), and a source handed one raises
-    — no approval path is deployed, and plan-2's pause machinery is the
-    only thing that may light writes.
+    ``requires_approval`` carries the catalog entry's approval fact: the
+    host passes the loaded entry's declared value into every binding. The
+    loader refuses approval entries upstream, so it is ``False`` on every
+    binding the real path builds today; a source handed one raises — the
+    direct-construction guard is the backstop, and the dispatcher's
+    interception is what enforces the fact once a source legitimately
+    offers it.
     """
 
     definition: ToolDefinition

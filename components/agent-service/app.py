@@ -265,12 +265,20 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
         ),
     )
     tool_source_factory = build_tool_source_factory(catalog=catalog, declared_sources=sources)
+    # The approval fact, threaded from the sources' bindings: the names whose
+    # REGISTRATION carries it, so build_registry marks them and the dispatcher
+    # intercepts their calls BEFORE the started event. The loader refuses
+    # approval entries upstream, so the set is empty on every deployment
+    # today — the mechanism is complete; the fact arrives when an approved
+    # entry loads.
+    approval_names = frozenset(binding.definition.name for binding in bindings if binding.requires_approval)
 
     return RequestOrchestrator(
         config=orchestrator_config,
         lane=lane,
         model_client=model_client,
         tool_source_factory=tool_source_factory,
+        approval_tool_names=approval_names,
         preparer_factory=preparer_factory,
         metadata_source=adapters.docrepo,
         concept_source=adapters.okf,
@@ -453,6 +461,7 @@ def _mcp_bindings(env, discovery: dict[str, dict[str, dict]], catalog) -> tuple[
                 ),
                 tool=entry.tool,
                 adapter=adapter,
+                requires_approval=entry.requires_approval,
             )
         )
     return tuple(bindings)

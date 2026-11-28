@@ -357,4 +357,38 @@ describe("access-controller.getAccessSummary — the panel's ONE read (#2192)", 
     expect(res.body.groups).toEqual([]);
     expect(kc.usersWithAttribute).not.toHaveBeenCalled();
   });
+
+  // #2192 review round — EVERY write that changes the holders must drop the
+  // memo. A write that forgot to would leave the panel showing a revoked
+  // grant for a whole TTL.
+  test('a REVOKE invalidates the holders — the next read asks Keycloak again', async () => {
+    await drive(controller.getAccess);
+    const calls = kc.usersWithAttribute.mock.calls.length;
+    kc.findUserByUsername.mockResolvedValue({ id: 'u1', username: 'holder', attributes: {} });
+    kc.userScopes.mockReturnValue(['okf:t:' + REPO + ':read']);
+    await drive(controller.revokeAccess, { body: { usernames: ['holder'] } });
+    await drive(controller.getAccess);
+    expect(kc.usersWithAttribute.mock.calls.length).toBe(calls + 2); // the memo was dropped
+  });
+
+  test('a GROUP GRANT invalidates the holders — the next read asks Keycloak again', async () => {
+    await drive(controller.getAccess);
+    const calls = kc.usersWithAttribute.mock.calls.length;
+    kc.ensureRole.mockResolvedValue({ id: 'r1', name: 'okf:t:' + REPO + ':read' });
+    kc.ensureGroup.mockResolvedValue({ id: 'g1', name: 'curators' });
+    kc.findGroupByName.mockResolvedValue({ id: 'g1', name: 'curators' });
+    await drive(controller.grantGroupAccess, { body: { group: 'curators' } });
+    await drive(controller.getAccess);
+    expect(kc.usersWithAttribute.mock.calls.length).toBe(calls + 2); // the memo was dropped
+  });
+
+  test('a GROUP REVOKE invalidates the holders — the next read asks Keycloak again', async () => {
+    await drive(controller.getAccess);
+    const calls = kc.usersWithAttribute.mock.calls.length;
+    kc.ensureRole.mockResolvedValue({ id: 'r1', name: 'okf:t:' + REPO + ':read' });
+    kc.findGroupByName.mockResolvedValue({ id: 'g1', name: 'curators' });
+    await drive(controller.revokeGroupAccess, { body: { group: 'curators' } });
+    await drive(controller.getAccess);
+    expect(kc.usersWithAttribute.mock.calls.length).toBe(calls + 2); // the memo was dropped
+  });
 });

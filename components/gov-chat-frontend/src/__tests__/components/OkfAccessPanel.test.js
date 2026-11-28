@@ -51,6 +51,12 @@ function baseSummary() {
   };
 }
 
+// Every mounted panel is torn down after its test. A panel left mounted
+// keeps its DEBOUNCED group search alive, and that timer lands in the NEXT
+// test's window — which made the "the mount asks the server ONCE" count
+// measure the panels of five earlier tests.
+const mounted = [];
+
 async function mountedPanel() {
   repoOkfService.getAccess.mockResolvedValue(baseModel());
   repoOkfService.getAccessSummary.mockResolvedValue(baseSummary());
@@ -59,10 +65,22 @@ async function mountedPanel() {
     props: { repoId: REPO },
     global: { stubs: { teleport: true } }
   });
+  mounted.push(w);
   await w.vm.$nextTick();
   await w.vm.$nextTick();
   return w;
 }
+
+afterEach(() => {
+  while (mounted.length) {
+    const w = mounted.pop();
+    try {
+      w.unmount();
+    } catch {
+      /* already unmounted by the test itself */
+    }
+  }
+});
 
 describe('OkfAccessPanel', () => {
   beforeEach(() => {
@@ -185,12 +203,18 @@ describe('OkfAccessPanel — the one read (#2192)', () => {
 
   test('the mount asks the server ONCE for the access facts', async () => {
     const w = await mountedPanel();
+    // The group search is DEBOUNCED (300 ms) — wait for it, so the count
+    // covers every call the mount really makes. Without the wait the count
+    // is 1 against ANY implementation and pins nothing.
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await w.vm.$nextTick();
+    expect(repoOkfService.getAccessGroups).toHaveBeenCalled(); // the debounced group search really ran
     const calls =
       (repoOkfService.getAccessSummary.mock.calls || []).length +
       (repoOkfService.getAccess.mock.calls || []).length +
       (repoOkfService.getAccessGroups.mock.calls || []).length +
       (repoOkfService.getAccessUsers.mock.calls || []).length;
-    expect(calls).toBeLessThanOrEqual(2); // the mount is one summary + at most one group search
+    expect(calls).toBe(2); // one summary + one group search — nothing else
     w.unmount();
   });
 });

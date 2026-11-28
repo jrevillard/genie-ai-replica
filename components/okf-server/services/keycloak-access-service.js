@@ -209,8 +209,10 @@ async function searchGroups(term, limit = 50) {
 async function ensureRole(scope) {
   try {
     const role = await jsonOrThrow(await adminApi('GET', `/roles/${scope}`), 'role fetch');
-    // The role EXISTS — a negative entry about it is stale.
+    // The role EXISTS — a negative entry about it is stale, and any lookup
+    // already in flight must not re-create that entry behind our back.
     missingRoles.delete(scope);
+    bumpRoleGeneration(scope);
     return role;
   } catch (err) {
     if (err.statusCode !== 404) throw err;
@@ -219,6 +221,7 @@ async function ensureRole(scope) {
   // The role now exists — the negative entry would hide the members it
   // just gained.
   missingRoles.delete(scope);
+  bumpRoleGeneration(scope);
   return jsonOrThrow(await adminApi('GET', `/roles/${scope}`), 'role fetch');
 }
 
@@ -327,6 +330,22 @@ async function setGroupRole(group, role, assign) {
 const missingRoles = new Map(); // scope -> { at }
 const MISSING_ROLE_TTL_MS = 30 * 60 * 1000; // the session TTL (Keycloak's SSO idle timeout)
 
+/**
+ * roleGenerations: scope -> number.
+ *
+ * The counter that makes the negative cache race-safe: `ensureRole` bumps
+ * it when it proves the role exists, so a lookup that was already in flight
+ * (and already saw a 404) refuses to re-create the negative entry behind
+ * the grant's back. Without it, a slow Keycloak answer could re-poison the
+ * cache for a role that had just been created — hiding the fresh grant for
+ * the whole TTL.
+ */
+const roleGenerations = new Map();
+
+function bumpRoleGeneration(scope) {
+  roleGenerations.set(scope, (roleGenerations.get(scope) || 0) + 1);
+}
+
 function roleIsMissing(scope) {
   const entry = missingRoles.get(scope);
   if (!entry) return false;
@@ -353,26 +372,49 @@ async function roleMembers(scope) {
     logger.info('OKF access: role lookup answered from the negative cache', { scope });
     return { users: [], groups: [], roleExists: false };
   }
-  let roleExists = true;
+  const generation = roleGenerations.get(scope) || 0;
   let users;
+  let usersMissing = false;
   try {
     users = await jsonOrThrow(await adminApi('GET', `/roles/${scope}/users?max=${USERS_PAGE}`), 'role users');
   } catch (err) {
     if (err.statusCode !== 404) throw err;
     users = [];
-    roleExists = false;
+    usersMissing = true;
   }
   let groups;
+  let groupsMissing = false;
   try {
     groups = await jsonOrThrow(await adminApi('GET', `/roles/${scope}/groups?max=${USERS_PAGE}`), 'role groups');
   } catch (err) {
     if (err.statusCode !== 404) throw err;
     groups = [];
-    roleExists = false;
+    groupsMissing = true;
   }
-  if (!roleExists) {
-    missingRoles.set(scope, { at: Date.now() });
-    logger.info('OKF access: role does not exist — negative-cached', { scope });
+  const roleExists = !(usersMissing || groupsMissing);
+  if (!roleExists && usersMissing && groupsMissing) {
+    // BOTH member listings 404 — the role genuinely does not exist. This is
+    // the fact the negative cache is for.
+    if ((roleGenerations.get(scope) || 0) === generation) {
+      missingRoles.set(scope, { at: Date.now() });
+      logger.info('OKF access: role does not exist — negative-cached', { scope });
+    } else {
+      // A grant created the role while this lookup was in flight: the
+      // negative entry would hide the grant it just made.
+      logger.info('OKF access: role does not exist — NOT negative-cached (a grant landed during the lookup)', {
+        scope
+      });
+    }
+  } else if (!roleExists) {
+    // A PARTIAL failure: one leg 404'd and the other answered. The role
+    // may well exist (it was created between the two legs) — so the partial
+    // answer is returned as it is, and NOTHING is cached. Caching a partial
+    // as "no members" would hide a real grant for the whole TTL.
+    logger.info('OKF access: role lookup partially failed — not negative-cached', {
+      scope,
+      users_missing: usersMissing,
+      groups_missing: groupsMissing
+    });
   }
   return { users, groups, roleExists };
 }
@@ -417,6 +459,7 @@ module.exports = {
   /** Test hook: drop the negative role cache (the TTL governs in production). */
   _resetRoleCache() {
     missingRoles.clear();
+    roleGenerations.clear();
   },
   MISSING_ROLE_TTL_MS
 };

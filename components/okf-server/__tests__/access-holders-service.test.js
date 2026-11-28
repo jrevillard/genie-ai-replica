@@ -38,7 +38,7 @@ describe('access-holders-service (#2192)', () => {
 
     const second = await holders.holdersFor(REPO);
     expect(kc.usersWithAttribute.mock.calls.length + kc.roleMembers.mock.calls.length).toBe(callsAfterFirst);
-    expect(second).toBe(first); // the same answer, not a recomputation
+    expect(second).toEqual(first); // the same answer, not a recomputation
   });
 
   it('a write invalidates the memo — a grant shows up at once', async () => {
@@ -98,5 +98,94 @@ describe('access-holders-service (#2192)', () => {
     kc.roleMembers.mockResolvedValue({ users: [{ id: 'u2', username: 'role' }], groups: [], roleExists: true });
     const read = await holders.holdersAtLevel(REPO, 'read');
     expect(read.users.map((u) => u.id).sort()).toEqual(['u1', 'u2']);
+  });
+
+  // #2192 review round — the blast radius of the pickers.
+  //
+  // The memo is PER LEVEL, because the pickers only ever need the READ
+  // level: before the memo the pickers touched `okf:t:<repo>:read` alone,
+  // and a failure in the ADMIN level must not take the picker down with
+  // it (and must not cost the picker an extra round-trip).
+  it('one level’s holders do NOT cost the other level', async () => {
+    await holders.holdersAtLevel(REPO, 'read');
+    const scopes = kc.roleMembers.mock.calls.map((c) => c[0]);
+    expect(scopes).toEqual(['okf:t:r-1:read']);
+    expect(kc.usersWithAttribute.mock.calls.map((c) => c[0])).toEqual(['okf:t:r-1:read']);
+  });
+
+  it('a failure in the ADMIN level does not break the READ level the picker needs', async () => {
+    kc.roleMembers.mockImplementation(async (scope) => {
+      if (scope.endsWith(':admin')) throw Object.assign(new Error('boom'), { statusCode: 502 });
+      return { users: [{ id: 'u1', username: 'reader' }], groups: [], roleExists: true };
+    });
+    const read = await holders.holdersAtLevel(REPO, 'read');
+    expect(read.users.map((u) => u.id)).toEqual(['u1']);
+  });
+
+  // #2192 review round — the read model must not change shape. The old
+  // inline computation resolved every level's ATTRIBUTE holders before any
+  // role holder, so a user holding one level by attribute and the other by
+  // a direct role assignment was reported as via 'user' (and the panel
+  // renders via 'role' as a "direct role" pill).
+  it('a holder of ANY level by attribute is via user — the old read model’s shape', async () => {
+    kc.usersWithAttribute.mockImplementation(async (scope) =>
+      scope.endsWith(':admin') ? [{ id: 'u1', username: 'mixed' }] : []
+    );
+    kc.roleMembers.mockImplementation(async (scope) =>
+      scope.endsWith(':read')
+        ? { users: [{ id: 'u1', username: 'mixed' }], groups: [], roleExists: true }
+        : { users: [], groups: [], roleExists: true }
+    );
+    const value = await holders.holdersFor(REPO);
+    const row = value.user_holders.find((h) => h.user_id === 'u1');
+    expect(row.via).toBe('user');
+    expect(row.levels).toEqual(['admin', 'read']);
+  });
+
+  // #2192 review round — the memo must not retain Keycloak's whole user
+  // representation (email, name, attributes) in process memory: the answer
+  // lives in a cache, and the response only ever carried the id and the
+  // username.
+  it('the memo keeps the minimal user shape, not the whole Keycloak representation', async () => {
+    kc.usersWithAttribute.mockResolvedValue([
+      { id: 'u1', username: 'alice', email: 'alice@example.org', attributes: { okf_scopes: ['x'] } }
+    ]);
+    const value = await holders.holdersFor(REPO);
+    expect(value.levels.read.users[0]).toEqual({ id: 'u1', username: 'alice' });
+    expect(value.user_holders[0]).toEqual({
+      user_id: 'u1',
+      username: 'alice',
+      levels: ['read', 'admin'],
+      via: 'user'
+    });
+  });
+
+  // #2192 review round — the invalidation race. A write that lands while a
+  // computation is in flight must not be overwritten by the pre-write
+  // answer the computation finishes with.
+  it('a write landing DURING a computation is not overwritten by the stale answer', async () => {
+    let release;
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    let phase = 0;
+    kc.usersWithAttribute.mockImplementation(async (scope) => {
+      if (!scope.endsWith(':read')) return [];
+      if (phase === 0) {
+        await gate;
+        return [{ id: 'u1', username: 'before-the-grant' }];
+      }
+      return [{ id: 'u2', username: 'after-the-grant' }];
+    });
+    const pending = holders.holdersFor(REPO);
+    // The grant lands while the computation is in flight.
+    holders.invalidate(REPO.repo_id);
+    release();
+    await pending;
+
+    // The next asking recomputes — the pre-grant answer was never cached.
+    phase = 1;
+    const after = await holders.holdersFor(REPO);
+    expect(after.user_holders.map((h) => h.username)).toEqual(['after-the-grant']);
   });
 });

@@ -71,11 +71,14 @@ export default {
 }
 
 .splash-image {
-  max-width: 50%;
-  max-height: 50%;
+  max-width: 85%;
+  max-height: 85%;
   object-fit: contain;
-  border-radius: var(--radius-xl); /* Rounded corners for the box */
-  box-shadow: var(--shadow-lg); /* Intentionally large decorative shadow */
+  /* Soft-feathered edges: the scene dissolves into the overlay background
+     instead of showing as a hard-edged card. Mask = alpha only, so the fade
+     adapts to both light and dark themes without an extra asset. */
+  -webkit-mask-image: radial-gradient(ellipse 75% 75% at center, #000 55%, transparent 98%);
+  mask-image: radial-gradient(ellipse 75% 75% at center, #000 55%, transparent 98%);
 }
 
 .splash-fallback {

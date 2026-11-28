@@ -61,14 +61,17 @@ from preparation.translation import ModelEndpointCache, TranslationClient
 
 from .budget import RunBudget, RunBudgetMonitor
 from .cancellation import CancellationToken
+from .continuation import serialize_continuation
 from .events import MESSAGE_TRUNCATION, EventEmitter, EventKind, EventSink, run_started_payload
 from .governance import governed_run
 from .loop import AgentLoop
+from .pause import PAUSE_PIPELINE_SIMPLE, emit_pause, mint_continuation, new_pause_id
 from .prompt import PRODUCTION_SYSTEM_PROMPT
 from .registry import build_registry
 from .runtime import (
     OUTCOME_CANCELLED,
     OUTCOME_ERROR,
+    OUTCOME_PAUSED,
     RunResult,
     RuntimeDriver,
     apply_turn_bounds,
@@ -138,7 +141,11 @@ class OrchestratorConfig:
     policy value that disables verification — the pipeline runs on every
     governed run. ``judge_timeout_ms`` (``AGENT_VERDICT_JUDGE_TIMEOUT_MS``)
     is the grounding judge's REQUIRED hard bound: missing or unusable is a
-    missing knob like any other.
+    missing knob like any other. ``pause_ttl_s`` (``AGENT_PAUSE_TTL``) is
+    the pause lifetime in seconds — like the turns bounds a server setting
+    with a SHIPPED DEFAULT (86400 = 24 h), read tolerantly and carried AT
+    MINT on the continuation: the resume validates against the carried
+    value, so a knob change never strands a live pause.
     """
 
     max_steps: int
@@ -153,6 +160,7 @@ class OrchestratorConfig:
     judge_timeout_ms: int
     turns_max_messages: int
     turns_max_chars: int
+    pause_ttl_s: int = 86400
 
     @classmethod
     def load(cls, env=None) -> "OrchestratorConfig":
@@ -194,6 +202,7 @@ class OrchestratorConfig:
             )
         turns_max_messages = tolerant_positive_int(source, "AGENT_TURNS_MAX_MESSAGES", 8)
         turns_max_chars = tolerant_positive_int(source, "AGENT_TURNS_MAX_CHARS", 12000)
+        pause_ttl_s = tolerant_positive_int(source, "AGENT_PAUSE_TTL", 86400)
         return cls(
             max_steps=max_steps,
             max_model_calls=max_model_calls,
@@ -209,6 +218,7 @@ class OrchestratorConfig:
             judge_timeout_ms=judge_timeout_ms,
             turns_max_messages=turns_max_messages,
             turns_max_chars=turns_max_chars,
+            pause_ttl_s=pause_ttl_s,
         )
 
     def budget_for(self, deadline_ms: int) -> RunBudget:
@@ -605,6 +615,35 @@ class RequestOrchestrator:
             result: RunResult = await governed_run(
                 runtime, inputs, verifier=verifier, execution_versions=execution_versions
             )
+            if result.outcome == OUTCOME_PAUSED:
+                # The CORE's pause emission (ADR agentic-006 §3 — the ONE
+                # emit home: the runtime never emits run_paused, the
+                # envelope emits nothing on the paused path). The
+                # continuation is minted HERE — pipeline id and resume
+                # position from the outcome, the idempotency key derived
+                # from the turn and the call, the TTL carried at mint —
+                # then the pair rides the run's own emitter, in order:
+                # pause_requested then run_paused (terminal). The
+                # usage record's outcome stays the core's `paused`.
+                continuation = mint_continuation(
+                    pipeline=request.plan or PAUSE_PIPELINE_SIMPLE,
+                    step_index=result.paused_step_index,
+                    pending_calls=result.pending_calls,
+                    question=request.question,
+                    user_id=request.context.user_id,
+                    run_id=run_id,
+                    lifetime_s=self._config.pause_ttl_s,
+                )
+                emit_pause(
+                    emitter,
+                    pause_id=new_pause_id(),
+                    # The pair's kind IS the trigger's: every recorded call
+                    # carries it (an empty record is not a pause — the
+                    # fallback only keeps a malformed outcome honest).
+                    kind=next((call.kind for call in continuation.pending_calls), "approval"),
+                    pending_calls=continuation.pending_calls,
+                    continuation_raw=serialize_continuation(continuation),
+                )
         except asyncio.CancelledError:
             logger.warning(
                 "agent run cancelled mid-flight; the partial usage record: %s",

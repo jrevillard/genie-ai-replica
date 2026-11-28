@@ -48,6 +48,7 @@ OUTCOME_ANSWERED = "answered"
 OUTCOME_ERROR = "error"
 OUTCOME_BUDGET_EXHAUSTED = "budget_exhausted"
 OUTCOME_CANCELLED = "cancelled"
+OUTCOME_PAUSED = "paused"
 
 
 @dataclass(frozen=True)
@@ -75,6 +76,13 @@ class RunResult:
     prompt_tokens: int | None
     completion_tokens: int | None
     error: str | None = None
+    # The paused segment's trigger record (ADR agentic-006 §3): the
+    # (tool, arguments) pairs the dispatcher intercepted, arguments as
+    # written, and the index of the step that paused (0 for a simple
+    # run's pause — the resume starts the segment from there). Defaults
+    # keep every untouched path byte-identical.
+    pending_calls: tuple[tuple[str, dict], ...] = ()
+    paused_step_index: int = 0
 
     @classmethod
     def from_monitor(
@@ -84,6 +92,8 @@ class RunResult:
         *,
         final_text: str | None = None,
         error: str | None = None,
+        pending_calls: tuple[tuple[str, dict], ...] = (),
+        paused_step_index: int = 0,
     ) -> "RunResult":
         """The record built from the run's budget monitor.
 
@@ -105,6 +115,8 @@ class RunResult:
             prompt_tokens=monitor.prompt_tokens,
             completion_tokens=monitor.completion_tokens,
             error=error,
+            pending_calls=pending_calls,
+            paused_step_index=paused_step_index,
         )
 
 

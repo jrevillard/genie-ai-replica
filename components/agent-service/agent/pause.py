@@ -1,0 +1,142 @@
+# Copyright (C) 2026 International Telecommunication Union (ITU)
+# SPDX-License-Identifier: Apache-2.0
+"""The pause's ONE mint and emit home (ADR agentic-006 §3).
+
+A paused segment ends with two events the CORE emits — ``pause_requested``
+then ``run_paused`` — carrying the pending calls for display and the
+serialized continuation the BFF stores (AD-12: no persistence here; the
+events ARE the transport). Every trigger routes through this module: the
+approval interception mints through :func:`mint_continuation` and the
+orchestrator emits through :func:`emit_pause`, and a pipeline's declared
+pause step reuses the same two functions — there is no second mint or
+emit site for a pause.
+
+The module reads no knob: the lifetime arrives with the call (the
+orchestrator reads the deployment's TTL and passes it in), so the mint
+stays a pure assembly over the values its caller owns. The display fields
+are deliberately bounded — a label and a truncated argument summary, never
+a raw dump that could carry a secret-sized payload (§7: the display frame
+carries no raw argument).
+"""
+
+import json
+import time
+import uuid
+from typing import Literal
+
+from .continuation import Continuation, PendingCall, derive_idempotency_key
+from .events import MESSAGE_TRUNCATION, EventEmitter, EventKind
+
+PAUSE_PIPELINE_SIMPLE = "simple"
+"""The pipeline id a simple run's continuation carries (the resume's plan
+binding compares against it — a simple run names no plan)."""
+
+
+def _bounded_summary(arguments: dict) -> str:
+    """The pending call's display summary: the arguments' JSON, cut to the
+    seam's message bound. One clamp home (``MESSAGE_TRUNCATION``), the
+    same cap every event message rides."""
+    return json.dumps(arguments)[:MESSAGE_TRUNCATION]
+
+
+def mint_continuation(
+    *,
+    pipeline: str,
+    step_index: int,
+    pending_calls: tuple[tuple[str, dict], ...],
+    question: str,
+    user_id: str,
+    run_id: str,
+    lifetime_s: int,
+    step_outputs: tuple[str, ...] = (),
+    kind: Literal["approval", "input"] = "approval",
+    risk: Literal["read", "write"] = "write",
+    options: tuple[str, ...] = (),
+    template_slot: str | None = None,
+) -> Continuation:
+    """Assemble the paused segment's continuation from the trigger's raw
+    record.
+
+    ``pending_calls`` is the (tool, arguments) pairs the runtime recorded;
+    each becomes a :class:`PendingCall` whose idempotency key is DERIVED
+    here from the turn and the call (§4.9 — a user retrying the turn
+    derives the SAME key, so a retried resume cannot land the write
+    twice). ``lifetime_s`` is the deployment's TTL, carried at mint — the
+    resume validates against the carried value, never a re-read knob.
+    The display fields (label, summary) are bounded here, the ONE place
+    any pause's items are built.
+    """
+    calls = tuple(
+        PendingCall(
+            tool=name,
+            arguments=dict(arguments),
+            kind=kind,
+            label=name,
+            argument_summary=_bounded_summary(arguments),
+            risk=risk,
+            idempotency_key=derive_idempotency_key(user_id, question, name, arguments),
+            options=options,
+            template_slot=template_slot,
+        )
+        for name, arguments in pending_calls
+    )
+    return Continuation(
+        version=1,
+        pipeline=pipeline,
+        step_index=step_index,
+        pending_calls=calls,
+        step_outputs=step_outputs,
+        user_id=user_id,
+        run_id=run_id,
+        minted_at=time.time(),
+        lifetime_s=lifetime_s,
+    )
+
+
+def emit_pause(
+    emitter: EventEmitter,
+    *,
+    pause_id: str,
+    kind: str,
+    pending_calls: tuple[PendingCall, ...],
+    continuation_raw: str,
+    options: tuple[str, ...] = (),
+) -> None:
+    """Emit the pause pair on the run's own emitter, in the pinned order:
+    ``pause_requested`` (the pause for display: the bounded items, the
+    serialized continuation, the options when there are any) then
+    ``run_paused`` — the terminal event of the paused segment, the same
+    rank as ``run_finished``/``run_error``."""
+    items = [
+        {
+            "tool": call.tool,
+            "label": call.label,
+            "argument_summary": call.argument_summary,
+            "risk": call.risk,
+        }
+        for call in pending_calls
+    ]
+    requested: dict = {
+        "pause_id": pause_id,
+        "kind": kind,
+        "items": items,
+        "continuation": continuation_raw,
+    }
+    if options:
+        requested["options"] = list(options)
+    emitter.emit(EventKind.PAUSE_REQUESTED, requested)
+    emitter.emit(EventKind.RUN_PAUSED, {"pause_id": pause_id, "kind": kind})
+
+
+def new_pause_id() -> str:
+    """A fresh pause id (uuid4 hex) — the display payload's identity and
+    the BFF's handle on the pause it stores."""
+    return uuid.uuid4().hex
+
+
+__all__ = [
+    "PAUSE_PIPELINE_SIMPLE",
+    "emit_pause",
+    "mint_continuation",
+    "new_pause_id",
+]

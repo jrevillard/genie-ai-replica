@@ -10,9 +10,9 @@ verification and the terminal stay the envelope's, unchanged, which is
 what makes pipelines runtime-agnostic by construction (ADR agentic-006).
 """
 
-from agent.runtime import OUTCOME_ANSWERED, OUTCOME_ERROR, RunResult
+from agent.runtime import OUTCOME_ANSWERED, OUTCOME_ERROR, OUTCOME_PAUSED, RunResult
 
-from .base import PipelineSpec, PipelineStepError
+from .base import PipelinePaused, PipelineSpec, PipelineStepError
 from .extended_research import EXTENDED_RESEARCH
 from .runner import PipelineRunner
 
@@ -62,6 +62,18 @@ class PipelineDriver:
             records, _state = await runner.run({"question": inputs.question})
         except PipelineStepError as failed:
             return RunResult.from_monitor(inputs.monitor, OUTCOME_ERROR, error=str(failed))
+        except PipelinePaused as paused:
+            # ADR agentic-006 §3/§5: an approved write inside a step is the
+            # SEGMENT outcome — the pending call and the resume position
+            # ride the paused result; the envelope (never the driver)
+            # emits the pause pair. The draft is None: nothing was
+            # delivered.
+            return RunResult.from_monitor(
+                inputs.monitor,
+                OUTCOME_PAUSED,
+                pending_calls=((paused.name, paused.arguments),),
+                paused_step_index=paused.step_index,
+            )
         # The draft comes from the last FINISHED step — a trailing
         # optional step that was skipped must not erase the answer the
         # finished steps already produced (None here would turn the

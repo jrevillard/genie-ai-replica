@@ -29,6 +29,12 @@ from conftest import (
 )
 
 from agent.budget import RunBudgetMonitor
+from agent.cancellation import CancellationToken
+from agent.events import EventEmitter
+from agent.governance import governed_run
+from agent.loop import AgentLoop
+from agent.registry import ToolDefinition, build_registry
+from agent.runtime import OUTCOME_PAUSED, build_run_inputs
 from agent.verification import (
     INSUFFICIENCY_RESPONSE,
     REASON_DEGRADED_RETRIEVAL,
@@ -47,6 +53,7 @@ from capabilities.contract import (
     SearchHit,
     SearchKnowledgeResult,
 )
+from capabilities.model import ModelTurn, ToolCallRequest
 
 HOSTILE_DRAFT = "The complaint process definitely takes exactly seven days."
 
@@ -295,3 +302,40 @@ def test_the_insufficiency_decision_never_waits_for_the_judge():
     verdict = _verdict_payload(collector)
     assert verdict["judge"] == {"ran": False, "outcome": "skipped", "verdict": None}
     assert verdict["insufficient_evidence"]["required"] is True
+
+
+# ---------------------------------------------------------------------
+# The paused outcome: governed, never a failure terminal
+# ---------------------------------------------------------------------
+
+
+def test_a_paused_run_takes_no_failure_terminal():
+    """ADR agentic-006 §3: governance recognizes the paused outcome — the
+    governed run returns it WITHOUT the run_error failure terminal. The
+    envelope emits nothing on this path: the orchestrator owns the pause
+    pair (design §3.2 — a runtime never emits run_paused, and the envelope
+    does not either), so the stream here keeps the handshake only."""
+    collected: list = []
+
+    async def _executor(arguments):
+        return {"ok": True}
+
+    registry = build_registry(
+        ((ToolDefinition(name="book_slot", description="d", parameters={"type": "object"}), _executor),),
+        approval_names=frozenset({"book_slot"}),
+    )
+    inputs = build_run_inputs(
+        question="q",
+        instruction="the production prompt",
+        registry=registry,
+        monitor=RunBudgetMonitor(run_budget()),
+        token=CancellationToken(),
+        emitter=EventEmitter(run_id="run-1", sink=collected.append),
+        model_client=ScriptedLoopModel(
+            (ModelTurn(tool_calls=(ToolCallRequest(call_id="c-1", name="book_slot", arguments={"slot": "s1"}),)),)
+        ),
+    )
+    result = asyncio.run(governed_run(AgentLoop(), inputs))
+
+    assert result.outcome == OUTCOME_PAUSED
+    assert _kinds(collected) == ["run_started"]

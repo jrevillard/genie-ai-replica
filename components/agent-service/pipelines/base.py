@@ -77,6 +77,19 @@ class PipelineStepError(RuntimeError):
     """A required step failed: the run ends with ``run_error``."""
 
 
+class PipelinePaused(Exception):
+    """An approved write was intercepted inside a step (ADR agentic-006
+    §3): the pipeline stops, and the pending call with the resume
+    position rides to the driver — the segment outcome is ``paused``,
+    never a step failure."""
+
+    def __init__(self, name: str, arguments: dict, step_index: int) -> None:
+        super().__init__(f"tool {name!r} paused the pipeline at step {step_index}")
+        self.name = name
+        self.arguments = dict(arguments)
+        self.step_index = step_index
+
+
 @dataclass(frozen=True)
 class StepRecord:
     """One step's outcome, kept in run order: ``finished`` or ``skipped``

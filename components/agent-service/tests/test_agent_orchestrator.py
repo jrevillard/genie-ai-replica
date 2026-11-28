@@ -32,6 +32,7 @@ from conftest import (
 )
 
 from agent.budget import RunBudget
+from agent.continuation import derive_idempotency_key, parse_continuation
 from agent.events import BFF_FRAME_NAMES, AgentEvent
 from agent.orchestrator import (
     AdmissionRefused,
@@ -41,7 +42,7 @@ from agent.orchestrator import (
     RequestOrchestrator,
 )
 from agent.prompt import PRODUCTION_SYSTEM_PROMPT
-from agent.runtime import OUTCOME_ANSWERED, OUTCOME_CANCELLED, OUTCOME_ERROR, RunResult
+from agent.runtime import OUTCOME_ANSWERED, OUTCOME_CANCELLED, OUTCOME_ERROR, OUTCOME_PAUSED, RunResult
 from agent.verification import VERDICT_POLICY_KNOB, VERDICT_UNVERIFIED
 from agent.version_record import RUNTIME_UNRESOLVED
 from capabilities.contract import CallerContext, OperationBudget, OutcomeCode
@@ -52,9 +53,10 @@ from measurement.probe import PROBE_SYSTEM_PROMPT
 CONTEXT = CallerContext(user_id="u-1", authorized_graph_names=("GRAPH",))
 
 
-def _orchestrator(model, port, lane_dir, *, config=None, slots=1):
+def _orchestrator(model, port, lane_dir, *, config=None, slots=1, approval_tool_names=frozenset()):
     """One orchestrator over fakes; ``port_calls`` records every per-request
-    port build (context + bearer)."""
+    port build (context + bearer). ``approval_tool_names`` is the approval
+    fact the registry marks — the pause path's fixture lever."""
     port_calls: list[dict] = []
     used_port = port if port is not None else fake_port()
 
@@ -74,6 +76,7 @@ def _orchestrator(model, port, lane_dir, *, config=None, slots=1):
             tool_source_factory=tool_source_factory,
             metadata_source=FakeMetadataSource(),
             concept_source=FakeConceptSource(),
+            approval_tool_names=approval_tool_names,
         ),
         port_calls,
         lane,
@@ -781,3 +784,68 @@ def test_a_pipeline_that_cannot_fit_the_tool_axis_fails_naming_that_knob(tmp_pat
         assert "16 tools" in record.error
 
     asyncio.run(_scenario())
+
+
+# ---------------------------------------------------------------------
+# The pause: the CORE emits the pair, the run never ends run_error
+# ---------------------------------------------------------------------
+
+
+def _last_pause_payload(events):
+    return next(event.payload for event in events if event.kind.value == "pause_requested")
+
+
+def test_the_full_pause_path_ends_with_run_paused_never_run_error(tmp_path):
+    """ADR agentic-006 §3: the FULL path — dispatcher interception, paused
+    loop outcome, governance recognition, the orchestrator's emission —
+    ends the stream pause_requested then run_paused (terminal), never
+    run_error after it, and the payload carries the continuation the BFF
+    stores (parse_continuation validates it)."""
+    model = ScriptedLoopModel(
+        (ModelTurn(tool_calls=(ToolCallRequest(call_id="call-1", name="search_knowledge", arguments={"query": "q"}),)),)
+    )
+    orchestrator, _, _ = _orchestrator(
+        model, fake_port(), tmp_path, approval_tool_names=frozenset({"search_knowledge"})
+    )
+    events: list[AgentEvent] = []
+
+    record = asyncio.run(orchestrator.run(_request(), sink=events.append))
+
+    assert record.outcome == OUTCOME_PAUSED
+    assert record.error is None
+    kinds = [event.kind.value for event in events]
+    assert kinds.count("pause_requested") == 1
+    assert kinds.index("pause_requested") < kinds.index("run_paused")
+    assert kinds[-1] == "run_paused"
+    assert "run_error" not in kinds
+    payload = _last_pause_payload(events)
+    assert payload["kind"] == "approval"
+    assert payload["pause_id"]
+    assert payload["items"] == [
+        {
+            "tool": "search_knowledge",
+            "label": "search_knowledge",
+            "argument_summary": '{"query": "q"}',
+            "risk": "write",
+        }
+    ]
+    continuation = parse_continuation(payload["continuation"])
+    assert continuation is not None
+    assert continuation.pipeline == "simple"
+    assert continuation.step_index == 0
+    assert continuation.user_id == CONTEXT.user_id
+    assert continuation.run_id == record.run_id
+    assert continuation.lifetime_s == 86400
+    assert [call.tool for call in continuation.pending_calls] == ["search_knowledge"]
+    assert continuation.pending_calls[0].idempotency_key == derive_idempotency_key(
+        CONTEXT.user_id, "How are complaints handled?", "search_knowledge", {"query": "q"}
+    )
+
+
+def test_the_pause_ttl_reads_with_the_tolerant_default():
+    """AGENT_PAUSE_TTL rides the orchestrator config like the turns bounds:
+    absent = the shipped default (24 h), a read below 1 falls back to it —
+    the value is carried at mint, so the knob feeds lifetime_s only."""
+    assert OrchestratorConfig.load(env=_full_env()).pause_ttl_s == 86400
+    assert OrchestratorConfig.load(env=_full_env(AGENT_PAUSE_TTL="3600")).pause_ttl_s == 3600
+    assert OrchestratorConfig.load(env=_full_env(AGENT_PAUSE_TTL="0")).pause_ttl_s == 86400

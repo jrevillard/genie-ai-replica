@@ -9,7 +9,9 @@ import asyncio
 
 import pytest
 
+from agent.registry import ApprovalRequired
 from pipelines.base import (
+    PipelinePaused,
     PipelineSpec,
     PipelineStepError,
     StepBudget,
@@ -193,5 +195,42 @@ def test_a_direct_step_receives_the_state_and_returns_its_output():
         )
         records, state = await runner.run({"question": "q"})
         assert state["count"] == "direct:q"
+
+    asyncio.run(_scenario())
+
+
+# ---------------------------------------------------------------------
+# The approval pause: the step's pair still lands, the pipeline stops
+# ---------------------------------------------------------------------
+
+
+def test_an_approval_pause_finishes_the_step_pair_and_stops_the_pipeline():
+    """ADR agentic-006 §3 + contract C4's shape: the intercepted call never
+    leaves a started without its finished — the paused step's step_finished
+    carries the additive `paused` status — and the pipeline STOPS: the
+    typed raise carries the pending call and the resume position to the
+    driver (the runner is the only emitter; it emits no pause kind)."""
+
+    async def _scenario():
+        spec = _spec(_agent_step("a")[0], _agent_step("b")[0])
+        recorder = RecorderEmitter()
+        emitter = recorder.as_emitter()
+        monitor = CountingMonitor()
+
+        async def executor(step_spec, step_input):
+            if step_spec.name == "b":
+                raise ApprovalRequired(name="book_slot", arguments={"slot": "s2"})
+            return f"out:{step_spec.name}"
+
+        runner = PipelineRunner(spec, {AGENT: executor, DIRECT: None}, monitor, emitter)
+        with pytest.raises(PipelinePaused) as stopped:
+            await runner.run({"question": "q"})
+        assert stopped.value.name == "book_slot"
+        assert stopped.value.arguments == {"slot": "s2"}
+        assert stopped.value.step_index == 1
+        kinds = [k for k, _ in recorder.events]
+        assert kinds == ["step_started", "step_finished", "step_started", "step_finished"]
+        assert recorder.events[3][1] == {"step": "b", "status": "paused", "plan": "p1"}
+        assert not {"pause_requested", "run_paused"} & set(kinds)
 
     asyncio.run(_scenario())

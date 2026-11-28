@@ -15,8 +15,9 @@ from collections.abc import Callable
 
 import tracing
 from agent.events import MESSAGE_TRUNCATION, EventKind
+from agent.registry import ApprovalRequired
 
-from .base import PipelineSpec, PipelineStepError, StepRecord, StepSpec
+from .base import PipelinePaused, PipelineSpec, PipelineStepError, StepRecord, StepSpec
 
 # The step failure's reason rides the record and the events — never raw
 # tool or model text. The seam's own truncation bound is the ONE clamp
@@ -40,11 +41,20 @@ class PipelineRunner:
 
     async def run(self, step_input: dict) -> tuple[list[StepRecord], dict]:
         """The whole pipeline to its records and its state (step name →
-        output). A required failure raises :class:`PipelineStepError`."""
+        output). A required failure raises :class:`PipelineStepError`; an
+        approved-write interception raises :class:`PipelinePaused` (the
+        segment ends paused, never failed)."""
         state: dict = {}
         records: list[StepRecord] = []
-        for spec in self._spec.steps:
-            records.append(await self._run_one(spec, step_input, state))
+        for index, spec in enumerate(self._spec.steps):
+            try:
+                records.append(await self._run_one(spec, step_input, state))
+            except ApprovalRequired as paused:
+                # The dispatcher intercepted an approved write inside this
+                # step: the pipeline stops here — the typed raise carries
+                # the pending call and THIS step's index (the resume
+                # position) to the driver.
+                raise PipelinePaused(paused.name, paused.arguments, index) from paused
         return records, state
 
     async def _run_one(self, spec: StepSpec, step_input: dict, state: dict) -> StepRecord:
@@ -63,6 +73,16 @@ class PipelineRunner:
         ) as step_span:
             try:
                 output = await executor(spec, dict(step_input, prior_state=dict(state)))
+            except ApprovalRequired:
+                # The approved write never ran: the step's own pair still
+                # lands (no started without a finished — the additive
+                # ``paused`` status), then the trigger continues to the
+                # driver. ``ApprovalRequired`` is a BaseException, so the
+                # ``except Exception`` below never swallows it.
+                self._emitter.emit(
+                    EventKind.STEP_FINISHED, {"step": spec.name, "status": "paused", "plan": self._spec.name}
+                )
+                raise
             except Exception as failed:  # noqa: BLE001 — the failure IS the recorded outcome
                 reason = f"{type(failed).__name__}: {str(failed)[:MESSAGE_TRUNCATION]}"
                 return self._finish(step_span, spec, failed=True, reason=reason, output=None, error=failed)

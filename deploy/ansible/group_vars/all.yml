@@ -116,6 +116,12 @@ agent_okf_url: ""
 agent_authorized_graphs: ""
 agent_authorized_repos: ""
 agent_probe_bearer: ""
+# The scheduler mock's MCP URL (the catalog's mcp entries' server knob,
+# derived AGENT_MCP_SERVER_<SERVER>_URL). Empty = this venue runs no mock:
+# the two scheduler entries cost themselves at startup (the loud ERROR
+# names the knob), never a refusal. Set it to point the agent at a
+# scheduler the venue itself runs.
+agent_mcp_server_scheduler_url: ""
 # The web-search knob pair: the agent declares the web source only when
 # BOTH are set (the query is redacted through the pii-service before the
 # meta-search call, failing closed). Empty = no web source (the shipped

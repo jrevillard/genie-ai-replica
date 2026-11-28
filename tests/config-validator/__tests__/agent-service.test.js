@@ -588,7 +588,7 @@ describe('the web-search egress is deployed behind the pii service', () => {
   });
 
   test('a catalog that declares web_search requires the deployed infrastructure', () => {
-    // THE CONSISTENCY GATE. The shipped catalog stays two tools, so the
+    // THE CONSISTENCY GATE. The shipped catalog declares no web entry, so the
     // branch is armed but not taken today; the day the catalog (shipped or
     // an operator's committed copy) declares a web_search entry, the
     // searxng service and the documented knobs must exist with it — the
@@ -606,7 +606,7 @@ describe('the web-search egress is deployed behind the pii service', () => {
       }
     };
 
-    // The SHIPPED posture: two tools, no web entry — the rule's branch is
+    // The SHIPPED posture: no web entry — the rule's branch is
     // not taken, and the searxng service still ships (the catalog's CONTENT
     // contract stays owned by the loader-side Python pin).
     const shipped = JSON.parse(fs.readFileSync(path.join(ROOT, 'configs/agent/tool-catalog.json'), 'utf-8'));
@@ -622,5 +622,70 @@ describe('the web-search egress is deployed behind the pii service', () => {
         { name: 'web_search', source: 'web', egress: 'open_web' }
       ]
     });
+  });
+});
+
+describe('the mock-scheduler sidecar and the agent MCP knob', () => {
+  let mockBlock;
+  let mockContract;
+  let agentBlock;
+  let envDocumented;
+  let envJ2;
+  let groupVars;
+
+  beforeAll(() => {
+    const composeText = fs.readFileSync(COMPOSE_PATH, 'utf-8');
+    mockBlock = parseComposeServiceBlock(composeText, 'mock-scheduler');
+    mockContract = parseComposeServiceContracts(COMPOSE_PATH).find((entry) => entry.service === 'mock-scheduler');
+    agentBlock = parseComposeServiceBlock(composeText, 'agent-service');
+    envDocumented = parseEnvTemplate(ENV_PATH).documented;
+    envJ2 = fs.readFileSync(ENV_J2_PATH, 'utf-8');
+    groupVars = fs.readFileSync(GROUP_VARS_PATH, 'utf-8');
+  });
+
+  test('the mock-scheduler service ships dark, internal and hardened', () => {
+    expect(mockBlock).not.toBeNull();
+    // The agent-tier dark pair (the agent-service/searxng shape): the
+    // profile keeps it out of a plain compose up; AGENT_ENABLED decides the
+    // replica count (Swarm ignores profiles). Consumption is the URL knob's
+    // decision, not the service's presence.
+    expect(mockContract.profiles).toEqual(['agent']);
+    expect(mockContract.replicas).toBe('${AGENT_ENABLED:-0}');
+    // Internal only: no host port, no gateway route.
+    expect(mockBlock).not.toMatch(/^\s*ports:/m);
+    // Least privilege, the file's convention for every Python sidecar.
+    expect(mockBlock).toMatch(/cap_drop:\s*\n\s*- ALL/);
+    expect(mockBlock).toMatch(/no-new-privileges:true/);
+    expect(mockBlock).toMatch(/logging: \*fluent-logging/);
+    // Non-root: the image's runtime user is pinned at compose level too
+    // (the Dockerfile USER is the numeric source of truth).
+    expect(mockBlock).toMatch(/user: "10001:10001"/);
+    // Built from its own sovereign component (never the agent-service's
+    // heavier tree); the healthcheck is the TCP probe (/mcp is a JSON-RPC
+    // endpoint — no honest single-URL 200 probe exists).
+    expect(mockBlock).toMatch(/context: components\/mock-scheduler\//);
+    expect(mockBlock).toMatch(/healthcheck:/);
+    expect(mockBlock).toMatch(/create_connection/);
+  });
+
+  test('the agent-service container receives the scheduler knob', () => {
+    // A variable absent from the service's environment block is unreachable
+    // by the container; an unset one costs the catalog's scheduler entries
+    // at startup (the loud ERROR names the knob) — the compose default
+    // stays EMPTY, so the shipped posture serves without the mock.
+    expect(agentBlock).toMatch(/- AGENT_MCP_SERVER_SCHEDULER_URL=\$\{AGENT_MCP_SERVER_SCHEDULER_URL:-\}/);
+  });
+
+  test('the knob carries the four-channel coverage (compose, env, env.j2, group_vars)', () => {
+    // The web-search knob pattern: the four deployment channels move
+    // TOGETHER — a knob half-wired on one channel is a deployment whose
+    // channels disagree about what the agent could serve. Unconditional:
+    // the knob's wiring does not depend on the catalog's content — the
+    // catalog's own content contract is the loader-side Python pin.
+    const documented = envDocumented.find((entry) => entry.name === 'AGENT_MCP_SERVER_SCHEDULER_URL');
+    expect(documented).toBeDefined();
+    expect(documented.value).toBe('');
+    expect(envJ2).toMatch(/AGENT_MCP_SERVER_SCHEDULER_URL=\{\{ agent_mcp_server_scheduler_url \| default\(''\) \}\}/);
+    expect(groupVars).toMatch(/^agent_mcp_server_scheduler_url: ""$/m);
   });
 });

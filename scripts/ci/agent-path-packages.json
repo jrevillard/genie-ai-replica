@@ -20,6 +20,10 @@
     {
       "path": "components/agent-service",
       "why": "The agent service is the agentic path's own execution surface (Epic 1, Story 1.3)."
+    },
+    {
+      "path": "components/mock-scheduler",
+      "why": "The scheduler mock MCP server the agent service consumes through its MCP tool source; it serves the agentic tier and imports no OPEA overlay."
     }
   ],
   "otherPackages": [

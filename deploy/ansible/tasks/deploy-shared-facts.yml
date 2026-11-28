@@ -36,7 +36,7 @@
     #    one image to a specific version; others use genie_ai_image_tag.
     image_tag_overrides: "{{ image_tag_overrides | default({}) }}"
 
-- name: Set genieai_images list (19 custom images — used by env.j2 per-service vars)
+- name: Set genieai_images list (20 custom images — used by env.j2 per-service vars)
   ansible.builtin.set_fact:
     genieai_images:
       - { name: "genie-ai-frontend" }
@@ -47,6 +47,7 @@
       - { name: "genie-ai-pii-service" }
       - { name: "genie-ai-ragas-service" }
       - { name: "genie-ai-agent-server" }
+      - { name: "genie-ai-mock-scheduler" }
       - { name: "genie-ai-nginx" }
       - { name: "genie-ai-kong-config" }
       - { name: "genie-ai-chatqna-server" }

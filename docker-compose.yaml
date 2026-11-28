@@ -1607,6 +1607,16 @@ services:
       - AGENT_WEB_SEARCH_ENABLED=${AGENT_WEB_SEARCH_ENABLED:-}
       - AGENT_SEARXNG_URL=${AGENT_SEARXNG_URL:-}
       - PII_SERVICE_URL=${PII_SERVICE_URL:-}
+      # The MCP server knobs — ONE per server the catalog's mcp entries
+      # name, derived from the entry's `server` field
+      # (AGENT_MCP_SERVER_<SERVER>_URL). Unset or blank = the server is not
+      # deployed HERE: its catalog entries cost THEMSELVES at startup (the
+      # loud ERROR names the knob), and the deployment serves the rest of
+      # the catalog — never a refusal. The compose venue's mock is the
+      # mock-scheduler service below: a deployment that wants the two
+      # scheduler reads sets
+      # AGENT_MCP_SERVER_SCHEDULER_URL=http://mock-scheduler:8090/mcp.
+      - AGENT_MCP_SERVER_SCHEDULER_URL=${AGENT_MCP_SERVER_SCHEDULER_URL:-}
       # The shared corpus/model endpoints the run surface's assembly reads
       # at request time — the SAME knobs the OPEA services read, mapped
       # with the same spellings and the same compose defaults, so one
@@ -1755,6 +1765,66 @@ services:
     deploy:
       # The activation gate (pairs with the profile): 0 parks, 1 runs.
       replicas: ${AGENT_WEB_SEARCH_ENABLED:-0}
+      placement:
+        constraints:
+          - node.labels.genieai == true
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 10
+
+  mock-scheduler:
+    # The scheduler mock MCP server (ADR agentic-005 §5's demo upstream):
+    # an MCPServer over Streamable HTTP serving four in-memory tools — two
+    # reads (list_slots, get_appointment — the catalog's scheduler entries)
+    # and two writes the catalog does NOT declare yet (no approval path).
+    # INTERNAL only — genieai_network, no host port, no gateway route. DARK
+    # with the agent tier (the agent-service/searxng shape): the `agent`
+    # profile keeps it out of a plain `docker compose up -d`; AGENT_ENABLED
+    # decides the replica count (Swarm ignores profiles — the replicas gate
+    # is the activation there). Consumed ONLY through the agent-service's
+    # AGENT_MCP_SERVER_SCHEDULER_URL knob: unset, the agent never dials it
+    # and the catalog's scheduler entries cost themselves (the loud ERROR
+    # names the knob) — running unconsumed is the mock's honest idle.
+    profiles: [agent]
+    logging: *fluent-logging
+    # least-privilege hardening (same convention as the other Python
+    # sidecars): no capabilities at all — uvicorn binds a high port and
+    # writes nothing outside its own filesystem.
+    cap_drop:
+      - ALL
+    # Harden: no privilege escalation from the container (kics Security Opt
+    # Not Set).
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    build:
+      context: components/mock-scheduler/
+      dockerfile: Dockerfile
+    image: ${GENIE_AI_MOCK_SCHEDULER_IMAGE:-${GENIE_AI_REGISTRY:-registry.opensource.unicc.org/un/itu/genie-ai}/genie-ai-mock-scheduler}:${GENIE_AI_MOCK_SCHEDULER_IMAGE_TAG:-${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-latest}}}
+    # Non-root (#1227): the image's runtime user is mockuser (uid 10001) —
+    # the Dockerfile USER is the numeric source of truth.
+    user: "10001:10001"
+    # Internal only — never publicly routed, and NO host port: reachable
+    # container-to-container on genieai_network only.
+    #
+    # The healthcheck is a TCP probe, not a URL 200: /mcp is a JSON-RPC
+    # endpoint (a plain GET without a session does not answer 200 — the
+    # Dockerfile's own note), so liveness here is "the port accepts a
+    # connection".
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8090), timeout=5).close()"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    networks:
+      - genieai_network
+    deploy:
+      # The activation gate: the agentic stack's own flag (the
+      # agent-service pair) — 0 (the default) parks the mock, 1 runs it.
+      # Consumption stays the URL knob's decision (above).
+      replicas: ${AGENT_ENABLED:-0}
       placement:
         constraints:
           - node.labels.genieai == true

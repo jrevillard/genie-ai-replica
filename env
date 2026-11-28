@@ -1488,6 +1488,21 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 # DEFAULTS it to that mount's own path, so a compose deployment needs no
 # .env line; set it here only to mount the catalog somewhere else.
 # AGENT_TOOL_CATALOG_PATH=/app/config/tool-catalog.json
+# The scheduler mock's MCP door — ONE knob per server the catalog's mcp
+# entries name, derived from the entry's `server` field
+# (AGENT_MCP_SERVER_<SERVER>_URL). The catalog ships the two scheduler
+# reads (list_slots, get_appointment); the deployment that runs the mock
+# sets the URL here and the tools serve at startup discovery. UNSET (the
+# default) = the server is not deployed HERE: the entries cost THEMSELVES
+# at startup (the loud ERROR names this knob) and the run surface serves
+# the rest of the catalog — never a refusal, so a deployment that mounts
+# the shared catalog without the mock stays up. The compose venue's mock
+# is the mock-scheduler service (components/mock-scheduler): a compose
+# deployment that wants the reads sets the compose service's URL in this
+# file, e.g. sets AGENT_MCP_SERVER_SCHEDULER_URL=http://mock-scheduler:8090/mcp.
+# The ansible venue does not run the mock — there the entries cost
+# themselves unless the operator points the knob at their own scheduler.
+# AGENT_MCP_SERVER_SCHEDULER_URL=
 # Citation verification: the grounding judge's hard bound —
 # REQUIRED, read fail-closed; a run against a deployment that has not set it
 # is answered 503 naming the knob. The judge is one auxiliary model call at

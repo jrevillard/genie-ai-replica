@@ -6215,6 +6215,7 @@ config:validate:
         # merge. One glob per agent-path package (the manifest's list is
         # extensible) plus the manifest itself, which is an input to the gate.
         - "components/agent-service/**/*"
+        - "components/mock-scheduler/**/*"
         - "scripts/ci/agent-path-packages.json"
         # The #1716 lint-home pins read the root Playwright config (the
         # suppression pin) and the root package.json scripts (the gate and

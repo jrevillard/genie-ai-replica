@@ -337,12 +337,10 @@ class McpToolBinding:
     adapter that reaches it.
 
     ``requires_approval`` carries the catalog entry's approval fact: the
-    host passes the loaded entry's declared value into every binding. The
-    loader refuses approval entries upstream, so it is ``False`` on every
-    binding the real path builds today; a source handed one raises — the
-    direct-construction guard is the backstop, and the dispatcher's
-    interception is what enforces the fact once a source legitimately
-    offers it.
+    host passes the loaded entry's declared value into every binding, and
+    the host's assembly derives the registry's approval set from these
+    bindings — the dispatcher's interception (before the started event)
+    is what enforces the fact.
     """
 
     definition: ToolDefinition
@@ -408,16 +406,6 @@ class McpToolSource:
     def tools(self, context: CallerContext, bearer: str | None) -> Sequence[tuple[ToolDefinition, ToolExecutor]]:
         """The resolved bindings, bound to THIS request's budget."""
         bindings = tuple(self._adapter_factory())
-        approval = [binding.definition.name for binding in bindings if binding.requires_approval]
-        if approval:
-            # A guard the real path cannot reach (the loader refuses
-            # approval entries upstream, so the host builds no such
-            # binding): a source handed one refuses it by name rather
-            # than offer an unenforceable write.
-            raise ValueError(
-                f"the MCP source was handed an approval tool ({', '.join(sorted(approval))}): the loader refuses "
-                "requires_approval entries upstream and no approval path is deployed"
-            )
         return tuple(
             (binding.definition, _make_mcp_executor(binding, self._budget_for(binding.definition.name)))
             for binding in bindings

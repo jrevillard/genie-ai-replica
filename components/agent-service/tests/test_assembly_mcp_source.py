@@ -18,6 +18,7 @@ import logging
 import os
 import socket
 
+import pytest
 from conftest import (
     REQUIRED_KNOBS,
     FakeConceptSource,
@@ -27,7 +28,7 @@ from conftest import (
 from fastapi.testclient import TestClient
 
 import app as app_module
-from agent.registry import build_registry
+from agent.registry import ApprovalRequired, build_registry
 from agent.sources import ToolSourceContext
 from assembly import build_mcp_server_adapter, mcp_server_url_knob
 from capabilities.contract import CallerContext, OperationBudget
@@ -38,8 +39,8 @@ CONTEXT = {"user_id": "u-1", "authorized_graph_names": ["GRAPH"]}
 BODY = {"question": "What slots are free?", "deadline_ms": 30000, "context": CONTEXT}
 
 
-def _entry(name, server="scheduler", tool=None):
-    return {
+def _entry(name, server="scheduler", tool=None, **overrides):
+    entry = {
         "name": name,
         "source": "mcp",
         "server": server,
@@ -50,6 +51,8 @@ def _entry(name, server="scheduler", tool=None):
         "egress": "internal",
         "scopes": [],
     }
+    entry.update(overrides)
+    return entry
 
 
 def _write_catalog(tmp_path, tools):
@@ -265,6 +268,33 @@ def test_the_dispatch_chain_of_the_production_factory(scheduler_server, monkeypa
             {"id": "s2", "start": "2026-12-01T11:00", "duration_min": 45},
         ],
     }
+
+
+def test_an_approval_entry_rides_the_chain_to_the_registry(scheduler_server, monkeypatch, tmp_path):
+    """THE FULL-CHAIN APPROVAL PIN: a catalogued approved write (book_slot,
+    risk write, requires_approval true) loads, becomes a binding, registers,
+    and the registry reports the approval fact — entry → binding →
+    registration → approval set, end to end on the production assembly. The
+    dispatcher intercepts the call BEFORE the started event, so the executor
+    (and the wire) is never reached; a loader that refuses the entry, a
+    binding that drops the fact, or a dispatcher that skips the check goes
+    red HERE."""
+    _assembled(monkeypatch, tmp_path, [_entry("book_slot", risk="write", requires_approval=True)])
+    monkeypatch.setenv("AGENT_MCP_SERVER_SCHEDULER_URL", scheduler_server)
+    with TestClient(app_module.app):
+        orchestrator = app_module._build_orchestrator()
+
+    registry = build_registry(
+        orchestrator._tool_source_factory(_bundle()),
+        approval_names=orchestrator._approval_tool_names,
+    )
+    assert orchestrator._approval_tool_names == frozenset({"book_slot"})
+    assert "book_slot" in registry.names()
+    assert registry.approval_required("book_slot")
+    assert not registry.approval_required("search_knowledge")
+    with pytest.raises(ApprovalRequired) as intercepted:
+        asyncio.run(registry.dispatch("book_slot", {"slot_id": "s9"}))
+    assert intercepted.value.arguments == {"slot_id": "s9"}
 
 
 def _bundle():

@@ -11,10 +11,11 @@ Three tiers:
   transient envelope, and the timeout bounds a server that accepts and
   never answers.
 - SOURCE: ``McpToolSource`` over a recording adapter double — the
-  siblings' ``from_bundle`` shape, the operation budget riding the
-  executor closure, and the approval guard on the direct-construction
-  path (the loader refuses ``requires_approval`` entries upstream; the
-  source refuses what slipped past).
+  siblings' ``from_bundle`` shape and the operation budget riding the
+  executor closure. A binding's ``requires_approval`` fact passes
+  through untouched: the host's assembly derives the registry's
+  approval set from it, and the dispatcher's interception is what
+  enforces it.
 - LOADER: the server-scoped refusal narrows — an entry naming a declared
   server-scoped source with a discovered tool is accepted; undeclared or
   un-discovered still costs the entry.
@@ -252,18 +253,6 @@ def test_a_fat_payload_comes_back_clamped():
 
     assert result["truncated"] is True
     assert len(result["payload"].encode("utf-8")) <= 512
-
-
-def test_a_requires_approval_binding_reaching_the_source_raises():
-    """The direct-construction guard: a binding that demands approval is
-    refused at the source, with the message saying WHY it can never arrive
-    on the real path — the loader refuses approval entries upstream, and
-    no approval path is deployed."""
-    bindings = (_binding(name="book_slot", requires_approval=True),)
-    with pytest.raises(ValueError) as raised:
-        McpToolSource.from_bundle(lambda: bindings, _bundle()).tools(CONTEXT, None)
-    assert "approval" in str(raised.value)
-    assert "book_slot" in str(raised.value)
 
 
 # --- the loader's relaxation ------------------------------------------------

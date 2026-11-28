@@ -18,12 +18,13 @@ The rules (the design's §4.4):
 
 Everything the catalog declares that this deployment cannot HONOUR is
 refused at startup rather than ignored: a required scope (the
-enforcement lands with the identity slice), a write risk or an approval
-(no approval path yet), and an open-web egress whose source does not
-DECLARE the PII egress path (the query must pass the pii-service or the
-call fails closed — a source that declares no such path cannot honour
-it). A catalog that declared one of those and was silently unenforced
-would be a lie the deployment believes.
+enforcement lands with the identity slice), a write without an approval
+(the approval pause is the only write path — ADR agentic-006 §3), and
+an open-web egress whose source does not DECLARE the PII egress path
+(the query must pass the pii-service or the call fails closed — a
+source that declares no such path cannot honour it). A catalog that
+declared one of those and was silently unenforced would be a lie the
+deployment believes.
 """
 
 import json
@@ -205,8 +206,8 @@ def load_catalog(
     EVERY per-entry defect costs the ENTRY, not the catalog: an
     undeclared source, a server-scoped tool on a source that declares no
     discovery, a server-scoped tool startup discovery did not serve, a
-    required scope, a write, an approval, an open-web egress whose source
-    declares no PII egress path, and a budget that would WIDEN the
+    required scope, a write without an approval, an open-web egress whose
+    source declares no PII egress path, and a budget that would WIDEN the
     ceiling — a loud startup ERROR names each and the tool is absent.
     The catalog still loads, and the deployment's other tools keep
     working.
@@ -278,8 +279,9 @@ def _refusal(
     not declare, a server-scoped tool on a source that declares no
     discovery, a server-scoped tool the startup discovery did not serve,
     a required scope (the enforcement lands with the identity slice), a
-    write or an approval (no approval path yet), and an open-web egress
-    whose source does not DECLARE the PII egress path. The tool is ABSENT
+    write without an approval (the approval pause is the only write
+    path — ADR agentic-006 §3), and an open-web egress whose source does
+    not DECLARE the PII egress path. The tool is ABSENT
     rather than served unenforced. A server-scoped entry is honoured only
     on a source that declares the discovery AND only for a tool that
     discovery SERVED; an open_web entry is honoured only when its source
@@ -310,8 +312,8 @@ def _refusal(
             f"it requires scopes ({', '.join(entry.scopes)}): the identity slice that enforces them "
             "has not landed, and a scope that reads as enforced would be a lie"
         )
-    if entry.risk == RISK_WRITE or entry.requires_approval:
-        return "it is a write or an approval tool: no approval path is deployed yet"
+    if entry.risk == RISK_WRITE and not entry.requires_approval:
+        return "it is a write without an approval: no write reaches a tool outside the approval pause"
     if entry.egress == EGRESS_OPEN_WEB and entry.source not in egress_capable_sources:
         return (
             "it has an open-web egress and its source declares no PII egress path: "

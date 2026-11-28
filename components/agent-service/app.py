@@ -253,9 +253,9 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
     )
     # The MCP source's record, built AFTER the loader's verdict: its
     # bindings resolve the USABLE server-scoped entries against the
-    # discovery, so an entry the loader refused (an approval, an
-    # un-discovered tool) never becomes a binding — the loader is the one
-    # filter, and the source's approval guard stays the direct-path backstop.
+    # discovery, so an entry the loader refused (a write without an
+    # approval, an un-discovered tool) never becomes a binding — the
+    # loader is the one filter.
     bindings = _mcp_bindings(env, _MCP_DISCOVERY, catalog)
     sources = sources + (
         DeclaredSource(
@@ -267,10 +267,9 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
     tool_source_factory = build_tool_source_factory(catalog=catalog, declared_sources=sources)
     # The approval fact, threaded from the sources' bindings: the names whose
     # REGISTRATION carries it, so build_registry marks them and the dispatcher
-    # intercepts their calls BEFORE the started event. The loader refuses
-    # approval entries upstream, so the set is empty on every deployment
-    # today — the mechanism is complete; the fact arrives when an approved
-    # entry loads.
+    # intercepts their calls BEFORE the started event. An approved entry
+    # rides catalog → binding → this set on the one assembly path; a write
+    # without an approval never loads (the loader refuses it upstream).
     approval_names = frozenset(binding.definition.name for binding in bindings if binding.requires_approval)
 
     return RequestOrchestrator(

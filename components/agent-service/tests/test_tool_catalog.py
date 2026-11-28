@@ -144,12 +144,58 @@ def test_a_required_scope_is_refused_until_the_identity_slice_lands(tmp_path, ca
     assert catalog.entry("search_knowledge") is None
 
 
-def test_a_write_tool_is_refused_until_the_approval_path_lands(tmp_path, caplog):
-    path = _write(tmp_path, [_entry(name="search_knowledge", risk="write", requires_approval=True)])
-    with caplog.at_level(logging.ERROR):
-        catalog = load_catalog(path, served_names=SERVED, ceiling=CEILING)
-    assert "approval" in caplog.text.lower()
-    assert catalog.entry("search_knowledge") is None
+def test_an_approved_write_entry_loads(tmp_path):
+    """ADR agentic-006 §3: an entry carrying requires_approval: true
+    loads — the dispatcher's interception (before the started event) is
+    the enforcement, so refusing the entry would be a lie in the other
+    direction."""
+    path = _write(
+        tmp_path,
+        [_entry(name="book_slot", source="mcp", server="scheduler", risk="write", requires_approval=True)],
+    )
+    catalog = load_catalog(
+        path,
+        served_names={"document": SERVED["document"], "mcp": frozenset({"book_slot"})},
+        ceiling=CEILING,
+        server_scoped_sources=frozenset({"mcp"}),
+    )
+    assert catalog.entry("book_slot") is not None
+    assert catalog.entry("book_slot").requires_approval is True
+
+
+def test_a_write_without_approval_is_refused(tmp_path, caplog):
+    """The lie rule, kept: risk: write with requires_approval: false is
+    refused — a write that would run unapproved is exactly what the
+    loader exists to refuse (the approval pause is the only write path)."""
+    path = _write(
+        tmp_path,
+        [_entry(name="book_slot", source="mcp", server="scheduler", risk="write", requires_approval=False)],
+    )
+    with caplog.at_level(logging.ERROR, logger="tool_catalog"):
+        catalog = load_catalog(
+            path,
+            served_names={"document": SERVED["document"], "mcp": frozenset({"book_slot"})},
+            ceiling=CEILING,
+            server_scoped_sources=frozenset({"mcp"}),
+        )
+    assert catalog.entries == ()
+    assert "without an approval" in caplog.text
+
+
+def test_an_approval_on_a_read_is_also_routed(tmp_path):
+    """requires_approval on a read is legal (a pipeline may want a read
+    confirmed) — it loads and rides the same registration fact."""
+    path = _write(
+        tmp_path,
+        [_entry(name="list_slots", source="mcp", server="scheduler", risk="read", requires_approval=True)],
+    )
+    catalog = load_catalog(
+        path,
+        served_names={"document": SERVED["document"], "mcp": frozenset({"list_slots"})},
+        ceiling=CEILING,
+        server_scoped_sources=frozenset({"mcp"}),
+    )
+    assert catalog.entry("list_slots") is not None
 
 
 def test_an_open_web_entry_whose_source_declares_no_pii_egress_path_is_refused(tmp_path, caplog):

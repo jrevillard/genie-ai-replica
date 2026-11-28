@@ -37,7 +37,7 @@ const { convertCsv } = require('./converters/csvSheetConverter');
 // runner (house style — the service pulls in the LLM client) but the predicate
 // is read at module scope for the early-out below.
 const topicLinkAuthoring = require('./topic-link-authoring-service');
-const { authorRepoTopicLinks, enabled: topicLinkAuthoringEnabled } = topicLinkAuthoring;
+const { enabled: topicLinkAuthoringEnabled } = topicLinkAuthoring;
 
 const COLLECTION = 'okf_repositories';
 
@@ -1045,7 +1045,7 @@ async function runDocumentsConversion(job) {
             .catch((e) => logger.warn('OKF topic-link progress write failed: ' + e.message, { repo_id }));
           return linkWrites;
         };
-        topicLinks = await authorRepoTopicLinks(cRepo, {
+        topicLinks = await topicLinkAuthoring.authorRepoTopicLinksGuarded(cRepo, {
           actor,
           onProgress: (p) => {
             const now = Date.now();

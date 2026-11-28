@@ -1213,6 +1213,12 @@ services:
       - OKF_TOPIC_LINK_LANES=${OKF_TOPIC_LINK_LANES:-}
       - OKF_TOPIC_LINK_BATCH=${OKF_TOPIC_LINK_BATCH:-}
       - OKF_TOPIC_LINK_MAX_PER_CONCEPT=${OKF_TOPIC_LINK_MAX_PER_CONCEPT:-}
+      # #2196 — the topic-link LEASE: the run leaves a lease on the repository
+      # so a second instance cannot resume a live run. The refresh interval is
+      # how often the run renews it; the freshness window is how long a lease
+      # without a refresh counts as alive.
+      - OKF_TOPIC_LINK_HEARTBEAT_MS=${OKF_TOPIC_LINK_HEARTBEAT_MS:-}
+      - OKF_TOPIC_LINK_HEARTBEAT_FRESH_MS=${OKF_TOPIC_LINK_HEARTBEAT_FRESH_MS:-}
       # Stuck-parsed reaper signals (claim-stamp semantics): a claimed row with
       # no terminal callback after REAP_GRACE_MS, or one claimed too many
       # times, is dead-lettered. WAITING rows are never reaped.

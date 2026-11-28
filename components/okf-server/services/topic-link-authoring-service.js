@@ -71,6 +71,7 @@ const nodeCrypto = require('crypto');
 const os = require('os');
 const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
+const { parsePositiveInt } = require('../shared-lib/validation-utils');
 const modelCache = require('./vllm-model-cache');
 const { writeAudit } = require('./audit-service');
 
@@ -774,8 +775,12 @@ async function mapProposals(concepts, neighbors, byId, { onProgress, progressSta
         const to = resolveHandle(l.to, handles);
         // An unresolved handle is dropped HERE rather than pushed as null, so
         // the reduce stats stay honest about what the model actually proposed.
-        if (!to) continue;
-        batchProposals.push({ from: from || '', to, type: l.type, label: l.label });
+        // BOTH ends: a proposal whose SOURCE does not resolve was dropped by
+        // the reduce as `unknown_from` and still counted as `proposed` — so
+        // the counter drifted from what the model actually proposed (the
+        // review round's finding).
+        if (!from || !to) continue;
+        batchProposals.push({ from, to, type: l.type, label: l.label });
       }
       // The WRITE happens HERE, per batch. The cursor may only certify a batch
       // whose links are ON DISK: a cursor that certified "the assistant
@@ -810,6 +815,11 @@ async function mapProposals(concepts, neighbors, byId, { onProgress, progressSta
         });
       }
     } catch (e) {
+      // The lease was TAKEN OVER: another instance owns the run now. This is
+      // not a failed batch to skip — it is the end of THIS pass. The fail-soft
+      // catch below would carry on and ask the assistant about batches whose
+      // results must not be written; the takeover ends the pool instead.
+      if (e && e.code === 'LEASE_TAKEN_OVER') throw e;
       batchesFailed += 1;
       batch.forEach((c) => unlinked.add(c.concept_id));
       logger.warn('OKF topic links: batch failed — skipped (fail-soft): ' + e.message, {
@@ -837,6 +847,9 @@ async function mapProposals(concepts, neighbors, byId, { onProgress, progressSta
     concepts_unlinked: unlinked.size,
     cursor: cursorState,
     batches_skipped: skipped,
+    // The batches THIS attempt asked the assistant about — the ones the
+    // cursor did not spare.
+    batches_asked: done,
     // How many recorded batches the corpus moved out from under — they are
     // asked again. Surfaced, never dropped: a silent re-ask reads as a slow
     // run, a reported one reads as a corpus that changed mid-pass.
@@ -976,24 +989,115 @@ async function readRunState(repoId) {
  * catch of 2026-11-28: the resume was refused with 409 right after the
  * service was killed).
  */
-const HEARTBEAT_AQL =
-  'LET doc = DOCUMENT(@collection, @repo_id) FILTER doc != null UPDATE doc WITH { topic_links_heartbeat: @hb } IN ' +
+/**
+ * The lease has THREE writes and THREE ownership rules.
+ *
+ * TAKE — the start path claims the lease when it is free, when it is already
+ * OURS (the container restarted: the same instance, a new process — the run
+ * it left is resumable at once), or when it is STALE (its holder is gone: a
+ * process that died, or a host that froze). A live lease held by ANOTHER
+ * instance is refused before the start gets here.
+ *
+ * REFRESH — the running pass refreshes ITS OWN lease and nobody else's. A
+ * refresh that finds a foreign lease means the lease was TAKEN OVER while
+ * this pass was stalled: the refresh reports it, and the pass is fenced
+ * instead of writing over the new holder's run.
+ *
+ * RELEASE — the pass clears ITS OWN lease and nobody else's. A pass that
+ * finishes must not erase the lease of the pass that took over from it: that
+ * is exactly how the protection is lost (the review round's finding — the
+ * release had no ownership predicate, so a finishing run erased a live
+ * lease and a third instance could then resume a running pass).
+ *
+ * The staleness test uses DATE_TIMESTAMP — the same function the repository's
+ * own settle lease uses (lifecycle-service). The live catch of 2026-11-29:
+ * the first draft used DATE_PARSE, which ArangoDB 3.12.4 does NOT have
+ * ("usage of unknown function") — every start that reached the lease threw
+ * and the editor answered 500. A date function must not be introduced on the
+ * assumption that a newer database has it.
+ */
+const LEASE_TAKE_AQL =
+  'LET doc = DOCUMENT(@collection, @repo_id) FILTER doc != null ' +
+  'FILTER doc.topic_links_heartbeat == null || doc.topic_links_heartbeat.instance == @instance || ' +
+  'DATE_TIMESTAMP(doc.topic_links_heartbeat.at) == null || ' +
+  'DATE_TIMESTAMP(doc.topic_links_heartbeat.at) < DATE_NOW() - @fresh_ms ' +
+  'UPDATE doc WITH { topic_links_heartbeat: @hb } IN ' +
   REPOS_COLLECTION +
   ' RETURN doc';
 
-const HEARTBEAT_INTERVAL_MS = Number(process.env.OKF_TOPIC_LINK_HEARTBEAT_MS) || 10000;
+const LEASE_REFRESH_AQL =
+  'LET doc = DOCUMENT(@collection, @repo_id) FILTER doc != null ' +
+  'FILTER doc.topic_links_heartbeat != null && doc.topic_links_heartbeat.instance == @instance ' +
+  'UPDATE doc WITH { topic_links_heartbeat: @hb } IN ' +
+  REPOS_COLLECTION +
+  ' RETURN doc';
+
+const LEASE_RELEASE_AQL =
+  'LET doc = DOCUMENT(@collection, @repo_id) FILTER doc != null ' +
+  'FILTER doc.topic_links_heartbeat != null && doc.topic_links_heartbeat.instance == @instance ' +
+  'UPDATE doc WITH { topic_links_heartbeat: null } IN ' +
+  REPOS_COLLECTION +
+  ' RETURN doc';
+
+const HEARTBEAT_INTERVAL_MS = parsePositiveInt(process.env.OKF_TOPIC_LINK_HEARTBEAT_MS, 10000);
 // How long a lease stays "alive". Six missed beats (the process died, or the
 // host froze it) and the run counts as dead.
-const HEARTBEAT_FRESH_MS = Number(process.env.OKF_TOPIC_LINK_HEARTBEAT_FRESH_MS) || 60000;
+const HEARTBEAT_FRESH_MS = parsePositiveInt(process.env.OKF_TOPIC_LINK_HEARTBEAT_FRESH_MS, 60000);
 
 /** The lease holder: the instance this process runs as (the container id in
  * Docker, the pod name in Kubernetes). Two processes of the same deployment
  * never share it. */
 const INSTANCE_ID = os.hostname();
 
-async function patchRunHeartbeat(repoId, hb) {
+/** The lease this process holds, as the document carries it. */
+function leaseValue(at) {
+  return { at: at || new Date().toISOString(), instance: INSTANCE_ID };
+}
+
+/**
+ * Claim the lease. False when it is held, live, by another instance — the
+ * start refuses it (409) rather than taking it.
+ */
+async function takeLease(repoId, hb) {
   const db = await dbService.getConnection('default');
-  await db.query(HEARTBEAT_AQL, { collection: REPOS_COLLECTION, repo_id: repoId, hb });
+  const rows = await (
+    await db.query(LEASE_TAKE_AQL, {
+      collection: REPOS_COLLECTION,
+      repo_id: repoId,
+      instance: INSTANCE_ID,
+      hb,
+      fresh_ms: HEARTBEAT_FRESH_MS
+    })
+  ).all();
+  return rows.length > 0;
+}
+
+/**
+ * Refresh the lease. False when the lease is no longer OURS — another
+ * instance took it over while this pass was stalled, and this pass must not
+ * write over its run.
+ */
+async function refreshLease(repoId, hb) {
+  const db = await dbService.getConnection('default');
+  const rows = await (
+    await db.query(LEASE_REFRESH_AQL, {
+      collection: REPOS_COLLECTION,
+      repo_id: repoId,
+      instance: INSTANCE_ID,
+      hb
+    })
+  ).all();
+  return rows.length > 0;
+}
+
+/** Release the lease — OURS only. */
+async function releaseLease(repoId) {
+  const db = await dbService.getConnection('default');
+  await db.query(LEASE_RELEASE_AQL, {
+    collection: REPOS_COLLECTION,
+    repo_id: repoId,
+    instance: INSTANCE_ID
+  });
 }
 
 /** The lease, or null when there is none / it is stale / it is unparsable. */
@@ -1003,6 +1107,49 @@ function liveHeartbeat(raw) {
   if (!Number.isFinite(at)) return null;
   if (Date.now() - at > HEARTBEAT_FRESH_MS) return null;
   return { at: raw.at, instance: raw.instance || null };
+}
+
+/**
+ * The IN-PROCESS slot. It is process-local: it sees a run in THIS process
+ * and nothing else (the lease covers the rest).
+ */
+function claimRun(repoId) {
+  if (inflight.has(repoId)) return false;
+  inflight.add(repoId);
+  return true;
+}
+
+function releaseRun(repoId) {
+  inflight.delete(repoId);
+}
+
+/**
+ * Keep the lease alive while the pass runs.
+ *
+ * The refresh touches OURS ONLY: a refresh that finds a foreign lease means
+ * the lease was taken over while this pass was stalled, and this pass must
+ * not write over the new holder's run — it is fenced instead.
+ */
+function startLeaseRefresh(repoId) {
+  const state = { fenced: false };
+  const timer = setInterval(() => {
+    if (state.fenced) return;
+    refreshLease(repoId, leaseValue())
+      .then((ours) => {
+        if (!ours) {
+          state.fenced = true;
+          logger.warn('OKF topic links: the lease was taken over by another instance — this pass stops', {
+            repo_id: repoId
+          });
+        }
+      })
+      .catch((e) => logger.warn('OKF topic links: heartbeat write failed: ' + e.message, { repo_id: repoId }));
+  }, HEARTBEAT_INTERVAL_MS);
+  if (timer.unref) timer.unref(); // never hold the process open
+  return {
+    isFenced: () => state.fenced,
+    stop: () => clearInterval(timer)
+  };
 }
 
 /**
@@ -1018,7 +1165,7 @@ function liveHeartbeat(raw) {
  * @returns {Promise<object>} {total, proposed, kept, written, concepts_linked, batches_failed, ...}
  */
 async function authorRepoTopicLinks(repo, opts = {}) {
-  const { onProgress, dryRun = false, actor, cursor } = opts;
+  const { onProgress, dryRun = false, actor, cursor, isFenced = null } = opts;
   const repoId = repo.repo_id;
   const t0 = Date.now();
   return withSpan('okf.topic_links.author', async (span) => {
@@ -1082,6 +1229,21 @@ async function authorRepoTopicLinks(repo, opts = {}) {
       unknown_from: 0
     };
     const onBatchAnswered = async (batchProposals) => {
+      // The FENCE: the lease was taken over by another instance while this
+      // pass was stalled. This pass must not write over the new holder's run
+      // — it stops here, and the batch is not certified (the review round's
+      // finding: a stalled pass used to wake up and overwrite the lease of
+      // the pass that had taken over from it).
+      if (typeof isFenced === 'function' && isFenced()) {
+        const taken = new Error('the topic-link lease was taken over by another instance — this pass stops here');
+        // The code is what makes the stop a STOP: the batch loop is
+        // fail-soft (a failed batch is skipped and the pass carries on), and
+        // a swallowed takeover error would let the pass limp through the
+        // remaining batches, burning assistant calls whose results it will
+        // refuse to write. The loop rethrows this one.
+        taken.code = 'LEASE_TAKEN_OVER';
+        throw taken;
+      }
       const reduced = reduceProposals({ concepts: subjects, proposals: batchProposals, index: reduceIndex });
       for (const k of Object.keys(stats)) stats[k] += reduced.stats[k] || 0;
       if (dryRun) {
@@ -1095,6 +1257,7 @@ async function authorRepoTopicLinks(repo, opts = {}) {
     };
     const {
       batches_total: batchesTotal,
+      batches_asked: batchesAsked,
       batches_failed: batchesFailed,
       concepts_unlinked: conceptsUnlinked,
       cursor: runCursor,
@@ -1119,6 +1282,11 @@ async function authorRepoTopicLinks(repo, opts = {}) {
       duplicates: stats.duplicates,
       already_linked: stats.already_linked,
       over_cap: stats.over_cap,
+      // #2196 — the proposals whose SOURCE named a concept that is not in the
+      // corpus. The count existed and was discarded: a model that names a
+      // catalogue entry as the source produced a batch with NO links, and
+      // nothing said so (the review round's finding).
+      unknown_from: stats.unknown_from,
       batches_total: batchesTotal,
       // The pass is finished by the time this object is built, so every batch
       // is done. The terminal onProgress emit spreads THIS object, and the
@@ -1127,6 +1295,10 @@ async function authorRepoTopicLinks(repo, opts = {}) {
       // lands) reported 0 of N batches while the links were all written
       // (live 2026-10-11: "0 of 75 batches - 448 links written").
       batches_done: batchesTotal,
+      // #2196 — the batches THIS attempt asked the assistant about. The
+      // difference from `batches_done` is the SKIPPED ones: a resumed run is
+      // done with them, but it never paid for them again.
+      batches_asked: batchesAsked,
       // #2196 — the fail-soft tally, surfaced instead of silent. A failed or
       // unparseable batch is skipped, and the concepts in it end the run with
       // no links: `batches_failed` counts the batches, `concepts_unlinked`
@@ -1178,7 +1350,12 @@ async function authorRepoTopicLinks(repo, opts = {}) {
         dangling: result.dangling,
         duplicates: result.duplicates,
         already_linked: result.already_linked,
-        over_cap: result.over_cap
+        over_cap: result.over_cap,
+        // #2196 — the proposals whose source named a concept that is not in
+        // the corpus. Counted and discarded: a model that named a catalogue
+        // entry as the source produced a batch with no links, and nothing
+        // said so.
+        unknown_from: result.unknown_from
       },
       batches: batchesTotal,
       batches_failed: batchesFailed,
@@ -1203,19 +1380,26 @@ const inflight = new Set();
  * tally: a run that skipped batches is NOT a clean success, and the audit
  * trail must say so. Best-effort — an audit write never fails the run.
  */
-async function writeCompletionAudit(repoId, result, { actor, actorName, sourceIp } = {}) {
+async function writeCompletionAudit(repoId, result, { actor, actorName, sourceIp, startedAt } = {}) {
   try {
     await writeAudit({
       actor: actor || 'system',
       actor_name: actorName || null,
       action: 'repo.topic_links.complete',
       repo_id: repoId,
-      description:
-        `Completed a whole-corpus topic-link run${result.dry_run ? ' (dry run)' : ''} — ` +
-        `${result.written || 0} link(s) across ` +
-        `${result.concepts_linked || 0} concept(s)` +
-        (result.batches_failed ? `, ${result.batches_failed} batch(es) failed` : ''),
+      description: result.error
+        ? `A whole-corpus topic-link run FAILED${result.dry_run ? ' (dry run)' : ''} — ` +
+          `${result.error}` +
+          (result.batches_failed ? `, ${result.batches_failed} batch(es) failed` : '')
+        : `Completed a whole-corpus topic-link run${result.dry_run ? ' (dry run)' : ''} — ` +
+          `${result.written || 0} link(s) across ` +
+          `${result.concepts_linked || 0} concept(s)` +
+          (result.batches_failed ? `, ${result.batches_failed} batch(es) failed` : ''),
       details: {
+        // The run's identity: a repository can carry SEVERAL completion rows,
+        // and a reader (the live harness above all) must be able to tell which
+        // one belongs to the run it is looking at.
+        run_started_at: startedAt || result.started_at || null,
         batches_total: result.batches_total || 0,
         batches_done: result.batches_done || 0,
         batches_failed: result.batches_failed || 0,
@@ -1228,7 +1412,14 @@ async function writeCompletionAudit(repoId, result, { actor, actorName, sourceIp
         written: result.written || 0,
         concepts_linked: result.concepts_linked || 0,
         // A dry run writes nothing; the row must not read like a real one.
-        dry_run: !!result.dry_run
+        dry_run: !!result.dry_run,
+        // The outcome, when the run DID NOT complete. Without it the row
+        // reads like a clean success — "0 link(s) across 0 concept(s)" — for
+        // exactly the runs whose outcome was lost (the review round's
+        // finding: the failure path wrote a row that said nothing about the
+        // failure).
+        error: result.error || null,
+        code: result.code || null
       },
       source_ip: sourceIp || null
     });
@@ -1250,22 +1441,71 @@ async function writeCompletionAudit(repoId, result, { actor, actorName, sourceIp
  */
 async function startTopicLinkRun(repoDoc, { dryRun = false, actor, actorName, sourceIp } = {}) {
   const repoId = repoDoc.repo_id;
-  if (inflight.has(repoId)) {
+  // The claim is taken SYNCHRONOUSLY — before the first await. The old shape
+  // checked the flag and added it AFTER the state write, so two starts that
+  // landed together both passed the check and ran two passes over the same
+  // concepts (double assistant cost, and two writers on one run state).
+  if (!claimRun(repoId)) {
     const err = new Error('a topic-link run is already executing for this repository');
     err.code = 'RUN_IN_FLIGHT';
     err.status = 409;
     throw err;
   }
-  // The claim is taken SYNCHRONOUSLY — before the first await. The old shape
-  // checked the flag and added it AFTER the state write, so two starts that
-  // landed together both passed the check and ran two passes over the same
-  // concepts (double assistant cost, and two writers on one run state).
-  inflight.add(repoId);
   try {
     return await runTopicLinkPass(repoDoc, { dryRun, actor, actorName, sourceIp });
   } catch (e) {
-    inflight.delete(repoId);
+    releaseRun(repoId);
     throw e;
+  }
+}
+
+/**
+ * The IMPORT path's pass, under the same guards the editor's start uses
+ * (#2196).
+ *
+ * The import runs the pass too — and it used to run it with NO guard at all:
+ * no in-process slot, no lease, no completion audit row. So an editor start
+ * could run a SECOND pass over the same concepts while the import's pass was
+ * writing them — and the write moved from one write at the end of the pass to
+ * one write PER BATCH, so the two passes could lose each other's links (the
+ * review round's finding: the mechanism added to prevent a second writer did
+ * not cover the path that runs the pass in production).
+ */
+async function authorRepoTopicLinksGuarded(repo, { actor, onProgress, actorName, sourceIp } = {}) {
+  const repoId = repo.repo_id;
+  if (!claimRun(repoId)) {
+    const err = new Error('a topic-link run is already executing for this repository');
+    err.code = 'RUN_IN_FLIGHT';
+    err.status = 409;
+    throw err;
+  }
+  const taken = await takeLease(repoId, leaseValue());
+  if (!taken) {
+    releaseRun(repoId);
+    const err = new Error('a topic-link run is already executing for this repository');
+    err.code = 'RUN_IN_FLIGHT';
+    err.status = 409;
+    throw err;
+  }
+  const leaseRefresh = startLeaseRefresh(repoId);
+  try {
+    const result = await authorRepoTopicLinks(repo, { onProgress, actor, isFenced: leaseRefresh.isFenced });
+    // The import's pass has no run id of its own (it is not a started run) —
+    // the row still carries the tally, which is what the import's own log
+    // and the governance trail read.
+    await writeCompletionAudit(repoId, result, { actor, actorName, sourceIp });
+    return result;
+  } catch (err) {
+    // The completion evidence on the failure path too — the import's pass
+    // wrote no start row, so without this its outcome left no trace at all.
+    await writeCompletionAudit(repoId, { error: err.message, dry_run: false }, { actor, actorName, sourceIp });
+    throw err;
+  } finally {
+    leaseRefresh.stop();
+    await releaseLease(repoId).catch((e) =>
+      logger.warn('OKF topic links: heartbeat clear failed: ' + e.message, { repo_id: repoId })
+    );
+    releaseRun(repoId);
   }
 }
 
@@ -1310,7 +1550,10 @@ async function runTopicLinkPass(repoDoc, { dryRun = false, actor, actorName, sou
   }
   const previousCursor = normalizeCursor(previous && previous.cursor);
   const resumable =
-    !!previous && (previous.status === 'running' || previous.status === 'failed') && previous.dry_run !== true;
+    !dryRun &&
+    !!previous &&
+    (previous.status === 'running' || previous.status === 'failed') &&
+    previous.dry_run !== true;
   const resuming = !!(resumable && previousCursor.batches.length > 0);
   const cursor = resuming ? previousCursor : emptyCursor();
   const startedAt = resuming ? previous.started_at || new Date().toISOString() : new Date().toISOString();
@@ -1343,12 +1586,25 @@ async function runTopicLinkPass(repoDoc, { dryRun = false, actor, actorName, sou
     batches_already_done: cursor.through,
     error: null
   };
-  await patchRunState(repoId, initial);
-  // The heartbeat starts with the run: a second process that reads this
-  // document now sees a live run and refuses to resume it.
-  await patchRunHeartbeat(repoId, { at: new Date().toISOString(), instance: INSTANCE_ID }).catch((e) =>
-    logger.warn('OKF topic links: heartbeat write failed: ' + e.message, { repo_id: repoId })
-  );
+  // The lease is TAKEN BEFORE the run state is published. The state says
+  // 'running', and a second instance that reads it must find a live lease
+  // beside it — the review round's finding: the state was published first,
+  // and in the window between the two writes a second instance saw a
+  // 'running' run with no lease, judged it dead and started a SECOND pass
+  // over the same corpus.
+  //
+  // A dry run publishes NO state and takes NO lease: a preview changes
+  // nothing (see the note above).
+  if (!dryRun) {
+    const taken = await takeLease(repoId, leaseValue());
+    if (!taken) {
+      const err = new Error('a topic-link run is already executing for this repository');
+      err.code = 'RUN_IN_FLIGHT';
+      err.status = 409;
+      throw err;
+    }
+    await patchRunState(repoId, initial);
+  }
   const state = { ...initial };
   let lastWrite = 0;
   // Progress writes are SERIALISED through one chain and the terminal state is
@@ -1360,6 +1616,11 @@ async function runTopicLinkPass(repoDoc, { dryRun = false, actor, actorName, sou
   // awaiting the chain before clearing `inflight` closes that window.
   let pending = Promise.resolve();
   const writeState = (patch) => {
+    // A dry run publishes NO state: a preview must not overwrite the run
+    // state of the interrupted REAL run it looked at (the review round's
+    // finding — the preview's terminal state destroyed that run's cursor, so
+    // the next real run re-asked every batch it had already paid for).
+    if (dryRun) return pending;
     pending = pending
       .then(() => patchRunState(repoId, patch))
       .catch((e) => logger.warn('OKF topic links: progress write failed: ' + e.message, { repo_id: repoId }));
@@ -1380,21 +1641,24 @@ async function runTopicLinkPass(repoDoc, { dryRun = false, actor, actorName, sou
     });
   };
   const runner = (async () => {
-    // The heartbeat: the run refreshes it while it lives, so another process
+    // The lease: the run refreshes it while it lives, so another instance
     // can tell a LIVE run from a dead one. Without it, a second replica
     // would read 'running', judge the run dead, and resume it — two passes
     // over the same concepts at once.
-    const heartbeat = setInterval(() => {
-      patchRunHeartbeat(repoId, { at: new Date().toISOString(), instance: INSTANCE_ID }).catch((e) =>
-        logger.warn('OKF topic links: heartbeat write failed: ' + e.message, { repo_id: repoId })
-      );
-    }, HEARTBEAT_INTERVAL_MS);
-    if (heartbeat.unref) heartbeat.unref(); // never hold the process open
+    const leaseRefresh = startLeaseRefresh(repoId);
     try {
-      const result = await authorRepoTopicLinks(repoDoc, { onProgress, dryRun, actor, cursor });
+      const result = await authorRepoTopicLinks(repoDoc, {
+        onProgress,
+        dryRun,
+        actor,
+        cursor,
+        isFenced: leaseRefresh.isFenced
+      });
       await pending; // the terminal state is durable before the run stops
-      // #2196 — the completion evidence, including the fail-soft tally.
-      await writeCompletionAudit(repoId, result, { actor, actorName, sourceIp });
+      // #2196 — the completion evidence, including the fail-soft tally and the
+      // run's identity (a repository can carry several completion rows, and a
+      // reader must be able to tell which one belongs to which run).
+      await writeCompletionAudit(repoId, result, { actor, actorName, sourceIp, startedAt });
       return result;
     } catch (err) {
       logger.error('OKF topic links run failed: ' + err.message, { repo_id: repoId });
@@ -1406,15 +1670,33 @@ async function runTopicLinkPass(repoDoc, { dryRun = false, actor, actorName, sou
         code: err.code || 'TOPIC_LINK_RUN_FAILED',
         finished_at: new Date().toISOString()
       });
+      // #2196 — the completion evidence on the FAILURE path too. The start row
+      // is written before the run does any work, so a run that died left a
+      // start with no outcome — and the tally the row exists to carry was
+      // lost exactly for the runs that needed it.
+      await writeCompletionAudit(
+        repoId,
+        {
+          ...state,
+          dry_run: !!dryRun,
+          error: err.message,
+          code: err.code || 'TOPIC_LINK_RUN_FAILED'
+        },
+        { actor, actorName, sourceIp, startedAt }
+      );
       return null;
     } finally {
-      clearInterval(heartbeat);
-      // The heartbeat is cleared with the run: a finished run must not look
-      // alive for the next minute and block the operator's next start.
-      await patchRunHeartbeat(repoId, null).catch((e) =>
+      leaseRefresh.stop();
+      // The lease is released with the run — OURS ONLY. A finished run must
+      // not look alive for the next minute and block the operator's next
+      // start, and it must not erase the lease of a pass that took over from
+      // it (the review round's finding: an unconditional release let a
+      // finishing run wipe a live lease, and a third instance could then
+      // resume a running pass).
+      await releaseLease(repoId).catch((e) =>
         logger.warn('OKF topic links: heartbeat clear failed: ' + e.message, { repo_id: repoId })
       );
-      inflight.delete(repoId);
+      releaseRun(repoId);
     }
   })();
   runner.catch(() => {}); // the runner never rejects; belt-and-braces
@@ -1438,7 +1720,18 @@ async function getTopicLinkRunState(repoDoc) {
   // same interruption the suite runner sweeps) — report it honestly rather
   // than showing a spinner that never resolves.
   if (s.status === 'running' && !inflight.has(repoDoc.repo_id)) {
-    return { ...rest, status: 'failed', error: 'the run was interrupted before it finished' };
+    // …but the run may be alive in ANOTHER instance, and the in-process flag
+    // cannot see it. The lease says so — and the lease never leaves the
+    // server (the projected document the caller handed in does not carry it),
+    // so it is read from the store, where it lives. Without this the poll
+    // reported a LIVE run as interrupted (the review round's finding), and
+    // the operator was told to start a run that was already running.
+    const stored = await readRunState(repoDoc.repo_id);
+    const lease = liveHeartbeat(stored.heartbeat);
+    const aliveElsewhere = !!lease && lease.instance !== INSTANCE_ID;
+    if (!aliveElsewhere) {
+      return { ...rest, status: 'failed', error: 'the run was interrupted before it finished' };
+    }
   }
   return rest;
 }
@@ -1446,11 +1739,19 @@ async function getTopicLinkRunState(repoDoc) {
 module.exports = {
   LINK_TYPES,
   RUN_STATE_AQL,
+  // The LEASE statements — exported so the suite can pin the date function
+  // they use (the deployed ArangoDB has only the ones the repo already uses;
+  // see the live catch of 2026-11-29 in the service's own comment).
+  LEASE_TAKE_AQL,
+  LEASE_REFRESH_AQL,
+  LEASE_RELEASE_AQL,
   REPOS_COLLECTION,
   // The lease holder — exported so the test suite can prove that a lease held
   // by THIS instance is void and that a foreign one is not.
   INSTANCE_ID,
   authorRepoTopicLinks,
+  // The IMPORT path's pass, under the same guards the editor's start uses.
+  authorRepoTopicLinksGuarded,
   startTopicLinkRun,
   getTopicLinkRunState,
   // pure, exported for unit tests

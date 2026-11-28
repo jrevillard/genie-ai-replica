@@ -138,6 +138,47 @@ while dropping links. The live proof is the `smoke-1-8g-p-resume.js`
 harness, which kills the service mid-pass and asserts the resumed run
 re-asks only what is missing.
 
+### The SECOND review round — the lease as a protocol
+
+The first round made the lease a liveness signal. The second round
+(`/security-review` + `/code-review` again, on the whole diff) read it as
+what it had become — a **protocol between two writers** — and found five
+places where the protocol was not honoured:
+
+- **The lease had no owner.** The first draft cleared the lease
+  unconditionally, so a pass that finished (or woke up after a stall) erased
+  the lease of the pass that had taken over from it — and the protection was
+  gone. The lease now has three writes and three ownership rules: **TAKE**
+  (free, ours, or stale), **REFRESH** (ours only — and a refresh that finds
+  a foreign lease means the lease was taken over, so the pass is FENCED
+  instead of writing over the new holder's run), **RELEASE** (ours only).
+- **The state was published BEFORE the lease was taken.** The state says
+  'running'; a second instance that read it in the window between the two
+  writes found a running run with no lease beside it, judged it dead, and
+  started a SECOND pass over the same corpus. The lease is taken first now.
+- **A dry run published state.** The preview overwrote the interrupted REAL
+  run's state — cursor included — so the next real run found a finished run,
+  started fresh, and re-asked every batch the operator had already paid for.
+  A dry run now publishes nothing and takes no lease.
+- **The READ path could not see another instance's run.** The poll reads the
+  repository document, which does not carry the lease, and the in-process
+  flag cannot see another replica — so a LIVE run was reported as
+  interrupted, and the operator was told to start a run that was already
+  running. The read path now consults the lease from the store.
+- **The IMPORT path ran the pass with NO guard at all.** The import runs the
+  pass too, and it ran it with no in-process slot, no lease and no audit
+  row — so an editor start could run a second pass over the same concepts
+  while the import's pass was writing them, and (the write being per batch)
+  the two passes could lose each other's links. The mechanism added to
+  prevent a second writer did not cover the path that runs the pass in
+  production. The import now calls the GUARDED pass.
+
+Two more defects surfaced in the same round, both visible only in the
+counters: a proposal whose SOURCE did not resolve was counted as `proposed`
+before the reduce dropped it (the counter drifted from what the model
+actually proposed), and the completion audit row did not carry the failure —
+a run that died left a row reading like a clean success.
+
 ### What the LIVE proof caught that the unit suite could not
 
 The harness is the only thing that can kill the service mid-pass, and it
@@ -163,23 +204,37 @@ caught three defects that no mock would have:
   that mistake — the same live-500 shape the okf-server suite already
   documents for `concept-meta-service` (2026-09-12).
 
+The SECOND round's live proof (the lease harness) caught a fourth one, and
+the sharpest of the four — the unit suite could not have seen it, because no
+mock parses AQL:
+
+- **The lease's staleness test used a date function the database does not
+  have.** `DATE_PARSE()` does not exist in ArangoDB 3.12.4 — the live log
+  answered "usage of unknown function 'DATE_PARSE()'", so every start that
+  reached the lease threw and the editor answered **500** (the lease harness's
+  first half passed — a foreign lease is refused BEFORE the lease is taken —
+  and the second half, which reaches it, failed with a 500). The statement
+  now uses `DATE_TIMESTAMP()`, the function the repository's own settle lease
+  uses (`lifecycle-service`); `DATE_TIMESTAMP` on an unreadable timestamp
+  answers `null`, which is the same "unreadable = stale" rule the first
+  draft meant. The lesson is recorded in the service's own comment: a date
+  function must not be introduced on the assumption that a newer database
+  has it.
+
 ## Known limits (stated, not hidden)
 
 - **The lease's freshness is measured against the local clock.** A replica
   whose clock runs slow would make its own live lease look stale, and the
   start would resume a run that is still going. The compose and Swarm
   deployments share one host's clock; Kubernetes nodes are NTP-synced.
-- **The READ path reports a run owned by another instance as interrupted.**
-  The poll asks the process that serves it, and a process that does not own
-  the run cannot see it running. That is the pre-existing behaviour of the
-  poll (it reads the repository document), and it is wrong only in a
-  multi-replica deployment — the same one the lease exists for. The start
-  path — the one that can cause damage — consults the lease ✓.
 - **A lease with no holder is refused.** Only this build writes leases, and
   it always names the holder; a holder-less lease can only come from a
   corrupted document, and an unidentified live holder is treated as foreign
   (the two mistakes are not symmetric: a refusal costs one lease window, a
-  mistaken resume costs a second pass over the same concepts).
+  mistaken resume costs a second pass over the same concepts). A lease whose
+  TIMESTAMP cannot be read is the other way round: it cannot be shown to be
+  fresh, and the statement treats it as stale — the same rule the
+  `DATE_TIMESTAMP(...) == null` disjunct expresses.
 
 ## The visible delta
 
@@ -192,9 +247,11 @@ corpus moved under it says how many batches were asked again.
 
 ## Verification
 
-- okf-server: the topic-link suite 67/67, the full suite 2658/2658 green
-  with coverage at or above origin/main on all four metrics
-  (88.85 / 76.19 / 89.85 / 90.32 against 88.66 / 76 / 89.68 / 90.14).
+- okf-server: the topic-link suite 85/85, the full suite 2676/2676 green
+  with coverage ABOVE origin/main on all four metrics
+  (88.93 / 76.27 / 89.94 / 90.39 against 88.66 / 76 / 89.68 / 90.14) — and
+  above the wave's own first commit on all four (88.85 / 76.20 / 89.85 /
+  90.32, measured on the same tree with the same command).
 - frontend: the Validate panel suite, the locale-consistency contract and
   the OKF-surface i18n contract all green; the full suite 4690/4690 with
   coverage equal to origin/main on all four metrics
@@ -202,17 +259,24 @@ corpus moved under it says how many batches were asked again.
 - The three new i18n keys in all 14 locales.
 - ESLint and Prettier clean on every changed file; `npm audit` unchanged
   (the wave adds no dependency).
-- The live proof (`smoke-1-8g-p-resume.js`, 2026-11-28, GREEN): the pass
-  armed (202), reached 2 batches, the service was KILLED, the read path
-  reported the dead run as failed, the next start RESUMED it (202,
-  `resumed: true`, the ORIGINAL start time), the resumed pass finished
-  (7/7) with `batches_skipped: 2` — the two batches done before the kill
-  were not asked again — and the completion audit row carried the tally
+- The live proof (`smoke-1-8g-p-resume.js`, 2026-11-28 and again on
+  2026-11-29 after the second round, GREEN both times): the pass armed
+  (202), reached 2 batches, the service was KILLED, the read path reported
+  the dead run as failed, the next start RESUMED it (202, `resumed: true`,
+  the ORIGINAL start time), the resumed pass finished (19/19) with
+  `batches_skipped: 2` — the two batches done before the kill were not asked
+  again — and the completion audit row carried the tally
   (`batches_skipped: 2`, `dry_run: false`).
+- The LEASE, live (`smoke-1-8g-p-lease.js`, 2026-11-29, GREEN): a lease
+  held by ANOTHER instance refuses the start (409 `RUN_IN_FLIGHT`), and a
+  lease held by THIS instance is void — the start is ACCEPTED (202). The
+  first run of this harness FAILED (the second half, 500) and caught the
+  `DATE_PARSE` defect above; the second run is green.
 - The write path, live (`smoke-1-8g-p.js` against a disposable clone whose
-  links were cleared so the pass met an EMPTY graph, 2026-11-28, GREEN):
-  `written=6 of proposed=13` — the per-batch write landed its links ✓ —
-  the editor projection rose from 0 to 6 edges over 3 pages, the links are
-  born in `frontmatter.links[]`, the second pass wrote nothing (the
-  idempotency check), and the job record and the completion audit row agreed
-  on the tally and on the written count.
+  links were cleared so the pass met an EMPTY graph, 2026-11-28 and again on
+  2026-11-29, GREEN both times): `written=81 of proposed=188` — the
+  per-batch write landed its links ✓ — the editor projection rose from 0 to
+  81 edges over 46 pages, the links are born in `frontmatter.links[]`, the
+  second pass wrote no duplicate edge (the idempotency check), and the job
+  record and the completion audit row agreed on the tally and on the written
+  count.

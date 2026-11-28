@@ -54,7 +54,22 @@ const concept = (id, title, extra = {}) => ({ concept_id: id, title, summary: ''
  * suite that was green all along. Every query mock in this file goes through
  * this helper, so the shape is the driver's shape.
  */
-const queryMock = (handler) => jest.fn(async (q, bind) => handler(q, bind));
+const queryMock = (handler) =>
+  jest.fn(async (q, bind) => {
+    // The LEASE writes are answered with a row: the service reads from the
+    // result whether the lease is still OURS (the take succeeded / the
+    // refresh found our lease). A mock that answered them with no rows
+    // would make every start look like a refused one. The handler still runs
+    // first — a handler that throws (the failing-heartbeat test) fails the
+    // write for real.
+    if (String(q).includes('UPDATE doc WITH { topic_links_heartbeat')) {
+      const rows = await handler(q, bind);
+      const leaseRows =
+        rows && Array.isArray(rows.leaseRows) ? rows.leaseRows : [{ topic_links_heartbeat: (bind && bind.hb) || null }];
+      return { all: async () => leaseRows };
+    }
+    return handler(q, bind);
+  });
 
 describe('topic-link-authoring-service — genericity', () => {
   it('exposes a relation vocabulary that is meaningful for any subject matter', () => {
@@ -1209,12 +1224,17 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
 
     it('the heartbeat is best-effort — a failing heartbeat never fails the run', async () => {
       // The heartbeat is a liveness signal, not the run. If its write fails,
-      // the run carries on — and the failure is logged, not swallowed.
+      // the run carries on — and the failure is logged, not swallowed. The
+      // REFRESH fails here (the renewal of a lease that is already ours); the
+      // take still succeeds, so the run starts.
       jest.useFakeTimers();
       db.getConnection.mockResolvedValue({
         query: queryMock((q, bind) => {
           if (String(q).includes('okf_concepts_meta')) return { all: async () => rows };
-          if (String(q).includes('UPDATE doc WITH { topic_links_heartbeat')) throw new Error('heartbeat down');
+          if (
+            String(q).includes('doc.topic_links_heartbeat != null && doc.topic_links_heartbeat.instance == @instance')
+          )
+            throw new Error('heartbeat down');
           if (String(q).includes('RETURN { topic_links:')) return { all: async () => [runState] };
           if (bind && bind.patch) written.push({ ...bind.patch });
           return { all: async () => [] };
@@ -1244,6 +1264,378 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
       expect(res.batches_failed).toBeGreaterThan(0);
       expect(res.concepts_unlinked).toBeGreaterThan(0);
       expect(res.cursor.batches).toEqual([]);
+    });
+  });
+
+  // The SECOND review round (2026-11-28). Every finding below was traced
+  // against the code and fixed; these tests pin the fixes at the boundary
+  // that owns them.
+  describe('the second review round — the lease owns the run, and the state follows it', () => {
+    it('a DRY RUN publishes NO state and takes NO lease — the interrupted real run keeps its cursor', async () => {
+      // The preview used to publish the run state: its terminal state
+      // replaced the interrupted REAL run's state — cursor included — so the
+      // next real run found a finished run, started fresh and re-asked every
+      // batch the operator had already paid for.
+      runState = {
+        topic_links: {
+          status: 'running',
+          started_at: '2026-11-26T00:00:00.000Z',
+          cursor: { batches: [[0, 'k0']] }
+        },
+        heartbeat: null
+      };
+      const seen = [];
+      db.getConnection.mockResolvedValue({
+        query: queryMock((q, bind) => {
+          if (String(q).includes('okf_concepts_meta')) return { all: async () => rows };
+          if (String(q).includes('RETURN { topic_links:')) return { all: async () => [runState] };
+          if (String(q).includes('UPDATE doc WITH { topic_links_heartbeat')) {
+            seen.push('lease');
+            return { all: async () => [{}] };
+          }
+          if (bind && bind.patch) {
+            seen.push('state');
+            written.push({ ...bind.patch });
+          }
+          return { all: async () => [] };
+        })
+      });
+      const run = await svc.startTopicLinkRun({ repo_id: 'r1' }, { dryRun: true });
+      expect(run.resumed).toBe(false);
+      expect(written).toEqual([]); // NO state was published
+      expect(seen).not.toContain('lease'); // NO lease was taken
+    });
+
+    it('the lease is TAKEN before the run state is published — a second instance never sees a running run with no lease', async () => {
+      // The state says 'running' and a second instance reads it. If the lease
+      // is not beside it yet, that instance judges the run dead and starts a
+      // SECOND pass over the same corpus. The two writes have an order, and
+      // the order is the guard.
+      const order = [];
+      db.getConnection.mockResolvedValue({
+        query: queryMock((q, bind) => {
+          if (String(q).includes('okf_concepts_meta')) return { all: async () => rows };
+          if (String(q).includes('RETURN { topic_links:')) return { all: async () => [runState] };
+          if (String(q).includes('UPDATE doc WITH { topic_links_heartbeat')) {
+            order.push('lease');
+            return { all: async () => [{}] };
+          }
+          if (bind && bind.patch) {
+            order.push('state');
+            written.push({ ...bind.patch });
+          }
+          return { all: async () => [] };
+        })
+      });
+      await svc.startTopicLinkRun({ repo_id: 'r1' });
+      expect(order[0]).toBe('lease');
+      expect(order).toContain('state');
+    });
+
+    it("the lease RELEASE carries the ownership predicate — a finishing pass cannot erase another instance's lease", async () => {
+      // The release used to clear the lease unconditionally: a pass that
+      // finished (or woke up after a stall) wiped the lease of the pass that
+      // had taken over from it — and the protection was gone, so a third
+      // instance could resume a running pass. The predicate is the contract
+      // between the two writers, and it lives in the query the store sees.
+      const queries = [];
+      db.getConnection.mockResolvedValue({
+        query: queryMock((q, bind) => {
+          queries.push(String(q));
+          if (String(q).includes('okf_concepts_meta')) return { all: async () => rows };
+          if (String(q).includes('RETURN { topic_links:')) return { all: async () => [runState] };
+          if (bind && bind.patch) written.push({ ...bind.patch });
+          return { all: async () => [] };
+        })
+      });
+      await svc.startTopicLinkRun({ repo_id: 'r1' });
+      for (let i = 0; i < 40 && !queries.some((q) => q.includes('topic_links_heartbeat: null')); i += 1) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      const releases = queries.filter((q) => q.includes('UPDATE doc WITH { topic_links_heartbeat: null }'));
+      expect(releases.length).toBeGreaterThan(0);
+      for (const q of releases) {
+        expect(q).toContain('topic_links_heartbeat.instance == @instance');
+      }
+    });
+
+    it('the lease statements use only the date functions the DEPLOYED database has', () => {
+      // The live catch of 2026-11-29: the lease's staleness test used
+      // DATE_PARSE(), which ArangoDB 3.12.4 does NOT have ("usage of unknown
+      // function") — so every start that reached the lease threw and the
+      // editor answered 500. The repository's own settle lease
+      // (lifecycle-service) uses DATE_TIMESTAMP + DATE_NOW, and those ARE
+      // available: a NEW date function must not be introduced on the
+      // assumption that a newer database has it. No unit test can prove the
+      // deployed database's function set — this pins the vocabulary, and the
+      // live harness proves the statement itself.
+      const KNOWN = ['DATE_NOW', 'DATE_TIMESTAMP'];
+      for (const aql of [svc.LEASE_TAKE_AQL, svc.LEASE_REFRESH_AQL, svc.LEASE_RELEASE_AQL]) {
+        const used = [...String(aql).matchAll(/DATE_[A-Z_]+/g)].map((m) => m[0]);
+        for (const fn of used) {
+          expect(KNOWN).toContain(fn);
+        }
+      }
+    });
+
+    it('the READ path reports a run that is alive in ANOTHER instance as running', async () => {
+      // The in-process flag cannot see another replica's run, and the lease
+      // never leaves the server — so the poll has to read the lease from the
+      // store. Without that, the poll reported a LIVE run as interrupted and
+      // the operator was told to start a run that was already running.
+      runState = {
+        topic_links: { status: 'running' },
+        heartbeat: { at: new Date().toISOString(), instance: 'another-instance' }
+      };
+      const state = await svc.getTopicLinkRunState({ repo_id: 'r1', topic_links: runState.topic_links });
+      expect(state.status).toBe('running');
+      expect(state.error).toBeUndefined();
+    });
+
+    it('the READ path still reports a DEAD run as interrupted', async () => {
+      runState = { topic_links: { status: 'running' }, heartbeat: null };
+      const state = await svc.getTopicLinkRunState({ repo_id: 'r1', topic_links: runState.topic_links });
+      expect(state.status).toBe('failed');
+      expect(state.error).toMatch(/interrupted/);
+    });
+
+    it('the READ path reports NOTHING for a repository that never ran a pass', async () => {
+      // The poll target is null until the first run: there is no state to
+      // report, and a zeroed state would read like a run that failed.
+      const state = await svc.getTopicLinkRunState({ repo_id: 'r1' });
+      expect(state).toBeNull();
+    });
+
+    it("a pass whose lease was TAKEN OVER stops — it writes nothing over the new holder's run", async () => {
+      // The lease is a protocol with an owner. A pass that was stalled long
+      // enough for another instance to take the lease over must NOT wake up
+      // and write its batches over the new holder's run — and it must STOP,
+      // not limp through the remaining batches burning assistant calls whose
+      // results it will refuse to write.
+      await expect(svc.authorRepoTopicLinks({ repo_id: 'r1' }, { isFenced: () => true })).rejects.toThrow(
+        /lease was taken over/
+      );
+      expect(conceptMeta.patchConceptFields).not.toHaveBeenCalled();
+    });
+
+    it('the IMPORT path claims the in-process slot — a second pass over the same repository is refused', async () => {
+      // The import runs the pass too, and it used to run it with NO guard at
+      // all: no in-process slot, no lease. An editor start could then run a
+      // SECOND pass over the same concepts while the import's pass was
+      // writing them — and the write is per batch, so the two passes could
+      // lose each other's links.
+      const first = svc.authorRepoTopicLinksGuarded({ repo_id: 'r1' }, { actor: 'importer' });
+      await expect(svc.authorRepoTopicLinksGuarded({ repo_id: 'r1' }, { actor: 'editor' })).rejects.toThrow(
+        /already executing/
+      );
+      await first;
+    });
+
+    it("the IMPORT path takes the lease under THIS instance — the guard is the same one the editor's start uses", async () => {
+      const leaseWrites = [];
+      db.getConnection.mockResolvedValue({
+        query: queryMock((q, bind) => {
+          if (String(q).includes('okf_concepts_meta')) return { all: async () => rows };
+          if (String(q).includes('RETURN { topic_links:')) return { all: async () => [runState] };
+          if (String(q).includes('UPDATE doc WITH { topic_links_heartbeat')) {
+            leaseWrites.push(bind);
+            return { all: async () => [{}] };
+          }
+          if (bind && bind.patch) written.push({ ...bind.patch });
+          return { all: async () => [] };
+        })
+      });
+      await svc.authorRepoTopicLinksGuarded({ repo_id: 'r1' }, { actor: 'importer' });
+      expect(leaseWrites.length).toBeGreaterThan(0);
+      for (const bind of leaseWrites) {
+        expect(bind.instance).toBe(svc.INSTANCE_ID);
+        if (bind.hb) expect(bind.hb.instance).toBe(svc.INSTANCE_ID);
+      }
+    });
+
+    it('a run that dies writes the completion row — the outcome is not lost', async () => {
+      // The start row is written before the run does any work, so a run that
+      // died left a start with no outcome — and the tally the row exists to
+      // carry was lost exactly for the runs that needed it.
+      const audit = require('../services/audit-service');
+      audit.writeAudit.mockClear();
+      db.getConnection.mockResolvedValue({
+        query: queryMock((q, bind) => {
+          if (String(q).includes('okf_concepts_meta')) throw new Error('arango down');
+          if (String(q).includes('RETURN { topic_links:')) return { all: async () => [runState] };
+          if (bind && bind.patch) written.push({ ...bind.patch });
+          return { all: async () => [] };
+        })
+      });
+      await svc.startTopicLinkRun({ repo_id: 'r1' });
+      for (let i = 0; i < 40 && !written.some((w) => w.status === 'failed'); i += 1) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      await new Promise((r) => setTimeout(r, 40));
+      const row = audit.writeAudit.mock.calls.find((c) => c[0].action === 'repo.topic_links.complete');
+      expect(row).toBeTruthy();
+      expect(row[0].details.error).toContain('arango down');
+    });
+
+    it('the completion row names the run it belongs to — a repository can carry several', async () => {
+      const audit = require('../services/audit-service');
+      audit.writeAudit.mockClear();
+      const run = await svc.startTopicLinkRun({ repo_id: 'r1' });
+      for (let i = 0; i < 40 && !written.some((w) => w.status === 'done'); i += 1) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      await new Promise((r) => setTimeout(r, 40));
+      const row = audit.writeAudit.mock.calls.find((c) => c[0].action === 'repo.topic_links.complete');
+      expect(row).toBeTruthy();
+      expect(row[0].details.run_started_at).toBe(run.started_at);
+    });
+
+    it('the IMPORT path writes its completion row on the failure path too — its outcome left no trace otherwise', async () => {
+      const audit = require('../services/audit-service');
+      audit.writeAudit.mockClear();
+      db.getConnection.mockResolvedValue({
+        query: queryMock((q, bind) => {
+          if (String(q).includes('okf_concepts_meta')) throw new Error('arango down');
+          if (String(q).includes('RETURN { topic_links:')) return { all: async () => [runState] };
+          if (bind && bind.patch) written.push({ ...bind.patch });
+          return { all: async () => [] };
+        })
+      });
+      await expect(svc.authorRepoTopicLinksGuarded({ repo_id: 'r1' }, { actor: 'importer' })).rejects.toThrow(
+        /arango down/
+      );
+      const row = audit.writeAudit.mock.calls.find((c) => c[0].action === 'repo.topic_links.complete');
+      expect(row).toBeTruthy();
+      expect(row[0].details.error).toContain('arango down');
+    });
+
+    it("a pass is refused when the lease cannot be taken — the editor's start AND the import's pass", async () => {
+      // The read path refuses a live foreign lease before the run starts. If
+      // the lease is taken between that read and the take, the TAKE itself
+      // must refuse — otherwise the pass starts on top of the other
+      // instance's run. Both entry points go through the same take.
+      db.getConnection.mockResolvedValue({
+        query: queryMock((q, bind) => {
+          if (String(q).includes('okf_concepts_meta')) return { all: async () => rows };
+          if (String(q).includes('RETURN { topic_links:')) return { all: async () => [runState] };
+          if (String(q).includes('UPDATE doc WITH { topic_links_heartbeat')) {
+            // The lease is held, live, by another instance: the take matches
+            // no row.
+            return { all: async () => [], leaseRows: [] };
+          }
+          if (bind && bind.patch) written.push({ ...bind.patch });
+          return { all: async () => [] };
+        })
+      });
+      await expect(svc.startTopicLinkRun({ repo_id: 'r1' })).rejects.toThrow(/already executing/);
+      await expect(svc.authorRepoTopicLinksGuarded({ repo_id: 'r1' }, { actor: 'importer' })).rejects.toThrow(
+        /already executing/
+      );
+    });
+
+    it('a running pass whose lease was TAKEN OVER is fenced — the refresh detects the takeover', async () => {
+      // The refresh is how a takeover is DETECTED: the lease is no longer
+      // ours, so another instance owns the run now. The pass must stop — the
+      // fence is checked before every batch write, and the takeover ends the
+      // pass instead of being carried on.
+      jest.useFakeTimers();
+      let releaseLlm;
+      const gate = new Promise((resolve) => {
+        releaseLlm = resolve;
+      });
+      http.post.mockImplementation(async () => {
+        await gate;
+        return answered([{ from: 'D1', to: 'P1', type: 'is_a', label: 'x' }]);
+      });
+      db.getConnection.mockResolvedValue({
+        query: queryMock((q, bind) => {
+          if (String(q).includes('okf_concepts_meta')) return { all: async () => rows };
+          if (String(q).includes('RETURN { topic_links:')) return { all: async () => [runState] };
+          if (
+            String(q).includes('doc.topic_links_heartbeat != null && doc.topic_links_heartbeat.instance == @instance')
+          ) {
+            // The refresh finds NO lease of ours — it was taken over.
+            return { all: async () => [], leaseRows: [] };
+          }
+          if (bind && bind.patch) written.push({ ...bind.patch });
+          return { all: async () => [] };
+        })
+      });
+      await svc.startTopicLinkRun({ repo_id: 'r1' });
+      // The runner starts detached, so its lease timer is created a tick or
+      // two after the start returned. Let it exist, then fire the refresh.
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+      jest.advanceTimersByTime(11000);
+      // Let the refresh's promise chain settle: the takeover is detected in
+      // a microtask, not in the timer callback itself.
+      for (let i = 0; i < 20; i += 1) await Promise.resolve();
+      // The next beat finds the pass fenced and skips it — a fenced pass
+      // does not keep asking the store whether it still owns the lease.
+      jest.advanceTimersByTime(11000);
+      for (let i = 0; i < 20; i += 1) await Promise.resolve();
+      releaseLlm();
+      jest.useRealTimers();
+      for (let i = 0; i < 40 && !written.some((w) => w.status === 'failed'); i += 1) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      const failed = written.find((w) => w.status === 'failed');
+      expect(failed).toBeTruthy();
+      expect(failed.error).toMatch(/lease was taken over/);
+      // …and nothing was written over the new holder's run.
+      expect(conceptMeta.patchConceptFields).not.toHaveBeenCalled();
+    });
+
+    it("the run's best-effort writes never fail the run — a flaky store does not leave a run hanging", async () => {
+      // Two writes are best-effort: the progress state and the completion
+      // audit row. Each failure is logged, never fatal. A run that lost them
+      // must still END — otherwise a flaky store turns into a run that never
+      // finishes and a lease nobody releases.
+      const audit = require('../services/audit-service');
+      audit.writeAudit.mockClear();
+      audit.writeAudit.mockRejectedValue(new Error('audit down'));
+      let patches = 0;
+      db.getConnection.mockResolvedValue({
+        query: queryMock((q, bind) => {
+          if (String(q).includes('okf_concepts_meta')) return { all: async () => rows };
+          if (String(q).includes('RETURN { topic_links:')) return { all: async () => [runState] };
+          if (bind && bind.patch) {
+            patches += 1;
+            // The FIRST write is the run's start state — it lands. The
+            // progress and terminal writes fail: the store is flaky.
+            if (patches > 1) throw new Error('state write down');
+            written.push({ ...bind.patch });
+          }
+          return { all: async () => [] };
+        })
+      });
+      await svc.startTopicLinkRun({ repo_id: 'r1' });
+      for (let i = 0; i < 40 && !audit.writeAudit.mock.calls.length; i += 1) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      // The run reached its completion step — the failing writes did not stop
+      // it, and the row it tried to write carries the run's real outcome.
+      const call = audit.writeAudit.mock.calls.find((c) => c[0].action === 'repo.topic_links.complete');
+      expect(call).toBeTruthy();
+      expect(call[0].details.written).toBeGreaterThan(0);
+    });
+
+    it("the IMPORT path's lease release is best-effort — a failing release does not fail the pass", async () => {
+      db.getConnection.mockResolvedValue({
+        query: queryMock((q, bind) => {
+          if (String(q).includes('okf_concepts_meta')) return { all: async () => rows };
+          if (String(q).includes('RETURN { topic_links:')) return { all: async () => [runState] };
+          if (
+            String(q).includes('doc.topic_links_heartbeat != null && doc.topic_links_heartbeat.instance == @instance')
+          ) {
+            throw new Error('lease write down');
+          }
+          if (bind && bind.patch) written.push({ ...bind.patch });
+          return { all: async () => [] };
+        })
+      });
+      const res = await svc.authorRepoTopicLinksGuarded({ repo_id: 'r1' }, { actor: 'importer' });
+      // The pass produced its result — the failing release did not swallow it.
+      expect(res.written).toBeGreaterThan(0);
     });
   });
 

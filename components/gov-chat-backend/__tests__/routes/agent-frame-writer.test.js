@@ -2451,3 +2451,40 @@ describe('POST /api/queries/stream — the pause projection (plan-3 Task 1)', ()
     expect(finalizeArg.agent_run.usage_record).toEqual(USAGE_RECORD);
   });
 });
+
+describe('POST /api/queries/stream — the run body plan leg', () => {
+  it('carries the request plan verbatim when the request names one', async () => {
+    setupAgentQuery();
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: answeredRunStream() });
+
+    await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'Book me a slot Tuesday' }],
+      plan: 'errand'
+    });
+
+    expect(axios.post).toHaveBeenCalledTimes(1);
+    const [, body] = axios.post.mock.calls[0];
+    // Forwarded verbatim — the core's RunRequestBody.plan names the
+    // pipeline; the BFF never re-derives it.
+    expect(body.plan).toBe('errand');
+  });
+
+  it('carries NO plan key on an ordinary question — the simple run, the wire unchanged', async () => {
+    setupAgentQuery();
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: answeredRunStream() });
+
+    await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'What is the tax rate?' }]
+    });
+
+    expect(axios.post).toHaveBeenCalledTimes(1);
+    const [, body] = axios.post.mock.calls[0];
+    // The wire truth: an absent key, never an always-present null — a plan
+    // the request did not name must not claim one (null would read as a
+    // caller-chosen "no pipeline" where absence means "ordinary run").
+    expect(JSON.parse(JSON.stringify(body)).plan).toBeUndefined();
+    expect(body.resume).toBeUndefined();
+  });
+});

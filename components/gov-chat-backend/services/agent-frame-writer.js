@@ -80,6 +80,11 @@ const { createWholeAnswerTranslator } = require('./translation/agentic-translati
  * @param {Function} params.handleStreamDone - The route's terminal writer
  *   (metadata frame → optional translation → finalize → done + end), REUSED
  *   verbatim so the terminal order is preserved by construction.
+ * @param {Object|null} [params.resume] - The pause-resume body
+ *   (`{continuation, decisions}`, §6.1) — present only on the decision
+ *   endpoint's resumed segment. Forwarded VERBATIM into the run body: the
+ *   continuation is the opaque signed string the BFF stored and never
+ *   opens (AD-12); absent on an ordinary run.
  */
 async function proxyAgentRun({
   res,
@@ -90,7 +95,8 @@ async function proxyAgentRun({
   targetLanguage,
   translator,
   streamStartTime,
-  handleStreamDone
+  handleStreamDone,
+  resume = null
 }) {
   // The EFFECTIVE timeout — resolved once here, so the deadline derivation
   // and the wire-level timeout (and the stream wall-clock bound below) all
@@ -312,7 +318,15 @@ async function proxyAgentRun({
     // always ANSWERS English, the run body never carries a language the run
     // should answer IN.
     language: wantsTranslation(targetLanguage) ? targetLanguage : null,
-    bearer
+    bearer,
+    // The plan leg: a request that names a pipeline carries it verbatim
+    // (the core's RunRequestBody.plan); absent on an ordinary question —
+    // the simple run, the key not written at all.
+    ...(queryData.plan !== undefined ? { plan: queryData.plan } : {}),
+    // The pause-resume body (§6.1): present only on the decision endpoint's
+    // resumed segment — the stored continuation and the one decision,
+    // forwarded verbatim (the BFF never opens the continuation).
+    ...(resume ? { resume } : {})
   };
 
   // ── the upstream call: admission (429) and configuration (503) surface as

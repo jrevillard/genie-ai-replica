@@ -660,6 +660,187 @@ module.exports = (queryService) => {
     }
   });
 
+  /**
+   * @swagger
+   * "/api/queries/{queryId}/agent-pause/{pauseId}/decision":
+   *   post:
+   *     summary: Decide a paused agent turn
+   *     description: |
+   *       Records the caller's decision on the pause the turn persisted and
+   *       starts the resumed run, relaying its SSE stream back as the
+   *       response — the resumed run IS the response body, rendered by the
+   *       same client machinery a normal streamed answer uses.
+   *     tags: [Queries]
+   *     security:
+   *       - KeycloakOAuth2: ['openid']
+   *     parameters:
+   *       - in: path
+   *         name: queryId
+   *         required: true
+   *         schema:
+   *           type: string
+   *         description: ID of the paused turn's query.
+   *       - in: path
+   *         name: pauseId
+   *         required: true
+   *         schema:
+   *           type: string
+   *         description: ID of the pause being decided.
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/json:
+   *           schema:
+   *             type: object
+   *             required:
+   *               - decision
+   *             properties:
+   *               decision:
+   *                 type: object
+   *                 required:
+   *                   - call_index
+   *                 properties:
+   *                   call_index:
+   *                     type: integer
+   *                     description: The pending call the decision addresses.
+   *                   approve:
+   *                     type: boolean
+   *                     description: The approval kinds' decision.
+   *                   chosen_option:
+   *                     type: string
+   *                     description: The choice kinds' selected option.
+   *     responses:
+   *       200:
+   *         description: SSE stream of the resumed run.
+   *         content:
+   *           text/event-stream:
+   *             schema:
+   *               type: string
+   *       400:
+   *         description: The decision body is malformed (no call_index).
+   *       401:
+   *         description: Unauthenticated.
+   *       404:
+   *         description: |
+   *           The query does not exist, is owned by someone else, or names
+   *           no pause under the given id — the first two share one answer,
+   *           existence is never revealed.
+   *       409:
+   *         description: The pause was already decided (single use).
+   *       410:
+   *         description: The pause's minted lifetime has passed.
+   *       422:
+   *         description: |
+   *           The pause carries more pending calls than the one decision
+   *           this endpoint records (the core mints one call per pause).
+   *       502:
+   *         description: Agent service unavailable.
+   */
+  router.post('/:queryId/agent-pause/:pauseId/decision', async (req, res) => {
+    const streamStartTime = Date.now();
+    const userId = req.user?.iss_sub;
+    if (!userId) {
+      return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
+    }
+    const { queryId, pauseId } = req.params;
+    const { decision } = req.body || {};
+    if (!decision || typeof decision !== 'object' || Array.isArray(decision)) {
+      return res.status(400).json({ error: 'DECISION_REQUIRED', message: 'A decision object is required' });
+    }
+    if (!Number.isInteger(decision.call_index) || decision.call_index < 0) {
+      return res
+        .status(400)
+        .json({ error: 'DECISION_CALL_INDEX_REQUIRED', message: 'decision.call_index must be a non-negative integer' });
+    }
+
+    try {
+      // The refusals, in order and each with its reason, live on the
+      // service: ownership (a foreign query and a missing one share one
+      // 404), the pause's existence and its id match (one 404). The decision
+      // body's semantic pairing (approve vs chosen_option per pause kind)
+      // is the core's resume validation — the resumed run reports it
+      // honestly through the stream.
+      const pauseContext = await queryService.resolveAgentPause(queryId, userId, pauseId);
+
+      // The arity honesty: this endpoint records ONE decision, and the core
+      // mints one call per pause today. A pause carrying more pending calls
+      // is refused naming the arity — never silently deciding the first
+      // call of a set.
+      const pendingCalls = Array.isArray(pauseContext.pause.items) ? pauseContext.pause.items.length : 0;
+      if (pendingCalls > 1) {
+        return res.status(422).json({
+          error: 'PAUSE_ARITY_UNSUPPORTED',
+          message: `this endpoint records ONE decision and the pause carries ${pendingCalls} pending calls`
+        });
+      }
+
+      // The single-use write: ONE conditional UPDATE over the doc's pause
+      // block (decided != true, inside the minted lifetime) — its count
+      // decides recorded / already-decided / expired. It runs BEFORE the
+      // resumed run starts: the gate backstops the run.
+      const record = await queryService.recordAgentPauseDecision(queryId, pauseId, decision);
+      if (record.status === 'already_decided') {
+        return res
+          .status(409)
+          .json({ error: 'PAUSE_ALREADY_DECIDED', message: 'this pause was already decided — single use' });
+      }
+      if (record.status === 'expired') {
+        return res.status(410).json({
+          error: 'PAUSE_EXPIRED',
+          message: `the pause expired — its minted lifetime was ${record.lifetime_s} seconds`
+        });
+      }
+
+      // The resumed turn starts like a normal one: a fresh queries doc (the
+      // paused turn's doc keeps its paused outcome and the decided block),
+      // the ORIGINAL question and the stored plan replayed into the run
+      // body, and the SSE relayed back by the same frame machinery — the
+      // response IS the resumed run's stream. No language rides the decision
+      // request, so no translation legs arm: the resumed answer streams in
+      // the agent's answer language (English), like an untranslated turn.
+      const resumeQueryData = {
+        userId,
+        sessionId: pauseContext.sessionId,
+        messages: [{ role: 'user', content: pauseContext.question }],
+        context: {},
+        ...(pauseContext.plan !== undefined ? { plan: pauseContext.plan } : {})
+      };
+      const { queryId: resumedQueryId, authHeaders } = await queryService.initStreamQuery(
+        resumeQueryData,
+        { authorization: req.headers.authorization },
+        { skipFanoutCarrier: true }
+      );
+      await proxyAgentRun({
+        res,
+        queryService,
+        queryId: resumedQueryId,
+        queryData: resumeQueryData,
+        authHeaders,
+        targetLanguage: '',
+        translator: null,
+        streamStartTime,
+        handleStreamDone,
+        resume: { continuation: pauseContext.pause.continuation, decisions: [decision] }
+      });
+    } catch (error) {
+      logger.error(`Error deciding agent pause for query ${req.params.queryId}: ${error.message}`, {
+        stack: error.stack
+      });
+      if (res.headersSent) {
+        // The relay manages its own SSE/JSON contract once headers went out;
+        // there is nothing safe to write from here.
+        return;
+      }
+      if (error.statusCode === 401) {
+        res.status(401).json({ error: 'UNAUTHENTICATED', message: error.message });
+      } else if (error.statusCode && error.code) {
+        res.status(error.statusCode).json({ error: error.code, message: error.message });
+      } else {
+        res.status(500).json({ message: error.message });
+      }
+    }
+  });
+
   async function handleStreamDone(
     queryId,
     fullResponseText,

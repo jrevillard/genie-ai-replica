@@ -38,7 +38,15 @@ jest.mock('../../services/query-service', () => ({
   searchQueries: jest.fn(),
   getConversationsForQuery: jest.fn(),
   createConversationFromQuery: jest.fn(),
-  linkQueryToMessage: jest.fn()
+  linkQueryToMessage: jest.fn(),
+  resolveAgentPause: jest.fn(),
+  recordAgentPauseDecision: jest.fn(),
+  resolveFanoutPosture: jest.fn(),
+  buildAgentCallerContext: jest.fn(),
+  pickUserText: jest.fn(),
+  agentRunTurns: jest.fn(),
+  persistAgentRunStart: jest.fn(),
+  persistAgentRunOutcome: jest.fn()
 }));
 
 // Mock axios (used directly by query-routes for streaming)
@@ -154,6 +162,38 @@ beforeEach(() => {
   translationService.createMarkdownTranslator.mockImplementation((sourceLang, targetLang) => ({
     translate: jest.fn((content) => translationService.translateMarkdown(content, sourceLang, targetLang))
   }));
+  // The pieces the agentic relay (proxyAgentRun) reads off the injected
+  // service. Defaults mirror the real modules' fail-closed shapes; the tests
+  // that care about a specific posture override the return value.
+  queryService.resolveFanoutPosture.mockResolvedValue({
+    available: false,
+    mode: 'legacy',
+    engaged: false,
+    warnings: [],
+    postureUnknown: false,
+    authorizedGraphs: [],
+    authz: null,
+    stickyGraphs: [],
+    legacyGraph: 'GRAPH',
+    correlationId: null
+  });
+  queryService.buildAgentCallerContext.mockImplementation((queryData) => ({
+    user_id: queryData?.userId ?? '',
+    authorized_graph_names: [],
+    authorized_repos: [],
+    requested_labels: []
+  }));
+  queryService.pickUserText.mockImplementation((messages, explicit) => {
+    if (typeof explicit === 'string' && explicit.trim()) return explicit.trim();
+    const msgs = Array.isArray(messages) ? messages : [];
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i]?.role === 'user' && typeof msgs[i]?.content === 'string' && msgs[i].content.trim()) {
+        return msgs[i].content.trim();
+      }
+    }
+    return '';
+  });
+  queryService.agentRunTurns.mockReturnValue([]);
   process.env.OPEA_STREAMING = 'true';
 });
 
@@ -2713,5 +2753,240 @@ describe('SSE stream error mid-stream (story 2.4 — the close-guard contract)',
     expect(frames.find((f) => f.type === 'done')).toBeUndefined();
     // An empty answer is nothing to finalize: the doc stays unanswered.
     expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
+  });
+});
+
+// ============================================================
+// POST /:queryId/agent-pause/:pauseId/decision — the paused
+// turn's single-use decision endpoint. The service carries the
+// state (the persisted pause block on the queries doc); the route
+// owns the order: refuse → record → start the resumed run and
+// relay its SSE back as the response body.
+// ============================================================
+const { envelope, seamStream, USAGE_RECORD, GROUNDED_VERDICT } = require('../fixtures/agent-seam');
+
+// The stored pause block a decided pause reads back (the shape
+// agentPauseBlock persists — Task 1's finalize). The continuation is the
+// opaque signed string the BFF stores without opening (AD-12).
+const STORED_PAUSE = {
+  pause_id: 'pause-123',
+  kind: 'choice',
+  items: [{ tool: 'book_slot', label: 'Book the slot', argument_summary: '{"slot_id": "slot-b"}' }],
+  options: ['Monday 09:00', 'Tuesday 14:00'],
+  minted_at: 1764300000.5,
+  lifetime_s: 3600,
+  continuation: 'v1.opaque-signed-continuation.not-opened-by-the-bff',
+  decided: false
+};
+
+function setupPauseResolution(overrides = {}) {
+  queryService.resolveAgentPause.mockResolvedValue({
+    sessionId: 's1',
+    question: 'Book me a slot Tuesday',
+    plan: 'errand',
+    pause: { ...STORED_PAUSE, ...overrides }
+  });
+  queryService.recordAgentPauseDecision.mockResolvedValue({ status: 'recorded' });
+}
+
+// A full answered seam script for the resumed segment: the resumed run
+// streams exactly like a normal turn (the decision endpoint relays it).
+function resumedRunStream() {
+  return seamStream([
+    envelope('run_started', { question: 'Book me a slot Tuesday' }, { seq: 0 }),
+    envelope('text_message_started', { role: 'assistant' }, { seq: 1 }),
+    envelope('text_message_content', { text: 'Booked.' }, { seq: 2 }),
+    envelope('text_message_finished', {}, { seq: 3 }),
+    envelope('verdict', GROUNDED_VERDICT, { seq: 4 }),
+    envelope('run_finished', { outcome: 'answered' }, { seq: 5 }),
+    { usage_record: USAGE_RECORD }
+  ]);
+}
+
+describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
+  function authDecide(queryId, pauseId, body) {
+    return authPost(`/api/queries/${queryId}/agent-pause/${pauseId}/decision`, body);
+  }
+
+  const DECISION = { call_index: 0, approve: true };
+
+  it('refuses a foreign queryId with 404 and records nothing (existence never revealed)', async () => {
+    // The ownership refusal is the SERVICE's typed 404; the route's contract
+    // is the mapping plus the consequence: a refused caller consumes no
+    // single-use and never reaches the upstream.
+    const foreign = new Error('query not found');
+    foreign.statusCode = 404;
+    foreign.code = 'QUERY_NOT_FOUND';
+    queryService.resolveAgentPause.mockRejectedValue(foreign);
+
+    const response = await authDecide('q1', 'pause-123', { decision: DECISION });
+
+    expect(response.status).toBe(404);
+    expect(response.body.error).toBe('QUERY_NOT_FOUND');
+    expect(queryService.recordAgentPauseDecision).not.toHaveBeenCalled();
+    expect(axios.post).not.toHaveBeenCalled();
+  });
+
+  it('refuses a turn without a matching pause 404 (pause existence and id match share one answer)', async () => {
+    const notFound = new Error('no pending agent pause under that id on this query');
+    notFound.statusCode = 404;
+    notFound.code = 'PAUSE_NOT_FOUND';
+    queryService.resolveAgentPause.mockRejectedValue(notFound);
+
+    const response = await authDecide('q1', 'pause-other', { decision: DECISION });
+
+    expect(response.status).toBe(404);
+    expect(response.body.error).toBe('PAUSE_NOT_FOUND');
+    expect(queryService.recordAgentPauseDecision).not.toHaveBeenCalled();
+  });
+
+  it('refuses a second decision on the same pause 409 — single use through the turn state', async () => {
+    setupPauseResolution();
+    queryService.recordAgentPauseDecision.mockResolvedValue({ status: 'already_decided' });
+
+    const response = await authDecide('q1', 'pause-123', { decision: DECISION });
+
+    expect(response.status).toBe(409);
+    expect(response.body.error).toBe('PAUSE_ALREADY_DECIDED');
+    // The refusal happens BEFORE any run starts: the single-use gate
+    // backstops the run.
+    expect(axios.post).not.toHaveBeenCalled();
+  });
+
+  it('refuses an expired pause 410 naming the lifetime', async () => {
+    setupPauseResolution();
+    queryService.recordAgentPauseDecision.mockResolvedValue({ status: 'expired', lifetime_s: 3600 });
+
+    const response = await authDecide('q1', 'pause-123', { decision: DECISION });
+
+    expect(response.status).toBe(410);
+    expect(response.body.error).toBe('PAUSE_EXPIRED');
+    expect(response.body.message).toContain('3600');
+    expect(axios.post).not.toHaveBeenCalled();
+  });
+
+  it('refuses a multi-call pause with the honest arity error and records nothing', async () => {
+    // The core mints one call per pause today; a pause carrying more pending
+    // calls than the one decision this endpoint takes is refused, naming the
+    // arity — never silently deciding the first call.
+    setupPauseResolution({
+      items: [
+        { tool: 'book_slot', label: 'A', argument_summary: '{}' },
+        { tool: 'book_slot', label: 'B', argument_summary: '{}' }
+      ]
+    });
+
+    const response = await authDecide('q1', 'pause-123', { decision: DECISION });
+
+    expect(response.status).toBe(422);
+    expect(response.body.error).toBe('PAUSE_ARITY_UNSUPPORTED');
+    expect(response.body.message).toContain('2');
+    expect(queryService.recordAgentPauseDecision).not.toHaveBeenCalled();
+    expect(axios.post).not.toHaveBeenCalled();
+  });
+
+  it('refuses a decision body without a call_index 400', async () => {
+    const response = await authDecide('q1', 'pause-123', { decision: { approve: true } });
+
+    expect(response.status).toBe(400);
+    expect(queryService.resolveAgentPause).not.toHaveBeenCalled();
+  });
+
+  it('returns 401 when the request carries no authenticated user', async () => {
+    keycloakAuthMiddleware.authenticate.mockImplementation((req, res, next) => {
+      req.user = { _key: 'user-123' };
+      next();
+    });
+
+    const response = await authDecide('q1', 'pause-123', { decision: DECISION });
+
+    expect(response.status).toBe(401);
+    expect(response.body.error).toBe('UNAUTHENTICATED');
+  });
+
+  it('records the decision and starts the resumed run with the stored question, plan and continuation verbatim — the response IS the resumed stream', async () => {
+    setupPauseResolution();
+    queryService.initStreamQuery.mockResolvedValue({
+      queryId: 'q-resumed',
+      opeaUrl: 'http://chatqna:8888/v1/chatqna',
+      opeaPayload: { messages: [] },
+      authHeaders: { authorization: `Bearer ${validToken}` },
+      queryData: { userId: 'user-123', sessionId: 's1', messages: [], plan: 'errand' }
+    });
+    queryService.finalizeStreamQuery.mockResolvedValue(undefined);
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: resumedRunStream() });
+
+    const response = await authDecide('q1', 'pause-123', { decision: DECISION });
+
+    // The single-use write happened BEFORE the run started (the gate
+    // backstops the run, never the other way round).
+    expect(queryService.recordAgentPauseDecision).toHaveBeenCalledTimes(1);
+    expect(queryService.recordAgentPauseDecision).toHaveBeenCalledWith('q1', 'pause-123', DECISION);
+    expect(queryService.recordAgentPauseDecision.mock.invocationCallOrder[0]).toBeLessThan(
+      axios.post.mock.invocationCallOrder[0]
+    );
+
+    // The resumed turn is a NEW query doc started like a normal turn, with
+    // the ORIGINAL question and the stored plan replayed.
+    expect(queryService.initStreamQuery).toHaveBeenCalledTimes(1);
+    const [resumeData] = queryService.initStreamQuery.mock.calls[0];
+    expect(resumeData).toMatchObject({
+      userId: 'http://localhost:8080/realms/genie#user-123',
+      sessionId: 's1',
+      plan: 'errand',
+      messages: [{ role: 'user', content: 'Book me a slot Tuesday' }]
+    });
+
+    // The upstream run call carries the resume body VERBATIM: the stored
+    // continuation exactly as persisted (never parsed or re-serialized) and
+    // the one decision, beside the original question and the plan.
+    expect(axios.post).toHaveBeenCalledTimes(1);
+    const [url, runBody] = axios.post.mock.calls[0];
+    expect(url).toBe('http://agent-service:8010/v1/runs');
+    expect(runBody.question).toBe('Book me a slot Tuesday');
+    expect(runBody.plan).toBe('errand');
+    expect(runBody.resume).toEqual({
+      continuation: 'v1.opaque-signed-continuation.not-opened-by-the-bff',
+      decisions: [{ call_index: 0, approve: true }]
+    });
+
+    // The response IS the resumed run's SSE stream, rendered by the same
+    // frame machinery a normal turn uses.
+    expect(response.status).toBe(200);
+    expect(response.headers['content-type']).toContain('text/event-stream');
+    const frames = response.text
+      .split('\n')
+      .filter((line) => line.startsWith('data: '))
+      .map((line) => JSON.parse(line.slice(6)));
+    expect(frames.map((f) => f.type)).toEqual(['chunk', 'agent_verdict', 'metadata', 'done']);
+    expect(frames[0].content).toBe('Booked.');
+    expect(frames[frames.length - 1]).toEqual({ type: 'done', queryId: 'q-resumed', translationFailed: false });
+  });
+
+  it('starts the resumed run without a plan when the paused turn was a simple run', async () => {
+    setupPauseResolution({/* the stored block never varies */});
+    queryService.resolveAgentPause.mockResolvedValue({
+      sessionId: 's1',
+      question: 'What is the tax rate?',
+      plan: undefined,
+      pause: { ...STORED_PAUSE }
+    });
+    queryService.initStreamQuery.mockResolvedValue({
+      queryId: 'q-resumed',
+      opeaUrl: 'http://chatqna:8888/v1/chatqna',
+      opeaPayload: { messages: [] },
+      authHeaders: { authorization: `Bearer ${validToken}` },
+      queryData: { userId: 'user-123', sessionId: 's1', messages: [] }
+    });
+    queryService.finalizeStreamQuery.mockResolvedValue(undefined);
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: resumedRunStream() });
+
+    const response = await authDecide('q1', 'pause-123', { decision: DECISION });
+
+    expect(response.status).toBe(200);
+    const [, runBody] = axios.post.mock.calls[0];
+    // The wire carries NO plan key — the resumed run is a simple run, the
+    // same shape an ordinary question produces.
+    expect(JSON.parse(JSON.stringify(runBody)).plan).toBeUndefined();
   });
 });

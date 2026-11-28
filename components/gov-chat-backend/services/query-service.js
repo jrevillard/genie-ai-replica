@@ -139,6 +139,16 @@ function agentRunTurns(messages) {
   return buildConversationTurns(messages, turnsBounds());
 }
 
+// The typed refusal an agent-pause endpoint answers with: the route's
+// catch reads statusCode + code and renders the machine-readable body —
+// the same typed-error contract the streaming entry maps.
+function agentPauseError(statusCode, code, message) {
+  const error = new Error(message);
+  error.statusCode = statusCode;
+  error.code = code;
+  return error;
+}
+
 // The OPEA upstream is deployment configuration. Compose and the Helm chart
 // both set OPEA_HOST; the fallback is the Compose service name so an unset
 // variable points at the documented topology rather than a hostname that
@@ -726,6 +736,13 @@ class QueryService {
       context: queryData.context,
       text: queryText
     };
+    // The plan leg: a run that names a pipeline carries it beside the
+    // question, so the decision endpoint can replay it into the resume body
+    // of a paused turn. Absent on ordinary questions — the key is not
+    // written, the doc stays the simple-run shape.
+    if (queryData.plan !== undefined) {
+      basicQueryDoc.plan = queryData.plan;
+    }
 
     const query = await this.queries.save(basicQueryDoc);
     const queryId = query._key;
@@ -1319,6 +1336,119 @@ class QueryService {
           metadata: MERGE(doc.metadata || {}, { agent_run: MERGE(doc.metadata.agent_run || {}, ${patch}) })
         } IN queries
     `);
+  }
+
+  /**
+   * Resolve the agent pause a decision endpoint addresses: read the turn's
+   * doc, verify the caller owns it, and return the pause block plus the
+   * facts the resumed run needs (the session, the original question, the
+   * stored plan).
+   *
+   * The refusals, in the endpoint's order:
+   * - a missing doc and a doc owned by someone else share ONE answer
+   *   (404 QUERY_NOT_FOUND) — a mismatched userId must be indistinguishable
+   *   from a missing queryId, existence is never revealed;
+   * - a turn that carries no pause block, or a pauseId that names no pause
+   *   on it, share ONE answer too (404 PAUSE_NOT_FOUND) — pause ids cannot
+   *   be enumerated either.
+   *
+   * @param {string} queryId - The `queries` doc key the caller addresses.
+   * @param {string} userId - The authenticated caller (the doc's userId).
+   * @param {string} pauseId - The pause the caller names in the path.
+   * @returns {Promise<Object>} `{sessionId, question, plan, pause}` —
+   *   `pause` is the persisted block (`agentPauseBlock`'s shape, `decided`
+   *   still false for a live pause); `plan` is undefined on a simple run.
+   */
+  async resolveAgentPause(queryId, userId, pauseId) {
+    let doc;
+    try {
+      doc = await this.queries.document(queryId);
+    } catch {
+      logger.warn('QueryService.agent_pause_query_unreadable', { queryId });
+      throw agentPauseError(404, 'QUERY_NOT_FOUND', 'query not found');
+    }
+    if (!doc || doc.userId !== userId) {
+      logger.warn('QueryService.agent_pause_not_owned', { queryId });
+      throw agentPauseError(404, 'QUERY_NOT_FOUND', 'query not found');
+    }
+    const pause = doc?.metadata?.agent_run?.pause;
+    if (!pause || typeof pause !== 'object' || pause.pause_id !== pauseId) {
+      logger.warn('QueryService.agent_pause_not_found', { queryId });
+      throw agentPauseError(404, 'PAUSE_NOT_FOUND', 'no pending agent pause under that id on this query');
+    }
+    return { sessionId: doc.sessionId, question: doc.text, plan: doc.plan, pause };
+  }
+
+  /**
+   * Record a decision on the pause block — the single-use write, ONE
+   * conditional AQL UPDATE whose filter carries the whole gate: the pause
+   * this id names, not yet decided, still inside its minted lifetime
+   * (`minted_at + lifetime_s`, the payload's display-safe scalars — the
+   * BFF never opens the continuation to check anything). The merge reaches
+   * the pause block server-side and flips it to
+   * `{decided: true, decision, decided_at}`.
+   *
+   * The updated-doc count IS the outcome: non-zero = recorded; zero means
+   * the filter lost the race or the clock — the doc is re-read once to
+   * classify it (`already_decided` when the block now reads decided,
+   * `expired` with the lifetime otherwise). Two concurrent decisions on the
+   * same pause: exactly one UPDATE matches, the other classifies
+   * `already_decided`. A decided-before-expiry pause therefore answers 409
+   * even after its lifetime passes — the single-use fact outranks the
+   * clock, because it happened first.
+   *
+   * @param {string} queryId - The `queries` doc key.
+   * @param {string} pauseId - The pause the decision addresses.
+   * @param {Object} decision - The caller's decision
+   *   (`{call_index, approve?, chosen_option?}`), bound verbatim.
+   * @returns {Promise<Object>} `{status: 'recorded'}` |
+   *   `{status: 'already_decided'}` |
+   *   `{status: 'expired', lifetime_s}` — the route maps the three to
+   *   success / 409 / 410.
+   */
+  async recordAgentPauseDecision(queryId, pauseId, decision) {
+    const cursor = await this.db.query(aql`
+      FOR doc IN queries
+        FILTER doc._key == ${queryId}
+        FILTER doc.metadata.agent_run.pause.pause_id == ${pauseId}
+        FILTER doc.metadata.agent_run.pause.decided != true
+        FILTER doc.metadata.agent_run.pause.minted_at != null
+          AND doc.metadata.agent_run.pause.minted_at * 1000 + doc.metadata.agent_run.pause.lifetime_s * 1000 >= DATE_NOW()
+        UPDATE doc WITH {
+          metadata: MERGE(doc.metadata || {}, { agent_run: MERGE(doc.metadata.agent_run || {}, {
+            pause: MERGE(doc.metadata.agent_run.pause || {}, {
+              decided: true,
+              decision: ${decision},
+              decided_at: ${new Date().toISOString()}
+            })
+          }) })
+        } IN queries
+        RETURN OLD._key
+    `);
+    const updated = await cursor.all();
+    if (updated.length > 0) {
+      logger.info('QueryService.agent_pause_decision_recorded', { queryId, pauseId });
+      return { status: 'recorded' };
+    }
+    // The update matched nothing. One re-read classifies the refusal — the
+    // block is the truth, not a client flag.
+    let doc;
+    try {
+      doc = await this.queries.document(queryId);
+    } catch {
+      // The doc vanished between the UPDATE and the read — nothing left to
+      // decide on; the expired classification names the lifetime it cannot
+      // read. (A deleted turn's decision is refused either way.)
+      logger.warn('QueryService.agent_pause_doc_gone_at_classification', { queryId });
+      return { status: 'expired', lifetime_s: null };
+    }
+    const pause = doc?.metadata?.agent_run?.pause;
+    if (pause?.decided === true) {
+      logger.info('QueryService.agent_pause_already_decided', { queryId, pauseId });
+      return { status: 'already_decided' };
+    }
+    logger.info('QueryService.agent_pause_expired', { queryId, pauseId, lifetime_s: pause?.lifetime_s ?? null });
+    return { status: 'expired', lifetime_s: pause?.lifetime_s ?? null };
   }
 
   /**

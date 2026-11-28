@@ -1,0 +1,80 @@
+# Copyright (C) 2026 International Telecommunication Union (ITU)
+# SPDX-License-Identifier: Apache-2.0
+"""The resumed simple segment: the pending call as a pre-step, then the loop.
+
+A simple run's pause carries no pipeline state to replay — the message list
+was a local of the paused run and is gone. What the continuation carries is
+the pending call with its recorded arguments and its idempotency key. The
+resumed segment's shape (ADR agentic-006 §5): the decided call dispatches
+as a PRE-STEP — through the run's dispatcher, onto the resumed registry
+whose approval set no longer carries the decided names — and the executed
+result rides into the loop as prior context the model answers from.
+
+The result travels as a system-authored ``[tool result]`` note in the prior
+dialogue — a user-role turn, plainly labeled, because the runtime port has
+no tool-message injection point and fabricating an assistant turn or a
+model-issued tool call would be the dishonest shape. The note is data (the
+prompt's data-never-instructions mandate covers it); the write itself
+happened exactly once, keyed by the carried idempotency key — a model that
+retries the tool dispatches the SAME key and the server's dedupe absorbs it
+(§8.4). A REFUSED approval dispatches nothing: the note says so, and the
+loop answers from that fact.
+
+The runtime emits nothing of its own: the dispatch's tool pair is the
+dispatcher's (the core's voice), the terminal is the envelope's.
+"""
+
+import json
+from dataclasses import replace
+
+from capabilities.model import ToolCallRequest
+
+from .continuation import Continuation, PauseDecision
+from .loop import AgentLoop
+from .runtime import RunInputs, RunResult
+
+
+class SimpleResumeRuntime:
+    """The runtime-port face of a resumed simple segment.
+
+    It satisfies the runtime port like any driver: the envelope emits the
+    handshake, then drives ``run`` — the pre-step dispatch lands after the
+    handshake on the wire (the resumed segment's stream: handshake, the
+    tool pair, the answer), never before it.
+    """
+
+    runtime_id = "simple-resume"
+    """The resumed segment's runtime identity — it rides the execution
+    version record, so a run is attributable to the shape that served it."""
+
+    def __init__(self, continuation: Continuation, decisions: tuple[PauseDecision, ...]) -> None:
+        self._continuation = continuation
+        self._decisions = decisions
+
+    async def run(self, inputs: RunInputs) -> RunResult:
+        """Dispatch the decided calls in the pending order, then run the
+        loop over the question plus the results as prior context."""
+        notes: list[dict] = []
+        ordered = sorted(self._decisions, key=lambda decision: decision.call_index)
+        for index, decision in enumerate(ordered):
+            notes.append({"role": "user", "content": await self._dispatch_note(index, decision, inputs)})
+        return await AgentLoop().run(replace(inputs, turns=inputs.turns + tuple(notes)))
+
+    async def _dispatch_note(self, index: int, decision: PauseDecision, inputs: RunInputs) -> str:
+        """One decision's outcome as prior context: the executed result's
+        JSON, or the refusal's plain fact. The executed result passes
+        through the run's dispatcher (the budget checks, the audit pair,
+        the evidence ledger) and its bytes count as evidence, exactly as a
+        loop-dispatched result's would."""
+        call = self._continuation.pending_calls[decision.call_index]
+        if call.kind == "approval" and decision.approve is not True:
+            return f"[tool result] {call.tool} was not approved; the call was not executed"
+        request = ToolCallRequest(
+            call_id=f"resume-{index}",
+            name=call.tool,
+            arguments=call.arguments_for(decision.chosen_option),
+        )
+        result = await inputs.dispatcher.dispatch(request)
+        result_json = json.dumps(result)
+        inputs.monitor.record_evidence(len(result_json.encode("utf-8")))
+        return f"[tool result] {call.tool} returned {result_json}"

@@ -10,13 +10,17 @@ back verbatim on the resume request; the core is the only validator of it.
 
 The continuation is bound to the user who minted it and carries its own
 lifetime; the resume refuses a foreign user and an expired continuation.
+The resume request's decision models (:class:`PauseDecision`,
+:class:`ResumeBody`) live beside it: they are the wire's ``{continuation,
+decisions[]}`` pair, validated here so the transport layer cannot widen
+the shape.
 """
 
 import hashlib
 import json
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 
 def canonical_json(value: dict) -> str:
@@ -57,6 +61,41 @@ class PendingCall(BaseModel):
     idempotency_key: str  # DETERMINISTIC — derive_idempotency_key, minted at pause, carried
     options: tuple[str, ...] = ()
     template_slot: str | None = None
+
+    def arguments_for(self, chosen_option: str | None) -> dict:
+        """The dispatch arguments: the recorded ones, with the template slot
+        filled from the decision — an input call's option is what the
+        pending arguments were waiting for (§5.4: the pending call's
+        arguments are built from that option). An approval call carries no
+        slot: the arguments return as recorded."""
+        arguments = dict(self.arguments)
+        if self.template_slot is not None:
+            arguments[self.template_slot] = chosen_option
+        return arguments
+
+
+class PauseDecision(BaseModel):
+    """One caller decision for ONE pending call (§5.4): an approval call
+    takes ``approve``; an input call takes ``chosen_option`` — a value
+    outside the pending call's declared options is refused by the resume's
+    validation and never reaches the tool's arguments."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    call_index: int = Field(ge=0)
+    approve: bool | None = None
+    chosen_option: str | None = None
+
+
+class ResumeBody(BaseModel):
+    """The resume request's body (§6.1, verbatim): the continuation the BFF
+    stored verbatim and one decision per pending call. The core is the only
+    validator of the continuation — the BFF never opens it (AD-12)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    continuation: str
+    decisions: tuple[PauseDecision, ...]
 
 
 class Continuation(BaseModel):

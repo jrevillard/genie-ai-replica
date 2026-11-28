@@ -39,14 +39,27 @@ class PipelineRunner:
         self._monitor = monitor
         self._emitter = emitter
 
-    async def run(self, step_input: dict) -> tuple[list[StepRecord], dict]:
+    async def run(
+        self,
+        step_input: dict,
+        *,
+        start_index: int = 0,
+        initial_state: dict | None = None,
+    ) -> tuple[list[StepRecord], dict]:
         """The whole pipeline to its records and its state (step name →
         output). A required failure raises :class:`PipelineStepError`; an
         approved-write interception raises :class:`PipelinePaused` (the
-        segment ends paused, never failed)."""
-        state: dict = {}
+        segment ends paused, never failed).
+
+        ``start_index`` is the resume position (ADR agentic-006 §5): the
+        steps before it do not re-run — their outputs arrive as
+        ``initial_state``, the state the paused segment carried — and the
+        resumed records start at the resumed step."""
+        state: dict = dict(initial_state) if initial_state else {}
         records: list[StepRecord] = []
         for index, spec in enumerate(self._spec.steps):
+            if index < start_index:
+                continue
             try:
                 records.append(await self._run_one(spec, step_input, state))
             except ApprovalRequired as paused:

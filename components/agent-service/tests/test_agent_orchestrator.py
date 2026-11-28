@@ -13,7 +13,9 @@ bound to the request's own context and bearer.
 
 import asyncio
 import json
+import time
 from dataclasses import replace
+from functools import partial
 
 import pytest
 from conftest import (
@@ -32,7 +34,15 @@ from conftest import (
 )
 
 from agent.budget import RunBudget
-from agent.continuation import derive_idempotency_key, parse_continuation
+from agent.continuation import (
+    Continuation,
+    PauseDecision,
+    PendingCall,
+    ResumeBody,
+    derive_idempotency_key,
+    parse_continuation,
+    serialize_continuation,
+)
 from agent.events import BFF_FRAME_NAMES, AgentEvent
 from agent.orchestrator import (
     AdmissionRefused,
@@ -41,8 +51,11 @@ from agent.orchestrator import (
     OrchestratorConfig,
     RequestOrchestrator,
 )
+from agent.pause import mint_continuation
 from agent.prompt import PRODUCTION_SYSTEM_PROMPT
+from agent.registry import ToolDefinition
 from agent.runtime import OUTCOME_ANSWERED, OUTCOME_CANCELLED, OUTCOME_ERROR, OUTCOME_PAUSED, RunResult
+from agent.sources import McpToolBinding, McpToolSource
 from agent.verification import VERDICT_POLICY_KNOB, VERDICT_UNVERIFIED
 from agent.version_record import RUNTIME_UNRESOLVED
 from capabilities.contract import CallerContext, OperationBudget, OutcomeCode
@@ -849,3 +862,259 @@ def test_the_pause_ttl_reads_with_the_tolerant_default():
     assert OrchestratorConfig.load(env=_full_env()).pause_ttl_s == 86400
     assert OrchestratorConfig.load(env=_full_env(AGENT_PAUSE_TTL="3600")).pause_ttl_s == 3600
     assert OrchestratorConfig.load(env=_full_env(AGENT_PAUSE_TTL="0")).pause_ttl_s == 86400
+
+
+# ---------------------------------------------------------------------
+# The resume: the ordered refusals, each naming its cause
+# ---------------------------------------------------------------------
+
+
+class RecordingResumeAdapter:
+    """The MCP adapter double for the resume pins: recorded calls WITH
+    their meta, a canned payload."""
+
+    def __init__(self):
+        self.calls: list[dict] = []
+
+    async def call(self, tool_name, arguments, timeout, *, meta=None):
+        self.calls.append({"tool": tool_name, "arguments": arguments, "timeout": timeout, "meta": meta})
+        return {"ok": True}
+
+
+def _resume_orchestrator(model, tmp_path, adapter=None):
+    """The orchestrator over an MCP source whose binding requires approval —
+    the resumed registry's approval set is genuinely carried. Returns the
+    orchestrator and the recording adapter."""
+    used = adapter if adapter is not None else RecordingResumeAdapter()
+
+    def tool_source_factory(bundle):
+        binding = McpToolBinding(
+            definition=ToolDefinition(
+                name="book_slot", description="the served description", parameters={"type": "object"}
+            ),
+            tool="book_slot",
+            adapter=used,
+            requires_approval=True,
+        )
+        # The host's build shape (partial(from_bundle, <factory>), the
+        # bundle at call): the bundle's idempotency keys reach the source
+        # through THIS construction home, never a side door.
+        build = partial(McpToolSource.from_bundle, lambda: (binding,))
+        return build(bundle).tools(bundle.context, bundle.bearer)
+
+    built = RequestOrchestrator(
+        config=orchestrator_config(),
+        lane=AdmissionLane(1, str(tmp_path / "lane.lock")),
+        model_client=model,
+        tool_source_factory=tool_source_factory,
+        metadata_source=FakeMetadataSource(),
+        concept_source=FakeConceptSource(),
+        approval_tool_names=frozenset({"book_slot"}),
+    )
+    return built, used
+
+
+def _approval_continuation(**overrides):
+    """One minted "simple" continuation over the book_slot call, serialized
+    for the resume body."""
+    values = {
+        "pipeline": "simple",
+        "step_index": 0,
+        "pending_calls": (("book_slot", {"slot_id": "s9"}),),
+        "question": "book the slot",
+        "user_id": CONTEXT.user_id,
+        "run_id": "run-orig",
+        "lifetime_s": 3600,
+    }
+    values.update(overrides)
+    return serialize_continuation(mint_continuation(**values))
+
+
+def _resume(body_raw, decisions):
+    return AgentRunRequest(
+        question="book the slot",
+        deadline_ms=5000,
+        context=CONTEXT,
+        resume=ResumeBody(continuation=body_raw, decisions=tuple(PauseDecision(**decision) for decision in decisions)),
+    )
+
+
+def test_an_expired_continuation_is_refused_naming_the_lifetime(tmp_path):
+    """The expiry check runs SECOND in the ordered refusals — after the
+    parse, BEFORE the user binding: a continuation that is BOTH expired and
+    foreign-user is refused for the LIFETIME (the order is the pin)."""
+    raw = _approval_continuation(user_id="someone-else")
+    continuation = parse_continuation(raw)
+    expired = continuation.model_copy(
+        update={"minted_at": continuation.minted_at - 4000, "lifetime_s": 3600, "user_id": "someone-else"}
+    )
+    events: list[AgentEvent] = []
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    orchestrator, adapter = _resume_orchestrator(model, tmp_path)
+
+    record = asyncio.run(orchestrator.run(_resume(serialize_continuation(expired), []), sink=events.append))
+
+    assert record.outcome == OUTCOME_ERROR
+    assert "3600" in record.error  # the carried lifetime is named
+    assert "expired" in record.error
+    assert [event.kind.value for event in events] == ["run_started", "run_error"]
+    assert adapter.calls == []
+
+
+def test_a_foreign_user_is_refused_naming_both_users(tmp_path):
+    raw = _approval_continuation(user_id="u-owner")
+    events: list[AgentEvent] = []
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    orchestrator, adapter = _resume_orchestrator(model, tmp_path)
+
+    record = asyncio.run(orchestrator.run(_resume(raw, []), sink=events.append))
+
+    assert record.outcome == OUTCOME_ERROR
+    assert "u-owner" in record.error
+    assert CONTEXT.user_id in record.error
+    assert adapter.calls == []
+    assert record.as_dict()["steps"] == 0  # nothing ran: the refusal precedes the wiring
+
+
+def test_a_resume_into_a_different_plan_is_refused_naming_both(tmp_path):
+    raw = _approval_continuation(pipeline="errand")
+    events: list[AgentEvent] = []
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    orchestrator, adapter = _resume_orchestrator(model, tmp_path)
+
+    record = asyncio.run(orchestrator.run(_resume(raw, [{"call_index": 0, "approve": True}]), sink=events.append))
+
+    assert record.outcome == OUTCOME_ERROR
+    assert "errand" in record.error
+    assert "simple" in record.error  # the request names no plan: "simple" is what it binds to
+    assert adapter.calls == []
+
+
+def test_a_decision_count_mismatch_is_refused_naming_the_indices(tmp_path):
+    raw = _approval_continuation()
+    events: list[AgentEvent] = []
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    orchestrator, adapter = _resume_orchestrator(model, tmp_path)
+
+    record = asyncio.run(orchestrator.run(_resume(raw, []), sink=events.append))
+
+    assert record.outcome == OUTCOME_ERROR
+    assert "[0]" in record.error  # the pending calls' indices are named
+    assert adapter.calls == []
+
+
+def test_a_duplicated_decision_is_refused_naming_the_indices(tmp_path):
+    raw = _approval_continuation()
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    orchestrator, _ = _resume_orchestrator(model, tmp_path)
+
+    record = asyncio.run(
+        orchestrator.run(_resume(raw, [{"call_index": 0, "approve": True}, {"call_index": 0, "approve": True}]))
+    )
+
+    assert record.outcome == OUTCOME_ERROR
+    assert "[0, 0]" in record.error
+
+
+def test_an_option_outside_the_set_is_refused_naming_the_options(tmp_path):
+    """An input decision naming a value outside the declared options is a
+    refusal — the option set is named, and the value never reaches the
+    tool's arguments."""
+    raw = _approval_continuation()
+    continuation = parse_continuation(raw)
+    input_call = PendingCall(
+        tool="book_slot",
+        arguments={"slot_id": "{slot}", "patient_name": "the patient"},
+        kind="input",
+        label="book_slot",
+        argument_summary='{"slot_id": "{slot}"}',
+        risk="write",
+        idempotency_key="k" * 32,
+        options=("s1", "s2"),
+        template_slot="slot_id",
+    )
+    rebind = continuation.model_copy(update={"pending_calls": (input_call,)})
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    orchestrator, adapter = _resume_orchestrator(model, tmp_path)
+
+    record = asyncio.run(
+        orchestrator.run(_resume(serialize_continuation(rebind), [{"call_index": 0, "chosen_option": "s9"}]))
+    )
+
+    assert record.outcome == OUTCOME_ERROR
+    assert "s1" in record.error and "s2" in record.error  # the option set is named
+    assert "s9" in record.error
+    assert adapter.calls == []
+
+
+def test_a_corrupt_continuation_is_refused_as_the_one_terminal(tmp_path):
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    orchestrator, adapter = _resume_orchestrator(model, tmp_path)
+    events: list[AgentEvent] = []
+
+    record = asyncio.run(
+        orchestrator.run(_resume("not-a-continuation", [{"call_index": 0, "approve": True}]), sink=events.append)
+    )
+
+    assert record.outcome == OUTCOME_ERROR
+    assert "continuation" in record.error
+    assert [event.kind.value for event in events] == ["run_started", "run_error"]
+    assert adapter.calls == []
+
+
+def test_the_resume_dispatches_the_filled_option_and_the_carried_key(tmp_path):
+    """An input decision's chosen option FILLS the pending call's template
+    slot (§5.4: the pending call's arguments are built from that option),
+    and the dispatch carries the recorded key in the adapter's meta."""
+    input_call = PendingCall(
+        tool="book_slot",
+        arguments={"slot_id": "{slot}", "patient_name": "the patient"},
+        kind="input",
+        label="book_slot",
+        argument_summary='{"slot_id": "{slot}"}',
+        risk="write",
+        idempotency_key="k" * 32,
+        options=("s1", "s2"),
+        template_slot="slot_id",
+    )
+    raw = serialize_continuation(
+        Continuation(
+            version=1,
+            pipeline="simple",
+            step_index=0,
+            pending_calls=(input_call,),
+            step_outputs=(),
+            user_id=CONTEXT.user_id,
+            run_id="run-orig",
+            minted_at=time.time(),
+            lifetime_s=3600,
+        )
+    )
+    adapter = RecordingResumeAdapter()
+    model = ScriptedLoopModel((ModelTurn(content="the slot is booked"), ModelTurn(content='{"verdict": "grounded"}')))
+    orchestrator, _ = _resume_orchestrator(model, tmp_path, adapter=adapter)
+    events: list[AgentEvent] = []
+
+    record = asyncio.run(orchestrator.run(_resume(raw, [{"call_index": 0, "chosen_option": "s2"}]), sink=events.append))
+
+    assert record.outcome == OUTCOME_ANSWERED
+    [call] = adapter.calls
+    assert call["arguments"] == {"slot_id": "s2", "patient_name": "the patient"}  # the slot FILLED
+    assert call["meta"] == {"idempotency_key": "k" * 32}  # the carried key rode the executor binding
+    assert [event.kind.value for event in events][-1] == "run_finished"
+
+
+def test_a_refused_approval_is_not_executed_and_told_as_data(tmp_path):
+    """approve=False: the call never dispatches — the resumed segment tells
+    the model as data and answers. No write without approval, ever."""
+    raw = _approval_continuation()
+    adapter = RecordingResumeAdapter()
+    model = ScriptedLoopModel(
+        (ModelTurn(content="the booking was not approved"), ModelTurn(content='{"verdict": "grounded"}'))
+    )
+    orchestrator, _ = _resume_orchestrator(model, tmp_path, adapter=adapter)
+
+    record = asyncio.run(orchestrator.run(_resume(raw, [{"call_index": 0, "approve": False}])))
+
+    assert record.outcome == OUTCOME_ANSWERED
+    assert adapter.calls == []  # nothing executed

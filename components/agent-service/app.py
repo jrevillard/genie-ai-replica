@@ -36,6 +36,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from agent.cancellation import cancel_and_join
+from agent.continuation import ResumeBody
 from agent.events import AgentEvent, terminal_kinds
 from agent.orchestrator import (
     AdmissionRefused,
@@ -113,7 +114,12 @@ class RunRequestBody(BaseModel):
     means a simple run — today's behavior; an unknown or empty plan ends
     with ``run_error`` through the build-failure path — ONE terminal for
     every bad plan, no 422 side door (the wire contract states no bounds;
-    none is invented here)."""
+    none is invented here). ``resume`` is the pause-resume body (§6.1,
+    verbatim shape — the opaque continuation and one decision per pending
+    call), present only on a resumed segment: the core validates it (the
+    ordered refusals land as ``run_error``, never a 422), and the models
+    of its shape live in ``agent.continuation`` — the core owns them, the
+    surface only carries them."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -124,6 +130,7 @@ class RunRequestBody(BaseModel):
     language: str | None = Field(default=None, max_length=32)
     turns: tuple[TurnItem, ...] = ()
     plan: str | None = Field(default=None)
+    resume: ResumeBody | None = None
 
     @field_validator("question")
     @classmethod
@@ -630,6 +637,7 @@ async def runs(body: RunRequestBody):
             language=body.language,
             turns=tuple(t.model_dump() for t in body.turns),
             plan=body.plan,
+            resume=body.resume,
         )
         return StreamingResponse(
             _run_stream(runtime, request, admit_ctx),

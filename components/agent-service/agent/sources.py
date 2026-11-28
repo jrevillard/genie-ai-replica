@@ -134,6 +134,14 @@ class ToolSourceContext:
     preparation status and the insufficiency reason) are all the core's.
     The host builds the sources FROM the bundle — the host declares
     WHICH sources and HOW, the core owns WHAT one request carries.
+
+    ``idempotency_keys`` is the resume's carry (ADR agentic-006 §5): the
+    EXPOSED tool name → the idempotency key the continuation recorded for
+    it, bound into that tool's executor at construction. The transport is
+    the executor binding itself — the closure passes the key as the
+    adapter call's ``meta`` — so a resumed write dispatches with the
+    CARRIED key through the same dispatch path as any call (no second
+    path, no protocol change). Unset on every non-resume run.
     """
 
     context: CallerContext
@@ -142,6 +150,7 @@ class ToolSourceContext:
     preparer: QueryPreparer | None = None
     on_preparation_status: Callable[[str], None] | None = None
     abstention_sink: list[str] | None = None
+    idempotency_keys: dict[str, str] | None = None
 
 
 class ToolSource(Protocol):
@@ -323,10 +332,12 @@ class McpToolAdapter(Protocol):
     The MCP adapter (``capabilities/adapters/mcp.py``) is the leaf that
     imports the ``mcp`` SDK; this protocol is what the source sees of it —
     one call, the served tool's name, the model's arguments and the bound
-    in seconds. The source imports no ``mcp`` symbol.
+    in seconds. ``meta`` is the request's ``_meta`` pass-through (the
+    resume's idempotency key rides it; ``None`` sends none). The source
+    imports no ``mcp`` symbol.
     """
 
-    async def call(self, tool_name: str, arguments: dict, timeout: float) -> dict: ...
+    async def call(self, tool_name: str, arguments: dict, timeout: float, *, meta: dict | None = None) -> dict: ...
 
 
 @dataclass(frozen=True)
@@ -377,10 +388,12 @@ class McpToolSource:
         operation_budget: OperationBudget,
         *,
         budgets: dict[str, OperationBudget] | None = None,
+        idempotency_keys: dict[str, str] | None = None,
     ) -> None:
         self._adapter_factory = adapter_factory
         self._operation_budget = operation_budget
         self._budgets = budgets or {}
+        self._idempotency_keys = idempotency_keys
 
     def _budget_for(self, name: str) -> OperationBudget:
         """One tool's bound: the catalog's override when it declares one,
@@ -400,26 +413,45 @@ class McpToolSource:
         ``partial``), the bundle's ceiling, the catalog's budget map on the
         keyword. The bundle carries no preparation leg and no sinks here —
         an MCP tool is called as the model wrote it, bounded by the
-        budget."""
-        return cls(adapter_factory, bundle.operation_budget, budgets=budgets)
+        budget. The bundle's idempotency keys (a resume's carry) forward:
+        the executors for those names bind the carried key."""
+        return cls(adapter_factory, bundle.operation_budget, budgets=budgets, idempotency_keys=bundle.idempotency_keys)
 
     def tools(self, context: CallerContext, bearer: str | None) -> Sequence[tuple[ToolDefinition, ToolExecutor]]:
-        """The resolved bindings, bound to THIS request's budget."""
+        """The resolved bindings, bound to THIS request's budget — and to
+        the bundle's idempotency keys when the run is a resume (the
+        carried key rides the executor closure, not the arguments)."""
         bindings = tuple(self._adapter_factory())
+        keys = self._idempotency_keys or {}
         return tuple(
-            (binding.definition, _make_mcp_executor(binding, self._budget_for(binding.definition.name)))
+            (
+                binding.definition,
+                _make_mcp_executor(
+                    binding,
+                    self._budget_for(binding.definition.name),
+                    idempotency_key=keys.get(binding.definition.name),
+                ),
+            )
             for binding in bindings
         )
 
 
-def _make_mcp_executor(binding: McpToolBinding, budget: OperationBudget):
+def _make_mcp_executor(binding: McpToolBinding, budget: OperationBudget, *, idempotency_key: str | None = None):
 
     async def execute(arguments: dict) -> dict:
         # The bound is the budget's: the wire call cannot outlive the
         # dispatch's timeout (ADR agentic-005 §4). The arguments are the
         # model's, validated by the SERVED schema on the server — its
-        # refusal comes back as the structured transient envelope.
-        payload = await binding.adapter.call(binding.tool, arguments, budget.timeout_ms / 1000)
+        # refusal comes back as the structured transient envelope. A bound
+        # idempotency key (the resume's carry) rides the request's
+        # ``_meta`` — the mock's dedupe contract reads it there; an
+        # unbound call sends no ``_meta`` at all.
+        if idempotency_key is None:
+            payload = await binding.adapter.call(binding.tool, arguments, budget.timeout_ms / 1000)
+        else:
+            payload = await binding.adapter.call(
+                binding.tool, arguments, budget.timeout_ms / 1000, meta={"idempotency_key": idempotency_key}
+            )
         # The clamp rides ``contract.byte_truncate`` — the same
         # bytes-in-message discipline as the web adapter (the loop puts
         # ``json.dumps(result)`` into the tool message verbatim, so an

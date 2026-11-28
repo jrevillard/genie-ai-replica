@@ -44,6 +44,14 @@ budget (the envelope's own bookkeeping — loop iterations the steps do
 not declare). One home: the orchestrator's fit check and any segment
 sizer (the measurement harness) read the same number."""
 
+RESUME_PENDING_CALLS = "resume_pending_calls"
+"""The state key a resumed segment seeds with the continuation's pending
+calls (ADR agentic-006 §5): the facts a pipeline's resume step dispatches —
+per call the tool, the arguments with the decision's option already filled,
+the carried idempotency key, and whether the decision executes the call.
+The resume seeds them as READY facts; the step executor dispatches them
+through the run's dispatcher and nothing else derives them."""
+
 
 @dataclass(frozen=True)
 class PipelineSpec:

@@ -43,6 +43,7 @@ import asyncio
 import json
 import logging
 import os
+import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -52,8 +53,8 @@ from capabilities.contract import CallerContext, OperationBudget
 from capabilities.model import LoopModelClient
 from noagent.config import required_positive_float, required_positive_int, tolerant_positive_int
 from noagent.lane import Lane, LaneBusyError
-from pipelines.base import SEGMENT_STEP_RESERVE
-from pipelines.driver import PipelineDriver, build_executors, resolve_pipeline
+from pipelines.base import RESUME_PENDING_CALLS, SEGMENT_STEP_RESERVE
+from pipelines.driver import PipelineDriver, PipelineResume, build_executors, resolve_pipeline
 from preparation.config import PreparationConfig
 from preparation.prepare import QueryPreparer
 from preparation.registry import LanguageRegistry
@@ -61,13 +62,14 @@ from preparation.translation import ModelEndpointCache, TranslationClient
 
 from .budget import RunBudget, RunBudgetMonitor
 from .cancellation import CancellationToken
-from .continuation import serialize_continuation
+from .continuation import Continuation, ResumeBody, parse_continuation, serialize_continuation
 from .events import MESSAGE_TRUNCATION, EventEmitter, EventKind, EventSink, run_started_payload
 from .governance import governed_run
 from .loop import AgentLoop
 from .pause import PAUSE_PIPELINE_SIMPLE, emit_pause, mint_continuation, new_pause_id
 from .prompt import PRODUCTION_SYSTEM_PROMPT
 from .registry import build_registry
+from .resume import SimpleResumeRuntime
 from .runtime import (
     OUTCOME_CANCELLED,
     OUTCOME_ERROR,
@@ -249,9 +251,12 @@ class AgentRunRequest:
     before the run — the request's shape is the BFF's optimization, the
     deployment's bounds are the authority. ``plan`` names a pipeline
     (optional): ``None`` is a simple run, an unknown name is the build
-    failure the honest terminal reports. The field goes LAST: the
-    dataclass is frozen with defaulted fields only after the required
-    ones, and a defaulted field mid-class is a ``TypeError`` at import."""
+    failure the honest terminal reports. ``resume`` is the pause-resume
+    body (§6.1: the continuation and one decision per pending call) —
+    present only on a resumed segment; its validation is the ordered
+    refusal list of :func:`_validate_resume`. Every field after
+    ``deadline_ms`` is defaulted, and the defaults trail: a defaulted
+    field mid-class would be a ``TypeError`` at import."""
 
     question: str
     deadline_ms: int
@@ -260,12 +265,122 @@ class AgentRunRequest:
     language: str | None = None
     turns: tuple[dict, ...] = ()
     plan: str | None = None
+    resume: ResumeBody | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.question, str) or not self.question.strip():
             raise ValueError("a run request carries a non-empty question")
         if not isinstance(self.deadline_ms, int) or isinstance(self.deadline_ms, bool) or self.deadline_ms <= 0:
             raise ValueError(f"deadline_ms must be a positive integer, got {self.deadline_ms!r}")
+
+
+@dataclass(frozen=True)
+class ResumedSegment:
+    """The validated resume facts one resumed run needs: the request's
+    resume body verbatim (the decisions ride to the runtime), the parsed
+    continuation, and the two maps the assembly consumes — the DECIDED
+    names removed from the resumed registry's approval set (the decision
+    IS the approval: a set that still carried them would intercept the
+    very call the decision approved, the approve-forever chain), and the
+    carried idempotency keys bound into those names' executors (the key's
+    transport is the executor binding, never the arguments)."""
+
+    body: ResumeBody
+    continuation: Continuation
+    executing_names: frozenset[str]
+    idempotency_keys: dict[str, str]
+
+
+def _validate_resume(request: AgentRunRequest) -> ResumedSegment:
+    """The resume's ordered refusals — each ONE honest terminal, like a
+    bad plan (the caller's ``except Exception`` path turns the raise into
+    the run_error event and the "error" usage record, after the
+    handshake):
+
+    1. the continuation parses (a forged or corrupt payload refuses);
+    2. it has not expired, judged against its CARRIED lifetime;
+    3. its user binding accepts the caller;
+    4. the plan binding holds — the request's pipeline (or ``simple``)
+       IS the pipeline that paused (the replay guard the core can
+       check);
+    5. the decisions cover every pending call exactly once;
+    6. an input decision names one of the declared options — a value
+       outside the set never reaches the tool's arguments.
+    """
+    body = request.resume
+    continuation = parse_continuation(body.continuation)
+    if continuation is None:
+        raise RuntimeError("the resume body's continuation is not a valid continuation: refusing the resume")
+    if continuation.expired(time.time()):
+        raise RuntimeError(
+            f"the continuation expired: its carried lifetime is {continuation.lifetime_s}s — "
+            "re-run the turn to mint a new pause"
+        )
+    refusal = continuation.refuses_user(request.context.user_id)
+    if refusal is not None:
+        raise RuntimeError(refusal)
+    expected = request.plan or PAUSE_PIPELINE_SIMPLE
+    if continuation.pipeline != expected:
+        raise RuntimeError(
+            f"the continuation names pipeline {continuation.pipeline!r} but the request named {expected!r}: "
+            "the resume is bound to the pipeline that paused"
+        )
+    pending = continuation.pending_calls
+    indices = [decision.call_index for decision in body.decisions]
+    if len(indices) != len(pending) or sorted(indices) != list(range(len(pending))):
+        raise RuntimeError(
+            f"the resume decisions cover call indices {sorted(indices)} but the pending calls are "
+            f"{list(range(len(pending)))}: exactly one decision per pending call"
+        )
+    executing: list = []
+    for decision in body.decisions:
+        call = pending[decision.call_index]
+        if call.kind == "approval" and decision.approve is not True:
+            # Refused: nothing executes — the runtime tells the model as
+            # data, and the name KEEPS its approval fact (a model that
+            # retries the tool re-pauses, never writes).
+            continue
+        if call.kind == "input" and decision.chosen_option not in call.options:
+            raise RuntimeError(
+                f"decision {decision.call_index} chose {decision.chosen_option!r} but the options are "
+                f"{list(call.options)}: an option outside the set never reaches the tool"
+            )
+        executing.append(call)
+    return ResumedSegment(
+        body=body,
+        continuation=continuation,
+        executing_names=frozenset(call.tool for call in executing),
+        idempotency_keys={call.tool: call.idempotency_key for call in executing},
+    )
+
+
+def _pipeline_resume(pipeline, resumed: ResumedSegment) -> PipelineResume:
+    """A resumed pipeline segment's starting facts: the continuation's
+    step index; the carried step outputs mapped positionally onto the
+    finished steps' names (the state the paused segment carried); and the
+    pending calls as READY dispatch facts under ``RESUME_PENDING_CALLS`` —
+    arguments with the decision's option already filled, the carried key,
+    and whether the decision executes — for the pipeline's resume step to
+    dispatch through the run's dispatcher."""
+    continuation = resumed.continuation
+    outputs = {
+        spec.name: output
+        for spec, output in zip(pipeline.steps[: continuation.step_index], continuation.step_outputs, strict=False)
+    }
+    ordered = sorted(resumed.body.decisions, key=lambda decision: decision.call_index)
+    pending: list[dict] = []
+    for decision in ordered:
+        call = continuation.pending_calls[decision.call_index]
+        pending.append(
+            {
+                "tool": call.tool,
+                "arguments": call.arguments_for(decision.chosen_option),
+                "idempotency_key": call.idempotency_key,
+                "executes": call.kind == "input" or decision.approve is True,
+            }
+        )
+    initial_state = {**outputs, RESUME_PENDING_CALLS: tuple(pending)}
+    return PipelineResume(start_index=continuation.step_index, initial_state=initial_state)
 
 
 @dataclass(frozen=True)
@@ -506,9 +621,16 @@ class RequestOrchestrator:
             )
 
         try:
-            # The plan resolves FIRST: an unknown name is a build failure
-            # like any other — the honest terminal below, no stream side
-            # door (ADR agentic-006 §2). ``None`` is a simple run.
+            # The resume validates FIRST (the ordered refusals of
+            # _validate_resume — each ONE honest terminal, like a bad
+            # plan): the parsed continuation, the decided names to remove
+            # from the approval set, and the carried keys to bind into the
+            # executors all come from it.
+            resumed = _validate_resume(request) if request.resume is not None else None
+            # The plan resolves before any wiring: an unknown name is a
+            # build failure like any other — the honest terminal below, no
+            # stream side door (ADR agentic-006 §2). ``None`` is a simple
+            # run.
             pipeline = resolve_pipeline(request.plan)
             if pipeline is not None:
                 # ADR agentic-006 §6 read from the deployment side: the
@@ -563,8 +685,18 @@ class RequestOrchestrator:
                 preparer=preparer,
                 on_preparation_status=preparation_statuses.append,
                 abstention_sink=abstention_reasons,
+                idempotency_keys=resumed.idempotency_keys if resumed is not None else None,
             )
-            registry = build_registry(self._tool_source_factory(bundle), approval_names=self._approval_tool_names)
+            # The approval set MINUS the decided names on a resume: the
+            # decision IS the approval — a resumed registry that still
+            # carried them would intercept the very call the decision
+            # approved. A REFUSED call's name keeps its fact: a model
+            # that retries it re-pauses, never writes.
+            registry = build_registry(
+                self._tool_source_factory(bundle),
+                approval_names=self._approval_tool_names
+                - (resumed.executing_names if resumed is not None else frozenset()),
+            )
             verifier = VerificationPipeline(
                 policy=self._config.verdict_policy,
                 judge_timeout_ms=self._config.judge_timeout_ms,
@@ -604,9 +736,17 @@ class RequestOrchestrator:
             # run; ``execution_versions`` stays keyed on the UNDERLYING
             # runtime's id — it names the model-serving runtime, not the
             # pipeline shape.
-            if pipeline is not None:
+            if resumed is not None and resumed.continuation.pipeline == PAUSE_PIPELINE_SIMPLE:
+                # The resumed simple segment (ADR agentic-006 §5): the
+                # decided calls dispatch as a PRE-STEP through the run's
+                # dispatcher — after the handshake on the wire — and the
+                # loop answers from the results as prior context.
+                runtime = SimpleResumeRuntime(resumed.continuation, resumed.body.decisions)
+            elif pipeline is not None:
                 runtime = PipelineDriver(
-                    pipeline, build_executors(pipeline, inputs, self._model_client, verifier, registry)
+                    pipeline,
+                    build_executors(pipeline, inputs, self._model_client, verifier, registry),
+                    resume=_pipeline_resume(pipeline, resumed) if resumed is not None else None,
                 )
             # The core's governed run: the handshake, the runtime, the
             # delivered text, the verdict and the terminal. The runtime

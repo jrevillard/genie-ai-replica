@@ -10,6 +10,8 @@ verification and the terminal stay the envelope's, unchanged, which is
 what makes pipelines runtime-agnostic by construction (ADR agentic-006).
 """
 
+from dataclasses import dataclass
+
 from agent.runtime import OUTCOME_ANSWERED, OUTCOME_ERROR, OUTCOME_PAUSED, RunResult
 
 from .base import PipelinePaused, PipelineSpec, PipelineStepError
@@ -45,12 +47,24 @@ def build_executors(pipeline, base_inputs, model_client, verifier, registry) -> 
     return pipeline.binder(base_inputs, model_client, verifier, scoped)
 
 
+@dataclass(frozen=True)
+class PipelineResume:
+    """A resumed pipeline segment's starting facts (ADR agentic-006 §5):
+    the step index the continuation carries, and the initial state — the
+    carried step outputs of the finished steps plus the resume facts the
+    pipeline's resume step dispatches (``base.RESUME_PENDING_CALLS``)."""
+
+    start_index: int
+    initial_state: dict
+
+
 class PipelineDriver:
     """The runtime-port face of one pipeline."""
 
-    def __init__(self, pipeline: PipelineSpec, executors: dict) -> None:
+    def __init__(self, pipeline: PipelineSpec, executors: dict, resume: PipelineResume | None = None) -> None:
         self._pipeline = pipeline
         self._executors = executors
+        self._resume = resume
 
     @property
     def runtime_id(self) -> str:
@@ -59,7 +73,14 @@ class PipelineDriver:
     async def run(self, inputs) -> RunResult:
         runner = PipelineRunner(self._pipeline, self._executors, inputs.monitor, inputs.emitter)
         try:
-            records, _state = await runner.run({"question": inputs.question})
+            if self._resume is not None:
+                records, _state = await runner.run(
+                    {"question": inputs.question},
+                    start_index=self._resume.start_index,
+                    initial_state=self._resume.initial_state,
+                )
+            else:
+                records, _state = await runner.run({"question": inputs.question})
         except PipelineStepError as failed:
             return RunResult.from_monitor(inputs.monitor, OUTCOME_ERROR, error=str(failed))
         except PipelinePaused as paused:

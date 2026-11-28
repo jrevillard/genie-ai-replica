@@ -234,3 +234,37 @@ def test_an_approval_pause_finishes_the_step_pair_and_stops_the_pipeline():
         assert not {"pause_requested", "run_paused"} & set(kinds)
 
     asyncio.run(_scenario())
+
+
+# ---------------------------------------------------------------------
+# The resume: start at the carried index with the carried state
+# ---------------------------------------------------------------------
+
+
+def test_the_runner_starts_at_the_resume_index_with_the_carried_state():
+    """ADR agentic-006 §5: a resumed pipeline segment starts AT the
+    continuation's step index — the steps before it do not re-run (their
+    outputs are the carried state), and only the remaining steps' event
+    pairs land on the resumed segment's stream."""
+
+    async def _scenario():
+        spec = _spec(_agent_step("a")[0], _agent_step("b")[0])
+        ran: list[str] = []
+        recorder = RecorderEmitter()
+        monitor = CountingMonitor()
+
+        async def executor(step_spec, step_input):
+            ran.append(step_spec.name)
+            assert step_input["prior_state"]["a"] == "carried"  # the carried outputs rode the state
+            return f"out:{step_spec.name}"
+
+        runner = PipelineRunner(spec, {AGENT: executor, DIRECT: None}, monitor, recorder.as_emitter())
+        records, state = await runner.run({"question": "q"}, start_index=1, initial_state={"a": "carried"})
+        assert ran == ["b"]  # the finished steps did not re-run
+        assert [r.name for r in records] == ["b"]
+        assert state["a"] == "carried"
+        assert state["b"] == "out:b"
+        kinds = [k for k, _ in recorder.events]
+        assert kinds == ["step_started", "step_finished"]  # only the remaining step's pair
+
+    asyncio.run(_scenario())

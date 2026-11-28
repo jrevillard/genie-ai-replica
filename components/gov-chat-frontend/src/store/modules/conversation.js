@@ -753,19 +753,39 @@ export default {
 
 export const STORAGE_KEY = 'genie.conversation.v1';
 
+// The message-scoped transient keys the persisted payload never carries.
+// ONE list: the next message-scoped transient joins here — one entry, not
+// a second inline strip.
+const PERSISTENCE_STRIPPED_MESSAGE_KEYS = ['agentPause'];
+
 // The pause surface is transient by design (agentic-003, the reload
 // posture): the pause lives on the queries record and a paused turn's
 // card renders from the LIVE frame only — a stored conversation never
 // carries it, so a reload loses the decision card while the endpoint
 // stays valid. Persisting one is forbidden, never read back.
+//
+// ONE strip op for both directions: the persist path drops the surfaces
+// from the stored state, the rehydrate path drops them from a payload
+// that somehow carried one (a hand-edited or older payload must not
+// resurrect the surface — the defense itself stays). The next
+// message-scoped transient joins PERSISTENCE_STRIPPED_MESSAGE_KEYS and
+// both directions strip it with no further edit.
 function withoutPauseSurface(entry) {
-  if (!entry.messages?.some((m) => m && m.agentPause !== undefined)) return entry;
+  const messages = entry.messages;
+  if (
+    !Array.isArray(messages) ||
+    !messages.some((m) => m && PERSISTENCE_STRIPPED_MESSAGE_KEYS.some((key) => m[key] !== undefined))
+  ) {
+    return entry;
+  }
   return {
     ...entry,
-    messages: entry.messages.map((m) => {
-      if (!m || m.agentPause === undefined) return m;
+    messages: messages.map((m) => {
+      if (!m) return m;
       const rest = { ...m };
-      delete rest.agentPause;
+      for (const key of PERSISTENCE_STRIPPED_MESSAGE_KEYS) {
+        delete rest[key];
+      }
       return rest;
     })
   };
@@ -811,15 +831,11 @@ export function rehydrateConversation(moduleState) {
     const clean = emptyConversation();
     // The pause surface never rides storage (the reload posture): a
     // payload that somehow carried one — a hand-edited or older payload —
-    // rehydrates without it.
-    clean.messages = entry.messages
-      .filter((m) => m && typeof m === 'object')
-      .map((m) => {
-        if (m.agentPause === undefined) return m;
-        const rest = { ...m };
-        delete rest.agentPause;
-        return rest;
-      });
+    // rehydrates without it. The persist path's ONE strip op (above): both
+    // directions strip the same list, never a second inline delete.
+    clean.messages = withoutPauseSurface({
+      messages: entry.messages.filter((m) => m && typeof m === 'object')
+    }).messages;
     clean.relatedDocuments = Array.isArray(entry.relatedDocuments) ? entry.relatedDocuments : [];
     // CAP-3: persisted pre-W3 concept rows carry the dead doc-repo URL and no
     // okf tag; the raw metadata entries still tag them — graft the identity

@@ -2504,6 +2504,47 @@ describe('POST /api/queries/stream — the pause projection (plan-3 Task 1)', ()
     expect(finalizeArg.translation_status).toBeUndefined();
     expect(finalizeArg.query_translation_status).toBeUndefined();
   });
+
+  it('a RELAYED-then-paused stream persists NO translation_status — the pre-pause units are not the answer', async () => {
+    // Production bug flipped red: the delivered fact keyed on the relay
+    // alone, so a turn whose chunks streamed (and relayed translated
+    // units) BEFORE pause_requested persisted translation_status 'ok' on
+    // an outcome of 'paused' — a restored conversation read "translated"
+    // on a turn that has no answer to have translated. The claim's
+    // discriminator is a delivery TO THE ANSWER, and a paused turn has
+    // none.
+    process.env.STREAMING_TRANSLATION_ENABLED = '1';
+    setupAgentQuery();
+    translationService.init.mockResolvedValue(undefined);
+    translationService.translateMarkdown.mockImplementation((content) => Promise.resolve(`fr:${content}`));
+    axios.post.mockResolvedValue({
+      status: 200,
+      headers: {},
+      data: seamStream([
+        envelope('run_started', { question: 'Book a slot' }, { seq: 0 }),
+        envelope('text_message_content', { text: 'Let me check the calendar…' }, { seq: 1 }),
+        envelope('pause_requested', PAUSE_REQUESTED, { seq: 2 }),
+        envelope('run_paused', { pause_id: PAUSE_REQUESTED.pause_id, kind: PAUSE_REQUESTED.kind }, { seq: 3 }),
+        { usage_record: USAGE_RECORD }
+      ])
+    });
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'Book a slot' }],
+      context: { language: 'FR' }
+    });
+
+    expect(response.status).toBe(200);
+    const finalizeArg = queryService.finalizeStreamQuery.mock.calls[0][3];
+    expect(finalizeArg.agent_run.outcome).toBe('paused');
+    // The relay fired, the turn paused: neither 'ok' (nothing was
+    // delivered — there is no answer) nor 'failed' (no translation was
+    // attempted for an answer). Absent on the persisted block, exactly
+    // like the non-relay paused turn.
+    expect(finalizeArg.translation_status).toBeUndefined();
+    expect(finalizeArg.query_translation_status).toBeUndefined();
+  });
 });
 
 describe('POST /api/queries/stream — the run body plan leg', () => {

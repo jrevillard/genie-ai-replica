@@ -260,7 +260,7 @@ export default {
       timestamp: new Date().toISOString()
     };
 
-    openSsePost({ url, payload, controller, callbacks })
+    openSsePost({ url, payload, controller })
       // openSsePost resolves only on an ok response — every refusal (and
       // the 401 recovery round's terminal 401) throws into the .catch below.
       .then((response) => consumeSseStream(response, callbacks, idle))
@@ -297,7 +297,7 @@ export default {
     const idle = buildIdleWatch(controller, callbacks);
     idle.arm();
 
-    openSsePost({ url, payload: { decision }, controller, callbacks })
+    openSsePost({ url, payload: { decision }, controller })
       // openSsePost resolves only on an ok response — onAccepted fires at
       // the server's acceptance, never on a 4xx/5xx/network failure.
       .then((response) => {

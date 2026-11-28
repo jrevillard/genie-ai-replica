@@ -854,10 +854,13 @@ module.exports = (queryService) => {
       alreadyFailedTranslation = false,
       translateFullAnswer = null,
       // The streaming-unit relay delivered the answer's translation
-      // in-stream (the agentic frame writer passes `Boolean(streamRelay)`).
-      // It is the 'ok' translation_status's discriminator below — NOT the
-      // skip flag: a paused turn skips the post-stream translation too, but
-      // nothing was delivered, so no status may be claimed.
+      // in-stream. The agentic frame writer passes it ONLY on an answered
+      // turn — units relayed before a pause_requested carried the partial
+      // pre-pause text, not the answer's translation, and a paused turn has
+      // no answer to claim a delivery for. It is the 'ok'
+      // translation_status's discriminator below — NOT the skip flag: a
+      // paused turn skips the post-stream translation too, but nothing was
+      // delivered, so no status may be claimed.
       streamingUnitsDelivered = false,
       skipRoutedGraphs = false,
       // The agentic lane (the frame writer's terminal): it records the

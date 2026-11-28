@@ -8,7 +8,6 @@ const {
   resolveUpstreamTimeoutMs,
   deriveDeadlineMs,
   assembleAgentMetadata,
-  clientFacingPause,
   captureRunStart,
   seamRunOutcome,
   createAgentRunAttribution,
@@ -213,7 +212,16 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     // always ANSWERS English, the run body never carries a language the run
     // should answer IN. Same field the streaming frame writer sends.
     language: wantsTranslation(targetLanguage) ? targetLanguage : null,
-    bearer
+    bearer,
+    // The plan leg: a request that names a pipeline carries it verbatim
+    // (the core's RunRequestBody.plan) — the frame writer's same
+    // conditional spread; absent on an ordinary question, the key not
+    // written at all.
+    ...(queryData.plan !== undefined ? { plan: queryData.plan } : {}),
+    // The turn identity (§4.9): EVERY run request names the queries doc key
+    // createQuery minted — the same field the streaming entry sends, so
+    // the core's idempotency derivation holds on both entries.
+    turn_id: queryId
   };
 
   // ── the upstream call: admission (429), configuration (503) and validation
@@ -595,20 +603,21 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   // tail. The whole-answer translation above has no answer to translate: the
   // partial text a run may have streamed before the pause never renders as
   // one (and is never translated — no leg spend on a discarded text). The
-  // render block is DISPLAY-only: the persisted block minus the server-side
-  // pair — the signed `continuation` (AD-12: a client holding it could
-  // bypass the single-use gate) and the `decided` single-use fact. Clients
-  // address the decision by pauseId; the continuation never leaves the
-  // server. The block returned IN `metadata` keeps both — the ONE persisted
-  // copy (createQuery's tail writes it) — and the tail's client projection
-  // strips them from the body.
+  // render block rides FULL — the persisted block verbatim, the metadata's
+  // own copy — because the projection is the CONSUMER's egress: the ONE
+  // client-facing strip per carrier lives at query-service's tail
+  // (`clientFacingPause` beside `clientFacingMetadata`), the same
+  // producer-full/consumer-projected split the metadata field already
+  // follows. Nothing of the signed `continuation` or the `decided`
+  // single-use fact may reach a client byte — the tail's strip is what
+  // protects that (pinned by the no-continuation sweeps on both carriers).
   if (capturedPause) {
     return {
       response: '',
       metadata,
       responseTime: Date.now() - turnStartTime,
       paused: true,
-      pause: clientFacingPause(metadata.agent_run.pause)
+      pause: metadata.agent_run.pause
     };
   }
   // The leg's V05 status rides the persisted metadata (presence-keyed, like

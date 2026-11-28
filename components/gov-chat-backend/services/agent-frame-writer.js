@@ -595,11 +595,16 @@ async function proxyAgentRun({
         // when the run paused: the partial text streamed before the pause is
         // not an answer — translating it would spend a translator on a text
         // that is discarded and present the partial as the turn's
-        // translation. The relay fact rides separately
+        // translation. The delivered fact rides separately
         // (`streamingUnitsDelivered`) — the 'ok' translation_status belongs
-        // to a delivery, not to a skip.
+        // to a delivery, not to a skip — and a paused turn never counts:
+        // units relayed BEFORE pause_requested carried the partial pre-pause
+        // text, not the answer's translation, and the turn has no answer.
+        // A claimed 'ok' there would persist onto a 'paused' outcome and a
+        // restored conversation would read "translated" on a turn that has
+        // nothing to read.
         skipPostStreamTranslation: Boolean(streamRelay) || Boolean(capturedPause),
-        streamingUnitsDelivered: Boolean(streamRelay),
+        streamingUnitsDelivered: Boolean(streamRelay) && !capturedPause,
         alreadyFailedTranslation,
         translateFullAnswer,
         // The agentic lane records the answer-translation outcome in the

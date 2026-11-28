@@ -292,6 +292,27 @@ test.describe('the agentic branch posture probe reads the query entry', () => {
     expect(posts[0].body.sessionId).toMatch(/^agent-probe-/);
   });
 
+  test('the probe rides the SHARED transport, carrying its own budget', async () => {
+    // The transport is one (helpers/auth.js request()); the budget is the
+    // probe's own (AGENT_PROBE_BUDGET_MS through the timeoutMs option) —
+    // the shared 30 s default must never decide a venue verdict, and the
+    // bearer + canary body must survive the shared transport's contract.
+    fakeVenueSession();
+    const profile = freshProfile();
+    const calls = [];
+    auth.request = async (method, path, options) => {
+      calls.push({ method, path, options });
+      return { status: 201, data: { metadata: { agent_run: { run_id: 'r1' } } }, headers: {} };
+    };
+    expect(await profile.agentBranchReady()).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].method).toBe('POST');
+    expect(calls[0].path).toBe('/api/queries');
+    expect(calls[0].options.headers.Authorization).toBe('Bearer fake-session-token');
+    expect(calls[0].options.body.sessionId).toMatch(/^agent-probe-/);
+    expect(calls[0].options.timeoutMs).toBe(profile.AGENT_PROBE_BUDGET_MS);
+  });
+
   test('a successful probe is cached: one canary per process', async () => {
     fakeVenueSession();
     const profile = freshProfile();

@@ -1305,21 +1305,21 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       });
 
     try {
-      final streamedResponse = await httpClient!.send(request);
+      final streamedResponse = await _openTurnStream(
+        request,
+        onRefusal: (body, statusCode) async {
+          // The backend refuses a language the deployment cannot answer in
+          // before the stream opens. The refusal names the refused side in
+          // its body: the client shows its own text for it.
+          final String? code = languageRefusalCode(body);
+          if (code != null) {
+            throw LanguageRefusal(code);
+          }
+          throw Exception('SSE returned $statusCode');
+        },
+      );
 
-      if (!mounted) return;
-
-      if (streamedResponse.statusCode != 200) {
-        // The backend refuses a language the deployment cannot answer in
-        // before the stream opens. The refusal names the refused side in its
-        // body: the client shows its own text for it.
-        final String body = await streamedResponse.stream.bytesToString();
-        final String? code = languageRefusalCode(body);
-        if (code != null) {
-          throw LanguageRefusal(code);
-        }
-        throw Exception('SSE returned ${streamedResponse.statusCode}');
-      }
+      if (streamedResponse == null) return;
 
       _beginTurnStream(streamedResponse);
     } catch (e) {
@@ -1327,6 +1327,49 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       if (!mounted) return;
       _failOpenTurn(e);
     }
+  }
+
+  /// Opens a turn stream: sends [request], and on a non-200 answer reads
+  /// the refusal body and hands it to [onRefusal] — each opener's own
+  /// refusal policy (the question send maps it to a LanguageRefusal, the
+  /// pause decision shows its caption). Returns the OPENED response for
+  /// the ONE turn-stream consumer ([_beginTurnStream]), or null when the
+  /// widget unmounted mid-send or the refusal was handled without a
+  /// stream. A refusal the policy throws (the question send's
+  /// LanguageRefusal) and a network failure both propagate to the
+  /// caller's own catch. ONE scaffold for both ways a turn stream opens
+  /// — the web client's openSsePost is the same shape: one opener, a
+  /// per-caller refusal policy.
+  Future<http.StreamedResponse?> _openTurnStream(
+    http.Request request, {
+    required Future<void> Function(String body, int statusCode) onRefusal,
+  }) async {
+    final streamedResponse = await httpClient!.send(request);
+
+    if (!mounted) return null;
+
+    if (streamedResponse.statusCode != 200) {
+      final String body = await streamedResponse.stream.bytesToString();
+      await onRefusal(body, streamedResponse.statusCode);
+      return null;
+    }
+    return streamedResponse;
+  }
+
+  /// The turn-pause state a message carries (`agentPause`): the frame's
+  /// fields verbatim — the envelope keys camelCase, the items the core's
+  /// snake_case rows. ONE builder for both arms that receive the frame
+  /// (the live event loop and the end-of-stream flush), so the next
+  /// envelope field is edited once.
+  Map<String, dynamic> _pauseStateOf(SseAgentPauseEvent e) {
+    return {
+      'pauseId': e.pauseId,
+      'kind': e.kind,
+      'items': e.items,
+      'options': ?e.options,
+      'mintedAt': e.mintedAt,
+      'lifetimeS': e.lifetimeS,
+    };
   }
 
   /// Consumes an OPENED turn stream: the streaming placeholder, the frame
@@ -1433,27 +1476,13 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                       });
                       _scrollToBottom();
                     }
-                  case SseAgentPauseEvent(
-                    :final pauseId,
-                    :final kind,
-                    :final items,
-                    :final options,
-                    :final mintedAt,
-                    :final lifetimeS,
-                  ):
+                  case SseAgentPauseEvent pauseEvent:
                     // The turn pauses: captured, like the verdict — the
                     // card stamps the turn's message at the terminal
                     // finalize, where the bubble renders it from. The
                     // envelope keys are camelCase, the items stay the
                     // core's snake_case verbatim.
-                    turnPause = {
-                      'pauseId': pauseId,
-                      'kind': kind,
-                      'items': items,
-                      'options': ?options,
-                      'mintedAt': mintedAt,
-                      'lifetimeS': lifetimeS,
-                    };
+                    turnPause = _pauseStateOf(pauseEvent);
                   case SseAgentVerdictEvent(translationMode: final mode):
                     // The verdict is an answer-level statement, never a
                     // line state: the answer warning renders from the
@@ -1549,25 +1578,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     // turn's end, where the line is already gone: accepted
                     // but unrendered, like any post-chunk frame.
                     break;
-                  case SseAgentPauseEvent(
-                    :final pauseId,
-                    :final kind,
-                    :final items,
-                    :final options,
-                    :final mintedAt,
-                    :final lifetimeS,
-                  ):
+                  case SseAgentPauseEvent pauseEvent:
                     // A buffered pause is the turn's OUTCOME, not a
                     // post-chunk frame to drop: the finalize below stamps
                     // it on the message either way.
-                    turnPause = {
-                      'pauseId': pauseId,
-                      'kind': kind,
-                      'items': items,
-                      'options': ?options,
-                      'mintedAt': mintedAt,
-                      'lifetimeS': lifetimeS,
-                    };
+                    turnPause = _pauseStateOf(pauseEvent);
                   case SseAgentVerdictEvent(translationMode: final mode):
                     translationMode = mode;
                 }
@@ -1754,15 +1769,13 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       ..headers['Accept'] = 'text/event-stream'
       ..body = jsonEncode({'decision': decision});
     try {
-      final streamedResponse = await httpClient!.send(request);
-
-      if (!mounted) return;
-
-      if (streamedResponse.statusCode != 200) {
-        final String body = await streamedResponse.stream.bytesToString();
-        NotificationService.error(_decisionFailureMessage(body));
-        return;
-      }
+      final streamedResponse = await _openTurnStream(
+        request,
+        onRefusal: (body, _) async {
+          NotificationService.error(_decisionFailureMessage(body));
+        },
+      );
+      if (streamedResponse == null) return;
 
       setState(() {
         // The decided pause leaves the transcript: a paused turn never

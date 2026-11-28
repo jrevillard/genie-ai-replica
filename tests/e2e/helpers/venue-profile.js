@@ -40,7 +40,6 @@ const vm = require('vm');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const https = require('https');
 const auth = require('./auth');
 // The venue's edge from the credential-free module: import the module that
 // defines what you use — the chat helper this used to import is a module
@@ -646,11 +645,12 @@ async function okfEnabled() {
 // tests/e2e/chatbot/agent-pause-roundtrip.spec.js's header names the
 // checks an operator applies before declaring the venue ready.
 //
-// The probe rides its OWN transport, not `auth.request`: the shared
-// transport's 30 s timeout is sized for admin CRUD, and a simple agent run
-// (model turn + verification leg) on a loaded venue can exceed it — a
-// transport budget must never decide a venue verdict. The budget is
-// AGENT_PROBE_BUDGET_MS, one bounded wait; expiry is the failure.
+// The probe rides the SHARED transport (`auth.request`) with its OWN
+// budget: the transport's 30 s default is sized for admin CRUD, and a
+// simple agent run (model turn + verification leg) on a loaded venue can
+// exceed it — a transport budget must never decide a venue verdict. The
+// budget is AGENT_PROBE_BUDGET_MS, carried by the shared transport's
+// `timeoutMs` option, one bounded wait; expiry is the failure.
 
 const AGENT_PROBE_QUESTION = 'Reply with the single word: ready.';
 const AGENT_PROBE_BUDGET_MS = 180000;
@@ -658,7 +658,7 @@ const AGENT_PROBE_BUDGET_MS = 180000;
 let agentBranchCache = null;
 
 /**
- * The probe's transport: one raw HTTPS POST with the probe's own budget.
+ * The probe's transport: the shared one, with the probe's own budget.
  * Swappable per test — the unit spec replaces this property on the module
  * object the same way it swaps `auth.request` (a fresh copy of the module
  * restores the default).
@@ -669,44 +669,10 @@ let agentBranchCache = null;
  * @returns {Promise<{status: number, data: object}>} the parsed answer
  */
 async function agentProbePost(path, token, body) {
-  const payload = JSON.stringify(body);
-  return new Promise((resolve, reject) => {
-    const url = new URL(path, BASE_URL);
-    const req = https.request(
-      {
-        hostname: url.hostname,
-        port: url.port || 443,
-        path: url.pathname + url.search,
-        method: 'POST',
-        rejectUnauthorized: false,
-        timeout: AGENT_PROBE_BUDGET_MS,
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-          'Content-Length': Buffer.byteLength(payload)
-        },
-        agent: false
-      },
-      (res) => {
-        let raw = '';
-        res.on('data', (chunk) => {
-          raw += chunk;
-        });
-        res.on('end', () => {
-          try {
-            resolve({ status: res.statusCode, data: JSON.parse(raw) });
-          } catch {
-            reject(new Error(`the posture probe's POST ${path} returned a non-JSON body (HTTP ${res.statusCode})`));
-          }
-        });
-      }
-    );
-    req.on('timeout', () => {
-      req.destroy(new Error(`the posture probe's POST ${path} timed out after ${AGENT_PROBE_BUDGET_MS}ms`));
-    });
-    req.on('error', reject);
-    req.write(payload);
-    req.end();
+  return auth.request('POST', path, {
+    headers: { Authorization: `Bearer ${token}` },
+    body,
+    timeoutMs: AGENT_PROBE_BUDGET_MS
   });
 }
 

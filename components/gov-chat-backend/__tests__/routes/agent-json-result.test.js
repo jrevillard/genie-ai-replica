@@ -1348,4 +1348,101 @@ describe('POST /api/queries — the paused turn (the JSON consumer, plan-3 Task 
     expect(response.body.metadata.query_translation_status).toBeUndefined();
     expect(response.body.metadata.translation_status).toBeUndefined();
   });
+
+  it('the PRODUCER returns the FULL block — the continuation and the decided fact ride its pause (the egress strips)', async () => {
+    // One projection per carrier: the producer's return (runAgentJsonTurn)
+    // carries the persisted block verbatim — the same producer-full shape
+    // its metadata field follows — and the CLIENT-facing strip lives at
+    // query-service's tail (clientFacingPause beside clientFacingMetadata).
+    // The no-continuation sweeps above stay the proof that the egress
+    // protects; this pin is the proof the strip is where the projection
+    // happens, not a second copy inside the producer.
+    const { runAgentJsonTurn } = require('../../services/agent-json-result');
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: pausedRunStream() });
+
+    const result = await runAgentJsonTurn({
+      queryService,
+      queryData: { sessionId: 's1', messages: [{ role: 'user', content: 'Book a slot' }] },
+      queryId: 'q1',
+      headers: { authorization: `Bearer ${validToken}` },
+      targetLanguage: null,
+      turnStartTime: Date.now()
+    });
+
+    expect(result.paused).toBe(true);
+    expect(result.pause).toEqual({
+      pause_id: PAUSE_REQUESTED.pause_id,
+      kind: PAUSE_REQUESTED.kind,
+      items: PAUSE_REQUESTED.items,
+      options: PAUSE_REQUESTED.options,
+      minted_at: PAUSE_REQUESTED.minted_at,
+      lifetime_s: PAUSE_REQUESTED.lifetime_s,
+      continuation: PAUSE_REQUESTED.continuation,
+      decided: false
+    });
+  });
+});
+
+describe('POST /api/queries — the run body plan and turn legs (the wire contract §1)', () => {
+  it('carries the request plan verbatim when the request names one', async () => {
+    // The frame writer's same pin, on the JSON entry: the two entries are
+    // one wire contract, and a plan the streaming entry can carry the
+    // JSON entry must carry too.
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: answeredRunStream() });
+
+    await postQuery({ messages: [{ role: 'user', content: 'Book me a slot Tuesday' }], plan: 'errand' });
+
+    expect(axios.post).toHaveBeenCalledTimes(1);
+    const [, body] = axios.post.mock.calls[0];
+    // Forwarded verbatim — the core's RunRequestBody.plan names the
+    // pipeline; the BFF never re-derives it.
+    expect(body.plan).toBe('errand');
+  });
+
+  it('carries NO plan key on an ordinary question — the simple run, the wire unchanged', async () => {
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: answeredRunStream() });
+
+    await postQuery();
+
+    const [, body] = axios.post.mock.calls[0];
+    expect(body).not.toHaveProperty('plan');
+  });
+
+  it('carries turn_id — the queries doc key the mint minted, on EVERY run request', async () => {
+    // §4.9: the core's idempotency derivation replaces the user with this
+    // id, so a retried turn carries one identity — the JSON entry names it
+    // exactly like the streaming entry does.
+    // mockImplementation, not mockResolvedValue: the stream is consumable
+    // once, and a second turn must get its own.
+    axios.post.mockImplementation(() => Promise.resolve({ status: 200, headers: {}, data: answeredRunStream() }));
+
+    await postQuery();
+    expect(axios.post.mock.calls[0][1].turn_id).toBe('q1');
+
+    await postQuery({ plan: 'errand' });
+    expect(axios.post.mock.calls[1][1].turn_id).toBe('q1');
+  });
+
+  it('the persisted doc carries the plan beside the question (the decision endpoint replays it)', async () => {
+    // initStreamQuery persists the plan for the streaming entry; the JSON
+    // entry's doc carries it too — a pause decided on a JSON-triggered turn
+    // must resume from a plan the doc names.
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: answeredRunStream() });
+
+    await postQuery({ plan: 'errand' });
+
+    expect(collections.save).toHaveBeenCalledTimes(1);
+    const savedDoc = collections.save.mock.calls[0][0];
+    expect(savedDoc.plan).toBe('errand');
+    expect(savedDoc.text).toBe('What is the tax rate?');
+  });
+
+  it('the persisted doc of an ordinary question carries NO plan key — the simple-run shape', async () => {
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: answeredRunStream() });
+
+    await postQuery();
+
+    const savedDoc = collections.save.mock.calls[0][0];
+    expect(savedDoc).not.toHaveProperty('plan');
+  });
 });

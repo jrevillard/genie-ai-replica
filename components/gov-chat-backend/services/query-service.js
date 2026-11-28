@@ -7,7 +7,7 @@ const { NotFoundError } = require('../middleware/errors');
 const { normalizeRequestedLanguage } = require('./translation/language-request');
 const { isAgentPathEnabled, agentRunUrl } = require('./agent-routing');
 const { runAgentJsonTurn } = require('./agent-json-result');
-const { clientFacingMetadata } = require('./agent-run-contract');
+const { clientFacingMetadata, clientFacingPause } = require('./agent-run-contract');
 const api = require('@opentelemetry/api');
 const { parsePositiveInt } = require('../shared-lib');
 const retrievalConfigClient = require('./retrieval-config-client');
@@ -1358,7 +1358,10 @@ class QueryService {
    * @param {string} pauseId - The pause the caller names in the path.
    * @returns {Promise<Object>} `{sessionId, question, plan, pause}` —
    *   `pause` is the persisted block (`agentPauseBlock`'s shape, `decided`
-   *   still false for a live pause); `plan` is undefined on a simple run.
+   *   still false for a live pause) INCLUDING the signed `continuation`:
+   *   SERVER-SIDE ONLY — the route resumes the run from it, and must
+   *   never log the context (the continuation is the single-use gate's
+   *   credential, AD-12); `plan` is undefined on a simple run.
    */
   async resolveAgentPause(queryId, userId, pauseId) {
     let doc;
@@ -1568,6 +1571,14 @@ class QueryService {
         context: queryData.context,
         text: queryText
       };
+      // The plan leg: a run that names a pipeline carries it beside the
+      // question, exactly like initStreamQuery — the decision endpoint
+      // replays the stored plan into the resume body of a paused turn,
+      // whatever entry triggered it. Absent on ordinary questions — the
+      // key is not written, the doc stays the simple-run shape.
+      if (queryData.plan !== undefined) {
+        basicQueryDoc.plan = queryData.plan;
+      }
 
       logger.debug('QueryService.saving_query_document', { basicQueryDoc });
       const query = await this.queries.save(basicQueryDoc);
@@ -1752,9 +1763,14 @@ class QueryService {
       if (jsonPausedPayload) {
         // Additive only, the translationFailed sibling: the paused render
         // keys ride beside the legacy shape, and the response is empty (a
-        // paused turn is not an answer).
+        // paused turn is not an answer). The producer's return carries the
+        // FULL block (the one persisted copy's twin); the display-safe
+        // projection is applied HERE, at the egress — the same
+        // producer-full/consumer-projected split the metadata field above
+        // follows. The signed `continuation` and the `decided` single-use
+        // fact never reach a client byte (AD-12).
         result.paused = true;
-        result.pause = jsonPausedPayload;
+        result.pause = clientFacingPause(jsonPausedPayload);
       }
       return result;
     } catch (error) {

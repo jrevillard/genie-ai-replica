@@ -107,14 +107,18 @@ def test_the_pause_pair_is_seam_owned_and_terminal():
     above enforces mechanically)."""
     kinds = {kind.value for kind in EventKind}
     assert {"pause_requested", "run_paused"} <= kinds
+    # EQUALITY, not membership: terminal_kinds is the app's stream gate
+    # (app.py closes the SSE on it) — a spurious member would end every
+    # stream early, and membership would wave it through.
     values = {kind.value for kind in events.terminal_kinds()}
-    assert {"run_finished", "run_error", "run_paused"} <= values
+    assert values == {"run_finished", "run_error", "run_paused"}
 
 
-def test_the_app_terminal_set_is_the_helpers_consumer():
-    """One source of truth: app._TERMINAL_EVENT_KINDS reads the helper —
-    a hand-edited second set would drift the first time a terminal kind
-    is added (r1 finding 1)."""
+def test_the_app_terminal_set_does_not_drift_from_the_helper():
+    """Drift detector: app's terminal gate must equal the one helper —
+    a hand-set that later GAINS a kind the helper lacks reds here (the
+    wiring itself — that app reads the helper at all — is one assignment
+    in app.py, and the gate's behavior is pinned at the run surface)."""
     import app as app_module
 
     assert events.terminal_kinds() == app_module._TERMINAL_EVENT_KINDS

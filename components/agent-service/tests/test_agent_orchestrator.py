@@ -1071,7 +1071,13 @@ def test_a_decision_count_mismatch_is_refused_naming_the_indices(tmp_path):
 
 
 def test_a_duplicated_decision_is_refused_naming_the_indices(tmp_path):
-    raw = _approval_continuation()
+    """TWO pending calls, decisions [0, 0]: the COUNT matches, so a
+    len-only coverage check would wave it through and execute call 1
+    twice — only the index-SET semantics refuse it. The count side has
+    its own pin (the mismatch test below)."""
+    raw = _approval_continuation(
+        pending_calls=(("book_slot", {"slot_id": "s9"}), ("cancel_slot", {"appointment_id": "apt-1"}))
+    )
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
     orchestrator, _ = _resume_orchestrator(model, tmp_path)
 

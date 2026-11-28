@@ -56,10 +56,19 @@
     --pf-v5-c-form-control--focus--BoxShadowColor: rgba(126, 163, 242, 0.25);
   }
 
-  /* Dark ground: night sky over the same wave band. */
-  .login-pf-page {
-    background:
-      url('../img/belarus-bottom-waves.svg') no-repeat center bottom / 100% auto,
-      linear-gradient(160deg, #0e1424 0%, #131c33 55%, #1a2745 100%);
+  /* Dark ground: night sky over the same wave band. Overrides the light
+     ground painted by belarus.css on body#keycloak-bg (that stylesheet only
+     ever loads for this theme, so the plain body selector is safe here). */
+  body#keycloak-bg {
+    background-color: #0e1424;
+  }
+
+  body#keycloak-bg::before {
+    background-image: linear-gradient(160deg, #0e1424 0%, #131c33 55%, #1a2745 100%);
+  }
+
+  body#keycloak-bg::after {
+    opacity: 0.28;
+    filter: saturate(0.85) brightness(0.9);
   }
 }

@@ -3645,7 +3645,14 @@ export default {
           no_head: 'Ainda sem cabeça vetorizada',
           serving: 'Em serviço — retire-o primeiro para uma medição estável'
         },
-        currentUnavailable: 'O repositório atual não pode ser medido'
+        currentUnavailable: 'O repositório atual não pode ser medido',
+        carrierDerived: 'A seleção segue o portador deste contexto ({n} repositórios). Mudar de contexto a recalcula.',
+        currentOutOfCarrier:
+          'Este repositório não está no portador do contexto selecionado — a medição cobriria um corpus que o contexto não nomeia.',
+        carrierUnmeasurable:
+          'O portador deste contexto nomeia um repositório que não pode ser medido — publique-o e deixe a drenagem terminar, ou escolha um contexto com portador mensurável.',
+        carrierEmpty:
+          'O portador deste contexto não tem repositório mensurável — publique-o e deixe a drenagem terminar, ou conceda ao contexto acesso a um repositório em serviço.'
       },
       grounding: {
         note: '{kept} de {requested} perguntas ancoradas — {discarded} não puderam ser vinculadas ao corpus avaliado (novo pedido: {rounds} rodada(s))'

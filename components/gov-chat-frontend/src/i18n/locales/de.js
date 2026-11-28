@@ -3674,7 +3674,15 @@ export default {
           no_head: 'Noch kein vektorisierter Head',
           serving: 'In Betrieb — zieh ihn zuerst zurück für eine stabile Messung'
         },
-        currentUnavailable: 'Das aktuelle Repository kann nicht gemessen werden'
+        currentUnavailable: 'Das aktuelle Repository kann nicht gemessen werden',
+        carrierDerived:
+          'Die Auswahl folgt dem Träger dieses Kontexts ({n} Repositories). Ein Kontextwechsel leitet sie neu ab.',
+        currentOutOfCarrier:
+          'Dieses Repository gehört nicht zum Träger des ausgewählten Kontexts — die Messung würde einen Korpus abdecken, den der Kontext nicht benennt.',
+        carrierUnmeasurable:
+          'Der Träger dieses Kontexts nennt ein Repository, das nicht messbar ist — veröffentlichen Sie es und lassen Sie den Drain abschließen, oder wählen Sie einen Kontext mit messbarem Träger.',
+        carrierEmpty:
+          'Der Träger dieses Kontexts hat kein messbares Repository — veröffentlichen Sie es und lassen Sie den Drain abschließen, oder geben Sie dem Kontext Zugriff auf ein laufendes Repository.'
       },
       grounding: {
         note: '{kept} von {requested} Fragen verankert — {discarded} ließen sich nicht dem evaluierten Korpus zuordnen ({rounds} Nachfrage-Runde(n))'

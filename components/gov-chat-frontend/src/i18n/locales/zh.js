@@ -3511,7 +3511,11 @@ export default {
           no_head: '尚未构建向量头',
           serving: '正在提供服务 — 请先撤回以获得稳定测量'
         },
-        currentUnavailable: '当前仓库无法测量'
+        currentUnavailable: '当前仓库无法测量',
+        carrierDerived: '选择项跟随此上下文的载体（{n} 个仓库）。更改上下文会重新推导。',
+        currentOutOfCarrier: '此仓库不在所选上下文的载体中——测量将覆盖上下文未指明的语料库。',
+        carrierUnmeasurable: '此上下文的载体指明了一个无法测量的仓库——请发布它并让排空完成，或选择载体可测量的上下文。',
+        carrierEmpty: '此上下文的载体没有可测量的仓库——请发布它并让排空完成，或授予该上下文对服务中仓库的访问权限。'
       },
       grounding: {
         note: '{kept}/{requested} 个问题已锚定语料 — {discarded} 个无法关联到被评测语料（重问 {rounds} 轮）'

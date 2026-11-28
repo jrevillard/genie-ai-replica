@@ -59,10 +59,36 @@
       }
     },
     {
+      "name": "attrs",
+      "version": "26.1.0",
+      "license": "MIT",
+      "license_source": "pypi:license_expression (https://pypi.org/pypi/attrs/26.1.0/json)",
+      "verified": true,
+      "status": "stable",
+      "risk_acceptance": null,
+      "defaults": {
+        "telemetry": "none - the package performs no telemetry of its own",
+        "cloud_export": "none - the package contacts no external service"
+      }
+    },
+    {
       "name": "certifi",
       "version": "2026.10.23",
       "license": "MPL-2.0",
       "license_source": "pypi:info.license (https://pypi.org/pypi/certifi/2026.10.23/json)",
+      "verified": true,
+      "status": "stable",
+      "risk_acceptance": null,
+      "defaults": {
+        "telemetry": "none - the package performs no telemetry of its own",
+        "cloud_export": "none - the package contacts no external service"
+      }
+    },
+    {
+      "name": "cffi",
+      "version": "2.1.1",
+      "license": "MIT-0",
+      "license_source": "pypi:license_expression (https://pypi.org/pypi/cffi/2.1.1/json)",
       "verified": true,
       "status": "stable",
       "risk_acceptance": null,
@@ -95,6 +121,19 @@
       "defaults": {
         "telemetry": "none - the package performs no telemetry of its own",
         "cloud_export": "none - the package contacts no external service"
+      }
+    },
+    {
+      "name": "cryptography",
+      "version": "50.0.2",
+      "license": "Apache-2.0 OR BSD-3-Clause",
+      "license_source": "pypi:license_expression (https://pypi.org/pypi/cryptography/50.0.2/json)",
+      "verified": true,
+      "status": "stable",
+      "risk_acceptance": null,
+      "defaults": {
+        "telemetry": "none - the package performs no telemetry of its own",
+        "cloud_export": "none - the package contacts no external service - offline cryptographic primitives"
       }
     },
     {
@@ -163,10 +202,36 @@
       }
     },
     {
+      "name": "httpcore2",
+      "version": "2.16.2",
+      "license": "BSD-3-Clause",
+      "license_source": "pypi:license_expression (https://pypi.org/pypi/httpcore2/2.16.2/json)",
+      "verified": true,
+      "status": "stable",
+      "risk_acceptance": null,
+      "defaults": {
+        "telemetry": "none - the package performs no telemetry of its own",
+        "cloud_export": "none - the package contacts no external service"
+      }
+    },
+    {
       "name": "httpx",
       "version": "0.28.1",
       "license": "BSD-3-Clause",
       "license_source": "artifact:httpx-0.28.1.tar.gz#licence:httpx-0.28.1/LICENSE.md sha256:4ec59d544f12b5f539a3a716fd321ac58ccd8030b465221f2c880200cdf28d8d",
+      "verified": true,
+      "status": "stable",
+      "risk_acceptance": null,
+      "defaults": {
+        "telemetry": "none - the package performs no telemetry of its own",
+        "cloud_export": "none - the package contacts no external service"
+      }
+    },
+    {
+      "name": "httpx2",
+      "version": "2.16.2",
+      "license": "BSD-3-Clause",
+      "license_source": "pypi:license_expression (https://pypi.org/pypi/httpx2/2.16.2/json)",
       "verified": true,
       "status": "stable",
       "risk_acceptance": null,
@@ -202,6 +267,32 @@
       }
     },
     {
+      "name": "jsonschema",
+      "version": "4.26.0",
+      "license": "MIT",
+      "license_source": "pypi:license_expression (https://pypi.org/pypi/jsonschema/4.26.0/json)",
+      "verified": true,
+      "status": "stable",
+      "risk_acceptance": null,
+      "defaults": {
+        "telemetry": "none - the package performs no telemetry of its own",
+        "cloud_export": "none - the package contacts no external service"
+      }
+    },
+    {
+      "name": "jsonschema-specifications",
+      "version": "2025.9.1",
+      "license": "MIT",
+      "license_source": "pypi:license_expression (https://pypi.org/pypi/jsonschema-specifications/2025.9.1/json)",
+      "verified": true,
+      "status": "stable",
+      "risk_acceptance": null,
+      "defaults": {
+        "telemetry": "none - the package performs no telemetry of its own",
+        "cloud_export": "none - the package contacts no external service"
+      }
+    },
+    {
       "name": "kneed",
       "version": "0.9.0",
       "license": "BSD-3-Clause",
@@ -225,6 +316,32 @@
       "defaults": {
         "telemetry": "none - the package performs no telemetry of its own",
         "cloud_export": "none - the package contacts no external service - offline detection over bundled local language profiles"
+      }
+    },
+    {
+      "name": "mcp",
+      "version": "2.3.0",
+      "license": "MIT",
+      "license_source": "artifact:mcp-2.3.0.tar.gz#licence:mcp-2.3.0/LICENSE sha256:5e13dbbc1d120fc2a03cecde7c91424ae2d7de11b63d58ded2f4431e261ee50d",
+      "verified": true,
+      "status": "stable",
+      "risk_acceptance": null,
+      "defaults": {
+        "telemetry": "none of its own - the SDK's published metadata declares no telemetry; the spans it may create go through the opentelemetry-api and reach only the collector the deployment configures",
+        "cloud_export": "none - it speaks only to the MCP endpoints the application configures (stdio, Streamable HTTP, SSE); it never contacts a vendor endpoint"
+      }
+    },
+    {
+      "name": "mcp-types",
+      "version": "2.3.0",
+      "license": "MIT",
+      "license_source": "artifact:mcp_types-2.3.0.tar.gz#licence:mcp_types-2.3.0/LICENSE sha256:5e13dbbc1d120fc2a03cecde7c91424ae2d7de11b63d58ded2f4431e261ee50d",
+      "verified": true,
+      "status": "stable",
+      "risk_acceptance": null,
+      "defaults": {
+        "telemetry": "none - the package performs no telemetry of its own",
+        "cloud_export": "none - the package contacts no external service"
       }
     },
     {
@@ -255,9 +372,9 @@
     },
     {
       "name": "opentelemetry-api",
-      "version": "1.27.0",
+      "version": "1.45.2",
       "license": "Apache-2.0",
-      "license_source": "artifact:opentelemetry_api-1.27.0.tar.gz#licence:opentelemetry_api-1.27.0/LICENSE sha256:c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "license_source": "pypi:license_expression (https://pypi.org/pypi/opentelemetry-api/1.45.2/json)",
       "verified": true,
       "status": "stable",
       "risk_acceptance": null,
@@ -267,10 +384,36 @@
       }
     },
     {
-      "name": "opentelemetry-exporter-otlp-proto-common",
-      "version": "1.27.0",
+      "name": "opentelemetry-exporter-http-transport",
+      "version": "0.66b2",
       "license": "Apache-2.0",
-      "license_source": "artifact:opentelemetry_exporter_otlp_proto_common-1.27.0.tar.gz#licence:opentelemetry_exporter_otlp_proto_common-1.27.0/LICENSE sha256:c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "license_source": "pypi:license_expression (https://pypi.org/pypi/opentelemetry-exporter-http-transport/0.66b2/json)",
+      "verified": true,
+      "status": "beta (0.66b2)",
+      "risk_acceptance": "Accepted (2026-11-28): entered with the mcp adoption's lockstep move to the 0.66b2 instrumentation/exporter line - a support package of the exporter family with no standalone entry point, the same Apache-2.0 code base family as the exporters already audited. The beta suffix is upstream's standing convention for the whole 0.x line, not a pre-release of a specific fix.",
+      "defaults": {
+        "telemetry": "none by default - the exporter is inert until a provider and an endpoint are configured",
+        "cloud_export": "only the HTTP endpoint the deployment configures (the in-cluster collector); it never contacts a vendor endpoint"
+      }
+    },
+    {
+      "name": "opentelemetry-exporter-otlp-common",
+      "version": "0.66b2",
+      "license": "Apache-2.0",
+      "license_source": "pypi:license_expression (https://pypi.org/pypi/opentelemetry-exporter-otlp-common/0.66b2/json)",
+      "verified": true,
+      "status": "beta (0.66b2)",
+      "risk_acceptance": "Accepted (2026-11-28): entered with the mcp adoption's lockstep move to the 0.66b2 instrumentation/exporter line - a support package of the exporter family with no standalone entry point, the same Apache-2.0 code base family as the exporters already audited. The beta suffix is upstream's standing convention for the whole 0.x line, not a pre-release of a specific fix.",
+      "defaults": {
+        "telemetry": "none - the package performs no telemetry of its own",
+        "cloud_export": "none - the package contacts no external service"
+      }
+    },
+    {
+      "name": "opentelemetry-exporter-otlp-proto-common",
+      "version": "1.45.2",
+      "license": "Apache-2.0",
+      "license_source": "pypi:license_expression (https://pypi.org/pypi/opentelemetry-exporter-otlp-proto-common/1.45.2/json)",
       "verified": true,
       "status": "stable",
       "risk_acceptance": null,
@@ -281,9 +424,9 @@
     },
     {
       "name": "opentelemetry-exporter-otlp-proto-http",
-      "version": "1.27.0",
+      "version": "1.45.2",
       "license": "Apache-2.0",
-      "license_source": "artifact:opentelemetry_exporter_otlp_proto_http-1.27.0.tar.gz#licence:opentelemetry_exporter_otlp_proto_http-1.27.0/LICENSE sha256:c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "license_source": "pypi:license_expression (https://pypi.org/pypi/opentelemetry-exporter-otlp-proto-http/1.45.2/json)",
       "verified": true,
       "status": "stable",
       "risk_acceptance": null,
@@ -294,12 +437,12 @@
     },
     {
       "name": "opentelemetry-instrumentation",
-      "version": "0.48b0",
+      "version": "0.66b2",
       "license": "Apache-2.0",
-      "license_source": "artifact:opentelemetry_instrumentation-0.48b0.tar.gz#licence:opentelemetry_instrumentation-0.48b0/LICENSE sha256:c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "license_source": "pypi:license_expression (https://pypi.org/pypi/opentelemetry-instrumentation/0.66b2/json)",
       "verified": true,
-      "status": "beta (0.48b0)",
-      "risk_acceptance": "Accepted (2026-11-19, story 1.3): the 0.48b0 line is the exact version the OPEA overlay already ships (opentelemetry-instrumentation-fastapi 0.48b0), so the agent path reuses a tree the platform already builds, scans and runs in production - the risk is the packaging/API stability of a 0.x release, not an unknown code base. The API used here (instrument / instrument_app) has not changed across the 0.4x line. Revisit when the 1.0 line ships.",
+      "status": "beta (0.66b2)",
+      "risk_acceptance": "Accepted (2026-11-28): the mcp SDK's dependency window (opentelemetry-api>=1.28.0) forces the SDK line to 1.45.2 and, in lockstep, its matching 0.66b2 instrumentation line - the same Apache-2.0 code base audited at 0.48b0, one minor line further. The beta suffix is upstream's standing convention for the whole 0.x instrumentation family, not a pre-release of a specific fix. Revisit when the 1.0 instrumentation line ships.",
       "defaults": {
         "telemetry": "none - the package performs no telemetry of its own",
         "cloud_export": "none - the package contacts no external service"
@@ -307,12 +450,12 @@
     },
     {
       "name": "opentelemetry-instrumentation-asgi",
-      "version": "0.48b0",
+      "version": "0.66b2",
       "license": "Apache-2.0",
-      "license_source": "artifact:opentelemetry_instrumentation_asgi-0.48b0.tar.gz#licence:opentelemetry_instrumentation_asgi-0.48b0/LICENSE sha256:c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "license_source": "pypi:license_expression (https://pypi.org/pypi/opentelemetry-instrumentation-asgi/0.66b2/json)",
       "verified": true,
-      "status": "beta (0.48b0)",
-      "risk_acceptance": "Accepted (2026-11-19, story 1.3): the 0.48b0 line is the exact version the OPEA overlay already ships (opentelemetry-instrumentation-fastapi 0.48b0), so the agent path reuses a tree the platform already builds, scans and runs in production - the risk is the packaging/API stability of a 0.x release, not an unknown code base. The API used here (instrument / instrument_app) has not changed across the 0.4x line. Revisit when the 1.0 line ships.",
+      "status": "beta (0.66b2)",
+      "risk_acceptance": "Accepted (2026-11-28): the mcp SDK's dependency window (opentelemetry-api>=1.28.0) forces the SDK line to 1.45.2 and, in lockstep, its matching 0.66b2 instrumentation line - the same Apache-2.0 code base audited at 0.48b0, one minor line further. The beta suffix is upstream's standing convention for the whole 0.x instrumentation family, not a pre-release of a specific fix. Revisit when the 1.0 instrumentation line ships.",
       "defaults": {
         "telemetry": "none - the package performs no telemetry of its own",
         "cloud_export": "none - the package contacts no external service"
@@ -320,12 +463,12 @@
     },
     {
       "name": "opentelemetry-instrumentation-fastapi",
-      "version": "0.48b0",
+      "version": "0.66b2",
       "license": "Apache-2.0",
-      "license_source": "artifact:opentelemetry_instrumentation_fastapi-0.48b0.tar.gz#licence:opentelemetry_instrumentation_fastapi-0.48b0/LICENSE sha256:c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "license_source": "pypi:license_expression (https://pypi.org/pypi/opentelemetry-instrumentation-fastapi/0.66b2/json)",
       "verified": true,
-      "status": "beta (0.48b0)",
-      "risk_acceptance": "Accepted (2026-11-19, story 1.3): the 0.48b0 line is the exact version the OPEA overlay already ships (opentelemetry-instrumentation-fastapi 0.48b0), so the agent path reuses a tree the platform already builds, scans and runs in production - the risk is the packaging/API stability of a 0.x release, not an unknown code base. The API used here (instrument / instrument_app) has not changed across the 0.4x line. Revisit when the 1.0 line ships.",
+      "status": "beta (0.66b2)",
+      "risk_acceptance": "Accepted (2026-11-28): the mcp SDK's dependency window (opentelemetry-api>=1.28.0) forces the SDK line to 1.45.2 and, in lockstep, its matching 0.66b2 instrumentation line - the same Apache-2.0 code base audited at 0.48b0, one minor line further. The beta suffix is upstream's standing convention for the whole 0.x instrumentation family, not a pre-release of a specific fix. Revisit when the 1.0 instrumentation line ships.",
       "defaults": {
         "telemetry": "none - the package performs no telemetry of its own",
         "cloud_export": "none - the package contacts no external service"
@@ -333,12 +476,12 @@
     },
     {
       "name": "opentelemetry-instrumentation-httpx",
-      "version": "0.48b0",
+      "version": "0.66b2",
       "license": "Apache-2.0",
-      "license_source": "artifact:opentelemetry_instrumentation_httpx-0.48b0.tar.gz#licence:opentelemetry_instrumentation_httpx-0.48b0/LICENSE sha256:c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "license_source": "pypi:license_expression (https://pypi.org/pypi/opentelemetry-instrumentation-httpx/0.66b2/json)",
       "verified": true,
-      "status": "beta (0.48b0)",
-      "risk_acceptance": "Accepted (2026-11-22, story 2.11): the 0.48b0 line is the exact version the OPEA overlay already ships (opentelemetry-instrumentation-fastapi 0.48b0), so the agent path reuses a tree the platform already builds, scans and runs in production - the risk is the packaging/API stability of a 0.x release, not an unknown code base. The API used here (the global .instrument() patch) is the same surface the FastAPI instrumentation uses. Revisit when the 1.0 line ships.",
+      "status": "beta (0.66b2)",
+      "risk_acceptance": "Accepted (2026-11-28): the mcp SDK's dependency window (opentelemetry-api>=1.28.0) forces the SDK line to 1.45.2 and, in lockstep, its matching 0.66b2 instrumentation line - the same Apache-2.0 code base audited at 0.48b0, one minor line further. The beta suffix is upstream's standing convention for the whole 0.x instrumentation family, not a pre-release of a specific fix. Revisit when the 1.0 instrumentation line ships.",
       "defaults": {
         "telemetry": "none - the package performs no telemetry of its own",
         "cloud_export": "none - the package contacts no external service"
@@ -346,12 +489,12 @@
     },
     {
       "name": "opentelemetry-instrumentation-requests",
-      "version": "0.48b0",
+      "version": "0.66b2",
       "license": "Apache-2.0",
-      "license_source": "artifact:opentelemetry_instrumentation_requests-0.48b0.tar.gz#licence:opentelemetry_instrumentation_requests-0.48b0/LICENSE sha256:c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "license_source": "pypi:license_expression (https://pypi.org/pypi/opentelemetry-instrumentation-requests/0.66b2/json)",
       "verified": true,
-      "status": "beta (0.48b0)",
-      "risk_acceptance": "Accepted (2026-11-22, story 2.11): the 0.48b0 line is the exact version the OPEA overlay already ships (opentelemetry-instrumentation-fastapi 0.48b0), so the agent path reuses a tree the platform already builds, scans and runs in production - the risk is the packaging/API stability of a 0.x release, not an unknown code base. The API used here (the global .instrument() patch) is the same surface the FastAPI instrumentation uses. Revisit when the 1.0 line ships.",
+      "status": "beta (0.66b2)",
+      "risk_acceptance": "Accepted (2026-11-28): the mcp SDK's dependency window (opentelemetry-api>=1.28.0) forces the SDK line to 1.45.2 and, in lockstep, its matching 0.66b2 instrumentation line - the same Apache-2.0 code base audited at 0.48b0, one minor line further. The beta suffix is upstream's standing convention for the whole 0.x instrumentation family, not a pre-release of a specific fix. Revisit when the 1.0 instrumentation line ships.",
       "defaults": {
         "telemetry": "none - the package performs no telemetry of its own",
         "cloud_export": "none - the package contacts no external service"
@@ -359,9 +502,9 @@
     },
     {
       "name": "opentelemetry-proto",
-      "version": "1.27.0",
+      "version": "1.45.2",
       "license": "Apache-2.0",
-      "license_source": "artifact:opentelemetry_proto-1.27.0.tar.gz#licence:opentelemetry_proto-1.27.0/LICENSE sha256:c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "license_source": "pypi:license_expression (https://pypi.org/pypi/opentelemetry-proto/1.45.2/json)",
       "verified": true,
       "status": "stable",
       "risk_acceptance": null,
@@ -372,9 +515,9 @@
     },
     {
       "name": "opentelemetry-sdk",
-      "version": "1.27.0",
+      "version": "1.45.2",
       "license": "Apache-2.0",
-      "license_source": "artifact:opentelemetry_sdk-1.27.0.tar.gz#licence:opentelemetry_sdk-1.27.0/LICENSE sha256:c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "license_source": "pypi:license_expression (https://pypi.org/pypi/opentelemetry-sdk/1.45.2/json)",
       "verified": true,
       "status": "stable",
       "risk_acceptance": null,
@@ -385,12 +528,12 @@
     },
     {
       "name": "opentelemetry-semantic-conventions",
-      "version": "0.48b0",
+      "version": "0.66b2",
       "license": "Apache-2.0",
-      "license_source": "artifact:opentelemetry_semantic_conventions-0.48b0.tar.gz#licence:opentelemetry_semantic_conventions-0.48b0/LICENSE sha256:c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "license_source": "pypi:license_expression (https://pypi.org/pypi/opentelemetry-semantic-conventions/0.66b2/json)",
       "verified": true,
-      "status": "beta (0.48b0)",
-      "risk_acceptance": "Accepted (2026-11-19, story 1.3): the 0.48b0 line is the exact version the OPEA overlay already ships (opentelemetry-instrumentation-fastapi 0.48b0), so the agent path reuses a tree the platform already builds, scans and runs in production - the risk is the packaging/API stability of a 0.x release, not an unknown code base. The API used here (instrument / instrument_app) has not changed across the 0.4x line. Revisit when the 1.0 line ships.",
+      "status": "beta (0.66b2)",
+      "risk_acceptance": "Accepted (2026-11-28): the mcp SDK's dependency window (opentelemetry-api>=1.28.0) forces the SDK line to 1.45.2 and, in lockstep, its matching 0.66b2 instrumentation line - the same Apache-2.0 code base audited at 0.48b0, one minor line further. The beta suffix is upstream's standing convention for the whole 0.x instrumentation family, not a pre-release of a specific fix. Revisit when the 1.0 instrumentation line ships.",
       "defaults": {
         "telemetry": "none - the package performs no telemetry of its own",
         "cloud_export": "none - the package contacts no external service"
@@ -398,12 +541,12 @@
     },
     {
       "name": "opentelemetry-util-http",
-      "version": "0.48b0",
+      "version": "0.66b2",
       "license": "Apache-2.0",
-      "license_source": "pypi:classifier 'License :: OSI Approved :: Apache Software License' (https://pypi.org/pypi/opentelemetry-util-http/0.48b0/json)",
+      "license_source": "pypi:license_expression (https://pypi.org/pypi/opentelemetry-util-http/0.66b2/json)",
       "verified": true,
-      "status": "beta (0.48b0)",
-      "risk_acceptance": "Accepted (2026-11-19, story 1.3): the 0.48b0 line is the exact version the OPEA overlay already ships (opentelemetry-instrumentation-fastapi 0.48b0), so the agent path reuses a tree the platform already builds, scans and runs in production - the risk is the packaging/API stability of a 0.x release, not an unknown code base. The API used here (instrument / instrument_app) has not changed across the 0.4x line. Revisit when the 1.0 line ships.",
+      "status": "beta (0.66b2)",
+      "risk_acceptance": "Accepted (2026-11-28): the mcp SDK's dependency window (opentelemetry-api>=1.28.0) forces the SDK line to 1.45.2 and, in lockstep, its matching 0.66b2 instrumentation line - the same Apache-2.0 code base audited at 0.48b0, one minor line further. The beta suffix is upstream's standing convention for the whole 0.x instrumentation family, not a pre-release of a specific fix. Revisit when the 1.0 instrumentation line ships.",
       "defaults": {
         "telemetry": "none - the package performs no telemetry of its own",
         "cloud_export": "none - the package contacts no external service"
@@ -424,9 +567,22 @@
     },
     {
       "name": "protobuf",
-      "version": "4.25.9",
+      "version": "7.36.2",
       "license": "BSD-2-Clause",
-      "license_source": "artifact:protobuf-4.25.9-py3-none-any.whl#licence:protobuf-4.25.9.dist-info/LICENSE sha256:6e5e117324afd944dcf67f36cf329843bc1a92229a8cd9bb573d7a83130fea7d",
+      "license_source": "artifact:protobuf-7.36.2.tar.gz#licence:protobuf-7.36.2/LICENSE sha256:6e5e117324afd944dcf67f36cf329843bc1a92229a8cd9bb573d7a83130fea7d",
+      "verified": true,
+      "status": "stable",
+      "risk_acceptance": null,
+      "defaults": {
+        "telemetry": "none - the package performs no telemetry of its own",
+        "cloud_export": "none - the package contacts no external service"
+      }
+    },
+    {
+      "name": "pycparser",
+      "version": "3.12",
+      "license": "BSD-3-Clause",
+      "license_source": "pypi:license_expression (https://pypi.org/pypi/pycparser/3.12/json)",
       "verified": true,
       "status": "stable",
       "risk_acceptance": null,
@@ -514,6 +670,32 @@
       }
     },
     {
+      "name": "python-multipart",
+      "version": "0.0.34",
+      "license": "Apache-2.0",
+      "license_source": "pypi:license_expression (https://pypi.org/pypi/python-multipart/0.0.34/json)",
+      "verified": true,
+      "status": "stable",
+      "risk_acceptance": null,
+      "defaults": {
+        "telemetry": "none - the package performs no telemetry of its own",
+        "cloud_export": "none - the package contacts no external service"
+      }
+    },
+    {
+      "name": "referencing",
+      "version": "0.37.0",
+      "license": "MIT",
+      "license_source": "pypi:license_expression (https://pypi.org/pypi/referencing/0.37.0/json)",
+      "verified": true,
+      "status": "stable",
+      "risk_acceptance": null,
+      "defaults": {
+        "telemetry": "none - the package performs no telemetry of its own",
+        "cloud_export": "none - the package contacts no external service"
+      }
+    },
+    {
       "name": "requests",
       "version": "2.34.2",
       "license": "Apache-2.0",
@@ -540,6 +722,19 @@
       }
     },
     {
+      "name": "rpds-py",
+      "version": "2026.9.1",
+      "license": "MIT",
+      "license_source": "pypi:license_expression (https://pypi.org/pypi/rpds-py/2026.9.1/json)",
+      "verified": true,
+      "status": "stable",
+      "risk_acceptance": null,
+      "defaults": {
+        "telemetry": "none - the package performs no telemetry of its own",
+        "cloud_export": "none - the package contacts no external service"
+      }
+    },
+    {
       "name": "scipy",
       "version": "1.17.1",
       "license": "BSD-2-Clause",
@@ -550,19 +745,6 @@
       "defaults": {
         "telemetry": "none - the package performs no telemetry of its own",
         "cloud_export": "none - the package contacts no external service \u2014 offline scientific computing"
-      }
-    },
-    {
-      "name": "setuptools",
-      "version": "81.0.0",
-      "license": "MIT",
-      "license_source": "pypi:license_expression (https://pypi.org/pypi/setuptools/81.0.0/json)",
-      "verified": true,
-      "status": "stable",
-      "risk_acceptance": null,
-      "defaults": {
-        "telemetry": "none - the package performs no telemetry of its own",
-        "cloud_export": "none - the package contacts no external service"
       }
     },
     {
@@ -579,6 +761,19 @@
       }
     },
     {
+      "name": "sse-starlette",
+      "version": "3.7.1",
+      "license": "BSD-3-Clause",
+      "license_source": "pypi:license_expression (https://pypi.org/pypi/sse-starlette/3.7.1/json)",
+      "verified": true,
+      "status": "stable",
+      "risk_acceptance": null,
+      "defaults": {
+        "telemetry": "none - the package performs no telemetry of its own",
+        "cloud_export": "none - the package contacts no external service; it only serves server-sent events on the inbound Starlette connections the application accepts"
+      }
+    },
+    {
       "name": "starlette",
       "version": "1.10.0",
       "license": "BSD-3-Clause",
@@ -589,6 +784,19 @@
       "defaults": {
         "telemetry": "none - the package performs no telemetry of its own",
         "cloud_export": "none - the package contacts no external service"
+      }
+    },
+    {
+      "name": "truststore",
+      "version": "0.10.5",
+      "license": "MIT",
+      "license_source": "pypi:license_expression (https://pypi.org/pypi/truststore/0.10.5/json)",
+      "verified": true,
+      "status": "stable",
+      "risk_acceptance": null,
+      "defaults": {
+        "telemetry": "none - the package performs no telemetry of its own",
+        "cloud_export": "none - the package contacts no external service - it injects the system trust store into ssl contexts; no network of its own"
       }
     },
     {

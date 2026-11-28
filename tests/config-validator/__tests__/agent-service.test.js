@@ -263,8 +263,8 @@ describe('the agent service observability pair (story 2.11 — AD-11)', () => {
 
   test('the outbound instrumentation pins are in the audited tree', () => {
     const requirements = fs.readFileSync(path.join(AGENT_DIR, 'requirements.txt'), 'utf-8');
-    expect(requirements).toMatch(/^opentelemetry-instrumentation-httpx==0\.48b0$/m);
-    expect(requirements).toMatch(/^opentelemetry-instrumentation-requests==0\.48b0$/m);
+    expect(requirements).toMatch(/^opentelemetry-instrumentation-httpx==0\.66b2$/m);
+    expect(requirements).toMatch(/^opentelemetry-instrumentation-requests==0\.66b2$/m);
     // Their licence evidence rows exist (the generic per-pin gate below
     // verifies licence + defaults; this pins the pins' PRESENCE).
     const evidence = JSON.parse(fs.readFileSync(EVIDENCE_PATH, 'utf-8'));

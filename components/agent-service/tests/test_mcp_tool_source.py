@@ -165,7 +165,9 @@ class RecordingMcpAdapter:
 
     async def call(self, tool_name, arguments, timeout):
         self.calls.append({"tool": tool_name, "arguments": arguments, "timeout": timeout})
-        return dict(self._payload)
+        # A shallow copy that carries dicts AND lists: the clamp pin feeds a
+        # list-shaped payload through the same double.
+        return self._payload.copy()
 
 
 def _binding(name="list_slots", adapter=None, requires_approval=False):
@@ -219,6 +221,39 @@ def test_the_operation_budget_is_the_default_wire_bound():
     registry = build_registry(source.tools(CONTEXT, None))
     asyncio.run(registry.dispatch("list_slots", {}))
     assert adapter.calls[0]["timeout"] == CEILING.timeout_ms / 1000
+
+
+def test_a_fat_payload_comes_back_clamped():
+    """The executor clamps like the siblings (the web adapter's discipline):
+    a payload whose serialized form exceeds ``max_result_bytes`` truncates at
+    the byte cut — the loop puts ``json.dumps(result)`` in the tool message
+    verbatim, so an unclamped payload would ride past the evidence budget
+    the run reserved for its tool messages."""
+    fat = {"slots": [{"id": f"s{i}", "note": "x" * 200} for i in range(50)]}
+    adapter = RecordingMcpAdapter(payload=fat)
+    override = OperationBudget(timeout_ms=1000, max_results=10, max_result_bytes=512)
+    source = McpToolSource.from_bundle(
+        lambda: (_binding(adapter=adapter),), _bundle(), budgets={"list_slots": override}
+    )
+    registry = build_registry(source.tools(CONTEXT, None))
+    result = asyncio.run(registry.dispatch("list_slots", {}))
+
+    assert result["truncated"] is True
+    assert len(result["payload"].encode("utf-8")) <= 512
+
+
+def test_a_list_shaped_payload_slices_to_max_results():
+    """The clamp's other half: a list-shaped result slices to
+    ``max_results`` — the same read the web adapter applies to its hits."""
+    adapter = RecordingMcpAdapter(payload=[{"slot": i} for i in range(5)])
+    override = OperationBudget(timeout_ms=1000, max_results=2, max_result_bytes=262144)
+    source = McpToolSource.from_bundle(
+        lambda: (_binding(adapter=adapter),), _bundle(), budgets={"list_slots": override}
+    )
+    registry = build_registry(source.tools(CONTEXT, None))
+    result = asyncio.run(registry.dispatch("list_slots", {}))
+
+    assert result == [{"slot": 0}, {"slot": 1}]
 
 
 def test_a_requires_approval_binding_reaching_the_source_raises():

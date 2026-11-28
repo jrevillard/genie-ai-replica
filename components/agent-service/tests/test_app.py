@@ -7,6 +7,20 @@ from fastapi.testclient import TestClient
 import app as app_module
 
 
+def test_a_corrupt_encoding_catalog_takes_the_honest_error_path(tmp_path):
+    """A catalog file that is not UTF-8 costs the read, not the process:
+    ``_raw_catalog_tools`` answers the same "no tools" shape a missing file
+    answers (the lifespan then serves with no discovered server) — a
+    ``UnicodeDecodeError`` escaping past the catch would crash the startup
+    pass instead of taking the designed error path."""
+    path = tmp_path / "tool-catalog.json"
+    path.write_bytes(b'{"version": 1, "tools": [\xff]}')
+
+    tools = app_module._raw_catalog_tools({"AGENT_TOOL_CATALOG_PATH": str(path)})
+
+    assert tools == ()
+
+
 def test_health_reports_ok():
     with TestClient(app_module.app) as client:
         response = client.get("/health")

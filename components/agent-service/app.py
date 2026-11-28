@@ -150,6 +150,14 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
     :class:`MissingKnobsError` names every required budget knob that is
     missing or unusable; an assembly ``ValueError`` names the knob the
     port-assembly read refused.
+
+    The ``env`` contract, stated: every assembly read below honors THIS
+    mapping EXCEPT the MCP discovery — the lifespan's discovery pass
+    (``_discover_mcp_servers(os.environ)``) fills the ``_MCP_DISCOVERY``
+    cache from ``os.environ`` only, so a caller assembling with a custom
+    mapping gets no MCP discovery and the catalog's server-scoped entries
+    cost themselves. Documented, deliberate: the discovery is the one
+    async piece, run once per process where the event loop is guaranteed.
     """
     # The environment mapping, normalized once: every read below (the
     # budget knobs, the port assembly, the catalog's path) reads THIS.
@@ -294,7 +302,11 @@ def _raw_catalog_tools(env) -> tuple[dict, ...]:
         return ()
     try:
         raw = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        # The decode error rides the same honest shape: a file carrying one
+        # invalid byte is unreadable exactly like a missing or non-JSON one,
+        # and a raw UnicodeDecodeError escaping past this catch would crash
+        # the lifespan's startup pass instead of taking the designed path.
         return ()
     tools = raw.get("tools") if isinstance(raw, dict) else None
     if not isinstance(tools, list):

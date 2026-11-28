@@ -293,6 +293,37 @@ def test_a_broken_file_is_a_startup_error(tmp_path):
     assert "JSON" in str(refusal.value)
 
 
+def test_a_non_utf8_file_is_a_startup_error(tmp_path):
+    """The corrupt-encoding twin of the broken-JSON pin: ``read_text`` with
+    ``encoding="utf-8"`` raises ``UnicodeDecodeError`` for a file carrying
+    one invalid byte, and that error joins the same honest startup refusal
+    — a raw decode crash escaping the loader would bypass the run surface's
+    503 mapping entirely."""
+    path = tmp_path / "tool-catalog.json"
+    path.write_bytes(b'{"version": 1, "tools": [\xff]}')
+    with pytest.raises(CatalogError) as refusal:
+        load_catalog(path, served_names=SERVED, ceiling=CEILING)
+    assert "not readable JSON" in str(refusal.value)
+
+
+def test_a_server_name_outside_the_env_safe_charset_costs_the_entry(tmp_path, caplog):
+    """The env-safe server name: the URL knob is DERIVED from the catalog's
+    ``server`` field (``AGENT_MCP_SERVER_<SERVER>_URL``), and a name the
+    derivation cannot express (a dash, a dot) would silently read an unset
+    knob — the entry costs itself with the refusal naming the constraint."""
+    path = _write(tmp_path, [_entry(name="list_slots", source="mcp", server="eu-scheduler")])
+    with caplog.at_level(logging.ERROR, logger="tool_catalog"):
+        catalog = load_catalog(
+            path,
+            served_names={"document": SERVED["document"], "mcp": frozenset({"list_slots"})},
+            ceiling=CEILING,
+            server_scoped_sources=frozenset({"mcp"}),
+        )
+    assert catalog.entries == ()
+    assert "eu-scheduler" in caplog.text
+    assert "AGENT_MCP_SERVER_" in caplog.text
+
+
 def _bundle(context=CONTEXT):
     return ToolSourceContext(
         context=context,

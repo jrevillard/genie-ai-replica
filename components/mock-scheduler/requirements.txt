@@ -1,8 +1,11 @@
 # GENIE.AI mock scheduler — fully pinned dependency tree.
 #
-# Every version is pinned (not just the top-level one) so the licence audit
-# covers EXACTLY what ships in the image: an audit of "whatever pip resolved
-# on the day" is not an audit of a deployed artifact. Regenerate with:
+# Every version is pinned (not just the top-level one) for reproducibility:
+# an image built today and one built next month resolve the same tree. The
+# licence evidence lives with the agent-service tree the mock's dependencies
+# share (mcp's tree): docs/dependencies/agent-service-dependency-evidence.json
+# covers that shared tree. A dedicated evidence file for the mock is a named
+# follow-up. Regenerate with:
 #
 #   uv pip compile <top-level pins> --python-version 3.11
 #

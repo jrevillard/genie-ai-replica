@@ -32,6 +32,7 @@ model contributes can widen the scope.
 """
 
 import asyncio
+import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Protocol
@@ -427,7 +428,21 @@ def _make_mcp_executor(binding: McpToolBinding, budget: OperationBudget):
         # dispatch's timeout (ADR agentic-005 §4). The arguments are the
         # model's, validated by the SERVED schema on the server — its
         # refusal comes back as the structured transient envelope.
-        return await binding.adapter.call(binding.tool, arguments, budget.timeout_ms / 1000)
+        payload = await binding.adapter.call(binding.tool, arguments, budget.timeout_ms / 1000)
+        # The clamp mirrors the web adapter's (capabilities/adapters/
+        # web_search.py): a list-shaped result slices to ``max_results``,
+        # and a payload whose serialized form exceeds ``max_result_bytes``
+        # truncates at the byte cut — the same bytes-in-message discipline
+        # (the loop puts ``json.dumps(result)`` into the tool message
+        # verbatim, so an unclamped payload would ride past the evidence
+        # budget the run reserved).
+        if isinstance(payload, list):
+            payload = payload[: budget.max_results]
+        encoded = json.dumps(payload).encode("utf-8")
+        if len(encoded) <= budget.max_result_bytes:
+            return payload
+        truncated = encoded[: budget.max_result_bytes].decode("utf-8", "ignore")
+        return {"payload": truncated, "truncated": True}
 
     return execute
 

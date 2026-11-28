@@ -28,6 +28,7 @@ would be a lie the deployment believes.
 
 import json
 import logging
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -71,6 +72,15 @@ MAX_CATALOG_ENTRIES = 16
 tools a run surface declares today (two); the point is the CEILING's
 existence, not the number — a slice that adds tools raises it in the
 same commit that measures the budget impact."""
+
+
+ENV_SAFE_SERVER_NAME = re.compile(r"[A-Za-z0-9_]+")
+"""The charset a server-scoped entry's ``server`` field must stay inside:
+the URL knob is DERIVED from the name (``AGENT_MCP_SERVER_<SERVER>_URL``,
+the assembly's ``mcp_server_url_knob``), and a name the derivation cannot
+express — a dash, a dot — would silently read an unset knob at discovery
+time and cost every entry that named it. An env-safe name is refused at
+the loader instead, where the loud ERROR names the constraint."""
 
 
 class CatalogEntry(BaseModel):
@@ -200,7 +210,11 @@ def load_catalog(
         raise CatalogError(
             f"the tool catalog {location} is missing: the run surface declares no tool without it"
         ) from missing
-    except (OSError, json.JSONDecodeError) as broken:
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as broken:
+        # The decode error joins the tuple: ``read_text(encoding="utf-8")``
+        # raises ``UnicodeDecodeError`` for a file carrying one invalid
+        # byte, and a raw crash here would bypass the run surface's honest
+        # 503 mapping (a ``CatalogError`` is a ``ValueError`` on purpose).
         raise CatalogError(f"the tool catalog {location} is not readable JSON: {broken}") from broken
     try:
         document = CatalogDocument.model_validate(raw)
@@ -274,6 +288,11 @@ def _refusal(
     if entry.server is not None or entry.tool is not None:
         if entry.source not in server_scoped_sources:
             return "it is a server-scoped tool: no MCP source is deployed yet"
+        if entry.server is not None and ENV_SAFE_SERVER_NAME.fullmatch(entry.server) is None:
+            return (
+                f"its server name {entry.server!r} carries characters outside [A-Za-z0-9_]: the URL knob "
+                "derivation AGENT_MCP_SERVER_<SERVER>_URL cannot express it"
+            )
         if entry.name not in served_names[entry.source]:
             return (
                 f"it names server {entry.server!r} / tool {entry.tool!r}, which the source's startup "

@@ -322,7 +322,7 @@ def test_a_paused_run_takes_no_failure_terminal():
 
     registry = build_registry(
         ((ToolDefinition(name="book_slot", description="d", parameters={"type": "object"}), _executor),),
-        approval_names=frozenset({"book_slot"}),
+        approval={"book_slot": None},
     )
     inputs = build_run_inputs(
         question="q",

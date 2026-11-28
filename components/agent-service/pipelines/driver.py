@@ -103,20 +103,15 @@ class PipelineDriver:
         except PipelinePaused as paused:
             # ADR agentic-006 §3/§5: an approved write inside a step — or a
             # declared input pause — is the SEGMENT outcome: the pending
-            # call, the resume position and the mint channel (the trigger's
-            # metadata and the finished steps' outputs) ride the paused
-            # result; the envelope (never the driver) emits the pause
-            # pair. The draft is None: nothing was delivered.
+            # call and the ONE trigger record (the resume position, the
+            # mint channel) ride the paused result; the envelope (never
+            # the driver) emits the pause pair. The draft is None: nothing
+            # was delivered.
             return RunResult.from_monitor(
                 inputs.monitor,
                 OUTCOME_PAUSED,
-                pending_calls=((paused.name, paused.arguments),),
-                paused_step_index=paused.step_index,
-                paused_kind=paused.kind,
-                paused_label=paused.label,
-                paused_options=paused.options,
-                paused_template_slot=paused.template_slot,
-                paused_step_outputs=paused.step_outputs,
+                pending_calls=((paused.trigger.name, paused.trigger.arguments),),
+                paused=paused.trigger,
             )
         # The draft comes from the last FINISHED step — a trailing
         # optional step that was skipped must not erase the answer the

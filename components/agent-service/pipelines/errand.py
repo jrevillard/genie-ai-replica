@@ -31,6 +31,7 @@ outside any step.
 
 import json
 
+from agent.dispatcher import dispatch_measured
 from capabilities.model import ToolCallRequest
 
 from .base import (
@@ -43,6 +44,7 @@ from .base import (
     StepBudget,
     StepSpec,
 )
+from .parsing import parse_string_list_output
 from .steps import run_agent_step
 
 # The demo patient: book_slot's real argument shape carries patient_name
@@ -59,22 +61,22 @@ FIND_INSTRUCTION = (
     '(e.g. ["s1", "s2"]), no prose, no code fence.'
 )
 
+SLOT_ID_MAX_CHARS = 64
+"""The per-item bound the find step's parse applies: slot ids are short
+server identifiers, 64 chars sits far above any real one, and the bound
+caps a runaway model reply instead of storing it whole as a pause option."""
+
+UNSETTLED_BOOKING = (
+    "the booking's outcome is unsettled (no appointment_id in the execute step's result); confirm refuses to guess"
+)
+
 
 def parse_slot_ids(raw: str) -> list[str]:
     """find's output → the slot ids. Unparseable or empty output is a step
     FAILURE (the runner's contract — the pause step is required): a pause
     with no options is a decision nobody could make, never a silent
     fallback."""
-    try:
-        parsed = json.loads((raw or "").strip())
-    except json.JSONDecodeError as failed:
-        raise RuntimeError(f"the find step's output is not JSON: {failed}") from failed
-    if not isinstance(parsed, list):
-        raise RuntimeError("the find step's output is not a JSON array of slot ids")
-    slots = [slot for slot in parsed if isinstance(slot, str) and slot.strip()]
-    if not slots:
-        raise RuntimeError("the find step's output carried no slot id: the pause would have no options to offer")
-    return slots
+    return parse_string_list_output(raw, step_label="find", item_max=SLOT_ID_MAX_CHARS)
 
 
 def _slot_options(prior_outputs: dict) -> tuple[str, ...]:
@@ -131,10 +133,8 @@ def bind_executors(base_inputs, model_client, verifier, scoped) -> dict:
                 name=call["tool"],
                 arguments=dict(call["arguments"]),
             )
-            result = await base_inputs.dispatcher.dispatch(request)
-            result_json = json.dumps(result)
-            base_inputs.monitor.record_evidence(len(result_json.encode("utf-8")))
-            entries.append({"tool": call["tool"], "executed": True, "result": result})
+            result_json = await dispatch_measured(base_inputs.dispatcher, base_inputs.monitor, request)
+            entries.append({"tool": call["tool"], "executed": True, "result": json.loads(result_json)})
         return json.dumps(entries)
 
     async def run_confirm(spec, step_input):
@@ -154,28 +154,20 @@ def bind_executors(base_inputs, model_client, verifier, scoped) -> dict:
         if booked is None:
             if any(entry.get("tool") == "book_slot" and entry.get("executed") is False for entry in executed):
                 return json.dumps({"booked": False, "reason": "the booking was not placed: the decision declined it"})
-            raise RuntimeError(
-                "the booking's outcome is unsettled (no appointment_id in the execute step's result); "
-                "confirm refuses to guess"
-            )
+            raise RuntimeError(UNSETTLED_BOOKING)
         booking = booked.get("result") or {}
         appointment_id = (booking.get("result") or {}).get("appointment_id")
         if not appointment_id:
-            raise RuntimeError(
-                "the booking's outcome is unsettled (no appointment_id in the execute step's result); "
-                "confirm refuses to guess"
-            )
+            raise RuntimeError(UNSETTLED_BOOKING)
         request = ToolCallRequest(
             call_id=f"{spec.name}-0",
             name="get_appointment",
             arguments={"appointment_id": appointment_id},
         )
-        read = await base_inputs.dispatcher.dispatch(request)
-        read_json = json.dumps(read)
-        base_inputs.monitor.record_evidence(len(read_json.encode("utf-8")))
+        read_json = await dispatch_measured(base_inputs.dispatcher, base_inputs.monitor, request)
         # The verdict through the step output: the settled fact rides to
         # the driver's draft — the delivery the envelope verifies.
-        return json.dumps({"booked": True, "appointment_id": appointment_id, "appointment": read})
+        return json.dumps({"booked": True, "appointment_id": appointment_id, "appointment": json.loads(read_json)})
 
     return {"agent": run_find, "resume": run_execute, "direct": run_confirm}
 
@@ -202,10 +194,10 @@ ERRAND = PipelineSpec(
             pause=PauseSpec(
                 # The template's argument shape is book_slot's REAL one
                 # (components/mock-scheduler/server.py): slot_id + patient_name
-                # — the date belongs to list_slots.
+                # — the date belongs to list_slots. The ONE {slot} marker
+                # marks slot_id as the argument the decision fills.
                 tool="book_slot",
                 template={"slot_id": PAUSE_SLOT_MARKER, "patient_name": ERRAND_PATIENT_NAME},
-                slot="slot_id",
                 options=_slot_options,
                 label="book the appointment slot",
             ),

@@ -286,15 +286,16 @@ def test_an_approval_entry_rides_the_chain_to_the_registry(scheduler_server, mon
 
     registry = build_registry(
         orchestrator._tool_source_factory(_bundle()),
-        approval_names=orchestrator._approval_tool_names,
+        approval=orchestrator._approval,
     )
-    assert orchestrator._approval_tool_names == frozenset({"book_slot"})
-    # The risk fact rides the SAME chain (entry → binding → the host's
-    # wiring): the mint reads it for the display item — an approval set
-    # without the risks beside it would misstate every approved read.
-    assert orchestrator._approval_risks == {"book_slot": "write"}
+    # ONE map on the chain (entry → binding → the host's wiring): the
+    # name AND its declared risk — the mint reads the risk off the run's
+    # registry (risk_of), so an approval map without the risk beside it
+    # would misstate every approved read.
+    assert orchestrator._approval == {"book_slot": "write"}
     assert "book_slot" in registry.names()
     assert registry.approval_required("book_slot")
+    assert registry.risk_of("book_slot") == "write"
     assert not registry.approval_required("search_knowledge")
     with pytest.raises(ApprovalRequired) as intercepted:
         asyncio.run(registry.dispatch("book_slot", {"slot_id": "s9"}))

@@ -107,9 +107,10 @@ def terminal_kinds() -> frozenset[EventKind]:
     """The kinds that end a run's stream (ADR agentic-006 §3):
     ``run_finished`` (an answer was delivered), ``run_error`` (the run
     failed) and ``run_paused`` (the run paused awaiting an approval — the
-    same terminal rank). The ONE home of the terminal set: governance, the
-    driver and the app's terminal gate read this helper, never a hand-set
-    that would drift the first time a terminal kind is added."""
+    same terminal rank). The ONE home of the terminal EVENT-kind set, and
+    the app's terminal gate is its consumer: governance classifies
+    OUTCOMES through its own ``_CORE_OUTCOMES`` vocabulary and the driver
+    returns results — neither reads this helper."""
     return frozenset({EventKind.RUN_FINISHED, EventKind.RUN_ERROR, EventKind.RUN_PAUSED})
 
 

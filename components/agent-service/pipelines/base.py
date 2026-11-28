@@ -12,6 +12,8 @@ step is skipped and recorded. No silent fallback.
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from agent.runtime import PauseTrigger
+
 
 @dataclass(frozen=True)
 class StepBudget:
@@ -42,8 +44,9 @@ refuses."""
 class PauseSpec:
     """The pipeline-declared input pause (ADR agentic-006 §5.4): the tool
     whose call waits on a caller decision, the template of that call —
-    ONE value is ``PAUSE_SLOT_MARKER``, the argument the decision fills —
-    and the options the caller chooses among.
+    whose ONE ``PAUSE_SLOT_MARKER`` value marks the argument the decision
+    fills (the marked key IS the slot; there is no separate slot field to
+    disagree with the marker) — and the options the caller chooses among.
 
     ``options`` is a callable evaluated ONCE, at pause time, with the
     prior steps' outputs — the SAME step-name → output mapping every
@@ -59,7 +62,6 @@ class PauseSpec:
 
     tool: str
     template: dict  # the call's arguments as written; ONE value is PAUSE_SLOT_MARKER
-    slot: str
     options: Callable[..., tuple[str, ...]]
     label: str
 
@@ -131,36 +133,15 @@ class PipelineStepError(RuntimeError):
 class PipelinePaused(Exception):
     """An approved write was intercepted inside a step, or a declared
     input pause fired (ADR agentic-006 §3/§5.4): the pipeline stops, and
-    the pending call with the resume position rides to the driver — the
-    segment outcome is ``paused``, never a step failure.
+    the ONE trigger record rides to the driver — the segment outcome is
+    ``paused``, never a step failure. The record composes the call, the
+    resume position and the trigger's metadata (the mint channel); the
+    conversions along the path move it whole instead of re-stating its
+    fields."""
 
-    Beyond the call and the position, the trigger's metadata rides: an
-    input pause's ``kind``/``options``/``template_slot``/``label``, and
-    the finished steps' outputs — the mint channel the orchestrator's
-    ONE mint consumes verbatim. The defaults keep the approval trigger's
-    conversion byte-identical."""
-
-    def __init__(
-        self,
-        name: str,
-        arguments: dict,
-        step_index: int,
-        *,
-        kind: str = "approval",
-        options: tuple[str, ...] = (),
-        template_slot: str | None = None,
-        label: str | None = None,
-        step_outputs: tuple[str | None, ...] = (),
-    ) -> None:
-        super().__init__(f"tool {name!r} paused the pipeline at step {step_index}")
-        self.name = name
-        self.arguments = dict(arguments)
-        self.step_index = step_index
-        self.kind = kind
-        self.options = tuple(options)
-        self.template_slot = template_slot
-        self.label = label
-        self.step_outputs = tuple(step_outputs)
+    def __init__(self, trigger: PauseTrigger) -> None:
+        super().__init__(f"tool {trigger.name!r} paused the pipeline at step {trigger.step_index}")
+        self.trigger = trigger
 
 
 @dataclass(frozen=True)

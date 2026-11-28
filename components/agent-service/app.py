@@ -272,24 +272,23 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
         ),
     )
     tool_source_factory = build_tool_source_factory(catalog=catalog, declared_sources=sources)
-    # The approval fact, threaded from the sources' bindings: the names whose
-    # REGISTRATION carries it, so build_registry marks them and the dispatcher
-    # intercepts their calls BEFORE the started event. An approved entry
-    # rides catalog → binding → this set on the one assembly path; a write
-    # without an approval never loads (the loader refuses it upstream).
-    approval_names = frozenset(binding.definition.name for binding in bindings if binding.requires_approval)
-    # The names' DECLARED risk rides the same chain: the pause mint reads
-    # it for the display item, so an approved tool's item shows the risk
-    # the catalog declared (an approved read never displays as a write).
-    approval_risks = {binding.definition.name: binding.risk for binding in bindings if binding.requires_approval}
+    # The approval fact, threaded from the sources' bindings as ONE map:
+    # the names whose REGISTRATION carries it → the binding's DECLARED
+    # risk. build_registry marks the names (the set survives as the
+    # registry's approval_required) and the risk rides the SAME
+    # registration (its risk_of), so the dispatcher intercepts their calls
+    # BEFORE the started event and the pause mint reads the risk off the
+    # run's registry. An approved entry rides catalog → binding → this
+    # map on the one assembly path; a write without an approval never
+    # loads (the loader refuses it upstream).
+    approval = {binding.definition.name: binding.risk for binding in bindings if binding.requires_approval}
 
     return RequestOrchestrator(
         config=orchestrator_config,
         lane=lane,
         model_client=model_client,
         tool_source_factory=tool_source_factory,
-        approval_tool_names=approval_names,
-        approval_risks=approval_risks,
+        approval=approval,
         preparer_factory=preparer_factory,
         metadata_source=adapters.docrepo,
         concept_source=adapters.okf,

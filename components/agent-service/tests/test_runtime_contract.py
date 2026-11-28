@@ -535,7 +535,7 @@ def test_the_interception_fires_before_the_started_emission():
 
     registry = build_registry(
         ((ToolDefinition(name="book_slot", description="d", parameters={"type": "object"}), _executor),),
-        approval_names=frozenset({"book_slot"}),
+        approval={"book_slot": None},
     )
     collected: list = []
     emitter = EventEmitter(run_id="run-1", sink=collected.append)

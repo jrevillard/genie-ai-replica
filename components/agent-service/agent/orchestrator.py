@@ -45,7 +45,7 @@ import logging
 import os
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass
 
@@ -327,7 +327,7 @@ def _validate_resume(request: AgentRunRequest) -> ResumedSegment:
         )
     pending = continuation.pending_calls
     indices = [decision.call_index for decision in body.decisions]
-    if len(indices) != len(pending) or sorted(indices) != list(range(len(pending))):
+    if sorted(indices) != list(range(len(pending))):
         raise RuntimeError(
             f"the resume decisions cover call indices {sorted(indices)} but the pending calls are "
             f"{list(range(len(pending)))}: exactly one decision per pending call"
@@ -335,7 +335,7 @@ def _validate_resume(request: AgentRunRequest) -> ResumedSegment:
     executing: list = []
     for decision in body.decisions:
         call = pending[decision.call_index]
-        if call.kind == "approval" and decision.approve is not True:
+        if not call.executes_with(decision):
             # Refused: nothing executes — the runtime tells the model as
             # data, and the name KEEPS its approval fact (a model that
             # retries the tool re-pauses, never writes).
@@ -376,7 +376,7 @@ def _pipeline_resume(pipeline, resumed: ResumedSegment) -> PipelineResume:
                 "tool": call.tool,
                 "arguments": call.arguments_for(decision.chosen_option),
                 "idempotency_key": call.idempotency_key,
-                "executes": call.kind == "input" or decision.approve is True,
+                "executes": call.executes_with(decision),
             }
         )
     initial_state = {**outputs, RESUME_PENDING_CALLS: tuple(pending)}
@@ -542,8 +542,7 @@ class RequestOrchestrator:
         concept_source,
         preparer_factory=None,
         runtime_factory=None,
-        approval_tool_names: frozenset[str] = frozenset(),
-        approval_risks: dict[str, str] | None = None,
+        approval: Mapping[str, str | None] | None = None,
     ) -> None:
         self._config = config
         self._lane = lane
@@ -554,17 +553,17 @@ class RequestOrchestrator:
         # request's bundle — the caller's identity, the operation budget
         # and the run's own sinks — and answers the pairs to register.
         self._tool_source_factory = tool_source_factory
-        # The approval fact, read once from the sources' bindings: the names
-        # whose registration carries it. build_registry marks them, and the
-        # dispatcher intercepts an approved call BEFORE its started event —
-        # the pause path's one registration fact.
-        self._approval_tool_names = approval_tool_names
-        # The approved names' DECLARED risk (the catalog entry's value that
-        # rode the same binding): the pause mint reads it for the display
-        # item, so an approved read never displays as a write. A paused
-        # tool absent from the map mints NO risk claim (no claim beats a
-        # wrong claim — the emitted item omits the key).
-        self._approval_risks = dict(approval_risks) if approval_risks else {}
+        # The approval fact, read once from the sources' bindings as ONE
+        # map: name → the binding's DECLARED risk (None = none declared).
+        # build_registry marks the names, and the dispatcher intercepts an
+        # approved call BEFORE its started event — the pause path's one
+        # registration fact — and the risk rides the SAME registration:
+        # the run's registry answers risk_of at the mint, so an input
+        # pause on a risk-declared tool mints the true risk and a scoped
+        # step carries the fact mechanically. A paused tool absent from
+        # the map mints NO risk claim (no claim beats a wrong claim — the
+        # emitted item omits the key).
+        self._approval = dict(approval) if approval else {}
         # The document repository, through the port: the verdict's citation
         # cards carry the documents' names (ADR agentic-009, F5).
         self._metadata_source = metadata_source
@@ -712,15 +711,15 @@ class RequestOrchestrator:
                 abstention_sink=abstention_reasons,
                 idempotency_keys=resumed.idempotency_keys if resumed is not None else None,
             )
-            # The approval set MINUS the decided names on a resume: the
+            # The approval map MINUS the decided names on a resume: the
             # decision IS the approval — a resumed registry that still
             # carried them would intercept the very call the decision
             # approved. A REFUSED call's name keeps its fact: a model
             # that retries it re-pauses, never writes.
+            decided = resumed.executing_names if resumed is not None else frozenset()
             registry = build_registry(
                 self._tool_source_factory(bundle),
-                approval_names=self._approval_tool_names
-                - (resumed.executing_names if resumed is not None else frozenset()),
+                approval={name: risk for name, risk in self._approval.items() if name not in decided},
             )
             verifier = VerificationPipeline(
                 policy=self._config.verdict_policy,
@@ -765,8 +764,9 @@ class RequestOrchestrator:
                 # The resumed simple segment (ADR agentic-006 §5): the
                 # decided calls dispatch as a PRE-STEP through the run's
                 # dispatcher — after the handshake on the wire — and the
-                # loop answers from the results as prior context.
-                runtime = SimpleResumeRuntime(resumed.continuation, resumed.body.decisions)
+                # CHOSEN runtime (the factory's product) answers from the
+                # results as prior context.
+                runtime = SimpleResumeRuntime(resumed.continuation, resumed.body.decisions, runtime)
             elif pipeline is not None:
                 runtime = PipelineDriver(
                     pipeline,
@@ -810,40 +810,39 @@ class RequestOrchestrator:
             # handshake and fabricate an error terminal after the pause.
             # The exception propagates instead — the recorded stream keeps
             # its one handshake and its pause. The continuation is minted
-            # HERE — pipeline id and resume position from the outcome, the
-            # idempotency key derived from the turn and the call, the TTL
-            # carried at mint, the trigger's mint channel (an input
-            # pause's kind/options/slot/label, the finished steps'
-            # outputs) and the paused tool's DECLARED risk consumed
-            # verbatim — then the pair rides the run's own emitter, in
-            # order: pause_requested then run_paused (terminal). The
-            # usage record's outcome stays the core's `paused`.
+            # HERE — pipeline id and resume position from the ONE trigger
+            # record, the idempotency key derived from the turn and the
+            # call, the TTL carried at mint, the trigger's mint channel
+            # (an input pause's kind/options/slot/label, the finished
+            # steps' outputs) and the paused tool's DECLARED risk read off
+            # the run's registry (the one approval fact channel — a
+            # risk-declared tool mints its true risk) — then the pair
+            # rides the run's own emitter, in order: pause_requested then
+            # run_paused (terminal). The usage record's outcome stays the
+            # core's `paused`.
+            trigger = result.paused
             paused_tool = next((name for name, _ in result.pending_calls), None)
             continuation = mint_continuation(
                 pipeline=request.plan or PAUSE_PIPELINE_SIMPLE,
-                step_index=result.paused_step_index,
+                step_index=trigger.step_index,
                 pending_calls=result.pending_calls,
                 question=request.question,
                 user_id=request.context.user_id,
                 run_id=run_id,
                 lifetime_s=self._config.pause_ttl_s,
-                kind=result.paused_kind,
-                risk=self._approval_risks.get(paused_tool),
-                options=result.paused_options,
-                template_slot=result.paused_template_slot,
-                label=result.paused_label,
-                step_outputs=result.paused_step_outputs,
+                kind=trigger.kind,
+                risk=registry.risk_of(paused_tool),
+                options=trigger.options,
+                template_slot=trigger.template_slot,
+                label=trigger.label,
+                step_outputs=trigger.step_outputs,
             )
             emit_pause(
                 emitter,
                 pause_id=new_pause_id(),
-                # The pair's kind IS the trigger's: every recorded call
-                # carries it (an empty record is not a pause — the
-                # fallback only keeps a malformed outcome honest).
-                kind=next((call.kind for call in continuation.pending_calls), "approval"),
+                kind=trigger.kind,
                 pending_calls=continuation.pending_calls,
                 continuation_raw=serialize_continuation(continuation),
-                options=result.paused_options,
             )
         return record(result.outcome, error=result.error)
 

@@ -73,6 +73,16 @@ class PendingCall(BaseModel):
             arguments[self.template_slot] = chosen_option
         return arguments
 
+    def executes_with(self, decision: "PauseDecision") -> bool:
+        """Whether THIS decision executes this call — the exactly-once
+        hinge: an input call executes whatever option the caller chose (the
+        option IS the decision), an approval call executes only an explicit
+        ``approve is True``. ONE home: the resume's validation, the seeded
+        resume facts and the resumed runtime's pre-step all read this same
+        predicate, so a refused call can never mean "dispatch" on one path
+        and "skip" on another."""
+        return self.kind == "input" or decision.approve is True
+
 
 class PauseDecision(BaseModel):
     """One caller decision for ONE pending call (§5.4): an approval call

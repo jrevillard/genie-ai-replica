@@ -22,10 +22,12 @@ two are kept in step by the equivalence suite, not by one code path.
 The approval fact is a REGISTRATION fact: a tool whose call requires
 approval carries it on its ``_RegisteredTool``, so a scoped view — which
 shares the registrations whole — keeps it, and the dispatcher can
-intercept the call before it announces itself.
+intercept the call before it announces itself. The name's DECLARED risk
+rides the same registration, one fact channel: the pause mint reads it
+off the run's registry.
 """
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -109,6 +111,7 @@ class _RegisteredTool:
     definition: ToolDefinition
     executor: ToolExecutor
     approval: bool = False
+    risk: str | None = None  # the name's DECLARED risk; None = none declared
 
 
 @dataclass
@@ -124,17 +127,24 @@ class ToolRegistry:
 
     _tools: dict[str, _RegisteredTool] = field(default_factory=dict)
 
-    def register(self, definition: ToolDefinition, executor: ToolExecutor, *, approval: bool = False) -> None:
+    def register(
+        self, definition: ToolDefinition, executor: ToolExecutor, *, approval: bool = False, risk: str | None = None
+    ) -> None:
         """Add one tool; a duplicate name is an authorization ambiguity.
 
         ``approval`` is the registration fact the dispatcher reads: a tool
         registered with it is intercepted before its started event, never
-        dispatched unapproved."""
+        dispatched unapproved. ``risk`` is the same binding's DECLARED
+        risk (the name → risk map's value), read back through
+        :meth:`risk_of` — one fact channel beside ``approval``, never a
+        second map."""
         if not isinstance(definition.name, str) or not definition.name:
             raise ValueError("a tool definition needs a non-empty name")
         if definition.name in self._tools:
             raise ValueError(f"tool {definition.name!r} is already registered")
-        self._tools[definition.name] = _RegisteredTool(definition=definition, executor=executor, approval=approval)
+        self._tools[definition.name] = _RegisteredTool(
+            definition=definition, executor=executor, approval=approval, risk=risk
+        )
 
     def names(self) -> tuple[str, ...]:
         return tuple(self._tools)
@@ -150,6 +160,20 @@ class ToolRegistry:
         """
         tool = self._tools.get(name)
         return tool.approval if tool is not None else False
+
+    def risk_of(self, name: str) -> str | None:
+        """The DECLARED risk this name's registration carries (``None``
+        when none was declared, or the registry does not carry the name).
+
+        The risk rides the registration beside the approval fact — a
+        scoped view shares the registrations whole, so scoping carries it
+        mechanically — and the pause mint reads it here, so an input pause
+        on a risk-declared tool mints the TRUE risk. ``None`` mints no
+        risk claim: no claim beats a wrong claim (the emitted item omits
+        the key).
+        """
+        tool = self._tools.get(name)
+        return tool.risk if tool is not None else None
 
     def definitions(self) -> tuple[dict, ...]:
         """The model-facing definitions, in the OpenAI function-tool shape.
@@ -207,7 +231,7 @@ class ToolRegistry:
 
 def build_registry(
     pairs: Iterable[tuple[ToolDefinition, ToolExecutor]],
-    approval_names: frozenset[str] = frozenset(),
+    approval: Mapping[str, str | None] | None = None,
 ) -> ToolRegistry:
     """The registry of one run: the pairs the declared sources offered.
 
@@ -220,12 +244,16 @@ def build_registry(
     means one request cannot mutate what every request is told, and the
     wire stays a plain JSON-serializable dict.
 
-    ``approval_names`` is the approval fact, threaded from the sources'
-    bindings: a pair whose name is in the set registers WITH the approval
-    fact, and the dispatcher intercepts its calls before the started
-    event. A name in the set without a pair costs nothing — nothing
-    registers for it.
+    ``approval`` is the approval fact, threaded from the sources'
+    bindings as ONE map: name → the binding's DECLARED risk (``None`` =
+    none declared). A pair whose name is in the map registers WITH the
+    approval fact — the set survives as :meth:`ToolRegistry.approval_required`
+    — and the risk rides the SAME registration (read back through
+    :meth:`ToolRegistry.risk_of`), so a scoped view carries both facts
+    mechanically. A name in the map without a pair costs nothing —
+    nothing registers for it.
     """
+    marked = approval if approval is not None else {}
     registry = ToolRegistry()
     for definition, executor in pairs:
         copied = ToolDefinition(
@@ -233,5 +261,5 @@ def build_registry(
             description=definition.description,
             parameters=copy.deepcopy(definition.parameters),
         )
-        registry.register(copied, executor, approval=definition.name in approval_names)
+        registry.register(copied, executor, approval=definition.name in marked, risk=marked.get(definition.name))
     return registry

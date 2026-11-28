@@ -432,7 +432,6 @@ def _pause_probe_pipeline():
                     pause=PauseSpec(
                         tool="scheduler.book_slot",
                         template={"slot_id": PAUSE_SLOT_MARKER, "patient_name": "Ann"},
-                        slot="slot_id",
                         options=slot_options,
                         label="book a slot",
                     ),
@@ -474,7 +473,6 @@ def test_the_pause_step_raises_the_input_trigger_and_cancels_without_emitting():
             pause=PauseSpec(
                 tool="scheduler.book_slot",
                 template={"slot_id": PAUSE_SLOT_MARKER, "patient_name": "Ann"},
-                slot="slot_id",
                 options=slot_options,
                 label="book a slot",
             ),
@@ -512,7 +510,6 @@ def test_the_pause_step_refuses_a_template_without_exactly_one_slot_marker():
             pause=PauseSpec(
                 tool="scheduler.book_slot",
                 template={"patient_name": "Ann"},
-                slot="patient_name",
                 options=lambda prior_outputs: (),
                 label="book a slot",
             ),
@@ -544,12 +541,12 @@ def test_a_pause_step_pipeline_ends_the_segment_paused_through_the_driver():
         )
         assert result.outcome == OUTCOME_PAUSED
         assert result.pending_calls == (("scheduler.book_slot", {"slot_id": "{slot}", "patient_name": "Ann"}),)
-        assert result.paused_step_index == 1  # the SECOND step paused
-        assert result.paused_kind == "input"
-        assert result.paused_options == ("s1", "s2")
-        assert result.paused_template_slot == "slot_id"
-        assert result.paused_label == "book a slot"
-        assert result.paused_step_outputs == (find_output,)
+        assert result.paused.step_index == 1  # the SECOND step paused
+        assert result.paused.kind == "input"
+        assert result.paused.options == ("s1", "s2")
+        assert result.paused.template_slot == "slot_id"
+        assert result.paused.label == "book a slot"
+        assert result.paused.step_outputs == (find_output,)
         statuses = [e.payload["status"] for e in events if e.kind.value == "step_finished"]
         assert statuses == ["finished", "paused"]
         assert not {"pause_requested", "run_paused"} & {e.kind.value for e in events}
@@ -580,7 +577,7 @@ def test_a_pause_step_pipeline_pauses_through_the_core_home(tmp_path, monkeypatc
         tool_source_factory=document_source_factory(port_factory),
         metadata_source=FakeMetadataSource(),
         concept_source=FakeConceptSource(),
-        approval_tool_names=frozenset(),
+        approval={},
     )
     events = []
     context = CallerContext(user_id="u-1", authorized_graph_names=("GRAPH",))
@@ -715,7 +712,7 @@ def test_an_agent_step_approval_pause_reaches_the_pause_pair(tmp_path, monkeypat
             tool_source_factory=tool_source_factory,
             metadata_source=FakeMetadataSource(),
             concept_source=FakeConceptSource(),
-            approval_tool_names=frozenset({"book_slot"}),
+            approval={"book_slot": None},
         )
         events = []
         context = CallerContext(user_id="u-1", authorized_graph_names=("GRAPH",))
@@ -748,32 +745,10 @@ def test_an_agent_step_approval_pause_reaches_the_pause_pair(tmp_path, monkeypat
     asyncio.run(_scenario())
 
 
-def test_the_pause_step_refuses_a_slot_that_names_no_marker():
-    """The declared ``slot`` must name the template's ONE marker argument:
-    a slot that names another key would fill an argument the decision was
-    never offered — a declaration error the pause step refuses, naming
-    both the declared slot and the marker the template actually carries."""
-
-    async def _scenario():
-        base = _base_inputs(ScriptedModel([]))
-        spec = StepSpec(
-            name="ask",
-            kind=PAUSE_STEP_KIND,
-            tools=(),
-            required=True,
-            budget=StepBudget(max_model_calls=0, wall_clock_share=0.1),
-            pause=PauseSpec(
-                tool="scheduler.book_slot",
-                template={"slot_id": PAUSE_SLOT_MARKER, "patient_name": "Ann"},
-                slot="patient_name",
-                options=lambda prior_outputs: (),
-                label="book a slot",
-            ),
-        )
-        with pytest.raises(RuntimeError, match=r"'patient_name'.*'slot_id'"):
-            await run_pause_step(base, spec, prior_outputs={})
-
-    asyncio.run(_scenario())
+# The former pin "a declared slot that names no marker is refused" is gone:
+# PauseSpec carries no slot field anymore — the template's ONE marker key
+# IS the slot (run_pause_step reads the marked key), so a slot/marker
+# disagreement is structurally impossible to declare.
 
 
 # ---------------------------------------------------------------------
@@ -825,7 +800,6 @@ def _two_pause_pipeline():
                     pause=PauseSpec(
                         tool="scheduler.book_slot",
                         template={"slot_id": PAUSE_SLOT_MARKER, "patient_name": "Ann"},
-                        slot="slot_id",
                         options=slot_options,
                         label="book a slot",
                     ),
@@ -839,7 +813,6 @@ def _two_pause_pipeline():
                     pause=PauseSpec(
                         tool="scheduler.confirm_slot",
                         template={"slot_id": PAUSE_SLOT_MARKER},
-                        slot="slot_id",
                         options=lambda prior_outputs: ("yes", "no"),
                         label="confirm the slot",
                     ),
@@ -874,7 +847,7 @@ def test_a_second_consecutive_pause_step_pauses_again_on_the_resume(tmp_path, mo
             tool_source_factory=document_source_factory(lambda _context, _bearer: fake_port()),
             metadata_source=FakeMetadataSource(),
             concept_source=FakeConceptSource(),
-            approval_tool_names=frozenset(),
+            approval={},
         )
         context = CallerContext(user_id="u-1", authorized_graph_names=("GRAPH",))
         first_events: list = []

@@ -66,12 +66,12 @@ from measurement.probe import PROBE_SYSTEM_PROMPT
 CONTEXT = CallerContext(user_id="u-1", authorized_graph_names=("GRAPH",))
 
 
-def _orchestrator(model, port, lane_dir, *, config=None, slots=1, approval_tool_names=frozenset(), approval_risks=None):
+def _orchestrator(model, port, lane_dir, *, config=None, slots=1, approval=None):
     """One orchestrator over fakes; ``port_calls`` records every per-request
-    port build (context + bearer). ``approval_tool_names`` is the approval
-    fact the registry marks — the pause path's fixture lever;
-    ``approval_risks`` is the names' declared risk (the display fact the
-    mint reads), mirroring the host's assembly."""
+    port build (context + bearer). ``approval`` is the approval fact as the
+    host wires it — ONE map, name → declared risk (``None`` = none
+    declared) — the registry marks the names and the mint reads the risk
+    off the run's registry; the pause path's fixture lever."""
     port_calls: list[dict] = []
     used_port = port if port is not None else fake_port()
 
@@ -91,8 +91,7 @@ def _orchestrator(model, port, lane_dir, *, config=None, slots=1, approval_tool_
             tool_source_factory=tool_source_factory,
             metadata_source=FakeMetadataSource(),
             concept_source=FakeConceptSource(),
-            approval_tool_names=approval_tool_names,
-            approval_risks=approval_risks or {},
+            approval=approval,
         ),
         port_calls,
         lane,
@@ -820,9 +819,7 @@ def test_the_full_pause_path_ends_with_run_paused_never_run_error(tmp_path):
     model = ScriptedLoopModel(
         (ModelTurn(tool_calls=(ToolCallRequest(call_id="call-1", name="search_knowledge", arguments={"query": "q"}),)),)
     )
-    orchestrator, _, _ = _orchestrator(
-        model, fake_port(), tmp_path, approval_tool_names=frozenset({"search_knowledge"})
-    )
+    orchestrator, _, _ = _orchestrator(model, fake_port(), tmp_path, approval={"search_knowledge": None})
     events: list[AgentEvent] = []
 
     record = asyncio.run(orchestrator.run(_request(), sink=events.append))
@@ -875,8 +872,7 @@ def test_the_minted_item_displays_the_registration_risk(tmp_path):
         model,
         fake_port(),
         tmp_path,
-        approval_tool_names=frozenset({"search_knowledge"}),
-        approval_risks={"search_knowledge": "read"},
+        approval={"search_knowledge": "read"},
     )
     events: list[AgentEvent] = []
 
@@ -906,9 +902,7 @@ def test_a_failing_sink_mid_pair_fabricates_no_second_handshake(tmp_path):
     model = ScriptedLoopModel(
         (ModelTurn(tool_calls=(ToolCallRequest(call_id="call-1", name="search_knowledge", arguments={"query": "q"}),)),)
     )
-    orchestrator, _, _ = _orchestrator(
-        model, fake_port(), tmp_path, approval_tool_names=frozenset({"search_knowledge"})
-    )
+    orchestrator, _, _ = _orchestrator(model, fake_port(), tmp_path, approval={"search_knowledge": None})
 
     class SinkBrokenOnRunPaused:
         """Records every event; refuses the pair's terminal emission."""
@@ -982,7 +976,7 @@ def _resume_orchestrator(model, tmp_path, adapter=None):
         tool_source_factory=tool_source_factory,
         metadata_source=FakeMetadataSource(),
         concept_source=FakeConceptSource(),
-        approval_tool_names=frozenset({"book_slot"}),
+        approval={"book_slot": None},
     )
     return built, used
 

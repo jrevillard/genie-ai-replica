@@ -16,6 +16,7 @@ from collections.abc import Callable
 import tracing
 from agent.events import MESSAGE_TRUNCATION, EventKind
 from agent.registry import ApprovalRequired
+from agent.runtime import PauseTrigger
 
 from .base import PipelinePaused, PipelineSpec, PipelineStepError, StepRecord, StepSpec
 
@@ -78,14 +79,16 @@ class PipelineRunner:
                 # alone would drop every output the paused segment
                 # carried.
                 raise PipelinePaused(
-                    paused.name,
-                    paused.arguments,
-                    index,
-                    kind=paused.kind,
-                    options=paused.options,
-                    template_slot=paused.template_slot,
-                    label=paused.label,
-                    step_outputs=tuple(state.get(step.name) for step in self._spec.steps[:index]),
+                    PauseTrigger(
+                        name=paused.name,
+                        arguments=dict(paused.arguments),
+                        kind=paused.kind,
+                        options=paused.options,
+                        template_slot=paused.template_slot,
+                        label=paused.label,
+                        step_index=index,
+                        step_outputs=tuple(state.get(step.name) for step in self._spec.steps[:index]),
+                    )
                 ) from paused
         return records, state
 

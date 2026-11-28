@@ -117,8 +117,7 @@ def _errand_orchestrator(model, tmp_path, adapter, lane_name="lane.lock"):
         tool_source_factory=tool_source_factory,
         metadata_source=FakeMetadataSource(),
         concept_source=FakeConceptSource(),
-        approval_tool_names=frozenset({"book_slot"}),
-        approval_risks={"book_slot": "write"},
+        approval={"book_slot": "write"},
     )
 
 
@@ -376,7 +375,6 @@ def test_the_spec_declares_the_five_point_six_shape():
     assert pause is not None
     assert pause.tool == "book_slot"
     assert pause.template == dict(PAUSE_TEMPLATE)
-    assert pause.slot == "slot_id"
     assert by_name["execute"].kind == "resume"
     assert by_name["execute"].required is True
     assert by_name["execute"].tools == ("book_slot",)

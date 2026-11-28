@@ -65,13 +65,14 @@ async def run_agent_step(
     result = await AgentLoop().run(step_inputs)
     if result.outcome == OUTCOME_PAUSED and result.pending_calls:
         [name, arguments] = result.pending_calls[0]
+        trigger = result.paused
         raise ApprovalRequired(
             name=name,
             arguments=dict(arguments),
-            kind=result.paused_kind,
-            options=result.paused_options,
-            template_slot=result.paused_template_slot,
-            label=result.paused_label,
+            kind=trigger.kind,
+            options=trigger.options,
+            template_slot=trigger.template_slot,
+            label=trigger.label,
         )
     if result.outcome != OUTCOME_ANSWERED:
         raise RuntimeError(f"step {spec.name!r} ended {result.outcome}: {str(result.error)[:MESSAGE_TRUNCATION]}")
@@ -143,14 +144,6 @@ async def run_pause_step(base_inputs: RunInputs, spec, *, prior_outputs: dict) -
             f"step {spec.name!r}'s pause template carries {len(marked)} slot markers "
             f"({PAUSE_SLOT_MARKER!r}): exactly ONE argument is the slot the decision fills"
         )
-    if pause.slot not in marked:
-        # The declared slot must NAME the marker argument: a slot naming
-        # another key would fill an argument the decision was never
-        # offered — a declaration error, named with both sides.
-        raise RuntimeError(
-            f"step {spec.name!r}'s pause slot {pause.slot!r} is not the template's slot marker "
-            f"{marked[0]!r}: the slot must name the ONE argument the decision fills"
-        )
     options = tuple(pause.options(dict(prior_outputs)))
     base_inputs.token.cancel()
     raise ApprovalRequired(
@@ -158,6 +151,6 @@ async def run_pause_step(base_inputs: RunInputs, spec, *, prior_outputs: dict) -
         arguments=dict(pause.template),
         kind="input",
         options=options,
-        template_slot=pause.slot,
+        template_slot=marked[0],
         label=pause.label,
     )

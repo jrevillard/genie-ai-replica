@@ -513,7 +513,7 @@ def test_an_approved_write_ends_the_segment_paused_without_emitting():
 
     registry = build_registry(
         ((ToolDefinition(name="book_slot", description="d", parameters={"type": "object"}), _executor),),
-        approval_names=frozenset({"book_slot"}),
+        approval={"book_slot": None},
     )
     events: list[AgentEvent] = []
     token = CancellationToken()

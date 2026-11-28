@@ -217,7 +217,7 @@ def test_an_approval_inside_a_step_ends_the_pipeline_paused_not_errored():
         result = await driver.run(_inputs_like())
         assert result.outcome == OUTCOME_PAUSED
         assert result.pending_calls == (("book_slot", {"slot": "s2"}),)
-        assert result.paused_step_index == 1  # the SECOND step paused
+        assert result.paused.step_index == 1  # the SECOND step paused
         assert result.final_text is None
 
     asyncio.run(_scenario())

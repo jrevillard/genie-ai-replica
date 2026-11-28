@@ -806,7 +806,7 @@ def _mcp_runtime(model, tmp_path, adapter):
         tool_source_factory=tool_source_factory,
         metadata_source=FakeMetadataSource(),
         concept_source=FakeConceptSource(),
-        approval_tool_names=frozenset({"book_slot"}),
+        approval={"book_slot": None},
     )
 
 

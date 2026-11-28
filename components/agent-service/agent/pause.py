@@ -106,13 +106,18 @@ def emit_pause(
     kind: str,
     pending_calls: tuple[PendingCall, ...],
     continuation_raw: str,
-    options: tuple[str, ...] = (),
 ) -> None:
     """Emit the pause pair on the run's own emitter, in the pinned order:
     ``pause_requested`` (the pause for display: the bounded items, the
-    serialized continuation, the options when there are any) then
-    ``run_paused`` — the terminal event of the paused segment, the same
-    rank as ``run_finished``/``run_error``."""
+    serialized continuation, the declared options when there are any)
+    then ``run_paused`` — the terminal event of the paused segment, the
+    same rank as ``run_finished``/``run_error``.
+
+    The options derive from what the pause HOLDS — the first pending
+    call's declared set. The empty case is unreachable: every paused
+    producer (the loop's approval interception, the declared pause step)
+    records exactly one call, so the pair always has one to read."""
+    options = pending_calls[0].options
     items = []
     for call in pending_calls:
         item = {

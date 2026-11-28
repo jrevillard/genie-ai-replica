@@ -58,8 +58,9 @@ import tracing
 from capabilities.model import ModelTurn
 
 from .cancellation import run_cancellable
+from .dispatcher import dispatch_measured
 from .registry import ApprovalRequired
-from .runtime import OUTCOME_ANSWERED, OUTCOME_ERROR, OUTCOME_PAUSED, RunInputs, RunResult
+from .runtime import OUTCOME_ANSWERED, OUTCOME_ERROR, OUTCOME_PAUSED, PauseTrigger, RunInputs, RunResult
 
 
 class AgentLoop:
@@ -106,7 +107,7 @@ class AgentLoop:
                 messages.append(self._assistant_tool_call_message(turn))
                 for request in turn.tool_calls:
                     try:
-                        result_payload = await inputs.dispatcher.dispatch(request)
+                        result_json = await dispatch_measured(inputs.dispatcher, inputs.monitor, request)
                     except ApprovalRequired as paused:
                         # The dispatcher intercepted an approved write BEFORE
                         # its started event: the segment ends paused — the
@@ -115,10 +116,6 @@ class AgentLoop:
                         # the runtime emits NOTHING (design §3.2: the pause
                         # pair is the orchestrator's).
                         return self._paused(paused, inputs)
-                    # One serialization home: the evidence size and the
-                    # tool message report the same bytes.
-                    result_json = json.dumps(result_payload)
-                    inputs.monitor.record_evidence(len(result_json.encode("utf-8")))
                     messages.append(
                         {
                             "role": "tool",
@@ -174,12 +171,25 @@ class AgentLoop:
 
     def _paused(self, paused: ApprovalRequired, inputs: RunInputs) -> RunResult:
         """The approval interception's record: the pending (tool, arguments)
-        pair rides the paused result, the token is cancelled (a paused run
-        stops dispatching), and the segment's outcome is ``paused``. The
-        terminal pair belongs to the orchestrator — this path emits no
-        event of its own."""
+        pair rides the paused result beside its ONE trigger record (the
+        defaults — an approval pauses at step 0 with no input metadata),
+        the token is cancelled (a paused run stops dispatching), and the
+        segment's outcome is ``paused``. The terminal pair belongs to the
+        orchestrator — this path emits no event of its own."""
         inputs.token.cancel()
-        return self._terminal(OUTCOME_PAUSED, inputs, pending_calls=((paused.name, dict(paused.arguments)),))
+        return self._terminal(
+            OUTCOME_PAUSED,
+            inputs,
+            pending_calls=((paused.name, dict(paused.arguments)),),
+            paused=PauseTrigger(
+                name=paused.name,
+                arguments=dict(paused.arguments),
+                kind=paused.kind,
+                options=paused.options,
+                template_slot=paused.template_slot,
+                label=paused.label,
+            ),
+        )
 
     # -- failure and usage -------------------------------------------------
 
@@ -191,11 +201,17 @@ class AgentLoop:
         final_text: str | None = None,
         error: str | None = None,
         pending_calls: tuple[tuple[str, dict], ...] = (),
+        paused: PauseTrigger | None = None,
     ) -> RunResult:
         """The terminal record every completed run returns: the run's monitor
         counts, the accumulated usage, and the outcome the caller asked for."""
         return RunResult.from_monitor(
-            inputs.monitor, outcome, final_text=final_text, error=error, pending_calls=pending_calls
+            inputs.monitor,
+            outcome,
+            final_text=final_text,
+            error=error,
+            pending_calls=pending_calls,
+            paused=paused,
         )
 
     def _failed(self, outcome: str, message: str, inputs: RunInputs) -> RunResult:

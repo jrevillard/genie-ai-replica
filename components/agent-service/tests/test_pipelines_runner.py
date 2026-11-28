@@ -226,9 +226,9 @@ def test_an_approval_pause_finishes_the_step_pair_and_stops_the_pipeline():
         runner = PipelineRunner(spec, {AGENT: executor, DIRECT: None}, monitor, emitter)
         with pytest.raises(PipelinePaused) as stopped:
             await runner.run({"question": "q"})
-        assert stopped.value.name == "book_slot"
-        assert stopped.value.arguments == {"slot": "s2"}
-        assert stopped.value.step_index == 1
+        assert stopped.value.trigger.name == "book_slot"
+        assert stopped.value.trigger.arguments == {"slot": "s2"}
+        assert stopped.value.trigger.step_index == 1
         kinds = [k for k, _ in recorder.events]
         assert kinds == ["step_started", "step_finished", "step_started", "step_finished"]
         assert recorder.events[3][1] == {"step": "b", "status": "paused", "plan": "p1"}
@@ -296,7 +296,7 @@ def test_a_second_pause_in_a_resumed_segment_carries_the_full_outputs():
                 start_index=1,
                 initial_state={"a": "carried:a", RESUME_PENDING_CALLS: ({"tool": "book_slot"},)},
             )
-        assert stopped.value.step_index == 2
-        assert stopped.value.step_outputs == ("carried:a", "out:b")  # carried AHEAD of this segment's
+        assert stopped.value.trigger.step_index == 2
+        assert stopped.value.trigger.step_outputs == ("carried:a", "out:b")  # carried AHEAD of this segment's
 
     asyncio.run(_scenario())

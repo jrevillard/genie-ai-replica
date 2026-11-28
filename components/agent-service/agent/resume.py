@@ -24,18 +24,22 @@ The runtime emits nothing of its own: the dispatch's tool pair is the
 dispatcher's (the core's voice), the terminal is the envelope's.
 """
 
-import json
 from dataclasses import replace
 
 from capabilities.model import ToolCallRequest
 
 from .continuation import Continuation, PauseDecision
-from .loop import AgentLoop
-from .runtime import RunInputs, RunResult
+from .dispatcher import dispatch_measured
+from .runtime import RunInputs, RunResult, RuntimeDriver
 
 
 class SimpleResumeRuntime:
     """The runtime-port face of a resumed simple segment.
+
+    It wraps the CHOSEN runtime — the orchestrator passes the runtime its
+    factory built, and the pre-step rides INTO that runtime's loop rather
+    than a hardcoded one: the seam no longer lies about which runtime
+    serves the resumed segment.
 
     It satisfies the runtime port like any driver: the envelope emits the
     handshake, then drives ``run`` — the pre-step dispatch lands after the
@@ -47,18 +51,22 @@ class SimpleResumeRuntime:
     """The resumed segment's runtime identity — it rides the execution
     version record, so a run is attributable to the shape that served it."""
 
-    def __init__(self, continuation: Continuation, decisions: tuple[PauseDecision, ...]) -> None:
+    def __init__(
+        self, continuation: Continuation, decisions: tuple[PauseDecision, ...], runtime: RuntimeDriver
+    ) -> None:
         self._continuation = continuation
         self._decisions = decisions
+        self._runtime = runtime
 
     async def run(self, inputs: RunInputs) -> RunResult:
         """Dispatch the decided calls in the pending order, then run the
-        loop over the question plus the results as prior context."""
+        wrapped runtime over the question plus the results as prior
+        context."""
         notes: list[dict] = []
         ordered = sorted(self._decisions, key=lambda decision: decision.call_index)
         for index, decision in enumerate(ordered):
             notes.append({"role": "user", "content": await self._dispatch_note(index, decision, inputs)})
-        return await AgentLoop().run(replace(inputs, turns=inputs.turns + tuple(notes)))
+        return await self._runtime.run(replace(inputs, turns=inputs.turns + tuple(notes)))
 
     async def _dispatch_note(self, index: int, decision: PauseDecision, inputs: RunInputs) -> str:
         """One decision's outcome as prior context: the executed result's
@@ -67,14 +75,12 @@ class SimpleResumeRuntime:
         the evidence ledger) and its bytes count as evidence, exactly as a
         loop-dispatched result's would."""
         call = self._continuation.pending_calls[decision.call_index]
-        if call.kind == "approval" and decision.approve is not True:
+        if not call.executes_with(decision):
             return f"[tool result] {call.tool} was not approved; the call was not executed"
         request = ToolCallRequest(
             call_id=f"resume-{index}",
             name=call.tool,
             arguments=call.arguments_for(decision.chosen_option),
         )
-        result = await inputs.dispatcher.dispatch(request)
-        result_json = json.dumps(result)
-        inputs.monitor.record_evidence(len(result_json.encode("utf-8")))
+        result_json = await dispatch_measured(inputs.dispatcher, inputs.monitor, request)
         return f"[tool result] {call.tool} returned {result_json}"

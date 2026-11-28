@@ -27,6 +27,7 @@ pending, never half-announced). Neither is a message the model may talk
 its way past.
 """
 
+import json
 import logging
 
 from pydantic import ValidationError
@@ -151,3 +152,19 @@ class ToolDispatcher:
             )
             return {"error": detail}
         return {"result": result}
+
+
+async def dispatch_measured(dispatcher: ToolDispatcher, monitor: RunBudgetMonitor, request: ToolCallRequest) -> str:
+    """One dispatch, measured: the tool runs through the dispatcher (the
+    budget checks, the audit pair, the evidence ledger), then the result is
+    serialized ONCE and its byte size recorded as evidence. ONE
+    serialization home: the evidence size and the tool message report the
+    same bytes — the loop's invariant, generalized to every dispatching
+    site (the resumed segment's pre-step, the pipeline executors) so none
+    of them can measure one serialization and report another. Returns the
+    serialized JSON the caller reports onward; an ``ApprovalRequired``
+    interception propagates before any measurement (nothing ran)."""
+    result = await dispatcher.dispatch(request)
+    result_json = json.dumps(result)
+    monitor.record_evidence(len(result_json.encode("utf-8")))
+    return result_json

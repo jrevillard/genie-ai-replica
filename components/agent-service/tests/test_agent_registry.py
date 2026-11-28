@@ -128,7 +128,7 @@ def test_an_approved_write_intercepts_before_the_started_event_through_scoped():
         (ToolDefinition(name="book_slot", description="d", parameters={"type": "object"}), _executor),
         (ToolDefinition(name="list_slots", description="d", parameters={"type": "object"}), _executor),
     )
-    registry = build_registry(pairs, approval_names=frozenset({"book_slot"}))
+    registry = build_registry(pairs, approval={"book_slot": None})
     assert registry.approval_required("book_slot")
     assert not registry.approval_required("list_slots")
     # The scoped view KEEPS the fact: the registrations are shared whole.

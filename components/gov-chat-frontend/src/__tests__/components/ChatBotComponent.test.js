@@ -6939,7 +6939,7 @@ describe('W9 browse affordance (answer cards)', () => {
       expect(queryId).toBe('q-turn-1');
       expect(pauseId).toBe('pause-1');
       expect(decision).toEqual({ call_index: 0, chosen_option: INPUT_PAUSE.options[1] });
-      expect(callbacks).toBeInstanceOf(Object);
+      expect(typeof callbacks.onAccepted).toBe('function'); // the acceptance hook is the contract — not just any object
       wrapper.unmount();
     });
 

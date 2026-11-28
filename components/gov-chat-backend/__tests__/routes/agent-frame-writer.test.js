@@ -2419,11 +2419,8 @@ describe('POST /api/queries/stream — the pause projection (plan-3 Task 1)', ()
     const metadataFrame = frames.find((f) => f.type === 'metadata');
     expect(JSON.stringify(metadataFrame)).not.toContain('continuation');
     expect(JSON.stringify(metadataFrame)).not.toContain('"decided"');
-    // The finalize still takes the FULL block — the strip is client-facing
-    // only (the decision endpoint resumes from the stored continuation).
-    expect(queryService.finalizeStreamQuery.mock.calls[0][3].agent_run.pause.continuation).toBe(
-      PAUSE_REQUESTED.continuation
-    );
+    // The finalize's full-block equality is owned by the END-OF-STREAM
+    // finalize pin below — the strip's boundary is what THIS pin owns.
   });
 
   it('finalizes paused on the END-OF-STREAM terminal — outcome, block and the usage record that outlives run_paused', async () => {

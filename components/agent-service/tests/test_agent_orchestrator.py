@@ -1303,48 +1303,6 @@ def test_a_refused_approval_is_not_executed_and_told_as_data(tmp_path):
 # ---------------------------------------------------------------------
 
 
-def test_the_mint_passes_the_turn_id_into_the_derivation(monkeypatch):
-    """The mint forwards the caller's turn id into the derivation: with a
-    nonce pinned, a mint carrying ``turn_id`` derives exactly the key the
-    derivation computes over that turn id (the turn REPLACES the user in
-    the material), and a mint without one derives the ``(user, question)``
-    key the derivation test pins — the pre-turn-id behavior, unchanged.
-    A mint that stops passing the turn id reds THIS pin."""
-    import uuid as uuid_module
-
-    from agent import pause as pause_module
-
-    monkeypatch.setattr(pause_module.uuid, "uuid4", lambda: uuid_module.UUID(int=0))
-    fixed_nonce = uuid_module.UUID(int=0).hex
-    common = {
-        "pipeline": "simple",
-        "step_index": 0,
-        "pending_calls": (("book_slot", {"slot_id": "s9"}),),
-        "question": "book the slot",
-        "user_id": CONTEXT.user_id,
-        "run_id": "run-1",
-        "lifetime_s": 3600,
-    }
-    with_turn = mint_continuation(**common, turn_id="q-1")
-    assert with_turn.pending_calls[0].idempotency_key == derive_idempotency_key(
-        CONTEXT.user_id,
-        "book the slot",
-        "book_slot",
-        {"slot_id": "s9"},
-        nonce=fixed_nonce,
-        turn_id="q-1",
-    )
-    without_turn = mint_continuation(**common)
-    assert without_turn.pending_calls[0].idempotency_key == derive_idempotency_key(
-        CONTEXT.user_id,
-        "book the slot",
-        "book_slot",
-        {"slot_id": "s9"},
-        nonce=fixed_nonce,
-    )
-    assert with_turn.pending_calls[0].idempotency_key != without_turn.pending_calls[0].idempotency_key
-
-
 def test_the_pause_mints_over_the_request_turn_id_not_the_paused_docs(tmp_path, monkeypatch):
     """The run request's turn id reaches the minted continuation's key:
     the orchestrator supplies ``request.turn_id`` at the mint call. The

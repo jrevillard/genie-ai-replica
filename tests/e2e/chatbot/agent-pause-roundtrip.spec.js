@@ -163,9 +163,10 @@ test.describe('Chatbot — an errand run pauses for the choice and the decision 
     ).toHaveText(/^s\d+$/);
 
     // THE DECISION: option-0, posted to the decision endpoint. The client
-    // drops the card the moment the decision leaves (the resumed run's
-    // stream replaces the turn's streaming state); a card still present
-    // past this bound means the decision never took.
+    // clears the card on SERVER ACCEPTANCE (the resumed stream's start —
+    // never on the tap: a refusal must leave the card for another attempt,
+    // the web/mobile acceptance contract); a card still present past this
+    // bound means the decision never took.
     await clickAgentPauseOption(page, 0);
     await expect(card, 'the decision dismisses the pause card').toHaveCount(0, { timeout: 5000 });
 

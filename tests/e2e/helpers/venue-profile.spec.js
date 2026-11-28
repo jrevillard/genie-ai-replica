@@ -310,7 +310,7 @@ test.describe('the agentic branch posture probe reads the query entry', () => {
     expect(calls[0].path).toBe('/api/queries');
     expect(calls[0].options.headers.Authorization).toBe('Bearer fake-session-token');
     expect(calls[0].options.body.sessionId).toMatch(/^agent-probe-/);
-    expect(calls[0].options.timeoutMs).toBe(profile.AGENT_PROBE_BUDGET_MS);
+    expect(calls[0].options.timeoutMs).toBe(180000); // the literal, not the import: a two-site edit (hardcode here AND change the export) must stay red
   });
 
   test('a successful probe is cached: one canary per process', async () => {

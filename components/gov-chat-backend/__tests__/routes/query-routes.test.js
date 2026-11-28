@@ -2810,34 +2810,42 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
 
   const DECISION = { call_index: 0, approve: true };
 
-  it('refuses a foreign queryId with 404 and records nothing (existence never revealed)', async () => {
-    // The ownership refusal is the SERVICE's typed 404; the route's contract
-    // is the mapping plus the consequence: a refused caller consumes no
-    // single-use and never reaches the upstream.
-    const foreign = new Error('query not found');
-    foreign.statusCode = 404;
-    foreign.code = 'QUERY_NOT_FOUND';
-    queryService.resolveAgentPause.mockRejectedValue(foreign);
+  it('an untyped failure answers the honest 500, never a fake 404/409', async () => {
+    // The r1 honest-5xx rule at the route boundary: an outage-class error
+    // (no statusCode/code pair) must NOT read as a decision refusal — a
+    // client told 404/409 concludes the turn is gone or spent while the
+    // real state is a transient failure worth retrying.
+    const outage = new Error('connection reset by peer');
+    queryService.resolveAgentPause.mockRejectedValue(outage);
 
     const response = await authDecide('q1', 'pause-123', { decision: DECISION });
 
-    expect(response.status).toBe(404);
-    expect(response.body.error).toBe('QUERY_NOT_FOUND');
+    expect(response.status).toBe(500);
+    expect(response.body.message).toBe('connection reset by peer');
+    expect(response.body.error).toBeUndefined();
     expect(queryService.recordAgentPauseDecision).not.toHaveBeenCalled();
-    expect(axios.post).not.toHaveBeenCalled();
   });
 
-  it('refuses a turn without a matching pause 404 (pause existence and id match share one answer)', async () => {
-    const notFound = new Error('no pending agent pause under that id on this query');
-    notFound.statusCode = 404;
-    notFound.code = 'PAUSE_NOT_FOUND';
-    queryService.resolveAgentPause.mockRejectedValue(notFound);
+  it('maps every service 404 classification to the route 404, consuming nothing', async () => {
+    // The SERVICE classifies the refusal causes (ownership, no block, id
+    // mismatch — each branch pinned in query-service-agent-run.test.js);
+    // the ROUTE owns ONE mapping: a typed 404 renders its code, consumes
+    // no single use, and never reaches the upstream. This pin owns the
+    // mapping once for the family.
+    for (const code of ['QUERY_NOT_FOUND', 'PAUSE_NOT_FOUND']) {
+      queryService.resolveAgentPause.mockReset();
+      const typed = new Error('not found');
+      typed.statusCode = 404;
+      typed.code = code;
+      queryService.resolveAgentPause.mockRejectedValue(typed);
 
-    const response = await authDecide('q1', 'pause-other', { decision: DECISION });
+      const response = await authDecide('q1', 'pause-123', { decision: DECISION });
 
-    expect(response.status).toBe(404);
-    expect(response.body.error).toBe('PAUSE_NOT_FOUND');
-    expect(queryService.recordAgentPauseDecision).not.toHaveBeenCalled();
+      expect(response.status).toBe(404);
+      expect(response.body.error).toBe(code);
+      expect(queryService.recordAgentPauseDecision).not.toHaveBeenCalled();
+      expect(axios.post).not.toHaveBeenCalled();
+    }
   });
 
   it('refuses a second decision on the same pause 409 — single use through the turn state', async () => {

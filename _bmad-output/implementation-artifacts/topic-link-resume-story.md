@@ -1,0 +1,218 @@
+# Story — #2196: resumable topic-link passes + surface the fail-soft tally
+
+**Status:** IN PROGRESS (2026-11-28)
+**Issue:** #2196 (`feat(okf-server)`)
+**Branch:** `feat/okf-topic-link-resume` (off main `b56ea4c1e`)
+**Worktree:** `D:\ITU-Gitlab\.claude\worktrees\okf-topic-link-resume`
+
+## Evidence (David's issue, measured 2026-11-26)
+
+Step-7 whole-corpus topic-link runs take **1–3 hours** on an 8,014-concept
+repository (1,002 assistant calls, 4 lanes × 15–30 s per call through the
+remote vLLM). The job is well built — deterministic round-robin batching,
+overlap-scored neighbour pre-filter, throttled progress writes, fail-soft per
+batch — but two gaps:
+
+1. **No resume.** The batching is deterministic ("a re-run batches
+   identically") and already-linked pairs dedupe, so a re-run after an
+   interruption is SAFE — but every LLM call is re-burned. A 2-hour run
+   killed at batch 900/1,002 redoes all 900.
+2. **Fail-soft is silent.** A failed or unparseable batch is skipped — those
+   concepts get NO links and nothing surfaces it.
+
+## The shape of the thing (mapped before it was built)
+
+- **There is no job collection.** The topic-link "job doc" IS the
+  `okf_repositories` document; the run state is its `topic_links` sub-object
+  (`RUN_STATE_AQL`), written wholesale on every progress write.
+- **`batches_done` is a COUNT of finished batches, not a position.** The lane
+  pool completes batches out of order, and the worker never saw its own
+  index — so there was no cursor to persist.
+- **The file's own `runPool` was one of the four legacy duplicates** that
+  `services/run-pool.js` names in its header ("existing copies migrate when
+  their files are next touched"). The canonical pool passes the INDEX and
+  preserves the result positions — exactly what a cursor needs.
+
+## The design
+
+1. **The cursor is CONTENT-ADDRESSED, PER BATCH.** A batch's identity is a
+   hash of its concept ids, not its position: the batching depends on the
+   WHOLE corpus (the source-document grouping), so if a concept was added or
+   removed between the interrupted run and the restart, "batch 900" is a
+   DIFFERENT set of concepts, and skipping it would drop a batch nobody ever
+   asked about. Every done batch carries its own key, and a batch is skipped
+   only when the REBUILT batch hashes to the same key — the affected batches
+   are asked again, the rest are not.
+2. **The cursor certifies WRITTEN batches, not ANSWERED ones.** This is the
+   load-bearing correction of the review round (see *What the review round
+   changed* below): the links used to be written ONCE, at the end of the
+   pass, so a cursor that certified "the assistant answered this batch" would
+   have lost EVERY skipped batch's links on a resume — the resume would have
+   been a silent link-loss machine. The write therefore moved INSIDE the
+   batch loop (the reduce is per-source, so a per-batch reduce yields
+   exactly the plan the global reduce yielded), and the cursor advances only
+   after a batch's own links are on disk. A batch whose write failed is not
+   certified either — it is asked again, and the write dedupes what landed.
+3. **The cursor shape is `{ through, batches }`.** `through` is the
+   contiguous prefix of done batches (the pool dispatches in order, so the
+   completed set is a prefix plus a narrow in-flight window) and it is
+   DERIVED from the recorded batches, never trusted from the store;
+   `batches` holds every done batch as `[index, key]`. The cursor rides
+   inside the run state, so every progress write carries it — and the read
+   path strips it, because the poll endpoint does not need it and it grows
+   with the run.
+4. **A FAILED batch is not "done".** It is retried on the restart — its
+   concepts carry no links, so skipping it forever would be the opposite of
+   the issue's intent.
+5. **The resume.** A run left `running` by a process that died carries its
+   cursor; so does a run that ended in an ERROR (the exception is the
+   commonest interruption, and discarding its cursor re-burns every call the
+   operator already paid for). The next start RESUMES it (same `started_at`,
+   the cursor kept, the done batches not asked again). A run that reached a
+   terminal state starts fresh, and a cursor in the OLD shape is ignored
+   rather than half-trusted.
+6. **The tally.** `failures` is renamed `batches_failed` (it counts BATCHES,
+   and `applyLinkPlan` has a different `failed` for write failures), and
+   `concepts_unlinked` counts the concepts in the failed batches. Both ride
+   the job record, the progress payload, the completion audit row and the
+   import path's own progress record.
+7. **The completion audit row** (`repo.topic_links.complete`) is NEW: the
+   existing `repo.topic_links.start` row is written before the run does any
+   work, so it cannot carry the outcome. The row is written by the SERVICE
+   (the run outlives the request), so the controller now passes the actor's
+   name and IP with it. It carries the dry-run marker too — a dry run must
+   not leave a false "completed" record in the governance trail.
+
+## What the review round changed
+
+The first implementation was wrong in ways that no unit test could see, and
+the `/security-review` + `/code-review` rounds found them — two rounds, nine
+findings, each traced against the code and each fixed here:
+
+- **The done-prefix was skipped BY POSITION.** The first draft verified the
+  content address of the narrow in-flight window only, and trusted the
+  contiguous prefix by index. The batching depends on the whole corpus, so a
+  corpus that moved under the run made the rebuilt prefix a DIFFERENT set of
+  batches — and the run would have reported a clean success while dropping
+  those concepts' links. The cursor now carries a content address for every
+  done batch, and the affected ones are asked again.
+- **The cursor certified ANSWERED batches.** The write happened once, at the
+  end of the pass, so every skipped batch's links were still unwritten when
+  the run died — and the resume skipped exactly those batches. The write
+  moved inside the batch loop; the cursor now certifies batches whose links
+  are ON DISK.
+- **A DRY RUN certified batches it never wrote** — and the next REAL run
+  resumed from that cursor, skipping them. A dry run certifies nothing now,
+  and a dry run is never resumed.
+- **The per-batch reduce was NOT the global reduce.** The catalogue's handles
+  could be named as a proposal's SOURCE, so one concept could be proposed
+  from SEVERAL batches: the per-source fan-out cap stopped being enforced
+  (10 links where the cap says 6), and two lanes wrote the same concept (a
+  read-modify-write race that loses a link). The source is now resolved
+  against the batch's OWN documents — which is what the prompt already says
+  ("from MUST be a D handle") — so one concept, one writer, and the cap
+  holds.
+- **A live run could be resumed into a second writer.** The in-process guard
+  is a process-local Set; with more than one replica, a second process read
+  the document's 'running' status, judged the run dead, and resumed it. The
+  run now leaves a **lease** on the repository — refreshed while it lives,
+  cleared when it ends — and a fresh lease held by ANOTHER instance means the
+  run is alive and the start is refused. A lease held by THIS instance is
+  VOID: the container runs one okf-server process, so it was taken by a
+  process that is gone (the container restarted) and the run it left behind
+  is resumable at once.
+- **A vanished concept counted as written.** `patchConceptFields` answers
+  null when the document is gone; the write treats that as a failure now, so
+  the batch is not certified.
+- **The cursor was published.** It grows with the run and it certifies what
+  is on disk — it stays inside the server now (the poll, the start response
+  and the repository document's response all strip it).
+- Smaller ones: the in-flight claim is taken before the first await (two
+  starts that land together no longer both pass the guard), the unlinked
+  tally names the concepts whose links did NOT land, the "Resumed" note
+  reports the batches the run INHERITED (not the live counter), and the
+  batches the corpus moved out from under are reported instead of dropped.
+
+Every one of them is the same shape of defect: a resume that reports success
+while dropping links. The live proof is the `smoke-1-8g-p-resume.js`
+harness, which kills the service mid-pass and asserts the resumed run
+re-asks only what is missing.
+
+### What the LIVE proof caught that the unit suite could not
+
+The harness is the only thing that can kill the service mid-pass, and it
+caught three defects that no mock would have:
+
+- **The heartbeat query was not valid AQL.** `UPDATE doc SET …` is not
+  accepted there; the live log answered "syntax error, unexpected
+  identifier" on every heartbeat write. The query uses `WITH`, like the run
+  state's own.
+- **Stripping the cursor from the repository response also hid it from the
+  RESUME.** The controller reads the repository through `getById`, which
+  projects the document — so the service was handed a document whose cursor
+  had already been stripped, and every start began fresh. The service now
+  reads the run state it owns FROM THE STORE (a bound-parameter projection)
+  instead of from the projected document it is given.
+- **The run-state READ called `.all()` on the PROMISE.** `db.query()` is
+  async — it resolves to a cursor — so `db.query(...).all()` is a TypeError
+  at runtime ("db.query(...).all is not a function"), and the start answered
+  500 instead of 202. The unit suite could not see it: every query mock in
+  the file returned the cursor SYNCHRONOUSLY, and a synchronous cursor cannot
+  tell `db.query(...).all()` from `(await db.query(...)).all()`. The mocks now
+  return the driver's real shape (async), so the file's own suite fails on
+  that mistake — the same live-500 shape the okf-server suite already
+  documents for `concept-meta-service` (2026-09-12).
+
+## Known limits (stated, not hidden)
+
+- **The lease's freshness is measured against the local clock.** A replica
+  whose clock runs slow would make its own live lease look stale, and the
+  start would resume a run that is still going. The compose and Swarm
+  deployments share one host's clock; Kubernetes nodes are NTP-synced.
+- **The READ path reports a run owned by another instance as interrupted.**
+  The poll asks the process that serves it, and a process that does not own
+  the run cannot see it running. That is the pre-existing behaviour of the
+  poll (it reads the repository document), and it is wrong only in a
+  multi-replica deployment — the same one the lease exists for. The start
+  path — the one that can cause damage — consults the lease ✓.
+- **A lease with no holder is refused.** Only this build writes leases, and
+  it always names the holder; a holder-less lease can only come from a
+  corrupted document, and an unidentified live holder is treated as foreign
+  (the two mistakes are not symmetric: a refusal costs one lease window, a
+  mistaken resume costs a second pass over the same concepts).
+
+## The visible delta
+
+The Validate panel's completion line was one sentence — "Added 42 link(s)
+across 30 page(s)." — and it said that whether or not batches had been
+skipped. It now carries the tally: "**3 batch(es) failed — 24 concept(s)
+carry no link from this run.**" A resumed run says it resumed and shows the
+counter continuing from the interrupted run's position, and a pass whose
+corpus moved under it says how many batches were asked again.
+
+## Verification
+
+- okf-server: the topic-link suite 67/67, the full suite 2658/2658 green
+  with coverage at or above origin/main on all four metrics
+  (88.85 / 76.19 / 89.85 / 90.32 against 88.66 / 76 / 89.68 / 90.14).
+- frontend: the Validate panel suite, the locale-consistency contract and
+  the OKF-surface i18n contract all green; the full suite 4690/4690 with
+  coverage equal to origin/main on all four metrics
+  (89.88 / 78.01 / 70.33 / 90.19).
+- The three new i18n keys in all 14 locales.
+- ESLint and Prettier clean on every changed file; `npm audit` unchanged
+  (the wave adds no dependency).
+- The live proof (`smoke-1-8g-p-resume.js`, 2026-11-28, GREEN): the pass
+  armed (202), reached 2 batches, the service was KILLED, the read path
+  reported the dead run as failed, the next start RESUMED it (202,
+  `resumed: true`, the ORIGINAL start time), the resumed pass finished
+  (7/7) with `batches_skipped: 2` — the two batches done before the kill
+  were not asked again — and the completion audit row carried the tally
+  (`batches_skipped: 2`, `dry_run: false`).
+- The write path, live (`smoke-1-8g-p.js` against a disposable clone whose
+  links were cleared so the pass met an EMPTY graph, 2026-11-28, GREEN):
+  `written=6 of proposed=13` — the per-batch write landed its links ✓ —
+  the editor projection rose from 0 to 6 edges over 3 pages, the links are
+  born in `frontmatter.links[]`, the second pass wrote nothing (the
+  idempotency check), and the job record and the completion audit row agreed
+  on the tally and on the written count.

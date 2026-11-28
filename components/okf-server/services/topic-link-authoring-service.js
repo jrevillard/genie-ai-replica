@@ -49,13 +49,36 @@
  *   OKF_TOPIC_LINK_CATALOG_CAP       max candidate rows in one prompt (default 60)
  *   OKF_TOPIC_LINK_MAX_TOKENS        completion budget per call (default 1500)
  *   OKF_TOPIC_LINK_TIMEOUT_MS        per-call timeout (default 60000)
+ *
+ * RESUMABLE (#2196): a whole-corpus pass on a 10k-concept repository is 1,002
+ * assistant calls — 1 to 3 hours. Killed at batch 900, the first draft
+ * re-burned all 900 calls: the batching is deterministic, so a re-run batches
+ * identically, but nothing recorded WHICH batches had already been asked.
+ * The run state now carries a CURSOR — the batches that are done — and a
+ * restart skips them. The cursor is content-addressed (a hash of the batch's
+ * concept ids), so a corpus that changed under the run invalidates the cursor
+ * instead of silently skipping the wrong batches.
+ *
+ * The fail-soft tally is surfaced, not silent (#2196): a failed or
+ * unparseable batch is skipped, and the concepts in it end the run with no
+ * links. The run state, the audit row and the UI all carry
+ * {batches_failed, concepts_unlinked}.
  */
 
+// `crypto` is a Node global — the module is required under a distinct name
+// (the same spelling evaluation-context-service.js uses).
+const nodeCrypto = require('crypto');
+const os = require('os');
 const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
 const modelCache = require('./vllm-model-cache');
+const { writeAudit } = require('./audit-service');
 
 const { withSpan } = require('../shared-lib/tracing');
+// The canonical lane pool (2026-11-14) — this file's own copy was one of the
+// four legacy duplicates the pool module's header names, and migrating it here
+// is what gives the batch INDEX the resume cursor needs.
+const { runPool } = require('./run-pool');
 
 /**
  * The relation vocabulary. Every entry is a domain-neutral predicate: it says
@@ -287,13 +310,13 @@ async function callVllm(messages, { timeoutMs = TIMEOUT_MS } = {}) {
  * stray echo degrades to a dangling drop rather than an exception.
  */
 function buildLinkMapPrompt(batch, catalog) {
-  const handles = new Map(); // handle -> concept_id
-  const docHandle = new Map(); // concept_id -> handle
+  const handles = new Map(); // handle -> concept_id (documents AND catalogue)
+  const docHandles = new Map(); // handle -> concept_id (the batch's OWN documents)
   const docs = batch
     .map((c, i) => {
       const h = `D${i + 1}`;
       handles.set(h, c.concept_id);
-      docHandle.set(c.concept_id, h);
+      docHandles.set(h, c.concept_id);
       const snippet = String(c.body || c.summary || '')
         .replace(/\s+/g, ' ')
         .slice(0, DEFAULT_SNIPPET_CHARS);
@@ -330,7 +353,13 @@ function buildLinkMapPrompt(batch, catalog) {
       { role: 'system', content: system },
       { role: 'user', content: user }
     ],
-    handles
+    handles,
+    // The SOURCE handles alone. A proposal's source MUST be one of this
+    // batch's documents — the prompt says so, and the reduce stage depends on
+    // it: with a catalogue concept allowed as a source, ONE concept could be
+    // proposed from SEVERAL batches (the catalogues overlap), which breaks
+    // the per-source fan-out cap and puts two lanes on the same concept.
+    docHandles
   };
 }
 
@@ -406,19 +435,29 @@ function buildBatches(concepts, size) {
  * @param {number} [args.maxPerConcept]
  * @returns {{plan: Map<string, Array<{to_concept_id:string,label:string,type:string}>>, stats: object}}
  */
-function reduceProposals({ concepts, proposals, maxPerConcept = DEFAULT_MAX_PER_CONCEPT }) {
+function reduceProposals({ concepts, proposals, maxPerConcept = DEFAULT_MAX_PER_CONCEPT, index = null }) {
   const cap = Math.max(1, maxPerConcept);
-  const byId = new Map();
-  const existing = new Map(); // id -> Set of already-linked target ids
-  for (const c of concepts || []) {
-    const id = norm(c.concept_id);
-    byId.set(id, c);
-    const have = new Set();
-    for (const l of Array.isArray(c.links) ? c.links : []) {
-      const t = norm(l && (l.to_concept_id || l.target));
-      if (t) have.add(t);
+  let byId;
+  let existing; // id -> Set of already-linked target ids
+  if (index) {
+    // The caller reduces ONCE PER BATCH, and the corpus does not change
+    // mid-pass — so the id and links maps are built once and reused. The
+    // per-batch reduce is then as cheap as the global one.
+    byId = index.byId;
+    existing = index.existing;
+  } else {
+    byId = new Map();
+    existing = new Map();
+    for (const c of concepts || []) {
+      const id = norm(c.concept_id);
+      byId.set(id, c);
+      const have = new Set();
+      for (const l of Array.isArray(c.links) ? c.links : []) {
+        const t = norm(l && (l.to_concept_id || l.target));
+        if (t) have.add(t);
+      }
+      existing.set(id, have);
     }
-    existing.set(id, have);
   }
   const stats = {
     proposed: 0,
@@ -482,17 +521,145 @@ function reduceProposals({ concepts, proposals, maxPerConcept = DEFAULT_MAX_PER_
   return { plan, stats };
 }
 
-/** Lane-bounded pool (same contract as llm-curation-service.runPool). */
-async function runPool(items, lanes, worker) {
-  let next = 0;
-  const n = Math.max(1, Math.min(lanes, items.length || 1));
-  const runners = Array.from({ length: n }, async () => {
-    while (next < items.length) {
-      const item = items[next++];
-      await worker(item);
+/**
+ * The id/links maps the reduce stage needs — built ONCE per pass and reused
+ * by every per-batch reduce (the corpus does not change mid-pass).
+ *
+ * @param {Array<{concept_id:string,links?:Array}>} concepts
+ * @returns {{byId: Map<string, object>, existing: Map<string, Set<string>>}}
+ */
+function buildReduceIndex(concepts) {
+  const byId = new Map();
+  const existing = new Map();
+  for (const c of concepts || []) {
+    const id = norm(c.concept_id);
+    byId.set(id, c);
+    const have = new Set();
+    for (const l of Array.isArray(c.links) ? c.links : []) {
+      const t = norm(l && (l.to_concept_id || l.target));
+      if (t) have.add(t);
     }
-  });
-  await Promise.all(runners);
+    existing.set(id, have);
+  }
+  return { byId, existing };
+}
+
+/**
+ * The BATCH KEY — the content address of a batch (#2196).
+ *
+ * The cursor records which batches are done. It cannot record an index alone:
+ * the batching depends on the WHOLE corpus (the source-document grouping and
+ * the neighbour catalog), so if a concept was added or removed between the
+ * interrupted run and the restart, "batch 900" is a DIFFERENT set of concepts
+ * and skipping it would silently drop a batch that was never asked.
+ *
+ * The key is a hash of the batch's concept ids — so it changes exactly when
+ * the batch's membership changes. A corpus that moved under the run makes
+ * every key mismatch, the cursor matches nothing, and the pass re-runs in
+ * full: the SAFE direction (a re-run costs LLM calls; a wrong skip costs
+ * links nobody ever asked for).
+ *
+ * @param {Array<{concept_id: string}>} batch
+ * @returns {string} a short, stable key
+ */
+function batchKey(batch) {
+  const ids = batch.map((c) => c.concept_id).join('\n');
+  return nodeCrypto.createHash('sha1').update(ids).digest('hex').slice(0, 12);
+}
+
+/**
+ * The RESUME CURSOR — which batches are DONE (#2196).
+ *
+ * Shape: `{ through, batches }`.
+ *   `through` — the contiguous PREFIX of done batches (the pool dispatches in
+ *     order, so the completed set is a prefix plus a narrow in-flight
+ *     window). It is the counter the operator sees ("900 of 1002 were already
+ *     done"), and it is DERIVED from `batches`, never trusted from the store.
+ *   `batches` — EVERY done batch, as `[index, key]` pairs. The key is the
+ *     batch's CONTENT address (the hash of its concept ids).
+ *
+ * WHY THE KEY IS PER BATCH AND NOT PER POSITION: the batching depends on the
+ * WHOLE corpus (the source-document grouping), so a corpus that moved under
+ * the run makes "batch 900" a DIFFERENT set of concepts. Skipping by position
+ * would drop a batch nobody ever asked about — and its links would never be
+ * written, while the run reported success.
+ *
+ * WHY IT CERTIFIES WRITTEN BATCHES, NOT ANSWERED ONES: the cursor advances
+ * only AFTER a batch's links are ON DISK. A cursor that certified "the
+ * assistant answered it" would lose every skipped batch's links on a resume,
+ * because the write happens once, at the end of the pass.
+ *
+ * It rides inside the run state, so every progress write carries it.
+ *
+ * @param {object} [cursor] a previous cursor (from an interrupted run)
+ * @returns {{through: number, batches: Array<[number, string]>}}
+ */
+function emptyCursor() {
+  return { through: 0, batches: [] };
+}
+
+function normalizeCursor(cursor) {
+  if (!cursor || typeof cursor !== 'object') return emptyCursor();
+  const batches = Array.isArray(cursor.batches)
+    ? cursor.batches
+        .filter((e) => Array.isArray(e) && Number.isInteger(e[0]) && e[0] >= 0 && typeof e[1] === 'string')
+        .map((e) => [e[0], e[1]])
+    : [];
+  // `through` is DERIVED, never read from the store: it is the contiguous
+  // prefix of the recorded indices. A stored counter that disagreed with the
+  // recorded batches would show the operator a progress number that is not
+  // true — and would let the skip logic trust a position it cannot verify.
+  const done = new Set(batches.map((e) => e[0]));
+  let through = 0;
+  while (done.has(through)) through += 1;
+  return { through, batches };
+}
+
+/**
+ * The batches a cursor says are done — the ones a restart must NOT ask about
+ * again.
+ *
+ * @param {object} cursor
+ * @param {Array<Array>} batches the REBUILT batches
+ * @returns {{skip: Set<number>, skipped: number, stale: number}}
+ */
+function batchesToSkip(cursor, batches) {
+  const skip = new Set();
+  let stale = 0;
+  let dropped = 0;
+  const c = normalizeCursor(cursor);
+  for (const [index, key] of c.batches) {
+    if (index >= batches.length) {
+      // The corpus SHRANK: that batch does not exist any more, so nothing is
+      // asked again for it. It is NOT a re-ask.
+      dropped += 1;
+      continue;
+    }
+    // The KEY decides: a batch whose membership changed is NOT the batch the
+    // cursor recorded, so it is asked again.
+    if (batchKey(batches[index]) === key) skip.add(index);
+    else stale += 1;
+  }
+  return { skip, skipped: skip.size, stale, dropped };
+}
+
+/**
+ * Advance the cursor after a batch completed.
+ *
+ * @param {object} cursor
+ * @param {Set<number>} done every completed batch index so far
+ * @param {Map<number, string>} keyByIndex each completed batch's content key
+ */
+function advanceCursor(cursor, done, keyByIndex) {
+  const c = normalizeCursor(cursor);
+  const entries = new Map();
+  for (const [i, k] of c.batches) entries.set(i, k);
+  for (const i of done) {
+    const k = keyByIndex.get(i);
+    if (typeof k === 'string') entries.set(i, k);
+  }
+  const batches = [...entries.entries()].sort((a, b) => a[0] - b[0]).map(([i, k]) => [i, k]);
+  return normalizeCursor({ batches });
 }
 
 /** Load the authoring surface for a repo: ids, titles, summaries, bodies and
@@ -514,16 +681,58 @@ async function loadConcepts(repoId) {
  * batch the neighbour catalog the inverted index produced for its members,
  * ask the LLM which candidates are real, and map the short handles it answers
  * with back to real concept ids. One failing batch never fails the pass.
+ *
+ * #2196 — the batches a cursor says are done are NOT asked again, and the
+ * fail-soft tally ({batches_failed, concepts_unlinked}) is counted here, so
+ * the run can report what it skipped instead of looking like a clean success.
  */
-async function mapProposals(concepts, neighbors, byId, { onProgress, progressState } = {}) {
+async function mapProposals(concepts, neighbors, byId, { onProgress, progressState, cursor, onBatchAnswered } = {}) {
+  if (typeof onBatchAnswered !== 'function') {
+    // Fail closed: without the write hook the cursor could not certify that a
+    // batch's links are on disk, and a resume would silently lose them.
+    throw new Error('mapProposals requires onBatchAnswered — the cursor certifies WRITTEN batches');
+  }
   const batchSize = Math.max(1, DEFAULT_BATCH);
   const lanes = Math.max(1, DEFAULT_LANES);
   const batches = buildBatches(concepts, batchSize);
-  const proposals = [];
   let done = 0;
-  let failures = 0;
+  let batchesFailed = 0;
+  let written = 0;
+  let writeFailed = 0;
+  let conceptsLinked = 0;
+  // The concepts in a FAILED batch end the run with no links. The tally is the
+  // union of those batches' concepts — the honest answer to "what did this
+  // run leave unlinked?".
+  const unlinked = new Set();
+  const completed = new Set();
+  const keyByIndex = new Map();
+  const { skip, skipped, stale, dropped } = batchesToSkip(cursor, batches);
+  // A cursor's recorded batches count as done even though they were done in an
+  // EARLIER pass — the progress bar must show the whole run, not this attempt.
+  let cursorState = normalizeCursor(cursor);
+  const keys = batches.map((b) => batchKey(b));
 
-  await runPool(batches, lanes, async (batch) => {
+  await runPool(batches, lanes, async (batch, index) => {
+    if (skip.has(index)) {
+      // Already asked AND written in an earlier pass — the LLM call is the
+      // expensive part, so skipping it is the whole point of the cursor.
+      completed.add(index);
+      keyByIndex.set(index, keys[index]);
+      done += 1;
+      cursorState = advanceCursor(cursorState, completed, keyByIndex);
+      if (onProgress) {
+        onProgress({
+          ...progressState,
+          batches_done: done,
+          batches_total: batches.length,
+          batches_failed: batchesFailed,
+          concepts_unlinked: unlinked.size,
+          written,
+          cursor: cursorState
+        });
+      }
+      return;
+    }
     const catalogIds = new Set();
     for (const c of batch) {
       for (const nid of neighbors.get(norm(c.concept_id)) || []) {
@@ -533,7 +742,7 @@ async function mapProposals(concepts, neighbors, byId, { onProgress, progressSta
     }
     const catalog = [...catalogIds].map((id) => ({ concept_id: id, title: byId.get(id) && byId.get(id).title }));
     try {
-      const { messages, handles } = buildLinkMapPrompt(batch, catalog);
+      const { messages, handles, docHandles } = buildLinkMapPrompt(batch, catalog);
       const raw = await withSpan('okf.llm.topic-link-map', async (span) => {
         span.setAttribute('okf.concepts_in_batch', batch.length);
         span.setAttribute('okf.catalog_rows', catalog.length);
@@ -543,7 +752,8 @@ async function mapProposals(concepts, neighbors, byId, { onProgress, progressSta
       try {
         j = JSON.parse(raw);
       } catch {
-        failures += 1;
+        batchesFailed += 1;
+        batch.forEach((c) => unlinked.add(c.concept_id));
         // A truncated response means the budget ran out mid-JSON — say so, the
         // number is a prompt-size signal, not a flake.
         const truncated = /\{"links":\s*\[?\s*$|Unterminated/.test(raw) || raw.length > 0;
@@ -555,26 +765,88 @@ async function mapProposals(concepts, neighbors, byId, { onProgress, progressSta
         });
         return;
       }
+      const batchProposals = [];
       for (const l of Array.isArray(j.links) ? j.links : []) {
         if (!l) continue;
-        const from = resolveHandle(l.from, handles);
+        // The SOURCE must be one of THIS batch's documents (the prompt says
+        // so). The TARGET may be a document or a catalogue entry.
+        const from = resolveHandle(l.from, docHandles);
         const to = resolveHandle(l.to, handles);
         // An unresolved handle is dropped HERE rather than pushed as null, so
         // the reduce stats stay honest about what the model actually proposed.
-        if (!from || !to) continue;
-        proposals.push({ from, to, type: l.type, label: l.label });
+        if (!to) continue;
+        batchProposals.push({ from: from || '', to, type: l.type, label: l.label });
+      }
+      // The WRITE happens HERE, per batch. The cursor may only certify a batch
+      // whose links are ON DISK: a cursor that certified "the assistant
+      // answered it" would lose every skipped batch's links on a resume,
+      // because the plan was written once, at the end of the pass.
+      const applied = await onBatchAnswered(batchProposals);
+      written += applied.written || 0;
+      writeFailed += applied.failed || 0;
+      conceptsLinked += applied.concepts_linked || 0;
+      // `certified` is the write hook's word: a DRY RUN writes nothing, so it
+      // certifies nothing — a cursor that certified a dry-run batch would make
+      // the next REAL run skip it, and those concepts would never get a link.
+      const certified = applied.certified === undefined ? !applied.failed : applied.certified;
+      if (certified) {
+        // The batch is ON DISK — a restart must not ask it again. A batch whose
+        // write failed is deliberately NOT marked done: its links are not all
+        // there, so the restart asks it again (the write dedupes what landed).
+        completed.add(index);
+        keyByIndex.set(index, keys[index]);
+      } else if (applied.failed) {
+        batchesFailed += 1;
+        // Only the concepts whose links did NOT land are unlinked — the rest of
+        // the batch is on disk and carries its links.
+        const failedIds =
+          Array.isArray(applied.failed_concepts) && applied.failed_concepts.length
+            ? applied.failed_concepts
+            : batch.map((c) => c.concept_id);
+        failedIds.forEach((cid) => unlinked.add(cid));
+        logger.warn('OKF topic links: batch write incomplete — the batch is asked again on a restart', {
+          batch_size: batch.length,
+          write_failed: applied.failed
+        });
       }
     } catch (e) {
-      failures += 1;
+      batchesFailed += 1;
+      batch.forEach((c) => unlinked.add(c.concept_id));
       logger.warn('OKF topic links: batch failed — skipped (fail-soft): ' + e.message, {
         batch_size: batch.length
       });
     } finally {
       done += 1;
-      if (onProgress) onProgress({ ...progressState, batches_done: done, batches_total: batches.length, failures });
+      cursorState = advanceCursor(cursorState, completed, keyByIndex);
+      if (onProgress) {
+        onProgress({
+          ...progressState,
+          batches_done: done,
+          batches_total: batches.length,
+          batches_failed: batchesFailed,
+          concepts_unlinked: unlinked.size,
+          written,
+          cursor: cursorState
+        });
+      }
     }
   });
-  return { proposals, batches_total: batches.length, failures };
+  return {
+    batches_total: batches.length,
+    batches_failed: batchesFailed,
+    concepts_unlinked: unlinked.size,
+    cursor: cursorState,
+    batches_skipped: skipped,
+    // How many recorded batches the corpus moved out from under — they are
+    // asked again. Surfaced, never dropped: a silent re-ask reads as a slow
+    // run, a reported one reads as a corpus that changed mid-pass.
+    batches_reasked: stale,
+    // How many recorded batches no longer exist (the corpus shrank).
+    batches_dropped: dropped,
+    written,
+    write_failed: writeFailed,
+    concepts_linked: conceptsLinked
+  };
 }
 
 /**
@@ -587,27 +859,42 @@ async function applyLinkPlan(repoId, plan, { actor } = {}) {
   const conceptMeta = require('./concept-meta-service');
   let written = 0;
   let failed = 0;
+  const failedConcepts = [];
   const touched = [];
   for (const [from, links] of plan) {
     try {
       const current = await conceptMeta.getConceptMeta(repoId, from);
       if (!current) {
         failed += 1;
+        failedConcepts.push(from);
         continue;
       }
       const fmLinks = Array.isArray(current.frontmatter && current.frontmatter.links) ? current.frontmatter.links : [];
       const have = new Set(fmLinks.map((l) => norm(l && (l.to_concept_id || l.target))));
       const add = links.filter((l) => !have.has(norm(l.to_concept_id)));
       if (!add.length) continue;
-      await conceptMeta.patchConceptFields(repoId, from, {
+      const patched = await conceptMeta.patchConceptFields(repoId, from, {
         frontmatterPatch: {
           links: [...fmLinks, ...add.map((l) => ({ to_concept_id: l.to_concept_id, label: l.label }))]
         }
       });
+      // patchConceptFields returns null when the concept document is GONE —
+      // a silent no-op. Counting it as written would certify a batch whose
+      // links are not on disk, and the resume would skip it for good.
+      if (patched === null) {
+        failed += 1;
+        failedConcepts.push(from);
+        logger.warn('OKF topic links: the concept disappeared before its links could be written', {
+          repo_id: repoId,
+          concept_id: from
+        });
+        continue;
+      }
       written += add.length;
       touched.push(from);
     } catch (e) {
       failed += 1;
+      failedConcepts.push(from);
       logger.warn('OKF topic links: write failed for ' + from + ': ' + e.message, {
         repo_id: repoId,
         concept_id: from,
@@ -615,7 +902,7 @@ async function applyLinkPlan(repoId, plan, { actor } = {}) {
       });
     }
   }
-  return { written, failed, concepts_linked: touched.length };
+  return { written, failed, concepts_linked: touched.length, failed_concepts: failedConcepts };
 }
 
 // ── the repo-doc progress channel (editor run state) ────────────────────────
@@ -640,6 +927,85 @@ async function patchRunState(repoId, patch) {
 }
 
 /**
+ * The RUN STATE, read from the store.
+ *
+ * The run state (and its cursor) is INTERNAL — the responses strip it, so
+ * the repository document the caller hands in does NOT carry the cursor. The
+ * service therefore reads the state it owns from the store itself. Both
+ * values are bound parameters; the query is a projection, not an
+ * interpolation.
+ */
+const RUN_STATE_READ_AQL =
+  'LET doc = DOCUMENT(@collection, @repo_id) FILTER doc != null ' +
+  'RETURN { topic_links: doc.topic_links, heartbeat: doc.topic_links_heartbeat }';
+
+async function readRunState(repoId) {
+  const db = await dbService.getConnection('default');
+  // `.all()` belongs on the AWAITED CURSOR, never on the promise: `db.query()`
+  // is async, so `db.query(...).all()` is a TypeError at runtime ("db.query(...).
+  // all is not a function") — the live 500 of 2026-11-28, which the unit mocks
+  // could not see because they returned the cursor synchronously. The shape is
+  // the one `loadConcepts` above already uses.
+  const rows = await (await db.query(RUN_STATE_READ_AQL, { collection: REPOS_COLLECTION, repo_id: repoId })).all();
+  return rows && rows[0] ? rows[0] : { topic_links: null, heartbeat: null };
+}
+
+/**
+ * The HEARTBEAT — the cross-process liveness signal (#2196).
+ *
+ * The `inflight` set is process-local: it can see a run in THIS process and
+ * nothing else. With more than one okf-server replica, a second process would
+ * read the document's 'running' status, judge the run dead, and RESUME it —
+ * two passes over the same concepts at once, and two writers on one run
+ * state. The heartbeat is a LEASE on the document that the running pass
+ * refreshes; a FRESH lease held by ANOTHER instance means the run is alive,
+ * wherever it runs.
+ *
+ * It is a SIBLING of the run state, not a field inside it: the run state is
+ * rewritten wholesale on every progress write (and it carries the cursor),
+ * so a heartbeat inside it would be dragged along by every one of those
+ * writes. Here it is one small record.
+ *
+ * THE LEASE NAMES ITS HOLDER. A lease held by ANOTHER instance is live (its
+ * timestamp is fresh) and the start refuses it. A lease held by THIS instance
+ * is VOID: the container runs ONE okf-server process (the Dockerfile's CMD),
+ * so a lease naming this instance was taken by a process that is gone — the
+ * container was restarted and the run it left behind is resumable AT ONCE.
+ * Without that distinction the operator is told "a run is already executing"
+ * for a run that is dead, for as long as the lease's window lasts (the live
+ * catch of 2026-11-28: the resume was refused with 409 right after the
+ * service was killed).
+ */
+const HEARTBEAT_AQL =
+  'LET doc = DOCUMENT(@collection, @repo_id) FILTER doc != null UPDATE doc WITH { topic_links_heartbeat: @hb } IN ' +
+  REPOS_COLLECTION +
+  ' RETURN doc';
+
+const HEARTBEAT_INTERVAL_MS = Number(process.env.OKF_TOPIC_LINK_HEARTBEAT_MS) || 10000;
+// How long a lease stays "alive". Six missed beats (the process died, or the
+// host froze it) and the run counts as dead.
+const HEARTBEAT_FRESH_MS = Number(process.env.OKF_TOPIC_LINK_HEARTBEAT_FRESH_MS) || 60000;
+
+/** The lease holder: the instance this process runs as (the container id in
+ * Docker, the pod name in Kubernetes). Two processes of the same deployment
+ * never share it. */
+const INSTANCE_ID = os.hostname();
+
+async function patchRunHeartbeat(repoId, hb) {
+  const db = await dbService.getConnection('default');
+  await db.query(HEARTBEAT_AQL, { collection: REPOS_COLLECTION, repo_id: repoId, hb });
+}
+
+/** The lease, or null when there is none / it is stale / it is unparsable. */
+function liveHeartbeat(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const at = Date.parse(raw.at || '');
+  if (!Number.isFinite(at)) return null;
+  if (Date.now() - at > HEARTBEAT_FRESH_MS) return null;
+  return { at: raw.at, instance: raw.instance || null };
+}
+
+/**
  * Run the whole pass: load → map → reduce → write.
  *
  * @param {object} repo  the repo doc (repo_id required)
@@ -647,10 +1013,12 @@ async function patchRunState(repoId, patch) {
  * @param {(s:object)=>void} [opts.onProgress]
  * @param {object} [opts.progressState]  merged into every progress payload
  * @param {boolean} [opts.dryRun]  map+reduce only, no writes (the editor's dry run)
- * @returns {Promise<object>} {total, proposed, kept, written, concepts_linked, failures, ...}
+ * @param {object} [opts.cursor]  the resume cursor (#2196) — the batches a
+ *   previous, interrupted attempt already asked about
+ * @returns {Promise<object>} {total, proposed, kept, written, concepts_linked, batches_failed, ...}
  */
 async function authorRepoTopicLinks(repo, opts = {}) {
-  const { onProgress, dryRun = false, actor } = opts;
+  const { onProgress, dryRun = false, actor, cursor } = opts;
   const repoId = repo.repo_id;
   const t0 = Date.now();
   return withSpan('okf.topic_links.author', async (span) => {
@@ -672,8 +1040,19 @@ async function authorRepoTopicLinks(repo, opts = {}) {
         proposed: 0,
         kept: 0,
         written: 0,
+        failed: 0,
         concepts_linked: 0,
-        failures: 0,
+        batches_total: 0,
+        batches_done: 0,
+        batches_failed: 0,
+        concepts_unlinked: 0,
+        batches_skipped: 0,
+        batches_reasked: 0,
+        batches_dropped: 0,
+        cursor: emptyCursor(),
+        // The completion audit row reads this — a dry run must not leave a row
+        // that reads like a real one.
+        dry_run: !!dryRun,
         skipped: 'TOO_FEW_SUBJECTS',
         elapsed_ms: Date.now() - t0
       };
@@ -682,15 +1061,55 @@ async function authorRepoTopicLinks(repo, opts = {}) {
     }
     const neighbors = buildNeighborIndex(subjects);
     const progressState = opts.progressState || {};
+    // The per-batch WRITE. The plan is reduced and applied PER BATCH, not
+    // once at the end: the cursor may only certify a batch whose links are on
+    // disk, and a batch's links are only on disk once ITS plan is applied.
+    //
+    // The reduce is per-source — the cap, the dedupe, the self-loop and the
+    // dangling rules all live inside ONE source's proposal list — and every
+    // source concept lives in exactly one batch. So a per-batch reduce yields
+    // exactly the plan the global reduce yielded, and the stats sum up.
+    const plan = new Map();
+    const reduceIndex = buildReduceIndex(subjects);
+    const stats = {
+      proposed: 0,
+      kept: 0,
+      self_loops: 0,
+      dangling: 0,
+      duplicates: 0,
+      already_linked: 0,
+      over_cap: 0,
+      unknown_from: 0
+    };
+    const onBatchAnswered = async (batchProposals) => {
+      const reduced = reduceProposals({ concepts: subjects, proposals: batchProposals, index: reduceIndex });
+      for (const k of Object.keys(stats)) stats[k] += reduced.stats[k] || 0;
+      if (dryRun) {
+        for (const [from, links] of reduced.plan) plan.set(from, links);
+        // A DRY RUN writes nothing, so it certifies nothing: a cursor that
+        // certified a dry-run batch would make the next REAL run skip it, and
+        // those concepts would never get a link.
+        return { written: 0, failed: 0, concepts_linked: 0, certified: false };
+      }
+      return applyLinkPlan(repoId, reduced.plan, { actor });
+    };
     const {
-      proposals,
       batches_total: batchesTotal,
-      failures
+      batches_failed: batchesFailed,
+      concepts_unlinked: conceptsUnlinked,
+      cursor: runCursor,
+      batches_skipped: batchesSkipped,
+      batches_reasked: batchesReasked,
+      batches_dropped: batchesDropped,
+      written,
+      write_failed: writeFailed,
+      concepts_linked: conceptsLinked
     } = await mapProposals(subjects, neighbors, byId, {
       onProgress,
-      progressState
+      progressState,
+      cursor,
+      onBatchAnswered
     });
-    const { plan, stats } = reduceProposals({ concepts: subjects, proposals });
     const summary = {
       total: subjects.length,
       proposed: stats.proposed,
@@ -708,7 +1127,29 @@ async function authorRepoTopicLinks(repo, opts = {}) {
       // lands) reported 0 of N batches while the links were all written
       // (live 2026-10-11: "0 of 75 batches - 448 links written").
       batches_done: batchesTotal,
-      failures,
+      // #2196 — the fail-soft tally, surfaced instead of silent. A failed or
+      // unparseable batch is skipped, and the concepts in it end the run with
+      // no links: `batches_failed` counts the batches, `concepts_unlinked`
+      // counts the concepts they carried.
+      batches_failed: batchesFailed,
+      concepts_unlinked: conceptsUnlinked,
+      // How many batches the cursor kept from being asked again.
+      batches_skipped: batchesSkipped,
+      // How many recorded batches the corpus moved out from under — they were
+      // asked again.
+      batches_reasked: batchesReasked,
+      // How many recorded batches no longer exist (the corpus shrank).
+      batches_dropped: batchesDropped,
+      // The links are written per batch, so these are the RUNNING totals.
+      written,
+      // The concept-level write failures (a concept whose links did not land).
+      // NOT the same as `batches_failed` — that counts BATCHES.
+      failed: writeFailed,
+      concepts_linked: conceptsLinked,
+      // The cursor travels with the result, so the terminal state on the job
+      // record carries the batches that are done — a later restart resumes
+      // from it.
+      cursor: runCursor,
       // Named stage so a progress bar can SAY what is happening rather than
       // showing an anonymous counter (David, 2026-10-11: the Step-4 bars must
       // depict each stage, not just tick).
@@ -723,8 +1164,7 @@ async function authorRepoTopicLinks(repo, opts = {}) {
       if (onProgress) onProgress({ ...progressState, ...summary, final: true });
       return summary;
     }
-    const applied = await applyLinkPlan(repoId, plan, { actor });
-    const result = { ...summary, ...applied, elapsed_ms: Date.now() - t0 };
+    const result = { ...summary, elapsed_ms: Date.now() - t0 };
     span.setAttribute('okf.topic_links.written', result.written);
     logger.info('OKF topic links complete', {
       repo_id: repoId,
@@ -741,7 +1181,9 @@ async function authorRepoTopicLinks(repo, opts = {}) {
         over_cap: result.over_cap
       },
       batches: batchesTotal,
-      failures,
+      batches_failed: batchesFailed,
+      concepts_unlinked: conceptsUnlinked,
+      batches_skipped: batchesSkipped,
       elapsed_ms: result.elapsed_ms
     });
     if (onProgress) onProgress({ ...progressState, ...result, final: true });
@@ -754,12 +1196,59 @@ async function authorRepoTopicLinks(repo, opts = {}) {
 const inflight = new Set();
 
 /**
+ * The COMPLETION audit row (#2196) — the run's evidence.
+ *
+ * The start row (`repo.topic_links.start`) is written before the run does any
+ * work, so it cannot carry the outcome. This one carries the fail-soft
+ * tally: a run that skipped batches is NOT a clean success, and the audit
+ * trail must say so. Best-effort — an audit write never fails the run.
+ */
+async function writeCompletionAudit(repoId, result, { actor, actorName, sourceIp } = {}) {
+  try {
+    await writeAudit({
+      actor: actor || 'system',
+      actor_name: actorName || null,
+      action: 'repo.topic_links.complete',
+      repo_id: repoId,
+      description:
+        `Completed a whole-corpus topic-link run${result.dry_run ? ' (dry run)' : ''} — ` +
+        `${result.written || 0} link(s) across ` +
+        `${result.concepts_linked || 0} concept(s)` +
+        (result.batches_failed ? `, ${result.batches_failed} batch(es) failed` : ''),
+      details: {
+        batches_total: result.batches_total || 0,
+        batches_done: result.batches_done || 0,
+        batches_failed: result.batches_failed || 0,
+        concepts_unlinked: result.concepts_unlinked || 0,
+        batches_skipped: result.batches_skipped || 0,
+        // The batches the corpus moved out from under — asked again.
+        batches_reasked: result.batches_reasked || 0,
+        // The recorded batches that no longer exist (the corpus shrank).
+        batches_dropped: result.batches_dropped || 0,
+        written: result.written || 0,
+        concepts_linked: result.concepts_linked || 0,
+        // A dry run writes nothing; the row must not read like a real one.
+        dry_run: !!result.dry_run
+      },
+      source_ip: sourceIp || null
+    });
+  } catch (e) {
+    logger.warn('OKF topic links: completion audit failed: ' + e.message, { repo_id: repoId });
+  }
+}
+
+/**
  * POST /repos/:repo_id/topic-links — start the pass DETACHED (a 1000-concept
  * repo takes minutes; the gateway caps a request at 60s) and return 202 with
  * the run state. Mirrors the conversion job contract: a second start while one
  * is in flight is refused rather than racing.
+ *
+ * #2196 — a run left 'running' by a process that died is RESUMED, not
+ * restarted: its cursor says which batches it already asked about, and the
+ * LLM calls for those are not repeated. A run that reached a terminal state
+ * starts fresh.
  */
-async function startTopicLinkRun(repoDoc, { dryRun = false, actor } = {}) {
+async function startTopicLinkRun(repoDoc, { dryRun = false, actor, actorName, sourceIp } = {}) {
   const repoId = repoDoc.repo_id;
   if (inflight.has(repoId)) {
     const err = new Error('a topic-link run is already executing for this repository');
@@ -767,7 +1256,71 @@ async function startTopicLinkRun(repoDoc, { dryRun = false, actor } = {}) {
     err.status = 409;
     throw err;
   }
-  const startedAt = new Date().toISOString();
+  // The claim is taken SYNCHRONOUSLY — before the first await. The old shape
+  // checked the flag and added it AFTER the state write, so two starts that
+  // landed together both passed the check and ran two passes over the same
+  // concepts (double assistant cost, and two writers on one run state).
+  inflight.add(repoId);
+  try {
+    return await runTopicLinkPass(repoDoc, { dryRun, actor, actorName, sourceIp });
+  } catch (e) {
+    inflight.delete(repoId);
+    throw e;
+  }
+}
+
+async function runTopicLinkPass(repoDoc, { dryRun = false, actor, actorName, sourceIp } = {}) {
+  const repoId = repoDoc.repo_id;
+  // The run state and its heartbeat are read from the STORE, not from the
+  // document the caller handed in: the responses strip the cursor, so the
+  // caller never carries it.
+  const stored = await readRunState(repoId);
+  const heartbeat = stored.heartbeat;
+  // The RESUME: a run that never reached a terminal state (the process died
+  // mid-pass) carries the batches it already asked AND wrote. Its status is
+  // still 'running' in the document — the READ path reports it as failed to
+  // the operator, but the document keeps the truth the cursor needs.
+  //
+  // A run that ended in an ERROR carries the cursor too. The exception is the
+  // most common interruption (the assistant endpoint went away), and
+  // discarding its cursor re-burns every call the operator already paid for.
+  //
+  // A DRY RUN is never resumed: it wrote nothing, so its cursor certifies
+  // nothing — resuming from it would make the next real run skip the batches
+  // whose links were never written.
+  const previous = stored.topic_links || null;
+  // A FRESH lease held by ANOTHER instance means that run is ALIVE — not ours
+  // to resume. A lease held by THIS instance is VOID: the container runs one
+  // okf-server process, so it was taken by a process that is gone (the
+  // container restarted) and the run it left behind is resumable at once.
+  // Refusing that lease is what the live catch of 2026-11-28 hit: the resume
+  // was answered 409 — "a run is already executing" — for a run that was dead.
+  const lease = liveHeartbeat(heartbeat);
+  if (lease && lease.instance !== INSTANCE_ID) {
+    const err = new Error('a topic-link run is already executing for this repository');
+    err.code = 'RUN_IN_FLIGHT';
+    err.status = 409;
+    throw err;
+  }
+  if (lease) {
+    logger.info('OKF topic links: the previous lease belongs to this instance — the run it left is resumable', {
+      repo_id: repoId,
+      lease_at: lease.at
+    });
+  }
+  const previousCursor = normalizeCursor(previous && previous.cursor);
+  const resumable =
+    !!previous && (previous.status === 'running' || previous.status === 'failed') && previous.dry_run !== true;
+  const resuming = !!(resumable && previousCursor.batches.length > 0);
+  const cursor = resuming ? previousCursor : emptyCursor();
+  const startedAt = resuming ? previous.started_at || new Date().toISOString() : new Date().toISOString();
+  if (resuming) {
+    logger.info('OKF topic links: resuming an interrupted run', {
+      repo_id: repoId,
+      batches_already_done: cursor.through,
+      batches_recorded: cursor.batches.length
+    });
+  }
   const initial = {
     status: 'running',
     stage: 'authoring',
@@ -779,11 +1332,23 @@ async function startTopicLinkRun(repoDoc, { dryRun = false, actor } = {}) {
     batches_done: 0,
     written: 0,
     concepts_linked: 0,
-    failures: 0,
+    // #2196 — the fail-soft tally, on the job record from the start.
+    batches_failed: 0,
+    concepts_unlinked: 0,
+    // #2196 — the resume cursor, on the job record from the start.
+    cursor,
+    resumed: resuming,
+    // How many batches the RESUMED run inherited. The panel says it, so the
+    // operator sees the counter CONTINUE instead of restarting at zero.
+    batches_already_done: cursor.through,
     error: null
   };
   await patchRunState(repoId, initial);
-  inflight.add(repoId);
+  // The heartbeat starts with the run: a second process that reads this
+  // document now sees a live run and refuses to resume it.
+  await patchRunHeartbeat(repoId, { at: new Date().toISOString(), instance: INSTANCE_ID }).catch((e) =>
+    logger.warn('OKF topic links: heartbeat write failed: ' + e.message, { repo_id: repoId })
+  );
   const state = { ...initial };
   let lastWrite = 0;
   // Progress writes are SERIALISED through one chain and the terminal state is
@@ -815,9 +1380,21 @@ async function startTopicLinkRun(repoDoc, { dryRun = false, actor } = {}) {
     });
   };
   const runner = (async () => {
+    // The heartbeat: the run refreshes it while it lives, so another process
+    // can tell a LIVE run from a dead one. Without it, a second replica
+    // would read 'running', judge the run dead, and resume it — two passes
+    // over the same concepts at once.
+    const heartbeat = setInterval(() => {
+      patchRunHeartbeat(repoId, { at: new Date().toISOString(), instance: INSTANCE_ID }).catch((e) =>
+        logger.warn('OKF topic links: heartbeat write failed: ' + e.message, { repo_id: repoId })
+      );
+    }, HEARTBEAT_INTERVAL_MS);
+    if (heartbeat.unref) heartbeat.unref(); // never hold the process open
     try {
-      const result = await authorRepoTopicLinks(repoDoc, { onProgress, dryRun, actor });
+      const result = await authorRepoTopicLinks(repoDoc, { onProgress, dryRun, actor, cursor });
       await pending; // the terminal state is durable before the run stops
+      // #2196 — the completion evidence, including the fail-soft tally.
+      await writeCompletionAudit(repoId, result, { actor, actorName, sourceIp });
       return result;
     } catch (err) {
       logger.error('OKF topic links run failed: ' + err.message, { repo_id: repoId });
@@ -831,39 +1408,65 @@ async function startTopicLinkRun(repoDoc, { dryRun = false, actor } = {}) {
       });
       return null;
     } finally {
+      clearInterval(heartbeat);
+      // The heartbeat is cleared with the run: a finished run must not look
+      // alive for the next minute and block the operator's next start.
+      await patchRunHeartbeat(repoId, null).catch((e) =>
+        logger.warn('OKF topic links: heartbeat clear failed: ' + e.message, { repo_id: repoId })
+      );
       inflight.delete(repoId);
     }
   })();
   runner.catch(() => {}); // the runner never rejects; belt-and-braces
-  return { ...initial, run_id: startedAt };
+  // The cursor is INTERNAL — it certifies which batches are on disk, and it
+  // grows with the run. The start response does not need it.
+  const publicInitial = { ...initial };
+  delete publicInitial.cursor;
+  return { ...publicInitial, run_id: startedAt };
 }
 
 /** GET /repos/:repo_id/topic-links — the last run's state (poll target). */
 async function getTopicLinkRunState(repoDoc) {
   const s = repoDoc.topic_links || null;
+  if (!s) return null;
+  // The cursor is INTERNAL — it certifies which batches are on disk. The poll
+  // endpoint does not need it, and it grows with the run (one entry per done
+  // batch), so it is stripped rather than shipped on every poll.
+  const rest = { ...s };
+  delete rest.cursor;
   // A run left 'running' with no in-flight worker died with the process (the
   // same interruption the suite runner sweeps) — report it honestly rather
   // than showing a spinner that never resolves.
-  if (s && s.status === 'running' && !inflight.has(repoDoc.repo_id)) {
-    return { ...s, status: 'failed', error: 'the run was interrupted before it finished' };
+  if (s.status === 'running' && !inflight.has(repoDoc.repo_id)) {
+    return { ...rest, status: 'failed', error: 'the run was interrupted before it finished' };
   }
-  return s;
+  return rest;
 }
 
 module.exports = {
   LINK_TYPES,
   RUN_STATE_AQL,
   REPOS_COLLECTION,
+  // The lease holder — exported so the test suite can prove that a lease held
+  // by THIS instance is void and that a foreign one is not.
+  INSTANCE_ID,
   authorRepoTopicLinks,
   startTopicLinkRun,
   getTopicLinkRunState,
   // pure, exported for unit tests
   buildNeighborIndex,
+  buildReduceIndex,
   buildLinkMapPrompt,
   buildBatches,
   resolveHandle,
   reduceProposals,
   tokensFor,
   norm,
-  enabled
+  enabled,
+  // #2196 — the resume cursor, exported so its contract is unit-pinned
+  batchKey,
+  emptyCursor,
+  normalizeCursor,
+  batchesToSkip,
+  advanceCursor
 };

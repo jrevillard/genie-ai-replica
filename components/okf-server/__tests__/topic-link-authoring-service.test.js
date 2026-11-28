@@ -16,6 +16,16 @@ jest.mock('../shared-lib/db-connection-service');
 jest.mock('../shared-lib/tracing', () => ({
   withSpan: (name, fn) => fn({ setAttribute: () => {}, recordException: () => {} })
 }));
+// #2196 — the completion audit row is written by the service (the run
+// outlives the request), so it is mocked like the DB.
+jest.mock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolvedValue(null) }));
+// #2196 — the resume cursor certifies batches whose links are ON DISK, so the
+// write path is mocked: a test that let every write fail would prove nothing
+// about the cursor (no batch would ever be certifiable).
+jest.mock('../services/concept-meta-service', () => ({
+  getConceptMeta: jest.fn(),
+  patchConceptFields: jest.fn()
+}));
 jest.mock('axios');
 
 const {
@@ -32,6 +42,19 @@ const {
 } = require('../services/topic-link-authoring-service');
 
 const concept = (id, title, extra = {}) => ({ concept_id: id, title, summary: '', links: [], ...extra });
+
+/**
+ * The REAL driver's shape: `db.query()` is ASYNC — it resolves to a cursor, and
+ * `.all()` must be called on the AWAITED cursor, never on the promise.
+ *
+ * A mock that returns the cursor SYNCHRONOUSLY cannot tell those two apart:
+ * `db.query(...).all()` and `(await db.query(...)).all()` both work against it,
+ * so the wrong one ships green. That is exactly how the 2026-11-28 live 500
+ * reached the deployment — "db.query(...).all is not a function" — behind a
+ * suite that was green all along. Every query mock in this file goes through
+ * this helper, so the shape is the driver's shape.
+ */
+const queryMock = (handler) => jest.fn(async (q, bind) => handler(q, bind));
 
 describe('topic-link-authoring-service — genericity', () => {
   it('exposes a relation vocabulary that is meaningful for any subject matter', () => {
@@ -274,7 +297,7 @@ describe('topic-link-authoring-service — the detached run reaches a DURABLE te
     ];
     written = [];
     db.getConnection.mockResolvedValue({
-      query: jest.fn((q, bind) => {
+      query: queryMock((q, bind) => {
         if (String(q).includes('okf_concepts_meta')) return { all: async () => rows };
         // Every state write is recorded; the LAST one is what a poll would read.
         if (bind && bind.patch) written.push({ ...bind.patch });
@@ -429,7 +452,7 @@ describe('topic-link-authoring-service — fail-soft end to end', () => {
     svc = require('../services/topic-link-authoring-service');
     db = require('../shared-lib/db-connection-service');
     http = require('axios');
-    db.getConnection.mockResolvedValue({ query: jest.fn(() => loadRows([])) });
+    db.getConnection.mockResolvedValue({ query: queryMock(() => loadRows([])) });
     http.post.mockResolvedValue({ data: { choices: [{ message: { content: '{"links":[]}' } }] } });
   });
 
@@ -442,18 +465,18 @@ describe('topic-link-authoring-service — fail-soft end to end', () => {
 
   it('returns an honest zero rather than throwing when the LLM is down', async () => {
     db.getConnection.mockResolvedValue({
-      query: jest.fn(() =>
+      query: queryMock(() =>
         loadRows([concept('a', 'Alpha', { summary: 'alpha text' }), concept('b', 'Beta', { summary: 'beta text' })])
       )
     });
     http.post.mockRejectedValue(new Error('connection refused'));
     const res = await svc.authorRepoTopicLinks({ repo_id: 'r1' });
     expect(res.written).toBe(0);
-    expect(res.failures).toBeGreaterThan(0);
+    expect(res.batches_failed).toBeGreaterThan(0);
   });
 
   it('writes nothing for a repo with fewer than two subjects', async () => {
-    db.getConnection.mockResolvedValue({ query: jest.fn(() => loadRows([concept('only', 'Only')])) });
+    db.getConnection.mockResolvedValue({ query: queryMock(() => loadRows([concept('only', 'Only')])) });
     const res = await svc.authorRepoTopicLinks({ repo_id: 'r1' });
     expect(res.skipped).toBe('TOO_FEW_SUBJECTS');
     expect(http.post).not.toHaveBeenCalled();
@@ -465,7 +488,7 @@ describe('topic-link-authoring-service — fail-soft end to end', () => {
       concept('b', 'Common rust in maize', { summary: 'another fungal disease of maize' }),
       concept('c', 'Tomato early blight', { summary: 'a disease of tomato' })
     ];
-    db.getConnection.mockResolvedValue({ query: jest.fn(() => loadRows(rows)) });
+    db.getConnection.mockResolvedValue({ query: queryMock(() => loadRows(rows)) });
     http.post.mockResolvedValue({
       data: {
         choices: [
@@ -491,10 +514,10 @@ describe('topic-link-authoring-service — fail-soft end to end', () => {
       concept('a', 'Alpha subject', { summary: 'alpha' }),
       concept('b', 'Beta subject', { summary: 'beta' })
     ];
-    db.getConnection.mockResolvedValue({ query: jest.fn(() => loadRows(rows)) });
+    db.getConnection.mockResolvedValue({ query: queryMock(() => loadRows(rows)) });
     http.post.mockResolvedValue({ data: { choices: [{ message: { content: 'not json at all' } }] } });
     const res = await svc.authorRepoTopicLinks({ repo_id: 'r1' });
-    expect(res.failures).toBe(1);
+    expect(res.batches_failed).toBe(1);
     expect(res.kept).toBe(0);
   });
 
@@ -506,7 +529,7 @@ describe('topic-link-authoring-service — fail-soft end to end', () => {
       concept('a', 'Alpha subject', { summary: 'alpha' }),
       concept('b', 'Beta subject', { summary: 'beta' })
     ];
-    db.getConnection.mockResolvedValue({ query: jest.fn(() => loadRows(rows)) });
+    db.getConnection.mockResolvedValue({ query: queryMock(() => loadRows(rows)) });
     const res = await svc.authorRepoTopicLinks({ repo_id: 'r1' }, { dryRun: true });
     expect(res.total).toBe(2);
     expect(res.plan.index).toBeUndefined();
@@ -552,7 +575,7 @@ describe('callVllm — model-id resolution (!631 policy)', () => {
     const svc2 = require('../services/topic-link-authoring-service');
     const db2 = require('../shared-lib/db-connection-service');
     const http2 = require('axios');
-    db2.getConnection.mockResolvedValue({ query: jest.fn(() => loadAll()) });
+    db2.getConnection.mockResolvedValue({ query: queryMock(() => loadAll()) });
     http2.get.mockResolvedValue({ data: { data: [{ id: 'served/linker-8b' }] } });
     http2.post.mockResolvedValue({
       data: { choices: [{ message: { content: JSON.stringify({ links: [] }) } }] }
@@ -567,11 +590,11 @@ describe('callVllm — model-id resolution (!631 policy)', () => {
     const svc2 = require('../services/topic-link-authoring-service');
     const db2 = require('../shared-lib/db-connection-service');
     const http2 = require('axios');
-    db2.getConnection.mockResolvedValue({ query: jest.fn(() => loadAll()) });
+    db2.getConnection.mockResolvedValue({ query: queryMock(() => loadAll()) });
     http2.get.mockRejectedValue(new Error('ECONNREFUSED'));
     const res = await svc2.authorRepoTopicLinks({ repo_id: 'r1' });
     expect(res.written).toBe(0);
-    expect(res.failures).toBeGreaterThan(0);
+    expect(res.batches_failed).toBeGreaterThan(0);
     expect(http2.post.mock.calls.filter((c) => String(c[0]).includes('/chat/completions'))).toHaveLength(0);
   });
 
@@ -584,7 +607,7 @@ describe('callVllm — model-id resolution (!631 policy)', () => {
       { concept_id: 'b', title: 'Beta subject', summary: 'beta', links: [] }
     ];
     db2.getConnection.mockResolvedValue({
-      query: jest.fn(() => ({ all: async () => conceptRows }))
+      query: queryMock(() => ({ all: async () => conceptRows }))
     });
     http2.get.mockResolvedValue({ data: { data: [{ id: 'served/linker-8b' }] } });
     http2.post.mockResolvedValue({
@@ -596,5 +619,648 @@ describe('callVllm — model-id resolution (!631 policy)', () => {
     const probeTimeout = http2.get.mock.calls[0][1].timeout;
     expect(probeTimeout).toBeLessThanOrEqual(10000); // the env ceiling
     expect(probeTimeout).toBeGreaterThan(0);
+  });
+});
+
+// #2196 — a whole-corpus pass on a 10k-concept repository is 1,002
+// assistant calls (1-3 h). Killed at batch 900, the first draft re-burned
+// all 900: the batching is deterministic, so a re-run batches identically,
+// but nothing recorded WHICH batches had already been asked. These pin the
+// resume cursor and the fail-soft tally that was silent before.
+describe('topic-link-authoring-service — the resume cursor and the fail-soft tally (#2196)', () => {
+  let svc;
+  let db;
+  let http;
+  let written;
+  let conceptMeta;
+  // The run state the STORE holds — the service reads it from the database,
+  // because the responses strip the cursor (it is internal state).
+  let runState;
+
+  // Four documents of two sections each — the realistic shape (a document
+  // contributes several concepts, and the batching deals one section per
+  // document into a batch). With BATCH=4 that is exactly TWO batches.
+  const rows = [
+    concept('doc-a-sec1', 'Alpha one', { summary: 'alpha' }),
+    concept('doc-a-sec2', 'Alpha two', { summary: 'alpha' }),
+    concept('doc-b-sec1', 'Beta one', { summary: 'beta' }),
+    concept('doc-b-sec2', 'Beta two', { summary: 'beta' }),
+    concept('doc-c-sec1', 'Gamma one', { summary: 'gamma' }),
+    concept('doc-c-sec2', 'Gamma two', { summary: 'gamma' }),
+    concept('doc-d-sec1', 'Delta one', { summary: 'delta' }),
+    concept('doc-d-sec2', 'Delta two', { summary: 'delta' })
+  ];
+
+  const answered = (links = []) => ({
+    data: { choices: [{ message: { content: JSON.stringify({ links }) } }] }
+  });
+
+  beforeEach(() => {
+    jest.resetModules();
+    for (const k of ['VLLM_ENDPOINT', 'VLLM_MODEL_ID']) process.env[k] = 'http://vllm.test:8000/v1';
+    process.env.VLLM_MODEL_ID = 'test-model';
+    svc = require('../services/topic-link-authoring-service');
+    db = require('../shared-lib/db-connection-service');
+    http = require('axios');
+    conceptMeta = require('../services/concept-meta-service');
+    written = [];
+    runState = { topic_links: null, heartbeat: null };
+    db.getConnection.mockResolvedValue({
+      query: queryMock((q, bind) => {
+        if (String(q).includes('okf_concepts_meta')) return { all: async () => rows };
+        if (String(q).includes('RETURN { topic_links:')) return { all: async () => [runState] };
+        if (bind && bind.patch) written.push({ ...bind.patch });
+        return { all: async () => [] };
+      })
+    });
+    // The write SUCCEEDS by default: the cursor certifies batches whose links
+    // are on disk, so a passing write is what makes a batch certifiable.
+    conceptMeta.getConceptMeta.mockResolvedValue({ frontmatter: { links: [] } });
+    conceptMeta.patchConceptFields.mockResolvedValue({ ok: true });
+    http.post.mockResolvedValue(answered([{ from: 'D1', to: 'P1', type: 'is_a', label: 'x' }]));
+  });
+
+  afterEach(() => {
+    delete process.env.VLLM_ENDPOINT;
+    delete process.env.VLLM_MODEL_ID;
+  });
+
+  describe('the cursor', () => {
+    it('a batch key is a CONTENT address — the same concepts hash the same', () => {
+      const a = svc.batchKey([{ concept_id: 'x' }, { concept_id: 'y' }]);
+      const b = svc.batchKey([{ concept_id: 'x' }, { concept_id: 'y' }]);
+      const c = svc.batchKey([{ concept_id: 'y' }, { concept_id: 'x' }]);
+      expect(a).toBe(b);
+      expect(a).not.toBe(c); // the ORDER is part of the address
+      expect(a).toHaveLength(12);
+    });
+
+    it('a corpus that changed under the run invalidates the cursor — nothing is skipped', () => {
+      // The cursor says "batch 0 is done, with THIS key". The rebuilt batch 0
+      // holds a different concept, so it is a DIFFERENT batch and must be
+      // asked again: skipping it would drop a batch nobody ever asked about.
+      const cursor = { batches: [[0, svc.batchKey([{ concept_id: 'old' }])]] };
+      const rebuilt = [[{ concept_id: 'new' }]];
+      const { skip, stale } = svc.batchesToSkip(cursor, rebuilt);
+      expect([...skip]).toEqual([]);
+      expect(stale).toBe(1);
+    });
+
+    it('a cursor that matches skips the batch, and only that batch', () => {
+      const batch = [{ concept_id: 'x' }, { concept_id: 'y' }];
+      const cursor = { batches: [[1, svc.batchKey(batch)]] };
+      const rebuilt = [[{ concept_id: 'other' }], batch];
+      const { skip, stale } = svc.batchesToSkip(cursor, rebuilt);
+      expect([...skip]).toEqual([1]);
+      expect(stale).toBe(0);
+    });
+
+    it('the PREFIX is verified too — a corpus change under batch 0 is caught', () => {
+      // The whole done set carries its content address. A cursor that trusted
+      // the PREFIX BY POSITION would skip batch 0 even though the corpus moved
+      // under it — and the concepts in it would never get their links.
+      const batch = [{ concept_id: 'x' }, { concept_id: 'y' }];
+      const cursor = { batches: [[0, svc.batchKey(batch)]] };
+      const moved = [[{ concept_id: 'x' }, { concept_id: 'z' }]];
+      const { skip, stale } = svc.batchesToSkip(cursor, moved);
+      expect([...skip]).toEqual([]);
+      expect(stale).toBe(1);
+    });
+
+    it('the cursor advances over the contiguous prefix and keeps the in-flight window', () => {
+      let cursor = svc.emptyCursor();
+      const done = new Set();
+      const keys = new Map();
+      // batches 0 and 1 complete, in order
+      done.add(0);
+      keys.set(0, 'k0');
+      cursor = svc.advanceCursor(cursor, done, keys);
+      expect(cursor.through).toBe(1);
+      expect(cursor.batches).toEqual([[0, 'k0']]);
+      done.add(1);
+      keys.set(1, 'k1');
+      cursor = svc.advanceCursor(cursor, done, keys);
+      expect(cursor.through).toBe(2);
+      // batch 3 completes while batch 2 is still in flight — the window
+      done.add(3);
+      keys.set(3, 'k3');
+      cursor = svc.advanceCursor(cursor, done, keys);
+      expect(cursor.through).toBe(2);
+      expect(cursor.batches).toEqual([
+        [0, 'k0'],
+        [1, 'k1'],
+        [3, 'k3']
+      ]);
+    });
+
+    it('the recorded batches are KEPT across an advance — the window is not lost', () => {
+      // The loaded cursor's window must survive the first progress write of
+      // the resumed run: a batch that was asked and written in the earlier
+      // pass is still done, and dropping it would re-ask it for nothing.
+      let cursor = { batches: [[5, 'k5']] };
+      const done = new Set([5]);
+      const keys = new Map([[5, 'k5']]);
+      cursor = svc.advanceCursor(cursor, done, keys);
+      expect(cursor.batches).toEqual([[5, 'k5']]);
+      expect(cursor.through).toBe(0); // batch 5 alone is not a prefix
+    });
+  });
+
+  describe('the restart', () => {
+    it('asks the assistant about NOTHING it already asked AND wrote', async () => {
+      // Batch size 4 over four documents of two sections = two batches.
+      process.env.OKF_TOPIC_LINK_BATCH = '4';
+      jest.resetModules();
+      svc = require('../services/topic-link-authoring-service');
+      db = require('../shared-lib/db-connection-service');
+      http = require('axios');
+      conceptMeta = require('../services/concept-meta-service');
+      written = [];
+      db.getConnection.mockResolvedValue({
+        query: queryMock((q, bind) => {
+          if (String(q).includes('okf_concepts_meta')) return { all: async () => rows };
+          if (bind && bind.patch) written.push({ ...bind.patch });
+          return { all: async () => [] };
+        })
+      });
+      conceptMeta.getConceptMeta.mockResolvedValue({ frontmatter: { links: [] } });
+      conceptMeta.patchConceptFields.mockResolvedValue({ ok: true });
+      http.post.mockResolvedValue(answered([{ from: 'D1', to: 'P1', type: 'is_a', label: 'x' }]));
+
+      const first = await svc.authorRepoTopicLinks({ repo_id: 'r1' });
+      const callsFirst = http.post.mock.calls.length;
+      expect(first.batches_total).toBe(2);
+      expect(callsFirst).toBe(2);
+      // The links are ON DISK before the cursor certifies the batch.
+      expect(first.written).toBeGreaterThan(0);
+      // The cursor the first pass produced.
+      const cursor = first.cursor;
+      expect(cursor.through).toBe(2);
+      expect(cursor.batches).toHaveLength(2);
+
+      // The RESTART: the same corpus, the cursor from the interrupted pass.
+      http.post.mockClear();
+      const second = await svc.authorRepoTopicLinks({ repo_id: 'r1' }, { cursor });
+      expect(http.post.mock.calls.length).toBe(0); // no LLM call for a batch already asked
+      expect(second.batches_skipped).toBe(2);
+      expect(second.batches_done).toBe(2);
+      delete process.env.OKF_TOPIC_LINK_BATCH;
+    });
+
+    it('a corpus that CHANGED invalidates the cursor and the batches are asked again', async () => {
+      const cursor = { batches: [[0, 'a-stale-key']] };
+      const before = http.post.mock.calls.length;
+      const res = await svc.authorRepoTopicLinks({ repo_id: 'r1' }, { cursor });
+      expect(http.post.mock.calls.length).toBeGreaterThan(before);
+      expect(res.batches_skipped).toBe(0);
+      // The re-ask is REPORTED, not silent: a slow run has a reason.
+      expect(res.batches_reasked).toBe(1);
+    });
+  });
+
+  describe('the cursor certifies WRITTEN batches', () => {
+    it('a batch whose write FAILED is not certified — the restart asks it again', async () => {
+      // The link write fails for one concept. The batch is NOT on disk, so the
+      // cursor may not claim it: a restart that trusted the cursor would skip
+      // the batch and its concepts would never get their links.
+      process.env.OKF_TOPIC_LINK_BATCH = '4';
+      jest.resetModules();
+      svc = require('../services/topic-link-authoring-service');
+      db = require('../shared-lib/db-connection-service');
+      http = require('axios');
+      conceptMeta = require('../services/concept-meta-service');
+      db.getConnection.mockResolvedValue({
+        query: queryMock((q) => {
+          if (String(q).includes('okf_concepts_meta')) return { all: async () => rows };
+          return { all: async () => [] };
+        })
+      });
+      conceptMeta.getConceptMeta.mockResolvedValue({ frontmatter: { links: [] } });
+      conceptMeta.patchConceptFields.mockRejectedValue(new Error('arango unavailable'));
+      http.post.mockResolvedValue(answered([{ from: 'D1', to: 'P1', type: 'is_a', label: 'x' }]));
+
+      const res = await svc.authorRepoTopicLinks({ repo_id: 'r1' });
+      expect(res.written).toBe(0);
+      expect(res.batches_failed).toBe(2);
+      // The cursor certifies NOTHING — the links are not on disk.
+      expect(res.cursor.batches).toEqual([]);
+      delete process.env.OKF_TOPIC_LINK_BATCH;
+    });
+
+    it('the links are written PER BATCH — the cursor never outruns the disk', async () => {
+      // The write happens inside the batch loop, so a batch is certified only
+      // after its own links landed. This is what makes a resume lossless.
+      // ONE lane, so the order is strictly ask → write → ask → write: under
+      // the old shape (one write pass at the end) the second ask would come
+      // FIRST.
+      process.env.OKF_TOPIC_LINK_BATCH = '4';
+      process.env.OKF_TOPIC_LINK_LANES = '1';
+      jest.resetModules();
+      svc = require('../services/topic-link-authoring-service');
+      db = require('../shared-lib/db-connection-service');
+      http = require('axios');
+      conceptMeta = require('../services/concept-meta-service');
+      db.getConnection.mockResolvedValue({
+        query: queryMock((q) => {
+          if (String(q).includes('okf_concepts_meta')) return { all: async () => rows };
+          return { all: async () => [] };
+        })
+      });
+      conceptMeta.getConceptMeta.mockResolvedValue({ frontmatter: { links: [] } });
+      conceptMeta.patchConceptFields.mockResolvedValue({ ok: true });
+      http.post.mockResolvedValue(answered([{ from: 'D1', to: 'P1', type: 'is_a', label: 'x' }]));
+
+      const order = [];
+      conceptMeta.patchConceptFields.mockImplementation(async () => {
+        order.push('write');
+        return { ok: true };
+      });
+      http.post.mockImplementation(async () => {
+        order.push('ask');
+        return answered([{ from: 'D1', to: 'P1', type: 'is_a', label: 'x' }]);
+      });
+
+      await svc.authorRepoTopicLinks({ repo_id: 'r1' });
+      // The first batch's links are on disk BEFORE the second batch is asked.
+      expect(order[0]).toBe('ask');
+      expect(order[1]).toBe('write');
+      expect(order[2]).toBe('ask');
+      delete process.env.OKF_TOPIC_LINK_BATCH;
+      delete process.env.OKF_TOPIC_LINK_LANES;
+    });
+  });
+
+  describe('the fail-soft tally', () => {
+    it('counts the failed batches AND the concepts they carried', async () => {
+      process.env.OKF_TOPIC_LINK_BATCH = '4';
+      jest.resetModules();
+      svc = require('../services/topic-link-authoring-service');
+      db = require('../shared-lib/db-connection-service');
+      http = require('axios');
+      db.getConnection.mockResolvedValue({
+        query: queryMock((q, bind) => {
+          if (String(q).includes('okf_concepts_meta')) return { all: async () => rows };
+          if (bind && bind.patch) written.push({ ...bind.patch });
+          return { all: async () => [] };
+        })
+      });
+      // Every batch comes back unparseable — two batches of four concepts.
+      http.post.mockResolvedValue({ data: { choices: [{ message: { content: 'not json at all' } }] } });
+
+      const res = await svc.authorRepoTopicLinks({ repo_id: 'r1' });
+      expect(res.batches_failed).toBe(2);
+      expect(res.concepts_unlinked).toBe(8); // the concepts in the failed batches
+      expect(res.kept).toBe(0);
+      delete process.env.OKF_TOPIC_LINK_BATCH;
+    });
+
+    it('a FAILED batch is not marked done — the restart asks it again', async () => {
+      process.env.OKF_TOPIC_LINK_BATCH = '4';
+      jest.resetModules();
+      svc = require('../services/topic-link-authoring-service');
+      db = require('../shared-lib/db-connection-service');
+      http = require('axios');
+      db.getConnection.mockResolvedValue({
+        query: queryMock((q, bind) => {
+          if (String(q).includes('okf_concepts_meta')) return { all: async () => rows };
+          if (bind && bind.patch) written.push({ ...bind.patch });
+          return { all: async () => [] };
+        })
+      });
+      http.post.mockResolvedValue({ data: { choices: [{ message: { content: 'not json at all' } }] } });
+      const res = await svc.authorRepoTopicLinks({ repo_id: 'r1' });
+      // Nothing was ANSWERED, so the cursor says nothing is done.
+      expect(res.cursor.through).toBe(0);
+      delete process.env.OKF_TOPIC_LINK_BATCH;
+    });
+  });
+
+  describe('the job record', () => {
+    it('carries the cursor and the tally from the start', async () => {
+      await svc.startTopicLinkRun({ repo_id: 'r1' });
+      for (let i = 0; i < 20 && !written.some((w) => w.status === 'done'); i += 1) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      const first = written[0];
+      expect(first).toHaveProperty('cursor');
+      expect(first).toHaveProperty('batches_failed', 0);
+      expect(first).toHaveProperty('concepts_unlinked', 0);
+      const last = written[written.length - 1];
+      expect(last.status).toBe('done');
+      expect(last).toHaveProperty('batches_failed');
+      expect(last).toHaveProperty('concepts_unlinked');
+    });
+
+    it('an INTERRUPTED run is resumed, not restarted — the cursor survives', async () => {
+      runState = {
+        topic_links: {
+          status: 'running',
+          started_at: '2026-11-26T00:00:00.000Z',
+          cursor: { batches: [[0, 'k0']] }
+        },
+        heartbeat: null
+      };
+      const run = await svc.startTopicLinkRun({ repo_id: 'r1' });
+      expect(run.resumed).toBe(true);
+      // The PUBLIC count of what the run inherited. The cursor itself stays
+      // inside the server — it certifies what is on disk and it grows with
+      // the run, so it is not published.
+      expect(run.batches_already_done).toBe(1);
+      expect(run.started_at).toBe('2026-11-26T00:00:00.000Z'); // the ORIGINAL start
+    });
+
+    it('a run that ended in an ERROR is resumed too — its cursor is not thrown away', async () => {
+      // The exception is the commonest interruption (the assistant endpoint
+      // went away). Discarding its cursor re-burns every call the operator
+      // already paid for.
+      runState = {
+        topic_links: {
+          status: 'failed',
+          started_at: '2026-11-26T00:00:00.000Z',
+          error: 'assistant endpoint unreachable',
+          cursor: {
+            batches: [
+              [0, 'k0'],
+              [1, 'k1']
+            ]
+          }
+        },
+        heartbeat: null
+      };
+      const run = await svc.startTopicLinkRun({ repo_id: 'r1' });
+      expect(run.resumed).toBe(true);
+      expect(run.batches_already_done).toBe(2);
+      expect(run.started_at).toBe('2026-11-26T00:00:00.000Z');
+    });
+
+    it('a run that reached a terminal state starts FRESH', async () => {
+      runState = {
+        topic_links: {
+          status: 'done',
+          cursor: {
+            batches: [
+              [0, 'k0'],
+              [1, 'k1']
+            ]
+          }
+        },
+        heartbeat: null
+      };
+      const run = await svc.startTopicLinkRun({ repo_id: 'r1' });
+      expect(run.resumed).toBe(false);
+      expect(run.batches_already_done).toBe(0);
+    });
+
+    it('a cursor in the OLD shape is ignored, not half-trusted', async () => {
+      // A cursor written by an older build carries no content addresses, so it
+      // cannot certify anything. It starts fresh rather than skipping batches
+      // it cannot verify.
+      runState = {
+        topic_links: { status: 'running', cursor: { through: 2, ahead: [] } },
+        heartbeat: null
+      };
+      const run = await svc.startTopicLinkRun({ repo_id: 'r1' });
+      expect(run.resumed).toBe(false);
+      expect(run.batches_already_done).toBe(0);
+    });
+
+    it('a LIVE run (fresh lease) in ANOTHER instance is refused', async () => {
+      // The in-process flag cannot see a run in ANOTHER replica. The lease
+      // can: a fresh one held by another instance means the run is alive,
+      // wherever it runs, and resuming it would put two passes on the same
+      // concepts.
+      runState = {
+        topic_links: { status: 'running', cursor: { batches: [[0, 'k0']] } },
+        heartbeat: { at: new Date().toISOString(), instance: 'another-instance' }
+      };
+      await expect(svc.startTopicLinkRun({ repo_id: 'r1' })).rejects.toThrow(/already executing/);
+    });
+
+    it('a lease held by THIS instance is void — the container restarted, so the run resumes at once', async () => {
+      // The container runs ONE okf-server process, so a lease naming this
+      // instance was taken by a process that is gone. Refusing it is what the
+      // live catch of 2026-11-28 hit: the resume was answered 409 — "a run is
+      // already executing" — for a run that was dead, right after the service
+      // was killed and restarted.
+      runState = {
+        topic_links: { status: 'running', started_at: '2026-11-26T00:00:00.000Z', cursor: { batches: [[0, 'k0']] } },
+        heartbeat: { at: new Date().toISOString(), instance: svc.INSTANCE_ID }
+      };
+      const run = await svc.startTopicLinkRun({ repo_id: 'r1' });
+      expect(run.resumed).toBe(true);
+      expect(run.batches_already_done).toBe(1);
+      expect(run.started_at).toBe('2026-11-26T00:00:00.000Z');
+    });
+
+    it('a live lease with an UNKNOWN holder is refused — the safe default', async () => {
+      // A lease this build writes always names its holder. One that does not
+      // can only come from a corrupted document — and an unidentified live
+      // holder is treated as FOREIGN (refused), because the two mistakes are
+      // not symmetric: a refusal costs the operator one lease window, a
+      // mistaken resume costs a second pass over the same concepts.
+      runState = {
+        topic_links: { status: 'running', cursor: { batches: [[0, 'k0']] } },
+        heartbeat: { at: new Date().toISOString() }
+      };
+      await expect(svc.startTopicLinkRun({ repo_id: 'r1' })).rejects.toThrow(/already executing/);
+    });
+
+    it('a STALE lease means the run is dead — the resume is allowed', async () => {
+      runState = {
+        topic_links: { status: 'running', cursor: { batches: [[0, 'k0']] } },
+        heartbeat: { at: new Date(Date.now() - 10 * 60 * 1000).toISOString(), instance: 'another-instance' }
+      };
+      const run = await svc.startTopicLinkRun({ repo_id: 'r1' });
+      expect(run.resumed).toBe(true);
+      expect(run.batches_already_done).toBe(1);
+    });
+  });
+
+  describe('the review round — the defects the reviewers proved', () => {
+    it('a DRY RUN certifies nothing — its cursor must not skip the real run', async () => {
+      // The dry run writes nothing. A cursor that certified its batches would
+      // make the next REAL run skip them — and their concepts would never get
+      // a link, while the run reported a clean success.
+      const res = await svc.authorRepoTopicLinks({ repo_id: 'r1' }, { dryRun: true });
+      expect(res.dry_run).toBe(true);
+      expect(res.written).toBe(0);
+      expect(res.cursor.batches).toEqual([]);
+    });
+
+    it('a DRY RUN is never resumed — its cursor certifies nothing', async () => {
+      runState = {
+        topic_links: { status: 'running', dry_run: true, cursor: { batches: [[0, 'k0']] } },
+        heartbeat: null
+      };
+      const run = await svc.startTopicLinkRun({ repo_id: 'r1' });
+      expect(run.resumed).toBe(false);
+      expect(run.batches_already_done).toBe(0);
+    });
+
+    it('a proposal whose SOURCE is not one of the batch documents is dropped', async () => {
+      // The catalogue is a set of TARGETS. A source taken from it would make
+      // ONE concept proposable from SEVERAL batches (the catalogues overlap),
+      // which breaks the per-source fan-out cap and puts two lanes on the
+      // same concept — a read-modify-write race that loses a link.
+      http.post.mockResolvedValue(answered([{ from: 'P1', to: 'D2', type: 'is_a', label: 'x' }]));
+      const res = await svc.authorRepoTopicLinks({ repo_id: 'r1' });
+      expect(res.kept).toBe(0);
+      expect(res.written).toBe(0);
+      expect(res.concepts_linked).toBe(0);
+    });
+
+    it('the fan-out cap still holds — the per-batch reduce caps like the global one', () => {
+      // The per-batch reduce runs the SAME reduce stage, with the corpus
+      // index built once. The cap is applied per source, exactly as the global
+      // reduce applied it — a source may not exceed it.
+      const concepts = [];
+      for (let i = 0; i < 9; i += 1) concepts.push({ concept_id: `c${i}`, title: `C${i}`, links: [] });
+      const index = svc.buildReduceIndex(concepts);
+      const proposals = [];
+      for (let i = 1; i <= 8; i += 1) {
+        proposals.push({ from: 'c0', to: `c${i}`, type: 'related_to', label: 'x' });
+      }
+      const reduced = svc.reduceProposals({ concepts, proposals, index });
+      expect(reduced.stats.proposed).toBe(8);
+      expect(reduced.stats.kept).toBe(6);
+      expect(reduced.stats.over_cap).toBe(2);
+      expect(reduced.plan.get('c0').length).toBe(6);
+    });
+
+    it('no concept is written by two batches — one writer per concept', async () => {
+      // The write replaces the concept's links array from a read it made
+      // earlier. Two lanes writing the same concept would lose one write.
+      const touched = [];
+      conceptMeta.patchConceptFields.mockImplementation(async (repo, id) => {
+        touched.push(id);
+        return { ok: true };
+      });
+      await svc.authorRepoTopicLinks({ repo_id: 'r1' });
+      expect(touched.length).toBeGreaterThan(0);
+      expect(new Set(touched).size).toBe(touched.length);
+    });
+
+    it('the unlinked count names the concepts whose links did NOT land', async () => {
+      let failedId = null;
+      conceptMeta.patchConceptFields.mockImplementation(async (repo, id) => {
+        if (!failedId) {
+          failedId = id;
+          throw new Error('arango unavailable');
+        }
+        return { ok: true };
+      });
+      const res = await svc.authorRepoTopicLinks({ repo_id: 'r1' });
+      expect(res.batches_failed).toBe(1);
+      // NOT the whole batch: the concepts whose links DID land are not
+      // unlinked, and the panel says how many concepts carry no link.
+      expect(res.concepts_unlinked).toBe(1);
+    });
+
+    it('the job record says how many batches the resumed run inherited', async () => {
+      runState = {
+        topic_links: {
+          status: 'running',
+          started_at: '2026-11-26T00:00:00.000Z',
+          cursor: {
+            batches: [
+              [0, 'k0'],
+              [1, 'k1']
+            ]
+          }
+        },
+        heartbeat: null
+      };
+      const run = await svc.startTopicLinkRun({ repo_id: 'r1' });
+      expect(run.batches_already_done).toBe(2);
+    });
+
+    it('a SECOND start while one is in flight is refused', async () => {
+      // The claim is taken before the first await — two starts that land
+      // together must not both pass the guard.
+      const first = await svc.startTopicLinkRun({ repo_id: 'r1' });
+      expect(first.status).toBe('running');
+      await expect(svc.startTopicLinkRun({ repo_id: 'r1' })).rejects.toThrow(/already executing/);
+      // Let the first pass finish before the test ends — a detached run that
+      // outlives its test would touch the NEXT test's mocks.
+      for (let i = 0; i < 40 && !written.some((w) => w.status === 'done'); i += 1) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+    });
+
+    it('a run that BLOWS UP is recorded as failed — and the failure keeps the cursor', async () => {
+      // The concepts query dies: the pass cannot load its surface. The run
+      // must end as 'failed' (not 'running' forever), and the cursor it holds
+      // must survive for the next start.
+      db.getConnection.mockResolvedValue({
+        query: queryMock((q, bind) => {
+          if (String(q).includes('okf_concepts_meta')) throw new Error('arango down');
+          if (bind && bind.patch) written.push({ ...bind.patch });
+          return { all: async () => [] };
+        })
+      });
+      await svc.startTopicLinkRun({ repo_id: 'r1' });
+      for (let i = 0; i < 40 && !written.some((w) => w.status === 'failed'); i += 1) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      const failed = written.find((w) => w.status === 'failed');
+      expect(failed).toBeTruthy();
+      expect(failed.error).toContain('arango down');
+    });
+
+    it('the heartbeat is best-effort — a failing heartbeat never fails the run', async () => {
+      // The heartbeat is a liveness signal, not the run. If its write fails,
+      // the run carries on — and the failure is logged, not swallowed.
+      jest.useFakeTimers();
+      db.getConnection.mockResolvedValue({
+        query: queryMock((q, bind) => {
+          if (String(q).includes('okf_concepts_meta')) return { all: async () => rows };
+          if (String(q).includes('UPDATE doc WITH { topic_links_heartbeat')) throw new Error('heartbeat down');
+          if (String(q).includes('RETURN { topic_links:')) return { all: async () => [runState] };
+          if (bind && bind.patch) written.push({ ...bind.patch });
+          return { all: async () => [] };
+        })
+      });
+      await svc.startTopicLinkRun({ repo_id: 'r1' });
+      // The heartbeat timer fires while the run lives.
+      jest.advanceTimersByTime(11000);
+      await Promise.resolve();
+      await Promise.resolve();
+      jest.useRealTimers();
+      for (let i = 0; i < 40 && !written.some((w) => w.status === 'done'); i += 1) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      // The run started and finished despite the heartbeat failing.
+      expect(written.some((w) => w.status === 'running')).toBe(true);
+      expect(written.some((w) => w.status === 'done')).toBe(true);
+    });
+
+    it('a concept that VANISHED is not counted as written — the batch is asked again', async () => {
+      // patchConceptFields answers null when the concept document is gone: a
+      // silent no-op. Counting it as written would certify a batch whose
+      // links are not on disk.
+      conceptMeta.patchConceptFields.mockResolvedValue(null);
+      const res = await svc.authorRepoTopicLinks({ repo_id: 'r1' });
+      expect(res.written).toBe(0);
+      expect(res.batches_failed).toBeGreaterThan(0);
+      expect(res.concepts_unlinked).toBeGreaterThan(0);
+      expect(res.cursor.batches).toEqual([]);
+    });
+  });
+
+  describe('the completion audit row', () => {
+    it('carries the fail-soft tally — a run that skipped batches is not a clean success', async () => {
+      const audit = require('../services/audit-service');
+      audit.writeAudit.mockClear();
+      await svc.startTopicLinkRun({ repo_id: 'r1' }, { actor: 'steward-1', actorName: 'Steward' });
+      for (let i = 0; i < 20 && !written.some((w) => w.status === 'done'); i += 1) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      await new Promise((r) => setTimeout(r, 40));
+      const row = audit.writeAudit.mock.calls.find((c) => c[0].action === 'repo.topic_links.complete');
+      expect(row).toBeTruthy();
+      expect(row[0].details).toMatchObject({ batches_failed: 0, concepts_unlinked: 0 });
+      expect(row[0].actor).toBe('steward-1');
+      expect(row[0].actor_name).toBe('Steward');
+    });
   });
 });

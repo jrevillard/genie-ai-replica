@@ -1033,7 +1033,12 @@ async function runDocumentsConversion(job) {
                   phase: p.phase || null,
                   batches_done: p.batches_done || 0,
                   batches_total: p.batches_total || 0,
-                  written: p.written || 0
+                  written: p.written || 0,
+                  // #2196 — the fail-soft tally travels with the import's own
+                  // progress record too: a batch that failed is skipped, and
+                  // the concepts in it end the import with no link.
+                  batches_failed: p.batches_failed || 0,
+                  concepts_unlinked: p.concepts_unlinked || 0
                 }
               })
             )
@@ -1051,7 +1056,12 @@ async function runDocumentsConversion(job) {
         });
         await linkWrites; // the terminal counters are durable before the run moves on
         logger.info(
-          `Documents topic-link authoring: ${topicLinks.written} link(s) across ${topicLinks.concepts_linked}/${topicLinks.total} concept(s) in ${topicLinks.elapsed_ms}ms`
+          `Documents topic-link authoring: ${topicLinks.written} link(s) across ${topicLinks.concepts_linked}/${topicLinks.total} concept(s) in ${topicLinks.elapsed_ms}ms` +
+            // #2196 — a skipped batch is not a clean success; the log says how
+            // many concepts ended the import with no link.
+            (topicLinks.batches_failed
+              ? ` — ${topicLinks.batches_failed} batch(es) failed, ${topicLinks.concepts_unlinked} concept(s) left unlinked`
+              : '')
         );
       } catch (err) {
         logger.warn('Documents topic-link authoring failed (non-fatal)', { repo_id, error: err.message });

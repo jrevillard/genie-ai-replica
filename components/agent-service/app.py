@@ -278,6 +278,10 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
     # rides catalog → binding → this set on the one assembly path; a write
     # without an approval never loads (the loader refuses it upstream).
     approval_names = frozenset(binding.definition.name for binding in bindings if binding.requires_approval)
+    # The names' DECLARED risk rides the same chain: the pause mint reads
+    # it for the display item, so an approved tool's item shows the risk
+    # the catalog declared (an approved read never displays as a write).
+    approval_risks = {binding.definition.name: binding.risk for binding in bindings if binding.requires_approval}
 
     return RequestOrchestrator(
         config=orchestrator_config,
@@ -285,6 +289,7 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
         model_client=model_client,
         tool_source_factory=tool_source_factory,
         approval_tool_names=approval_names,
+        approval_risks=approval_risks,
         preparer_factory=preparer_factory,
         metadata_source=adapters.docrepo,
         concept_source=adapters.okf,
@@ -468,6 +473,7 @@ def _mcp_bindings(env, discovery: dict[str, dict[str, dict]], catalog) -> tuple[
                 tool=entry.tool,
                 adapter=adapter,
                 requires_approval=entry.requires_approval,
+                risk=entry.risk,
             )
         )
     return tuple(bindings)

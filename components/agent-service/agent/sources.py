@@ -35,7 +35,7 @@ import asyncio
 import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Annotated, Protocol
+from typing import Annotated, Literal, Protocol
 
 from pydantic import StringConstraints, TypeAdapter
 
@@ -351,13 +351,16 @@ class McpToolBinding:
     host passes the loaded entry's declared value into every binding, and
     the host's assembly derives the registry's approval set from these
     bindings — the dispatcher's interception (before the started event)
-    is what enforces the fact.
+    is what enforces the fact. ``risk`` rides the SAME chain (the
+    catalog entry's declared value): the pause's display item shows it,
+    so an approval-marked read never displays as a write.
     """
 
     definition: ToolDefinition
     tool: str
     adapter: McpToolAdapter
     requires_approval: bool = False
+    risk: Literal["read", "write"] = "read"
 
 
 class McpToolSource:

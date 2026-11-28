@@ -384,9 +384,19 @@ def _pipeline_resume(pipeline, resumed: ResumedSegment) -> PipelineResume:
     # agentic-006 §5): a declared pause step at the carried index has its
     # decision in hand — the facts ride RESUME_PENDING_CALLS above — so
     # re-entering it would re-pause the very decision it collected. The
-    # resume position advances past the decided pause step(s).
+    # resume position advances ONLY past the pause steps whose pending
+    # calls the decisions cover — the decisions correspond to the
+    # continuation's pending calls index-wise from the paused step — and
+    # stops at the first pause step no pending call covers: that step's
+    # decision is not in hand, and it pauses again with ITS call (honest
+    # chaining). Advancing past EVERY consecutive pause step would run
+    # past a decision nobody made.
     start = continuation.step_index
-    while start < len(pipeline.steps) and pipeline.steps[start].kind == PAUSE_STEP_KIND:
+    while (
+        start < len(pipeline.steps)
+        and pipeline.steps[start].kind == PAUSE_STEP_KIND
+        and start - continuation.step_index < len(continuation.pending_calls)
+    ):
         start += 1
     return PipelineResume(start_index=start, initial_state=initial_state)
 
@@ -533,6 +543,7 @@ class RequestOrchestrator:
         preparer_factory=None,
         runtime_factory=None,
         approval_tool_names: frozenset[str] = frozenset(),
+        approval_risks: dict[str, str] | None = None,
     ) -> None:
         self._config = config
         self._lane = lane
@@ -548,6 +559,12 @@ class RequestOrchestrator:
         # dispatcher intercepts an approved call BEFORE its started event —
         # the pause path's one registration fact.
         self._approval_tool_names = approval_tool_names
+        # The approved names' DECLARED risk (the catalog entry's value that
+        # rode the same binding): the pause mint reads it for the display
+        # item, so an approved read never displays as a write. A paused
+        # tool absent from the map mints NO risk claim (no claim beats a
+        # wrong claim — the emitted item omits the key).
+        self._approval_risks = dict(approval_risks) if approval_risks else {}
         # The document repository, through the port: the verdict's citation
         # cards carry the documents' names (ADR agentic-009, F5).
         self._metadata_source = metadata_source
@@ -763,44 +780,6 @@ class RequestOrchestrator:
             result: RunResult = await governed_run(
                 runtime, inputs, verifier=verifier, execution_versions=execution_versions
             )
-            if result.outcome == OUTCOME_PAUSED:
-                # The CORE's pause emission (ADR agentic-006 §3 — the ONE
-                # emit home: the runtime never emits run_paused, the
-                # envelope emits nothing on the paused path). The
-                # continuation is minted HERE — pipeline id and resume
-                # position from the outcome, the idempotency key derived
-                # from the turn and the call, the TTL carried at mint, and
-                # the trigger's mint channel (an input pause's
-                # kind/options/slot/label, the finished steps' outputs)
-                # consumed verbatim — then the pair rides the run's own
-                # emitter, in order: pause_requested then run_paused
-                # (terminal). The usage record's outcome stays the core's
-                # `paused`.
-                continuation = mint_continuation(
-                    pipeline=request.plan or PAUSE_PIPELINE_SIMPLE,
-                    step_index=result.paused_step_index,
-                    pending_calls=result.pending_calls,
-                    question=request.question,
-                    user_id=request.context.user_id,
-                    run_id=run_id,
-                    lifetime_s=self._config.pause_ttl_s,
-                    kind=result.paused_kind,
-                    options=result.paused_options,
-                    template_slot=result.paused_template_slot,
-                    label=result.paused_label,
-                    step_outputs=result.paused_step_outputs,
-                )
-                emit_pause(
-                    emitter,
-                    pause_id=new_pause_id(),
-                    # The pair's kind IS the trigger's: every recorded call
-                    # carries it (an empty record is not a pause — the
-                    # fallback only keeps a malformed outcome honest).
-                    kind=next((call.kind for call in continuation.pending_calls), "approval"),
-                    pending_calls=continuation.pending_calls,
-                    continuation_raw=serialize_continuation(continuation),
-                    options=result.paused_options,
-                )
         except asyncio.CancelledError:
             logger.warning(
                 "agent run cancelled mid-flight; the partial usage record: %s",
@@ -820,6 +799,52 @@ class RequestOrchestrator:
             emitter.emit(EventKind.RUN_STARTED, run_started_payload(request.question, record_or_degraded))
             emitter.emit(EventKind.RUN_ERROR, {"code": OUTCOME_ERROR, "message": message})
             return record(OUTCOME_ERROR, error=message)
+        if result.outcome == OUTCOME_PAUSED:
+            # The CORE's pause emission (ADR agentic-006 §3 — the ONE
+            # emit home: the runtime never emits run_paused, the
+            # envelope emits nothing on the paused path). It sits OUTSIDE
+            # the guarded region above — governed_run absorbs its own
+            # failures, so the guard's re-announcement is for PRE-HANDSHAKE
+            # build failures only, and a sink that refuses the pair
+            # mid-emission must never reach it: that would re-announce the
+            # handshake and fabricate an error terminal after the pause.
+            # The exception propagates instead — the recorded stream keeps
+            # its one handshake and its pause. The continuation is minted
+            # HERE — pipeline id and resume position from the outcome, the
+            # idempotency key derived from the turn and the call, the TTL
+            # carried at mint, the trigger's mint channel (an input
+            # pause's kind/options/slot/label, the finished steps'
+            # outputs) and the paused tool's DECLARED risk consumed
+            # verbatim — then the pair rides the run's own emitter, in
+            # order: pause_requested then run_paused (terminal). The
+            # usage record's outcome stays the core's `paused`.
+            paused_tool = next((name for name, _ in result.pending_calls), None)
+            continuation = mint_continuation(
+                pipeline=request.plan or PAUSE_PIPELINE_SIMPLE,
+                step_index=result.paused_step_index,
+                pending_calls=result.pending_calls,
+                question=request.question,
+                user_id=request.context.user_id,
+                run_id=run_id,
+                lifetime_s=self._config.pause_ttl_s,
+                kind=result.paused_kind,
+                risk=self._approval_risks.get(paused_tool),
+                options=result.paused_options,
+                template_slot=result.paused_template_slot,
+                label=result.paused_label,
+                step_outputs=result.paused_step_outputs,
+            )
+            emit_pause(
+                emitter,
+                pause_id=new_pause_id(),
+                # The pair's kind IS the trigger's: every recorded call
+                # carries it (an empty record is not a pause — the
+                # fallback only keeps a malformed outcome honest).
+                kind=next((call.kind for call in continuation.pending_calls), "approval"),
+                pending_calls=continuation.pending_calls,
+                continuation_raw=serialize_continuation(continuation),
+                options=result.paused_options,
+            )
         return record(result.outcome, error=result.error)
 
     async def _execution_versions(self, runtime_id: str) -> dict:

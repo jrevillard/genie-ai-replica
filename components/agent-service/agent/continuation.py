@@ -57,7 +57,7 @@ class PendingCall(BaseModel):
     kind: Literal["approval", "input"]
     label: str
     argument_summary: str
-    risk: Literal["read", "write"]
+    risk: Literal["read", "write"] | None  # the tool's DECLARED risk; None = none declared
     idempotency_key: str  # DETERMINISTIC — derive_idempotency_key, minted at pause, carried
     options: tuple[str, ...] = ()
     template_slot: str | None = None
@@ -108,7 +108,11 @@ class Continuation(BaseModel):
     pipeline: str  # the pipeline id that paused ("simple" for a simple run's pause)
     step_index: int
     pending_calls: tuple[PendingCall, ...]
-    step_outputs: tuple[str, ...]
+    # POSITIONAL over the pipeline's steps before the pause index — a
+    # skipped optional step holds None (its slot exists, its output does
+    # not), so a second pause's mint keeps the alignment the next resume
+    # maps back onto the steps by position.
+    step_outputs: tuple[str | None, ...]
     user_id: str
     run_id: str  # audit data — the resume does NOT check it
     minted_at: float

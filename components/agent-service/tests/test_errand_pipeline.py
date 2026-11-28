@@ -15,6 +15,7 @@ re-enters the decided pause step — reds the no-re-pause pin).
 import asyncio
 import json
 from functools import partial
+from types import SimpleNamespace
 
 import pytest
 from conftest import (
@@ -26,18 +27,25 @@ from conftest import (
     orchestrator_config,
 )
 
-from agent.continuation import PauseDecision, ResumeBody, derive_idempotency_key, parse_continuation
+from agent.continuation import (
+    PauseDecision,
+    ResumeBody,
+    derive_idempotency_key,
+    parse_continuation,
+    serialize_continuation,
+)
 from agent.events import AgentEvent
 from agent.orchestrator import AgentRunRequest, RequestOrchestrator
+from agent.pause import mint_continuation
 from agent.registry import ToolDefinition, ToolRegistry
 from agent.runtime import OUTCOME_ANSWERED, OUTCOME_ERROR, OUTCOME_PAUSED
 from agent.sources import McpToolBinding, McpToolSource
 from capabilities.contract import CallerContext
-from capabilities.model import ModelTurn
+from capabilities.model import ModelTurn, ToolCallRequest
 from lane import AdmissionLane
 from pipelines.base import PAUSE_SLOT_MARKER, PAUSE_STEP_KIND, SEGMENT_STEP_RESERVE
 from pipelines.driver import UnknownPlanError, build_executors, resolve_pipeline
-from pipelines.errand import ERRAND, ERRAND_PATIENT_NAME
+from pipelines.errand import ERRAND, ERRAND_PATIENT_NAME, bind_executors
 
 QUESTION = "book the earliest slot"
 CONTEXT = CallerContext(user_id="u-1", authorized_graph_names=("GRAPH",))
@@ -93,6 +101,7 @@ def _errand_orchestrator(model, tmp_path, adapter, lane_name="lane.lock"):
                 tool=name,
                 adapter=adapter,
                 requires_approval=(name == "book_slot"),
+                risk="write" if name == "book_slot" else "read",
             )
             for name in ("list_slots", "book_slot", "get_appointment")
         )
@@ -109,6 +118,7 @@ def _errand_orchestrator(model, tmp_path, adapter, lane_name="lane.lock"):
         metadata_source=FakeMetadataSource(),
         concept_source=FakeConceptSource(),
         approval_tool_names=frozenset({"book_slot"}),
+        approval_risks={"book_slot": "write"},
     )
 
 
@@ -229,6 +239,92 @@ def test_the_resume_dispatches_the_write_once_and_confirms_by_reading(tmp_path):
         assert "pause_requested" not in kinds
         started = [event.payload["name"] for event in events if event.kind.value == "tool_call_started"]
         assert started == ["book_slot", "get_appointment"]
+
+    asyncio.run(_scenario())
+
+
+def test_a_refused_booking_settles_as_the_declined_answer_without_a_read(tmp_path):
+    """An explicit refusal is a SETTLED decision, never an unsettled
+    write: the execute step records the booking as not executed, and
+    confirm answers with the declined fact — NO read-back dispatch (there
+    is no appointment to read) and no run_error. The honest chain: the
+    booking was not placed because the decision declined it. The
+    delivered TEXT itself is the envelope's delivery decision (the
+    insufficiency rule may replace a tool-fact draft); THIS pin holds the
+    run shape, and the executor pin below holds the declined payload."""
+
+    async def _scenario():
+        adapter = SchedulerAdapter()
+        raw = serialize_continuation(
+            mint_continuation(
+                pipeline="errand",
+                step_index=1,  # the book pause step's index
+                pending_calls=(("book_slot", {"slot_id": "s9"}),),
+                question=QUESTION,
+                user_id=CONTEXT.user_id,
+                run_id="run-orig",
+                lifetime_s=3600,
+                kind="approval",
+                step_outputs=('["s1", "s2"]',),  # find's output, positional
+            )
+        )
+        model = ScriptedLoopModel((ModelTurn(content='{"verdict": "grounded"}'),))
+        orchestrator = _errand_orchestrator(model, tmp_path, adapter, lane_name="lane-decline.lock")
+        events: list[AgentEvent] = []
+        record = await orchestrator.run(
+            AgentRunRequest(
+                question=QUESTION,
+                deadline_ms=30000,
+                context=CONTEXT,
+                bearer="tok-1",
+                plan="errand",
+                resume=ResumeBody(continuation=raw, decisions=(PauseDecision(call_index=0, approve=False),)),
+            ),
+            sink=events.append,
+        )
+
+        assert record.outcome == OUTCOME_ANSWERED
+        assert record.error is None
+        # MUTATION GATE: a confirm that still demanded an appointment_id
+        # (the unsettled-write raise) ends run_error here and reds THIS
+        # pin; a confirm that read anything back dispatches get_appointment
+        # and reds the no-read pin.
+        assert adapter.calls == []  # nothing dispatched: no booking, no read-back
+        kinds = [event.kind.value for event in events]
+        assert kinds[-1] == "run_finished"
+        assert "run_error" not in kinds
+        started = [e.payload["name"] for e in events if e.kind.value == "tool_call_started"]
+        assert started == []  # confirm dispatched nothing
+
+    asyncio.run(_scenario())
+
+
+def test_the_confirm_executor_answers_the_declined_fact_without_a_read():
+    """The confirm executor's contract on a REFUSED booking: the settled
+    answer names the declined fact (the booking was not placed), and no
+    ``get_appointment`` dispatches — a refusal is a SETTLED decision, and
+    the unsettled-write raise is reserved for a record with no book_slot
+    entry at all."""
+
+    async def _scenario():
+        dispatched: list[ToolCallRequest] = []
+
+        class RecordingDispatcher:
+            async def dispatch(self, request):
+                dispatched.append(request)
+                return {"appointment_id": "apt-x"}
+
+        class EvidenceMonitor:
+            def record_evidence(self, _bytes):
+                pass
+
+        base = SimpleNamespace(dispatcher=RecordingDispatcher(), monitor=EvidenceMonitor())
+        executors = bind_executors(base, None, None, {})
+        confirm = executors["direct"]
+        refused_record = json.dumps([{"tool": "book_slot", "executed": False}])
+        answer = json.loads(await confirm(ERRAND.steps[3], {"prior_state": {"execute": refused_record}}))
+        assert answer == {"booked": False, "reason": "the booking was not placed: the decision declined it"}
+        assert dispatched == []  # no read-back: there is no appointment to read
 
     asyncio.run(_scenario())
 

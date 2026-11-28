@@ -66,10 +66,12 @@ from measurement.probe import PROBE_SYSTEM_PROMPT
 CONTEXT = CallerContext(user_id="u-1", authorized_graph_names=("GRAPH",))
 
 
-def _orchestrator(model, port, lane_dir, *, config=None, slots=1, approval_tool_names=frozenset()):
+def _orchestrator(model, port, lane_dir, *, config=None, slots=1, approval_tool_names=frozenset(), approval_risks=None):
     """One orchestrator over fakes; ``port_calls`` records every per-request
     port build (context + bearer). ``approval_tool_names`` is the approval
-    fact the registry marks — the pause path's fixture lever."""
+    fact the registry marks — the pause path's fixture lever;
+    ``approval_risks`` is the names' declared risk (the display fact the
+    mint reads), mirroring the host's assembly."""
     port_calls: list[dict] = []
     used_port = port if port is not None else fake_port()
 
@@ -90,6 +92,7 @@ def _orchestrator(model, port, lane_dir, *, config=None, slots=1, approval_tool_
             metadata_source=FakeMetadataSource(),
             concept_source=FakeConceptSource(),
             approval_tool_names=approval_tool_names,
+            approval_risks=approval_risks or {},
         ),
         port_calls,
         lane,
@@ -834,12 +837,14 @@ def test_the_full_pause_path_ends_with_run_paused_never_run_error(tmp_path):
     payload = _last_pause_payload(events)
     assert payload["kind"] == "approval"
     assert payload["pause_id"]
+    # No risk fact is wired for this fixture's tool: the item carries NO
+    # risk key — no claim beats a wrong claim (the declared-risk display
+    # is pinned by test_the_minted_item_displays_the_registration_risk).
     assert payload["items"] == [
         {
             "tool": "search_knowledge",
             "label": "search_knowledge",
             "argument_summary": '{"query": "q"}',
-            "risk": "write",
         }
     ]
     continuation = parse_continuation(payload["continuation"])
@@ -853,6 +858,74 @@ def test_the_full_pause_path_ends_with_run_paused_never_run_error(tmp_path):
     assert continuation.pending_calls[0].idempotency_key == derive_idempotency_key(
         CONTEXT.user_id, "How are complaints handled?", "search_knowledge", {"query": "q"}
     )
+
+
+def test_the_minted_item_displays_the_registration_risk(tmp_path):
+    """The display item's risk is the REGISTRATION's risk fact, not a
+    hardcoded "write": search_knowledge is an approval-marked READ (the
+    loader's pinned legal shape), so its item carries "read" — a display
+    that always said "write" would misstate every approved read. The risk
+    rides the catalog → binding → the host's approval wiring → the mint;
+    a mint with no risk fact for the paused tool omits the key (no claim
+    beats a wrong claim)."""
+    model = ScriptedLoopModel(
+        (ModelTurn(tool_calls=(ToolCallRequest(call_id="call-1", name="search_knowledge", arguments={"query": "q"}),)),)
+    )
+    orchestrator, _, _ = _orchestrator(
+        model,
+        fake_port(),
+        tmp_path,
+        approval_tool_names=frozenset({"search_knowledge"}),
+        approval_risks={"search_knowledge": "read"},
+    )
+    events: list[AgentEvent] = []
+
+    record = asyncio.run(orchestrator.run(_request(), sink=events.append))
+
+    assert record.outcome == OUTCOME_PAUSED
+    payload = _last_pause_payload(events)
+    assert payload["items"] == [
+        {
+            "tool": "search_knowledge",
+            "label": "search_knowledge",
+            "argument_summary": '{"query": "q"}',
+            "risk": "read",
+        }
+    ]
+
+
+def test_a_failing_sink_mid_pair_fabricates_no_second_handshake(tmp_path):
+    """r1: the pause pair's mint/emit sits OUTSIDE the build-failure guard
+    — a sink that raises on the pair's second emission never reaches the
+    handler that announces run_started + run_error, so the recorded
+    stream keeps its ONE handshake and does not end run_error after the
+    pause (a duplicated handshake would overwrite the BFF's started_at; a
+    trailing run_error would fabricate a failure terminal for a paused
+    segment). The plumbing failure propagates instead — the caller sees
+    the sink's raise."""
+    model = ScriptedLoopModel(
+        (ModelTurn(tool_calls=(ToolCallRequest(call_id="call-1", name="search_knowledge", arguments={"query": "q"}),)),)
+    )
+    orchestrator, _, _ = _orchestrator(
+        model, fake_port(), tmp_path, approval_tool_names=frozenset({"search_knowledge"})
+    )
+
+    class SinkBrokenOnRunPaused:
+        """Records every event; refuses the pair's terminal emission."""
+
+        def __init__(self):
+            self.events: list[AgentEvent] = []
+
+        def __call__(self, event):
+            if event.kind.value == "run_paused":
+                raise ValueError("the sink refuses the pause terminal")
+            self.events.append(event)
+
+    sink = SinkBrokenOnRunPaused()
+    with pytest.raises(ValueError):
+        asyncio.run(orchestrator.run(_request(), sink=sink))
+    kinds = [e.kind.value for e in sink.events]
+    assert kinds == ["run_started", "pause_requested"]  # ONE handshake, the pair's first half, nothing fabricated
 
 
 def test_the_pause_ttl_reads_with_the_tolerant_default():

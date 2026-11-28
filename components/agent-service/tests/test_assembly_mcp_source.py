@@ -289,6 +289,10 @@ def test_an_approval_entry_rides_the_chain_to_the_registry(scheduler_server, mon
         approval_names=orchestrator._approval_tool_names,
     )
     assert orchestrator._approval_tool_names == frozenset({"book_slot"})
+    # The risk fact rides the SAME chain (entry → binding → the host's
+    # wiring): the mint reads it for the display item — an approval set
+    # without the risks beside it would misstate every approved read.
+    assert orchestrator._approval_risks == {"book_slot": "write"}
     assert "book_slot" in registry.names()
     assert registry.approval_required("book_slot")
     assert not registry.approval_required("search_knowledge")

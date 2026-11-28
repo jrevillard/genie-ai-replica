@@ -69,7 +69,14 @@ class PipelineRunner:
                 # raise carries the pending call, THIS step's index (the
                 # resume position), the trigger's metadata (an input
                 # pause's kind/options/slot/label) and the finished steps'
-                # outputs (the mint channel) to the driver.
+                # outputs (the mint channel) to the driver. The outputs
+                # are POSITIONAL over the steps before the pause: the
+                # carried state (a resumed segment's initial state) seeds
+                # the positions AHEAD of this segment's own records, so a
+                # second pause mints a continuation whose outputs still
+                # align with the pipeline's steps — this segment's records
+                # alone would drop every output the paused segment
+                # carried.
                 raise PipelinePaused(
                     paused.name,
                     paused.arguments,
@@ -78,7 +85,7 @@ class PipelineRunner:
                     options=paused.options,
                     template_slot=paused.template_slot,
                     label=paused.label,
-                    step_outputs=tuple(record.output for record in records),
+                    step_outputs=tuple(state.get(step.name) for step in self._spec.steps[:index]),
                 ) from paused
         return records, state
 

@@ -50,7 +50,7 @@ def mint_continuation(
     lifetime_s: int,
     step_outputs: tuple[str, ...] = (),
     kind: Literal["approval", "input"] = "approval",
-    risk: Literal["read", "write"] = "write",
+    risk: Literal["read", "write"] | None = None,
     options: tuple[str, ...] = (),
     template_slot: str | None = None,
     label: str | None = None,
@@ -65,9 +65,12 @@ def mint_continuation(
     twice). ``lifetime_s`` is the deployment's TTL, carried at mint — the
     resume validates against the carried value, never a re-read knob.
     ``label`` is the pause's display text (a pipeline's declared input
-    pause names one; ``None`` keeps the recorded tool name). The display
-    fields (label, summary) are bounded here, the ONE place any pause's
-    items are built.
+    pause names one; ``None`` keeps the recorded tool name). ``risk`` is
+    the paused tool's DECLARED risk fact (the caller reads it from the
+    deployment's tool wiring); ``None`` mints no claim — the emitted item
+    omits the key rather than display a risk nothing declared. The
+    display fields (label, summary) are bounded here, the ONE place any
+    pause's items are built.
     """
     calls = tuple(
         PendingCall(
@@ -110,15 +113,18 @@ def emit_pause(
     serialized continuation, the options when there are any) then
     ``run_paused`` — the terminal event of the paused segment, the same
     rank as ``run_finished``/``run_error``."""
-    items = [
-        {
+    items = []
+    for call in pending_calls:
+        item = {
             "tool": call.tool,
             "label": call.label,
             "argument_summary": call.argument_summary,
-            "risk": call.risk,
         }
-        for call in pending_calls
-    ]
+        if call.risk is not None:
+            # The risk key rides only when the tool DECLARES one: an
+            # omitted key says "no declared risk", never a wrong claim.
+            item["risk"] = call.risk
+        items.append(item)
     requested: dict = {
         "pause_id": pause_id,
         "kind": kind,

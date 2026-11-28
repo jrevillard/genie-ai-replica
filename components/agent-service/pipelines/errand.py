@@ -142,15 +142,25 @@ def bind_executors(base_inputs, model_client, verifier, scoped) -> dict:
         # reading the booked appointment back. The id comes from the
         # execute step's record — a booking whose result carried none is
         # an UNSETTLED write, and this required step refuses honestly
-        # (never a confirm of a guessed id).
+        # (never a confirm of a guessed id). An entry recorded as NOT
+        # executed is a SETTLED refusal (the decision declined the
+        # booking): the honest answer says the booking was not placed,
+        # and NO read-back dispatches — there is no appointment to read.
         executed = json.loads(step_input["prior_state"].get("execute") or "[]")
         booked = next(
             (entry for entry in executed if entry.get("tool") == "book_slot" and entry.get("executed")),
             None,
         )
-        booking = (booked or {}).get("result") or {}
+        if booked is None:
+            if any(entry.get("tool") == "book_slot" and entry.get("executed") is False for entry in executed):
+                return json.dumps({"booked": False, "reason": "the booking was not placed: the decision declined it"})
+            raise RuntimeError(
+                "the booking's outcome is unsettled (no appointment_id in the execute step's result); "
+                "confirm refuses to guess"
+            )
+        booking = booked.get("result") or {}
         appointment_id = (booking.get("result") or {}).get("appointment_id")
-        if booked is None or not appointment_id:
+        if not appointment_id:
             raise RuntimeError(
                 "the booking's outcome is unsettled (no appointment_id in the execute step's result); "
                 "confirm refuses to guess"

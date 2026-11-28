@@ -19,7 +19,7 @@ from typing import NoReturn
 from agent.events import MESSAGE_TRUNCATION
 from agent.loop import AgentLoop
 from agent.registry import ApprovalRequired
-from agent.runtime import OUTCOME_ANSWERED, RunInputs, build_run_inputs
+from agent.runtime import OUTCOME_ANSWERED, OUTCOME_PAUSED, RunInputs, build_run_inputs
 
 from .base import PAUSE_SLOT_MARKER
 
@@ -40,9 +40,17 @@ async def run_agent_step(
     registry is scoped to the spec's tools (refused at assembly for an
     unknown name). The step's output is the loop's DRAFT — a non-answered
     outcome raises, and the runner's required/optional contract applies.
-    The verifier rides the step's dispatcher like the simple run's —
-    tool results feed the SAME evidence ledger (a None verifier would
-    silently change step behavior versus the simple run)."""
+    A PAUSED outcome is the one non-answered outcome that is not a step
+    failure: the loop's approval interception (the dispatcher raised
+    before any started event) is re-raised as the SAME trigger, carrying
+    the recorded pending call and the result's mint-channel fields, so
+    the runner converts it to the segment pause — this step's index and
+    the finished steps' outputs are the runner's to add. Re-raising it as
+    a plain step failure would lose the pending call: a run_error where
+    the contract wants the pause pair. The verifier rides the step's
+    dispatcher like the simple run's — tool results feed the SAME
+    evidence ledger (a None verifier would silently change step behavior
+    versus the simple run)."""
     step_inputs = build_run_inputs(
         question=question,
         instruction=instruction,
@@ -55,6 +63,16 @@ async def run_agent_step(
         turns=base_inputs.turns if carry_turns else (),
     )
     result = await AgentLoop().run(step_inputs)
+    if result.outcome == OUTCOME_PAUSED and result.pending_calls:
+        [name, arguments] = result.pending_calls[0]
+        raise ApprovalRequired(
+            name=name,
+            arguments=dict(arguments),
+            kind=result.paused_kind,
+            options=result.paused_options,
+            template_slot=result.paused_template_slot,
+            label=result.paused_label,
+        )
     if result.outcome != OUTCOME_ANSWERED:
         raise RuntimeError(f"step {spec.name!r} ended {result.outcome}: {str(result.error)[:MESSAGE_TRUNCATION]}")
     return result.final_text
@@ -124,6 +142,14 @@ async def run_pause_step(base_inputs: RunInputs, spec, *, prior_outputs: dict) -
         raise RuntimeError(
             f"step {spec.name!r}'s pause template carries {len(marked)} slot markers "
             f"({PAUSE_SLOT_MARKER!r}): exactly ONE argument is the slot the decision fills"
+        )
+    if pause.slot not in marked:
+        # The declared slot must NAME the marker argument: a slot naming
+        # another key would fill an argument the decision was never
+        # offered — a declaration error, named with both sides.
+        raise RuntimeError(
+            f"step {spec.name!r}'s pause slot {pause.slot!r} is not the template's slot marker "
+            f"{marked[0]!r}: the slot must name the ONE argument the decision fills"
         )
     options = tuple(pause.options(dict(prior_outputs)))
     base_inputs.token.cancel()

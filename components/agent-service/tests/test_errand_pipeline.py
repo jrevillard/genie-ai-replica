@@ -35,7 +35,7 @@ from agent.sources import McpToolBinding, McpToolSource
 from capabilities.contract import CallerContext
 from capabilities.model import ModelTurn
 from lane import AdmissionLane
-from pipelines.base import PAUSE_SLOT_MARKER, PAUSE_STEP_KIND
+from pipelines.base import PAUSE_SLOT_MARKER, PAUSE_STEP_KIND, SEGMENT_STEP_RESERVE
 from pipelines.driver import UnknownPlanError, build_executors, resolve_pipeline
 from pipelines.errand import ERRAND, ERRAND_PATIENT_NAME
 
@@ -305,6 +305,25 @@ def test_resolve_pipeline_serves_errand_and_still_refuses_the_unknown():
     assert resolve_pipeline("errand") is ERRAND
     with pytest.raises(UnknownPlanError):
         resolve_pipeline("no_such_plan")
+
+
+def test_the_declared_caps_fit_the_segment_minus_the_reserve():
+    """The declared sums the orchestrator's fit check reads off THIS spec
+    (ADR agentic-006 §6, the deployment side): the model-call caps —
+    find's loop only; book, execute and confirm dispatch through the
+    run's dispatcher with no model — plus SEGMENT_STEP_RESERVE must fit
+    the knob-sized segment. The sums are pinned as NUMBERS, so a cap
+    change reds this pin instead of silently re-sizing the segment every
+    deployment sizes its knobs against; the fit itself is proven end to
+    end by the pause-leg runs above, which pass the orchestrator's check
+    (declared 3 calls + 2 reserve = 5 steps ≤ 6, 4 tools ≤ 6) before
+    pausing."""
+    assert ERRAND.declared_model_calls == 3
+    assert ERRAND.declared_tool_calls == 4  # find 2 + execute 1 + confirm 1
+    assert ERRAND.declared_model_calls + SEGMENT_STEP_RESERVE == 5
+    # The wall-clock discipline, the extended-research precedent: the
+    # shares' sum leaves the envelope's verification reserve free.
+    assert sum(spec.budget.wall_clock_share for spec in ERRAND.steps) <= 0.75
 
 
 def test_the_wiring_carries_every_kind_the_spec_declares():

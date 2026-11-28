@@ -173,6 +173,64 @@
                   <span class="agent-activity__label">{{ agentActivityLabel }}</span>
                 </div>
               </div>
+              <!-- The agent pause card: the turn asked for a human decision.
+                   It renders from the LIVE agent_pause frame — the state rides
+                   the streaming message and never persists (a reload loses the
+                   card by design; the pause lives on the queries record, and
+                   the endpoint stays valid). Each item shows its LABEL as the
+                   primary text — the bounded argument summary may sit under it
+                   as secondary text, never as the label. Approval kinds get
+                   approve/decline; input kinds get one button per option. -->
+              <div v-if="msg.agentPause" class="agent-pause" data-testid="agent-pause-card" role="group">
+                <div class="agent-pause__title">
+                  {{ translate('chatbot.agentPause.title', 'Your decision is needed') }}
+                </div>
+                <ul class="agent-pause__items">
+                  <li
+                    v-for="(item, pi) in msg.agentPause.items"
+                    :key="pi"
+                    class="agent-pause__item"
+                    :data-testid="`agent-pause-item-${pi}`"
+                  >
+                    <span class="agent-pause__item-label">{{ item.label }}</span>
+                    <span v-if="item.argument_summary" class="agent-pause__item-summary">{{
+                      item.argument_summary
+                    }}</span>
+                  </li>
+                </ul>
+                <div class="agent-pause__actions">
+                  <template v-if="msg.agentPause.kind === 'approval'">
+                    <button
+                      type="button"
+                      class="agent-pause__btn agent-pause__btn--approve"
+                      data-testid="agent-pause-approve"
+                      @click="decidePause(msg, { approve: true })"
+                    >
+                      {{ translate('chatbot.agentPause.approve', 'Approve') }}
+                    </button>
+                    <button
+                      type="button"
+                      class="agent-pause__btn"
+                      data-testid="agent-pause-decline"
+                      @click="decidePause(msg, { approve: false })"
+                    >
+                      {{ translate('chatbot.agentPause.decline', 'Decline') }}
+                    </button>
+                  </template>
+                  <template v-else>
+                    <button
+                      v-for="(option, oi) in msg.agentPause.options"
+                      :key="oi"
+                      type="button"
+                      class="agent-pause__btn"
+                      :data-testid="'agent-pause-option-' + oi"
+                      @click="decidePause(msg, { chosen_option: option })"
+                    >
+                      {{ option }}
+                    </button>
+                  </template>
+                </div>
+              </div>
               <div v-if="msg.isError" class="answer-error" data-testid="answer-error">
                 <AlertTriangle :size="16" aria-hidden="true" />
                 <span>{{ translate('chatbot.errorUnableToComplete', 'Unable to complete the response.') }}</span>
@@ -181,7 +239,7 @@
                   <span>{{ translate('chatbot.retry', 'Retry') }}</span>
                 </button>
               </div>
-              <div v-if="!msg.isError" class="message-bubble" data-testid="message-bubble-bot">
+              <div v-if="!msg.isError && !msg.agentPause" class="message-bubble" data-testid="message-bubble-bot">
                 <div
                   v-if="msg.isStreaming && !msg.content && !agentActivity.visible"
                   class="streaming-indicator"
@@ -2875,6 +2933,22 @@ export default {
       }
     },
 
+    // The pause decision: one call_index today (the core mints one pending
+    // call per pause — the endpoint refuses a larger arity with its own
+    // error), the decision field by kind. The URL builds from the CURRENT
+    // turn's queryId — the id the paused turn's done frame set on this
+    // message — and the resumed stream replaces the turn's streaming state
+    // exactly as a new answer would (the store action drives it).
+    decidePause(msg, decisionFields) {
+      const pause = msg.agentPause;
+      if (!pause?.pauseId || !msg.queryId) return;
+      this.$store.dispatch('conversation/decideAgentPause', {
+        queryId: msg.queryId,
+        pauseId: pause.pauseId,
+        decision: { call_index: 0, ...decisionFields }
+      });
+    },
+
     async copyAnswer(msg) {
       const holder = document.createElement('div');
       holder.innerHTML = this.renderMarkdown(msg.content);
@@ -4455,6 +4529,85 @@ export default {
   .agent-activity__marker :deep(.ds-spinner) {
     animation: none;
   }
+}
+
+/* The agent pause card: the paused turn's decision surface, the sibling
+   of the activity line above it. The info recipe (not warning, not
+   danger): a pending decision is a question to the user, not a fault. */
+.agent-pause {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  padding: var(--space-sm);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.agent-pause__title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.agent-pause__items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.agent-pause__item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.agent-pause__item-label {
+  font-size: var(--text-sm);
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.agent-pause__item-summary {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.agent-pause__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  padding-top: var(--space-xs);
+}
+
+.agent-pause__btn {
+  padding: var(--space-xs) var(--space-sm);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--btn-secondary-bg);
+  color: var(--btn-secondary-fg);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.agent-pause__btn:hover {
+  background: var(--btn-secondary-hover);
+}
+
+.agent-pause__btn--approve {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.agent-pause__btn--approve:hover {
+  background: var(--accent-hover);
 }
 
 /* The answer-level verdict notes: the unverified note and the

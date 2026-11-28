@@ -1431,6 +1431,11 @@ export default {
         }
       }
     },
+    agentPause: {
+      title: 'Keputusan Anda diperlukan',
+      approve: 'Setujui',
+      decline: 'Tolak'
+    },
     newChatTitle: 'Mulai Obrolan Baru',
     exportChat: 'Ekspor Obrolan',
     exportFilename: 'Nama File',

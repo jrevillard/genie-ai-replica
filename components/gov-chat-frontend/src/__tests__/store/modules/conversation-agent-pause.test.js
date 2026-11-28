@@ -1,0 +1,264 @@
+'use strict';
+
+// The agent_pause frame's store intake: the pause state lands on the
+// STREAMING message verbatim, the decision action re-enters the streaming
+// state and drives the resumed stream through the service, and the pause
+// surface never reaches persistence (a reload loses the card by design —
+// the pause lives on the queries record, never on a conversation).
+const mockSubmitQueryStream = jest.fn(() => ({ abort: jest.fn(), signal: {} }));
+const mockSubmitDecisionStream = jest.fn(() => ({ abort: jest.fn(), signal: {} }));
+
+jest.mock('@/services/chatbotService', () => ({
+  __esModule: true,
+  default: {
+    submitQueryStream: (...a) => mockSubmitQueryStream(...a),
+    submitDecisionStream: (...a) => mockSubmitDecisionStream(...a)
+  }
+}));
+jest.mock('@/services/documentFileService', () => ({
+  __esModule: true,
+  default: { getFileMetadata: jest.fn().mockRejectedValue(new Error('mocked')) }
+}));
+jest.mock('@/services/conceptService', () => ({
+  __esModule: true,
+  default: { resolveRepo: jest.fn().mockRejectedValue(new Error('mocked')) }
+}));
+
+const { createStore } = require('vuex');
+const conversationModule = require('@/store/modules/conversation.js').default;
+const { persistConversation, rehydrateConversation, STORAGE_KEY } = require('@/store/modules/conversation.js');
+// The REAL status module — sendStream's metadata path commits its
+// mutations, and the sibling conversation suite wires it the same way.
+const statusModule = require('@/store/modules/status.js').default;
+
+// The frame the BFF projects (Task 1's shape): the envelope is camelCase,
+// the items stay the core's snake_case, forwarded verbatim.
+const PAUSE_FRAME = {
+  type: 'agent_pause',
+  version: 1,
+  pauseId: 'pause-1',
+  kind: 'input',
+  items: [{ tool: 'book_slot', label: 'Book the slot', argument_summary: 'slot=2026-12-01T10:00; room=alpha' }],
+  options: ['10:00', '11:00'],
+  mintedAt: 1700000000.5,
+  lifetimeS: 3600
+};
+
+function createStoreWithConversation() {
+  const store = createStore({
+    modules: {
+      conversation: { ...conversationModule, state: () => conversationModule.state() },
+      status: { ...statusModule, state: () => ({ ...statusModule.state }) }
+    }
+  });
+  return store;
+}
+
+function seedStreamingTurn(store) {
+  store.commit('conversation/appendUserMessage', { sender: 'user', content: 'q', isSaved: false });
+  store.commit('conversation/appendBotMessage', {
+    sender: 'bot',
+    content: '',
+    timestamp: '2026-11-22T00:00:00.000Z',
+    isSaved: false,
+    metadata: {},
+    isStreaming: true,
+    translationFailed: false
+  });
+}
+
+function lastMessage(store) {
+  return store.state.conversation.conversations[store.state.conversation.openId].messages.at(-1);
+}
+
+// Dispatch sendStream and hand back the callbacks the service captured —
+// the tests drive the stream through them exactly as the parser would.
+async function startStream(store) {
+  seedStreamingTurn(store);
+  await store.dispatch('conversation/sendStream', { text: 'q' });
+  expect(mockSubmitQueryStream).toHaveBeenCalledTimes(1);
+  return mockSubmitQueryStream.mock.calls.at(-1)[1];
+}
+
+// A paused turn: the frame has been fed, and the done frame delivered the
+// turn's queryId — the state a decision click reads.
+async function startPausedTurn(store) {
+  const callbacks = await startStream(store);
+  callbacks.onAgentPause(PAUSE_FRAME);
+  callbacks.onDone({ queryId: 'q-turn-1' });
+  return callbacks;
+}
+
+describe('conversation store — agent pause', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    sessionStorage.clear();
+  });
+
+  describe('the frame intake', () => {
+    it('an agent_pause frame sets the turn’s pause state on the streaming message', async () => {
+      const store = createStoreWithConversation();
+      const callbacks = await startStream(store);
+      callbacks.onAgentPause(PAUSE_FRAME);
+      const pause = lastMessage(store).agentPause;
+      // The six scalars/collections the card renders, verbatim: the items
+      // stay the core's snake_case rows (the client never re-derives).
+      expect(pause.pauseId).toBe('pause-1');
+      expect(pause.kind).toBe('input');
+      expect(pause.items).toEqual(PAUSE_FRAME.items);
+      expect(pause.options).toEqual(PAUSE_FRAME.options);
+      expect(pause.mintedAt).toBe(1700000000.5);
+      expect(pause.lifetimeS).toBe(3600);
+    });
+
+    it('a frame arriving with no bot message in flight writes nothing', () => {
+      // Production mutation flipped red: dropping the last-is-bot guard
+      // would write the pause onto a user message (or crash on an empty
+      // transcript).
+      const store = createStoreWithConversation();
+      store.commit('conversation/appendUserMessage', { sender: 'user', content: 'q', isSaved: false });
+      expect(() => store.commit('conversation/agentPauseFrame', PAUSE_FRAME)).not.toThrow();
+      expect(lastMessage(store).agentPause).toBeUndefined();
+    });
+  });
+
+  describe('the decision action', () => {
+    it('the decision dispatch re-enters the streaming state and posts through the service', async () => {
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      expect(mockSubmitDecisionStream).not.toHaveBeenCalled();
+
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+
+      // The resumed run's stream replaces the turn's streaming state
+      // exactly as a new answer would: streaming again, the pause surface
+      // gone, the content reset (production mutation: beginAgentResume —
+      // dropping any of these leaves a stale card or stale text streaming).
+      const msg = lastMessage(store);
+      expect(msg.agentPause).toBeUndefined();
+      expect(msg.isStreaming).toBe(true);
+      expect(msg.content).toBe('');
+      const entry = store.state.conversation.conversations[store.state.conversation.openId];
+      expect(entry.isStreaming).toBe(true);
+      expect(entry.streamingQueryId).toBeNull();
+
+      // The service call is the question flow's sibling: the ids build the
+      // endpoint URL, the decision rides the body, the callbacks consume
+      // the resumed SSE.
+      expect(mockSubmitDecisionStream).toHaveBeenCalledTimes(1);
+      const [queryId, pauseId, decision, callbacks] = mockSubmitDecisionStream.mock.calls.at(-1);
+      expect(queryId).toBe('q-turn-1');
+      expect(pauseId).toBe('pause-1');
+      expect(decision).toEqual({ call_index: 0, approve: true });
+      expect(callbacks.onChunk).toBeInstanceOf(Function);
+      expect(callbacks.onDone).toBeInstanceOf(Function);
+    });
+
+    it('an incomplete dispatch is refused before any state moves', async () => {
+      // Production mutation flipped red: dropping the payload guard would
+      // flip the turn into streaming and wipe the pause with no request
+      // ever sent — an unrecoverable turn.
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      store.dispatch('conversation/decideAgentPause', { pauseId: 'pause-1', decision: { call_index: 0 } });
+      expect(mockSubmitDecisionStream).not.toHaveBeenCalled();
+      expect(lastMessage(store).agentPause).toBeDefined();
+      expect(lastMessage(store).isStreaming).toBe(false);
+    });
+
+    it('the resumed stream’s frames drive the same intake as a question’s', async () => {
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, chosen_option: '10:00' }
+      });
+      const callbacks = mockSubmitDecisionStream.mock.calls.at(-1)[3];
+      callbacks.onChunk('the resumed answer');
+      callbacks.onMetadata({ confidence_score: 0.9, source_documents: [] });
+      callbacks.onDone({ queryId: 'q-resumed' });
+      const msg = lastMessage(store);
+      expect(msg.content).toBe('the resumed answer');
+      expect(msg.queryId).toBe('q-resumed');
+      expect(msg.isStreaming).toBe(false);
+      const entry = store.state.conversation.conversations[store.state.conversation.openId];
+      expect(entry.isStreaming).toBe(false);
+      expect(entry.streamingQueryId).toBe('q-resumed');
+    });
+  });
+
+  describe('the abandoned pause', () => {
+    it('a fresh send abandons a pending pause', async () => {
+      // Production mutation flipped red: dropping abandonAgentPause from
+      // sendStream leaves the old card rendered under the new turn.
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      await store.dispatch('conversation/sendStream', { text: 'a different question' });
+      expect(lastMessage(store).agentPause).toBeUndefined();
+    });
+
+    it('an abort abandons a pending pause', async () => {
+      // Production mutation flipped red: dropping abandonAgentPause from
+      // abortStream leaves the card up on a turn whose stream is dead.
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      store.dispatch('conversation/abortStream');
+      expect(lastMessage(store).agentPause).toBeUndefined();
+    });
+  });
+
+  describe('the nothing-persisted guarantee (the reload posture)', () => {
+    it('the stored payload never carries the pause surface', async () => {
+      // Production mutation flipped red: dropping the agentPause strip from
+      // persistConversation puts the card back after a reload — exactly the
+      // persistence the posture forbids.
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      persistConversation(store.state.conversation);
+      const payload = JSON.parse(sessionStorage.getItem(STORAGE_KEY));
+      const stored = payload.conversations[store.state.conversation.openId].messages;
+      for (const msg of stored) expect(msg.agentPause).toBeUndefined();
+    });
+
+    it('a payload that somehow carried a pause rehydrates without it', async () => {
+      // Production mutation flipped red: dropping the rehydrate strip makes
+      // a legacy/foreign payload resurrect the card.
+      const store = createStoreWithConversation();
+      seedStreamingTurn(store);
+      sessionStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          openId: store.state.conversation.openId,
+          conversations: {
+            [store.state.conversation.openId]: {
+              messages: [
+                { sender: 'user', content: 'q', timestamp: '2026-11-22T00:00:00.000Z' },
+                {
+                  sender: 'bot',
+                  content: '',
+                  timestamp: '2026-11-22T00:00:01.000Z',
+                  agentPause: { pauseId: 'pause-1', kind: 'input', items: [], options: [] }
+                }
+              ],
+              relatedDocuments: [],
+              selectedContextItems: [],
+              lastSavedState: { messages: [], contextItems: [] },
+              conversationId: null,
+              title: '',
+              isStreaming: false
+            }
+          }
+        })
+      );
+      rehydrateConversation(store.state.conversation);
+      for (const msg of store.state.conversation.conversations[store.state.conversation.openId].messages) {
+        expect(msg.agentPause).toBeUndefined();
+      }
+    });
+  });
+});

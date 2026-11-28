@@ -1395,6 +1395,11 @@ export default {
         }
       }
     },
+    agentPause: {
+      title: '需要您做出决定',
+      approve: '批准',
+      decline: '拒绝'
+    },
     newChatTitle: '开始新聊天',
     exportChat: '导出聊天',
     exportFilename: '文件名',

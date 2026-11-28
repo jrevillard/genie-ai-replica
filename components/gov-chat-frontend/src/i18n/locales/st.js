@@ -1437,6 +1437,11 @@ export default {
         }
       }
     },
+    agentPause: {
+      title: 'Ho hlokahala kgetho ea hau',
+      approve: 'Amohela',
+      decline: 'Hana'
+    },
     newChatTitle: 'Qala Moqoqo o Motjha',
     exportChat: 'Ntshetsa Moqoqo Kantle',
     exportFilename: 'Lebitso la Faele',

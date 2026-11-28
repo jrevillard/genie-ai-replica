@@ -1425,6 +1425,11 @@ export default {
         }
       }
     },
+    agentPause: {
+      title: 'আপনার সিদ্ধান্ত প্রয়োজন',
+      approve: 'অনুমোদন',
+      decline: 'প্রত্যাখ্যান'
+    },
     newChatTitle: 'নতুন চ্যাট শুরু করুন',
     exportChat: 'চ্যাট এক্সপোর্ট করুন',
     exportFilename: 'ফাইলের নাম',

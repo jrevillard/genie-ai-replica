@@ -1429,6 +1429,11 @@ export default {
         }
       }
     },
+    agentPause: {
+      title: 'Требуется ваше решение',
+      approve: 'Одобрить',
+      decline: 'Отклонить'
+    },
     newChatTitle: 'Начать новый чат',
     exportChat: 'Экспортировать чат',
     exportFilename: 'Имя файла',

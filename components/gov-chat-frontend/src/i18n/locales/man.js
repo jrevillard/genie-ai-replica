@@ -1415,6 +1415,11 @@ export default {
         }
       }
     },
+    agentPause: {
+      title: 'Ta briwnys striead',
+      approve: 'Doll seose',
+      decline: 'Ool-doll'
+    },
     newChatTitle: 'Kuma Kura Damina',
     exportChat: 'Kuma Kii Banta',
     exportFilename: 'Fayil Toh',

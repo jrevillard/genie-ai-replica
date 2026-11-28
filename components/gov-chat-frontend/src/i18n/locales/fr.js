@@ -1442,6 +1442,11 @@ export default {
         }
       }
     },
+    agentPause: {
+      title: 'Votre décision est requise',
+      approve: 'Approuver',
+      decline: 'Refuser'
+    },
     newChatTitle: 'Commencer une nouvelle discussion',
     exportChat: 'Exporter la discussion',
     exportFilename: 'Nom du fichier',

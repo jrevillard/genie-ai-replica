@@ -1417,6 +1417,11 @@ export default {
         }
       }
     },
+    agentPause: {
+      title: 'ต้องการการตัดสินใจของคุณ',
+      approve: 'อนุมัติ',
+      decline: 'ปฏิเสธ'
+    },
     newChatTitle: 'เริ่มแชทใหม่',
     exportChat: 'ส่งออกแชท',
     exportFilename: 'ชื่อไฟล์',

@@ -1421,6 +1421,11 @@ export default {
         }
       }
     },
+    agentPause: {
+      title: 'Your decision is needed',
+      approve: 'Approve',
+      decline: 'Decline'
+    },
     newChatTitle: 'Start New Chat',
     exportChat: 'Export Chat',
     exportFilename: 'File Name',

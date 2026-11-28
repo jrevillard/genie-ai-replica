@@ -1427,6 +1427,11 @@ export default {
         }
       }
     },
+    agentPause: {
+      title: 'Uamuzi wako unahitajika',
+      approve: 'Idhinisha',
+      decline: 'Kataa'
+    },
     newChatTitle: 'Anza Mazungumzo Mapya',
     exportChat: 'Hamisha Mazungumzo',
     exportFilename: 'Jina la Faili',

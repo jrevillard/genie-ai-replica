@@ -1,0 +1,333 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:genie_ai_mobile/components/chat/chatbot_component.dart';
+import 'package:http/http.dart' as http;
+
+import '../helpers/chatbot_harness.dart';
+
+// The agent pause card's mobile contract (the web card's Key twin): the
+// `agent_pause` frame renders the turn's pause card in the paused turn's
+// own bubble — the items carry their LABELS (the raw argument summary is
+// the secondary detail, never the primary label), the options render as
+// buttons, an approval pause offers approve/decline. A tap POSTs the
+// decision to the turn's endpoint and the resumed run's SSE stream
+// consumes exactly like a new answer. The pause is live-SSE state only:
+// nothing of it persists onto a conversation. Every locator is a declared
+// ValueKey handle.
+
+/// The agent_pause frame the wire carries (the BFF's camelCase envelope,
+/// the core's snake_case items inside).
+const Map<String, dynamic> approvalPauseFrame = {
+  'type': 'agent_pause',
+  'version': 1,
+  'pauseId': 'p-approval-1',
+  'kind': 'approval',
+  'items': [
+    {
+      'tool': 'book_slot',
+      'label': 'Book the slot: Tue 10:00',
+      'argument_summary': '{"slot_id":"tue-1000","attendees":2}',
+      'risk': 'write',
+    },
+  ],
+  'mintedAt': 1764300000.5,
+  'lifetimeS': 3600,
+};
+
+const Map<String, dynamic> inputPauseFrame = {
+  'type': 'agent_pause',
+  'version': 1,
+  'pauseId': 'p-input-1',
+  'kind': 'input',
+  'items': [
+    {
+      'tool': 'book_slot',
+      'label': 'Pick a slot',
+      'argument_summary': '{"date":"near-future"}',
+    },
+  ],
+  'options': ['Tue 10:00', 'Wed 14:00'],
+  'mintedAt': 1764300000.0,
+  'lifetimeS': 3600,
+};
+
+Uint8List _frames(List<Map<String, dynamic>> frames) => Uint8List.fromList(
+  utf8.encode(frames.map((f) => 'data: ${jsonEncode(f)}\n\n').join()),
+);
+
+/// The pause mock: the question's stream ends paused (the agent_pause
+/// frame then the terminal frames); the decision endpoint captures its
+/// request and answers with the resumed run's SSE stream — chunks then a
+/// done, exactly the shape a new answer's stream has.
+class _PauseMockClient extends QuickHelpTreeMockClient {
+  _PauseMockClient(super.tree);
+
+  /// The decision path of every POST the card fired, in order.
+  final List<String> decisionPaths = [];
+
+  /// The `decision` map of every POST body, in order.
+  final List<Map<String, dynamic>> decisionBodies = [];
+
+  http.StreamedResponse _sse(Uint8List bytes) => http.StreamedResponse(
+    http.ByteStream.fromBytes(bytes),
+    200,
+    headers: {'content-type': 'text/event-stream'},
+  );
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final path = request.url.path;
+    if (path.endsWith('/api/queries/stream')) {
+      return _sse(
+        _frames([
+          approvalPauseFrame,
+          {'type': 'done', 'queryId': 'q-pause-1'},
+        ]),
+      );
+    }
+    if (path.contains('/agent-pause/') && path.endsWith('/decision')) {
+      decisionPaths.add(path);
+      decisionBodies.add(
+        (jsonDecode((request as http.Request).body)
+                as Map<String, dynamic>)['decision']
+            as Map<String, dynamic>,
+      );
+      return _sse(
+        _frames([
+          {'type': 'chunk', 'content': 'Booked. '},
+          {'type': 'chunk', 'content': 'Confirmed.'},
+          {'type': 'done', 'queryId': 'q-resume-1'},
+        ]),
+      );
+    }
+    return super.send(request);
+  }
+}
+
+/// The input-kind mock: the stream pauses with options instead of the
+/// approval pair. The decision answers like the approval mock's.
+class _InputPauseMockClient extends _PauseMockClient {
+  _InputPauseMockClient(super.tree);
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.url.path.endsWith('/api/queries/stream')) {
+      return http.StreamedResponse(
+        http.ByteStream.fromBytes(
+          _frames([
+            inputPauseFrame,
+            {'type': 'done', 'queryId': 'q-pause-1'},
+          ]),
+        ),
+        200,
+        headers: {'content-type': 'text/event-stream'},
+      );
+    }
+    return super.send(request);
+  }
+}
+
+/// The pause mock that also plays the SAVE side: every messages-post
+/// body is captured — the wire the save uploads, the record this suite's
+/// reload-posture pin reads.
+class _SavingPauseMockClient extends _PauseMockClient {
+  _SavingPauseMockClient(super.tree);
+
+  final List<Map<String, dynamic>> savedMessageBodies = [];
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.method == 'POST' &&
+        request.url.path.endsWith('/api/chat/conversations')) {
+      return httpResponseJson(<String, dynamic>{'_key': 'conv-save'}, 200);
+    }
+    if (request.method == 'POST' &&
+        request.url.path.contains('/api/chat/conversations/') &&
+        request.url.path.endsWith('/messages')) {
+      savedMessageBodies.add(
+        jsonDecode(utf8.decode((request as http.Request).bodyBytes))
+            as Map<String, dynamic>,
+      );
+      return httpResponseJson(<String, dynamic>{'_id': 'm-saved'}, 200);
+    }
+    return super.send(request);
+  }
+}
+
+void main() {
+  final tree = quickHelpTreeFixture();
+
+  late Uint8List config;
+  setUpAll(() async {
+    config = await chatbotConfigBytesWithButtons(const [
+      {
+        'title': {'en': 'Births Card'},
+        'category': '2',
+        'serviceLabels': ['Births'],
+      },
+    ]);
+  });
+
+  setUp(resetChatbotTestState);
+  tearDown(resetChatbotTestState);
+
+  /// Mounts the chatbot on the [mock]'s paused stream: the question is
+  /// sent, the pause lands, the turn finalizes. Returns nothing — the
+  /// card is on screen.
+  Future<void> mountPaused(WidgetTester tester, _PauseMockClient mock) async {
+    // The phone surface: the composer's send control is tappable at the
+    // phone-sized viewport (the activity suite's pattern).
+    usePhoneSurface(tester);
+    mockChatbotConfigAsset(tester, config);
+    await pumpChatBot(
+      tester,
+      mock,
+      httpClient: mock,
+      streamBaseUrl: 'http://mock',
+    );
+    await tester.tap(find.text('Births Card'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'book a slot');
+    await tester.tap(find.byIcon(Icons.send));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+    'the agent_pause frame renders the approval card: label primary, summary secondary, approve/decline',
+    (tester) async {
+      final mock = _PauseMockClient(tree);
+      await mountPaused(tester, mock);
+
+      expect(find.byKey(const ValueKey('agent_pause_card')), findsOneWidget);
+      // The item's LABEL is the primary text of the row.
+      expect(find.text('Book the slot: Tue 10:00'), findsOneWidget);
+      // The bounded summary renders as the secondary detail.
+      expect(find.textContaining('{"slot_id":"tue-1000"'), findsOneWidget);
+      // The approval pair, under their declared handles.
+      expect(find.byKey(const ValueKey('agent_pause_approve')), findsOneWidget);
+      expect(find.byKey(const ValueKey('agent_pause_decline')), findsOneWidget);
+      // An approval pause names no options: no option buttons render.
+      expect(find.byKey(const ValueKey('agent_pause_option_0')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'an input pause renders its options as buttons and no approve/decline pair',
+    (tester) async {
+      final mock = _InputPauseMockClient(tree);
+      await mountPaused(tester, mock);
+
+      expect(find.byKey(const ValueKey('agent_pause_card')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('agent_pause_option_0')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('agent_pause_option_1')),
+        findsOneWidget,
+      );
+      expect(find.text('Tue 10:00'), findsOneWidget);
+      expect(find.text('Wed 14:00'), findsOneWidget);
+      expect(find.byKey(const ValueKey('agent_pause_approve')), findsNothing);
+      expect(find.byKey(const ValueKey('agent_pause_decline')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'tapping approve posts the decision to the turn endpoint and the resumed stream renders like a new answer',
+    (tester) async {
+      final mock = _PauseMockClient(tree);
+      await mountPaused(tester, mock);
+
+      await tester.tap(find.byKey(const ValueKey('agent_pause_approve')));
+      await tester.pumpAndSettle();
+
+      // The decision hit the turn's endpoint with the pinned body.
+      expect(
+        mock.decisionPaths.single,
+        '/api/chat/queries/q-pause-1/agent-pause/p-approval-1/decision',
+      );
+      expect(mock.decisionBodies.single, {'call_index': 0, 'approve': true});
+
+      // The card is gone (single use) and the resumed run's stream
+      // consumed exactly like a new answer: a new bot bubble with the
+      // streamed text.
+      expect(find.byKey(const ValueKey('agent_pause_card')), findsNothing);
+      expect(find.textContaining('Booked. Confirmed.'), findsOneWidget);
+    },
+  );
+
+  testWidgets('tapping decline posts approve false', (tester) async {
+    final mock = _PauseMockClient(tree);
+    await mountPaused(tester, mock);
+
+    await tester.tap(find.byKey(const ValueKey('agent_pause_decline')));
+    await tester.pumpAndSettle();
+
+    expect(mock.decisionBodies.single, {'call_index': 0, 'approve': false});
+  });
+
+  testWidgets('tapping an option posts the chosen option', (tester) async {
+    final mock = _InputPauseMockClient(tree);
+    await mountPaused(tester, mock);
+
+    await tester.tap(find.byKey(const ValueKey('agent_pause_option_1')));
+    await tester.pumpAndSettle();
+
+    expect(
+      mock.decisionPaths.single,
+      '/api/chat/queries/q-pause-1/agent-pause/p-input-1/decision',
+    );
+    expect(mock.decisionBodies.single, {
+      'call_index': 0,
+      'chosen_option': 'Wed 14:00',
+    });
+  });
+
+  testWidgets(
+    'a turn that paused carries nothing of the pause onto a saved conversation',
+    (tester) async {
+      // The reload posture: the pause is live-SSE state, a paused turn
+      // never joins the conversation. The save's per-message payload is
+      // the wire this pin reads: no pause id, no items, no options may
+      // appear in it — whatever the bubble held on screen.
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      final mock = _SavingPauseMockClient(tree);
+      usePhoneSurface(tester);
+      mockChatbotConfigAsset(tester, config);
+      await pumpChatBot(
+        tester,
+        mock,
+        chatKey: chatKey,
+        httpClient: mock,
+        streamBaseUrl: 'http://mock',
+      );
+      await tester.tap(find.text('Births Card'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'book a slot');
+      await tester.tap(find.byIcon(Icons.send));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('agent_pause_card')), findsOneWidget);
+
+      await chatKey.currentState!.saveConversation();
+      await tester.pumpAndSettle();
+
+      expect(mock.savedMessageBodies, isNotEmpty);
+      for (final body in mock.savedMessageBodies) {
+        expect(body.containsKey('agentPause'), isFalse);
+        final metadata = body['metadata'];
+        if (metadata is Map<String, dynamic>) {
+          expect(metadata.containsKey('agentPause'), isFalse);
+          expect(metadata.containsKey('pause'), isFalse);
+        }
+        final encoded = jsonEncode(body);
+        expect(encoded.contains('p-approval-1'), isFalse);
+        expect(encoded.contains('tue-1000'), isFalse);
+      }
+    },
+  );
+}

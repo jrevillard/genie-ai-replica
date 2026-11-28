@@ -1,70 +1,108 @@
 /* GENIE.AI Belarus Keycloak Login Theme — Dark Mode
  * Activated by upstream keycloak.v2 darkMode=true.
  *
- * Palette:
- *   accent       #7EA3F2 (bright cornflower for dark surfaces)
- *   accent hover #8FB2F7
- *   accent-2     #4A6FD8 (primary in dark mode)
- *   fg           #EEF2FB (cool off-white)
- *   border       #2A3A5E
- *   bg           #0E1424
- *   surface      #141D33
+ * Palette (« drapeau doux » dark — forest night + soft rushnik):
+ *   accent       #7FC29B (light sage green for dark surfaces)
+ *   accent hover #8FD1AB
+ *   accent-2     #1F6C43 (primary in dark mode)
+ *   ornament     #E06572 (rushnik red softened)
+ *   fg           #EEF3EE (cool off-white)
+ *   border       #2A4A38
+ *   bg           #0D1613 (forest night — green-black, not blue-black)
+ *   surface      #14231C
  */
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  /* Scoped to the PF dark class (stamped on <html> by keycloak.v2 darkMode),
+     at higher specificity than the PF dark defaults that re-declare the
+     button tokens on that same class. */
+  html.pf-v5-theme-dark {
     /* Primary (bright on dark) */
-    --pf-v5-global--primary-color--100: #7ea3f2;
-    --pf-v5-global--primary-color--200: #6c8de6;
-    --pf-v5-global--primary-color--300: #8fb2f7;
+    --pf-v5-global--primary-color--100: #7fc29b;
+    --pf-v5-global--primary-color--200: #6cb089;
 
     /* Background */
-    --pf-v5-global--BackgroundColor--100: #0e1424;
-    --pf-v5-global--BackgroundColor--200: #141d33;
+    --pf-v5-global--BackgroundColor--100: #0d1613;
+    --pf-v5-global--BackgroundColor--200: #14231c;
 
     /* Text */
-    --pf-v5-global--Color--100: #eef2fb;
-    --pf-v5-global--Color--200: #9ca3af;
-    --pf-v5-global--Color--300: #6b7280;
+    --pf-v5-global--Color--100: #eef3ee;
+    --pf-v5-global--Color--200: #9ca8a0;
+    --pf-v5-global--Color--300: #6b776f;
 
     /* Borders */
-    --pf-v5-global--BorderColor--100: #2a3a5e;
-    --pf-v5-global--BorderColor--200: #1f2b47;
+    --pf-v5-global--BorderColor--100: #2a4a38;
+    --pf-v5-global--BorderColor--200: #1f3a2c;
 
     /* Link */
-    --pf-v5-global--link--Color: #7ea3f2;
-    --pf-v5-global--link--Color--hover: #8fb2f7;
+    --pf-v5-global--link--Color: #7fc29b;
+    --pf-v5-global--link--Color--hover: #8fd1ab;
 
-    /* Login-specific */
-    --pf-v5-c-login__main-header--BorderTopColor: #7ea3f2;
-    --pf-v5-c-login__main-body--BackgroundColor: #141d33;
-    --pf-v5-c-login__main-header--BackgroundColor: #141d33;
+    /* Login-specific — the rushnik red thread, softened for night. */
+    --pf-v5-c-login__main-header--BorderTopColor: #e06572;
+    --pf-v5-c-login__main-body--BackgroundColor: #14231c;
+    --pf-v5-c-login__main-header--BackgroundColor: #14231c;
 
     /* Buttons */
-    --pf-v5-c-button--m-primary--BackgroundColor: #4a6fd8;
-    --pf-v5-c-button--m-primary--hover--BackgroundColor: #5b7fd9;
-    --pf-v5-c-button--m-primary--active--BackgroundColor: #3a5cc4;
-    --pf-v5-c-button--m-primary--focus--BackgroundColor: #4a6fd8;
-    --pf-v5-c-button--m-secondary--BorderColor: #7ea3f2;
-    --pf-v5-c-button--m-secondary--Color: #7ea3f2;
+    --pf-v5-c-button--m-primary--BackgroundColor: #1f6c43;
+    --pf-v5-c-button--m-primary--hover--BackgroundColor: #25814f;
+    --pf-v5-c-button--m-primary--active--BackgroundColor: #174f31;
+    --pf-v5-c-button--m-primary--focus--BackgroundColor: #1f6c43;
+    --pf-v5-c-button--m-secondary--BorderColor: #7fc29b;
+    --pf-v5-c-button--m-secondary--Color: #7fc29b;
 
     /* Form control */
-    --pf-v5-c-form-control--BackgroundColor: #141d33;
-    --pf-v5-c-form-control--BorderColor: #2a3a5e;
-    --pf-v5-c-form-control--Color: #eef2fb;
-    --pf-v5-c-form-control--focus--BorderColor: #7ea3f2;
-    --pf-v5-c-form-control--focus--BoxShadowColor: rgba(126, 163, 242, 0.25);
+    --pf-v5-c-form-control--BackgroundColor: #14231c;
+    --pf-v5-c-form-control--BorderColor: #2a4a38;
+    --pf-v5-c-form-control--Color: #eef3ee;
+    --pf-v5-c-form-control--focus--BorderColor: #7fc29b;
+    --pf-v5-c-form-control--focus--BoxShadowColor: rgba(127, 194, 155, 0.25);
   }
 
-  /* Dark ground: night sky over the same wave band. Overrides the light
+  /* The PF dark scope re-declares the primary-button variable to its own
+     hardcoded azure somewhere our token overrides cannot reach (the var
+     resolves to #06c on the button even though the html-level custom
+     property carries our green). Paint the elements directly — a direct
+     declaration beats any var indirection. */
+  html.pf-v5-theme-dark .pf-v5-c-button.pf-m-primary,
+  html.pf-v5-theme-dark #kc-login {
+    background-color: #1f6c43;
+  }
+  html.pf-v5-theme-dark .pf-v5-c-button.pf-m-primary:hover:not(.pf-m-disabled) {
+    background-color: #25814f;
+  }
+  html.pf-v5-theme-dark .pf-v5-c-button.pf-m-primary:active,
+  html.pf-v5-theme-dark .pf-v5-c-button.pf-m-primary:focus {
+    background-color: #174f31;
+  }
+  html.pf-v5-theme-dark a,
+  html.pf-v5-theme-dark .pf-v5-c-button.pf-m-link,
+  html.pf-v5-theme-dark .pf-v5-c-login a {
+    color: #7fc29b;
+  }
+  html.pf-v5-theme-dark a:hover,
+  html.pf-v5-theme-dark .pf-v5-c-login a:hover {
+    color: #8fd1ab;
+  }
+  /* The focus underline is a var the dark scope shadows too — direct rule.
+     PF paints it on the ::after pseudo-element with a hardcoded focus blue,
+     so the pseudo-element is the target. */
+  html.pf-v5-theme-dark .pf-v5-c-form-control:focus-within {
+    border-bottom-color: #7fc29b;
+  }
+  html.pf-v5-theme-dark .pf-v5-c-form-control:focus-within::after {
+    border-bottom-color: #7fc29b;
+  }
+
+  /* Dark ground: forest night over the same wave band. Overrides the light
      ground painted by belarus.css on body#keycloak-bg (that stylesheet only
      ever loads for this theme, so the plain body selector is safe here). */
   body#keycloak-bg {
-    background-color: #0e1424;
+    background-color: #0d1613;
   }
 
   body#keycloak-bg::before {
-    background-image: linear-gradient(160deg, #0e1424 0%, #131c33 55%, #1a2745 100%);
+    background-image: linear-gradient(160deg, #0d1613 0%, #12211b 55%, #1a3026 100%);
   }
 
   body#keycloak-bg::after {

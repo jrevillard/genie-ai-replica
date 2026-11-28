@@ -182,3 +182,38 @@ def test_the_idempotency_key_is_derived_from_the_turn_the_call_and_the_nonce():
         arguments={"a": 1, "b": 2},
         nonce="nonce-1",
     )
+
+
+def test_the_turn_id_replaces_the_user_as_the_turn_identity():
+    """When the caller names a turn id (the BFF's queryId, §4.9's turn
+    identity), it REPLACES the user in the derivation material: two calls
+    that share the turn id derive the SAME key even over DIFFERENT users
+    — the turn, not the account, is the dedupe unit the caller retries —
+    and two different turn ids derive different keys. The nonce keeps its
+    role unchanged: distinct pauses over one turn still collide on
+    nothing. Dropping the turn id from the material reds THIS pin; the
+    no-turn-id calls keep the ``(user_id, question)`` identity — the
+    pre-turn-id behavior, pinned by the derivation test above."""
+    common = {
+        "question": "book the first slot",
+        "tool": "scheduler.book_slot",
+        "arguments": {"slot_id": "slot-7", "patient_name": "Ada"},
+        "nonce": "nonce-1",
+    }
+    # Same turn id, same everything: the same key, deterministically.
+    first = derive_idempotency_key(user_id="u-1", **common, turn_id="q-1")
+    assert first == derive_idempotency_key(user_id="u-1", **common, turn_id="q-1")
+    assert len(first) == 32
+    # The turn id REPLACES the user: a different account on the same
+    # turn derives the SAME key — the retried turn is one dedupe unit.
+    assert first == derive_idempotency_key(user_id="u-2", **common, turn_id="q-1")
+    # Two different turn ids: different keys.
+    assert derive_idempotency_key(user_id="u-1", **common, turn_id="q-2") != first
+    # A None turn id keeps the user identity: it derives exactly what the
+    # no-turn-id derivation derives (the material falls back to user_id).
+    assert derive_idempotency_key(user_id="u-1", **common, turn_id=None) == derive_idempotency_key(
+        user_id="u-1", **common
+    )
+    assert derive_idempotency_key(user_id="u-1", **common, turn_id="q-1") != derive_idempotency_key(
+        user_id="u-1", **common
+    )

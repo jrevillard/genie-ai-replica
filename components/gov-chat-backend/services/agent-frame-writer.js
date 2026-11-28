@@ -323,6 +323,12 @@ async function proxyAgentRun({
     // (the core's RunRequestBody.plan); absent on an ordinary question —
     // the simple run, the key not written at all.
     ...(queryData.plan !== undefined ? { plan: queryData.plan } : {}),
+    // The turn identity (§4.9): EVERY run request names the queries doc
+    // key minted above — the resumed run sends ITS OWN fresh key (the
+    // turn identity is per run request, never the paused doc's). The
+    // core's idempotency derivation replaces the user with this id, so a
+    // retried turn carries one identity.
+    turn_id: queryId,
     // The pause-resume body (§6.1): present only on the decision endpoint's
     // resumed segment — the stored continuation and the one decision,
     // forwarded verbatim (the BFF never opens the continuation).

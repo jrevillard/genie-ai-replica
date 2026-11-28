@@ -54,6 +54,7 @@ def mint_continuation(
     options: tuple[str, ...] = (),
     template_slot: str | None = None,
     label: str | None = None,
+    turn_id: str | None = None,
 ) -> Continuation:
     """Assemble the paused segment's continuation from the trigger's raw
     record.
@@ -69,6 +70,12 @@ def mint_continuation(
     deterministic key used to buy moves to the BFF's turn identity
     (plan-3). ``lifetime_s`` is the deployment's TTL, carried at mint — the
     resume validates against the carried value, never a re-read knob.
+    ``turn_id`` is the run request's turn identity (the BFF's queryId,
+    §4.9): it replaces the user in the derivation material when present.
+    The turn identity is PER RUN REQUEST — a resumed segment is its own
+    turn (the BFF starts a fresh queries doc and sends ITS key), so a
+    resume that pauses again mints over the resumed turn's id, never the
+    original doc's. ``None`` keeps the ``(user_id, question)`` identity.
     ``label`` is the pause's display text (a pipeline's declared input
     pause names one; ``None`` keeps the recorded tool name). ``risk`` is
     the paused tool's DECLARED risk fact (the caller reads it from the
@@ -86,7 +93,7 @@ def mint_continuation(
             label=label if label is not None else name,
             argument_summary=_bounded_summary(arguments),
             risk=risk,
-            idempotency_key=derive_idempotency_key(user_id, question, name, arguments, nonce=nonce),
+            idempotency_key=derive_idempotency_key(user_id, question, name, arguments, nonce=nonce, turn_id=turn_id),
             options=options,
             template_slot=template_slot,
         )

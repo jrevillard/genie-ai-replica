@@ -119,7 +119,14 @@ class RunRequestBody(BaseModel):
     call), present only on a resumed segment: the core validates it (the
     ordered refusals land as ``run_error``, never a 422), and the models
     of its shape live in ``agent.continuation`` — the core owns them, the
-    surface only carries them."""
+    surface only carries them. ``turn_id`` is the run's turn identity
+    (optional, the BFF's queryId): it reaches the pause mint's idempotency
+    derivation, where it replaces the user as the turn's identity (§4.9).
+    This is a FOURTH optional field beyond the three §6.1 proposed
+    (``turns``, ``plan``, ``resume``) — a deliberate divergence, recorded
+    in ``docs/agentic-wire-contract.md``'s amendment note; like the other
+    three it is additive (absent = today's behavior) and ``extra="forbid"``
+    holds."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -131,6 +138,7 @@ class RunRequestBody(BaseModel):
     turns: tuple[TurnItem, ...] = ()
     plan: str | None = Field(default=None)
     resume: ResumeBody | None = None
+    turn_id: str | None = Field(default=None)
 
     @field_validator("question")
     @classmethod
@@ -650,6 +658,7 @@ async def runs(body: RunRequestBody):
             turns=tuple(t.model_dump() for t in body.turns),
             plan=body.plan,
             resume=body.resume,
+            turn_id=body.turn_id,
         )
         return StreamingResponse(
             _run_stream(runtime, request, admit_ctx),

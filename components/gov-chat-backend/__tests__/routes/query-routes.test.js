@@ -2945,6 +2945,10 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
     expect(url).toBe('http://agent-service:8010/v1/runs');
     expect(runBody.question).toBe('Book me a slot Tuesday');
     expect(runBody.plan).toBe('errand');
+    // The resumed turn carries its OWN identity: the fresh queries doc's
+    // key (§4.9's turn id — the derivation's turn identity is per run
+    // request, never the paused doc's).
+    expect(runBody.turn_id).toBe('q-resumed');
     expect(runBody.resume).toEqual({
       continuation: 'v1.opaque-signed-continuation.not-opened-by-the-bff',
       decisions: [{ call_index: 0, approve: true }]

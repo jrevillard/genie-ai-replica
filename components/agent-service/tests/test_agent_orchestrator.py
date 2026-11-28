@@ -41,6 +41,7 @@ from agent.continuation import (
     PauseDecision,
     PendingCall,
     ResumeBody,
+    derive_idempotency_key,
     parse_continuation,
     serialize_continuation,
 )
@@ -1294,3 +1295,86 @@ def test_a_refused_approval_is_not_executed_and_told_as_data(tmp_path):
 
     assert record.outcome == OUTCOME_ANSWERED
     assert adapter.calls == []  # nothing executed
+
+
+# ---------------------------------------------------------------------
+# The turn id (§4.9's completion): the request's turn identity reaches
+# the derivation material through the mint
+# ---------------------------------------------------------------------
+
+
+def test_the_mint_passes_the_turn_id_into_the_derivation(monkeypatch):
+    """The mint forwards the caller's turn id into the derivation: with a
+    nonce pinned, a mint carrying ``turn_id`` derives exactly the key the
+    derivation computes over that turn id (the turn REPLACES the user in
+    the material), and a mint without one derives the ``(user, question)``
+    key the derivation test pins — the pre-turn-id behavior, unchanged.
+    A mint that stops passing the turn id reds THIS pin."""
+    import uuid as uuid_module
+
+    from agent import pause as pause_module
+
+    monkeypatch.setattr(pause_module.uuid, "uuid4", lambda: uuid_module.UUID(int=0))
+    fixed_nonce = uuid_module.UUID(int=0).hex
+    common = {
+        "pipeline": "simple",
+        "step_index": 0,
+        "pending_calls": (("book_slot", {"slot_id": "s9"}),),
+        "question": "book the slot",
+        "user_id": CONTEXT.user_id,
+        "run_id": "run-1",
+        "lifetime_s": 3600,
+    }
+    with_turn = mint_continuation(**common, turn_id="q-1")
+    assert with_turn.pending_calls[0].idempotency_key == derive_idempotency_key(
+        CONTEXT.user_id,
+        "book the slot",
+        "book_slot",
+        {"slot_id": "s9"},
+        nonce=fixed_nonce,
+        turn_id="q-1",
+    )
+    without_turn = mint_continuation(**common)
+    assert without_turn.pending_calls[0].idempotency_key == derive_idempotency_key(
+        CONTEXT.user_id,
+        "book the slot",
+        "book_slot",
+        {"slot_id": "s9"},
+        nonce=fixed_nonce,
+    )
+    assert with_turn.pending_calls[0].idempotency_key != without_turn.pending_calls[0].idempotency_key
+
+
+def test_the_pause_mints_over_the_request_turn_id_not_the_paused_docs(tmp_path, monkeypatch):
+    """The run request's turn id reaches the minted continuation's key:
+    the orchestrator supplies ``request.turn_id`` at the mint call. The
+    turn identity is PER RUN REQUEST — on a resume the BFF starts a fresh
+    queries doc (its own queryId) and sends THAT id, so a resumed segment
+    that pauses again mints over the resumed turn's identity, never the
+    original doc's. The nonce is pinned so the expected key is exact; an
+    orchestrator that drops the forward reds THIS pin (the key reverts to
+    the user identity)."""
+    import uuid as uuid_module
+
+    from agent import pause as pause_module
+
+    monkeypatch.setattr(pause_module.uuid, "uuid4", lambda: uuid_module.UUID(int=0))
+    fixed_nonce = uuid_module.UUID(int=0).hex
+    model = ScriptedLoopModel(
+        (ModelTurn(tool_calls=(ToolCallRequest(call_id="call-1", name="search_knowledge", arguments={"query": "q"}),)),)
+    )
+    orchestrator, _, _ = _orchestrator(model, fake_port(), tmp_path, approval={"search_knowledge": None})
+    events: list[AgentEvent] = []
+
+    record = asyncio.run(orchestrator.run(_request(turn_id="q-turn-1"), sink=events.append))
+
+    assert record.outcome == OUTCOME_PAUSED
+    continuation = parse_continuation(_last_pause_payload(events)["continuation"], secret=PAUSE_SECRET)
+    assert continuation.pending_calls[0].idempotency_key == derive_idempotency_key(
+        CONTEXT.user_id,
+        _request().question,
+        "search_knowledge",
+        {"query": "q"},
+        nonce=fixed_nonce,
+        turn_id="q-turn-1",
+    )

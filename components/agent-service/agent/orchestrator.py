@@ -263,7 +263,12 @@ class AgentRunRequest:
     failure the honest terminal reports. ``resume`` is the pause-resume
     body (§6.1: the continuation and one decision per pending call) —
     present only on a resumed segment; its validation is the ordered
-    refusal list of :func:`_validate_resume`. Every field after
+    refusal list of :func:`_validate_resume`. ``turn_id`` is the run's
+    turn identity (optional, the BFF's queryId, §4.9): the pause mint
+    feeds it to the idempotency derivation, where it replaces the user as
+    the turn's identity. The identity is PER RUN REQUEST — a resumed
+    segment is its own turn (its own queryId from the BFF's fresh doc),
+    never the paused doc's. Every field after
     ``deadline_ms`` is defaulted, and the defaults trail: a defaulted
     field mid-class would be a ``TypeError`` at import."""
 
@@ -275,6 +280,7 @@ class AgentRunRequest:
     turns: tuple[dict, ...] = ()
     plan: str | None = None
     resume: ResumeBody | None = None
+    turn_id: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.question, str) or not self.question.strip():
@@ -871,6 +877,7 @@ class RequestOrchestrator:
                 template_slot=trigger.template_slot,
                 label=trigger.label,
                 step_outputs=trigger.step_outputs,
+                turn_id=request.turn_id,
             )
             emit_pause(
                 emitter,

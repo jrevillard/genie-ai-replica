@@ -2487,4 +2487,22 @@ describe('POST /api/queries/stream — the run body plan leg', () => {
     expect(JSON.parse(JSON.stringify(body)).plan).toBeUndefined();
     expect(body.resume).toBeUndefined();
   });
+
+  it('carries turn_id — the queries doc key — on the run body (§4.9 turn identity)', async () => {
+    setupAgentQuery();
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: answeredRunStream() });
+
+    await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'Book me a slot Tuesday' }]
+    });
+
+    expect(axios.post).toHaveBeenCalledTimes(1);
+    const [, body] = axios.post.mock.calls[0];
+    // EVERY run request names its turn: the queries doc key initStreamQuery
+    // minted (the resumed run sends ITS OWN fresh key — the turn identity
+    // is per run request). The derivation core-side replaces the user with
+    // this id, so a retried turn carries one identity.
+    expect(body.turn_id).toBe('q1');
+  });
 });

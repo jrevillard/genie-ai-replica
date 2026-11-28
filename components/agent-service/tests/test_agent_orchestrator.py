@@ -846,6 +846,13 @@ def test_the_full_pause_path_ends_with_run_paused_never_run_error(tmp_path):
     payload = _last_pause_payload(events)
     assert payload["kind"] == "approval"
     assert payload["pause_id"]
+    # The display-safe lifetime scalars ride the payload TOP-LEVEL,
+    # beside pause_id/kind (the BFF bounds the pause WITHOUT opening
+    # the opaque continuation — AD-12): minted_at is the mint's clock
+    # and lifetime_s the fixture's TTL knob (the 86400 _full_env
+    # default this file pins on the config test).
+    assert payload["minted_at"] > 0
+    assert payload["lifetime_s"] == 86400
     # No risk fact is wired for this fixture's tool: the item carries NO
     # risk key — no claim beats a wrong claim (the declared-risk display
     # is pinned by test_the_minted_item_displays_the_registration_risk).
@@ -863,6 +870,10 @@ def test_the_full_pause_path_ends_with_run_paused_never_run_error(tmp_path):
     assert continuation.user_id == CONTEXT.user_id
     assert continuation.run_id == record.run_id
     assert continuation.lifetime_s == 86400
+    # The scalars MIRROR the signed blob — the display-safe copy carries
+    # the minted continuation's own fields, not an independent claim.
+    assert payload["minted_at"] == continuation.minted_at
+    assert payload["lifetime_s"] == continuation.lifetime_s
     assert [call.tool for call in continuation.pending_calls] == ["search_knowledge"]
     # The mint derives the carried key from the turn, the call and ITS
     # nonce — the nonce is not carried, so the exact value is pinned at

@@ -878,6 +878,8 @@ class RequestOrchestrator:
                 kind=trigger.kind,
                 pending_calls=continuation.pending_calls,
                 continuation_raw=serialize_continuation(continuation, secret=secret),
+                minted_at=continuation.minted_at,
+                lifetime_s=continuation.lifetime_s,
             )
         return record(result.outcome, error=result.error)
 

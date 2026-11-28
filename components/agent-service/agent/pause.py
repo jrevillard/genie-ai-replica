@@ -112,12 +112,20 @@ def emit_pause(
     kind: str,
     pending_calls: tuple[PendingCall, ...],
     continuation_raw: str,
+    minted_at: float,
+    lifetime_s: int,
 ) -> None:
     """Emit the pause pair on the run's own emitter, in the pinned order:
     ``pause_requested`` (the pause for display: the bounded items, the
     serialized continuation, the declared options when there are any)
     then ``run_paused`` — the terminal event of the paused segment, the
     same rank as ``run_finished``/``run_error``.
+
+    ``minted_at``/``lifetime_s`` are the minted continuation's own fields,
+    passed in by the caller (they are in scope at the mint site) and
+    repeated TOP-LEVEL beside ``pause_id``/``kind`` as display-safe
+    scalars: a consumer bounds the pause by them WITHOUT opening the
+    opaque continuation (AD-12).
 
     The options derive from what the pause HOLDS — the first pending
     call's declared set. The empty case is unreachable: every paused
@@ -139,6 +147,8 @@ def emit_pause(
     requested: dict = {
         "pause_id": pause_id,
         "kind": kind,
+        "minted_at": minted_at,
+        "lifetime_s": lifetime_s,
         "items": items,
         "continuation": continuation_raw,
     }

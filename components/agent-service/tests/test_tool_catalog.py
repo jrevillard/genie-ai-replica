@@ -66,6 +66,7 @@ def test_the_shipped_catalog_carries_the_document_and_scheduler_reads():
     shipped = json.loads(SHIPPED_CATALOG.read_text())
     assert shipped["version"] == 1
     assert sorted(entry["name"] for entry in shipped["tools"]) == [
+        "book_slot",
         "get_appointment",
         "list_slots",
         "read_source",
@@ -73,17 +74,24 @@ def test_the_shipped_catalog_carries_the_document_and_scheduler_reads():
     ]
     for entry in shipped["tools"]:
         assert entry["allow"] is True
-        assert entry["risk"] == "read"
-        assert entry["requires_approval"] is False
         assert entry["egress"] == "internal"
         assert entry["scopes"] == []
+    for entry in shipped["tools"]:
+        if entry["name"] == "book_slot":
+            # The errand's write: the ONE shipped approval entry — a write
+            # whose decision (the pause) gates every dispatch.
+            assert entry["risk"] == "write"
+            assert entry["requires_approval"] is True
+            continue
+        assert entry["risk"] == "read"
+        assert entry["requires_approval"] is False
     for entry in shipped["tools"]:
         if entry["name"] in ("search_knowledge", "read_source"):
             assert entry["source"] == "document"
             assert entry["server"] is None
             assert entry["tool"] is None
     for entry in shipped["tools"]:
-        if entry["name"] in ("list_slots", "get_appointment"):
+        if entry["name"] in ("list_slots", "get_appointment", "book_slot"):
             assert entry["source"] == "mcp"
             assert entry["server"] == "scheduler"
             assert entry["tool"] == entry["name"]
@@ -257,17 +265,19 @@ def test_a_server_scoped_entry_is_refused_while_no_mcp_source_is_deployed(tmp_pa
 
 
 def test_the_shipped_scheduler_reads_load_through_the_declared_mcp_source():
-    """The shipped catalog's two scheduler reads are server-scoped entries on
+    """The shipped catalog's scheduler entries are server-scoped entries on
     the MCP source, and they load when the host declares that source the way
     the run surface does: the discovery's served names fed as the source's
     ``served_names`` and the source named in ``server_scoped_sources``. The
     entries ride the file with the document tools; the loader's verdict on
-    them is the server-scoped acceptance, not the undeclared-source refusal."""
+    them is the server-scoped acceptance, not the undeclared-source refusal.
+    book_slot loads WITH its approval fact — the write whose dispatch the
+    pause gates."""
     catalog = load_catalog(
         SHIPPED_CATALOG,
         served_names={
             "document": frozenset({"search_knowledge", "read_source"}),
-            "mcp": frozenset({"list_slots", "get_appointment"}),
+            "mcp": frozenset({"list_slots", "get_appointment", "book_slot"}),
         },
         ceiling=CEILING,
         server_scoped_sources=frozenset({"mcp"}),
@@ -279,6 +289,13 @@ def test_the_shipped_scheduler_reads_load_through_the_declared_mcp_source():
         assert entry.server == "scheduler"
         assert entry.tool == name
         assert entry.requires_approval is False
+    booked = catalog.entry("book_slot")
+    assert booked is not None
+    assert booked.source == "mcp"
+    assert booked.server == "scheduler"
+    assert booked.tool == "book_slot"
+    assert booked.risk == "write"
+    assert booked.requires_approval is True
 
 
 def test_a_budget_above_the_ceiling_refuses_the_entry(tmp_path, caplog):

@@ -44,6 +44,17 @@
       "requires_approval": false,
       "egress": "internal",
       "scopes": []
+    },
+    {
+      "name": "book_slot",
+      "source": "mcp",
+      "server": "scheduler",
+      "tool": "book_slot",
+      "allow": true,
+      "risk": "write",
+      "requires_approval": true,
+      "egress": "internal",
+      "scopes": []
     }
   ]
 }

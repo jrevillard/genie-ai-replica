@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from agent.runtime import OUTCOME_ANSWERED, OUTCOME_ERROR, OUTCOME_PAUSED, RunResult
 
 from .base import PAUSE_STEP_KIND, PipelinePaused, PipelineSpec, PipelineStepError
+from .errand import ERRAND
 from .extended_research import EXTENDED_RESEARCH
 from .runner import PipelineRunner
 from .steps import run_pause_step
@@ -32,7 +33,11 @@ def resolve_pipeline(plan: str | None) -> PipelineSpec | None:
         return None
     if plan == EXTENDED_RESEARCH.name:
         return EXTENDED_RESEARCH
-    raise UnknownPlanError(f"plan {plan!r} is not a declared pipeline (declared: {EXTENDED_RESEARCH.name})")
+    if plan == ERRAND.name:
+        return ERRAND
+    raise UnknownPlanError(
+        f"plan {plan!r} is not a declared pipeline (declared: {EXTENDED_RESEARCH.name}, {ERRAND.name})"
+    )
 
 
 def build_executors(pipeline, base_inputs, model_client, verifier, registry) -> dict:

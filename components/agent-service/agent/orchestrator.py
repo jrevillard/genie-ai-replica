@@ -53,7 +53,7 @@ from capabilities.contract import CallerContext, OperationBudget
 from capabilities.model import LoopModelClient
 from noagent.config import required_positive_float, required_positive_int, tolerant_positive_int
 from noagent.lane import Lane, LaneBusyError
-from pipelines.base import RESUME_PENDING_CALLS, SEGMENT_STEP_RESERVE
+from pipelines.base import PAUSE_STEP_KIND, RESUME_PENDING_CALLS, SEGMENT_STEP_RESERVE
 from pipelines.driver import PipelineDriver, PipelineResume, build_executors, resolve_pipeline
 from preparation.config import PreparationConfig
 from preparation.prepare import QueryPreparer
@@ -380,7 +380,15 @@ def _pipeline_resume(pipeline, resumed: ResumedSegment) -> PipelineResume:
             }
         )
     initial_state = {**outputs, RESUME_PENDING_CALLS: tuple(pending)}
-    return PipelineResume(start_index=continuation.step_index, initial_state=initial_state)
+    # The resumed segment's first step IS the pending dispatch (ADR
+    # agentic-006 §5): a declared pause step at the carried index has its
+    # decision in hand — the facts ride RESUME_PENDING_CALLS above — so
+    # re-entering it would re-pause the very decision it collected. The
+    # resume position advances past the decided pause step(s).
+    start = continuation.step_index
+    while start < len(pipeline.steps) and pipeline.steps[start].kind == PAUSE_STEP_KIND:
+        start += 1
+    return PipelineResume(start_index=start, initial_state=initial_state)
 
 
 @dataclass(frozen=True)

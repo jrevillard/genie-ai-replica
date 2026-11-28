@@ -1,0 +1,321 @@
+# Copyright (C) 2026 International Telecommunication Union (ITU)
+# SPDX-License-Identifier: Apache-2.0
+"""The errand pipeline's pins: the find → pause → execute → confirm
+round trip on scripted doubles (spec §5.6's appointment errand).
+
+Mutation-sensitive pins: the write happens EXACTLY ONCE (an eager
+execution at pause time — the write fired before the decision — reds the
+exactly-once pin), an option outside the declared set is refused before
+any dispatch (widened option validation reds the outside-option pin), and
+the resumed segment never re-pauses the call its decision approved (a
+resumed approval set still carrying book_slot — or a resume position that
+re-enters the decided pause step — reds the no-re-pause pin).
+"""
+
+import asyncio
+import json
+from functools import partial
+
+import pytest
+from conftest import (
+    FakeConceptSource,
+    FakeMetadataSource,
+    ScriptedLoopModel,
+    document_source_factory,
+    fake_port,
+    orchestrator_config,
+)
+
+from agent.continuation import PauseDecision, ResumeBody, derive_idempotency_key, parse_continuation
+from agent.events import AgentEvent
+from agent.orchestrator import AgentRunRequest, RequestOrchestrator
+from agent.registry import ToolDefinition, ToolRegistry
+from agent.runtime import OUTCOME_ANSWERED, OUTCOME_ERROR, OUTCOME_PAUSED
+from agent.sources import McpToolBinding, McpToolSource
+from capabilities.contract import CallerContext
+from capabilities.model import ModelTurn
+from lane import AdmissionLane
+from pipelines.base import PAUSE_SLOT_MARKER, PAUSE_STEP_KIND
+from pipelines.driver import UnknownPlanError, build_executors, resolve_pipeline
+from pipelines.errand import ERRAND, ERRAND_PATIENT_NAME
+
+QUESTION = "book the earliest slot"
+CONTEXT = CallerContext(user_id="u-1", authorized_graph_names=("GRAPH",))
+PAUSE_TEMPLATE = {"slot_id": PAUSE_SLOT_MARKER, "patient_name": ERRAND_PATIENT_NAME}
+
+
+class SchedulerAdapter:
+    """The MCP adapter double with the mock server's REAL result shapes
+    (components/mock-scheduler/server.py), every call recorded WITH its
+    meta: book_slot dedupes on the carried key (the mock's contract) and
+    get_appointment reads the ledger back."""
+
+    def __init__(self):
+        self.calls: list[dict] = []
+        self._appointments: dict[str, dict] = {}
+        self._idempotency: dict[str, dict] = {}
+
+    async def call(self, tool_name, arguments, timeout, *, meta=None):
+        self.calls.append({"tool": tool_name, "arguments": dict(arguments), "meta": meta})
+        if tool_name == "book_slot":
+            key = (meta or {}).get("idempotency_key")
+            if key is not None and key in self._idempotency:
+                return self._idempotency[key]  # the SAME key replays, no second write
+            appointment = {
+                "appointment_id": f"apt-{arguments['slot_id']}",
+                "slot_id": arguments["slot_id"],
+                "patient_name": arguments["patient_name"],
+                "status": "booked",
+            }
+            self._appointments[appointment["appointment_id"]] = appointment
+            result = {"status": "booked", **appointment}
+            if key is not None:
+                self._idempotency[key] = result
+            return result
+        if tool_name == "get_appointment":
+            found = self._appointments.get(arguments.get("appointment_id"))
+            if found is None:
+                return {"status": "error", "error": {"code": "UNKNOWN_APPOINTMENT", "message": "no appointment"}}
+            return dict(found)
+        return {"ok": True}
+
+
+def _errand_orchestrator(model, tmp_path, adapter, lane_name="lane.lock"):
+    """The orchestrator over the errand's declared toolset: the document
+    source's search_knowledge (the find step's second tool) and the
+    scheduler's three MCP tools — book_slot registered WITH the approval
+    fact, exactly like the shipped catalog's entry."""
+
+    def tool_source_factory(bundle):
+        scheduler = tuple(
+            McpToolBinding(
+                definition=ToolDefinition(name=name, description="d", parameters={"type": "object"}),
+                tool=name,
+                adapter=adapter,
+                requires_approval=(name == "book_slot"),
+            )
+            for name in ("list_slots", "book_slot", "get_appointment")
+        )
+        build = partial(McpToolSource.from_bundle, lambda: scheduler)
+        return document_source_factory(lambda _context, _bearer: fake_port())(bundle) + build(bundle).tools(
+            bundle.context, bundle.bearer
+        )
+
+    return RequestOrchestrator(
+        config=orchestrator_config(),
+        lane=AdmissionLane(1, str(tmp_path / lane_name)),
+        model_client=model,
+        tool_source_factory=tool_source_factory,
+        metadata_source=FakeMetadataSource(),
+        concept_source=FakeConceptSource(),
+        approval_tool_names=frozenset({"book_slot"}),
+    )
+
+
+async def _paused_errand(tmp_path, adapter):
+    """The pause leg, on its own lane: find answers the slot ids, the
+    book step pauses the segment. Returns (events, continuation raw, the
+    carried idempotency key)."""
+    find_turn = ModelTurn(content='["s1", "s2"]', tool_calls=(), prompt_tokens=10, completion_tokens=5)
+    model = ScriptedLoopModel((find_turn,))
+    orchestrator = _errand_orchestrator(model, tmp_path, adapter, lane_name="lane-pause.lock")
+    events: list[AgentEvent] = []
+    record = await orchestrator.run(
+        AgentRunRequest(question=QUESTION, deadline_ms=30000, context=CONTEXT, bearer="tok-1", plan="errand"),
+        sink=events.append,
+    )
+    assert record.outcome == OUTCOME_PAUSED
+    assert record.error is None
+    payload = next(event.payload for event in events if event.kind.value == "pause_requested")
+    continuation = parse_continuation(payload["continuation"])
+    assert continuation is not None
+    return events, payload["continuation"], continuation.pending_calls[0].idempotency_key
+
+
+# ---------------------------------------------------------------------
+# The pause leg: find answers, the declared pause ends the segment
+# ---------------------------------------------------------------------
+
+
+def test_the_errand_pauses_after_find_with_the_found_slots_as_options(tmp_path):
+    async def _scenario():
+        adapter = SchedulerAdapter()
+        events, _, carried = await _paused_errand(tmp_path, adapter)
+
+        # The write never fired before the decision — MUTATION GATE: an
+        # eager execution at pause time (the write dispatched during the
+        # pause leg) reds THIS pin.
+        assert adapter.calls == []
+
+        kinds = [event.kind.value for event in events]
+        assert kinds.count("pause_requested") == 1
+        assert kinds.index("pause_requested") < kinds.index("run_paused")
+        assert kinds[-1] == "run_paused"
+        payload = next(event.payload for event in events if event.kind.value == "pause_requested")
+        assert payload["kind"] == "input"
+        assert payload["options"] == ["s1", "s2"]  # the found ids ARE the options
+        assert payload["items"] == [
+            {
+                "tool": "book_slot",
+                "label": "book the appointment slot",
+                "argument_summary": json.dumps(PAUSE_TEMPLATE),
+                "risk": "write",
+            }
+        ]
+        continuation = parse_continuation(payload["continuation"])
+        assert continuation is not None
+        assert continuation.pipeline == "errand"
+        assert continuation.step_index == 1  # the pause step's index
+        assert continuation.step_outputs == ('["s1", "s2"]',)  # find's output rides to the resume
+        [call] = continuation.pending_calls
+        assert call.kind == "input"
+        assert call.tool == "book_slot"
+        assert call.arguments == dict(PAUSE_TEMPLATE)  # the slot marker still unfilled
+        assert call.options == ("s1", "s2")
+        assert call.template_slot == "slot_id"
+        # The key is DERIVED from the turn and the call — minted at pause,
+        # carried, and the resume dispatches exactly it.
+        assert call.idempotency_key == carried
+        assert carried == derive_idempotency_key(CONTEXT.user_id, QUESTION, "book_slot", dict(PAUSE_TEMPLATE))
+
+    asyncio.run(_scenario())
+
+
+# ---------------------------------------------------------------------
+# The resume leg: one dispatch of the carried call, one confirm read
+# ---------------------------------------------------------------------
+
+
+def test_the_resume_dispatches_the_write_once_and_confirms_by_reading(tmp_path):
+    async def _scenario():
+        adapter = SchedulerAdapter()
+        _, raw, carried = await _paused_errand(tmp_path, adapter)
+        model = ScriptedLoopModel((ModelTurn(content='{"verdict": "grounded"}'),))
+        orchestrator = _errand_orchestrator(model, tmp_path, adapter, lane_name="lane-resume.lock")
+        events: list[AgentEvent] = []
+        record = await orchestrator.run(
+            AgentRunRequest(
+                question=QUESTION,
+                deadline_ms=30000,
+                context=CONTEXT,
+                bearer="tok-1",
+                plan="errand",
+                resume=ResumeBody(continuation=raw, decisions=(PauseDecision(call_index=0, chosen_option="s2"),)),
+            ),
+            sink=events.append,
+        )
+
+        assert record.outcome == OUTCOME_ANSWERED
+        assert record.error is None
+        # The write EXACTLY ONCE — MUTATION GATES: an eager execution at
+        # pause time (a book_slot dispatch in the pause leg) and a resume
+        # that dispatches twice both red THIS pin.
+        book_calls = [call for call in adapter.calls if call["tool"] == "book_slot"]
+        assert len(book_calls) == 1
+        [booked] = book_calls
+        assert booked["arguments"] == {"slot_id": "s2", "patient_name": ERRAND_PATIENT_NAME}  # the slot FILLED
+        assert booked["meta"] == {"idempotency_key": carried}  # the CARRIED key rode the executor binding
+        # The read-after-write settles the write's outcome (§8.4) with the
+        # id the booking returned.
+        confirmed = [call for call in adapter.calls if call["tool"] == "get_appointment"]
+        assert len(confirmed) == 1
+        assert confirmed[0]["arguments"] == {"appointment_id": "apt-s2"}
+        # The resumed segment's wire shape: the two tool pairs, then the
+        # answer — and NO second pause. MUTATION GATE: a resumed approval
+        # set still carrying book_slot (or a resume position re-entering
+        # the decided pause step) re-pauses here and reds THIS pin.
+        kinds = [event.kind.value for event in events]
+        assert kinds[-1] == "run_finished"
+        assert "pause_requested" not in kinds
+        started = [event.payload["name"] for event in events if event.kind.value == "tool_call_started"]
+        assert started == ["book_slot", "get_appointment"]
+
+    asyncio.run(_scenario())
+
+
+def test_an_option_outside_the_found_slots_is_refused_before_any_dispatch(tmp_path):
+    async def _scenario():
+        adapter = SchedulerAdapter()
+        _, raw, _ = await _paused_errand(tmp_path, adapter)
+        model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+        orchestrator = _errand_orchestrator(model, tmp_path, adapter, lane_name="lane-refusal.lock")
+        events: list[AgentEvent] = []
+        record = await orchestrator.run(
+            AgentRunRequest(
+                question=QUESTION,
+                deadline_ms=30000,
+                context=CONTEXT,
+                bearer="tok-1",
+                plan="errand",
+                resume=ResumeBody(continuation=raw, decisions=(PauseDecision(call_index=0, chosen_option="s9"),)),
+            ),
+            sink=events.append,
+        )
+
+        assert record.outcome == OUTCOME_ERROR
+        assert "s9" in record.error
+        assert "s1" in record.error and "s2" in record.error  # the option set is named
+        # MUTATION GATE: widened option validation (an outside value
+        # reaching the tool) reds THIS pin — nothing dispatched at all.
+        assert adapter.calls == []
+        assert [event.kind.value for event in events] == ["run_started", "run_error"]
+
+    asyncio.run(_scenario())
+
+
+# ---------------------------------------------------------------------
+# The declaration: the spec, the plans table, the honest parse
+# ---------------------------------------------------------------------
+
+
+def test_the_spec_declares_the_five_point_six_shape():
+    by_name = {spec.name: spec for spec in ERRAND.steps}
+    assert ERRAND.name == "errand"
+    assert list(by_name) == ["find", "book", "execute", "confirm"]
+    assert by_name["find"].kind == "agent"
+    assert by_name["find"].tools == ("list_slots", "search_knowledge")
+    assert by_name["find"].required is True
+    assert by_name["book"].kind == PAUSE_STEP_KIND
+    pause = by_name["book"].pause
+    assert pause is not None
+    assert pause.tool == "book_slot"
+    assert pause.template == dict(PAUSE_TEMPLATE)
+    assert pause.slot == "slot_id"
+    assert by_name["execute"].kind == "resume"
+    assert by_name["execute"].required is True
+    assert by_name["execute"].tools == ("book_slot",)
+    assert by_name["confirm"].kind == "direct"
+    assert by_name["confirm"].tools == ("get_appointment",)
+    assert by_name["confirm"].required is True
+
+
+def test_the_options_callable_parses_find_output_and_refuses_garbage():
+    options = {spec.name: spec.pause for spec in ERRAND.steps}["book"].options
+    assert options({"find": '["s3", "s1"]'}) == ("s3", "s1")
+    with pytest.raises(RuntimeError):
+        options({"find": "not json at all"})
+    with pytest.raises(RuntimeError):
+        options({"find": "[]"})
+    with pytest.raises(RuntimeError):
+        options({"find": ""})
+
+
+def test_resolve_pipeline_serves_errand_and_still_refuses_the_unknown():
+    assert resolve_pipeline(None) is None
+    assert resolve_pipeline("errand") is ERRAND
+    with pytest.raises(UnknownPlanError):
+        resolve_pipeline("no_such_plan")
+
+
+def test_the_wiring_carries_every_kind_the_spec_declares():
+    registry = ToolRegistry()
+
+    for name in ("list_slots", "search_knowledge", "book_slot", "get_appointment"):
+
+        async def executor(arguments, _name=name):
+            return {"name": _name}
+
+        registry.register(ToolDefinition(name=name, description="d", parameters={"type": "object"}), executor)
+
+    executors = build_executors(ERRAND, None, None, None, registry)
+    assert sorted(executors.keys()) == ["agent", "direct", "pause", "resume"]

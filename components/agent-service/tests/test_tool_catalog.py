@@ -59,17 +59,31 @@ def _write(tmp_path, tools, version=1):
     return path
 
 
-def test_the_shipped_catalog_carries_the_two_document_tools():
+def test_the_shipped_catalog_carries_the_document_and_scheduler_reads():
     shipped = json.loads(SHIPPED_CATALOG.read_text())
     assert shipped["version"] == 1
-    assert sorted(entry["name"] for entry in shipped["tools"]) == ["read_source", "search_knowledge"]
+    assert sorted(entry["name"] for entry in shipped["tools"]) == [
+        "get_appointment",
+        "list_slots",
+        "read_source",
+        "search_knowledge",
+    ]
     for entry in shipped["tools"]:
-        assert entry["source"] == "document"
         assert entry["allow"] is True
         assert entry["risk"] == "read"
         assert entry["requires_approval"] is False
         assert entry["egress"] == "internal"
         assert entry["scopes"] == []
+    for entry in shipped["tools"]:
+        if entry["name"] in ("search_knowledge", "read_source"):
+            assert entry["source"] == "document"
+            assert entry["server"] is None
+            assert entry["tool"] is None
+    for entry in shipped["tools"]:
+        if entry["name"] in ("list_slots", "get_appointment"):
+            assert entry["source"] == "mcp"
+            assert entry["server"] == "scheduler"
+            assert entry["tool"] == entry["name"]
 
 
 def test_a_duplicate_exposed_name_is_a_startup_error(tmp_path):
@@ -191,6 +205,53 @@ def test_a_server_scoped_entry_is_refused_while_no_mcp_source_is_deployed(tmp_pa
         catalog = load_catalog(path, served_names=SERVED, ceiling=CEILING)
     assert "server" in caplog.text.lower()
     assert catalog.entry("search_knowledge") is None
+
+
+def test_the_shipped_scheduler_reads_load_through_the_declared_mcp_source():
+    """The shipped catalog's two scheduler reads are server-scoped entries on
+    the MCP source, and they load when the host declares that source the way
+    the run surface does: the discovery's served names fed as the source's
+    ``served_names`` and the source named in ``server_scoped_sources``. The
+    entries ride the file with the document tools; the loader's verdict on
+    them is the server-scoped acceptance, not the undeclared-source refusal."""
+    catalog = load_catalog(
+        SHIPPED_CATALOG,
+        served_names={
+            "document": frozenset({"search_knowledge", "read_source"}),
+            "mcp": frozenset({"list_slots", "get_appointment"}),
+        },
+        ceiling=CEILING,
+        server_scoped_sources=frozenset({"mcp"}),
+    )
+    for name in ("list_slots", "get_appointment"):
+        entry = catalog.entry(name)
+        assert entry is not None
+        assert entry.source == "mcp"
+        assert entry.server == "scheduler"
+        assert entry.tool == name
+        assert entry.requires_approval is False
+
+
+def test_a_duplicate_exposed_name_refuses_over_the_mcp_entries_too(tmp_path):
+    """The duplicate rule is the NAME's, not the source's: two catalog
+    entries behind one exposed name are a startup error whatever source
+    declares them — including the server-scoped MCP entries."""
+    path = _write(
+        tmp_path,
+        [
+            _entry(name="list_slots", source="mcp", server="scheduler", tool="list_slots"),
+            _entry(name="list_slots", source="mcp", server="scheduler", tool="list_slots"),
+        ],
+    )
+    with pytest.raises(CatalogError) as refusal:
+        load_catalog(
+            path,
+            served_names={"document": SERVED["document"], "mcp": frozenset({"list_slots"})},
+            ceiling=CEILING,
+            server_scoped_sources=frozenset({"mcp"}),
+        )
+    assert "list_slots" in str(refusal.value)
+    assert "twice" in str(refusal.value)
 
 
 def test_a_budget_above_the_ceiling_refuses_the_entry(tmp_path, caplog):

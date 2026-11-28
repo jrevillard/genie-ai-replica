@@ -145,6 +145,17 @@ async def run_pause_step(base_inputs: RunInputs, spec, *, prior_outputs: dict) -
             f"({PAUSE_SLOT_MARKER!r}): exactly ONE argument is the slot the decision fills"
         )
     options = tuple(pause.options(dict(prior_outputs)))
+    if not options:
+        # The generic step's guard beside each pipeline's own parse
+        # refusal: an EMPTY option set is a pause no decision can ever
+        # satisfy — the continuation would strand. The refusal is the
+        # declaration-style error (the runner records it as the required
+        # step's failure), raised BEFORE the cancellation and the
+        # trigger.
+        raise RuntimeError(
+            f"step {spec.name!r}'s pause options evaluated to an empty set: no decision can ever "
+            "satisfy the pause — declare at least one option"
+        )
     base_inputs.token.cancel()
     raise ApprovalRequired(
         name=pause.tool,

@@ -167,6 +167,7 @@ CORE_ALLOWED_STDLIB = (
     "dataclasses",
     "enum",
     "hashlib",
+    "hmac",
     "json",
     "logging",
     "math",

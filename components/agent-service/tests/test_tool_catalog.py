@@ -154,9 +154,9 @@ def test_a_required_scope_is_refused_until_the_identity_slice_lands(tmp_path, ca
 
 def test_an_approved_write_entry_loads(tmp_path):
     """ADR agentic-006 §3: an entry carrying requires_approval: true
-    loads — the dispatcher's interception (before the started event) is
-    the enforcement, so refusing the entry would be a lie in the other
-    direction."""
+    loads ON A SOURCE THAT CARRIES THE APPROVAL FACT — the dispatcher's
+    interception (before the started event) is the enforcement, so
+    refusing the entry would be a lie in the other direction."""
     path = _write(
         tmp_path,
         [_entry(name="book_slot", source="mcp", server="scheduler", risk="write", requires_approval=True)],
@@ -166,6 +166,7 @@ def test_an_approved_write_entry_loads(tmp_path):
         served_names={"document": SERVED["document"], "mcp": frozenset({"book_slot"})},
         ceiling=CEILING,
         server_scoped_sources=frozenset({"mcp"}),
+        approval_capable_sources=frozenset({"mcp"}),
     )
     assert catalog.entry("book_slot") is not None
     assert catalog.entry("book_slot").requires_approval is True
@@ -185,14 +186,41 @@ def test_a_write_without_approval_is_refused(tmp_path, caplog):
             served_names={"document": SERVED["document"], "mcp": frozenset({"book_slot"})},
             ceiling=CEILING,
             server_scoped_sources=frozenset({"mcp"}),
+            approval_capable_sources=frozenset({"mcp"}),
         )
     assert catalog.entries == ()
     assert "without an approval" in caplog.text
 
 
+def test_an_approval_entry_on_a_source_without_the_approval_fact_is_refused(tmp_path, caplog):
+    """The approval fact is enforced PER SOURCE CAPABILITY, at the LOADER:
+    requires_approval legalizes an entry only where the approval ROUTE
+    exists — today the MCP source's bindings. An approval entry on the
+    document source would register UNMARKED (the host's approval map
+    derives from the bindings alone) and dispatch UNAPPROVED — the tool
+    is refused instead, and the refusal names the source. The default
+    (an empty capable set) refuses EVERY approval entry, so a caller that
+    forgets the declaration cannot serve one."""
+    path = _write(
+        tmp_path,
+        [_entry(name="read_source", risk="write", requires_approval=True)],
+    )
+    with caplog.at_level(logging.ERROR, logger="tool_catalog"):
+        catalog = load_catalog(
+            path,
+            served_names=SERVED,
+            ceiling=CEILING,
+            approval_capable_sources=frozenset({"mcp"}),
+        )
+    assert catalog.entries == ()
+    assert "the approval fact" in caplog.text
+    assert "'document'" in caplog.text
+
+
 def test_an_approval_on_a_read_is_also_routed(tmp_path):
     """requires_approval on a read is legal (a pipeline may want a read
-    confirmed) — it loads and rides the same registration fact."""
+    confirmed) — it loads on the capable source and rides the same
+    registration fact."""
     path = _write(
         tmp_path,
         [_entry(name="list_slots", source="mcp", server="scheduler", risk="read", requires_approval=True)],
@@ -202,6 +230,7 @@ def test_an_approval_on_a_read_is_also_routed(tmp_path):
         served_names={"document": SERVED["document"], "mcp": frozenset({"list_slots"})},
         ceiling=CEILING,
         server_scoped_sources=frozenset({"mcp"}),
+        approval_capable_sources=frozenset({"mcp"}),
     )
     assert catalog.entry("list_slots") is not None
 
@@ -281,6 +310,7 @@ def test_the_shipped_scheduler_reads_load_through_the_declared_mcp_source():
         },
         ceiling=CEILING,
         server_scoped_sources=frozenset({"mcp"}),
+        approval_capable_sources=frozenset({"mcp"}),
     )
     for name in ("list_slots", "get_appointment"):
         entry = catalog.entry(name)

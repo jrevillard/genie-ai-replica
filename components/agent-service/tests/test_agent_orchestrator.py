@@ -13,12 +13,14 @@ bound to the request's own context and bearer.
 
 import asyncio
 import json
+import re
 import time
 from dataclasses import replace
 from functools import partial
 
 import pytest
 from conftest import (
+    PAUSE_SECRET,
     REQUIRED_KNOBS,
     AgentFakePort,
     FakeConceptSource,
@@ -39,7 +41,6 @@ from agent.continuation import (
     PauseDecision,
     PendingCall,
     ResumeBody,
-    derive_idempotency_key,
     parse_continuation,
     serialize_continuation,
 )
@@ -162,6 +163,17 @@ def test_the_turns_bounds_default_when_absent():
     # are absent here
     config = OrchestratorConfig.load(env=_full_env())
     assert (config.turns_max_messages, config.turns_max_chars) == (8, 12000)
+
+
+def test_the_pause_secret_is_a_tolerant_read_that_defaults_to_empty():
+    """AGENT_PAUSE_SECRET is server configuration like the turns bounds,
+    read tolerantly: the value is trimmed and carried verbatim; ABSENT
+    reads as the empty string — the fail-closed posture that keeps the
+    pause path dark until the operator sets the knob (the mint and the
+    resume refuse on it; the pins live in the pause section)."""
+    config = OrchestratorConfig.load(env=_full_env(AGENT_PAUSE_SECRET="  s3cr3t  "))
+    assert config.pause_secret == "s3cr3t"
+    assert OrchestratorConfig.load(env=_full_env()).pause_secret == ""
 
 
 @pytest.mark.parametrize(
@@ -844,7 +856,7 @@ def test_the_full_pause_path_ends_with_run_paused_never_run_error(tmp_path):
             "argument_summary": '{"query": "q"}',
         }
     ]
-    continuation = parse_continuation(payload["continuation"])
+    continuation = parse_continuation(payload["continuation"], secret=PAUSE_SECRET)
     assert continuation is not None
     assert continuation.pipeline == "simple"
     assert continuation.step_index == 0
@@ -852,9 +864,14 @@ def test_the_full_pause_path_ends_with_run_paused_never_run_error(tmp_path):
     assert continuation.run_id == record.run_id
     assert continuation.lifetime_s == 86400
     assert [call.tool for call in continuation.pending_calls] == ["search_knowledge"]
-    assert continuation.pending_calls[0].idempotency_key == derive_idempotency_key(
-        CONTEXT.user_id, "How are complaints handled?", "search_knowledge", {"query": "q"}
-    )
+    # The mint derives the carried key from the turn, the call and ITS
+    # nonce — the nonce is not carried, so the exact value is pinned at
+    # the derivation (test_continuation) and across mints (the test
+    # below); here the carried form is what the resume dispatches.
+    assert re.fullmatch(r"[0-9a-f]{32}", continuation.pending_calls[0].idempotency_key)
+    # The MINT SIGNED the payload: without the secret the same string is
+    # an unverified blob — the resume's parse refuses it.
+    assert parse_continuation(payload["continuation"]) is None
 
 
 def test_the_minted_item_displays_the_registration_risk(tmp_path):
@@ -888,6 +905,76 @@ def test_the_minted_item_displays_the_registration_risk(tmp_path):
             "risk": "read",
         }
     ]
+
+
+def test_two_pauses_over_identical_turns_derive_different_keys(tmp_path):
+    """The idempotency key carries the mint's nonce: two pauses over the
+    SAME (user, question, tool, arguments) derive DIFFERENT keys — the
+    pause arguments are the constant template plus the same question
+    text, so without the nonce a conforming server would replay the FIRST
+    booking for the second run and answer booked:true silently. A
+    derivation that drops the nonce reds THIS pin. The carried key still
+    round-trips (the resume pins hold)."""
+    keys = set()
+    book_turn = ModelTurn(
+        tool_calls=(ToolCallRequest(call_id="call-1", name="search_knowledge", arguments={"query": "q"}),)
+    )
+    for lane_name in ("lane-nonce-a", "lane-nonce-b"):
+        model = ScriptedLoopModel((book_turn,))
+        orchestrator, _, _ = _orchestrator(
+            model, fake_port(), tmp_path / lane_name, approval={"search_knowledge": None}
+        )
+        events: list[AgentEvent] = []
+        record = asyncio.run(orchestrator.run(_request(), sink=events.append))
+        assert record.outcome == OUTCOME_PAUSED
+        continuation = parse_continuation(_last_pause_payload(events)["continuation"], secret=PAUSE_SECRET)
+        keys.add(continuation.pending_calls[0].idempotency_key)
+    assert len(keys) == 2
+
+
+def test_an_unset_pause_secret_refuses_the_mint_naming_the_knob(tmp_path):
+    """The pause secret is the deployment's fail-closed knob: an EMPTY
+    AGENT_PAUSE_SECRET leaves the pause path UNSAFE (the mint would sign
+    nothing and the resume would verify nothing), so the orchestrator's
+    mint REFUSES — the honest error names the knob — instead of serving a
+    forgeable continuation. A mint that signs with an empty secret reds
+    THIS pin."""
+    model = ScriptedLoopModel(
+        (ModelTurn(tool_calls=(ToolCallRequest(call_id="call-1", name="search_knowledge", arguments={"query": "q"}),)),)
+    )
+    orchestrator, _, _ = _orchestrator(
+        model,
+        fake_port(),
+        tmp_path,
+        config=replace(orchestrator_config(), pause_secret=""),
+        approval={"search_knowledge": None},
+    )
+    events: list[AgentEvent] = []
+
+    with pytest.raises(RuntimeError) as refused:
+        asyncio.run(orchestrator.run(_request(), sink=events.append))
+
+    assert "AGENT_PAUSE_SECRET" in str(refused.value)
+    assert not any(event.kind.value == "pause_requested" for event in events)
+
+
+def test_an_unset_pause_secret_refuses_the_resume_as_one_more_ordered_refusal(tmp_path):
+    """The resume under an empty AGENT_PAUSE_SECRET is one more ordered
+    refusal — the honest run_error terminal names the knob, and nothing
+    dispatches (a resume that verified against an empty secret reds THIS
+    pin)."""
+    raw = _approval_continuation()
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    orchestrator, adapter = _resume_orchestrator(
+        model, tmp_path, config=replace(orchestrator_config(), pause_secret="")
+    )
+    events: list[AgentEvent] = []
+
+    record = asyncio.run(orchestrator.run(_resume(raw, [{"call_index": 0, "approve": True}]), sink=events.append))
+
+    assert record.outcome == OUTCOME_ERROR
+    assert "AGENT_PAUSE_SECRET" in record.error
+    assert adapter.calls == []
 
 
 def test_a_failing_sink_mid_pair_fabricates_no_second_handshake(tmp_path):
@@ -948,7 +1035,7 @@ class RecordingResumeAdapter:
         return {"ok": True}
 
 
-def _resume_orchestrator(model, tmp_path, adapter=None):
+def _resume_orchestrator(model, tmp_path, adapter=None, *, config=None):
     """The orchestrator over an MCP source whose binding requires approval —
     the resumed registry's approval set is genuinely carried. Returns the
     orchestrator and the recording adapter."""
@@ -970,7 +1057,7 @@ def _resume_orchestrator(model, tmp_path, adapter=None):
         return build(bundle).tools(bundle.context, bundle.bearer)
 
     built = RequestOrchestrator(
-        config=orchestrator_config(),
+        config=config if config is not None else orchestrator_config(),
         lane=AdmissionLane(1, str(tmp_path / "lane.lock")),
         model_client=model,
         tool_source_factory=tool_source_factory,
@@ -994,7 +1081,7 @@ def _approval_continuation(**overrides):
         "lifetime_s": 3600,
     }
     values.update(overrides)
-    return serialize_continuation(mint_continuation(**values))
+    return serialize_continuation(mint_continuation(**values), secret=PAUSE_SECRET)
 
 
 def _resume(body_raw, decisions):
@@ -1011,7 +1098,7 @@ def test_an_expired_continuation_is_refused_naming_the_lifetime(tmp_path):
     parse, BEFORE the user binding: a continuation that is BOTH expired and
     foreign-user is refused for the LIFETIME (the order is the pin)."""
     raw = _approval_continuation(user_id="someone-else")
-    continuation = parse_continuation(raw)
+    continuation = parse_continuation(raw, secret=PAUSE_SECRET)
     expired = continuation.model_copy(
         update={"minted_at": continuation.minted_at - 4000, "lifetime_s": 3600, "user_id": "someone-else"}
     )
@@ -1019,7 +1106,9 @@ def test_an_expired_continuation_is_refused_naming_the_lifetime(tmp_path):
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
     orchestrator, adapter = _resume_orchestrator(model, tmp_path)
 
-    record = asyncio.run(orchestrator.run(_resume(serialize_continuation(expired), []), sink=events.append))
+    record = asyncio.run(
+        orchestrator.run(_resume(serialize_continuation(expired, secret=PAUSE_SECRET), []), sink=events.append)
+    )
 
     assert record.outcome == OUTCOME_ERROR
     assert "3600" in record.error  # the carried lifetime is named
@@ -1094,7 +1183,7 @@ def test_an_option_outside_the_set_is_refused_naming_the_options(tmp_path):
     refusal — the option set is named, and the value never reaches the
     tool's arguments."""
     raw = _approval_continuation()
-    continuation = parse_continuation(raw)
+    continuation = parse_continuation(raw, secret=PAUSE_SECRET)
     input_call = PendingCall(
         tool="book_slot",
         arguments={"slot_id": "{slot}", "patient_name": "the patient"},
@@ -1111,7 +1200,9 @@ def test_an_option_outside_the_set_is_refused_naming_the_options(tmp_path):
     orchestrator, adapter = _resume_orchestrator(model, tmp_path)
 
     record = asyncio.run(
-        orchestrator.run(_resume(serialize_continuation(rebind), [{"call_index": 0, "chosen_option": "s9"}]))
+        orchestrator.run(
+            _resume(serialize_continuation(rebind, secret=PAUSE_SECRET), [{"call_index": 0, "chosen_option": "s9"}])
+        )
     )
 
     assert record.outcome == OUTCOME_ERROR
@@ -1161,7 +1252,8 @@ def test_the_resume_dispatches_the_filled_option_and_the_carried_key(tmp_path):
             run_id="run-orig",
             minted_at=time.time(),
             lifetime_s=3600,
-        )
+        ),
+        secret=PAUSE_SECRET,
     )
     adapter = RecordingResumeAdapter()
     model = ScriptedLoopModel((ModelTurn(content="the slot is booked"), ModelTurn(content='{"verdict": "grounded"}')))

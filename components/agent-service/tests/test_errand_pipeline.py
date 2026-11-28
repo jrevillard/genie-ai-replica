@@ -19,6 +19,7 @@ from types import SimpleNamespace
 
 import pytest
 from conftest import (
+    PAUSE_SECRET,
     FakeConceptSource,
     FakeMetadataSource,
     ScriptedLoopModel,
@@ -30,7 +31,6 @@ from conftest import (
 from agent.continuation import (
     PauseDecision,
     ResumeBody,
-    derive_idempotency_key,
     parse_continuation,
     serialize_continuation,
 )
@@ -136,7 +136,7 @@ async def _paused_errand(tmp_path, adapter):
     assert record.outcome == OUTCOME_PAUSED
     assert record.error is None
     payload = next(event.payload for event in events if event.kind.value == "pause_requested")
-    continuation = parse_continuation(payload["continuation"])
+    continuation = parse_continuation(payload["continuation"], secret=PAUSE_SECRET)
     assert continuation is not None
     return events, payload["continuation"], continuation.pending_calls[0].idempotency_key
 
@@ -171,7 +171,7 @@ def test_the_errand_pauses_after_find_with_the_found_slots_as_options(tmp_path):
                 "risk": "write",
             }
         ]
-        continuation = parse_continuation(payload["continuation"])
+        continuation = parse_continuation(payload["continuation"], secret=PAUSE_SECRET)
         assert continuation is not None
         assert continuation.pipeline == "errand"
         assert continuation.step_index == 1  # the pause step's index
@@ -185,7 +185,11 @@ def test_the_errand_pauses_after_find_with_the_found_slots_as_options(tmp_path):
         # The key is DERIVED from the turn and the call — minted at pause,
         # carried, and the resume dispatches exactly it.
         assert call.idempotency_key == carried
-        assert carried == derive_idempotency_key(CONTEXT.user_id, QUESTION, "book_slot", dict(PAUSE_TEMPLATE))
+        # The key is DERIVED at pause (turn + call + the mint's nonce) and
+        # carried — the resume dispatches exactly it; the nonce is not
+        # carried, so the derivation's own pins (test_continuation) and
+        # the across-mints pin (test_agent_orchestrator) hold the value.
+        assert len(carried) == 32
 
     asyncio.run(_scenario())
 
@@ -265,7 +269,8 @@ def test_a_refused_booking_settles_as_the_declined_answer_without_a_read(tmp_pat
                 lifetime_s=3600,
                 kind="approval",
                 step_outputs=('["s1", "s2"]',),  # find's output, positional
-            )
+            ),
+            secret=PAUSE_SECRET,
         )
         model = ScriptedLoopModel((ModelTurn(content='{"verdict": "grounded"}'),))
         orchestrator = _errand_orchestrator(model, tmp_path, adapter, lane_name="lane-decline.lock")

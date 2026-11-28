@@ -148,6 +148,12 @@ class OrchestratorConfig:
     with a SHIPPED DEFAULT (86400 = 24 h), read tolerantly and carried AT
     MINT on the continuation: the resume validates against the carried
     value, so a knob change never strands a live pause.
+    ``pause_secret`` (``AGENT_PAUSE_SECRET``) is the continuation
+    signature's key — a tolerant read with NO shipped value: the empty
+    default keeps the pause path DARK (the mint and the resume refuse
+    while it is unset — the continuation is a client-held blob, and
+    signing it with nothing would serve a forgeable one), so the
+    operator's opt-in is what turns the pause path on.
     """
 
     max_steps: int
@@ -163,6 +169,7 @@ class OrchestratorConfig:
     turns_max_messages: int
     turns_max_chars: int
     pause_ttl_s: int = 86400
+    pause_secret: str = ""
 
     @classmethod
     def load(cls, env=None) -> "OrchestratorConfig":
@@ -205,6 +212,7 @@ class OrchestratorConfig:
         turns_max_messages = tolerant_positive_int(source, "AGENT_TURNS_MAX_MESSAGES", 8)
         turns_max_chars = tolerant_positive_int(source, "AGENT_TURNS_MAX_CHARS", 12000)
         pause_ttl_s = tolerant_positive_int(source, "AGENT_PAUSE_TTL", 86400)
+        pause_secret = str(source.get("AGENT_PAUSE_SECRET", "")).strip()
         return cls(
             max_steps=max_steps,
             max_model_calls=max_model_calls,
@@ -221,6 +229,7 @@ class OrchestratorConfig:
             turns_max_messages=turns_max_messages,
             turns_max_chars=turns_max_chars,
             pause_ttl_s=pause_ttl_s,
+            pause_secret=pause_secret,
         )
 
     def budget_for(self, deadline_ms: int) -> RunBudget:
@@ -291,24 +300,34 @@ class ResumedSegment:
     idempotency_keys: dict[str, str]
 
 
-def _validate_resume(request: AgentRunRequest) -> ResumedSegment:
+def _validate_resume(request: AgentRunRequest, *, secret: str = "") -> ResumedSegment:
     """The resume's ordered refusals — each ONE honest terminal, like a
     bad plan (the caller's ``except Exception`` path turns the raise into
     the run_error event and the "error" usage record, after the
     handshake):
 
-    1. the continuation parses (a forged or corrupt payload refuses);
-    2. it has not expired, judged against its CARRIED lifetime;
-    3. its user binding accepts the caller;
-    4. the plan binding holds — the request's pipeline (or ``simple``)
+    1. the deployment carries a pause secret — an empty
+       ``AGENT_PAUSE_SECRET`` cannot verify a continuation's signature,
+       so the resume refuses naming the knob (the same fail-closed
+       posture that keeps the mint dark);
+    2. the continuation parses AND verifies against the secret — a
+       forged, tampered or unsigned payload refuses;
+    3. it has not expired, judged against its CARRIED lifetime;
+    4. its user binding accepts the caller;
+    5. the plan binding holds — the request's pipeline (or ``simple``)
        IS the pipeline that paused (the replay guard the core can
        check);
-    5. the decisions cover every pending call exactly once;
-    6. an input decision names one of the declared options — a value
+    6. the decisions cover every pending call exactly once;
+    7. an input decision names one of the declared options — a value
        outside the set never reaches the tool's arguments.
     """
+    if not secret:
+        raise RuntimeError(
+            "AGENT_PAUSE_SECRET is unset: the deployment cannot verify a continuation's signature — "
+            "refusing the resume (set the knob to serve the pause path)"
+        )
     body = request.resume
-    continuation = parse_continuation(body.continuation)
+    continuation = parse_continuation(body.continuation, secret=secret)
     if continuation is None:
         raise RuntimeError("the resume body's continuation is not a valid continuation: refusing the resume")
     if continuation.expired(time.time()):
@@ -650,7 +669,9 @@ class RequestOrchestrator:
             # plan): the parsed continuation, the decided names to remove
             # from the approval set, and the carried keys to bind into the
             # executors all come from it.
-            resumed = _validate_resume(request) if request.resume is not None else None
+            resumed = (
+                _validate_resume(request, secret=self._config.pause_secret) if request.resume is not None else None
+            )
             # The plan resolves before any wiring: an unknown name is a
             # build failure like any other — the honest terminal below, no
             # stream side door (ADR agentic-006 §2). ``None`` is a simple
@@ -811,8 +832,10 @@ class RequestOrchestrator:
             # The exception propagates instead — the recorded stream keeps
             # its one handshake and its pause. The continuation is minted
             # HERE — pipeline id and resume position from the ONE trigger
-            # record, the idempotency key derived from the turn and the
-            # call, the TTL carried at mint, the trigger's mint channel
+            # record, the idempotency key derived from the turn, the call
+            # and the mint's nonce, the payload SIGNED with the
+            # deployment's pause secret (the resume verifies it), the TTL
+            # carried at mint, the trigger's mint channel
             # (an input pause's kind/options/slot/label, the finished
             # steps' outputs) and the paused tool's DECLARED risk read off
             # the run's registry (the one approval fact channel — a
@@ -822,6 +845,18 @@ class RequestOrchestrator:
             # core's `paused`.
             trigger = result.paused
             paused_tool = next((name for name, _ in result.pending_calls), None)
+            # The mint is fail-closed on the signing secret: the
+            # continuation is a client-held blob, and an unset
+            # AGENT_PAUSE_SECRET would emit one a forger can craft. The
+            # refusal names the knob and propagates (this sits outside the
+            # guarded region) — the pause path stays dark until the
+            # operator sets it.
+            secret = self._config.pause_secret
+            if not secret:
+                raise RuntimeError(
+                    "AGENT_PAUSE_SECRET is unset: the pause would mint an unsigned continuation — "
+                    "the mint is refused (set the knob to serve the pause path)"
+                )
             continuation = mint_continuation(
                 pipeline=request.plan or PAUSE_PIPELINE_SIMPLE,
                 step_index=trigger.step_index,
@@ -842,7 +877,7 @@ class RequestOrchestrator:
                 pause_id=new_pause_id(),
                 kind=trigger.kind,
                 pending_calls=continuation.pending_calls,
-                continuation_raw=serialize_continuation(continuation),
+                continuation_raw=serialize_continuation(continuation, secret=secret),
             )
         return record(result.outcome, error=result.error)
 

@@ -1523,6 +1523,12 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 # CONTINUATION's carried value, so a knob change never strands a live
 # pause — it only moves the lifetime of pauses minted after it.
 # AGENT_PAUSE_TTL=86400
+# The pause continuation's HMAC key: the mint signs the serialized
+# continuation and the resume verifies the signature, so a forged or
+# tampered client-held blob is refused. FAIL-CLOSED: unset = the pause
+# path stays dark (a pause attempt ends in the honest error naming this
+# knob). Set a per-venue secret to turn the pause path on.
+# AGENT_PAUSE_SECRET=
 # The bounded prior dialogue carried in the run request: prior conversation
 # turns carried to the run; the service truncates keeping the most recent;
 # absent = the service defaults (8 messages / 12000 chars).

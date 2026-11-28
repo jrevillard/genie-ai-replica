@@ -60,9 +60,14 @@ def mint_continuation(
 
     ``pending_calls`` is the (tool, arguments) pairs the runtime recorded;
     each becomes a :class:`PendingCall` whose idempotency key is DERIVED
-    here from the turn and the call (§4.9 — a user retrying the turn
-    derives the SAME key, so a retried resume cannot land the write
-    twice). ``lifetime_s`` is the deployment's TTL, carried at mint — the
+    here from the turn, the call and THIS mint's nonce — a fresh uuid4
+    hex drawn once below and shared by every pending call of the pause.
+    The nonce makes two distinct pauses over the same turn derive
+    DIFFERENT keys (the pause arguments are the constant template plus
+    the same question text — a shared key would make a conforming server
+    replay the first booking); the §4.9 turn-retry dedupe that the
+    deterministic key used to buy moves to the BFF's turn identity
+    (plan-3). ``lifetime_s`` is the deployment's TTL, carried at mint — the
     resume validates against the carried value, never a re-read knob.
     ``label`` is the pause's display text (a pipeline's declared input
     pause names one; ``None`` keeps the recorded tool name). ``risk`` is
@@ -72,6 +77,7 @@ def mint_continuation(
     display fields (label, summary) are bounded here, the ONE place any
     pause's items are built.
     """
+    nonce = uuid.uuid4().hex
     calls = tuple(
         PendingCall(
             tool=name,
@@ -80,7 +86,7 @@ def mint_continuation(
             label=label if label is not None else name,
             argument_summary=_bounded_summary(arguments),
             risk=risk,
-            idempotency_key=derive_idempotency_key(user_id, question, name, arguments),
+            idempotency_key=derive_idempotency_key(user_id, question, name, arguments, nonce=nonce),
             options=options,
             template_slot=template_slot,
         )

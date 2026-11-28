@@ -127,6 +127,10 @@ agent_mcp_server_scheduler_url: ""
 # a change here never strands a live pause — it only moves the lifetime of
 # pauses minted after it.
 agent_pause_ttl: "86400"
+# The pause continuation's HMAC key (FAIL-CLOSED: empty = the pause path
+# stays dark — the mint and the resume refuse naming the knob). Set a
+# per-venue secret to turn the pause path on.
+agent_pause_secret: ""
 # The web-search knob pair: the agent declares the web source only when
 # BOTH are set (the query is redacted through the pii-service before the
 # meta-search call, failing closed). Empty = no web source (the shipped

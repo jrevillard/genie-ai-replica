@@ -19,7 +19,10 @@ The rules (the design's §4.4):
 Everything the catalog declares that this deployment cannot HONOUR is
 refused at startup rather than ignored: a required scope (the
 enforcement lands with the identity slice), a write without an approval
-(the approval pause is the only write path — ADR agentic-006 §3), and
+(the approval pause is the only write path — ADR agentic-006 §3), an
+approval entry on a source that does not DECLARE the approval fact (the
+route exists only on the sources that declare it — an entry elsewhere
+would register unmarked and dispatch unapproved), and
 an open-web egress whose source does not DECLARE the PII egress path
 (the query must pass the pii-service or the call fails closed — a
 source that declares no such path cannot honour it). A catalog that
@@ -187,6 +190,7 @@ def load_catalog(
     ceiling: OperationBudget,
     egress_capable_sources: frozenset[str] = frozenset(),
     server_scoped_sources: frozenset[str] = frozenset(),
+    approval_capable_sources: frozenset[str] = frozenset(),
 ) -> ToolCatalog:
     """The catalog at ``path``, validated against the declared sources.
 
@@ -197,7 +201,13 @@ def load_catalog(
     egress path — an open-web entry on any other source is refused.
     ``server_scoped_sources`` names the sources that DECLARE server-scoped
     discovery — the MCP source, whose served names ARE its startup
-    discovery.
+    discovery. ``approval_capable_sources`` names the sources that DECLARE
+    the approval fact — the route a requires_approval entry's decision
+    rides (today the MCP source's bindings): an approval entry on any
+    other source is refused, because the host's approval map derives from
+    those bindings alone and the entry would register UNMARKED and
+    dispatch UNAPPROVED. The empty default refuses EVERY approval entry —
+    a caller that forgets the declaration cannot serve one.
 
     Raises :class:`CatalogError` for the defects that fail the whole
     file: a duplicate exposed name (the model would see an ambiguity)
@@ -206,7 +216,8 @@ def load_catalog(
     EVERY per-entry defect costs the ENTRY, not the catalog: an
     undeclared source, a server-scoped tool on a source that declares no
     discovery, a server-scoped tool startup discovery did not serve, a
-    required scope, a write without an approval, an open-web egress whose
+    required scope, a write without an approval, an approval entry on a
+    source that carries no approval fact, an open-web egress whose
     source declares no PII egress path, and a budget that would WIDEN the
     ceiling — a loud startup ERROR names each and the tool is absent.
     The catalog still loads, and the deployment's other tools keep
@@ -238,7 +249,13 @@ def load_catalog(
                 "a duplicate exposed name is a startup error"
             )
         seen.add(entry.name)
-        refusal = _refusal(entry, served_names, egress_capable_sources, server_scoped_sources)
+        refusal = _refusal(
+            entry,
+            served_names,
+            egress_capable_sources,
+            server_scoped_sources,
+            approval_capable_sources,
+        )
         if refusal is None and entry.budget is not None:
             refusal = _check_budget(entry, ceiling)
         if refusal is not None:
@@ -271,6 +288,7 @@ def _refusal(
     served_names: Mapping[str, frozenset[str]],
     egress_capable_sources: frozenset[str],
     server_scoped_sources: frozenset[str],
+    approval_capable_sources: frozenset[str],
 ) -> str | None:
     """Why this entry cannot be served HERE, or ``None`` when it can.
 
@@ -280,7 +298,10 @@ def _refusal(
     discovery, a server-scoped tool the startup discovery did not serve,
     a required scope (the enforcement lands with the identity slice), a
     write without an approval (the approval pause is the only write
-    path — ADR agentic-006 §3), and an open-web egress whose source does
+    path — ADR agentic-006 §3), an approval entry on a source that
+    declares no approval fact (the route exists only on the sources that
+    declare it — elsewhere the entry would register UNMARKED), and an
+    open-web egress whose source does
     not DECLARE the PII egress path. The tool is ABSENT
     rather than served unenforced. A server-scoped entry is honoured only
     on a source that declares the discovery AND only for a tool that
@@ -314,6 +335,12 @@ def _refusal(
         )
     if entry.risk == RISK_WRITE and not entry.requires_approval:
         return "it is a write without an approval: no write reaches a tool outside the approval pause"
+    if entry.requires_approval and entry.source not in approval_capable_sources:
+        return (
+            f"its source {entry.source!r} does not carry the approval fact: the approval route exists "
+            "only on the sources that declare it, and an approval entry elsewhere would register "
+            "unmarked and dispatch unapproved"
+        )
     if entry.egress == EGRESS_OPEN_WEB and entry.source not in egress_capable_sources:
         return (
             "it has an open-web egress and its source declares no PII egress path: "

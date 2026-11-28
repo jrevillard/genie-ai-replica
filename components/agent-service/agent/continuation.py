@@ -10,6 +10,10 @@ back verbatim on the resume request; the core is the only validator of it.
 
 The continuation is bound to the user who minted it and carries its own
 lifetime; the resume refuses a foreign user and an expired continuation.
+The payload is also SIGNED: with the deployment's pause secret the mint
+appends an HMAC over the serialized body and the resume verifies it, so a
+tampered or forged blob is the same unusable payload any corrupt string
+is (the knob is fail-closed — an unset secret keeps the pause path dark).
 The resume request's decision models (:class:`PauseDecision`,
 :class:`ResumeBody`) live beside it: they are the wire's ``{continuation,
 decisions[]}`` pair, validated here so the transport layer cannot widen
@@ -17,38 +21,61 @@ the shape.
 """
 
 import hashlib
+import hmac
 import json
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+MAC_SEPARATOR = "#"
+"""The signed continuation's separator: the wire form is
+``<payload>#<hmac-sha256-hex>``. The payload is compact JSON — it never
+ends with ``#`` — and the MAC is hex, so the LAST separator always bounds
+the payload, even when a string inside it carries one."""
+
 
 def canonical_json(value: dict) -> str:
-    """The argument serialization the idempotency derivation hashes: sorted
-    keys, no insignificant whitespace — the same mapping always hashes the
-    same, whatever order its keys arrived in."""
-    return json.dumps(value, sort_keys=True, separators=(",", ":"))
+    """The argument serialization the idempotency derivation and the
+    version-record fingerprint hash: sorted keys, no insignificant
+    whitespace, non-ASCII characters escaped (``ensure_ascii``) — the same
+    mapping always hashes the same, whatever order its keys arrived in,
+    and the bytes are the SAME definition the fingerprint has always
+    hashed (the explicit ``ensure_ascii=True`` keeps it that way against a
+    future default flip)."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
 
-def derive_idempotency_key(user_id: str, question: str, tool: str, arguments: dict) -> str:
-    """The write-call idempotency key, derived from the TURN and the call.
+def derive_idempotency_key(user_id: str, question: str, tool: str, arguments: dict, *, nonce: str) -> str:
+    """The write-call idempotency key, derived from the TURN, the call and
+    the mint's nonce.
 
     The turn identity is ``(user_id, question)``; the run id is deliberately
     NOT an input — a run is a fresh uuid, so a key built on it would change
-    when the user retries the turn and the retry would land the write twice.
-    Same turn + same call derives the same key, so the mock's dedupe absorbs
-    the second write. One home: the pause mints through this function and
-    the resume dispatches the carried value — nothing derives a key
-    elsewhere.
+    when the user retries the turn. The ``nonce`` is a fresh value the mint
+    draws ONCE per pause (``agent/pause.py``) and feeds to every pending
+    call's derivation: the pause arguments are the constant template plus
+    the same question text, so without it two genuinely distinct bookings
+    over one turn would derive the SAME key and a conforming server would
+    replay the FIRST booking (booked:true, silently).
+
+    The trade-off, stated: the §4.9 turn-retry dedupe — a retried TURN
+    deriving the same key, so the mock's dedupe absorbs the second write —
+    now needs the turn identity the BFF owns (the queryId, design §7.2);
+    plan-3 carries it. The core's single-write guarantee today rests on
+    the carried key plus the BFF's future single-use of a continuation.
+
+    One home: the pause mints through this function and the resume
+    dispatches the carried value — nothing derives a key elsewhere.
     """
-    material = "\x00".join((user_id, question, tool, canonical_json(arguments)))
+    material = "\x00".join((user_id, question, tool, canonical_json(arguments), nonce))
     return hashlib.sha256(material.encode("utf-8")).hexdigest()[:32]
 
 
 class PendingCall(BaseModel):
     """One call waiting for its decision. The idempotency key is DERIVED
-    (turn + call) at pause and carried in the continuation: every resume is
-    a NEW run — the key, not the run, makes the write exactly-once."""
+    (turn + call + the mint's nonce) at pause and carried in the
+    continuation: every resume is a NEW run — the key, not the run, makes
+    the write exactly-once."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -58,7 +85,7 @@ class PendingCall(BaseModel):
     label: str
     argument_summary: str
     risk: Literal["read", "write"] | None  # the tool's DECLARED risk; None = none declared
-    idempotency_key: str  # DETERMINISTIC — derive_idempotency_key, minted at pause, carried
+    idempotency_key: str  # derive_idempotency_key — minted at pause (with the mint's nonce), carried
     options: tuple[str, ...] = ()
     template_slot: str | None = None
 
@@ -143,15 +170,41 @@ class Continuation(BaseModel):
         return None
 
 
-def serialize_continuation(continuation: Continuation) -> str:
-    """The continuation's wire form: compact JSON, opaque to the BFF."""
-    return continuation.model_dump_json()
+def sign_continuation(raw: str, secret: str) -> str:
+    """The continuation's signed wire form: HMAC-SHA256 (hex) over the raw
+    payload bytes, appended after the separator. The continuation is an
+    UNAUTHENTICATED client-held blob — the BFF stores it opaque and hands
+    it back verbatim — so an unsigned payload lets a forger craft step
+    indices, pending calls and options and book an arbitrary slot. The
+    MAC is the deployment's integrity fact: only payloads this service
+    serialized verify, because only it holds the secret."""
+    mac = hmac.new(secret.encode("utf-8"), raw.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{raw}{MAC_SEPARATOR}{mac}"
 
 
-def parse_continuation(raw: str) -> Continuation | None:
+def serialize_continuation(continuation: Continuation, *, secret: str | None = None) -> str:
+    """The continuation's wire form: compact JSON, opaque to the BFF. With
+    a ``secret`` the payload is signed (:func:`sign_continuation`) — the
+    orchestrator's mint signs and its resume verifies, passing the same
+    deployment knob through both."""
+    raw = continuation.model_dump_json()
+    return sign_continuation(raw, secret) if secret else raw
+
+
+def parse_continuation(raw: str, *, secret: str | None = None) -> Continuation | None:
     """The continuation back from its wire form, or None on any invalid
     payload — a truncated, forged or foreign-shaped string never crashes
-    the resume; it is refused."""
+    the resume; it is refused. With a ``secret`` the payload MUST carry a
+    verifying MAC: a missing or mismatched one is the same unusable-
+    never-crash refusal as any invalid payload."""
+    if secret:
+        payload, separator, mac = raw.rpartition(MAC_SEPARATOR)
+        if not payload or not separator or not mac:
+            return None
+        expected = hmac.new(secret.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(mac, expected):
+            return None
+        raw = payload
     try:
         return Continuation.model_validate_json(raw)
     except (ValidationError, ValueError):

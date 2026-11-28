@@ -673,6 +673,13 @@ REQUIRED_KNOBS = (
 """The REQUIRED run-budget knobs the orchestrator reads fail-closed — one
 home for the suites that pin the fail-closed surface."""
 
+PAUSE_SECRET = "the-tests-pause-signing-secret"
+"""The suites' continuation-signing secret — the value the default
+orchestrator config carries and the suites serialize/parse continuations
+with, so every mint→resume round-trip the suites exercise verifies end to
+end. One home: a suite importing the constant instead of restating the
+string cannot drift from the config it runs under."""
+
 
 def run_budget(**overrides) -> RunBudget:
     """The default run budget of the loop/orchestrator suites."""
@@ -702,6 +709,11 @@ def orchestrator_config(**overrides) -> OrchestratorConfig:
         judge_timeout_ms=5000,
         turns_max_messages=8,
         turns_max_chars=12000,
+        # The suites' signing secret: every mint→resume round-trip the
+        # suites exercise verifies against the SAME value the suites
+        # serialize with (tests/test_continuation.py carries the same
+        # constant). The unset-secret refusals override it with "".
+        pause_secret=PAUSE_SECRET,
     )
     return OrchestratorConfig(**{**values, **overrides})
 

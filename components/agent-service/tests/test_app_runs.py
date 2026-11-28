@@ -18,6 +18,7 @@ from functools import partial
 
 import pytest
 from conftest import (
+    PAUSE_SECRET,
     REQUIRED_KNOBS,
     SHIPPED_CATALOG,
     FakeConceptSource,
@@ -32,6 +33,7 @@ from conftest import (
 from fastapi.testclient import TestClient
 
 import app as app_module
+from agent.continuation import parse_continuation
 from agent.events import BFF_FRAME_NAMES
 from agent.orchestrator import AdmissionRefused, RequestOrchestrator
 from agent.registry import ToolDefinition
@@ -828,7 +830,11 @@ def test_a_resume_dispatches_the_carried_key_exactly_once(tmp_path, monkeypatch)
         paused = _frames(client.post("/v1/runs", json=BODY))
         assert paused[-1]["usage_record"]["outcome"] == "paused"
         raw = next(f for f in paused if f.get("kind") == "pause_requested")["payload"]["continuation"]
-        continuation = json.loads(raw)
+        # The mint SIGNED the payload: the suite reads it back through the
+        # core's parser under the SAME secret the runtime config carries —
+        # not json.loads, whose extra-data error the suffix would raise.
+        continuation = parse_continuation(raw, secret=PAUSE_SECRET)
+        assert continuation is not None
         resumed = _frames(
             client.post(
                 "/v1/runs",
@@ -858,7 +864,7 @@ def test_a_resume_dispatches_the_carried_key_exactly_once(tmp_path, monkeypatch)
     call = adapter.calls[0]
     assert call["tool"] == "book_slot"
     assert call["arguments"] == {"slot_id": "s9"}  # the call as recorded at pause
-    assert call["meta"] == {"idempotency_key": continuation["pending_calls"][0]["idempotency_key"]}
+    assert call["meta"] == {"idempotency_key": continuation.pending_calls[0].idempotency_key}
     assert resumed[-1]["usage_record"]["outcome"] == "answered"
 
 

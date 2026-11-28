@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 from conftest import (
+    PAUSE_SECRET,
     FakeConceptSource,
     FakeMetadataSource,
     ScriptedLoopModel,
@@ -24,7 +25,7 @@ from conftest import (
 
 from agent.budget import RunBudgetMonitor
 from agent.cancellation import CancellationToken
-from agent.continuation import PauseDecision, ResumeBody, derive_idempotency_key, parse_continuation
+from agent.continuation import PauseDecision, ResumeBody, parse_continuation
 from agent.events import EventEmitter
 from agent.loop import AgentLoop
 from agent.orchestrator import AgentRunRequest, RequestOrchestrator
@@ -520,6 +521,40 @@ def test_the_pause_step_refuses_a_template_without_exactly_one_slot_marker():
     asyncio.run(_scenario())
 
 
+def test_a_pause_step_whose_options_evaluate_to_empty_refuses_at_pause():
+    """The GENERIC step's guard beside the errand's own parse refusal: a
+    PauseSpec whose options callable returns the EMPTY tuple pauses with
+    zero options — no decision could ever satisfy it and the continuation
+    would strand. The step refuses at pause time with the declaration-
+    style error instead of raising the trigger. The empty-set raise fires
+    BEFORE the token is cancelled and the trigger raised."""
+    events = []
+    base = replace(
+        _base_inputs(ScriptedModel([])),
+        emitter=EventEmitter(run_id="run-empty", sink=events.append),
+        token=CancellationToken(),
+    )
+    spec = StepSpec(
+        name="ask",
+        kind=PAUSE_STEP_KIND,
+        tools=(),
+        required=True,
+        budget=StepBudget(max_model_calls=0, wall_clock_share=0.1),
+        pause=PauseSpec(
+            tool="scheduler.book_slot",
+            template={"slot_id": PAUSE_SLOT_MARKER, "patient_name": "Ann"},
+            options=lambda prior_outputs: (),
+            label="book a slot",
+        ),
+    )
+    with pytest.raises(RuntimeError, match="empty"):
+        # A trigger raised here instead would surface as ApprovalRequired
+        # — the raises above refuse it: the guard fires, never the pause.
+        asyncio.run(run_pause_step(base, spec, prior_outputs={"find": "[]"}))
+    assert not base.token.cancelled  # the refusal precedes the cancellation
+    assert events == []
+
+
 def test_a_pause_step_pipeline_ends_the_segment_paused_through_the_driver():
     """ADR agentic-006 §5: the declared input pause is the SEGMENT
     outcome — the runner dispatches the pause kind to the pause executor,
@@ -604,7 +639,7 @@ def test_a_pause_step_pipeline_pauses_through_the_core_home(tmp_path, monkeypatc
             "argument_summary": '{"slot_id": "{slot}", "patient_name": "Ann"}',
         }
     ]
-    continuation = parse_continuation(payload["continuation"])
+    continuation = parse_continuation(payload["continuation"], secret=PAUSE_SECRET)
     assert continuation is not None
     assert continuation.pipeline == "pause_probe"
     assert continuation.step_index == 1
@@ -616,9 +651,11 @@ def test_a_pause_step_pipeline_pauses_through_the_core_home(tmp_path, monkeypatc
     assert call.options == ("s1", "s2")
     assert call.template_slot == "slot_id"
     assert call.label == "book a slot"
-    assert call.idempotency_key == derive_idempotency_key(
-        "u-1", "book a slot", "scheduler.book_slot", {"slot_id": "{slot}", "patient_name": "Ann"}
-    )
+    # The mint derives the carried key with ITS nonce (two pauses over
+    # this turn derive different keys — the pin at the orchestrator and
+    # at the derivation), so the exact value is pinned as the carried 32-hex
+    # form, not recomputed here.
+    assert len(call.idempotency_key) == 32
 
 
 # ---------------------------------------------------------------------
@@ -734,7 +771,7 @@ def test_an_agent_step_approval_pause_reaches_the_pause_pair(tmp_path, monkeypat
         assert payload["kind"] == "approval"
         [item] = payload["items"]
         assert item["tool"] == "book_slot"
-        continuation = parse_continuation(payload["continuation"])
+        continuation = parse_continuation(payload["continuation"], secret=PAUSE_SECRET)
         assert continuation is not None  # MINTABLE — the resume has everything
         assert continuation.step_index == 0  # the agent step's index
         [call] = continuation.pending_calls
@@ -859,7 +896,7 @@ def test_a_second_consecutive_pause_step_pauses_again_on_the_resume(tmp_path, mo
         )
         assert first.outcome == OUTCOME_PAUSED
         raw = next(e.payload["continuation"] for e in first_events if e.kind.value == "pause_requested")
-        first_continuation = parse_continuation(raw)
+        first_continuation = parse_continuation(raw, secret=PAUSE_SECRET)
         assert first_continuation.step_index == 1  # the FIRST pause step
 
         resume_events: list = []
@@ -880,7 +917,7 @@ def test_a_second_consecutive_pause_step_pauses_again_on_the_resume(tmp_path, mo
         # pin. The honest chain: the second pause lands with ITS call.
         assert resumed.outcome == OUTCOME_PAUSED
         payload = next(e.payload for e in resume_events if e.kind.value == "pause_requested")
-        second_continuation = parse_continuation(payload["continuation"])
+        second_continuation = parse_continuation(payload["continuation"], secret=PAUSE_SECRET)
         assert second_continuation is not None
         assert second_continuation.step_index == 2  # the SECOND pause step
         [call] = second_continuation.pending_calls

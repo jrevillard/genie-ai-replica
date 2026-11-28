@@ -257,6 +257,13 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
         # ERROR naming the knob/server/tool), never the undeclared-source
         # refusal.
         server_scoped_sources=frozenset({McpToolSource.source_id}),
+        # The same declaration pattern for the approval fact: the MCP
+        # source's bindings are the approval ROUTE (the binding carries
+        # requires_approval onto the registration, the host's approval map
+        # below derives from them), so an approval entry on any other
+        # source — document, web — would register UNMARKED and dispatch
+        # UNAPPROVED; the loader refuses it.
+        approval_capable_sources=frozenset({McpToolSource.source_id}),
     )
     # The MCP source's record, built AFTER the loader's verdict: its
     # bindings resolve the USABLE server-scoped entries against the

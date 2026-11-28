@@ -720,3 +720,35 @@ describe('the pause lifetime knob', () => {
     expect(groupVars).toMatch(/^agent_pause_ttl: "86400"$/m);
   });
 });
+
+describe('the pause secret knob', () => {
+  let agentBlock;
+  let envDocumented;
+  let envJ2;
+  let groupVars;
+
+  beforeAll(() => {
+    const composeText = fs.readFileSync(COMPOSE_PATH, 'utf-8');
+    agentBlock = parseComposeServiceBlock(composeText, 'agent-service');
+    envDocumented = parseEnvTemplate(ENV_PATH).documented;
+    envJ2 = fs.readFileSync(ENV_J2_PATH, 'utf-8');
+    groupVars = fs.readFileSync(GROUP_VARS_PATH, 'utf-8');
+  });
+
+  test('AGENT_PAUSE_SECRET reaches the container fail-closed across the four deployment channels', () => {
+    // The four deployment channels move TOGETHER (the scheduler-knob
+    // pattern). The knob is FAIL-CLOSED by design: the EMPTY shipped
+    // default keeps the pause path dark — the core's mint and resume
+    // refuse naming AGENT_PAUSE_SECRET while it is unset, because an
+    // unsigned continuation is a forgeable client-held blob. The pins
+    // therefore assert the EMPTY default on every channel (not a value):
+    // a channel that ships a default value would silently turn the pause
+    // path on for venues that never chose a secret.
+    expect(agentBlock).toMatch(/- AGENT_PAUSE_SECRET=\$\{AGENT_PAUSE_SECRET:-\}/);
+    const documented = envDocumented.find((entry) => entry.name === 'AGENT_PAUSE_SECRET');
+    expect(documented).toBeDefined();
+    expect(documented.value).toBe('');
+    expect(envJ2).toMatch(/AGENT_PAUSE_SECRET=\{\{ agent_pause_secret \| default\(''\) \}\}/);
+    expect(groupVars).toMatch(/^agent_pause_secret: ""$/m);
+  });
+});

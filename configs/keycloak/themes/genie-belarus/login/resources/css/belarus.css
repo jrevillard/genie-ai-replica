@@ -55,9 +55,38 @@
 }
 
 /* Login ground — cornflower sky gradient over rushnik-tinted base, with the
-   belarus wave band anchored bottom. */
-.login-pf-page {
-  background:
-    url('../img/belarus-bottom-waves.svg') no-repeat center bottom / 100% auto,
-    linear-gradient(160deg, #f4f8ff 0%, #dfeaff 55%, #c7daff 100%);
+   belarus wave band anchored bottom. The parent paints its ground on
+   body.kc-theme-genie pseudo-elements, but the theme marker is stamped only
+   for a BASE theme (isBaseTheme is false for every child theme), so a child
+   must paint its own ground here, unscoped — this stylesheet only ever loads
+   under genie-belarus. */
+body#keycloak-bg {
+  background-color: #f4f8ff;
+}
+
+body#keycloak-bg::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  background-image: linear-gradient(160deg, #f4f8ff 0%, #dfeaff 55%, #c7daff 100%);
+}
+
+body#keycloak-bg::after {
+  content: '';
+  position: fixed;
+  inset: auto 0 0 0;
+  aspect-ratio: 1800 / 356;
+  z-index: -1;
+  background: url('../img/belarus-bottom-waves.svg') bottom / 100% auto no-repeat;
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+/* Below the two-column breakpoint the brand column folds above the form and
+   the card covers the band: it would show only as slivers at the sides. */
+@media (max-width: 1199px) {
+  body#keycloak-bg::after {
+    display: none;
+  }
 }

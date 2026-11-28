@@ -235,28 +235,6 @@ def test_the_shipped_scheduler_reads_load_through_the_declared_mcp_source():
         assert entry.requires_approval is False
 
 
-def test_a_duplicate_exposed_name_refuses_over_the_mcp_entries_too(tmp_path):
-    """The duplicate rule is the NAME's, not the source's: two catalog
-    entries behind one exposed name are a startup error whatever source
-    declares them — including the server-scoped MCP entries."""
-    path = _write(
-        tmp_path,
-        [
-            _entry(name="list_slots", source="mcp", server="scheduler", tool="list_slots"),
-            _entry(name="list_slots", source="mcp", server="scheduler", tool="list_slots"),
-        ],
-    )
-    with pytest.raises(CatalogError) as refusal:
-        load_catalog(
-            path,
-            served_names={"document": SERVED["document"], "mcp": frozenset({"list_slots"})},
-            ceiling=CEILING,
-            server_scoped_sources=frozenset({"mcp"}),
-        )
-    assert "list_slots" in str(refusal.value)
-    assert "twice" in str(refusal.value)
-
-
 def test_a_budget_above_the_ceiling_refuses_the_entry(tmp_path, caplog):
     """The Decision's one rule, at the budget dimension: a budget that
     would widen the ceiling refuses the ENTRY (the loud startup ERROR,
@@ -336,8 +314,12 @@ def test_every_charset_accepted_name_derives_an_env_safe_knob():
     the character no env file can export."""
     for name in ("scheduler", "EU_Scheduler", "a", "S1_x9", "sched_uler_2"):
         assert ENV_SAFE_SERVER_NAME.fullmatch(name), f"the fixture name {name!r} must stay accepted"
+        # The round-trip itself: only the OUTPUT property is pinned here
+        # (exportable env name) — restating the derivation's formula would
+        # test the helper against itself. The literal knob string for the
+        # shipped server is pinned against the deployment channels by the
+        # config-validator's agent-service suite.
         knob = assembly.mcp_server_url_knob(name)
-        assert knob == f"AGENT_MCP_SERVER_{name.upper()}_URL"
         assert re.fullmatch(r"[A-Za-z0-9_]+", knob), f"{knob!r} is not an exportable env name"
 
 

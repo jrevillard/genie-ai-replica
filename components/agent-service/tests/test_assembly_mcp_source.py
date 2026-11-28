@@ -17,13 +17,13 @@ import json
 import logging
 import os
 import socket
-import subprocess
-import sys
-import time
-from pathlib import Path
 
-import pytest
-from conftest import REQUIRED_KNOBS, FakeConceptSource, FakeMetadataSource, ScriptedLoopModel
+from conftest import (
+    REQUIRED_KNOBS,
+    FakeConceptSource,
+    FakeMetadataSource,
+    ScriptedLoopModel,
+)
 from fastapi.testclient import TestClient
 
 import app as app_module
@@ -34,39 +34,8 @@ from capabilities.contract import CallerContext, OperationBudget
 from capabilities.model import ModelTurn
 from tool_catalog import load_catalog
 
-COMPONENT_DIR = Path(__file__).resolve().parents[2] / "mock-scheduler"
-SERVER_PATH = COMPONENT_DIR / "server.py"
-
 CONTEXT = {"user_id": "u-1", "authorized_graph_names": ["GRAPH"]}
 BODY = {"question": "What slots are free?", "deadline_ms": 30000, "context": CONTEXT}
-
-
-@pytest.fixture()
-def scheduler_server():
-    """The scheduler mock as a subprocess on a free port, readiness bounded,
-    teardown unconditional — the mock's own wire fixture."""
-    with socket.socket() as picker:
-        picker.bind(("127.0.0.1", 0))
-        port = picker.getsockname()[1]
-    proc = subprocess.Popen(
-        [sys.executable, str(SERVER_PATH), "--host", "127.0.0.1", "--port", str(port)],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        cwd=str(COMPONENT_DIR),
-    )
-    try:
-        for _ in range(30):
-            try:
-                socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
-                break
-            except OSError:
-                time.sleep(0.2)
-        else:
-            raise AssertionError("mock scheduler never accepted a connection")
-        yield f"http://127.0.0.1:{port}/mcp"
-    finally:
-        proc.terminate()
-        proc.wait(timeout=10)
 
 
 def _entry(name, server="scheduler", tool=None):

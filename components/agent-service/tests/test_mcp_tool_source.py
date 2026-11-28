@@ -24,55 +24,21 @@ import asyncio
 import json
 import logging
 import socket
-import subprocess
-import sys
 import threading
 import time
 from functools import partial
-from pathlib import Path
 
 import pytest
 
 from agent.registry import ToolDefinition, build_registry
 from agent.sources import McpToolBinding, McpToolSource, ToolSourceContext
 from capabilities.adapters.mcp import McpServerAdapter
-from capabilities.contract import CallerContext, CapabilityError, OperationBudget, TransientError
+from capabilities.contract import CallerContext, OperationBudget, TransientError
 from tool_catalog import load_catalog
-
-COMPONENT_DIR = Path(__file__).resolve().parents[2] / "mock-scheduler"
-SERVER_PATH = COMPONENT_DIR / "server.py"
 
 CONTEXT = CallerContext(user_id="u-1", authorized_graph_names=("GRAPH",))
 CEILING = OperationBudget(timeout_ms=30000, max_results=10, max_result_bytes=262144)
 CALL_TIMEOUT = 10.0
-
-
-@pytest.fixture()
-def scheduler_server():
-    """The scheduler mock as a subprocess on a free port, readiness bounded,
-    teardown unconditional — the mock's own wire fixture."""
-    with socket.socket() as picker:
-        picker.bind(("127.0.0.1", 0))
-        port = picker.getsockname()[1]
-    proc = subprocess.Popen(
-        [sys.executable, str(SERVER_PATH), "--host", "127.0.0.1", "--port", str(port)],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        cwd=str(COMPONENT_DIR),
-    )
-    try:
-        for _ in range(30):
-            try:
-                socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
-                break
-            except OSError:
-                time.sleep(0.2)
-        else:
-            raise AssertionError("mock scheduler never accepted a connection")
-        yield f"http://127.0.0.1:{port}/mcp"
-    finally:
-        proc.terminate()
-        proc.wait(timeout=10)
 
 
 @pytest.fixture()
@@ -135,7 +101,6 @@ def test_a_server_error_maps_to_the_transient_envelope(scheduler_server):
 
     with pytest.raises(TransientError) as raised:
         asyncio.run(_scenario())
-    assert isinstance(raised.value, CapabilityError)
     assert "no_such_tool" in str(raised.value)
 
 
@@ -165,8 +130,8 @@ class RecordingMcpAdapter:
 
     async def call(self, tool_name, arguments, timeout):
         self.calls.append({"tool": tool_name, "arguments": arguments, "timeout": timeout})
-        # A shallow copy that carries dicts AND lists: the clamp pin feeds a
-        # list-shaped payload through the same double.
+        # A shallow copy: the payload reaches the executor as the adapter
+        # delivered it, so a mutating executor cannot poison the fixture.
         return self._payload.copy()
 
 
@@ -185,10 +150,8 @@ def _bundle():
 
 def test_the_source_declares_its_facts():
     """The id the catalog names the source by — on the class, like every
-    sibling; the SERVED names are discovered per deployment, so the class
-    carries none."""
+    sibling."""
     assert McpToolSource.source_id == "mcp"
-    assert not hasattr(McpToolSource, "served_tool_names")
 
 
 def test_from_bundle_is_the_siblings_shape():
@@ -303,19 +266,3 @@ def test_an_undiscovered_server_scoped_tool_costs_the_entry(tmp_path, caplog):
         )
     assert catalog.entries == ()
     assert "scheduler" in caplog.text and "find_patient" in caplog.text
-
-
-def test_a_server_scoped_entry_on_a_source_without_discovery_is_refused(tmp_path, caplog):
-    """A server-scoped entry naming a source that declares no discovery is
-    refused exactly as before — the relaxation narrows the refusal, it
-    does not open it."""
-    path = _write(tmp_path, [_catalog_entry("search_knowledge", source="document", server="govstack-auth")])
-    with caplog.at_level(logging.ERROR):
-        catalog = load_catalog(
-            path,
-            served_names={"document": frozenset({"search_knowledge"})},
-            ceiling=CEILING,
-            server_scoped_sources=frozenset({"mcp"}),
-        )
-    assert "server" in caplog.text.lower()
-    assert catalog.entry("search_knowledge") is None

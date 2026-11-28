@@ -17,17 +17,92 @@ function notReady(reason) {
   return err;
 }
 
+/**
+ * The list endpoint's body → the items it carries.
+ *
+ * The endpoint returns { items: [...], next_cursor } — unwrap it. (Returning
+ * the raw body made the store call .forEach on an object, which threw inside
+ * fetchRepos' try/catch and silently left the dashboard lanes empty:
+ * "Repositories 0" no matter what existed.) The legacy array shape and the
+ * empty answer are the two other shapes it really occurs in.
+ *
+ * ONE unwrapping for both readers of the list (the first load and the
+ * dashboard's conditional poll) — a second copy would drift.
+ */
+function unwrapItems(body) {
+  if (body && Array.isArray(body.items)) return body.items;
+  if (Array.isArray(body)) return body; // legacy array shape
+  return [];
+}
+
+/**
+ * The validators this client holds, per list URL (#2193).
+ *
+ * The ETag is an HTTP concern — a response header — so the HTTP boundary
+ * keeps it: not the store (whose state can be reset under it) and not the
+ * component (whose lifetime is shorter than the answer's).
+ */
+const listValidators = new Map();
+
+/** The validator a response carried, or null (axios lower-cases the names). */
+function readValidator(res) {
+  return (res && res.headers && res.headers.etag) || null;
+}
+
+function rememberValidator(url, res) {
+  const etag = readValidator(res);
+  if (etag) listValidators.set(url, etag);
+  return etag;
+}
+
 const repoOkfService = {
   async list({ stage = 'all' } = {}) {
-    const res = await httpService.get(`/okf/repos?lifecycle=${encodeURIComponent(stage)}`);
-    const body = res && res.data;
-    // The list endpoint returns { items: [...], next_cursor } — unwrap it.
-    // (Returning the raw body made the store call .forEach on an object,
-    // which threw inside fetchRepos' try/catch and silently left the
-    // dashboard lanes empty: "Repositories 0" no matter what existed.)
-    if (body && Array.isArray(body.items)) return body.items;
-    if (Array.isArray(body)) return body; // legacy array shape
-    return [];
+    const url = `/okf/repos?lifecycle=${encodeURIComponent(stage)}`;
+    const res = await httpService.get(url);
+    // The answer's validator is kept: the next conditional read of THIS
+    // list can revalidate against it instead of shipping the body again.
+    rememberValidator(url, res);
+    return unwrapItems(res && res.data);
+  },
+
+  /**
+   * The CONDITIONAL list — the dashboard poll's path (#2193).
+   *
+   * The list route answers a matched validator with 304 and NO body
+   * (okf-server's explicit conditional GET — express's own freshness check
+   * never fires in that service). The client therefore has to (a) send the
+   * validator it holds, and (b) read a 304 as an ANSWER: axios rejects
+   * anything outside 2xx by default, so the 304 is resolved explicitly.
+   *
+   * The CONTENT HASH is the server's own ETag over the body it sends: the
+   * same validator means the same body, so the cards cannot have changed
+   * and the caller can skip the commit (and the re-render with it).
+   *
+   * `revalidate: false` is the CALLER's answer to "do I already have this
+   * list?" — a store with nothing must not revalidate, because a 304
+   * carries no body to show.
+   *
+   * @param {{stage?: string, revalidate?: boolean}} [opts]
+   * @returns {Promise<{notModified: boolean, items: Array, validator: string|null}>}
+   */
+  async listConditional({ stage = 'all', revalidate = true } = {}) {
+    const url = `/okf/repos?lifecycle=${encodeURIComponent(stage)}`;
+    const options = {
+      validateStatus: (status) => (status >= 200 && status < 300) || status === 304
+    };
+    const validator = revalidate ? listValidators.get(url) || null : null;
+    if (validator) options.headers = { 'If-None-Match': validator };
+    const res = await httpService.get(url, {}, options);
+    const etag = readValidator(res);
+    if (res && res.status === 304) {
+      return { notModified: true, items: [], validator };
+    }
+    rememberValidator(url, res);
+    return {
+      notModified: Boolean(validator && etag && etag === validator),
+      items: unwrapItems(res && res.data),
+      validator: etag
+    };
   },
 
   async get(repoId) {

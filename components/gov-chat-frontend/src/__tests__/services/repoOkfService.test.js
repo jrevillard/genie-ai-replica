@@ -45,6 +45,114 @@ describe('repoOkfService', () => {
     });
   });
 
+  // #2193 — the CONDITIONAL list. The dashboard polls the repository list
+  // every few seconds; the server answers a matched validator with 304 and
+  // NO body (#2191's explicit conditional GET), so the poll must be able to
+  // (a) send the validator it holds, and (b) treat a 304 as an ANSWER, not
+  // an error — axios rejects anything outside 2xx by default.
+  describe('listConditional (#2193)', () => {
+    it('sends NO validator on the first read, and returns the items + the validator', async () => {
+      mockGet.mockResolvedValue({
+        status: 200,
+        data: { items: [{ repo_id: 'a' }] },
+        headers: { etag: 'W/"abc"' }
+      });
+      const res = await repoOkfService.listConditional({ stage: 'all' });
+      expect(res.notModified).toBe(false);
+      expect(res.items).toEqual([{ repo_id: 'a' }]);
+      expect(res.validator).toBe('W/"abc"');
+      const options = mockGet.mock.calls[0][2];
+      expect(options.headers).toBeUndefined();
+    });
+
+    it('the validator the FIRST answer carried is the one the next read sends', async () => {
+      // The ETag is an HTTP concern, so the HTTP boundary keeps it: the
+      // mount's load primes the poll's revalidation.
+      mockGet.mockResolvedValue({
+        status: 200,
+        data: { items: [{ repo_id: 'a' }] },
+        headers: { etag: 'W/"abc"' }
+      });
+      await repoOkfService.list({ stage: 'all' });
+      mockGet.mockResolvedValue({ status: 304, data: '', headers: {} });
+      const res = await repoOkfService.listConditional({ stage: 'all' });
+      expect(res.notModified).toBe(true);
+      const options = mockGet.mock.calls[1][2];
+      expect(options.headers['If-None-Match']).toBe('W/"abc"');
+    });
+
+    it('a caller that does NOT revalidate sends no validator', async () => {
+      // A store with nothing must not revalidate: a 304 carries no body.
+      mockGet.mockResolvedValue({
+        status: 200,
+        data: { items: [{ repo_id: 'a' }] },
+        headers: { etag: 'W/"abc"' }
+      });
+      await repoOkfService.list({ stage: 'all' });
+      mockGet.mockResolvedValue({ status: 200, data: { items: [] }, headers: { etag: 'W/"abc"' } });
+      await repoOkfService.listConditional({ stage: 'all', revalidate: false });
+      const options = mockGet.mock.calls[1][2];
+      expect(options.headers).toBeUndefined();
+    });
+
+    it('a 304 is RESOLVED, never rejected (axios rejects anything outside 2xx)', async () => {
+      mockGet.mockResolvedValue({ status: 304, data: '', headers: {} });
+      const options = await repoOkfService.listConditional({ stage: 'all' });
+      expect(options).toBeTruthy();
+      const passed = mockGet.mock.calls[0][2];
+      expect(passed.validateStatus(304)).toBe(true);
+      expect(passed.validateStatus(200)).toBe(true);
+      expect(passed.validateStatus(500)).toBe(false);
+    });
+
+    it('the CONTENT HASH: a 200 carrying the same ETag is "not modified"', async () => {
+      // The server's ETag is a hash of the body it sends. The same
+      // validator means the same body — the cards cannot change, so the
+      // caller skips the commit (and the re-render with it).
+      mockGet.mockResolvedValue({
+        status: 200,
+        data: { items: [{ repo_id: 'a' }] },
+        headers: { etag: 'W/"abc"' }
+      });
+      await repoOkfService.list({ stage: 'all' });
+      mockGet.mockResolvedValue({
+        status: 200,
+        data: { items: [{ repo_id: 'a' }] },
+        headers: { etag: 'W/"abc"' }
+      });
+      const res = await repoOkfService.listConditional({ stage: 'all' });
+      expect(res.notModified).toBe(true);
+    });
+
+    it('a 200 with a DIFFERENT ETag is a change', async () => {
+      mockGet.mockResolvedValue({
+        status: 200,
+        data: { items: [{ repo_id: 'a' }] },
+        headers: { etag: 'W/"abc"' }
+      });
+      await repoOkfService.list({ stage: 'all' });
+      mockGet.mockResolvedValue({
+        status: 200,
+        data: { items: [{ repo_id: 'b' }] },
+        headers: { etag: 'W/"def"' }
+      });
+      const res = await repoOkfService.listConditional({ stage: 'all' });
+      expect(res.notModified).toBe(false);
+      expect(res.validator).toBe('W/"def"');
+      expect(res.items).toEqual([{ repo_id: 'b' }]);
+    });
+
+    it('a response with NO ETag is a change, and carries no validator', async () => {
+      // A server that does not stamp a validator answers 200 every time —
+      // the poll must read that as "no idea", not as "unchanged".
+      mockGet.mockResolvedValue({ status: 200, data: { items: [] }, headers: {} });
+      const res = await repoOkfService.listConditional({ stage: 'all' });
+      expect(res.notModified).toBe(false);
+      expect(res.validator).toBeNull();
+      expect(res.items).toEqual([]);
+    });
+  });
+
   describe('get', () => {
     it('uses /okf/repos/:id (no /api prefix)', async () => {
       mockGet.mockResolvedValue({ data: { repo_id: 'r-1' } });

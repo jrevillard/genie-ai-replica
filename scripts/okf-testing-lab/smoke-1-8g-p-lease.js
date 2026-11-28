@@ -27,35 +27,14 @@
  * the clone is deleted when the proof ends.
  */
 
-const fs = require('fs');
-const http = require('http');
-const https = require('https');
 const path = require('path');
 const { execSync } = require('child_process');
+// The shared harness — the ROPC enable/revert dance (a security-relevant
+// sequence) lives there, once. See lib/harness.js.
+const { loadEnv, req, j, sleep, mintToken, createChecker } = require('./lib/harness');
 
 const ROOT = path.resolve(__dirname, '..', '..');
-const envFile = path.join(ROOT, '.env');
-const fromFile = fs.existsSync(envFile)
-  ? Object.fromEntries(
-      fs
-        .readFileSync(envFile, 'utf8')
-        .split('\n')
-        .map((l) => l.replace(/\r$/, ''))
-        .filter((l) => l && !l.trim().startsWith('#') && l.includes('='))
-        .map((l) => {
-          const i = l.indexOf('=');
-          return [
-            l.slice(0, i).trim(),
-            l
-              .slice(i + 1)
-              .trim()
-              .replace(/^["']|["']$/g, '')
-          ];
-        })
-    )
-  : {};
-const env = { ...fromFile };
-for (const [k, v] of Object.entries(process.env)) if (env[k] === undefined) env[k] = v;
+const env = loadEnv(ROOT);
 
 const API = process.env.SMOKE_API || env.SMOKE_API || 'https://localhost';
 const AUTH = process.env.SMOKE_AUTH || env.SMOKE_AUTH || env.KEYCLOAK_PUBLIC_URL || env.KEYCLOAK_INTERNAL_URL;
@@ -65,105 +44,8 @@ const OKF_CONTAINER = process.env.SMOKE_OKF_CONTAINER || 'main-okf-server-1';
 const ARANGO_CONTAINER = process.env.SMOKE_ARANGO_CONTAINER || 'main-arango-vector-db-1';
 let REPO = process.argv[2];
 
-let failures = 0;
-const check = (id, ok, detail) => {
-  if (!ok) failures += 1;
-  console.log(`  ${ok ? 'PASS' : 'FAIL'} ${id}: ${detail}`);
-};
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-function req(method, url, { token, form, json } = {}) {
-  return new Promise((res, rej) => {
-    const u = new URL(url);
-    const lib = u.protocol === 'https:' ? https : http;
-    const body = form ? new URLSearchParams(form).toString() : json ? JSON.stringify(json) : null;
-    const r = lib.request(
-      {
-        method,
-        hostname: u.hostname,
-        port: u.port || (u.protocol === 'https:' ? 443 : 80),
-        path: u.pathname + u.search,
-        rejectUnauthorized: false,
-        headers: {
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          ...(body
-            ? {
-                'Content-Type': form ? 'application/x-www-form-urlencoded' : 'application/json',
-                'Content-Length': Buffer.byteLength(body)
-              }
-            : {})
-        }
-      },
-      (rs) => {
-        let d = '';
-        rs.on('data', (c) => (d += c));
-        rs.on('end', () => res({ status: rs.statusCode, body: d }));
-      }
-    );
-    r.on('error', rej);
-    if (body) r.write(body);
-    r.end();
-  });
-}
-const j = (r) => {
-  try {
-    return JSON.parse(r.body);
-  } catch {
-    return { raw: String(r.body || '').slice(0, 300) };
-  }
-};
-
-async function mintToken() {
-  const tok = j(
-    await req('POST', `${AUTH}/realms/master/protocol/openid-connect/token`, {
-      form: {
-        client_id: 'admin-cli',
-        username: env.KEYCLOAK_ADMIN || 'admin',
-        password: env.KEYCLOAK_ADMIN_PASSWORD,
-        grant_type: 'password'
-      }
-    })
-  );
-  const at = tok.access_token;
-  if (!at) throw new Error('master token: ' + JSON.stringify(tok).slice(0, 200));
-  await req('POST', `${AUTH}/admin/realms/genie/users`, {
-    token: at,
-    json: {
-      username: SMOKE_USER,
-      email: SMOKE_USER + '@example.invalid',
-      emailVerified: true,
-      firstName: 'Smoke',
-      lastName: 'Lease',
-      enabled: true,
-      credentials: [{ type: 'password', value: SMOKE_PW, temporary: false }]
-    }
-  });
-  const uid = j(
-    await req('GET', `${AUTH}/admin/realms/genie/users?username=${SMOKE_USER}&exact=true`, { token: at })
-  )[0].id;
-  const role = j(await req('GET', `${AUTH}/admin/realms/genie/roles/tools-admin`, { token: at }));
-  await req('POST', `${AUTH}/admin/realms/genie/users/${uid}/role-mappings/realm`, { token: at, json: [role] });
-  const cu = j(await req('GET', `${AUTH}/admin/realms/genie/clients?clientId=genie-app`, { token: at }))[0].id;
-  const clientFull = j(await req('GET', `${AUTH}/admin/realms/genie/clients/${cu}`, { token: at }));
-  const wasOn = !!clientFull.directAccessGrantsEnabled;
-  await req('PUT', `${AUTH}/admin/realms/genie/clients/${cu}`, {
-    token: at,
-    json: { ...clientFull, directAccessGrantsEnabled: true }
-  });
-  await sleep(800);
-  const ut = j(
-    await req('POST', `${AUTH}/realms/genie/protocol/openid-connect/token`, {
-      form: { grant_type: 'password', client_id: 'genie-app', username: SMOKE_USER, password: SMOKE_PW }
-    })
-  );
-  // REVERT — non-negotiable, even on the failure path.
-  await req('PUT', `${AUTH}/admin/realms/genie/clients/${cu}`, {
-    token: at,
-    json: { ...clientFull, directAccessGrantsEnabled: wasOn }
-  });
-  if (!ut.access_token) throw new Error('mint failed: ' + JSON.stringify(ut).slice(0, 300));
-  return ut.access_token;
-}
+const checker = createChecker();
+const check = checker.check;
 
 /**
  * Plant a lease on the repository document. The store is the only place a
@@ -198,7 +80,13 @@ function instanceId() {
     process.exit(2);
   }
   console.log(`smoke-1-8g-p-lease — the topic-link lease on ${REPO}\n`);
-  const T = await mintToken();
+  const T = await mintToken({
+    auth: AUTH,
+    user: SMOKE_USER,
+    password: SMOKE_PW,
+    env,
+    lastName: 'Lease'
+  });
 
   // A published repository is read-only; the clone is a writable draft with
   // the same concepts, and it is deleted when the proof ends.
@@ -235,8 +123,10 @@ function instanceId() {
 
   const del = await req('DELETE', `${API}/api/okf/repos/${REPO}`, { token: T });
   console.log(`  cleanup: DELETE the clone -> ${del.status}`);
-  console.log(`\n${failures === 0 ? 'LEASE PROOF OK' : 'LEASE PROOF FAILED'} (${failures} failing check(s))`);
-  process.exit(failures === 0 ? 0 : 1);
+  console.log(
+    `\n${checker.failures === 0 ? 'LEASE PROOF OK' : 'LEASE PROOF FAILED'} (${checker.failures} failing check(s))`
+  );
+  process.exit(checker.failures === 0 ? 0 : 1);
 })().catch((e) => {
   console.error('FATAL', e && e.message);
   process.exit(1);

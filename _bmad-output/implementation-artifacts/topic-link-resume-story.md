@@ -406,11 +406,16 @@ And the findings that were left alone, with the reason:
   batch against a pass that spends one to three hours in the assistant —
   milliseconds for a signature change that ripples through an exported
   contract and its tests.
-- **The two new harnesses keep their own copies of the harness helpers.**
-  The directory's convention is standalone scripts, and the duplication
-  includes the ROPC enable/revert dance that a shared module would own.
-  The pre-existing third copy would remain either way, so the extraction is
-  a separate, wider piece of work.
+- **The two new harnesses now share ONE harness**
+  (`scripts/okf-testing-lab/lib/harness.js`). The ROPC enable/revert dance
+  is a SECURITY-RELEVANT sequence — the realm's password grant is switched
+  on for one token and switched off again immediately after — and a copy
+  that forgets the revert leaves the realm open (the repo already carries a
+  one-shot verifier for exactly that gap,
+  `scripts/okf-testing-lab/ropc-verify-revert.js`). The dance lives in one
+  place now; each script keeps its own constants and its harness-specific
+  helpers (the lease planting, the container kill). Both proofs were re-run
+  on the local build after the extraction.
 - **`progressState` stays.** No caller passes it, so the spreads are no-ops
   — but it predates this wave, and it is the pass's option surface.
 

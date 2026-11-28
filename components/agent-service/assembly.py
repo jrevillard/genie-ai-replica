@@ -22,6 +22,7 @@ from capabilities.adapters.env_config import (
     RerankingConfig,
 )
 from capabilities.adapters.httpx import HttpxTransport
+from capabilities.adapters.mcp import McpServerAdapter
 from capabilities.adapters.okf import OkfAdapter
 from capabilities.adapters.tei_embedding import TeiEmbeddingAdapter
 from capabilities.adapters.tei_reranking import TeiRerankingAdapter
@@ -207,6 +208,39 @@ def build_web_search_port(env=None, transport=None) -> WebSearchPort | None:
         searxng_url,
         transport=transport if transport is not None else HttpxTransport(ModelEndpointConfig.load(env).tls_verify),
     )
+
+
+MCP_DISCOVERY_TIMEOUT_SECONDS = 10.0
+"""The discovery bound: one list_tools round-trip at startup. A discovery
+call runs once per server per process; the cataloged tools' OWN bound is
+the operation budget, applied per call by the executor."""
+
+
+def mcp_server_url_knob(server_name: str) -> str:
+    """The environment knob that names an MCP server's URL: one knob per
+    server, derived from the name the catalog's ``server`` field carries."""
+    return f"AGENT_MCP_SERVER_{server_name.upper()}_URL"
+
+
+def build_mcp_server_adapter(env=None, *, server_name: str) -> McpServerAdapter | None:
+    """The MCP server's adapter, or ``None`` when the deployment names no
+    URL for it.
+
+    The knob (``AGENT_MCP_SERVER_<SERVER>_URL`` —
+    :func:`mcp_server_url_knob`) is the deployment's own declaration that
+    THIS server participates: unset or blank = the server is not deployed
+    HERE, and the caller costs the catalog entries that name it (the loud
+    ERROR naming the knob — never a refusal: the catalog file is mounted
+    into every agent-enabled venue, and one missing mock must not take a
+    whole deployment's run surface down). The URL is validated no further:
+    a wrong one is a discovery failure, and the discovery costs the
+    entries loudly too.
+    """
+    source = os.environ if env is None else env
+    url = str(source.get(mcp_server_url_knob(server_name), "")).strip()
+    if not url:
+        return None
+    return McpServerAdapter(server_name, url, MCP_DISCOVERY_TIMEOUT_SECONDS)
 
 
 def build_stateless_adapters(env=None) -> StatelessAdapters:

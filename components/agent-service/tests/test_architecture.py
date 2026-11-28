@@ -143,7 +143,6 @@ IO_LIBRARIES_NOT_YET_IMPORTED = (
     "uvicorn",
     "sqlite3",
     "redis",
-    "mcp",
     "openai",
     "subprocess",
 )

@@ -164,6 +164,7 @@ def load_catalog(
     served_names: Mapping[str, frozenset[str]],
     ceiling: OperationBudget,
     egress_capable_sources: frozenset[str] = frozenset(),
+    server_scoped_sources: frozenset[str] = frozenset(),
 ) -> ToolCatalog:
     """The catalog at ``path``, validated against the declared sources.
 
@@ -172,16 +173,20 @@ def load_catalog(
     budget ceiling: an entry's budget may TIGHTEN it, never widen it.
     ``egress_capable_sources`` names the sources that DECLARE the PII
     egress path — an open-web entry on any other source is refused.
+    ``server_scoped_sources`` names the sources that DECLARE server-scoped
+    discovery — the MCP source, whose served names ARE its startup
+    discovery.
 
     Raises :class:`CatalogError` for the defects that fail the whole
     file: a duplicate exposed name (the model would see an ambiguity)
     and a file that is missing, unreadable or not the declared shape.
 
     EVERY per-entry defect costs the ENTRY, not the catalog: an
-    undeclared source, a server-scoped tool, a required scope, a write,
-    an approval, an open-web egress whose source declares no PII egress
-    path, and a budget that would WIDEN the ceiling — a loud startup
-    ERROR names each and the tool is absent.
+    undeclared source, a server-scoped tool on a source that declares no
+    discovery, a server-scoped tool startup discovery did not serve, a
+    required scope, a write, an approval, an open-web egress whose source
+    declares no PII egress path, and a budget that would WIDEN the
+    ceiling — a loud startup ERROR names each and the tool is absent.
     The catalog still loads, and the deployment's other tools keep
     working.
 
@@ -211,7 +216,7 @@ def load_catalog(
                 "a duplicate exposed name is a startup error"
             )
         seen.add(entry.name)
-        refusal = _refusal(entry, served_names, egress_capable_sources)
+        refusal = _refusal(entry, served_names, egress_capable_sources, server_scoped_sources)
         if refusal is None and entry.budget is not None:
             refusal = _check_budget(entry, ceiling)
         if refusal is not None:
@@ -243,16 +248,20 @@ def _refusal(
     entry: CatalogEntry,
     served_names: Mapping[str, frozenset[str]],
     egress_capable_sources: frozenset[str],
+    server_scoped_sources: frozenset[str],
 ) -> str | None:
     """Why this entry cannot be served HERE, or ``None`` when it can.
 
     Every reason is a fact about THIS deployment's capabilities, not about
     the file's shape: an entry that names a source this deployment does
-    not declare, a server-scoped tool (no MCP source yet), a required
-    scope (the enforcement lands with the identity slice), a write or an
-    approval (no approval path yet), and an open-web egress whose source
-    does not DECLARE the PII egress path. The tool is ABSENT rather than
-    served unenforced. An open_web entry is honoured only when its source
+    not declare, a server-scoped tool on a source that declares no
+    discovery, a server-scoped tool the startup discovery did not serve,
+    a required scope (the enforcement lands with the identity slice), a
+    write or an approval (no approval path yet), and an open-web egress
+    whose source does not DECLARE the PII egress path. The tool is ABSENT
+    rather than served unenforced. A server-scoped entry is honoured only
+    on a source that declares the discovery AND only for a tool that
+    discovery SERVED; an open_web entry is honoured only when its source
     declares that path (the adapter carries the Server-Side Tools rule);
     a source that declares none is refused here, and an UNDECLARED source
     takes the undeclared-source refusal above.
@@ -263,7 +272,13 @@ def _refusal(
             f"(declared: {', '.join(sorted(served_names))})"
         )
     if entry.server is not None or entry.tool is not None:
-        return "it is a server-scoped tool: no MCP source is deployed yet"
+        if entry.source not in server_scoped_sources:
+            return "it is a server-scoped tool: no MCP source is deployed yet"
+        if entry.name not in served_names[entry.source]:
+            return (
+                f"it names server {entry.server!r} / tool {entry.tool!r}, which the source's startup "
+                "discovery did not serve"
+            )
     if entry.scopes:
         return (
             f"it requires scopes ({', '.join(entry.scopes)}): the identity slice that enforces them "

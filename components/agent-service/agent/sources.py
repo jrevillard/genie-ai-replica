@@ -315,6 +315,123 @@ def _make_web_search_executor(port: WebSearchPort, budget: OperationBudget):
     return execute
 
 
+class McpToolAdapter(Protocol):
+    """The face of the leaf adapter a binding holds.
+
+    The MCP adapter (``capabilities/adapters/mcp.py``) is the leaf that
+    imports the ``mcp`` SDK; this protocol is what the source sees of it —
+    one call, the served tool's name, the model's arguments and the bound
+    in seconds. The source imports no ``mcp`` symbol.
+    """
+
+    async def call(self, tool_name: str, arguments: dict, timeout: float) -> dict: ...
+
+
+@dataclass(frozen=True)
+class McpToolBinding:
+    """One catalog-declared MCP tool, resolved against its server's
+    discovery: the model-facing definition (the exposed name, the served
+    description and schema), the SERVED tool name on the server, and the
+    adapter that reaches it.
+
+    ``requires_approval`` is the direct-construction guard's surface: the
+    host never sets it (the loader refuses approval entries upstream, so
+    only usable entries become bindings), and a source handed one raises
+    — no approval path is deployed, and plan-2's pause machinery is the
+    only thing that may light writes.
+    """
+
+    definition: ToolDefinition
+    tool: str
+    adapter: McpToolAdapter
+    requires_approval: bool = False
+
+
+class McpToolSource:
+    """The MCP source: the catalog's door to the discovered MCP servers.
+
+    The ``WebSearchToolSource`` shape: the deployment's fact ON THE CLASS
+    (the id the catalog names it by), the per-tool budget override map, no
+    preparation leg. What differs is where the tools come from: the
+    bindings are RESOLVED, not static — the host discovers the servers at
+    startup, resolves the catalog's server-scoped entries against the
+    discovery, and hands this source the factory that yields the resolved
+    bindings. The served names are discovered per deployment, so the class
+    carries no ``served_tool_names`` (the host's ``DeclaredSource`` record
+    carries them).
+
+    The adapter carries no caller identity (the call passes the arguments
+    and the bound, nothing else — ``context`` and ``bearer`` arrive with
+    ``tools()`` like every sibling and are not forwarded), and the served
+    schema IS the arguments' contract: a model that ignores it gets the
+    server's refusal mapped onto the structured error envelope, and reacts.
+    """
+
+    source_id = "mcp"
+
+    def __init__(
+        self,
+        adapter_factory: Callable[[], Sequence[McpToolBinding]],
+        operation_budget: OperationBudget,
+        *,
+        budgets: dict[str, OperationBudget] | None = None,
+    ) -> None:
+        self._adapter_factory = adapter_factory
+        self._operation_budget = operation_budget
+        self._budgets = budgets or {}
+
+    def _budget_for(self, name: str) -> OperationBudget:
+        """One tool's bound: the catalog's override when it declares one,
+        the deployment's ceiling otherwise (the siblings' rule)."""
+        return self._budgets.get(name, self._operation_budget)
+
+    @classmethod
+    def from_bundle(
+        cls,
+        adapter_factory: Callable[[], Sequence[McpToolBinding]],
+        bundle: ToolSourceContext,
+        *,
+        budgets: dict[str, OperationBudget] | None = None,
+    ) -> "McpToolSource":
+        """The siblings' one construction home: the factory positional
+        first (the host's ``DeclaredSource.build`` pre-binds it with
+        ``partial``), the bundle's ceiling, the catalog's budget map on the
+        keyword. The bundle carries no preparation leg and no sinks here —
+        an MCP tool is called as the model wrote it, bounded by the
+        budget."""
+        return cls(adapter_factory, bundle.operation_budget, budgets=budgets)
+
+    def tools(self, context: CallerContext, bearer: str | None) -> Sequence[tuple[ToolDefinition, ToolExecutor]]:
+        """The resolved bindings, bound to THIS request's budget."""
+        bindings = tuple(self._adapter_factory())
+        approval = [binding.definition.name for binding in bindings if binding.requires_approval]
+        if approval:
+            # A guard the real path cannot reach (the loader refuses
+            # approval entries upstream, so the host builds no such
+            # binding): a source handed one refuses it by name rather
+            # than offer an unenforceable write.
+            raise ValueError(
+                f"the MCP source was handed an approval tool ({', '.join(sorted(approval))}): the loader refuses "
+                "requires_approval entries upstream and no approval path is deployed"
+            )
+        return tuple(
+            (binding.definition, _make_mcp_executor(binding, self._budget_for(binding.definition.name)))
+            for binding in bindings
+        )
+
+
+def _make_mcp_executor(binding: McpToolBinding, budget: OperationBudget):
+
+    async def execute(arguments: dict) -> dict:
+        # The bound is the budget's: the wire call cannot outlive the
+        # dispatch's timeout (ADR agentic-005 §4). The arguments are the
+        # model's, validated by the SERVED schema on the server — its
+        # refusal comes back as the structured transient envelope.
+        return await binding.adapter.call(binding.tool, arguments, budget.timeout_ms / 1000)
+
+    return execute
+
+
 def _make_search_executor(
     port: DocumentCapabilityPort,
     context: CallerContext,

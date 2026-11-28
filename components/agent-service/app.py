@@ -29,6 +29,7 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from functools import partial
+from pathlib import Path
 from typing import Literal
 
 import fastapi
@@ -45,12 +46,13 @@ from agent.orchestrator import (
     RequestOrchestrator,
     build_preparer_factory,
 )
-from agent.sources import DocumentToolSource, WebSearchToolSource
+from agent.registry import ToolDefinition
+from agent.sources import DocumentToolSource, McpToolBinding, McpToolSource, WebSearchToolSource
 from agent.version_record import IMPLEMENTATION_VERSION
-from assembly import build_stateless_adapters, build_web_search_port
+from assembly import build_mcp_server_adapter, build_stateless_adapters, build_web_search_port, mcp_server_url_knob
 from capabilities.adapters.httpx import HttpxTransport
 from capabilities.adapters.vllm import VllmModelClient
-from capabilities.contract import CallerContext
+from capabilities.contract import CallerContext, TransientError
 from lane import AdmissionLane
 from noagent.config import NoAgentConfig
 from tool_catalog import DeclaredSource, build_tool_source_factory, load_catalog
@@ -223,11 +225,37 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
         return sources
 
     sources = declared_sources(port_factory)
+    # The MCP source's discovery fact, read BEFORE the loader's verdict:
+    # the catalog's server-scoped entries are validated against the names
+    # the startup discovery resolved (the lifespan's cache; an empty cache
+    # — no discovery run — resolves nothing, and every server-scoped entry
+    # costs itself).
+    mcp_served = _mcp_discovered_names(env, _MCP_DISCOVERY)
     catalog = load_catalog(
         catalog_path,
-        served_names={source.source_id: source.served_tool_names for source in sources},
+        served_names={source.source_id: source.served_tool_names for source in sources}
+        | {McpToolSource.source_id: mcp_served},
         ceiling=orchestrator_config.operation_budget,
         egress_capable_sources=frozenset(source.source_id for source in sources if source.honours_open_web_egress),
+        # The MCP source is the one source that DECLARES server-scoped
+        # discovery; it is declared on every deployment, so an entry
+        # naming it with an un-discovered tool costs the ENTRY (the loud
+        # ERROR naming the knob/server/tool), never the undeclared-source
+        # refusal.
+        server_scoped_sources=frozenset({McpToolSource.source_id}),
+    )
+    # The MCP source's record, built AFTER the loader's verdict: its
+    # bindings resolve the USABLE server-scoped entries against the
+    # discovery, so an entry the loader refused (an approval, an
+    # un-discovered tool) never becomes a binding — the loader is the one
+    # filter, and the source's approval guard stays the direct-path backstop.
+    bindings = _mcp_bindings(env, _MCP_DISCOVERY, catalog)
+    sources = sources + (
+        DeclaredSource(
+            source_id=McpToolSource.source_id,
+            served_tool_names=frozenset(binding.definition.name for binding in bindings),
+            build=partial(McpToolSource.from_bundle, lambda: bindings),
+        ),
     )
     tool_source_factory = build_tool_source_factory(catalog=catalog, declared_sources=sources)
 
@@ -243,6 +271,153 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
 
 
 _RUNTIME: RequestOrchestrator | None = None
+
+# The MCP discovery cache: the lifespan's startup pass fills it (the run
+# surface's assembly is SYNC and built lazily inside a running loop, where
+# ``asyncio.run`` is a RuntimeError — the discovery is the one async piece,
+# so it runs in the lifespan and the assembly reads the cache). One server
+# name → the served tool map it answered ({name: {description, parameters}}).
+_MCP_DISCOVERY: dict[str, dict[str, dict]] = {}
+
+
+def _raw_catalog_tools(env) -> tuple[dict, ...]:
+    """The catalog file's raw tools, or ``()`` when the knob is unset or
+    the file is missing, unreadable or not JSON.
+
+    The READER of the MCP entries' facts (which servers to discover, which
+    exposed names the discovery resolved). The LOADER is the verdict on
+    the same file; this read only feeds the discovery ordering, and a
+    file that fails here fails the loader's honest 503 a moment later.
+    """
+    path = str(env.get("AGENT_TOOL_CATALOG_PATH", "")).strip()
+    if not path:
+        return ()
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return ()
+    tools = raw.get("tools") if isinstance(raw, dict) else None
+    if not isinstance(tools, list):
+        return ()
+    return tuple(tool for tool in tools if isinstance(tool, dict))
+
+
+def _mcp_entries(tools: tuple[dict, ...]) -> tuple[dict, ...]:
+    """The raw entries that name the MCP source."""
+    return tuple(entry for entry in tools if entry.get("source") == McpToolSource.source_id)
+
+
+async def _discover_mcp_servers(env) -> dict[str, dict[str, dict]]:
+    """The startup discovery pass: every MCP server the catalog names gets
+    one ``discover()`` round-trip.
+
+    A server whose URL knob is unset, or whose discovery fails, is logged
+    LOUDLY — the ERROR names the knob (the assembly's own derivation) or
+    the server and the cause — and the map carries no tools for it. The
+    catalog entries that named it cost THEMSELVES at the loader (absent
+    from the registry), never a refusal: the catalog is mounted into every
+    agent-enabled venue, and one missing mock must not 503 a deployment.
+    """
+    tools = _raw_catalog_tools(env)
+    discovery: dict[str, dict[str, dict]] = {}
+    for entry in _mcp_entries(tools):
+        server = entry.get("server")
+        if isinstance(server, str) and server not in discovery:
+            discovery[server] = {}
+    for server_name in discovery:
+        adapter = build_mcp_server_adapter(env, server_name=server_name)
+        if adapter is None:
+            logger.error(
+                "the tool catalog names the MCP server %r but %s is unset: the server's catalog entries "
+                "cost themselves — the deployment serves without them",
+                server_name,
+                mcp_server_url_knob(server_name),
+            )
+            continue
+        try:
+            discovery[server_name] = await adapter.discover()
+        except TransientError as failed:
+            logger.error(
+                "the MCP server %r could not be discovered: %s — its catalog entries cost themselves",
+                server_name,
+                failed,
+            )
+    for entry in _mcp_entries(tools):
+        server, tool, name = entry.get("server"), entry.get("tool"), entry.get("name")
+        if (
+            isinstance(server, str)
+            and isinstance(tool, str)
+            and isinstance(name, str)
+            and tool not in discovery.get(server, {})
+        ):
+            logger.error(
+                "the tool catalog declares %r for server %r, which does not serve the tool %r: the entry "
+                "costs itself and the tool is absent",
+                name,
+                server,
+                tool,
+            )
+    return discovery
+
+
+def _mcp_discovered_names(env, discovery: dict[str, dict[str, dict]]) -> frozenset[str]:
+    """The exposed names the discovery RESOLVED: the catalog's server-scoped
+    entries whose server was discovered and whose served tool the discovery
+    carries. This is the map the loader validates the server-scoped entries
+    against — a name missing here costs the entry."""
+    names = set()
+    for entry in _mcp_entries(_raw_catalog_tools(env)):
+        server, tool, name = entry.get("server"), entry.get("tool"), entry.get("name")
+        if (
+            isinstance(server, str)
+            and isinstance(tool, str)
+            and isinstance(name, str)
+            and tool in discovery.get(server, {})
+        ):
+            names.add(name)
+    return frozenset(names)
+
+
+def _mcp_bindings(env, discovery: dict[str, dict[str, dict]], catalog) -> tuple[McpToolBinding, ...]:
+    """The resolved bindings: the LOADED catalog's server-scoped entries
+    (the loader's verdict ran — only usable entries arrive here), each
+    matched with its server's discovery.
+
+    An entry the discovery cannot bind (no ``server``/``tool`` named) is
+    skipped: the loader's warning already noted the absent tool, and the
+    source registers nothing for it. An adapter the knob no longer yields
+    is logged loudly — the entry costs itself, the same rule the lifespan
+    applies."""
+    bindings: list[McpToolBinding] = []
+    for entry in catalog.entries:
+        if entry.source != McpToolSource.source_id:
+            continue
+        if not isinstance(entry.server, str) or not isinstance(entry.tool, str):
+            continue
+        resolved = discovery.get(entry.server, {}).get(entry.tool)
+        if resolved is None:
+            continue
+        adapter = build_mcp_server_adapter(env, server_name=entry.server)
+        if adapter is None:
+            logger.error(
+                "the tool catalog declares %r for server %r but %s is unset: the entry costs itself",
+                entry.name,
+                entry.server,
+                mcp_server_url_knob(entry.server),
+            )
+            continue
+        bindings.append(
+            McpToolBinding(
+                definition=ToolDefinition(
+                    name=entry.name,
+                    description=resolved["description"],
+                    parameters=resolved["parameters"],
+                ),
+                tool=entry.tool,
+                adapter=adapter,
+            )
+        )
+    return tuple(bindings)
 
 
 def _runtime() -> RequestOrchestrator:
@@ -263,6 +438,13 @@ async def lifespan(app: fastapi.FastAPI):
         "agent service started (AGENT_ENABLED=%s)",
         os.getenv("AGENT_ENABLED", "0"),
     )
+    # The MCP discovery: the ONE async piece of the run assembly, run here
+    # where an event loop is guaranteed — the sync assembly (built lazily
+    # on the first request, inside a running loop) cannot discover, so it
+    # reads this cache. The lifespan runs before any request, so the
+    # ordering holds by construction.
+    global _MCP_DISCOVERY
+    _MCP_DISCOVERY = await _discover_mcp_servers(os.environ)
     yield
 
 

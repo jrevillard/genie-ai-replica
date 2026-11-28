@@ -676,7 +676,7 @@ describe('the mock-scheduler sidecar and the agent MCP knob', () => {
     expect(agentBlock).toMatch(/- AGENT_MCP_SERVER_SCHEDULER_URL=\$\{AGENT_MCP_SERVER_SCHEDULER_URL:-\}/);
   });
 
-  test('the knob carries the four-channel coverage (compose, env, env.j2, group_vars)', () => {
+  test('the knob carries the documentation-channel coverage (env, env.j2, group_vars — the compose leg is the sibling pin)', () => {
     // The web-search knob pattern: the four deployment channels move
     // TOGETHER — a knob half-wired on one channel is a deployment whose
     // channels disagree about what the agent could serve. Unconditional:

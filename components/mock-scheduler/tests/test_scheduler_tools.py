@@ -138,6 +138,11 @@ def test_cancel_then_get_cancelled(fresh_state):
         "slot_id": "s1",
     }
     assert scheduler.get_appointment("apt-s1")["status"] == "cancelled"
+    # a second cancel under a NEW key skips the replay map and hits the
+    # status guard: ALREADY_CANCELLED, the state unchanged
+    again = scheduler.cancel_slot(_ctx({"idempotency_key": "k3"}), booked["appointment_id"])
+    assert again["status"] == "error"
+    assert again["error"]["code"] == "ALREADY_CANCELLED"
 
 
 def test_cancel_same_key_same_result(fresh_state):
@@ -171,9 +176,13 @@ def test_write_without_idempotency_key_rejected(fresh_state):
 
 
 def test_keyless_meta_value_rejected(fresh_state):
-    """A key that is not a string is as good as no key."""
-    booked = scheduler.book_slot(_ctx({"idempotency_key": ""}), "s1", "Alice")
-    assert booked["error"]["code"] == "MISSING_IDEMPOTENCY_KEY"
+    """A key that is not a string is as good as no key — the empty
+    string AND the non-string both: the guard is
+    ``isinstance(key, str) and key``, and dropping either half poisons
+    the replay map (``''`` becomes a key; ``123`` becomes a key)."""
+    for bad in ("", 123, {"deep": True}):
+        booked = scheduler.book_slot(_ctx({"idempotency_key": bad}), "s1", "Alice")
+        assert booked["error"]["code"] == "MISSING_IDEMPOTENCY_KEY", f"key={bad!r} was accepted"
 
 
 # --- the wire: a real MCPServer over Streamable HTTP -----------------------

@@ -235,6 +235,113 @@ test.describe('the realm probes read the admin API', () => {
   });
 });
 
+test.describe('the agentic branch posture probe reads the query entry', () => {
+  // The probe's own transport is swapped (the module property, the same
+  // seam pattern as auth.request): the decision pins run on the same
+  // `agentBranchVerdictOf` the live probe calls, so a verdict that drifts
+  // from what the venue answered is caught here, not on a venue.
+
+  test('a 201 answer carrying the agent_run block is a served branch', () => {
+    const profile = freshProfile();
+    const verdict = profile.agentBranchVerdictOf({
+      status: 201,
+      data: { queryId: 'q1', response: 'ready', metadata: { agent_run: { run_id: 'r1' } } }
+    });
+    expect(verdict.ready).toBe(true);
+  });
+
+  test('a 201 answer without the block is the legacy relay — branch absent', () => {
+    const profile = freshProfile();
+    const verdict = profile.agentBranchVerdictOf({
+      status: 201,
+      data: { queryId: 'q1', response: 'Paris', metadata: { sources: [] } }
+    });
+    expect(verdict.ready).toBe(false);
+    // The cause travels: the skip reason quotes what the venue ACTUALLY
+    // answered, not a guess about its configuration.
+    expect(verdict.cause).toMatch(/agent_run/);
+  });
+
+  test('a metadata-less answer is still a 201 verdict, not an unreadable venue', () => {
+    const profile = freshProfile();
+    const verdict = profile.agentBranchVerdictOf({ status: 201, data: { queryId: 'q1', response: 'x' } });
+    expect(verdict.ready).toBe(false);
+  });
+
+  test('a refusal is an UNKNOWN venue, thrown — never an absent branch', () => {
+    const profile = freshProfile();
+    expect(() => profile.agentBranchVerdictOf({ status: 500, data: { error: 'x' } })).toThrow(
+      /venue profile is UNKNOWN/
+    );
+  });
+
+  test('the canary asks the query entry, not the stream', async () => {
+    fakeVenueSession();
+    const profile = freshProfile();
+    const posts = [];
+    profile.agentProbePost = async (path, token, body) => {
+      posts.push({ path, token, body });
+      return { status: 201, data: { metadata: { agent_run: { run_id: 'r1' } } } };
+    };
+    await profile.agentBranchReady();
+    expect(posts.length).toBe(1);
+    expect(posts[0].path).toBe('/api/queries');
+    expect(posts[0].token).toBe('fake-session-token');
+    // The sessionId is the canary's identity — the probe's body names one,
+    // so a venue-shared surface cannot let two runs read each other's turns.
+    expect(posts[0].body.sessionId).toMatch(/^agent-probe-/);
+  });
+
+  test('a successful probe is cached: one canary per process', async () => {
+    fakeVenueSession();
+    const profile = freshProfile();
+    let calls = 0;
+    profile.agentProbePost = async () => {
+      calls += 1;
+      return { status: 201, data: { metadata: { agent_run: { run_id: 'r1' } } } };
+    };
+    expect(await profile.agentBranchReady()).toBe(true);
+    expect(await profile.agentBranchReady()).toBe(true);
+    expect(calls).toBe(1);
+  });
+
+  test('a failed probe is not cached: the next read sees the venue again', async () => {
+    fakeVenueSession();
+    const profile = freshProfile();
+    let calls = 0;
+    profile.agentProbePost = async () => {
+      calls += 1;
+      if (calls === 1) return { status: 503, data: { error: 'unconfigured' } };
+      return { status: 201, data: { metadata: { agent_run: { run_id: 'r1' } } } };
+    };
+    // A refusal throws (UNKNOWN venue) and caches nothing: the second read
+    // reaches the venue again.
+    await expect(profile.agentBranchReady()).rejects.toThrow(/venue profile is UNKNOWN/);
+    expect(await profile.agentBranchReady()).toBe(true);
+    expect(calls).toBe(2);
+  });
+
+  test('the skip reason quotes the observed cause and the unexercised surface', async () => {
+    fakeVenueSession();
+    const profile = freshProfile();
+    profile.agentProbePost = async () => ({
+      status: 201,
+      data: { metadata: { sources: [] } }
+    });
+    expect(await profile.agentBranchReady()).toBe(false);
+    const reason = await profile.agentBranchMissingReason();
+    expect(reason).toMatch(/legacy relay served it/);
+    expect(reason).toMatch(/NOT exercised/);
+  });
+
+  test('the skip reason before any probe names that it has not run', () => {
+    const profile = freshProfile();
+    return profile.agentBranchMissingReason().then((reason) => {
+      expect(reason).toMatch(/probe has not run/);
+    });
+  });
+});
+
 test.describe('the venue-skip wiring (#1773)', () => {
   // A fake of the Playwright `test` object: the registrars take it as an
   // argument exactly so this spec can observe the wiring — the assertions

@@ -40,6 +40,7 @@ const vm = require('vm');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const https = require('https');
 const auth = require('./auth');
 // The venue's edge from the credential-free module: import the module that
 // defines what you use — the chat helper this used to import is a module
@@ -624,6 +625,165 @@ async function okfEnabled() {
   return (await okfProfile()).enabled;
 }
 
+// ── the agentic branch posture ───────────────────────────────────────────
+//
+// No HTTP surface declares the agentic branch (AGENT_ENABLED is read ONCE
+// at the backend's module load and never rendered — the routing helper is
+// its only reader), so the probe is BEHAVIORAL, like the ingest canary: it
+// asks the venue ONE plain question through the non-streaming query entry
+// and reads the answer's metadata for the `agent_run` block only an
+// agentic turn assembles. A legacy venue answers the same question from the
+// chatqna relay with no `agent_run` block — that absence IS the verdict.
+//
+// The probe verifies what is venue-wide readable: the branch serving runs.
+// The rest of the errand posture — the mock-scheduler process, the
+// AGENT_MCP_SERVER_SCHEDULER_URL dial, AGENT_PAUSE_SECRET and the catalog's
+// scheduler entries — has no read-only surface either, and probing it
+// behaviorally would BE an errand run (the round trip itself). A venue that
+// serves the branch but skips part of that posture fails the spec HONESTLY
+// at the run itself (the plan's venue-model premise: recorded, never
+// retried); the provisioning recipe in
+// tests/e2e/chatbot/agent-pause-roundtrip.spec.js's header names the
+// checks an operator applies before declaring the venue ready.
+//
+// The probe rides its OWN transport, not `auth.request`: the shared
+// transport's 30 s timeout is sized for admin CRUD, and a simple agent run
+// (model turn + verification leg) on a loaded venue can exceed it — a
+// transport budget must never decide a venue verdict. The budget is
+// AGENT_PROBE_BUDGET_MS, one bounded wait; expiry is the failure.
+
+const AGENT_PROBE_QUESTION = 'Reply with the single word: ready.';
+const AGENT_PROBE_BUDGET_MS = 180000;
+
+let agentBranchCache = null;
+
+/**
+ * The probe's transport: one raw HTTPS POST with the probe's own budget.
+ * Swappable per test — the unit spec replaces this property on the module
+ * object the same way it swaps `auth.request` (a fresh copy of the module
+ * restores the default).
+ *
+ * @param {string} path - the URL path (resolved against BASE_URL)
+ * @param {string} token - the bearer the query entry requires
+ * @param {object} body - the JSON body
+ * @returns {Promise<{status: number, data: object}>} the parsed answer
+ */
+async function agentProbePost(path, token, body) {
+  const payload = JSON.stringify(body);
+  return new Promise((resolve, reject) => {
+    const url = new URL(path, BASE_URL);
+    const req = https.request(
+      {
+        hostname: url.hostname,
+        port: url.port || 443,
+        path: url.pathname + url.search,
+        method: 'POST',
+        rejectUnauthorized: false,
+        timeout: AGENT_PROBE_BUDGET_MS,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+          'Content-Length': Buffer.byteLength(payload)
+        },
+        agent: false
+      },
+      (res) => {
+        let raw = '';
+        res.on('data', (chunk) => {
+          raw += chunk;
+        });
+        res.on('end', () => {
+          try {
+            resolve({ status: res.statusCode, data: JSON.parse(raw) });
+          } catch {
+            reject(new Error(`the posture probe's POST ${path} returned a non-JSON body (HTTP ${res.statusCode})`));
+          }
+        });
+      }
+    );
+    req.on('timeout', () => {
+      req.destroy(new Error(`the posture probe's POST ${path} timed out after ${AGENT_PROBE_BUDGET_MS}ms`));
+    });
+    req.on('error', reject);
+    req.write(payload);
+    req.end();
+  });
+}
+
+/**
+ * The canary's verdict, read OFF the answer. Pure and OUT of the venue —
+ * the caller hands over what the venue answered, this decides what it
+ * MEANS, so the unit spec pins the decision on the same path the live
+ * probe runs.
+ *
+ * A non-201 is an UNREADABLE venue, not an absent branch: the entry refused
+ * or failed, and no absence can be concluded from a refusal — throw, loudly,
+ * cache nothing. A 201 whose answer carries the `agent_run` metadata block
+ * is a branch-served turn: ready. A 201 without it is the legacy relay's
+ * signature: the branch is absent, and the cause travels in the verdict for
+ * the skip reason to quote.
+ *
+ * @param {{status: number, data: object}} res - what the venue answered
+ * @returns {{ready: boolean, cause?: string}} the verdict
+ */
+function agentBranchVerdictOf(res) {
+  if (res.status !== 201) {
+    throw new Error(
+      `the venue's query endpoint answered HTTP ${res.status} for the agentic posture probe — ` +
+        'the venue profile is UNKNOWN, which is not the same as an absent branch'
+    );
+  }
+  const agentRun = res.data && res.data.metadata ? res.data.metadata.agent_run : undefined;
+  if (agentRun !== undefined) return { ready: true };
+  return {
+    ready: false,
+    cause: 'the canary answer carried no agent_run metadata block — the legacy relay served it'
+  };
+}
+
+/**
+ * Does this venue serve the agentic branch of the query entries — the
+ * premise the agent pause round-trip spec runs under? One plain canary
+ * question through the non-streaming entry (the cost: ONE simple run, the
+ * same class the ingest canary pays), the verdict cached per PROCESS (the
+ * suite runs in one worker, so a run pays one canary). A failed probe (the
+ * transport refused, the endpoint answered anything but 201) is not cached:
+ * the next read sees the venue again.
+ *
+ * @returns {Promise<boolean>} true when the branch served the canary
+ */
+async function agentBranchReady() {
+  if (agentBranchCache !== null) return agentBranchCache.ready;
+  const token = await adminSessionToken();
+  // The sessionId is unique per process for the same reason the ingest
+  // canary's name is: a venue-shared surface must never let two runs read
+  // each other's canaries.
+  const res = await module.exports.agentProbePost('/api/queries', token, {
+    sessionId: `agent-probe-${CANARY_RUN_ID}`,
+    text: AGENT_PROBE_QUESTION,
+    context: { language: 'EN' }
+  });
+  const verdict = agentBranchVerdictOf(res);
+  agentBranchCache = verdict;
+  return verdict.ready;
+}
+
+/**
+ * The skip reason for a spec that drives the agent pause round trip on a
+ * venue that does not serve the agentic branch. It quotes the cause the
+ * probe OBSERVED, not a guess.
+ * @returns {Promise<string>} the reason
+ */
+async function agentBranchMissingReason() {
+  const cause = agentBranchCache ? agentBranchCache.cause : 'the probe has not run (it runs at the skip decision)';
+  return (
+    `venue profile: the agentic branch did not serve the probe canary (${cause}) — this spec ` +
+    'drives the agent pause round trip, which a venue without the agent posture (AGENT_ENABLED=1, ' +
+    'the agent tier up, the scheduler MCP, AGENT_PAUSE_SECRET and the catalog entries) does not ' +
+    'answer, and that surface is therefore NOT exercised by this run'
+  );
+}
+
 /**
  * The skip reason for a spec that drives an OKF surface on a venue whose
  * OKF pillar is parked. It names the profile the venue exposes, so the run
@@ -794,6 +954,11 @@ module.exports = {
   ingestChainReady,
   ingestChainMissingReason,
   INGEST_PROBE_BUDGET_MS,
+  agentBranchReady,
+  agentBranchMissingReason,
+  agentBranchVerdictOf,
+  agentProbePost,
+  AGENT_PROBE_BUDGET_MS,
   realmExists,
   missingRealmReason,
   hasIdentityProvider,

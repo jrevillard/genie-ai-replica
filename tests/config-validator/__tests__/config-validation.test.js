@@ -2911,6 +2911,7 @@ describe('e2e merge-train changes filters (#1264)', () => {
       'tests/e2e/admin/failure-states.spec.js',
       'tests/e2e/admin/hierarchy-translations-failure.spec.js',
       'tests/e2e/admin/logs-view.spec.js',
+      'tests/e2e/chatbot/agent-pause-roundtrip.spec.js',
       'tests/e2e/chatbot/chat-composer.spec.js',
       'tests/e2e/chatbot/chat-conversation.spec.js',
       'tests/e2e/chatbot/conversation-history.spec.js',

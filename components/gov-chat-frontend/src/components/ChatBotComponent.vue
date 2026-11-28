@@ -204,6 +204,7 @@
                       type="button"
                       class="agent-pause__btn agent-pause__btn--approve"
                       data-testid="agent-pause-approve"
+                      :disabled="agentPauseDeciding"
                       @click="decidePause(msg, { approve: true })"
                     >
                       {{ translate('chatbot.agentPause.approve', 'Approve') }}
@@ -212,6 +213,7 @@
                       type="button"
                       class="agent-pause__btn"
                       data-testid="agent-pause-decline"
+                      :disabled="agentPauseDeciding"
                       @click="decidePause(msg, { approve: false })"
                     >
                       {{ translate('chatbot.agentPause.decline', 'Decline') }}
@@ -224,11 +226,25 @@
                       type="button"
                       class="agent-pause__btn"
                       :data-testid="'agent-pause-option-' + oi"
+                      :disabled="agentPauseDeciding"
                       @click="decidePause(msg, { chosen_option: option })"
                     >
                       {{ option }}
                     </button>
                   </template>
+                </div>
+                <!-- A refusal the endpoint wrote a reason for (410 expired,
+                     404 foreign turn): the reason renders HERE, on the card
+                     — the card stays (the retry IS the card), the question
+                     level Retry affordance is never armed for a decision
+                     refusal. -->
+                <div
+                  v-if="msg.agentPause.refusal"
+                  class="agent-pause__refusal"
+                  data-testid="agent-pause-refusal"
+                  role="alert"
+                >
+                  {{ msg.agentPause.refusal }}
                 </div>
               </div>
               <div v-if="msg.isError" class="answer-error" data-testid="answer-error">
@@ -1024,7 +1040,7 @@ export default {
   },
 
   computed: {
-    ...mapGetters('conversation', ['openConversation', 'agentActivity']),
+    ...mapGetters('conversation', ['openConversation', 'agentActivity', 'agentPauseDeciding']),
     openMessages() {
       return this.openConversation.messages;
     },
@@ -2737,6 +2753,22 @@ export default {
     // the dual-prompt case) and runs it. The composer and the retry share it.
     async sendMessageFromText(content) {
       if (!content) return;
+
+      // A decision POST in flight owns the turn boundary: its acceptance is
+      // about to reset the paused turn and stream the resumed answer into
+      // it, so a send in this window would interleave two answers into one
+      // transcript (the mobile twin refuses the same window). Refused
+      // BEFORE any commit — no orphan placeholder — naming the in-flight
+      // decision.
+      if (this.agentPauseDeciding) {
+        notificationService.error(
+          this.translate(
+            'chatbot.agentPause.decisionInProgress',
+            'A decision is still being recorded — try again in a moment.'
+          )
+        );
+        return;
+      }
 
       // For dual-prompt mechanism: use hidden prompt for backend, visible text for display
       // The hidden prompt is bound to the text it was armed with: a
@@ -4608,6 +4640,22 @@ export default {
 
 .agent-pause__btn--approve:hover {
   background: var(--accent-hover);
+}
+
+/* A disabled decision button (the in-flight POST): the pointer affordance
+   is off — the endpoint single-uses the pause, a second POST could only
+   409. */
+.agent-pause__btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* A decision refusal's reason (410 expired, 404 foreign turn): the
+   endpoint's own wording, rendered on the card it refused. */
+.agent-pause__refusal {
+  font-size: var(--text-xs);
+  color: var(--danger);
+  overflow-wrap: anywhere;
 }
 
 /* The answer-level verdict notes: the unverified note and the

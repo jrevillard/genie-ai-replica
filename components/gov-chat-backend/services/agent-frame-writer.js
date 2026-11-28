@@ -275,6 +275,27 @@ async function proxyAgentRun({
           // chance to carry the honest outcome.
           persistRunOutcome('cancelled');
         });
+    } else if (capturedPause) {
+      // A disconnect after pause_requested with NO text: the user SAW the
+      // decision card — the at-start doc must carry it, or the decision
+      // endpoint would 404 a pause the UI had already offered. The
+      // zero-text branch finalizes WITH the pause block (outcome paused,
+      // empty answer — not an interrupted answer, so no answer_interrupted
+      // marker): the user can reload and decide. The save-failure fallback
+      // stays the honest cancelled patch.
+      const metadata = assembleMetadata('paused');
+      // A paused run never terminal a verdict — the abstention decision was
+      // never reported (the same "never reported" the interrupted save
+      // states; the assembled base's `false` would claim an answer).
+      metadata.abstained = null;
+      queryService
+        .finalizeStreamQuery(queryId, '', Date.now() - streamStartTime, metadata, {
+          skipRoutedGraphs: true
+        })
+        .catch((err) => {
+          logger.error('QueryService.paused_disconnect_save_failed', { queryId, error: err.message });
+          persistRunOutcome('cancelled');
+        });
     } else {
       persistRunOutcome('cancelled');
     }
@@ -605,7 +626,13 @@ async function proxyAgentRun({
         // nothing to read.
         skipPostStreamTranslation: Boolean(streamRelay) || Boolean(capturedPause),
         streamingUnitsDelivered: Boolean(streamRelay) && !capturedPause,
-        alreadyFailedTranslation,
+        // The failure latch is the answer-translation outcome's twin (the
+        // route's 'failed' branch reads it first): gated on the pause
+        // exactly like the delivered fact beside it. A relay unit that
+        // failed BEFORE pause_requested attempted no answer's translation —
+        // persisting 'failed' (and the done frame's translationFailed)
+        // would claim a translation outcome on a turn that has no answer.
+        alreadyFailedTranslation: alreadyFailedTranslation && !capturedPause,
         translateFullAnswer,
         // The agentic lane records the answer-translation outcome in the
         // persisted metadata (the noagent lane's vocabulary); the legacy

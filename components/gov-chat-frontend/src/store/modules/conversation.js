@@ -64,7 +64,13 @@ function markEntryInterrupted(entry) {
 const initialState = () => ({
   openId: OPEN_ID,
   conversations: { [OPEN_ID]: emptyConversation() },
-  agentActivity: freshAgentActivity()
+  agentActivity: freshAgentActivity(),
+  // A pause decision POST in flight (tap → server acceptance/refusal).
+  // Transient UI at the module root like agentActivity: never serialized,
+  // the card's buttons disable over it and the composer's send guard reads
+  // it — one decision at a time, a concurrent send would interleave two
+  // answers into one turn.
+  agentPauseDeciding: false
 });
 
 const state = initialState;
@@ -74,7 +80,8 @@ const getters = {
   // The activity line's turn-scoped state sits at the module root, beside
   // the conversations map — never inside a conversation entry, which is
   // what persistence serializes.
-  agentActivity: (st) => st.agentActivity
+  agentActivity: (st) => st.agentActivity,
+  agentPauseDeciding: (st) => st.agentPauseDeciding
 };
 
 const mutations = {
@@ -256,18 +263,46 @@ const mutations = {
   // The decision was accepted: the resumed run's stream replaces the
   // turn's streaming state exactly as a new answer would — the same
   // message streams again from an empty content, the pause surface gone.
+  // The reset targets the message HOLDING the pause (identity, not
+  // position): a message newer than the card (a send that raced the
+  // decision) keeps its placeholder — the resumed run replaces the PAUSED
+  // turn, never the newest bubble.
   beginAgentResume(st) {
     const entry = st.conversations[st.openId];
-    const last = entry.messages.at(-1);
-    if (last && last.sender === 'bot') {
-      delete last.agentPause;
-      last.isStreaming = true;
-      last.isError = false;
-      last.content = '';
-      last.translationFailed = false;
+    let target = null;
+    for (let i = entry.messages.length - 1; i >= 0; i--) {
+      const m = entry.messages[i];
+      if (m && m.sender === 'bot' && m.agentPause) {
+        target = m;
+        break;
+      }
+    }
+    if (target) {
+      delete target.agentPause;
+      target.isStreaming = true;
+      target.isError = false;
+      target.content = '';
+      target.translationFailed = false;
     }
     entry.isStreaming = true;
     entry.streamingQueryId = null;
+  },
+  // A decision refusal the endpoint wrote a reason for (409/410/404 on the
+  // decision path): the reason renders ON the card — the card stays (the
+  // retry IS the card), the question's Retry affordance is never armed.
+  // Same identity rule as beginAgentResume: the card the user tapped.
+  agentPauseRefused(st, message) {
+    const entry = st.conversations[st.openId];
+    for (let i = entry.messages.length - 1; i >= 0; i--) {
+      const m = entry.messages[i];
+      if (m && m.sender === 'bot' && m.agentPause) {
+        m.agentPause.refusal = message;
+        break;
+      }
+    }
+  },
+  setAgentPauseDeciding(st, value) {
+    st.agentPauseDeciding = Boolean(value);
   },
   // A pending pause the user walked away from: a fresh send or an abort
   // abandons the card (the endpoint stays valid server-side — the BFF's
@@ -563,11 +598,43 @@ const actions = {
   // decision consumed the single use, so only it may replace the turn.
   decideAgentPause({ commit, state, dispatch }, { queryId, pauseId, decision }) {
     if (!queryId || !pauseId || !decision) return;
+    // The in-flight window starts at the dispatch (synchronously, before
+    // any response): the card's buttons disable over it and the composer's
+    // send guard refuses inside it. Cleared on EVERY terminal of the POST.
+    commit('setAgentPauseDeciding', true);
+    const handlers = streamHandlers({ commit, state, dispatch });
     const controller = chatbotService.submitDecisionStream(queryId, pauseId, decision, {
-      ...streamHandlers({ commit, state, dispatch }),
+      ...handlers,
       onAccepted: () => {
+        commit('setAgentPauseDeciding', false);
         commit('beginAgentResume');
         commit('resetAgentActivity');
+      },
+      onError: (error) => {
+        commit('setAgentPauseDeciding', false);
+        // A duplicate decision (the double-tap that raced the disabled
+        // binding, a second client): the WINNER owns the turn — the loser's
+        // POST answered 409 and never opened an SSE, so its stream
+        // terminates as a no-op. The shared onError's failStream would mark
+        // the winner's in-flight answer errored mid-stream.
+        if (error?.code === 'PAUSE_ALREADY_DECIDED') return;
+        // Every other 4xx is a refusal the endpoint wrote a reason for
+        // (410 expired naming the lifetime, 404 a foreign or missing
+        // turn): the reason renders on the card. The deployment answered —
+        // the online view is restored, the card stays (the retry IS the
+        // card), and the question's Retry affordance is never armed.
+        if (Number.isInteger(error?.status) && error.status >= 400 && error.status < 500) {
+          commit('status/setOnline', null, { root: true });
+          commit(
+            'agentPauseRefused',
+            error.message ||
+              t('chatbot.agentPause.decisionFailed', 'The decision could not be delivered. Please try again.')
+          );
+          return;
+        }
+        // 5xx / transport: the shared handler's vocabulary (the offline
+        // status line, the localized stream failure).
+        handlers.onError(error);
       }
     });
     activeController = controller;

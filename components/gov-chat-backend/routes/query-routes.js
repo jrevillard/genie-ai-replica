@@ -734,7 +734,11 @@ module.exports = (queryService) => {
    *           The pause carries more pending calls than the one decision
    *           this endpoint records (the core mints one call per pause).
    *       502:
-   *         description: Agent service unavailable.
+   *         description: |
+   *           Agent service unavailable. A start failure this early means
+   *           the resumed run never opened its stream — the recorded
+   *           decision was reverted, and the pause can be decided again
+   *           once the service recovers.
    */
   router.post('/:queryId/agent-pause/:pauseId/decision', async (req, res) => {
     const streamStartTime = Date.now();
@@ -752,6 +756,30 @@ module.exports = (queryService) => {
         .status(400)
         .json({ error: 'DECISION_CALL_INDEX_REQUIRED', message: 'decision.call_index must be a non-negative integer' });
     }
+
+    // The single-use decision's insurance (the revert half of the record):
+    // a consumed decision whose resumed run never started must un-consume.
+    // Best-effort by contract — the caller is already on a failing path, a
+    // revert failure is logged and swallowed, never thrown over the
+    // original error.
+    let decisionRecorded = false;
+    const revertDecisionIfStartFailed = async () => {
+      // Nothing was consumed yet (a refusal at resolution/arity/validation
+      // time): there is nothing to un-consume. The SSE stream opened
+      // (200 + headers sent): the relay owns the turn from here — the
+      // decision stands. A JSON refusal (4xx/5xx) or a silent client-gone
+      // return AFTER the record reads as a start that never happened.
+      if (!decisionRecorded || (res.headersSent && res.statusCode === 200)) {
+        return;
+      }
+      try {
+        await queryService.revertAgentPauseDecision(queryId, pauseId);
+      } catch (revertError) {
+        logger.error(`Error reverting agent pause decision for query ${queryId}: ${revertError.message}`, {
+          stack: revertError.stack
+        });
+      }
+    };
 
     try {
       // The refusals, in order and each with its reason, live on the
@@ -790,6 +818,9 @@ module.exports = (queryService) => {
           message: `the pause expired — its minted lifetime was ${record.lifetime_s} seconds`
         });
       }
+      // From here the single use IS consumed: any start failure before the
+      // SSE headers reverts it (the revert calls below).
+      decisionRecorded = true;
 
       // The resumed turn starts like a normal one: a fresh queries doc (the
       // paused turn's doc keeps its paused outcome and the decided block),
@@ -798,10 +829,23 @@ module.exports = (queryService) => {
       // response IS the resumed run's stream. No language rides the decision
       // request, so no translation legs arm: the resumed answer streams in
       // the agent's answer language (English), like an untranslated turn.
+      //
+      // The prior dialogue rides too: the paused doc persisted the ORIGINAL
+      // request's messages (initStreamQuery's basicQueryDoc.messages), so
+      // the resumed segment keeps the bounded prior dialogue instead of
+      // starting from a single turn. userQuestion pins the run body's
+      // question to the original text — the replayed array's last user entry
+      // can be a dual-prompt swap, and the explicit question outranks the
+      // scan (pickUserText's mechanism 1).
+      const resumeMessages =
+        Array.isArray(pauseContext.messages) && pauseContext.messages.length > 0
+          ? pauseContext.messages
+          : [{ role: 'user', content: pauseContext.question }];
       const resumeQueryData = {
         userId,
         sessionId: pauseContext.sessionId,
-        messages: [{ role: 'user', content: pauseContext.question }],
+        messages: resumeMessages,
+        userQuestion: pauseContext.question,
         context: {},
         ...(pauseContext.plan !== undefined ? { plan: pauseContext.plan } : {})
       };
@@ -822,6 +866,15 @@ module.exports = (queryService) => {
         handleStreamDone,
         resume: { continuation: pauseContext.pause.continuation, decisions: [decision] }
       });
+      // The start-failure revert. The single-use decision was consumed
+      // BEFORE the resumed run existed; a start that never opened its SSE
+      // stream (a proxy refusal — 429/502/503/504 — answered as client JSON,
+      // a posture throw, a user abort) must un-consume it, or every retry
+      // 409s forever on a run that never started. The predicate is the SSE
+      // start itself: 200 with headers sent. Once the stream opened, the
+      // relay owns the turn — a mid-stream failure is the resumed run's
+      // failure, reported through the stream, and the decision stands.
+      await revertDecisionIfStartFailed();
     } catch (error) {
       logger.error(`Error deciding agent pause for query ${req.params.queryId}: ${error.message}`, {
         stack: error.stack
@@ -831,6 +884,11 @@ module.exports = (queryService) => {
         // there is nothing safe to write from here.
         return;
       }
+      // A start failure that THREW before any headers (initStreamQuery, the
+      // posture resolution): the same un-consume, before the refusal is
+      // rendered. Best-effort — a revert failure must not mask the
+      // original error (the helper logs its own).
+      await revertDecisionIfStartFailed();
       if (error.statusCode === 401) {
         res.status(401).json({ error: 'UNAUTHENTICATED', message: error.message });
       } else if (error.statusCode && error.code) {

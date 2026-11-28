@@ -244,6 +244,154 @@ describe('conversation store — agent pause', () => {
       expect(entry.isStreaming).toBe(false);
       expect(entry.streamingQueryId).toBe('q-resumed');
     });
+
+    // ── r2: the decision surface against concurrent turns and double-taps ──
+
+    it('the in-flight flag is set on dispatch and cleared on the acceptance and on the refusal', async () => {
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+      // Set synchronously on the dispatch — the window the card's buttons
+      // disable over and the send guard reads.
+      expect(store.state.conversation.agentPauseDeciding).toBe(true);
+
+      const callbacks = mockSubmitDecisionStream.mock.calls.at(-1)[3];
+      callbacks.onAccepted();
+      expect(store.state.conversation.agentPauseDeciding).toBe(false);
+
+      // A second decision on the same card surface (another pause later in
+      // the session): the flag clears on the refusal too — a stuck flag
+      // would lock the composer and the card forever.
+      store.commit('conversation/agentPauseFrame', PAUSE_FRAME);
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+      expect(store.state.conversation.agentPauseDeciding).toBe(true);
+      mockSubmitDecisionStream.mock.calls.at(-1)[3].onError(
+        Object.assign(new Error('the pause expired — its minted lifetime was 3600 seconds'), {
+          status: 410,
+          code: 'PAUSE_EXPIRED'
+        })
+      );
+      expect(store.state.conversation.agentPauseDeciding).toBe(false);
+    });
+
+    it('a duplicate decision (409 already decided) terminates silently — the winner owns the stream', async () => {
+      // Production bug flipped red: the double-tap loser's shared onError
+      // ran failStream on the WINNER's in-flight resumed stream —
+      // isError:true mid-answer, the spinner gone, a Retry button over a
+      // successful booking (finishStream never re-ran on the corrupted
+      // turn). The already-decided answer is a no-op terminate: the loser
+      // never opened an SSE, the winner's state is untouched.
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+
+      // The winning decision is accepted; the resumed stream is in flight.
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+      mockSubmitDecisionStream.mock.calls.at(-1)[3].onAccepted();
+      const entry = store.state.conversation.conversations[store.state.conversation.openId];
+      expect(entry.isStreaming).toBe(true);
+      lastMessage(store).content = 'the resumed answer so far…';
+
+      // The double-tap loser's POST answers 409 already decided.
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: false }
+      });
+      mockSubmitDecisionStream.mock.calls.at(-1)[3].onError(
+        Object.assign(new Error('this pause was already decided — single use'), {
+          status: 409,
+          code: 'PAUSE_ALREADY_DECIDED'
+        })
+      );
+
+      const msg = lastMessage(store);
+      expect(msg.isError).toBeFalsy();
+      expect(msg.isStreaming).toBe(true);
+      expect(msg.content).toBe('the resumed answer so far…');
+      expect(entry.isStreaming).toBe(true);
+    });
+
+    it('a decision refusal (410) renders the backend’s reason on the card and never arms the question Retry', async () => {
+      // Production bug flipped red: a refusal outside already-decided fell
+      // through to the shared 4xx branch — the generic processingError
+      // wording (the backend's deliberate reason dropped) plus isError,
+      // which renders the question's Retry affordance over a card that IS
+      // the retry.
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      lastMessage(store).content = 'Let me check the calendar…';
+
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+      mockSubmitDecisionStream.mock.calls.at(-1)[3].onError(
+        Object.assign(new Error('the pause expired — its minted lifetime was 3600 seconds'), {
+          status: 410,
+          code: 'PAUSE_EXPIRED'
+        })
+      );
+
+      const msg = lastMessage(store);
+      expect(msg.agentPause).toBeDefined();
+      // The backend's reason, verbatim — the mobile twin shows it too.
+      expect(msg.agentPause.refusal).toBe('the pause expired — its minted lifetime was 3600 seconds');
+      // The card stays; the question's Retry affordance (isError) is not
+      // armed — the retry IS the card.
+      expect(msg.isError).toBeFalsy();
+      expect(msg.isStreaming).toBe(false);
+      const entry = store.state.conversation.conversations[store.state.conversation.openId];
+      expect(entry.isStreaming).toBe(false);
+    });
+
+    it('the resume reset targets the pause-carrying message, never a newer turn’s placeholder', async () => {
+      // Production bug flipped red: beginAgentResume reset .at(-1), so a
+      // message newer than the card (a send that raced the decision) took
+      // the wipe — its placeholder emptied and the resumed answer written
+      // over it.
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      store.commit('conversation/appendBotMessage', {
+        sender: 'bot',
+        content: 'a newer turn in flight',
+        isSaved: false,
+        metadata: {},
+        isStreaming: true,
+        translationFailed: false
+      });
+
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+      mockSubmitDecisionStream.mock.calls.at(-1)[3].onAccepted();
+
+      const entry = store.state.conversation.conversations[store.state.conversation.openId];
+      const msgs = entry.messages;
+      const pauseMsg = msgs[msgs.length - 2];
+      const newer = msgs[msgs.length - 1];
+      // The PAUSE-carrying message is the one reset.
+      expect(pauseMsg.agentPause).toBeUndefined();
+      expect(pauseMsg.content).toBe('');
+      expect(pauseMsg.isStreaming).toBe(true);
+      // The newer placeholder untouched.
+      expect(newer.content).toBe('a newer turn in flight');
+    });
   });
 
   describe('the abandoned pause', () => {

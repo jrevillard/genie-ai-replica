@@ -7031,5 +7031,62 @@ describe('W9 browse affordance (answer cards)', () => {
       expect(wrapper.find('[data-testid="agent-pause-card"]').text()).toContain(enPause.title);
       wrapper.unmount();
     });
+
+    it('the decision buttons disable while a decision is in flight — the double-tap loser never POSTs', async () => {
+      // Production bug flipped red: two taps fired two POSTs; the 409 loser
+      // marked the winner's resumed stream errored. The disabled binding on
+      // the in-flight store flag is the primary half of that fix.
+      const wrapper = await mountWithPause(INPUT_PAUSE);
+      await wrapper.find('[data-testid="agent-pause-option-0"]').trigger('click');
+      await wrapper.vm.$nextTick();
+
+      // The dispatch set the flag synchronously; no response has arrived.
+      expect(wrapper.vm.$store.state.conversation.agentPauseDeciding).toBe(true);
+      expect(wrapper.find('[data-testid="agent-pause-option-0"]').attributes('disabled')).toBeDefined();
+      // The card itself stays up until the server answers.
+      expect(wrapper.find('[data-testid="agent-pause-card"]').exists()).toBe(true);
+      wrapper.unmount();
+    });
+
+    it('a decision refusal renders the backend’s reason on the card — never the question Retry', async () => {
+      const wrapper = await mountWithPause();
+      await wrapper.find('[data-testid="agent-pause-option-0"]').trigger('click');
+      const callbacks = mockSubmitDecisionStream.mock.calls.at(-1)[3];
+      callbacks.onError(
+        Object.assign(new Error('the pause expired — its minted lifetime was 3600 seconds'), {
+          status: 410,
+          code: 'PAUSE_EXPIRED'
+        })
+      );
+      await wrapper.vm.$nextTick();
+
+      const refusal = wrapper.find('[data-testid="agent-pause-refusal"]');
+      expect(refusal.exists()).toBe(true);
+      expect(refusal.text()).toBe('the pause expired — its minted lifetime was 3600 seconds');
+      // The card stays (the retry IS the card); the question-level Retry
+      // affordance (armed by isError) never renders for a decision refusal.
+      expect(wrapper.find('[data-testid="agent-pause-card"]').exists()).toBe(true);
+      expect(wrapper.find('[data-testid="answer-retry"]').exists()).toBe(false);
+      wrapper.unmount();
+    });
+
+    it('a send during an in-flight decision is refused honestly — no turn committed', async () => {
+      // Production bug flipped red: the send raced the decision POST's
+      // acceptance — the resume reset wiped the new turn's placeholder and
+      // the two answers interleaved into one bubble. The guard refuses
+      // before any commit, naming the in-flight decision.
+      const wrapper = await mountWithPause(INPUT_PAUSE);
+      await wrapper.find('[data-testid="agent-pause-option-0"]').trigger('click');
+      const entry = wrapper.vm.$store.state.conversation.conversations.open;
+      const before = entry.messages.length;
+
+      await wrapper.vm.sendMessageFromText('a question sent mid-decision');
+
+      expect(entry.messages.length).toBe(before);
+      expect(mockNotificationError).toHaveBeenCalled();
+      // The decision POST itself was not disturbed (still in flight).
+      expect(wrapper.vm.$store.state.conversation.agentPauseDeciding).toBe(true);
+      wrapper.unmount();
+    });
   });
 });

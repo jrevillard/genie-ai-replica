@@ -1770,6 +1770,42 @@ describe('proxyAgentRun — client disconnect mid-run (res.on close)', () => {
     expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
   });
 
+  it('a disconnect after pause_requested with NO text still persists the pause block (the user SAW the card)', async () => {
+    // Production bug flipped red: the zero-text disconnect branch ran
+    // persistRunOutcome('cancelled') alone, so the at-start doc stayed
+    // pause-less — the decision endpoint would 404 a pause the UI had
+    // already offered. The zero-text disconnect finalizes WITH the pause
+    // block (outcome paused, empty answer): the user can reload and decide.
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
+
+    const res = fakeRes();
+    const runPromise = directRun(res);
+    await flush();
+    mockStream.push(`data: ${JSON.stringify(envelope('pause_requested', PAUSE_REQUESTED, { seq: 0 }))}\n\n`);
+    await flush();
+    // The client leaves after the card went out, before any text chunk.
+    res.emit('close');
+    await runPromise;
+    await flush();
+
+    expect(queryService.finalizeStreamQuery).toHaveBeenCalledWith(
+      'q1',
+      '',
+      expect.any(Number),
+      expect.objectContaining({
+        // The verdict was never terminal: "decision never reported", never
+        // the assembled base's false.
+        abstained: null,
+        agent_run: expect.objectContaining({
+          outcome: 'paused',
+          pause: expect.objectContaining({ pause_id: PAUSE_REQUESTED.pause_id, decided: false })
+        })
+      }),
+      expect.anything()
+    );
+  });
+
   it('a normal completion is not re-finalized as a partial save by the close event', async () => {
     axios.post.mockResolvedValue({
       status: 200,
@@ -2541,6 +2577,45 @@ describe('POST /api/queries/stream — the pause projection (plan-3 Task 1)', ()
     // like the non-relay paused turn.
     expect(finalizeArg.translation_status).toBeUndefined();
     expect(finalizeArg.query_translation_status).toBeUndefined();
+  });
+
+  it('a relay unit that FAILS then the run pauses persists NO translation_status — the failure latch does not travel', async () => {
+    // Production bug flipped red: the failure latch persisted 'failed'
+    // before the streamingUnitsDelivered discriminator read it, so a relay
+    // unit failing BEFORE pause_requested persisted translation_status
+    // 'failed' on a paused outcome — a claim about an answer's translation
+    // on a turn that has no answer. The latch is gated exactly like the
+    // 'ok' branch it sits beside.
+    process.env.STREAMING_TRANSLATION_ENABLED = '1';
+    setupAgentQuery();
+    translationService.init.mockResolvedValue(undefined);
+    translationService.translateMarkdown.mockRejectedValue(new Error('translator down'));
+    axios.post.mockResolvedValue({
+      status: 200,
+      headers: {},
+      data: seamStream([
+        envelope('run_started', { question: 'Book a slot' }, { seq: 0 }),
+        envelope('text_message_content', { text: 'Let me check the calendar…' }, { seq: 1 }),
+        envelope('pause_requested', PAUSE_REQUESTED, { seq: 2 }),
+        envelope('run_paused', { pause_id: PAUSE_REQUESTED.pause_id, kind: PAUSE_REQUESTED.kind }, { seq: 3 }),
+        { usage_record: USAGE_RECORD }
+      ])
+    });
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'Book a slot' }],
+      context: { language: 'FR' }
+    });
+
+    expect(response.status).toBe(200);
+    const frames = parseSSEEvents(response.text);
+    const finalizeArg = queryService.finalizeStreamQuery.mock.calls[0][3];
+    expect(finalizeArg.agent_run.outcome).toBe('paused');
+    expect(finalizeArg.translation_status).toBeUndefined();
+    // The done frame keeps its honest face: no failed-translation latch on
+    // a turn that has no answer to have failed translating.
+    expect(frames[frames.length - 1].translationFailed).toBe(false);
   });
 });
 

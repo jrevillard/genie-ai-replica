@@ -1420,7 +1420,9 @@ export default {
     agentPause: {
       title: 'ต้องการการตัดสินใจของคุณ',
       approve: 'อนุมัติ',
-      decline: 'ปฏิเสธ'
+      decline: 'ปฏิเสธ',
+      decisionFailed: 'ไม่สามารถส่งการตัดสินใจได้ โปรดลองอีกครั้ง',
+      decisionInProgress: 'กำลังบันทึกการตัดสินใจอยู่ — โปรดลองอีกครั้งในอีกสักครู่'
     },
     newChatTitle: 'เริ่มแชทใหม่',
     exportChat: 'ส่งออกแชท',

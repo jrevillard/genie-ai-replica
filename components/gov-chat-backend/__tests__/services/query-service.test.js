@@ -1203,6 +1203,29 @@ describe('QueryService', () => {
       expect(mockQueriesCollection.update).toHaveBeenCalled();
     });
 
+    it('a paused turn persists isAnswered:false — the metadata pause block carries the truth', async () => {
+      // Production bug flipped red: the finalize hardcoded isAnswered:true,
+      // so a paused turn persisted isAnswered:true beside response:'' — the
+      // boolean disagreeing with the metadata outcome 'paused' it carries.
+      await queryService.finalizeStreamQuery('q1', '', 100, {
+        agent_run: { outcome: 'paused', pause: { pause_id: 'p1', kind: 'approval', decided: false } }
+      });
+      expect(mockQueriesCollection.update).toHaveBeenCalledWith(
+        'q1',
+        expect.objectContaining({ response: '', isAnswered: false })
+      );
+    });
+
+    it('a turn without a pause block keeps the answered flag (the legacy shape unchanged)', async () => {
+      await queryService.finalizeStreamQuery('q1', 'text', 100, {
+        agent_run: { outcome: 'answered', run_id: 'run-abc' }
+      });
+      expect(mockQueriesCollection.update).toHaveBeenCalledWith(
+        'q1',
+        expect.objectContaining({ response: 'text', isAnswered: true })
+      );
+    });
+
     it('an agentic answer leaves the session sticky set untouched (no okfRoutedGraphs on the update)', async () => {
       // The agent citation envelope carries no graph_name by
       // contract, so an agentic finalize cannot name routed graphs. The

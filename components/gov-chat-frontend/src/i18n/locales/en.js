@@ -1424,7 +1424,9 @@ export default {
     agentPause: {
       title: 'Your decision is needed',
       approve: 'Approve',
-      decline: 'Decline'
+      decline: 'Decline',
+      decisionFailed: 'The decision could not be delivered. Please try again.',
+      decisionInProgress: 'A decision is still being recorded — try again in a moment.'
     },
     newChatTitle: 'Start New Chat',
     exportChat: 'Export Chat',

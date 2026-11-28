@@ -1432,7 +1432,9 @@ export default {
     agentPause: {
       title: 'Требуется ваше решение',
       approve: 'Одобрить',
-      decline: 'Отклонить'
+      decline: 'Отклонить',
+      decisionFailed: 'Не удалось передать решение. Попробуйте ещё раз.',
+      decisionInProgress: 'Решение всё ещё записывается — попробуйте снова через минуту.'
     },
     newChatTitle: 'Начать новый чат',
     exportChat: 'Экспортировать чат',

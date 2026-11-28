@@ -143,6 +143,11 @@ function pauseDoc(overrides = {}) {
     sessionId: 'session-1',
     text: 'Book me a slot Tuesday',
     plan: 'errand',
+    messages: [
+      { role: 'user', content: 'What rooms are free?' },
+      { role: 'assistant', content: 'Alpha and beta are free.' },
+      { role: 'user', content: 'Book me a slot Tuesday' }
+    ],
     metadata: { agent_run: { pause: { ...PAUSE_BLOCK } } },
     ...overrides
   };
@@ -156,15 +161,29 @@ describe('resolveAgentPause', () => {
     queryService.queries = { document: documentFn };
   });
 
-  it('returns the pause and the facts the resumed run needs', async () => {
+  it('returns the pause and the facts the resumed run needs — including the persisted request messages', async () => {
     const resolved = await queryService.resolveAgentPause('q1', 'user-1', 'pause-123');
 
     expect(resolved).toEqual({
       sessionId: 'session-1',
       question: 'Book me a slot Tuesday',
       plan: 'errand',
+      // The ORIGINAL request's messages (basicQueryDoc.messages): the resume
+      // body replays them so the resumed segment keeps the prior dialogue.
+      messages: [
+        { role: 'user', content: 'What rooms are free?' },
+        { role: 'assistant', content: 'Alpha and beta are free.' },
+        { role: 'user', content: 'Book me a slot Tuesday' }
+      ],
       pause: PAUSE_BLOCK
     });
+  });
+
+  it('a doc that predates the persisted messages resolves with messages null (the resume falls back to the question alone)', async () => {
+    documentFn.mockResolvedValue(pauseDoc({ messages: undefined }));
+
+    const resolved = await queryService.resolveAgentPause('q1', 'user-1', 'pause-123');
+    expect(resolved.messages).toBeNull();
   });
 
   it('answers a foreign caller with the SAME 404 a missing query gets (existence never revealed)', async () => {
@@ -281,5 +300,49 @@ describe('recordAgentPauseDecision', () => {
     const result = await queryService.recordAgentPauseDecision('q1', 'pause-123', { call_index: 0, approve: true });
 
     expect(result).toEqual({ status: 'expired', lifetime_s: 3600 });
+  });
+});
+
+describe('revertAgentPauseDecision', () => {
+  it('reverts the recorded decision in ONE conditional UPDATE — the record shape, reversed', async () => {
+    // The consumed-before-started case: the decision endpoint recorded the
+    // single use, then the resumed run failed to start (a proxy 502, a
+    // posture throw, a user abort — all before any SSE header). The revert
+    // is the record's mirror: the same gates (the pause this id names, the
+    // decided fact), flipping the block back to undecidable-no-more — a
+    // retry after the service recovers is possible again.
+    dbQuery = jest.fn().mockResolvedValue({ all: jest.fn().mockResolvedValue(['q1']) });
+    queryService.db = { query: dbQuery };
+
+    const result = await queryService.revertAgentPauseDecision('q1', 'pause-123');
+
+    expect(result).toEqual({ status: 'reverted' });
+
+    const arg = queryArg();
+    const statement = arg.strings.join('');
+    // The gates: the pause this id names, currently decided. NO lifetime
+    // gate — a decision recorded just before expiry must revert regardless
+    // of when the start failure surfaced.
+    expect(statement).toContain('doc.metadata.agent_run.pause.pause_id == ');
+    expect(statement).toContain('doc.metadata.agent_run.pause.decided == true');
+    // The merge reaches the pause block and un-decides it: the record's
+    // three keys, reversed.
+    expect(statement).toContain('MERGE(doc.metadata.agent_run.pause || {}');
+    expect(statement).toContain('decided: false');
+    expect(statement).toContain('decision: null');
+    expect(statement).toContain('decided_at: null');
+    expect(statement).toContain('RETURN OLD._key');
+
+    expect(arg.values[0]).toBe('q1');
+    expect(arg.values[1]).toBe('pause-123');
+  });
+
+  it('a zero count (nothing recorded under that id) is reported absent, never thrown', async () => {
+    dbQuery = jest.fn().mockResolvedValue({ all: jest.fn().mockResolvedValue([]) });
+    queryService.db = { query: dbQuery };
+
+    const result = await queryService.revertAgentPauseDecision('q1', 'pause-123');
+
+    expect(result).toEqual({ status: 'absent' });
   });
 });

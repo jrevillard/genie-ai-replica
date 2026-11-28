@@ -1445,7 +1445,9 @@ export default {
     agentPause: {
       title: 'Votre décision est requise',
       approve: 'Approuver',
-      decline: 'Refuser'
+      decline: 'Refuser',
+      decisionFailed: 'La décision n’a pas pu être transmise. Veuillez réessayer.',
+      decisionInProgress: 'Une décision est encore en cours d’enregistrement — réessayez dans un instant.'
     },
     newChatTitle: 'Commencer une nouvelle discussion',
     exportChat: 'Exporter la discussion',

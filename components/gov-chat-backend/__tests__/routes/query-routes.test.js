@@ -41,6 +41,7 @@ jest.mock('../../services/query-service', () => ({
   linkQueryToMessage: jest.fn(),
   resolveAgentPause: jest.fn(),
   recordAgentPauseDecision: jest.fn(),
+  revertAgentPauseDecision: jest.fn(),
   resolveFanoutPosture: jest.fn(),
   buildAgentCallerContext: jest.fn(),
   pickUserText: jest.fn(),
@@ -2973,6 +2974,10 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
     expect(frames.map((f) => f.type)).toEqual(['chunk', 'agent_verdict', 'metadata', 'done']);
     expect(frames[0].content).toBe('Booked.');
     expect(frames[frames.length - 1]).toEqual({ type: 'done', queryId: 'q-resumed', translationFailed: false });
+    // A started run is never reverted: the revert predicate reads the SSE
+    // start (200 + headers sent), and a production regression that fires it
+    // unconditionally would un-consume a decision whose run is streaming.
+    expect(queryService.revertAgentPauseDecision).not.toHaveBeenCalled();
   });
 
   it('starts the resumed run without a plan when the paused turn was a simple run', async () => {
@@ -3000,5 +3005,133 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
     // The wire carries NO plan key — the resumed run is a simple run, the
     // same shape an ordinary question produces.
     expect(JSON.parse(JSON.stringify(runBody)).plan).toBeUndefined();
+  });
+
+  it('replays the paused doc’s prior dialogue into the resumed run — the resumed segment keeps the bounded history', async () => {
+    // The paused doc persisted the ORIGINAL request's messages
+    // (initStreamQuery's basicQueryDoc.messages): prior turns + the current
+    // question as the last user entry. The resume body replays them, so
+    // agentRunTurns yields the bounded prior dialogue instead of [].
+    setupPauseResolution();
+    queryService.resolveAgentPause.mockResolvedValue({
+      sessionId: 's1',
+      question: 'Book me a slot Tuesday',
+      plan: 'errand',
+      messages: [
+        { role: 'user', content: 'What rooms are free?' },
+        { role: 'assistant', content: 'Alpha and beta are free.' },
+        { role: 'user', content: 'Book me a slot Tuesday' }
+      ],
+      pause: { ...STORED_PAUSE }
+    });
+    queryService.initStreamQuery.mockResolvedValue({
+      queryId: 'q-resumed',
+      opeaUrl: 'http://chatqna:8888/v1/chatqna',
+      opeaPayload: { messages: [] },
+      authHeaders: { authorization: `Bearer ${validToken}` },
+      queryData: { userId: 'user-123', sessionId: 's1', messages: [], plan: 'errand' }
+    });
+    queryService.finalizeStreamQuery.mockResolvedValue(undefined);
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: resumedRunStream() });
+
+    const response = await authDecide('q1', 'pause-123', { decision: DECISION });
+
+    expect(response.status).toBe(200);
+    const [resumeData] = queryService.initStreamQuery.mock.calls[0];
+    expect(resumeData.messages).toEqual([
+      { role: 'user', content: 'What rooms are free?' },
+      { role: 'assistant', content: 'Alpha and beta are free.' },
+      { role: 'user', content: 'Book me a slot Tuesday' }
+    ]);
+    // The run body's question stays the ORIGINAL text: the replayed array's
+    // last user entry could be a dual-prompt swap, and the explicit
+    // userQuestion outranks the scan.
+    expect(resumeData.userQuestion).toBe('Book me a slot Tuesday');
+    // The turns assembler received the replayed records (its trim is the
+    // bounded prior dialogue the segment carries).
+    expect(queryService.agentRunTurns).toHaveBeenCalledWith(resumeData.messages);
+    const [, runBody] = axios.post.mock.calls[0];
+    expect(runBody.question).toBe('Book me a slot Tuesday');
+  });
+
+  // ── the start-failure revert: the single-use decision is consumed BEFORE
+  // the resumed run exists. A start failure before any SSE header (a proxy
+  // 502/429/503/504, a posture throw, a user abort) must revert the pause
+  // block, or every retry 409s forever. A failure AFTER the SSE headers is
+  // the relay's stream — the pause stays decided.
+  it('a 502 from the proxy start reverts the recorded decision — the pause stays decidable', async () => {
+    setupPauseResolution();
+    queryService.initStreamQuery.mockResolvedValue({
+      queryId: 'q-resumed',
+      opeaUrl: 'http://chatqna:8888/v1/chatqna',
+      opeaPayload: { messages: [] },
+      authHeaders: { authorization: `Bearer ${validToken}` },
+      queryData: { userId: 'user-123', sessionId: 's1', messages: [] }
+    });
+    queryService.revertAgentPauseDecision.mockResolvedValue({ status: 'reverted' });
+    axios.post.mockRejectedValue(Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }));
+
+    const response = await authDecide('q1', 'pause-123', { decision: DECISION });
+
+    // The refusal reached the client as the documented 502...
+    expect(response.status).toBe(502);
+    expect(response.body.error).toBe('AGENT_SERVICE_UNAVAILABLE');
+    // ...and the consumed decision was reverted on the SAME gates the
+    // record used, reversed — a retry after the service recovers is
+    // possible again.
+    expect(queryService.revertAgentPauseDecision).toHaveBeenCalledTimes(1);
+    expect(queryService.revertAgentPauseDecision).toHaveBeenCalledWith('q1', 'pause-123');
+  });
+
+  it('a start failure that throws before headers reverts the recorded decision too', async () => {
+    setupPauseResolution();
+    queryService.initStreamQuery.mockRejectedValue(new Error('db down'));
+    queryService.revertAgentPauseDecision.mockResolvedValue({ status: 'reverted' });
+
+    const response = await authDecide('q1', 'pause-123', { decision: DECISION });
+
+    expect(response.status).toBe(500);
+    expect(response.body.message).toBe('db down');
+    expect(queryService.revertAgentPauseDecision).toHaveBeenCalledWith('q1', 'pause-123');
+  });
+
+  it('a mid-stream failure does NOT revert — the relay owns the stream once the SSE headers went out', async () => {
+    setupPauseResolution();
+    queryService.initStreamQuery.mockResolvedValue({
+      queryId: 'q-resumed',
+      opeaUrl: 'http://chatqna:8888/v1/chatqna',
+      opeaPayload: { messages: [] },
+      authHeaders: { authorization: `Bearer ${validToken}` },
+      queryData: { userId: 'user-123', sessionId: 's1', messages: [] }
+    });
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
+
+    const responsePromise = authDecide('q1', 'pause-123', { decision: DECISION });
+    // supertest requests start lazily — kick it off, then wait for the
+    // frame writer to attach its stream listeners (bounded) before driving
+    // the stream: an 'error' emitted before the attach crashes the worker
+    // (Node's no-listener 'error' contract), not the test's subject.
+    responsePromise.catch(() => {});
+    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+    mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'partial' }, { seq: 0 }))}\n\n`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    mockStream.emit('error', new Error('upstream died'));
+    const response = await responsePromise;
+
+    expect(response.status).toBe(200);
+    expect(response.headers['content-type']).toContain('text/event-stream');
+    const frames = response.text
+      .split('\n')
+      .filter((line) => line.startsWith('data: '))
+      .map((line) => JSON.parse(line.slice(6)));
+    expect(frames[frames.length - 1].type).toBe('error');
+    // The single-use fact stands: the failure is the resumed run's, not the
+    // decision's — reverting would let the stream's partial answer race a
+    // second decision.
+    expect(queryService.revertAgentPauseDecision).not.toHaveBeenCalled();
   });
 });

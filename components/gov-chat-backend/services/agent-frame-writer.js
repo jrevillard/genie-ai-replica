@@ -590,7 +590,16 @@ async function proxyAgentRun({
       await handleStreamDone(queryId, fullResponseText, streamStartTime, res, metadata, {
         targetLanguage,
         translator,
-        skipPostStreamTranslation: Boolean(streamRelay),
+        // The post-stream translation is skipped when the relay already
+        // delivered in-stream (its units were the answer's translation) AND
+        // when the run paused: the partial text streamed before the pause is
+        // not an answer — translating it would spend a translator on a text
+        // that is discarded and present the partial as the turn's
+        // translation. The relay fact rides separately
+        // (`streamingUnitsDelivered`) — the 'ok' translation_status belongs
+        // to a delivery, not to a skip.
+        skipPostStreamTranslation: Boolean(streamRelay) || Boolean(capturedPause),
+        streamingUnitsDelivered: Boolean(streamRelay),
         alreadyFailedTranslation,
         translateFullAnswer,
         // The agentic lane records the answer-translation outcome in the

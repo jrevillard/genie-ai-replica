@@ -1244,13 +1244,17 @@ describe('POST /api/queries — story 2.11, the run-start handshake', () => {
 });
 
 describe('POST /api/queries — the paused turn (the JSON consumer, plan-3 Task 1)', () => {
-  function pausedRunStream() {
-    return seamStream([
-      envelope('run_started', { question: 'Book a slot' }, { seq: 0 }),
-      envelope('pause_requested', PAUSE_REQUESTED, { seq: 1 }),
-      envelope('run_paused', { pause_id: PAUSE_REQUESTED.pause_id, kind: PAUSE_REQUESTED.kind }, { seq: 2 }),
+  function pausedRunStream({ prePauseText = null } = {}) {
+    const events = [envelope('run_started', { question: 'Book a slot' }, { seq: 0 })];
+    if (prePauseText !== null) {
+      events.push(envelope('text_message_content', { text: prePauseText }, { seq: 1 }));
+    }
+    events.push(
+      envelope('pause_requested', PAUSE_REQUESTED, { seq: 2 }),
+      envelope('run_paused', { pause_id: PAUSE_REQUESTED.pause_id, kind: PAUSE_REQUESTED.kind }, { seq: 3 }),
       { usage_record: USAGE_RECORD }
-    ]);
+    );
+    return seamStream(events);
   }
 
   it('renders {paused: true, pause: {...}} with NO answer text', async () => {
@@ -1263,8 +1267,10 @@ describe('POST /api/queries — the paused turn (the JSON consumer, plan-3 Task 
     // streamed before the pause must never render as one.
     expect(response.body.response).toBe('');
     // The render block is DISPLAY-only: the payload's fields verbatim
-    // (snake_case payload inside the additive keys), no `decided` — that is
-    // the persisted block's single-use fact, not a client-facing one.
+    // (snake_case payload inside the additive keys), and NOTHING of the
+    // server-side pair — the signed `continuation` (AD-12: a client holding
+    // it could bypass the single-use gate) and the `decided` single-use
+    // fact. Clients address the decision by pauseId.
     expect(response.body.paused).toBe(true);
     expect(response.body.pause).toEqual({
       pause_id: PAUSE_REQUESTED.pause_id,
@@ -1272,11 +1278,11 @@ describe('POST /api/queries — the paused turn (the JSON consumer, plan-3 Task 
       items: PAUSE_REQUESTED.items,
       options: PAUSE_REQUESTED.options,
       minted_at: PAUSE_REQUESTED.minted_at,
-      lifetime_s: PAUSE_REQUESTED.lifetime_s,
-      continuation: PAUSE_REQUESTED.continuation
+      lifetime_s: PAUSE_REQUESTED.lifetime_s
     });
-    // The persisted metadata carries the same block WITH the single-use fact,
-    // the paused outcome and the segment's usage record.
+    // The body's metadata is the CLIENT projection of the persisted block:
+    // the same two fields stay out of it too (the body IS a client-facing
+    // carrier), while the persisted doc keeps them (pinned below).
     expect(response.body.metadata.agent_run.outcome).toBe('paused');
     expect(response.body.metadata.agent_run.pause).toEqual({
       pause_id: PAUSE_REQUESTED.pause_id,
@@ -1284,14 +1290,27 @@ describe('POST /api/queries — the paused turn (the JSON consumer, plan-3 Task 
       items: PAUSE_REQUESTED.items,
       options: PAUSE_REQUESTED.options,
       minted_at: PAUSE_REQUESTED.minted_at,
-      lifetime_s: PAUSE_REQUESTED.lifetime_s,
-      continuation: PAUSE_REQUESTED.continuation,
-      decided: false
+      lifetime_s: PAUSE_REQUESTED.lifetime_s
     });
     expect(response.body.metadata.agent_run.usage_record).toEqual(USAGE_RECORD);
   });
 
-  it('the persisted doc carries the paused block and the segment usage record (the same tail as an answer)', async () => {
+  it('the signed continuation and the single-use fact reach NO client-facing byte of the response', async () => {
+    // The whole-body sweep, not per-field: any carrier the render forgets
+    // (a new additive key, a projection bug) turns this red. The persisted
+    // doc is the ONE place both fields live.
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: pausedRunStream() });
+
+    const response = await postQuery();
+
+    expect(JSON.stringify(response.body)).not.toContain('continuation');
+    expect(JSON.stringify(response.body)).not.toContain('"decided"');
+  });
+
+  it('the persisted doc carries the FULL paused block — continuation, decided fact and the segment usage record', async () => {
+    // The block is the truth server-side (AD-12): the decision endpoint
+    // resumes from the STORED continuation, so the persisted metadata must
+    // keep what the client-facing projections strip.
     axios.post.mockResolvedValue({ status: 200, headers: {}, data: pausedRunStream() });
 
     await postQuery();
@@ -1300,7 +1319,33 @@ describe('POST /api/queries — the paused turn (the JSON consumer, plan-3 Task 
     const updateData = collections.update.mock.calls[0][1];
     expect(updateData.response).toBe('');
     expect(updateData.metadata.agent_run.outcome).toBe('paused');
+    expect(updateData.metadata.agent_run.pause.continuation).toBe(PAUSE_REQUESTED.continuation);
     expect(updateData.metadata.agent_run.pause.decided).toBe(false);
     expect(updateData.metadata.agent_run.usage_record).toEqual(USAGE_RECORD);
+  });
+
+  it('a paused turn runs NO translation — the partial pre-pause text is not an answer to translate', async () => {
+    // Production bug flipped red: the pre-pause partial text hit the
+    // whole-answer translation leg (a GPU spend) whose result was then
+    // discarded — spend with no delivery. A paused turn translates
+    // nothing.
+    // The suite's language-refusal test above leaves a throwing pair
+    // resolver behind (clearAllMocks clears calls, not implementations) —
+    // this pin needs the default resolution path.
+    translationService.resolveLanguagePair.mockReset();
+    axios.post.mockResolvedValue({
+      status: 200,
+      headers: {},
+      data: pausedRunStream({ prePauseText: 'Let me check the calendar…' })
+    });
+
+    const response = await postQuery({ context: { language: 'DE' } });
+
+    expect(response.status).toBe(201);
+    expect(createWholeAnswerTranslator).not.toHaveBeenCalled();
+    // The V05 status stays out: no translation was asked for AND delivered
+    // — a paused turn must not read as a translated one.
+    expect(response.body.metadata.query_translation_status).toBeUndefined();
+    expect(response.body.metadata.translation_status).toBeUndefined();
   });
 });

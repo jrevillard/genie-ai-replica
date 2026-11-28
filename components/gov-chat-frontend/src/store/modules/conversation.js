@@ -555,18 +555,21 @@ const actions = {
   // The decision POST returns the resumed run's SSE: the same consumption
   // the question stream uses (the service's shared machinery), so the
   // resumed answer streams into the turn exactly as a new answer would.
-  // The turn re-enters the streaming state BEFORE the request — the pause
-  // card is gone the moment the user decides.
+  // The turn's reset rides the SERVER's acceptance (the onAccepted hook —
+  // the POST returned 200), not the tap: a refusal (already decided,
+  // expired, foreign turn, transient outage) leaves the card and the
+  // partial content exactly as they are — the pause stays live server-side
+  // and the user can retry (the mobile twin's contract). Only an accepted
+  // decision consumed the single use, so only it may replace the turn.
   decideAgentPause({ commit, state, dispatch }, { queryId, pauseId, decision }) {
     if (!queryId || !pauseId || !decision) return;
-    commit('beginAgentResume');
-    commit('resetAgentActivity');
-    const controller = chatbotService.submitDecisionStream(
-      queryId,
-      pauseId,
-      decision,
-      streamHandlers({ commit, state, dispatch })
-    );
+    const controller = chatbotService.submitDecisionStream(queryId, pauseId, decision, {
+      ...streamHandlers({ commit, state, dispatch }),
+      onAccepted: () => {
+        commit('beginAgentResume');
+        commit('resetAgentActivity');
+      }
+    });
     activeController = controller;
   },
   abortStream({ commit }) {

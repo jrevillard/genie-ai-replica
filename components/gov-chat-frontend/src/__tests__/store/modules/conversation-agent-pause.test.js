@@ -123,7 +123,7 @@ describe('conversation store — agent pause', () => {
   });
 
   describe('the decision action', () => {
-    it('the decision dispatch re-enters the streaming state and posts through the service', async () => {
+    it('the decision dispatch posts through the service; the reset lands on the SERVER’s acceptance', async () => {
       const store = createStoreWithConversation();
       await startPausedTurn(store);
       expect(mockSubmitDecisionStream).not.toHaveBeenCalled();
@@ -134,21 +134,11 @@ describe('conversation store — agent pause', () => {
         decision: { call_index: 0, approve: true }
       });
 
-      // The resumed run's stream replaces the turn's streaming state
-      // exactly as a new answer would: streaming again, the pause surface
-      // gone, the content reset (production mutation: beginAgentResume —
-      // dropping any of these leaves a stale card or stale text streaming).
-      const msg = lastMessage(store);
-      expect(msg.agentPause).toBeUndefined();
-      expect(msg.isStreaming).toBe(true);
-      expect(msg.content).toBe('');
-      const entry = store.state.conversation.conversations[store.state.conversation.openId];
-      expect(entry.isStreaming).toBe(true);
-      expect(entry.streamingQueryId).toBeNull();
-
-      // The service call is the question flow's sibling: the ids build the
-      // endpoint URL, the decision rides the body, the callbacks consume
-      // the resumed SSE.
+      // NOTHING moved yet: the card and the turn are exactly as the user
+      // left them until the endpoint answers (production bug flipped red:
+      // the reset ran BEFORE the POST, so any refusal left an empty errored
+      // bubble and an unrecoverable turn while the server-side pause was
+      // still live).
       expect(mockSubmitDecisionStream).toHaveBeenCalledTimes(1);
       const [queryId, pauseId, decision, callbacks] = mockSubmitDecisionStream.mock.calls.at(-1);
       expect(queryId).toBe('q-turn-1');
@@ -156,6 +146,69 @@ describe('conversation store — agent pause', () => {
       expect(decision).toEqual({ call_index: 0, approve: true });
       expect(callbacks.onChunk).toBeInstanceOf(Function);
       expect(callbacks.onDone).toBeInstanceOf(Function);
+      let msg = lastMessage(store);
+      expect(msg.agentPause).toBeDefined();
+      expect(msg.isStreaming).toBe(false);
+      const entry = store.state.conversation.conversations[store.state.conversation.openId];
+      expect(entry.isStreaming).toBe(false);
+
+      // The acceptance (the POST returned 200 — the resumed stream's start)
+      // is what replaces the turn: streaming again, the pause surface gone,
+      // the content reset (the beginAgentResume contract — dropping any of
+      // these leaves a stale card or stale text streaming).
+      callbacks.onAccepted();
+      msg = lastMessage(store);
+      expect(msg.agentPause).toBeUndefined();
+      expect(msg.isStreaming).toBe(true);
+      expect(msg.content).toBe('');
+      expect(entry.isStreaming).toBe(true);
+      expect(entry.streamingQueryId).toBeNull();
+    });
+
+    it('a refusal (409) leaves the card and the partial content intact — the pause stays live, a retry is possible', async () => {
+      // Production mutation flipped red: the pre-POST reset wiped the card
+      // and the partial text before the endpoint refused, and failStream
+      // filled the emptied bubble with the error — an unrecoverable empty
+      // errored turn.
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      lastMessage(store).content = 'Let me check the calendar…';
+
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+      const callbacks = mockSubmitDecisionStream.mock.calls.at(-1)[3];
+      const refused = new Error('this pause was already decided — single use');
+      refused.status = 409;
+      refused.code = 'PAUSE_ALREADY_DECIDED';
+      callbacks.onError(refused);
+
+      const msg = lastMessage(store);
+      expect(msg.agentPause).toBeDefined();
+      expect(msg.content).toBe('Let me check the calendar…');
+      expect(msg.isStreaming).toBe(false);
+      const entry = store.state.conversation.conversations[store.state.conversation.openId];
+      expect(entry.isStreaming).toBe(false);
+    });
+
+    it('a network error leaves the card and the partial content intact', async () => {
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      lastMessage(store).content = 'Let me check the calendar…';
+
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+      const callbacks = mockSubmitDecisionStream.mock.calls.at(-1)[3];
+      callbacks.onError(new TypeError('Failed to fetch'));
+
+      const msg = lastMessage(store);
+      expect(msg.agentPause).toBeDefined();
+      expect(msg.content).toBe('Let me check the calendar…');
     });
 
     it('an incomplete dispatch is refused before any state moves', async () => {
@@ -179,6 +232,7 @@ describe('conversation store — agent pause', () => {
         decision: { call_index: 0, chosen_option: '10:00' }
       });
       const callbacks = mockSubmitDecisionStream.mock.calls.at(-1)[3];
+      callbacks.onAccepted();
       callbacks.onChunk('the resumed answer');
       callbacks.onMetadata({ confidence_score: 0.9, source_documents: [] });
       callbacks.onDone({ queryId: 'q-resumed' });

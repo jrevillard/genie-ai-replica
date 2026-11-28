@@ -281,7 +281,12 @@ export default {
    * @param {String} queryId - The paused turn's query id (the endpoint path)
    * @param {String} pauseId - The pause's id (the endpoint path)
    * @param {Object} decision - { call_index, approve?, chosen_option? }
-   * @param {Object} callbacks - The same contract submitQueryStream takes
+   * @param {Object} callbacks - The same contract submitQueryStream takes,
+   *   plus the optional `onAccepted`: fired once the POST returned 200 —
+   *   BEFORE the first frame — and never on a refusal. The caller's reset
+   *   (the card, the streaming state) rides here, not on the tap: the
+   *   endpoint owns the single-use truth, and a refused decision must
+   *   leave the turn exactly as it was.
    * @returns {AbortController} Controller to cancel the stream
    */
   submitDecisionStream(queryId, pauseId, decision, callbacks) {
@@ -293,7 +298,12 @@ export default {
     idle.arm();
 
     openSsePost({ url, payload: { decision }, controller, callbacks })
-      .then((response) => consumeSseStream(response, callbacks, idle))
+      // openSsePost resolves only on an ok response — onAccepted fires at
+      // the server's acceptance, never on a 4xx/5xx/network failure.
+      .then((response) => {
+        callbacks.onAccepted?.();
+        return consumeSseStream(response, callbacks, idle);
+      })
       .catch((error) => {
         idle.clear();
         if (error.name === 'AbortError') return;

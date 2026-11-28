@@ -6995,10 +6995,13 @@ describe('W9 browse affordance (answer cards)', () => {
       wrapper.unmount();
     });
 
-    it('the decision clears the card; the empty bubble yields to it while the pause is pending', async () => {
+    it('the decision clears the card on the SERVER’s acceptance; the tap alone moves nothing', async () => {
       // Production mutation flipped red: a card that survives its own
       // decision invites a second POST (the endpoint 409s — the client
-      // must not ask twice).
+      // must not ask twice). The flip side (r1): the reset rides the
+      // endpoint's 200, not the tap — a refused decision (409/410,
+      // transient) leaves the surface up for a retry while the pause is
+      // still live server-side.
       const wrapper = await mountWithPause();
       // While pending, the pause turn's own bubble yields to the card (the
       // welcome card ahead of it is untouched).
@@ -7010,6 +7013,12 @@ describe('W9 browse affordance (answer cards)', () => {
           .exists()
       ).toBe(false);
       await wrapper.find('[data-testid="agent-pause-option-0"]').trigger('click');
+      await wrapper.vm.$nextTick();
+      // The tap alone moved nothing: the card is still up.
+      expect(wrapper.find('[data-testid="agent-pause-card"]').exists()).toBe(true);
+      // The acceptance (the POST returned 200 — the resumed stream's start)
+      // is what clears it.
+      mockSubmitDecisionStream.mock.calls.at(-1)[3].onAccepted();
       await wrapper.vm.$nextTick();
       expect(wrapper.find('[data-testid="agent-pause-card"]').exists()).toBe(false);
       wrapper.unmount();

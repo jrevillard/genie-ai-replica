@@ -7,6 +7,7 @@ const { NotFoundError } = require('../middleware/errors');
 const { normalizeRequestedLanguage } = require('./translation/language-request');
 const { isAgentPathEnabled, agentRunUrl } = require('./agent-routing');
 const { runAgentJsonTurn } = require('./agent-json-result');
+const { clientFacingMetadata } = require('./agent-run-contract');
 const api = require('@opentelemetry/api');
 const { parsePositiveInt } = require('../shared-lib');
 const retrievalConfigClient = require('./retrieval-config-client');
@@ -1363,9 +1364,19 @@ class QueryService {
     let doc;
     try {
       doc = await this.queries.document(queryId);
-    } catch {
-      logger.warn('QueryService.agent_pause_query_unreadable', { queryId });
-      throw agentPauseError(404, 'QUERY_NOT_FOUND', 'query not found');
+    } catch (error) {
+      // The driver's own not-found (ARANGO_DOCUMENT_NOT_FOUND, errorNum
+      // 1202) is the ONLY read failure that is a genuine miss — it shares
+      // the 404 with the ownership refusal below, existence never revealed.
+      // Anything else is a transport-class failure (an ArangoDB outage): it
+      // propagates unchanged (the route's error mapping answers 5xx), never
+      // disguised as a query that does not exist — an outage is not a
+      // not-found.
+      if (error.name === 'ArangoError' && error.errorNum === 1202) {
+        logger.warn('QueryService.agent_pause_query_unreadable', { queryId });
+        throw agentPauseError(404, 'QUERY_NOT_FOUND', 'query not found');
+      }
+      throw error;
     }
     if (!doc || doc.userId !== userId) {
       logger.warn('QueryService.agent_pause_not_owned', { queryId });
@@ -1726,7 +1737,12 @@ class QueryService {
       const result = {
         queryId,
         response: opeaResponseContent,
-        metadata: opeaMetadata,
+        // The body's metadata is the CLIENT projection: the persisted doc
+        // took the full block above (the pause's signed continuation and
+        // its single-use fact live only there — AD-12); a metadata without
+        // a pause rides back as the same reference (the legacy branches'
+        // bytes unchanged).
+        metadata: clientFacingMetadata(opeaMetadata),
         responseTime: opeaResponseTime
       };
       if (jsonTranslationFailed) {

@@ -1743,8 +1743,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     _streamSubscription?.cancel();
     _streamSubscription = null;
 
+    // The decision endpoint is served at /api/queries (the query router's
+    // mount) — the SAME mount the turn's own stream call below uses, never
+    // /api/chat/queries.
     final uri = Uri.parse(
-      '$base/api/chat/queries/$queryId/agent-pause/$pauseId/decision',
+      '$base/api/queries/$queryId/agent-pause/$pauseId/decision',
     );
     final request = http.Request('POST', uri)
       ..headers['Content-Type'] = 'application/json'

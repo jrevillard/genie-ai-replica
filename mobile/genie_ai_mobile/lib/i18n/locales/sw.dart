@@ -1109,6 +1109,12 @@ const Map<String, dynamic> swLocale = {
         },
       },
     },
+    "agentPause": {
+      "title": "Msaidaji anahitaji uamuzi wako ili kuendelea:",
+      "approve": "Idhinisha",
+      "decline": "Kataa",
+      "decisionFailed": "Uamuzi haukuweza kutumwa. Tafadhali jaribu tena.",
+    },
     "contextPrefix": "Muktadha:",
     "removeContext": "Ondoa Muktadha",
     "dialogs": {

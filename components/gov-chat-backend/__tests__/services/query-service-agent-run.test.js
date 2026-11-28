@@ -175,11 +175,29 @@ describe('resolveAgentPause', () => {
       code: 'QUERY_NOT_FOUND'
     });
 
-    documentFn.mockRejectedValue(new Error('document not found'));
+    // The driver's own not-found — the ONLY read failure that is a
+    // genuine miss — shares the same 404.
+    const notFound = new Error('document not found');
+    notFound.name = 'ArangoError';
+    notFound.errorNum = 1202;
+    documentFn.mockRejectedValue(notFound);
     await expect(queryService.resolveAgentPause('q1', 'user-1', 'pause-123')).rejects.toMatchObject({
       statusCode: 404,
       code: 'QUERY_NOT_FOUND'
     });
+  });
+
+  it('propagates a read failure that is NOT a not-found — an outage never reads as 404', async () => {
+    // Production bug flipped red: the bare catch mapped an ArangoDB
+    // outage (connection refused, 503 from the coordinator, a timeout) to
+    // QUERY_NOT_FOUND — a client reading 404 concludes the turn never
+    // existed. A transport-class failure travels unchanged (the route's
+    // error mapping answers 5xx); the 404 stays reserved for a genuine
+    // not-found.
+    const outage = new Error('connection refused');
+    documentFn.mockRejectedValue(outage);
+
+    await expect(queryService.resolveAgentPause('q1', 'user-1', 'pause-123')).rejects.toBe(outage);
   });
 
   it('answers a turn without a pause block 404 PAUSE_NOT_FOUND', async () => {

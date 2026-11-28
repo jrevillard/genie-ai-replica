@@ -89,7 +89,15 @@ class _PauseMockClient extends QuickHelpTreeMockClient {
         ]),
       );
     }
-    if (path.contains('/agent-pause/') && path.endsWith('/decision')) {
+    // The EXACT production path, not a substring: the decision endpoint is
+    // served at /api/queries (the query router's mount) — a client that
+    // builds a different prefix must MISS this mock and fail the suite, the
+    // way it misses the endpoint in production (a loose contains() here let
+    // a wrong-prefix POST pass green while every real tap answered 404).
+    final decisionMatch = RegExp(
+      r'^/api/queries/[^/]+/agent-pause/[^/]+/decision$',
+    ).firstMatch(path);
+    if (decisionMatch != null) {
       decisionPaths.add(path);
       decisionBodies.add(
         (jsonDecode((request as http.Request).body)
@@ -249,7 +257,7 @@ void main() {
       // The decision hit the turn's endpoint with the pinned body.
       expect(
         mock.decisionPaths.single,
-        '/api/chat/queries/q-pause-1/agent-pause/p-approval-1/decision',
+        '/api/queries/q-pause-1/agent-pause/p-approval-1/decision',
       );
       expect(mock.decisionBodies.single, {'call_index': 0, 'approve': true});
 
@@ -280,7 +288,7 @@ void main() {
 
     expect(
       mock.decisionPaths.single,
-      '/api/chat/queries/q-pause-1/agent-pause/p-input-1/decision',
+      '/api/queries/q-pause-1/agent-pause/p-input-1/decision',
     );
     expect(mock.decisionBodies.single, {
       'call_index': 0,

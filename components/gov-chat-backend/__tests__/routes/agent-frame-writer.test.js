@@ -2412,6 +2412,18 @@ describe('POST /api/queries/stream — the pause projection (plan-3 Task 1)', ()
     // the BFF never opens it, the client never sees it here — it travels on
     // the decision endpoint's stored block, server-side).
     expect(JSON.stringify(frames.find((f) => f.type === 'agent_pause'))).not.toContain('continuation');
+    // The SSE metadata frame is the SECOND client-facing carrier of the
+    // persisted block (the web store persists it onto the transcript): the
+    // same server-side pair — the signed continuation and the `decided`
+    // single-use fact — must stay out of it too. The client never sees it.
+    const metadataFrame = frames.find((f) => f.type === 'metadata');
+    expect(JSON.stringify(metadataFrame)).not.toContain('continuation');
+    expect(JSON.stringify(metadataFrame)).not.toContain('"decided"');
+    // The finalize still takes the FULL block — the strip is client-facing
+    // only (the decision endpoint resumes from the stored continuation).
+    expect(queryService.finalizeStreamQuery.mock.calls[0][3].agent_run.pause.continuation).toBe(
+      PAUSE_REQUESTED.continuation
+    );
   });
 
   it('finalizes paused on the END-OF-STREAM terminal — outcome, block and the usage record that outlives run_paused', async () => {
@@ -2449,6 +2461,48 @@ describe('POST /api/queries/stream — the pause projection (plan-3 Task 1)', ()
     // THE point of not finalizing at run_paused: the segment's usage record
     // (which arrives after the event) survives into the persisted block.
     expect(finalizeArg.agent_run.usage_record).toEqual(USAGE_RECORD);
+  });
+
+  it('a paused turn translates NOTHING — the partial pre-pause text never reaches a translator', async () => {
+    // Production bug flipped red: the terminal's translation gate keyed on
+    // the relay alone, so a paused turn's partial text ran the CPU
+    // translator fallback (AD-14's agentic GPU-only rule broken) and wrote
+    // a translation outcome for text that was never an answer. No frame,
+    // no spend, no claimed outcome.
+    setupAgentQuery();
+    axios.post.mockResolvedValue({
+      status: 200,
+      headers: {},
+      data: seamStream([
+        envelope('run_started', { question: 'Book a slot' }, { seq: 0 }),
+        envelope('text_message_content', { text: 'Let me check the calendar…' }, { seq: 1 }),
+        envelope('pause_requested', PAUSE_REQUESTED, { seq: 2 }),
+        envelope('run_paused', { pause_id: PAUSE_REQUESTED.pause_id, kind: PAUSE_REQUESTED.kind }, { seq: 3 }),
+        { usage_record: USAGE_RECORD }
+      ])
+    });
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'Book a slot' }],
+      context: { language: 'DE' }
+    });
+
+    const frames = parseSSEEvents(response.text);
+    // No translation frame: the partial text is not the turn's translation.
+    expect(frames.some((f) => f.type === 'translation')).toBe(false);
+    // No GPU leg was constructed (the terminal's construction gate) and no
+    // CPU translator was spent (the skip reached handleStreamDone — the
+    // markdown translator is the request-resolved one the fallback uses).
+    expect(createWholeAnswerTranslator).not.toHaveBeenCalled();
+    expect(translationService.translateMarkdown).not.toHaveBeenCalled();
+    // The done frame keeps its honest face: no failed-translation latch.
+    expect(frames[frames.length - 1].translationFailed).toBe(false);
+    // And no claimed outcome in the persisted metadata: absent = none
+    // delivered, never 'ok'.
+    const finalizeArg = queryService.finalizeStreamQuery.mock.calls[0][3];
+    expect(finalizeArg.translation_status).toBeUndefined();
+    expect(finalizeArg.query_translation_status).toBeUndefined();
   });
 });
 

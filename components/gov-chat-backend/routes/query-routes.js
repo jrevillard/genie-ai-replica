@@ -14,7 +14,7 @@ const { translateWholeAnswer } = require('../services/translation/whole-answer')
 const { isAgentPathEnabled } = require('../services/agent-routing');
 const { proxyAgentRun } = require('../services/agent-frame-writer');
 const { AgentJsonTurnError } = require('../services/agent-json-result');
-const { emptyStreamMetadata } = require('../services/agent-run-contract');
+const { emptyStreamMetadata, clientFacingMetadata } = require('../services/agent-run-contract');
 const {
   normalizeRequestedLanguage,
   wantsTranslation,
@@ -853,6 +853,12 @@ module.exports = (queryService) => {
       skipPostStreamTranslation = false,
       alreadyFailedTranslation = false,
       translateFullAnswer = null,
+      // The streaming-unit relay delivered the answer's translation
+      // in-stream (the agentic frame writer passes `Boolean(streamRelay)`).
+      // It is the 'ok' translation_status's discriminator below — NOT the
+      // skip flag: a paused turn skips the post-stream translation too, but
+      // nothing was delivered, so no status may be claimed.
+      streamingUnitsDelivered = false,
       skipRoutedGraphs = false,
       // The agentic lane (the frame writer's terminal): it records the
       // answer-translation outcome in the persisted metadata, the noagent
@@ -896,7 +902,7 @@ module.exports = (queryService) => {
     if (agenticLane) {
       if (alreadyFailedTranslation) {
         metadata.translation_status = 'failed';
-      } else if (skipPostStreamTranslation && translationExpected && /\S/.test(fullResponseText)) {
+      } else if (streamingUnitsDelivered && translationExpected && /\S/.test(fullResponseText)) {
         metadata.translation_status = 'ok';
       }
     }
@@ -906,7 +912,14 @@ module.exports = (queryService) => {
     // translation settled (the leg's window is the translation reserve —
     // tens of seconds are legal). The leg's V05 status therefore rides the
     // DONE frame below, and the persisted doc carries it too.
-    res.write(`data: ${JSON.stringify({ type: 'metadata', ...metadata, responseTime })}\n\n`);
+    //
+    // The frame carries the CLIENT projection of the metadata: the pause
+    // block's server-side pair (the signed continuation, the `decided`
+    // single-use fact) never rides the wire — AD-12. The `metadata` object
+    // itself keeps the full block: finalizeStreamQuery below persists it
+    // (the decision endpoint resumes from the stored continuation), so the
+    // strip must never mutate it.
+    res.write(`data: ${JSON.stringify({ type: 'metadata', ...clientFacingMetadata(metadata), responseTime })}\n\n`);
 
     if (translateNow) {
       // Both delivery cores are fail-soft — translateWholeAnswer (legacy) by

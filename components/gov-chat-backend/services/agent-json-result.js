@@ -8,6 +8,7 @@ const {
   resolveUpstreamTimeoutMs,
   deriveDeadlineMs,
   assembleAgentMetadata,
+  clientFacingPause,
   captureRunStart,
   seamRunOutcome,
   createAgentRunAttribution,
@@ -544,7 +545,7 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   // streaming path uses: 'post-stream' — the whole answer was translated
   // after the run. Null when no translation was delivered.
   let translationMode = null;
-  if (wantsTranslation(targetLanguage) && fullResponseText) {
+  if (!capturedPause && wantsTranslation(targetLanguage) && fullResponseText) {
     // The bound translator: construction, deadline clock and fail-soft
     // delivery are the leg module's one home (the helper never raises).
     const translateFullAnswer = createWholeAnswerTranslator({
@@ -591,20 +592,23 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
 
   // A paused turn renders the pause and NO answer — the additive keys beside
   // the legacy shape (the translationFailed sibling), through createQuery's
-  // tail. The whole-answer translation below has no answer to translate: the
+  // tail. The whole-answer translation above has no answer to translate: the
   // partial text a run may have streamed before the pause never renders as
-  // one. The render block is DISPLAY-only: the persisted block minus the
-  // `decided` single-use fact (that one belongs to the decision endpoint's
-  // turn state, not to a client-facing payload).
+  // one (and is never translated — no leg spend on a discarded text). The
+  // render block is DISPLAY-only: the persisted block minus the server-side
+  // pair — the signed `continuation` (AD-12: a client holding it could
+  // bypass the single-use gate) and the `decided` single-use fact. Clients
+  // address the decision by pauseId; the continuation never leaves the
+  // server. The block returned IN `metadata` keeps both — the ONE persisted
+  // copy (createQuery's tail writes it) — and the tail's client projection
+  // strips them from the body.
   if (capturedPause) {
-    const pauseRender = { ...metadata.agent_run.pause };
-    delete pauseRender.decided;
     return {
       response: '',
       metadata,
       responseTime: Date.now() - turnStartTime,
       paused: true,
-      pause: pauseRender
+      pause: clientFacingPause(metadata.agent_run.pause)
     };
   }
   // The leg's V05 status rides the persisted metadata (presence-keyed, like

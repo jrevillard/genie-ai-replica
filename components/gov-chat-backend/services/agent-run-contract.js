@@ -269,6 +269,53 @@ function assembleAgentMetadata({
   return metadata;
 }
 
+/**
+ * The client-facing projection of the persisted pause block: the server-side
+ * pair — the signed `continuation` and the `decided` single-use fact — NEVER
+ * leaves the server (AD-12). A client holding the continuation could bypass
+ * the BFF's single-use gate by resuming directly; clients address the
+ * decision by pauseId through the decision endpoint. Applied to every
+ * client-facing carrier (the JSON body's `pause` render, the JSON body's
+ * `metadata`, the SSE metadata frame) AFTER the persisted copy has taken the
+ * full block — the decision endpoint resumes from the STORED continuation,
+ * so the strip must never reach persistence.
+ *
+ * @param {Object|null|undefined} block - The persisted pause block
+ *   (`agentPauseBlock`'s shape).
+ * @returns {Object|null|undefined} The display-safe block (same reference
+ *   contract as the input: null/undefined pass through).
+ */
+function clientFacingPause(block) {
+  if (!block || typeof block !== 'object') {
+    return block;
+  }
+  const display = { ...block };
+  delete display.continuation;
+  delete display.decided;
+  return display;
+}
+
+/**
+ * The client-facing projection of the metadata one agentic turn carries:
+ * `agent_run.pause` is replaced by its display-safe projection
+ * (`clientFacingPause`); a metadata without a pause rides back UNCHANGED —
+ * the same reference, so the legacy lanes' frames stay byte-identical.
+ *
+ * @param {Object|undefined} metadata - The assembled turn metadata.
+ * @returns {Object|undefined} The client-safe metadata (same reference when
+ *   there is nothing to strip).
+ */
+function clientFacingMetadata(metadata) {
+  const pause = metadata?.agent_run?.pause;
+  if (!pause || typeof pause !== 'object') {
+    return metadata;
+  }
+  return {
+    ...metadata,
+    agent_run: { ...metadata.agent_run, pause: clientFacingPause(pause) }
+  };
+}
+
 // ─── the run attribution ────────────────────────────────────────────────────
 
 /**
@@ -446,6 +493,8 @@ module.exports = {
   emptyStreamMetadata,
   assembleAgentMetadata,
   agentPauseBlock,
+  clientFacingPause,
+  clientFacingMetadata,
   captureRunStart,
   seamRunOutcome,
   createAgentRunAttribution,

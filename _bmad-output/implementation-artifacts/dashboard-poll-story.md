@@ -30,10 +30,15 @@ seconds, whether or not anything had changed:
   validator })` sends `If-None-Match` and reads a 304 as an ANSWER (axios
   rejects anything outside 2xx by default, so `validateStatus` is explicit).
   The VALIDATOR is the server's own: the catalogue's VERSION — a hash over
-  the WHOLE authorised set — stamped as the response's ETag (the marker
-  lands with #2200's wave, the pair this poll's contract completes; see
-  that story's "The merge with #2193"). The same validator means the same
-  catalogue, so the cards cannot have changed.
+  the WHOLE authorised set AND the per-repo concept counts the body
+  carries — stamped as the response's ETag (the marker lands with #2200's
+  wave, the pair this poll's contract completes; see that story's "The
+  merge with #2193"). The same validator means the same catalogue, so the
+  cards cannot have changed. The validator is WEAK (`W/"<marker>"`, RFC
+  9110 §8.8.3.1) — it identifies the CATALOGUE, not one representation of
+  it — and the server compares it with the RFC's WEAK comparison
+  (§13.1.2), so a validator that arrives in the other strength still
+  answers 304.
   The body unwrapping is ONE helper (`unwrapItems`) for both readers of
   the list — the first load and the poll.
 - **The poll's own store path** — `fetchReposIfChanged` commits NOTHING on
@@ -67,8 +72,9 @@ gating on what it already knows.
 - [x] The conditional read sends the validator and reads a 304 as an
       answer (service test).
 - [x] The catalogue's version: the same validator means "not modified" —
-      and it covers the WHOLE catalogue, not one page of it (service
-      test; the marker itself is pinned in okf-server).
+      and it covers the WHOLE catalogue (and its counts), not one page of
+      it (service test; the marker itself is pinned in okf-server, and the
+      pins are mutation-checked: 14 mutations, 14 killed).
 - [x] A not-modified answer commits NOTHING (store test).
 - [x] The validator is sent only when the store has the list (store test).
 - [x] The interval is 20 s; no request while hidden; none while the editor

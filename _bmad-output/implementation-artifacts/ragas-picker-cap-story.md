@@ -116,6 +116,38 @@ lives in the "RAGAS Benchmarks" TAB — the dialog opens on "Head", and the
 ragas pane carries no test id of its own, so the panel's own root id
 (`ragas-panel`) is the anchor.
 
+## The merge with #2193 — the catalogue's PAGES
+
+#2193 (the dashboard's conditional poll) and this wave (the
+cursor-following catalogue) both rewrite `repoOkfService.list()`, and they
+meet on ONE contract — the catalogue's PAGES:
+
+- this wave's `list()` follows the endpoint's cursor, so the catalogue
+  spans pages;
+- #2193's poll revalidates the list and reads a 304 as an answer — and a
+  validator is a hash of the ONE body it was computed over, which for a
+  paged catalogue is ONE PAGE.
+
+Taken naively, the poll revalidates page 1 only: a repository whose state
+changed on page 3 is never seen, and the dashboard card never flips — the
+exact symptom the poll exists to remove. The merged file therefore states
+the contract ONCE:
+
+| fact | owner | why |
+|---|---|---|
+| the catalogue spans pages | this wave's `list()` | one validator PER PAGE |
+| the poll revalidates every page it walked | #2193's `listConditional()` | a validator covers ONE body |
+| a change hands back the WHOLE catalogue | the merged `readCatalogue()` | the store recomputes its lanes from it |
+| one walk, one unwrapping, one validator shape | the merged `walkCatalogue()` | a second copy drifts |
+
+The resolution is written once, asserted, parse-checked and
+mutation-tested: two of its five new pins go RED when the revalidation is
+mutated to stop at page 1, and the re-read pins the 304 contract the poll
+depends on.
+
+**Landing order:** #2193 lands first; this wave's branch then carries the
+merge with main (the resolution commit), and the MR merges on top of it.
+
 ## Ship checklist
 
 - BMAD: this story rides the MR; the #2189 story's "Found mid-wave" section

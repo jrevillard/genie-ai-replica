@@ -49,8 +49,10 @@ the panel.
   scroll bound plus the 2,000-repo service cap (20 pages x limit=100)
   keeps this MR minimal. If a venue ever approaches the cap the service
   warns and the cap is the visible place to revisit.
-- okf-server: untouched — the endpoint already pages and the conformance
-  controller already models the bounded loop.
+- okf-server: the endpoint already pages and the conformance controller
+  already models the bounded loop — the ONLY server change this wave
+  carries is the catalogue's VERSION (the merge with #2193, below), which
+  is opt-in and leaves the list's own query untouched.
 
 ## Review round (/code-review high — 6 findings) + security (empty)
 
@@ -116,37 +118,64 @@ lives in the "RAGAS Benchmarks" TAB — the dialog opens on "Head", and the
 ragas pane carries no test id of its own, so the panel's own root id
 (`ragas-panel`) is the anchor.
 
-## The merge with #2193 — the catalogue's PAGES
+## The merge with #2193 — the catalogue's VERSION
 
 #2193 (the dashboard's conditional poll) and this wave (the
 cursor-following catalogue) both rewrite `repoOkfService.list()`, and they
-meet on ONE contract — the catalogue's PAGES:
+meet on ONE contract — the catalogue's VERSION:
 
 - this wave's `list()` follows the endpoint's cursor, so the catalogue
-  spans pages;
-- #2193's poll revalidates the list and reads a 304 as an answer — and a
-  validator is a hash of the ONE body it was computed over, which for a
-  paged catalogue is ONE PAGE.
+  spans PAGES;
+- #2193's poll asks the server ONE question — "did the catalogue change?"
+  — and revalidates ONE url.
 
 Taken naively, the poll revalidates page 1 only: a repository whose state
 changed on page 3 is never seen, and the dashboard card never flips — the
-exact symptom the poll exists to remove. The merged file therefore states
-the contract ONCE:
+exact symptom the poll exists to remove. A validator over ONE page cannot
+answer a question about the WHOLE catalogue.
+
+So the SERVER answers it for the whole authorised set. The list route
+computes the catalogue's VERSION when the caller asks for it — a hash over
+the `(repo_id, _rev)` pairs, computed IN the database (SHA512 over the
+sorted pairs, so nothing but the hash crosses the wire). `_rev` is the
+signal because ArangoDB stamps EVERY write with it — a lifecycle change, a
+frontmatter write, a drain flag — so no writer can slip past by forgetting
+to restamp `updated_at`. The marker is stamped as the response's
+validator, so:
+
+- a revalidation carrying it is answered **304** — the answer "no
+  repository changed", for every page of the catalogue;
+- an unchanged catalogue **never fetches a page**: the marker alone
+  answers it.
+
+The ORDER is load-bearing: the marker is computed BEFORE the page is
+fetched, so it is never NEWER than the body it certifies. A write landing
+in that window leaves the marker stale — the poll re-reads once, one
+redundant round trip — and never leaves it fresh, which would certify a
+body that missed the write.
+
+The LIST stays ONE query. The wizard, the editor and the picker read it
+too, and none of them reads a set-wide marker: they would pay a set-wide
+scan for a signal nobody asked for. The marker is OPT-IN
+(`?catalogue_version=1`) and only the FIRST page asks — it is a property
+of the catalogue, not of a page.
 
 | fact | owner | why |
 |---|---|---|
-| the catalogue spans pages | this wave's `list()` | one validator PER PAGE |
-| the poll revalidates every page it walked | #2193's `listConditional()` | a validator covers ONE body |
-| a change hands back the WHOLE catalogue | the merged `readCatalogue()` | the store recomputes its lanes from it |
+| the catalogue spans pages | this wave's `list()` | the marker covers the WHOLE set |
+| the poll asks ONE question | #2193's `listConditional()` | one revalidation, one url |
+| the server answers for the whole set | `repository-service.catalogueVersion()` | computed over every authorised repo |
+| a change hands back the WHOLE catalogue | the merged `walkCatalogue()` | the store recomputes its lanes from it |
 | one walk, one unwrapping, one validator shape | the merged `walkCatalogue()` | a second copy drifts |
 
 The resolution is written once, asserted, parse-checked and
-mutation-tested: two of its five new pins go RED when the revalidation is
-mutated to stop at page 1, and the re-read pins the 304 contract the poll
-depends on.
+mutation-tested: the pins go RED when the revalidation stops at page 1,
+when the marker is dropped, and when the poll reads a partial catalogue as
+whole.
 
 **Landing order:** #2193 lands first; this wave's branch then carries the
-merge with main (the resolution commit), and the MR merges on top of it.
+merge with main (the resolution commit — the merged client AND the
+server's catalogue version), and the MR merges on top of it.
 
 ## Ship checklist
 

@@ -103,5 +103,15 @@ the panel answers it for the picker, where the bound context is known.
       (panel test).
 - [x] The hint names the carrier's size (panel test).
 - [x] UI strings in all 14 locales (the locale-consistency contract).
-- [ ] The live round: the local build carries the wave and the picker
+- [x] The live round: the local build carries the wave and the picker
       shows the carrier's selection.
+
+**The live round, measured 2026-11-29.** The wave is deployed on the local
+build (the server projection, the mixin and the panel). The browser proof
+(`tests/e2e/okf/__smoke2201.spec.js`) shows the picker carrying the
+carrier: the hint under the context picker names the carrier's size ("the
+selection follows this context's carrier — 1 repositories"), the selection
+is the carrier PLUS the repository under test (the attribution anchor, and
+the only entry whose checkbox the panel disables), and a subject OUTSIDE
+the carrier leaves Generate disabled with the refusal stated. The server's
+own carrier ids were read back and match what the panel derived.

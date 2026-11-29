@@ -237,6 +237,70 @@ mutation-tested: the pins go RED when the revalidation stops at page 1,
 when the marker is dropped, and when the poll reads a partial catalogue as
 whole.
 
+## The /simplify round — four reviewers (reuse, simplification, efficiency, altitude)
+
+The resolution's diff was reviewed for QUALITY (not correctness — that was
+/code-review's round, above): what is duplicated, what is wasted, what
+special-cases what should be general. Adopted:
+
+| finding | the fix |
+|---|---|
+| the route hand-rolled the early 304 and built the entity tag in two places | `lib/conditional-get` owns the WHOLE mechanism — `entityTag` (the format), `matchesIfNoneMatch` (the comparison) and `sendConditionalLazy` (the ORDER: the route hands the body over as a THUNK, so the comparison happens before the page is fetched). The validator is an ARGUMENT, so "the marker is computed before the body" is structural, not discipline |
+| the catalogue's version copied `list`'s authorisation preamble (the type check, the two filters) — a third copy of a rule that must never drift | ONE definition (`assertAuthzSet` + `scopeFilters`), used by `list`, `getById` and the catalogue's version. The catalogue's version now REFUSES a wrong-typed authz (pinned, and mutation-checked): it is the read that would leak |
+| the marker read `okf_concepts_meta` by repository without ensuring the index every sibling reader of that collection ensures first | `ensureTreeIndex` before the query — the marker reads the WHOLE authorised set on every poll, so it is the one read in this service that scales with the corpus |
+| the list's three count attaches ran one after another | they run together (`Promise.all`): one round trip's latency instead of three |
+| the client carried a dead module-map read-back, a write-only `url` in the per-stage state and a redundant legacy-array branch; the three "unchanged" answers differed only in their validator | all gone; the three answers share one shape |
+| the list's note said only the poll's path calls the marker, and the route's said the marker covers the `(repo_id, _rev)` pairs | both corrected to what the code does — the client asks on every first-page read, and the marker covers the COUNTS too |
+
+Skipped, with the reason:
+
+- **a dedicated version endpoint** (altitudes) — a redesign of the API
+  contract: it changes what the route answers, adds a round trip per change,
+  and the wave's contract was reviewed and signed off as sound;
+- **one definition of the counts** (altitudes) — the shared definition
+  would move the marker off the database-side hash, and the counts for the
+  whole authorised set would cross the wire on every poll (30k rows on a
+  10k-repository deployment);
+- **one validator channel on the client** (altitudes) — the dual channel
+  (the ETag and the body marker) is the defence against a proxy that
+  strips the header; one channel would make the poll re-read the catalogue
+  every tick in exactly that case;
+- **sharing the counts between the marker and the list** (efficiency) —
+  the same wire cost as above; the list's own three attaches now run
+  together instead, which measured faster than the single grouped query
+  the reviewer proposed (4.80 ms against 5.31 ms);
+- **the marker as an opt-in per call site** (efficiency) — the flag would
+  make the poll's validator depend on a call site, and the failure mode (a
+  poll with no validator re-reads the whole catalogue every tick) is worse
+  than the 6-7 ms it saves;
+- **the state in the Vuex module instead of the service** (simplification) —
+  a design call on the store/service boundary, not a mechanical edit.
+
+MEASURED against the running ArangoDB (13 repositories, 9,515 concept rows):
+the counts leg is **SCOPED** — one authorised repository returns one group,
+all thirteen return thirteen — so the marker depends on the caller's own
+set and on nothing else (the reviewer had flagged the possibility of a full
+collection scan; it is not one).
+
+The pins are MUTATION-CHECKED: **15 mutations, 15 killed, 0 survived** — the
+list above plus the catalogue's version opening its scope to a wrong-typed
+authz.
+
+## The landing's own tooling — two hazards this round removed
+
+- The landing's patcher applied the resolution's server half by HAND-WRITTEN
+  REGIONS, and every change to the resolution broke an anchor — silently,
+  until the completeness check caught it. It is now a **three-way merge**
+  (ours = the tree, base = the resolution's base, theirs = the resolution):
+  a merge has no anchors to break, and a conflict is REFUSED rather than
+  resolved automatically.
+- The landing's client came from the generator's own **templates** — a
+  duplicate of the contract, and after this round they were STALE: the
+  landing carried a client the worktree did not have. The generator now
+  EXTRACTS the pieces from the worktree's own file, and the rehearsal
+  ASSERTS that the landed tree's client IS the worktree's client, byte for
+  byte.
+
 **Landing order:** #2193 lands first; this wave's branch then carries the
 merge with main (the resolution commit — the merged client AND the
 server's catalogue version), and the MR merges on top of it.

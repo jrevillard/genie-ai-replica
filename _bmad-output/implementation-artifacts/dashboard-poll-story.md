@@ -70,5 +70,16 @@ gating on what it already knows.
       is open; the poll resumes on visibility (dashboard test).
 - [x] The existing poll pin (the editor suite) moved to the new contract.
 - [x] Coverage at or above origin/main on all four metrics.
-- [ ] The live round: the local build carries the wave, and the poll's
+- [x] The live round: the local build carries the wave, and the poll's
       request carries a validator and answers 304.
+
+**The live round, measured 2026-11-29.** The wave is deployed on the local
+build — the store module AND its service file. (Deploying the store alone
+left `repoOkfService.listConditional is not a function` throwing every
+20 s; that was the first deploy's measurement, and it is what the service
+file in the same deploy fixed.) The scripted proof sent
+`If-None-Match: W/"e6b4-1gj0EZLGb2FdmKRT+W1iXvGgwi0"` and the server
+answered **304** — a header round-trip, NO body. The browser proof
+(`tests/e2e/okf/__smoke2193.spec.js`) watched the running dashboard do
+the same: the poll's request carries the validator, and the answer is a
+304 with no body to re-render.

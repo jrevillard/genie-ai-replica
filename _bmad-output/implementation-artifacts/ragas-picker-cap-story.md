@@ -136,17 +136,44 @@ answer a question about the WHOLE catalogue.
 
 So the SERVER answers it for the whole authorised set. The list route
 computes the catalogue's VERSION when the caller asks for it — a hash over
-the `(repo_id, _rev)` pairs, computed IN the database (SHA512 over the
-sorted pairs, so nothing but the hash crosses the wire). `_rev` is the
-signal because ArangoDB stamps EVERY write with it — a lifecycle change, a
-frontmatter write, a drain flag — so no writer can slip past by forgetting
-to restamp `updated_at`. The marker is stamped as the response's
-validator, so:
+the `(repo_id, _rev)` pairs AND the per-repo concept counts, computed IN
+the database (SHA512 over the sorted parts, so nothing but the hash
+crosses the wire).
+
+`_rev` is the signal because ArangoDB stamps EVERY write with it — a
+lifecycle change, a frontmatter write, a drain flag — so no writer can
+slip past by forgetting to restamp `updated_at`.
+
+THE COUNTS are in the marker because the list's body is a function of TWO
+collections: the repository documents AND the per-repo counts read from
+`okf_concepts_meta` (`concept_count`, `failed_count`, `indexing_pending`
+— the ones the card renders). A concept's `index_status` flips when the
+drain indexes it, and NOTHING writes a repository document then: the
+drain's per-concept callback touches the meta rows alone. A marker over
+the documents alone would certify a body whose counts had changed — the
+poll would answer 304 and the card's counts would freeze for the whole
+drain. MEASURED on the local build (2026-11-29): the marker costs 6-7 ms
+for 13 repositories and 9,515 concept rows (3 ms for the documents
+alone), and it MOVES when a concept's status flips — both measured
+against the running database, not inferred.
+
+The marker is stamped as the response's validator, so:
 
 - a revalidation carrying it is answered **304** — the answer "no
   repository changed", for every page of the catalogue;
 - an unchanged catalogue **never fetches a page**: the marker alone
   answers it.
+
+The validator is WEAK — `W/"<marker>"` (RFC 9110 §8.8.3.1). The marker
+identifies the CATALOGUE, not one representation of it: the same marker
+rides a first page of any limit, and those bodies differ. A strong tag
+would claim two different representations are byte-identical, and they
+are not. The COMPARISON is the RFC's weak one too (§13.1.2): `W/"abc"`
+and `"abc"` name the same entity, so a validator that arrives in the
+other strength still answers 304. The helper's comparison and the
+route's are the SAME function (`lib/conditional-get`'s
+`matchesIfNoneMatch`), so the two paths can never disagree about what
+"the same validator" means.
 
 The ORDER is load-bearing: the marker is computed BEFORE the page is
 fetched, so it is never NEWER than the body it certifies. A write landing
@@ -154,19 +181,56 @@ in that window leaves the marker stale — the poll re-reads once, one
 redundant round trip — and never leaves it fresh, which would certify a
 body that missed the write.
 
-The LIST stays ONE query. The wizard, the editor and the picker read it
-too, and none of them reads a set-wide marker: they would pay a set-wide
-scan for a signal nobody asked for. The marker is OPT-IN
+The LIST stays ONE query. The marker is OPT-IN ON THE SERVER
 (`?catalogue_version=1`) and only the FIRST page asks — it is a property
-of the catalogue, not of a page.
+of the catalogue, not of a page. The CLIENT asks on every first-page read
+(one URL builder serves the poll and the wizard/editor/picker alike, and
+the poll's validator must be the MARKER's), so those readers pay the
+marker's scan: measured at 6-7 ms on the venue's data, against a list
+read that already scans the same collections three times for its counts.
+
+A CHANGE costs ONE request for page 1: the revalidation already fetched
+it, and it is handed to the walk as its seed (a change used to fetch page
+1 twice — once to revalidate, once to walk).
 
 | fact | owner | why |
 |---|---|---|
 | the catalogue spans pages | this wave's `list()` | the marker covers the WHOLE set |
 | the poll asks ONE question | #2193's `listConditional()` | one revalidation, one url |
-| the server answers for the whole set | `repository-service.catalogueVersion()` | computed over every authorised repo |
+| the server answers for the whole set | `repository-service.catalogueVersion()` | computed over every authorised repo AND its counts |
 | a change hands back the WHOLE catalogue | the merged `walkCatalogue()` | the store recomputes its lanes from it |
 | one walk, one unwrapping, one validator shape | the merged `walkCatalogue()` | a second copy drifts |
+| one comparison for "the same validator" | `lib/conditional-get.matchesIfNoneMatch` | the route and the helper cannot drift |
+
+## The review round (/code-review high + /security-review) — the fixes
+
+The resolution was reviewed in FULL (both rounds against the LANDED tree,
+not the diff's description). Every finding is resolved:
+
+| finding | the fix |
+|---|---|
+| the marker covered the documents but NOT the counts the body carries — a 304 could certify a body whose counts had changed | the counts ride the marker (above) |
+| the marker could hash the rows in any order (the determinism the scheme rests on was unpinned) | the pin asserts the SORT — and a marker that drops the sort is a mutation the pin kills |
+| the client's pins used a tag form the resolution never produced | the resolution stamps a WEAK tag (RFC-conformant for a catalogue-level validator) and the pins use the production form |
+| `If-None-Match` was compared with EXACT equality — a tag in the other strength missed the 304 and the poll re-read the whole catalogue every tick | the RFC's WEAK comparison, ONE function for both paths |
+| a change fetched page 1 twice | the revalidation's page is the walk's seed |
+| the server's "opt-in" comment claimed the wizard/editor/picker pay nothing — they do | the comment now says what the client actually does, with the measured cost |
+
+The security review found **no CRITICAL and no IMPORTANT finding**: the
+marker is computed over the CALLER'S OWN authorised set, in the database,
+with every dynamic value bound, and nothing but the hash crosses the
+wire. Its three MINOR findings were the counts, the ETag's strength and
+the unindexed scan — all addressed above or measured and accepted.
+
+The pins are MUTATION-CHECKED: 14 mutations, 14 killed, 0 survived
+(`tooling/mutate.js` + `tooling/mutation-check.sh` — the list computing
+the marker, the marker ignoring the authorised set, the empty set
+certifying something, the marker forgetting the revisions or the sort or
+the counts, the route answering 200 instead of 304, the page fetched
+before the 304, the marker computed without the flag, the helper ignoring
+the explicit validator, the comparison exact again, the route stamping a
+strong tag, the client dropping the version parameter, the client
+fetching page 1 twice).
 
 The resolution is written once, asserted, parse-checked and
 mutation-tested: the pins go RED when the revalidation stops at page 1,

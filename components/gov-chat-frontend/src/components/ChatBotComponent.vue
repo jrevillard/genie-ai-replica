@@ -204,7 +204,7 @@
                       type="button"
                       class="agent-pause__btn agent-pause__btn--approve"
                       data-testid="agent-pause-approve"
-                      :disabled="agentPauseDeciding || msg.isStreaming || !msg.agentPause.pauseId"
+                      :disabled="agentPauseDeciding || msg.isStreaming || !msg.queryId || !msg.agentPause.pauseId"
                       @click="decidePause(msg, { approve: true })"
                     >
                       {{ translate('chatbot.agentPause.approve', 'Approve') }}
@@ -213,7 +213,7 @@
                       type="button"
                       class="agent-pause__btn"
                       data-testid="agent-pause-decline"
-                      :disabled="agentPauseDeciding || msg.isStreaming || !msg.agentPause.pauseId"
+                      :disabled="agentPauseDeciding || msg.isStreaming || !msg.queryId || !msg.agentPause.pauseId"
                       @click="decidePause(msg, { approve: false })"
                     >
                       {{ translate('chatbot.agentPause.decline', 'Decline') }}
@@ -226,7 +226,7 @@
                       type="button"
                       class="agent-pause__btn"
                       :data-testid="'agent-pause-option-' + oi"
-                      :disabled="agentPauseDeciding || msg.isStreaming || !msg.agentPause.pauseId"
+                      :disabled="agentPauseDeciding || msg.isStreaming || !msg.queryId || !msg.agentPause.pauseId"
                       @click="decidePause(msg, { chosen_option: option })"
                     >
                       {{ option }}
@@ -2975,9 +2975,11 @@ export default {
       const pause = msg.agentPause;
       // The streaming-open window is the binding's job (disabled buttons);
       // this guard is the malformed-frame defense — a pause frame whose
-      // upstream carried no pause id stores pauseId: null, and no decision
-      // can be posted for an unregistered pause.
-      if (!pause?.pauseId || msg.isStreaming) return;
+      // upstream carried no pause id stores pauseId: null (no decision can
+      // be posted for an unregistered pause), and a done frame that named
+      // no turn leaves queryId unset (the decision URL would build from
+      // nothing). The mobile card guards both.
+      if (!pause?.pauseId || !msg.queryId || msg.isStreaming) return;
       this.$store.dispatch('conversation/decideAgentPause', {
         queryId: msg.queryId,
         pauseId: pause.pauseId,

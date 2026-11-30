@@ -6995,6 +6995,24 @@ describe('W9 browse affordance (answer cards)', () => {
       wrapper.unmount();
     });
 
+    it('a settled turn whose done carried no queryId renders the controls DISABLED and posts nothing (the malformed-done defense)', async () => {
+      // The twin of the streaming window: the stream CLOSED (the mobile
+      // terminal writes isStreaming=false and a null queryId in one batch)
+      // but the done frame named no turn — a responsive-looking control
+      // whose decision would be swallowed by the store action's silent
+      // return. The mobile card closes this shape in its binding and
+      // handler; the web pair must too (parity — the backend's single
+      // done-write carries the id today, the defense costs one term).
+      const wrapper = await mountWithPause(INPUT_PAUSE);
+      const last = wrapper.vm.$store.state.conversation.conversations.open.messages.at(-1);
+      last.queryId = undefined;
+      await wrapper.vm.$nextTick();
+      expect(wrapper.find('[data-testid="agent-pause-option-0"]').attributes('disabled')).toBeDefined();
+      wrapper.vm.decidePause(last, { chosen_option: INPUT_PAUSE.options[0] });
+      expect(mockSubmitDecisionStream).not.toHaveBeenCalled();
+      wrapper.unmount();
+    });
+
     it('the decision buttons are DISABLED while the turn streams (the swallow window)', async () => {
       // The venue proof's live finding: the card renders on the pause frame
       // while the stream is still open, and a click in that window hit
@@ -7002,7 +7020,7 @@ describe('W9 browse affordance (answer cards)', () => {
       // with no POST, no error, no retry. The window's signal is the
       // message's streaming flag, not the query id: a CHAINED pause
       // re-pauses with the PREVIOUS turn's id already on the message, and a
-      // queryId guard would arm the buttons on a stale id (the endpoint
+      // queryId guard ALONE would arm the buttons on a stale id (the endpoint
       // 404s PAUSE_NOT_FOUND, the retry only works after the resumed done).
       // Streaming-open = disabled; a human sees a grey control, Playwright's
       // actionability waits it out.

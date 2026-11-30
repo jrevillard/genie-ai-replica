@@ -140,3 +140,86 @@ describe('OkfStepValidate — whole-corpus topic-link run (Story 1-8g-p)', () =>
     expect(w.vm.topicLinksBusy).toBe(false);
   });
 });
+
+// #2196 — the fail-soft tally and the resume. A batch that failed or came
+// back unparseable is skipped, and the concepts in it end the run with no
+// link: the completion must SAY that, not look like a clean success.
+describe('OkfStepValidate — the topic-link tally and the resume (#2196)', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  it('a run that skipped batches says so — the tally is not silent', async () => {
+    const { w } = mountTopicLinks({
+      pollStates: [{ status: 'done', written: 42, concepts_linked: 30, batches_failed: 3, concepts_unlinked: 24 }]
+    });
+    await settle(w);
+    await topicButton(w).trigger('click');
+    await settle(w);
+    await jest.advanceTimersByTimeAsync(3000);
+    await settle(w);
+    expect(w.text()).toContain('Added 42 link(s) across 30 page(s).');
+    expect(w.text()).toContain('3 batch(es) failed');
+    expect(w.text()).toContain('24 concept(s) carry no link');
+  });
+
+  it('a clean run carries NO tally — the note stays the plain count', async () => {
+    const { w } = mountTopicLinks({
+      pollStates: [{ status: 'done', written: 42, concepts_linked: 30, batches_failed: 0, concepts_unlinked: 0 }]
+    });
+    await settle(w);
+    await topicButton(w).trigger('click');
+    await settle(w);
+    await jest.advanceTimersByTimeAsync(3000);
+    await settle(w);
+    expect(w.text()).toContain('Added 42 link(s) across 30 page(s).');
+    expect(w.text()).not.toContain('batch(es) failed');
+  });
+
+  it('a RESUMED run says it resumed — the operator sees the counter continue', async () => {
+    const { w } = mountTopicLinks({
+      pollStates: [
+        {
+          status: 'running',
+          batches_done: 900,
+          batches_total: 1002,
+          resumed: true,
+          // The ALREADY-DONE count the server carries — the live counter walks
+          // the skipped prefix again, so it would claim this attempt's own
+          // progress was "already done".
+          batches_already_done: 900
+        }
+      ]
+    });
+    await settle(w);
+    await topicButton(w).trigger('click');
+    await settle(w);
+    expect(w.text()).toContain('900 of 1002');
+    expect(w.text()).toContain('Resumed');
+    expect(w.text()).toContain('900 of 1002 batches were already done');
+  });
+
+  it('a corpus that MOVED under the run says the batches were asked again', async () => {
+    const { w } = mountTopicLinks({
+      pollStates: [{ status: 'done', written: 42, concepts_linked: 30, batches_failed: 0, batches_reasked: 12 }]
+    });
+    await settle(w);
+    await topicButton(w).trigger('click');
+    await settle(w);
+    await jest.advanceTimersByTimeAsync(3000);
+    await settle(w);
+    expect(w.text()).toContain('Added 42 link(s) across 30 page(s).');
+    expect(w.text()).toContain('12 batch(es) were asked again');
+  });
+
+  it('a clean run carries NO re-ask note', async () => {
+    const { w } = mountTopicLinks({
+      pollStates: [{ status: 'done', written: 42, concepts_linked: 30, batches_reasked: 0 }]
+    });
+    await settle(w);
+    await topicButton(w).trigger('click');
+    await settle(w);
+    await jest.advanceTimersByTimeAsync(3000);
+    await settle(w);
+    expect(w.text()).not.toContain('were asked again');
+  });
+});

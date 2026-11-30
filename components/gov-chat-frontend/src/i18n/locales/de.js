@@ -3103,7 +3103,10 @@ export default {
         progress: 'Querverlinkung… {done} von {total} Stapeln',
         progressIdle: 'Querverlinkung… Repository wird gelesen',
         done: '{n} Link(s) über {c} Seite(n) hinzugefügt.',
-        failed: 'Querverlinkung fehlgeschlagen: {msg}'
+        failed: 'Querverlinkung fehlgeschlagen: {msg}',
+        tally: '{f} Stapel(s) fehlgeschlagen — {u} Konzept(e) haben aus diesem Lauf keinen Link.',
+        resumed: 'Fortgesetzt — {done} von {total} Stapeln waren bereits fertig.',
+        reasked: '{n} Stapel wurden erneut abgefragt — das Repository hat sich während des Laufs geändert.'
       },
       action: {
         suggestLinks: 'Suggest links',

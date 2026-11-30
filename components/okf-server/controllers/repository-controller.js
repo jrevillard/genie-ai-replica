@@ -608,7 +608,11 @@ async function startTopicLinks(req, res, next) {
     assertWritable(repoDoc);
     const run = await topicLinks.startTopicLinkRun(repoDoc, {
       dryRun: (req.body || {}).dry_run === true,
-      actor: actorFrom(req).sub || 'system'
+      actor: actorFrom(req).sub || 'system',
+      // #2196 — the completion audit row is written by the SERVICE (the run
+      // outlives this request), so it needs the actor's name and IP here.
+      actorName: actorFrom(req).name || null,
+      sourceIp: actorFrom(req).source_ip || null
     });
     await auditService.writeAudit({
       actor: actorFrom(req).sub || 'system',

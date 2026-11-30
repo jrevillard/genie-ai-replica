@@ -221,10 +221,12 @@ function assertUnderTestInCarrier(repoId, repoName, binding) {
  */
 async function loadSiblingContext(db, underTestId, opts = {}) {
   const scoped = Array.isArray(opts.repoIds) ? opts.repoIds : null;
-  // The bind vars must carry `ids` ONLY when the query text declares @ids
-  // (the scoped scan): ArangoDB strict mode rejects a bound parameter the
-  // query never mentions ("bind parameter 'ids' was not declared"), which
-  // killed every unscoped head-suite generation (demo-caught 2026-11-30).
+  // #2225 — the bind variables must match the query text. The @ids filter
+  // is in the text ONLY for a scoped scan, and ArangoDB refuses a bound
+  // variable the text never declares ("bind parameter 'ids' was not
+  // declared in the query") — so the variable is bound exactly when the
+  // filter is there. An unscoped scan (a suite minted straight from a
+  // repository) failed with a 500 on every generation.
   const bindVars = { me: underTestId, cap: SIBLING_CONTEXT_LIMIT };
   if (scoped) bindVars.ids = scoped;
   const cursor = await db.query(

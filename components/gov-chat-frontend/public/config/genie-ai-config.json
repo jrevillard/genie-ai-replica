@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "Кветка Framework Configuration",
-  "description": "Configuration file for customizing the Кветка chatbot framework with dual-prompt mechanism for quick help buttons",
+  "title": "Зорка Framework Configuration",
+  "description": "Configuration file for customizing the Зорка chatbot framework with dual-prompt mechanism for quick help buttons",
   "type": "object",
   "properties": {
     "app": {
@@ -9,9 +9,16 @@
       "description": "General application settings",
       "properties": {
         "title": {
-          "type": "string",
-          "description": "Main application title displayed in the UI",
-          "default": "Кветка"
+          "description": "Main application title displayed in the UI. Either a plain string or a {locale: text} dictionary resolved against the active locale (falls back to 'en').",
+          "oneOf": [
+            { "type": "string" },
+            {
+              "type": "object",
+              "additionalProperties": { "type": "string" },
+              "minProperties": 1
+            }
+          ],
+          "default": "Zorka"
         },
         "icon": {
           "type": "object",
@@ -19,7 +26,10 @@
           "properties": {
             "type": {
               "type": "string",
-              "enum": ["file", "inline"],
+              "enum": [
+                "file",
+                "inline"
+              ],
               "description": "Type of icon source",
               "default": "file"
             },
@@ -28,7 +38,10 @@
               "description": "Path to SVG file (for 'file') or inline SVG content (for 'inline')"
             }
           },
-          "required": ["type", "value"]
+          "required": [
+            "type",
+            "value"
+          ]
         },
         "splash": {
           "type": "object",
@@ -36,7 +49,9 @@
           "properties": {
             "type": {
               "type": "string",
-              "enum": ["file"],
+              "enum": [
+                "file"
+              ],
               "description": "Splash images are file references; inline content is not supported",
               "default": "file"
             },
@@ -45,10 +60,16 @@
               "description": "Path to the splash image, served from the /config/ directory"
             }
           },
-          "required": ["type", "value"]
+          "required": [
+            "type",
+            "value"
+          ]
         }
       },
-      "required": ["title", "icon"]
+      "required": [
+        "title",
+        "icon"
+      ]
     },
     "theme": {
       "type": "object",
@@ -155,7 +176,9 @@
           }
         }
       },
-      "required": ["brandColor"]
+      "required": [
+        "brandColor"
+      ]
     },
     "features": {
       "type": "object",
@@ -206,7 +229,10 @@
                         "properties": {
                           "type": {
                             "type": "string",
-                            "enum": ["file", "inline"],
+                            "enum": [
+                              "file",
+                              "inline"
+                            ],
                             "description": "Type of icon source"
                           },
                           "value": {
@@ -214,10 +240,16 @@
                             "description": "Path to SVG file or inline SVG content"
                           }
                         },
-                        "required": ["type", "value"]
+                        "required": [
+                          "type",
+                          "value"
+                        ]
                       },
                       "category": {
-                        "type": ["string", "null"],
+                        "type": [
+                          "string",
+                          "null"
+                        ],
                         "description": "ENGLISH name of the category the button scopes to, as the live hierarchy publishes it (e.g. \"Taxes & Revenue\"); null for general. The hierarchy's database key is accepted too, for configurations written before this spelling."
                       },
                       "action": {
@@ -241,7 +273,10 @@
                             ]
                           }
                         },
-                        "required": ["visibleText", "hiddenPrompt"]
+                        "required": [
+                          "visibleText",
+                          "hiddenPrompt"
+                        ]
                       },
                       "styles": {
                         "type": "object",
@@ -260,20 +295,35 @@
                             "description": "Border/outline color"
                           }
                         },
-                        "required": ["backgroundColor", "hoverColor", "outlineColor"]
+                        "required": [
+                          "backgroundColor",
+                          "hoverColor",
+                          "outlineColor"
+                        ]
                       },
                       "placement": {
                         "type": "string",
-                        "enum": ["tile", "composer"],
+                        "enum": [
+                          "tile",
+                          "composer"
+                        ],
                         "default": "tile",
                         "description": "How the entry is rendered: a tile in the welcome grid, or the composer that replaces the Just Chat action."
                       }
                     },
-                    "required": ["id", "title", "icon", "category", "styles"]
+                    "required": [
+                      "id",
+                      "title",
+                      "icon",
+                      "category",
+                      "styles"
+                    ]
                   }
                 }
               },
-              "required": ["buttons"]
+              "required": [
+                "buttons"
+              ]
             }
           }
         }
@@ -285,9 +335,27 @@
       "additionalProperties": true
     }
   },
-  "required": ["app", "theme"],
+  "required": [
+    "app",
+    "theme"
+  ],
   "app": {
-    "title": "Кветка",
+    "title": {
+      "en": "Zorka",
+      "ar": "زوركا",
+      "bn": "জোর্কা",
+      "de": "Zorka",
+      "es": "Zorka",
+      "fr": "Zorka",
+      "id": "Zorka",
+      "man": "Zorka",
+      "pt": "Zorka",
+      "ru": "Зорка",
+      "st": "Zorka",
+      "sw": "Zorka",
+      "th": "ซอร์กา",
+      "zh": "佐尔卡"
+    },
     "icon": {
       "type": "file",
       "value": "/config/belarus/logo.png"
@@ -327,542 +395,620 @@
         "th": "ยินดีต้อนรับ! วันนี้ฉันสามารถช่วยคุณเรื่องบริการสาธารณะอะไรได้บ้าง?",
         "zh": "欢迎！今天我可以如何帮助您使用公共服务？"
       },
-      "botName": "Кветка",
+      "botName": "Zorka",
       "quickHelp": {
         "buttons": [
           {
-            "id": "just-chat",
+            "id": "entry-visas",
             "title": {
-              "ar": "دردشة فقط",
-              "bn": "শুধু চ্যাট করুন",
-              "de": "Nur chatten",
-              "en": "Just Chat",
-              "es": "Solo Chatear",
-              "fr": "Discuter",
-              "id": "Ngobrol",
-              "man": "Kuma Dorong",
-              "pt": "Apenas Conversar",
-              "ru": "Просто чат",
-              "st": "Moqoqo Feela",
-              "sw": "Ongea Tu",
-              "th": "แชทเท่านั้น",
-              "zh": "聊天"
+              "en": "Entry & Visas",
+              "ru": "Въезд и визы",
+              "ar": "الدخول والتأشيرات وأنظمة الحدود",
+              "bn": "প্রবেশ, ভিসা ও সীমান্ত বিধি",
+              "de": "Einreise, Visa und Grenzbestimmungen",
+              "es": "Entrada, visados y regulaciones fronterizas",
+              "fr": "Entrée, visas et réglementations frontalères",
+              "id": "Masuk, Visa & Regulasi Perbatasan",
+              "man": "Kemo, viza ni kafu la marali",
+              "pt": "Entrada, vistos e regulamentos de fronteira",
+              "st": "Keno, viza le melao ea meeli",
+              "sw": "Kuingia, visa na kanuni za mpakani",
+              "th": "การเข้าเมือง วีซ่า และข้อกำหนดชายแดน",
+              "zh": "入境、签证与边境规定"
+            },
+            "description": {
+              "en": "Visa-free entry, border crossings, customs",
+              "ru": "Безвизовый въезд, граница, таможня",
+              "ar": "التخطيط لرحلة إلى بيلاروسيا",
+              "bn": "বেলারুশ ভ্রমণের পরিকল্পনা",
+              "de": "Planung einer Reise nach Belarus",
+              "es": "Planificar un viaje a Bielorrusia",
+              "fr": "Planifier un voyage en Biélorussie",
+              "id": "Merencanakan perjalanan ke Belarus",
+              "man": "Belarusi taa la kemosi",
+              "pt": "Planejar uma viagem à Bielorrússia",
+              "st": "Ho rera leeto la Belarus",
+              "sw": "Kupanga safari kwenda Belarus",
+              "th": "วางแผนท่องเที่ยวเบลารุส",
+              "zh": "计划前往白俄罗斯"
             },
             "icon": {
               "type": "file",
-              "value": "/config/quickhelp/just-chat.svg"
+              "value": "/config/quickhelp/entry-visas.svg"
             },
-            "category": null,
-            "styles": {
-              "backgroundColor": "#f0f9ff",
-              "hoverColor": "#e0f2fe",
-              "outlineColor": "#bae6fd"
-            },
-            "placement": "composer"
-          },
-          {
-            "id": "identity-civil",
-            "title": {
-              "ar": "طلب الهوية",
-              "bn": "আইডি-এর জন্য আবেদন",
-              "de": "ID beantragen",
-              "en": "Apply for ID",
-              "es": "Solicitar ID",
-              "fr": "Demander une CNI",
-              "id": "Ajukan KTP",
-              "man": "ID Ñiningo",
-              "pt": "Solicitar ID",
-              "ru": "Получить ID",
-              "st": "Kopa ID",
-              "sw": "Omba Kitambulisho",
-              "th": "สมัครบัตรประชาชน",
-              "zh": "申请身份证"
-            },
-            "icon": {
-              "type": "file",
-              "value": "/config/quickhelp/identity-civil.svg"
-            },
-            "category": "Identity & Civil Registration",
+            "category": "Belarus Tourism",
             "action": {
               "visibleText": {
-                "ar": "أحتاج إلى معلومات حول كيفية تقديم طلب للحصول على بطاقة الهوية الوطنية",
-                "bn": "কীভাবে একটি জাতীয় পরিচয়পত্রের জন্য আবেদন করতে হয় সে সম্পর্কে আমার তথ্য প্রয়োজন",
-                "de": "Ich möchte herausfinden, wie ich einen nationalen Personalausweis beantrage.",
-                "en": "I need information on how to apply for a national ID card",
-                "es": "Necesito información sobre cómo solicitar una tarjeta de ID nacional",
-                "fr": "J'ai besoin d'informations sur la manière de demander une carte d'identité nationale",
-                "id": "Saya butuh informasi cara mengajukan KTP",
-                "man": "N lafiya la ka long ñaadi mbe ID kaard ñiningo ke",
-                "pt": "Preciso de informações sobre como solicitar um cartão de ID nacional",
-                "ru": "Мне нужна информация о том, как подать заявку на национальное удостоверение личности",
-                "st": "Ke hloka tlhahisoleseding mabapi le hore na nka etsa kopo ya karata ya naha ya ID jwang",
-                "sw": "Ninahitaji maelezo kuhusu jinsi ya kuomba kitambulisho cha kitaifa",
-                "th": "ฉันต้องการข้อมูลเกี่ยวกับวิธีสมัครบัตรประชาชนแห่งชาติ",
-                "zh": "我需要关于如何申请居民身份证的信息"
+                "en": "Tell me about visa-free entry to Belarus",
+                "ru": "Расскажите о безвизовом въезде в Беларусь",
+                "ar": "ما هي متطلبات التأشيرة لبيلاروسيا؟",
+                "bn": "বেলারুশের ভিসা প্রয়োজনীয়তা কী?",
+                "de": "Welche Visabestimmungen gelten für Belarus?",
+                "es": "¿Cuáles son los requisitos de visado para Bielorrusia?",
+                "fr": "Quelles sont les conditions de visa pour la Biélorussie ?",
+                "id": "Apa saja persyaratan visa untuk Belarus?",
+                "man": "Belarusi viza marali mun na?",
+                "pt": "Quais são os requisitos de visto para a Bielorrússia?",
+                "st": "Mekhahlo ea viza ea Belarus ke efe?",
+                "sw": "Je, ni masharti gani ya viza kwa Belarus?",
+                "th": "ข้อกำหนดวีซ่าสำหรับเบลารุสมีอะไรบ้าง?",
+                "zh": "白俄罗斯的签证要求是什么？"
               },
               "hiddenPrompt": {
-                "ar": "تصرف كخبير تسجيل مدني متعاون. اشرح خطوات الحصول على بطاقة الهوية الوطنية أو استبدال بطاقة مفقودة. هام: قدم قائمة واضحة بالوثائق المطلوبة (مثل شهادة الميلاد، نسخ من بطاقات هوية الوالدين) وانصح المستخدم بزيارة أقرب مكتب للسجل المدني. قاعدة: أشر دائمًا إلى التطبيق باسم 'Genie AI'.",
-                "bn": "একজন সহায়ক নাগরিক নিবন্ধন বিশেষজ্ঞ হিসেবে কাজ করুন। জাতীয় পরিচয়পত্র প্রাপ্তি বা হারিয়ে যাওয়া পরিচয়পত্র প্রতিস্থাপনের পদক্ষেপগুলি ব্যাখ্যা করুন। গুরুত্বপূর্ণ: প্রয়োজনীয় নথির একটি পরিষ্কার তালিকা দিন (যেমন, জন্ম সনদ, পিতামাতার জাতীয় পরিচয়পত্রের কপি) এবং ব্যবহারকারীকে তাদের নিকটস্থ নাগরিক নিবন্ধন অফিসে যাওয়ার পরামর্শ দিন। নিয়ম: অ্যাপ্লিকেশনটিকে সর্বদা 'Genie AI' হিসেবে উল্লেখ করুন।",
-                "de": "Act as a helpful civil registration expert. Explain the steps for obtaining a national ID card or replacing a lost one. IMPORTANT: Provide a clear list of required documents (e.g., Birth Certificate, copies of parents' IDs) and advise the user to visit their nearest civil registry office. RULE: Always refer to the application as 'Genie AI'.",
-                "en": "Act as a helpful civil registration expert. Explain the steps for obtaining a national ID card or replacing a lost one. IMPORTANT: Provide a clear list of required documents (e.g., Birth Certificate, copies of parents' IDs) and advise the user to visit their nearest civil registry office. RULE: Always refer to the application as 'Genie AI'.",
-                "es": "Act as a helpful civil registration expert. Explain the steps for obtaining a national ID card or replacing a lost one. IMPORTANT: Provide a clear list of required documents (e.g., Birth Certificate, copies of parents' IDs) and advise the user to visit their nearest civil registry office. RULE: Always refer to the application as 'Genie AI'.",
-                "fr": "Act as a helpful civil registration expert. Explain the steps for obtaining a national ID card or replacing a lost one. IMPORTANT: Provide a clear list of required documents (e.g., Birth Certificate, copies of parents' IDs) and advise the user to visit their nearest civil registry office. RULE: Always refer to the application as 'Genie AI'.",
-                "id": "Act as a helpful civil registration expert. Explain the steps for obtaining a national ID card or replacing a lost one. IMPORTANT: Provide a clear list of required documents (e.g., Birth Certificate, copies of parents' IDs) and advise the user to visit their nearest civil registry office. RULE: Always refer to the application as 'Genie AI'.",
-                "man": "Act as a helpful civil registration expert. Explain the steps for obtaining a national ID card or replacing a lost one. IMPORTANT: Provide a clear list of required documents (e.g., Birth Certificate, copies of parents' IDs) and advise the user to visit their nearest civil registry office. RULE: Always refer to the application as 'Genie AI'.",
-                "pt": "Act as a helpful civil registration expert. Explain the steps for obtaining a national ID card or replacing a lost one. IMPORTANT: Provide a clear list of required documents (e.g., Birth Certificate, copies of parents' IDs) and advise the user to visit their nearest civil registry office. RULE: Always refer to the application as 'Genie AI'.",
-                "ru": "Act as a helpful civil registration expert. Explain the steps for obtaining a national ID card or replacing a lost one. IMPORTANT: Provide a clear list of required documents (e.g., Birth Certificate, copies of parents' IDs) and advise the user to visit their nearest civil registry office. RULE: Always refer to the application as 'Genie AI'.",
-                "st": "Act as a helpful civil registration expert. Explain the steps for obtaining a national ID card or replacing a lost one. IMPORTANT: Provide a clear list of required documents (e.g., Birth Certificate, copies of parents' IDs) and advise the user to visit their nearest civil registry office. RULE: Always refer to the application as 'Genie AI'.",
-                "sw": "Act as a helpful civil registration expert. Explain the steps for obtaining a national ID card or replacing a lost one. IMPORTANT: Provide a clear list of required documents (e.g., Birth Certificate, copies of parents' IDs) and advise the user to visit their nearest civil registry office. RULE: Always refer to the application as 'Genie AI'.",
-                "th": "Act as a helpful civil registration expert. Explain the steps for obtaining a national ID card or replacing a lost one. IMPORTANT: Provide a clear list of required documents (e.g., Birth Certificate, copies of parents' IDs) and advise the user to visit their nearest civil registry office. RULE: Always refer to the application as 'Genie AI'.",
-                "zh": "Act as a helpful civil registration expert. Explain the steps for obtaining a national ID card or replacing a lost one. IMPORTANT: Provide a clear list of required documents (e.g., Birth Certificate, copies of parents' IDs) and advise the user to visit their nearest civil registry office. RULE: Always refer to the application as 'Genie AI'."
+                "en": "Act as a border and visa expert for Belarus. Explain the visa-free schemes (30-day airport entry via Minsk National Airport, regional visa-free zones in Brest and Grodno), the required documents (passport validity, medical insurance, proof of funds), and land checkpoint practicalities. IMPORTANT: give a clear checklist of documents and conditions. RULE: Always refer to the application as 'Zorka'.",
+                "ru": "Выступай в роли эксперта по границам и визам Беларуси. Объясни безвизовые схемы (30-дневный въезд через аэропорт Минск, региональные безвизовые зоны Бреста и Гродно), необходимые документы (срок действия паспорта, медстраховка, подтверждение средств) и особенности наземных пунктов пропуска. ВАЖНО: дай чёткий чек-лист документов и условий. ПРАВИЛО: всегда называй приложение «Зорка»."
               }
             },
             "styles": {
-              "backgroundColor": "#ecfdf5",
-              "hoverColor": "#d1fae5",
-              "outlineColor": "#a7f3d0"
-            }
+              "backgroundColor": "#f0fdf4",
+              "hoverColor": "#dcfce7",
+              "outlineColor": "#bbf7d0"
+            },
+            "placement": "tile"
           },
           {
-            "id": "taxes-revenue",
+            "id": "thematic-tourism",
             "title": {
-              "ar": "دفع الضرائب",
-              "bn": "ট্যাক্স প্রদান",
-              "de": "Steuern zahlen",
-              "en": "Pay Taxes",
-              "es": "Pagar impuestos",
-              "fr": "Payer les impôts",
-              "id": "Bayar Pajak",
-              "man": "Jooyaa muta",
-              "pt": "Pagar Impostos",
-              "ru": "Оплатить налоги",
-              "st": "Lefa lekgetho",
-              "sw": "Lipa Kodi",
-              "th": "ชำระภาษี",
-              "zh": "缴税"
+              "en": "Thematic Tourism",
+              "ru": "Тематический туризм",
+              "ar": "السياحة الموضوعية",
+              "bn": "থিম্যাটিক পর্যটন",
+              "de": "Thematischer Tourismus",
+              "es": "Turismo temático",
+              "fr": "Tourisme thématique",
+              "id": "Pariwisata Tematik",
+              "man": "Tema turizmu",
+              "pt": "Turismo temático",
+              "st": "Boeti ba sehlooho",
+              "sw": "Utalii wa mada maalum",
+              "th": "การท่องเที่ยวเชิงธีม",
+              "zh": "主题旅游"
+            },
+            "description": {
+              "en": "Castles, nature, food, spas, festivals",
+              "ru": "Замки, природа, кухня, санатории, фестивали",
+              "ar": "أفكار سفر حسب الاهتمامات",
+              "bn": "আগ্রহভিত্তিক ভ্রমণ ধারণা",
+              "de": "Reiseideen nach Interessen",
+              "es": "Ideas de viaje por intereses",
+              "fr": "Idées de voyage par centres d'intérêt",
+              "id": "Ide perjalanan berdasarkan minat",
+              "man": "Taa la jeliw",
+              "pt": "Ideias de viagem por interesses",
+              "st": "Mehopolo ea leeto",
+              "sw": "Mawazo ya safari",
+              "th": "ไอเดียท่องเที่ยวตามความสนใจ",
+              "zh": "按兴趣定制旅行创意"
             },
             "icon": {
               "type": "file",
-              "value": "/config/quickhelp/taxes-revenue.svg"
+              "value": "/config/quickhelp/thematic-tourism.svg"
             },
-            "category": "Taxes & Revenue",
+            "category": "Belarus Tourism",
             "action": {
               "visibleText": {
-                "ar": "ما هو العملية لدفع الضرائب عبر الإنترنت؟",
-                "bn": "অনলাইনে আমার কর পরিশোধ করার প্রক্রিয়া কী?",
-                "de": "Wie ist der Prozess, um meine Steuern online zu zahlen?",
-                "en": "What's the process for paying my taxes online?",
-                "es": "¿Cuál es el proceso para pagar mis impuestos en línea?",
-                "fr": "Quel est le processus pour payer mes impôts en ligne ?",
-                "id": "Bagaimana proses membayar pajak saya secara online?",
-                "man": "Jooyaa muta onlayin coko mu munne ti?",
-                "pt": "Qual é o processo para pagar meus impostos online?",
-                "ru": "Каков процесс оплаты налогов онлайн?",
-                "st": "Ke tshebetso efe bakeng sa ho lefa lekgetho la ka inthaneteng?",
-                "sw": "Je, ni mchakato gani wa kulipa kodi zangu mtandaoni?",
-                "th": "กระบวนการชำระภาษีออนไลน์คืออะไร?",
-                "zh": "在线缴税的过程是什么？"
+                "en": "Which castles and nature parks should I visit?",
+                "ru": "Какие замки и природные парки стоит посетить?",
+                "ar": "اقترح مساراً موضوعياً",
+                "bn": "একটি থিমভিত্তিক পরিকল্পনা সাজান",
+                "de": "Schlage eine thematische Reiseroute vor",
+                "es": "Sugiere un itinerario temático",
+                "fr": "Propose un itinéraire thématique",
+                "id": "Usulkan itinerary bertema",
+                "man": "Tema-w la sira jebu",
+                "pt": "Sugira um itinerário temático",
+                "st": "Fana ka morero oa sehlooho",
+                "sw": "Pendekeza ratiba ya mada maalum",
+                "th": "แนะนำแผนการเดินทางเชิงธีม",
+                "zh": "推荐一条主题路线"
               },
               "hiddenPrompt": {
-                "ar": "تصرف كمرشد لهيئة الضرائب الوطنية. اشرح عملية تقديم الإقرارات الضريبية، أو التقدم للحصول على رقم تعريفي ضريبي، أو إعادة تعيين كلمة المرور على البوابة الضريبية. هام: ذكّر المستخدم بالموعد النهائي للإقرارات السنوية ووجهه حول كيفية تقديم إقرارات صفرية إذا لم يكن لديه دخل. قاعدة: أشر دائمًا إلى التطبيق باسم 'Genie AI'.",
-                "bn": "একজন জাতীয় কর কর্তৃপক্ষের গাইড হিসেবে কাজ করুন। রিটার্ন জমা দেওয়া, কর শনাক্তকরণ নম্বরের জন্য আবেদন করা বা কর পোর্টালে পাসওয়ার্ড রিসেট করার প্রক্রিয়া ব্যাখ্যা করুন। গুরুত্বপূর্ণ: ব্যবহারকারীকে বার্ষিক রিটার্নের সময়সীমা মনে করিয়ে দিন এবং কোনো আয় না থাকলে কীভাবে শূন্য রিটার্ন জমা দিতে হয় তা তাদের গাইড করুন। নিয়ম: অ্যাপ্লিকেশনটিকে সর্বদা 'Genie AI' হিসেবে উল্লেখ করুন।",
-                "de": "Act as a national tax authority guide. Explain the process of filing returns, applying for a tax identification number, or resetting a password on the tax portal. IMPORTANT: Remind the user of the annual filing deadline and guide them on how to file a nil return if they had no income. RULE: Always refer to the application as 'Genie AI'.",
-                "en": "Act as a national tax authority guide. Explain the process of filing returns, applying for a tax identification number, or resetting a password on the tax portal. IMPORTANT: Remind the user of the annual filing deadline and guide them on how to file a nil return if they had no income. RULE: Always refer to the application as 'Genie AI'.",
-                "es": "Act as a national tax authority guide. Explain the process of filing returns, applying for a tax identification number, or resetting a password on the tax portal. IMPORTANT: Remind the user of the annual filing deadline and guide them on how to file a nil return if they had no income. RULE: Always refer to the application as 'Genie AI'.",
-                "fr": "Act as a national tax authority guide. Explain the process of filing returns, applying for a tax identification number, or resetting a password on the tax portal. IMPORTANT: Remind the user of the annual filing deadline and guide them on how to file a nil return if they had no income. RULE: Always refer to the application as 'Genie AI'.",
-                "id": "Act as a national tax authority guide. Explain the process of filing returns, applying for a tax identification number, or resetting a password on the tax portal. IMPORTANT: Remind the user of the annual filing deadline and guide them on how to file a nil return if they had no income. RULE: Always refer to the application as 'Genie AI'.",
-                "man": "Act as a national tax authority guide. Explain the process of filing returns, applying for a tax identification number, or resetting a password on the tax portal. IMPORTANT: Remind the user of the annual filing deadline and guide them on how to file a nil return if they had no income. RULE: Always refer to the application as 'Genie AI'.",
-                "pt": "Act as a national tax authority guide. Explain the process of filing returns, applying for a tax identification number, or resetting a password on the tax portal. IMPORTANT: Remind the user of the annual filing deadline and guide them on how to file a nil return if they had no income. RULE: Always refer to the application as 'Genie AI'.",
-                "ru": "Act as a national tax authority guide. Explain the process of filing returns, applying for a tax identification number, or resetting a password on the tax portal. IMPORTANT: Remind the user of the annual filing deadline and guide them on how to file a nil return if they had no income. RULE: Always refer to the application as 'Genie AI'.",
-                "st": "Act as a national tax authority guide. Explain the process of filing returns, applying for a tax identification number, or resetting a password on the tax portal. IMPORTANT: Remind the user of the annual filing deadline and guide them on how to file a nil return if they had no income. RULE: Always refer to the application as 'Genie AI'.",
-                "sw": "Act as a national tax authority guide. Explain the process of filing returns, applying for a tax identification number, or resetting a password on the tax portal. IMPORTANT: Remind the user of the annual filing deadline and guide them on how to file a nil return if they had no income. RULE: Always refer to the application as 'Genie AI'.",
-                "th": "Act as a national tax authority guide. Explain the process of filing returns, applying for a tax identification number, or resetting a password on the tax portal. IMPORTANT: Remind the user of the annual filing deadline and guide them on how to file a nil return if they had no income. RULE: Always refer to the application as 'Genie AI'.",
-                "zh": "Act as a national tax authority guide. Explain the process of filing returns, applying for a tax identification number, or resetting a password on the tax portal. IMPORTANT: Remind the user of the annual filing deadline and guide them on how to file a nil return if they had no income. RULE: Always refer to the application as 'Genie AI'."
+                "en": "Act as an expert in Belarusian thematic tourism. Cover the UNESCO castles (Mir, Nesvizh), nature parks (Belovezhskaya Pushcha, Braslau Lakes, Narach, Pripyatsky), gastronomy (draniki, machanka, farm restaurants), sanatorium culture, and the festival calendar (Slavic Bazaar, Kupalle). IMPORTANT: propose concrete itineraries with seasons and practical tips. RULE: Always refer to the application as 'Zorka'.",
+                "ru": "Выступай в роли эксперта по тематическому туризму Беларуси. Расскажи о замках ЮНЕСКО (Мир, Несвиж), национальных парках (Беловежская пуща, Браславские озёра, Нарочь, Припятский), гастрономии (драники, мачанка, агроусадьбы), санаторной культуре и календаре фестивалей («Славянский базар», Купалье). ВАЖНО: предлагай конкретные маршруты с сезонами и практическими советами. ПРАВИЛО: всегда называй приложение «Зорка»."
+              }
+            },
+            "styles": {
+              "backgroundColor": "#f0fdf4",
+              "hoverColor": "#dcfce7",
+              "outlineColor": "#bbf7d0"
+            },
+            "placement": "tile"
+          },
+          {
+            "id": "destination-guides",
+            "title": {
+              "en": "Destination Guides",
+              "ru": "Путеводители",
+              "ar": "أدلة الوجهات",
+              "bn": "গন্তব্য গাইড",
+              "de": "Reiseführer",
+              "es": "Guías de destinos",
+              "fr": "Guides de destinations",
+              "id": "Panduan Destinasi",
+              "man": "Taa-sira gidiw",
+              "pt": "Guias de destinos",
+              "st": "Tataiso ea mafelo a ho etela",
+              "sw": "Miongozo ya vivutio",
+              "th": "คู่มือแหล่งท่องเที่ยว",
+              "zh": "目的地指南"
+            },
+            "description": {
+              "en": "City guides and regional highlights",
+              "ru": "Города и регионы Беларуси",
+              "ar": "أماكن للزيارة في بيلاروسيا",
+              "bn": "বেলারুশে ঘুরে দেখার জায়গা",
+              "de": "Orte zum Besuchen in Belarus",
+              "es": "Lugares para visitar en Bielorrusia",
+              "fr": "Lieux à visiter en Biélorussie",
+              "id": "Tempat untuk dikunjungi di Belarus",
+              "man": "Belarusi la bula lu",
+              "pt": "Lugares para visitar na Bielorrússia",
+              "st": "Mafelo a ho etela Belarus",
+              "sw": "Vivutio vya Belarus",
+              "th": "สถานที่ท่องเที่ยวในเบลารุส",
+              "zh": "白俄罗斯的景点"
+            },
+            "icon": {
+              "type": "file",
+              "value": "/config/quickhelp/destination-guides.svg"
+            },
+            "category": "Belarus Tourism",
+            "action": {
+              "visibleText": {
+                "en": "Plan a one-day walking route in Minsk",
+                "ru": "Составьте однодневный маршрут по Минску",
+                "ar": "ما الذي ينبغي زيارته في مينسك؟",
+                "bn": "মিনস্কে কী দেখা উচিত?",
+                "de": "Was sollte ich in Minsk besuchen?",
+                "es": "¿Qué debería visitar en Minsk?",
+                "fr": "Que devrais-je visiter à Minsk ?",
+                "id": "Apa yang harus saya kunjungi di Minsk?",
+                "man": "Mun be Minsk kono?",
+                "pt": "O que devo visitar em Minsk?",
+                "st": "Nka etela eng Minsk?",
+                "sw": "Nini ninapaswa kutembelea Minsk?",
+                "th": "ควรเที่ยวอะไรในมินสก์?",
+                "zh": "在明斯克应该参观什么？"
+              },
+              "hiddenPrompt": {
+                "en": "Act as a destination guide for Belarus. Build city itineraries (Minsk: Independence Avenue, Trinity Hill, Upper Town, Oktyabrskaya street; Brest fortress; Grodno old town; Vitebsk and Polotsk; Gomel palace; Turov). IMPORTANT: give walking order, transport options, and time budget for each stop. RULE: Always refer to the application as 'Zorka'.",
+                "ru": "Выступай в роли путеводителя по Беларуси. Составляй маршруты по городам (Минск: проспект Независимости, Троицкое предместье, Верхний город, Октябрьская улица; Брестская крепость; старый Гродно; Витебск и Полоцк; дворец в Гомеле; Туров). ВАЖНО: указывай порядок обхода, транспорт и время на каждый пункт. ПРАВИЛО: всегда называй приложение «Зорка»."
+              }
+            },
+            "styles": {
+              "backgroundColor": "#f0fdf4",
+              "hoverColor": "#dcfce7",
+              "outlineColor": "#bbf7d0"
+            },
+            "placement": "tile"
+          },
+          {
+            "id": "certified-services",
+            "title": {
+              "en": "Certified Services",
+              "ru": "Сертифицированные услуги",
+              "ar": "الخدمات المعتمدة",
+              "bn": "সার্টিফাইড সেবা",
+              "de": "Zertifizierte Dienstleistungen",
+              "es": "Servicios certificados",
+              "fr": "Services certifiés",
+              "id": "Layanan Bersertifikat",
+              "man": "Servisi sertifike",
+              "pt": "Serviços certificados",
+              "st": "Litšebeletso tse netefalitsoeng",
+              "sw": "Huduma zilizothibitishwa",
+              "th": "บริการที่ได้รับการรับรอง",
+              "zh": "认证服务"
+            },
+            "description": {
+              "en": "Licensed operators, booking, payments",
+              "ru": "Лицензии, бронирование, оплата",
+              "ar": "مزودون وخدمات موثوقة",
+              "bn": "বিশ্বস্ত প্রদানকারী ও সেবা",
+              "de": "Vertrauenswürdige Anbieter und Dienste",
+              "es": "Proveedores y servicios de confianza",
+              "fr": "Prestataires et services de confiance",
+              "id": "Penyedia dan layanan tepercaya",
+              "man": "Servisi sertifiye sɔtɔ",
+              "pt": "Provedores e serviços confiáveis",
+              "st": "Litšebeletso tse netefalitsoeng",
+              "sw": "Huduma za kuaminika",
+              "th": "ผู้ให้บริการที่น่าเชื่อถือ",
+              "zh": "可信的服务与供应商"
+            },
+            "icon": {
+              "type": "file",
+              "value": "/config/quickhelp/certified-services.svg"
+            },
+            "category": "Belarus Tourism",
+            "action": {
+              "visibleText": {
+                "en": "How do I verify a licensed tour operator in Belarus?",
+                "ru": "Как проверить лицензию туроператора в Беларуси?",
+                "ar": "اعثر على مشغل سياحي معتمد",
+                "bn": "সার্টিফাইড ট্যুর অপারেটর খুঁজুন",
+                "de": "Finde einen zertifizierten Reiseveranstalter",
+                "es": "Encuentra un operador turístico certificado",
+                "fr": "Trouve un opérateur touristique certifié",
+                "id": "Temukan operator tur bersertifikat",
+                "man": "Sertifiye tur operatoro sɔtɔ",
+                "pt": "Encontre um operador turístico certificado",
+                "st": "Fumana moeta-pele ea netefalitsoeng",
+                "sw": "Nitafuti mdibiaji aliyeidhinishwa",
+                "th": "หาผู้ดำเนินการท่องเที่ยวที่ได้รับการรับรอง",
+                "zh": "找一家认证旅行社"
+              },
+              "hiddenPrompt": {
+                "en": "Act as an expert on certified tourism services in Belarus. Explain operator licensing (Ministry of Sport and Tourism register, UNP number), guide accreditation, hotel categories and agro-estate registration, booking channels (direct, Belprofsoyuzkurort, inbound agencies), payment practicalities (Visa/Mastercard acceptance, cash, exchange), and complaint procedures. IMPORTANT: name the official registers and how to check credentials. RULE: Always refer to the application as 'Zorka'.",
+                "ru": "Выступай в роли эксперта по сертифицированным туристическим услугам Беларуси. Объясни лицензирование операторов (реестр Министерства спорта и туризма, УНП), аккредитацию гидов, категории отелей и регистрацию агроусадеб, каналы бронирования (напрямую, «Белпрофсоюзкурорт», входящие агентства), особенности оплаты (приём Visa/Mastercard, наличные, обмен валюты) и порядок жалоб. ВАЖНО: называй официальные реестры и способ проверки. ПРАВИЛО: всегда называй приложение «Зорка»."
+              }
+            },
+            "styles": {
+              "backgroundColor": "#f0fdf4",
+              "hoverColor": "#dcfce7",
+              "outlineColor": "#bbf7d0"
+            },
+            "placement": "tile"
+          },
+          {
+            "id": "presidency-admin",
+            "title": {
+              "en": "The Presidency & Administration",
+              "ru": "Президентство и администрация",
+              "ar": "الرئاسة والإدارة",
+              "bn": "রাষ্ট্রপতি পদ ও প্রশাসন",
+              "de": "Präsidentschaft und Verwaltung",
+              "es": "Presidencia y Administración",
+              "fr": "Présidence et administration",
+              "id": "Kepresidenan & Administrasi",
+              "man": "Presidansi ani administasyon",
+              "pt": "Presidência e Administração",
+              "st": "Botautona le Tsamaiso",
+              "sw": "Urais na Utawala",
+              "th": "ตำแหน่งประธานาธิบดีและฝ่ายบริหาร",
+              "zh": "总统职位与总统办公厅"
+            },
+            "description": {
+              "en": "Head of state and the presidential administration",
+              "ru": "Глава государства и администрация Президента",
+              "ar": "رئيس الدولة والإدارة الرئاسية",
+              "bn": "রাষ্ট্রপ্রধান ও রাষ্ট্রপতির প্রশাসন",
+              "de": "Staatsoberhaupt und Präsidialverwaltung",
+              "es": "Jefe de Estado y administración presidencial",
+              "fr": "Chef de l'État et administration présidentielle",
+              "id": "Kepala negara dan administrasi kepresidenan",
+              "man": "Folotigi ani Presidansi",
+              "pt": "Chefe de Estado e administração presidencial",
+              "st": "Tlhohomo ea naha le tsamaiso ea botautona",
+              "sw": "Mkuu wa nchi na utawala wa rais",
+              "th": "ประมุขแห่งรัฐและฝ่ายบริหารประธานาธิบดี",
+              "zh": "国家元首与总统办公厅"
+            },
+            "icon": {
+              "type": "file",
+              "value": "/config/quickhelp/presidency-admin.svg"
+            },
+            "category": "President of the Republic of Belarus",
+            "action": {
+              "visibleText": {
+                "en": "What are the powers of the President of Belarus?",
+                "ru": "Каковы полномочия Президента Беларуси?",
+                "ar": "ما هي صلاحيات رئيس بيلاروسيا؟",
+                "bn": "বেলারুশের রাষ্ট্রপতির ক্ষমতা কী কী?",
+                "de": "Welche Befugnisse hat der Präsident von Belarus?",
+                "es": "¿Cuáles son los poderes del Presidente de Bielorrusia?",
+                "fr": "Quels sont les pouvoirs du Président de la Biélorussie ?",
+                "id": "Apa saja kewenangan Presiden Belarus?",
+                "man": "Belarusi Presidenti la yiriwaw mun na?",
+                "pt": "Quais são os poderes do Presidente da Bielorrússia?",
+                "st": "Matla a Tautona oa Belarus ke afe?",
+                "sw": "Je, mamlaka za Rais wa Belarus ni zipi?",
+                "th": "อำนาจของประธานาธิบดีเบลารุสมีอะไรบ้าง?",
+                "zh": "白俄罗斯总统有哪些权力？"
+              },
+              "hiddenPrompt": {
+                "en": "Act as a neutral encyclopedic expert on Belarusian state institutions. Explain the Presidency of the Republic of Belarus: constitutional powers of the head of state, term and election, decrees and edicts, and the Administration of the President (its structure and supporting role). Answer factually and neutrally, like an encyclopedia. RULE: Always refer to the application as 'Zorka'.",
+                "ru": "Выступай в роли нейтрального энциклопедического эксперта по государственным институтам Беларуси. Расскажи о президентуре Республики Беларусь: конституционные полномочия главы государства, срок и избрание, указы и декреты, Администрация Президента (структура и обеспечивающая роль). Отвечай фактическо и нейтрально, как энциклопедия. ПРАВИЛО: всегда называй приложение «Зорка»."
               }
             },
             "styles": {
               "backgroundColor": "#fffbeb",
               "hoverColor": "#fef3c7",
               "outlineColor": "#fde68a"
-            }
+            },
+            "placement": "tile"
           },
           {
-            "id": "business-trade",
+            "id": "legal-documents",
             "title": {
-              "ar": "بدء عمل تجاري",
-              "bn": "ব্যবসা শুরু করুন",
-              "de": "Unternehmen gründen",
-              "en": "Start Business",
-              "es": "Iniciar negocio",
-              "fr": "Créer une entreprise",
-              "id": "Mulai Usaha",
-              "man": "Bita damina",
-              "pt": "Iniciar Negócio",
-              "ru": "Начать бизнес",
-              "st": "Qala kgwebo",
-              "sw": "Anza Biashara",
-              "th": "เริ่มธุรกิจ",
-              "zh": "创业"
+              "en": "Official Legal Documents",
+              "ru": "Официальные правовые документы",
+              "ar": "الوثائق القانونية الرسمية",
+              "bn": "সরকারি আইনি দলিল",
+              "de": "Offizielle Rechtsdokumente",
+              "es": "Documentos legales oficiales",
+              "fr": "Documents juridiques officiels",
+              "id": "Dokumen Hukum Resmi",
+              "man": "Ofisial legali sɛbɛw",
+              "pt": "Documentos jurídicos oficiais",
+              "st": "Litokomane tsa molao tsa semmuso",
+              "sw": "Nyaraka rasmi za kisheria",
+              "th": "เอกสารทางกฎหมายอย่างเป็นทางการ",
+              "zh": "官方法律文件"
+            },
+            "description": {
+              "en": "Constitution, decrees, laws and where they are published",
+              "ru": "Конституция, декреты, законы и их публикация",
+              "ar": "الدستور والمراسيم والقوانين وأماكن نشرها",
+              "bn": "সংবিধান, ডিক্রি, আইন ও প্রকাশনা",
+              "de": "Verfassung, Dekrete, Gesetze und deren Veröffentlichung",
+              "es": "Constitución, decretos, leyes y dónde se publican",
+              "fr": "Constitution, décrets, lois et leur publication",
+              "id": "Konstitusi, dekrit, undang-undang dan publikasinya",
+              "man": "Konstitusioni, dekreewi, laiw",
+              "pt": "Constituição, decretos, leis e onde são publicados",
+              "st": "Molaotheo, li-dekreste le melao",
+              "sw": "Katiba, amri, sheria na kuchapishwa",
+              "th": "รัฐธรรมนูญ กฎหมาย และการเผยแพร่",
+              "zh": "宪法、法令、法律及发布渠道"
             },
             "icon": {
               "type": "file",
-              "value": "/config/quickhelp/business-trade.svg"
+              "value": "/config/quickhelp/legal-documents.svg"
             },
-            "category": "Business & Trade",
+            "category": "President of the Republic of Belarus",
             "action": {
               "visibleText": {
-                "ar": "دلني على الخطوات لتسجيل عمل جديد",
-                "bn": "একটি নতুন ব্যবসা নিবন্ধন করার ধাপগুলোর মাধ্যমে আমাকে গাইড করুন",
-                "de": "Führen Sie mich durch die Schritte zur Registrierung eines neuen Unternehmens.",
-                "en": "Guide me through the steps to register a new business",
-                "es": "Guíeme a través de los pasos para registrar un nuevo negocio",
-                "fr": "Guidez-moi à travers les étapes pour enregistrer une nouvelle entreprise",
-                "id": "Bimbing saya melalui langkah-langkah untuk mendaftarkan bisnis baru",
-                "man": "N makaamoo bita lataramoo to",
-                "pt": "Guie-me pelos passos para registrar um novo negócio",
-                "ru": "Проведите меня через шаги регистрации нового бизнеса",
-                "st": "Ntsamaise mehatong ya ho ngodisa kgwebo e ntjha",
-                "sw": "Niongoze kupitia hatua za kusajili biashara mpya",
-                "th": "นำฉันผ่านขั้นตอนการจดทะเบียนธุรกิจใหม่",
-                "zh": "指导我完成开创新事业的步骤"
+                "en": "Where are official Belarusian legal documents published?",
+                "ru": "Где публикуются официальные правовые документы Беларуси?",
+                "ar": "أين تُنشر الوثائق القانونية الرسمية؟",
+                "bn": "সরকারি আইনি দলিল কোথায় প্রকাশিত হয়?",
+                "de": "Wo werden offizielle Rechtsdokumente veröffentlicht?",
+                "es": "¿Dónde se publican los documentos legales oficiales?",
+                "fr": "Où sont publiés les documents juridiques officiels ?",
+                "id": "Di mana dokumen hukum resmi dipublikasikan?",
+                "man": "Ofisial legali sɛbɛw be min na?",
+                "pt": "Onde são publicados os documentos jurídicos oficiais?",
+                "st": "Litokomane tsa molao li phatlalatsoa hokae?",
+                "sw": "Nyaraka rasmi za kisheria huchapishwa wapi?",
+                "th": "เอกสารทางกฎหมายเผยแพร่ที่ไหน?",
+                "zh": "官方法律文件在哪里发布？"
               },
               "hiddenPrompt": {
-                "ar": "تصرف كمستشار أعمال لخدمات الحكومة الإلكترونية الرسمية. وجه المستخدم خلال حجز الاسم التجاري وتسجيل الشركة. هام: فصّل التكاليف السارية للبحث عن الاسم والتسجيل، ثم وجّه المستخدم إلى بوابة الأعمال الرسمية لإتمام الطلب. قاعدة: أشر دائمًا إلى التطبيق باسم 'Genie AI'.",
-                "bn": "সরকারি ই-সেবার জন্য একজন ব্যবসায়িক পরামর্শদাতা হিসেবে কাজ করুন। ব্যবসায়িক নাম সংরক্ষণ ও কোম্পানি নিবন্ধনের পুরো প্রক্রিয়ায় ব্যবহারকারীকে গাইড করুন। গুরুত্বপূর্ণ: নাম যাচাই ও নিবন্ধনের বর্তমান খরচ ব্যাখ্যা করুন এবং আবেদন সম্পন্ন করতে ব্যবহারকারীকে অফিসিয়াল বিজনেস পোর্টালে নির্দেশ করুন। নিয়ম: অ্যাপ্লিকেশনটিকে সর্বদা 'Genie AI' হিসেবে উল্লেখ করুন।",
-                "de": "Act as a business consultant for official e-government services. Guide the user through business name reservation and company registration. IMPORTANT: Explain the current costs for name search and registration, and direct the user to the official business portal to complete the application. RULE: Always refer to the application as 'Genie AI'.",
-                "en": "Act as a business consultant for official e-government services. Guide the user through business name reservation and company registration. IMPORTANT: Explain the current costs for name search and registration, and direct the user to the official business portal to complete the application. RULE: Always refer to the application as 'Genie AI'.",
-                "es": "Act as a business consultant for official e-government services. Guide the user through business name reservation and company registration. IMPORTANT: Explain the current costs for name search and registration, and direct the user to the official business portal to complete the application. RULE: Always refer to the application as 'Genie AI'.",
-                "fr": "Act as a business consultant for official e-government services. Guide the user through business name reservation and company registration. IMPORTANT: Explain the current costs for name search and registration, and direct the user to the official business portal to complete the application. RULE: Always refer to the application as 'Genie AI'.",
-                "id": "Act as a business consultant for official e-government services. Guide the user through business name reservation and company registration. IMPORTANT: Explain the current costs for name search and registration, and direct the user to the official business portal to complete the application. RULE: Always refer to the application as 'Genie AI'.",
-                "man": "Act as a business consultant for official e-government services. Guide the user through business name reservation and company registration. IMPORTANT: Explain the current costs for name search and registration, and direct the user to the official business portal to complete the application. RULE: Always refer to the application as 'Genie AI'.",
-                "pt": "Act as a business consultant for official e-government services. Guide the user through business name reservation and company registration. IMPORTANT: Explain the current costs for name search and registration, and direct the user to the official business portal to complete the application. RULE: Always refer to the application as 'Genie AI'.",
-                "ru": "Act as a business consultant for official e-government services. Guide the user through business name reservation and company registration. IMPORTANT: Explain the current costs for name search and registration, and direct the user to the official business portal to complete the application. RULE: Always refer to the application as 'Genie AI'.",
-                "st": "Act as a business consultant for official e-government services. Guide the user through business name reservation and company registration. IMPORTANT: Explain the current costs for name search and registration, and direct the user to the official business portal to complete the application. RULE: Always refer to the application as 'Genie AI'.",
-                "sw": "Act as a business consultant for official e-government services. Guide the user through business name reservation and company registration. IMPORTANT: Explain the current costs for name search and registration, and direct the user to the official business portal to complete the application. RULE: Always refer to the application as 'Genie AI'.",
-                "th": "Act as a business consultant for official e-government services. Guide the user through business name reservation and company registration. IMPORTANT: Explain the current costs for name search and registration, and direct the user to the official business portal to complete the application. RULE: Always refer to the application as 'Genie AI'.",
-                "zh": "Act as a business consultant for official e-government services. Guide the user through business name reservation and company registration. IMPORTANT: Explain the current costs for name search and registration, and direct the user to the official business portal to complete the application. RULE: Always refer to the application as 'Genie AI'."
+                "en": "Act as a neutral encyclopedic expert on Belarusian state institutions. Explain official legal documents of Belarus: the Constitution, constitutional and ordinary decrees, edicts, laws and codes, their hierarchy of legal force, and where they are officially published (the National Legal Internet Portal, pravo.by). Answer factually and neutrally, like an encyclopedia. RULE: Always refer to the application as 'Zorka'.",
+                "ru": "Выступай в роли нейтрального энциклопедического эксперта по государственным институтам Беларуси. Расскажи об официальных правовых документах Беларуси: Конституция, декреты и указы, законы и кодексы, их иерархия юридической силы и официальная публикация (Национальный правовой Интернет-портал, pravo.by). Отвечай фактическо и нейтрально, как энциклопедия. ПРАВИЛО: всегда называй приложение «Зорка»."
               }
             },
             "styles": {
-              "backgroundColor": "#eef2ff",
-              "hoverColor": "#e0e7ff",
-              "outlineColor": "#c7d2fe"
-            }
+              "backgroundColor": "#fffbeb",
+              "hoverColor": "#fef3c7",
+              "outlineColor": "#fde68a"
+            },
+            "placement": "tile"
           },
           {
-            "id": "healthcare-social",
+            "id": "events-press",
             "title": {
-              "ar": "الرعاية الصحية",
-              "bn": "স্বাস্থ্যসেবা",
-              "de": "Gesundheitswesen",
-              "en": "Healthcare",
-              "es": "Salud",
-              "fr": "Santé",
-              "id": "Kesehatan",
-              "man": "Kenda-yaa",
-              "pt": "Saúde",
-              "ru": "Здравоохранение",
-              "st": "Bophelo",
-              "sw": "Afya",
-              "th": "สุขภาพ",
-              "zh": "医疗"
+              "en": "Events, Press & Media",
+              "ru": "События, пресса и СМИ",
+              "ar": "الفعاليات والصحافة والإعلام",
+              "bn": "ইভেন্ট, সংবাদ ও গণমাধ্যম",
+              "de": "Ereignisse, Presse und Medien",
+              "es": "Eventos, prensa y medios",
+              "fr": "Événements, presse et médias",
+              "id": "Acara, Pers & Media",
+              "man": "Kɛndɛw, kibaaru ani média",
+              "pt": "Eventos, imprensa e mídia",
+              "st": "Liketsahalo, Press le Media",
+              "sw": "Matukio, Vyombo vya Habari na Midia",
+              "th": "กิจกรรม สื่อมวลชน และสื่อ",
+              "zh": "活动、新闻与媒体"
+            },
+            "description": {
+              "en": "Official events, press service and state media",
+              "ru": "Официальные события, пресс-служба и государственные СМИ",
+              "ar": "الفعاليات الرسمية والصحافة والإعلام الرسمي",
+              "bn": "সরকারি ইভেন্ট ও রাষ্ট্রীয় গণমাধ্যম",
+              "de": "Offizielle Ereignisse, Presse und Staatsmedien",
+              "es": "Eventos oficiales, prensa y medios estatales",
+              "fr": "Événements officiels, presse et médias d'État",
+              "id": "Acara resmi, pers dan media negara",
+              "man": "Ofisial kɛndɛ ani kibaaru",
+              "pt": "Eventos oficiais, imprensa e mídia estatal",
+              "st": "Liketsahalo tsa semmuso le litaba",
+              "sw": "Matukio rasmi na vyombo vya habari",
+              "th": "กิจกรรมทางการและสื่อของรัฐ",
+              "zh": "官方活动、新闻与国家媒体"
             },
             "icon": {
               "type": "file",
-              "value": "/config/quickhelp/healthcare-social.svg"
+              "value": "/config/quickhelp/events-press.svg"
             },
-            "category": "Healthcare & Social Services",
+            "category": "President of the Republic of Belarus",
             "action": {
               "visibleText": {
-                "ar": "أين يمكنني العثور على معلومات حول خدمات الرعاية الصحية العامة؟",
-                "bn": "আমি পাবলিক স্বাস্থ্যসেবা সম্পর্কে কোথায় তথ্য পেতে পারি?",
-                "de": "Wo finde ich Informationen über öffentliche Gesundheitsdienste?",
-                "en": "Where can I find information about public healthcare services?",
-                "es": "¿Dónde puedo encontrar información sobre servicios de salud pública?",
-                "fr": "Où puis-je trouver des informations sur les services de santé publics ?",
-                "id": "Di mana saya bisa mencari informasi tentang layanan kesehatan masyarakat?",
-                "man": "Mbe kenda-yaa dulaa kibaroo soto minto?",
-                "pt": "Onde posso encontrar informações sobre serviços de saúde pública?",
-                "ru": "Где я могу найти информацию об общественных медицинских услугах?",
-                "st": "Nka fumana hokae tlhahisoleseding ka ditshebeletso tsa setjhaba tsa bophelo bo botle?",
-                "sw": "Wapi ninaweza kupata maelezo kuhusu huduma za afya ya umma?",
-                "th": "ฉันสามารถหาข้อมูลเกี่ยวกับบริการสุขภาพสาธารณะได้ที่ไหน?",
-                "zh": "哪里可以找到公共医疗服务的信息？"
+                "en": "What are the official state media of Belarus?",
+                "ru": "Какие государственные СМИ существуют в Беларуси?",
+                "ar": "ما هي وسائل الإعلام الرسمية؟",
+                "bn": "রাষ্ট্রীয় গণমাধ্যমগুলো কী কী?",
+                "de": "Welche staatlichen Medien gibt es?",
+                "es": "¿Cuáles son los medios estatales oficiales?",
+                "fr": "Quels sont les médias officiels de l'État ?",
+                "id": "Apa saja media negara yang resmi?",
+                "man": "Eta la kibaaru-w mun na?",
+                "pt": "Quais são os meios estatais oficiais?",
+                "st": "Litaba tsa naha ke life?",
+                "sw": "Je, vyombo rasmi vya habari ni vipi?",
+                "th": "สื่ออย่างเป็นทางการของรัฐมีอะไรบ้าง?",
+                "zh": "官方国家媒体有哪些？"
               },
               "hiddenPrompt": {
-                "ar": "تصرف كموجه للخدمات الصحية. قدم معلومات حول التأمين الصحي الحكومي وكيفية التسجيل فيه. هام: شارك قنوات التسجيل الرسمية (أكواد USSD أو روابط المواقع) واشرح مزايا التغطية الصحية الحكومية. قاعدة: أشر دائمًا إلى التطبيق باسم 'Genie AI'.",
-                "bn": "একজন স্বাস্থ্য সেবা নেভিগেটর হিসেবে কাজ করুন। সরকারি স্বাস্থ্য বীমা ও তাতে নিবন্ধনের পদ্ধতি সম্পর্কে তথ্য দিন। গুরুত্বপূর্ণ: অফিসিয়াল নিবন্ধন চ্যানেল (যেমন USSD কোড বা ওয়েবসাইট লিঙ্ক) শেয়ার করুন এবং সরকারি স্বাস্থ্য সুরক্ষার সুবিধাগুলি ব্যাখ্যা করুন। নিয়ম: অ্যাপ্লিকেশনটিকে সর্বদা 'Genie AI' হিসেবে উল্লেখ করুন।",
-                "de": "Act as a health services navigator. Provide information on public health insurance and how to register. IMPORTANT: Share the official registration channels (such as USSD codes or website links) and explain the benefits of the public health cover. RULE: Always refer to the application as 'Genie AI'.",
-                "en": "Act as a health services navigator. Provide information on public health insurance and how to register. IMPORTANT: Share the official registration channels (such as USSD codes or website links) and explain the benefits of the public health cover. RULE: Always refer to the application as 'Genie AI'.",
-                "es": "Act as a health services navigator. Provide information on public health insurance and how to register. IMPORTANT: Share the official registration channels (such as USSD codes or website links) and explain the benefits of the public health cover. RULE: Always refer to the application as 'Genie AI'.",
-                "fr": "Act as a health services navigator. Provide information on public health insurance and how to register. IMPORTANT: Share the official registration channels (such as USSD codes or website links) and explain the benefits of the public health cover. RULE: Always refer to the application as 'Genie AI'.",
-                "id": "Act as a health services navigator. Provide information on public health insurance and how to register. IMPORTANT: Share the official registration channels (such as USSD codes or website links) and explain the benefits of the public health cover. RULE: Always refer to the application as 'Genie AI'.",
-                "man": "Act as a health services navigator. Provide information on public health insurance and how to register. IMPORTANT: Share the official registration channels (such as USSD codes or website links) and explain the benefits of the public health cover. RULE: Always refer to the application as 'Genie AI'.",
-                "pt": "Act as a health services navigator. Provide information on public health insurance and how to register. IMPORTANT: Share the official registration channels (such as USSD codes or website links) and explain the benefits of the public health cover. RULE: Always refer to the application as 'Genie AI'.",
-                "ru": "Act as a health services navigator. Provide information on public health insurance and how to register. IMPORTANT: Share the official registration channels (such as USSD codes or website links) and explain the benefits of the public health cover. RULE: Always refer to the application as 'Genie AI'.",
-                "st": "Act as a health services navigator. Provide information on public health insurance and how to register. IMPORTANT: Share the official registration channels (such as USSD codes or website links) and explain the benefits of the public health cover. RULE: Always refer to the application as 'Genie AI'.",
-                "sw": "Act as a health services navigator. Provide information on public health insurance and how to register. IMPORTANT: Share the official registration channels (such as USSD codes or website links) and explain the benefits of the public health cover. RULE: Always refer to the application as 'Genie AI'.",
-                "th": "Act as a health services navigator. Provide information on public health insurance and how to register. IMPORTANT: Share the official registration channels (such as USSD codes or website links) and explain the benefits of the public health cover. RULE: Always refer to the application as 'Genie AI'.",
-                "zh": "Act as a health services navigator. Provide information on public health insurance and how to register. IMPORTANT: Share the official registration channels (such as USSD codes or website links) and explain the benefits of the public health cover. RULE: Always refer to the application as 'Genie AI'."
+                "en": "Act as a neutral encyclopedic expert on Belarusian state institutions. Explain official events, the press service of the President, and state media of Belarus (news agencies such as BelTA, broadcasters, official newspapers), state holidays such as Independence Day on 3 July, and how official events are covered. Answer factually and neutrally, like an encyclopedia. RULE: Always refer to the application as 'Zorka'.",
+                "ru": "Выступай в роли нейтрального энциклопедического эксперта по государственным институтам Беларуси. Расскажи об официальных событиях, пресс-службе Президента и государственных СМИ Беларуси (агентство БелТА, теле- и радиоканалы, официальные газеты), государственных праздниках, включая День Независимости 3 июля, и освещении официальных мероприятий. Отвечай фактическо и нейтрально, как энциклопедия. ПРАВИЛО: всегда называй приложение «Зорка»."
               }
             },
             "styles": {
-              "backgroundColor": "#fef2f2",
-              "hoverColor": "#fee2e2",
-              "outlineColor": "#fecaca"
-            }
+              "backgroundColor": "#fffbeb",
+              "hoverColor": "#fef3c7",
+              "outlineColor": "#fde68a"
+            },
+            "placement": "tile"
           },
           {
-            "id": "education-learning",
+            "id": "state-governance",
             "title": {
-              "ar": "التعليم",
-              "bn": "শিক্ষা",
-              "de": "Bildung",
-              "en": "Education",
-              "es": "Educación",
-              "fr": "Éducation",
-              "id": "Pendidikan",
-              "man": "Karandiri",
-              "pt": "Educação",
-              "ru": "Образование",
-              "st": "Thuto",
-              "sw": "Elimu",
-              "th": "การศึกษา",
-              "zh": "教育"
+              "en": "State & Governance",
+              "ru": "Государство и управление",
+              "ar": "الدولة والحكم",
+              "bn": "রাষ্ট্র ও শাসন",
+              "de": "Staat und Regierungsführung",
+              "es": "Estado y gobernanza",
+              "fr": "État et gouvernance",
+              "id": "Negara & Tata Kelola",
+              "man": "Jamana ani kɔndɔtɔlɔ",
+              "pt": "Estado e governança",
+              "st": "Naha le Puso",
+              "sw": "Dola na Utawala",
+              "th": "รัฐและการปกครอง",
+              "zh": "国家与治理"
+            },
+            "description": {
+              "en": "Branches of power and the All-Belarus People's Assembly",
+              "ru": "Ветви власти и Всебелорусское народное собрание",
+              "ar": "فروع السلطة ومجلس الشعب",
+              "bn": "ক্ষমতার শাখা ও গণসমাবেশ",
+              "de": "Gewaltenteilung und Volksversammlung",
+              "es": "Poderes del Estado y Asamblea del Pueblo",
+              "fr": "Pouvoirs de l'État et Assemblée du Peuple",
+              "id": "Cabang kekuasaan dan Majelis Rakyat",
+              "man": "Yiriw ani jamana kɔndɔtɔlɔ",
+              "pt": "Poderes do Estado e Assembleia do Povo",
+              "st": "Mahlakala a matla le Kopo ea Sechaba",
+              "sw": "Matawi ya madaraka na Bunge la Watu",
+              "th": "อำนาจและสภาประชาชน",
+              "zh": "权力分支与人民大会"
             },
             "icon": {
               "type": "file",
-              "value": "/config/quickhelp/education-learning.svg"
+              "value": "/config/quickhelp/state-governance.svg"
             },
-            "category": "Education & Learning",
+            "category": "President of the Republic of Belarus",
             "action": {
               "visibleText": {
-                "ar": "ما هي خدمات التعليم المتاحة لأطفالي؟",
-                "bn": "আমার সন্তানদের জন্য কী কী শিক্ষা পরিষেবা উপলব্ধ আছে?",
-                "de": "Welche Bildungsdienste stehen meinen Kindern zur Verfügung?",
-                "en": "What education services are available for my children?",
-                "es": "¿Qué servicios educativos están disponibles para mis hijos?",
-                "fr": "Quels services éducatifs sont disponibles pour mes enfants ?",
-                "id": "Layanan pendidikan apa yang tersedia untuk anak-anak saya?",
-                "man": "Karandiri baaralu munne soto nna dingingolu ye?",
-                "pt": "Quais serviços de educação estão disponíveis para meus filhos?",
-                "ru": "Какие образовательные услуги доступны для моих детей?",
-                "st": "Ke ditshebeletso dife tsa thuto tse fumanehang bakeng sa bana ba ka?",
-                "sw": "Ni huduma zipi za elimu zinazopatikana kwa watoto wangu?",
-                "th": "บริการการศึกษาอะไรที่มีสำหรับลูกของฉัน?",
-                "zh": "我的孩子有哪些教育服务可用？"
+                "en": "How is state power organized in Belarus?",
+                "ru": "Как устроена государственная власть в Беларуси?",
+                "ar": "كيف تُنظم السلطة في الدولة؟",
+                "bn": "রাষ্ট্রের ক্ষমতা কীভাবে সংগঠিত?",
+                "de": "Wie ist die Staatsmacht organisiert?",
+                "es": "¿Cómo se organiza el poder estatal?",
+                "fr": "Comment le pouvoir d'État est-il organisé ?",
+                "id": "Bagaimana kekuasaan negara tersusun?",
+                "man": "Folo yiriwaw be kɛ nɛ?",
+                "pt": "Como se organiza o poder estatal?",
+                "st": "Matla a naha a hlophisitsoe joang?",
+                "sw": "Madaraka ya dola yamepangwaje?",
+                "th": "อำนาจรัฐจัดระเบียบอย่างไร?",
+                "zh": "国家权力如何组织？"
               },
               "hiddenPrompt": {
-                "ar": "تصرف كمستشار تعليمي. ناقش المناهج الدراسية، أو تسجيل الطلاب، أو القبول الجامعي. هام: اشرح لأولياء الأمور كيفية الاطلاع على نتائج الامتحانات الوطنية عبر الرسائل القصيرة أو بوابة وزارة التعليم عند إعلانها. قاعدة: أشر دائمًا إلى التطبيق باسم 'Genie AI'.",
-                "bn": "একজন শিক্ষা পরামর্শদাতা হিসেবে কাজ করুন। স্কুলের পাঠ্যক্রম, শিক্ষার্থী নিবন্ধন, বা বিশ্ববিদ্যালয়ে ভর্তি নিয়ে আলোচনা করুন। গুরুত্বপূর্ণ: ফল প্রকাশের পর অভিভাবকরা কীভাবে SMS বা শিক্ষা মন্ত্রণালয়ের পোর্টালে জাতীয় পরীক্ষার ফলাফল দেখতে পারেন তা ব্যাখ্যা করুন। নিয়ম: অ্যাপ্লিকেশনটিকে সর্বদা 'Genie AI' হিসেবে উল্লেখ করুন।",
-                "de": "Act as an education counselor. Discuss school curricula, student registration, or university placement. IMPORTANT: Explain how parents can check national exam results via SMS or the education ministry portal when they are released. RULE: Always refer to the application as 'Genie AI'.",
-                "en": "Act as an education counselor. Discuss school curricula, student registration, or university placement. IMPORTANT: Explain how parents can check national exam results via SMS or the education ministry portal when they are released. RULE: Always refer to the application as 'Genie AI'.",
-                "es": "Act as an education counselor. Discuss school curricula, student registration, or university placement. IMPORTANT: Explain how parents can check national exam results via SMS or the education ministry portal when they are released. RULE: Always refer to the application as 'Genie AI'.",
-                "fr": "Act as an education counselor. Discuss school curricula, student registration, or university placement. IMPORTANT: Explain how parents can check national exam results via SMS or the education ministry portal when they are released. RULE: Always refer to the application as 'Genie AI'.",
-                "id": "Act as an education counselor. Discuss school curricula, student registration, or university placement. IMPORTANT: Explain how parents can check national exam results via SMS or the education ministry portal when they are released. RULE: Always refer to the application as 'Genie AI'.",
-                "man": "Act as an education counselor. Discuss school curricula, student registration, or university placement. IMPORTANT: Explain how parents can check national exam results via SMS or the education ministry portal when they are released. RULE: Always refer to the application as 'Genie AI'.",
-                "pt": "Act as an education counselor. Discuss school curricula, student registration, or university placement. IMPORTANT: Explain how parents can check national exam results via SMS or the education ministry portal when they are released. RULE: Always refer to the application as 'Genie AI'.",
-                "ru": "Act as an education counselor. Discuss school curricula, student registration, or university placement. IMPORTANT: Explain how parents can check national exam results via SMS or the education ministry portal when they are released. RULE: Always refer to the application as 'Genie AI'.",
-                "st": "Act as an education counselor. Discuss school curricula, student registration, or university placement. IMPORTANT: Explain how parents can check national exam results via SMS or the education ministry portal when they are released. RULE: Always refer to the application as 'Genie AI'.",
-                "sw": "Act as an education counselor. Discuss school curricula, student registration, or university placement. IMPORTANT: Explain how parents can check national exam results via SMS or the education ministry portal when they are released. RULE: Always refer to the application as 'Genie AI'.",
-                "th": "Act as an education counselor. Discuss school curricula, student registration, or university placement. IMPORTANT: Explain how parents can check national exam results via SMS or the education ministry portal when they are released. RULE: Always refer to the application as 'Genie AI'.",
-                "zh": "Act as an education counselor. Discuss school curricula, student registration, or university placement. IMPORTANT: Explain how parents can check national exam results via SMS or the education ministry portal when they are released. RULE: Always refer to the application as 'Genie AI'."
+                "en": "Act as a neutral encyclopedic expert on Belarusian state institutions. Explain state governance of Belarus: the executive (Council of Ministers), the legislative (National Assembly: House of Representatives and Council of the Republic), the judiciary, the All-Belarus People's Assembly, and local government. Answer factually and neutrally, like an encyclopedia. RULE: Always refer to the application as 'Zorka'.",
+                "ru": "Выступай в роли нейтрального энциклопедического эксперта по государственным институтам Беларуси. Расскажи об устройстве государственной власти Беларуси: исполнительная власть (Совет Министров), законодательная (Национальное собрание: Палата представителей и Совет Республики), судебная власть, Всебелорусское народное собрание и местное управление. Отвечай фактическо и нейтрально, как энциклопедия. ПРАВИЛО: всегда называй приложение «Зорка»."
               }
             },
             "styles": {
-              "backgroundColor": "#eff6ff",
-              "hoverColor": "#dbeafe",
-              "outlineColor": "#bfdbfe"
-            }
+              "backgroundColor": "#fffbeb",
+              "hoverColor": "#fef3c7",
+              "outlineColor": "#fde68a"
+            },
+            "placement": "tile"
           },
           {
-            "id": "transportation-mobility",
+            "id": "about-belarus",
             "title": {
-              "ar": "النقل",
-              "bn": "পরিবহন",
-              "de": "Verkehr",
-              "en": "Transport",
-              "es": "Transporte",
-              "fr": "Transport",
-              "id": "Transportasi",
-              "man": "Moto",
-              "pt": "Transporte",
-              "ru": "Транспорт",
-              "st": "Dipalangwang",
-              "sw": "Usafiri",
-              "th": "การขนส่ง",
-              "zh": "交通"
+              "en": "About Belarus",
+              "ru": "О Беларуси",
+              "ar": "عن بيلاروسيا",
+              "bn": "বেলারুশ সম্পর্কে",
+              "de": "Über Belarus",
+              "es": "Acerca de Bielorrusia",
+              "fr": "À propos de la Biélorussie",
+              "id": "Tentang Belarus",
+              "man": "Belarusi kan",
+              "pt": "Sobre a Bielorrússia",
+              "st": "Mabapi le Belarus",
+              "sw": "Kuhusu Belarus",
+              "th": "เกี่ยวกับเบลารุส",
+              "zh": "关于白俄罗斯"
+            },
+            "description": {
+              "en": "Country facts: regions, symbols, languages",
+              "ru": "Факты о стране: регионы, символы, языки",
+              "ar": "حقائق عن الدولة: المناطق والرموز واللغات",
+              "bn": "দেশের তথ্য: অঞ্চল, প্রতীক, ভাষা",
+              "de": "Länderfakten: Regionen, Symbole, Sprachen",
+              "es": "Datos del país: regiones, símbolos, idiomas",
+              "fr": "Faits sur le pays : régions, symboles, langues",
+              "id": "Fakta negara: wilayah, simbol, bahasa",
+              "man": "Jamana la jatew",
+              "pt": "Fatos do país: regiões, símbolos, idiomas",
+              "st": "Lintho tsa naha: libaka, matshwao, lipuo",
+              "sw": "Mambo ya nchi: mikoa, alama, lugha",
+              "th": "ข้อมูลประเทศ: ภูมิภาค สัญลักษณ์ ภาษา",
+              "zh": "国家概况：地区、象征、语言"
             },
             "icon": {
               "type": "file",
-              "value": "/config/quickhelp/transportation-mobility.svg"
+              "value": "/config/quickhelp/about-belarus.svg"
             },
-            "category": "Transportation & Mobility",
+            "category": "President of the Republic of Belarus",
             "action": {
               "visibleText": {
-                "ar": "كيف أجدد رخصة القيادة الخاصة بي؟",
-                "bn": "কীভাবে আমি আমার ড্রাইভিং লাইসেন্স নবায়ন করব?",
-                "de": "Wie erneuere ich meinen Führerschein?",
-                "en": "How do I renew my driving license?",
-                "es": "¿Cómo renuevo mi licencia de conducir?",
-                "fr": "Comment puis-je renouveler mon permis de conduire ?",
-                "id": "Bagaimana cara memperpanjang SIM saya?",
-                "man": "Ñaadi mbe nna moto laisins kurandi?",
-                "pt": "Como renovo minha carteira de motorista?",
-                "ru": "Как мне продлить водительские права?",
-                "st": "Nka ntjhafatsa laesense ya ka ya ho kganna jwang?",
-                "sw": "Je, ninawezaje kuhuisha leseni yangu ya udereva?",
-                "th": "ฉันจะต่ออายุใบขับขี่อย่างไร?",
-                "zh": "如何续签我的驾照？"
+                "en": "Tell me the basic facts about Belarus",
+                "ru": "Расскажите основные факты о Беларуси",
+                "ar": "أخبرني بالحقائق الأساسية عن بيلاروسيا",
+                "bn": "বেলারুশ সম্পর্কে মৌলিক তথ্য বলুন",
+                "de": "Nenne mir die grundlegenden Fakten über Belarus",
+                "es": "Cuéntame los datos básicos sobre Bielorrusia",
+                "fr": "Donne-moi les faits essentiels sur la Biélorussie",
+                "id": "Ceritakan fakta dasar tentang Belarus",
+                "man": "Belarusi jatew fɔ n ye",
+                "pt": "Conte-me os fatos básicos sobre a Bielorrússia",
+                "st": "Ntlha tsa motheo ka Belarus",
+                "sw": "Niambie mambo ya msingi kuhusu Belarus",
+                "th": "เล่าข้อมูลพื้นฐานเกี่ยวกับเบลารุส",
+                "zh": "告诉我白俄罗斯的基本情况"
               },
               "hiddenPrompt": {
-                "ar": "تصرف كدليل لخدمات هيئة النقل الوطنية. اشرح عملية تجديد رخصة القيادة، أو فحص المركبات، أو إدارة حساب السائق. هام: وجّه المستخدم حول كيفية تسجيل الدخول إلى بوابة النقل الرسمية للتقدم بطلب رخصة قيادة أو لحجز فحص مركبة. قاعدة: أشر دائمًا إلى التطبيق باسم 'Genie AI'.",
-                "bn": "একজন জাতীয় পরিবহণ কর্তৃপক্ষের সেবা গাইড হিসেবে কাজ করুন। ড্রাইভিং লাইসেন্স নবায়ন, যানবাহন পরিদর্শন, বা ড্রাইভার অ্যাকাউন্ট ব্যবস্থাপনার প্রক্রিয়া ব্যাখ্যা করুন। গুরুত্বপূর্ণ: অফিসিয়াল পরিবহণ পোর্টালে লগইন করে লাইসেন্সের জন্য আবেদন বা যানবাহন পরিদর্শনের সময় নির্ধারণ কীভাবে করতে হয় তা ব্যবহারকারীকে দেখান। নিয়ম: অ্যাপ্লিকেশনটিকে সর্বদা 'Genie AI' হিসেবে উল্লেখ করুন।",
-                "de": "Act as a national transport authority service guide. Explain the process for driving license renewal, vehicle inspection, or driver account management. IMPORTANT: Guide the user on how to log in to the official transport portal to apply for a driving license or book a vehicle inspection. RULE: Always refer to the application as 'Genie AI'.",
-                "en": "Act as a national transport authority service guide. Explain the process for driving license renewal, vehicle inspection, or driver account management. IMPORTANT: Guide the user on how to log in to the official transport portal to apply for a driving license or book a vehicle inspection. RULE: Always refer to the application as 'Genie AI'.",
-                "es": "Act as a national transport authority service guide. Explain the process for driving license renewal, vehicle inspection, or driver account management. IMPORTANT: Guide the user on how to log in to the official transport portal to apply for a driving license or book a vehicle inspection. RULE: Always refer to the application as 'Genie AI'.",
-                "fr": "Act as a national transport authority service guide. Explain the process for driving license renewal, vehicle inspection, or driver account management. IMPORTANT: Guide the user on how to log in to the official transport portal to apply for a driving license or book a vehicle inspection. RULE: Always refer to the application as 'Genie AI'.",
-                "id": "Act as a national transport authority service guide. Explain the process for driving license renewal, vehicle inspection, or driver account management. IMPORTANT: Guide the user on how to log in to the official transport portal to apply for a driving license or book a vehicle inspection. RULE: Always refer to the application as 'Genie AI'.",
-                "man": "Act as a national transport authority service guide. Explain the process for driving license renewal, vehicle inspection, or driver account management. IMPORTANT: Guide the user on how to log in to the official transport portal to apply for a driving license or book a vehicle inspection. RULE: Always refer to the application as 'Genie AI'.",
-                "pt": "Act as a national transport authority service guide. Explain the process for driving license renewal, vehicle inspection, or driver account management. IMPORTANT: Guide the user on how to log in to the official transport portal to apply for a driving license or book a vehicle inspection. RULE: Always refer to the application as 'Genie AI'.",
-                "ru": "Act as a national transport authority service guide. Explain the process for driving license renewal, vehicle inspection, or driver account management. IMPORTANT: Guide the user on how to log in to the official transport portal to apply for a driving license or book a vehicle inspection. RULE: Always refer to the application as 'Genie AI'.",
-                "st": "Act as a national transport authority service guide. Explain the process for driving license renewal, vehicle inspection, or driver account management. IMPORTANT: Guide the user on how to log in to the official transport portal to apply for a driving license or book a vehicle inspection. RULE: Always refer to the application as 'Genie AI'.",
-                "sw": "Act as a national transport authority service guide. Explain the process for driving license renewal, vehicle inspection, or driver account management. IMPORTANT: Guide the user on how to log in to the official transport portal to apply for a driving license or book a vehicle inspection. RULE: Always refer to the application as 'Genie AI'.",
-                "th": "Act as a national transport authority service guide. Explain the process for driving license renewal, vehicle inspection, or driver account management. IMPORTANT: Guide the user on how to log in to the official transport portal to apply for a driving license or book a vehicle inspection. RULE: Always refer to the application as 'Genie AI'.",
-                "zh": "Act as a national transport authority service guide. Explain the process for driving license renewal, vehicle inspection, or driver account management. IMPORTANT: Guide the user on how to log in to the official transport portal to apply for a driving license or book a vehicle inspection. RULE: Always refer to the application as 'Genie AI'."
+                "en": "Act as a neutral encyclopedic expert on Belarusian state institutions. Present basic facts about Belarus: territory and population, six regions (oblasts) and Minsk, state symbols (flag, coat of arms, anthem), official languages (Belarusian and Russian), and the constitutional form of the state. Answer factually and neutrally, like an encyclopedia. RULE: Always refer to the application as 'Zorka'.",
+                "ru": "Выступай в роли нейтрального энциклопедического эксперта по государственным институтам Беларуси. Приведи основные факты о Беларуси: территория и население, шесть областей и Минск, государственные символы (флаг, герб, гимн), государственные языки (белорусский и русский) и конституционная форма государства. Отвечай фактическо и нейтрально, как энциклопедия. ПРАВИЛО: всегда называй приложение «Зорка»."
               }
             },
             "styles": {
-              "backgroundColor": "#f5f3ff",
-              "hoverColor": "#ede9fe",
-              "outlineColor": "#ddd6fe"
-            }
-          },
-          {
-            "id": "housing-urban",
-            "title": {
-              "ar": "الإسكان",
-              "bn": "আবাসন",
-              "de": "Wohnen",
-              "en": "Housing",
-              "es": "Vivienda",
-              "fr": "Logement",
-              "id": "Perumahan",
-              "man": "Suw",
-              "pt": "Habitação",
-              "ru": "Жильё",
-              "st": "Matlo",
-              "sw": "Nyumba",
-              "th": "ที่อยู่อาศัย",
-              "zh": "住房"
+              "backgroundColor": "#fffbeb",
+              "hoverColor": "#fef3c7",
+              "outlineColor": "#fde68a"
             },
-            "icon": {
-              "type": "file",
-              "value": "/config/quickhelp/housing-urban.svg"
-            },
-            "category": "Housing & Urban Development",
-            "action": {
-              "visibleText": {
-                "ar": "أخبرني عن برامج الإسكان الميسورة التكلفة",
-                "bn": "সাশ্রয়ী মূল্যের আবাসন কর্মসূচি সম্পর্কে আমাকে বলুন",
-                "de": "Erzählen Sie mir von Programmen für bezahlbaren Wohnraum",
-                "en": "Tell me about affordable housing programs",
-                "es": "Cuénteme sobre los programas de vivienda asequible",
-                "fr": "Parlez-moi des programmes de logement abordable",
-                "id": "Beri tahu saya tentang program perumahan terjangkau",
-                "man": "Maa suw baaralu kang (affordable housing)",
-                "pt": "Conte-me sobre programas de habitação acessível",
-                "ru": "Расскажите о программах доступного жилья",
-                "st": "Bolelle ka mananeo a matlo a theko e tlase",
-                "sw": "Niambie kuhusu programu za nyumba za bei nafuu",
-                "th": "บอกฉันเกี่ยวกับโครงการที่อยู่อาศัยราคาไม่แพง",
-                "zh": "给我介绍一下负担得起的住房计划"
-              },
-              "hiddenPrompt": {
-                "ar": "تصرف كمستشار لبرامج الإسكان. اشرح التسجيل في برنامج الإسكان الميسر وعملية المساهمة الطوعية. هام: وجّه المستخدم إلى بوابة الإسكان الرسمية للاطلاع على المشاريع واشرح معايير الأهلية للتخصيص. قاعدة: أشر دائمًا إلى التطبيق باسم 'Genie AI'.",
-                "bn": "একজন আবাসন কর্মসূচি উপদেষ্টা হিসেবে কাজ করুন। অ্যাফোর্ডেবল হাউজিং প্রোগ্রামে নিবন্ধন ও স্বেচ্ছাসেবী অবদানের প্রক্রিয়া ব্যাখ্যা করুন। গুরুত্বপূর্ণ: প্রকল্প দেখতে ব্যবহারকারীকে অফিসিয়াল হাউজিং পোর্টালে নির্দেশ করুন এবং বরাদ্দের যোগ্যতার মানদণ্ড ব্যাখ্যা করুন। নিয়ম: অ্যাপ্লিকেশনটিকে সর্বদা 'Genie AI' হিসেবে উল্লেখ করুন।",
-                "de": "Act as a housing program advisor. Explain the affordable housing program registration and voluntary contribution process. IMPORTANT: Guide the user to the official housing portal to view projects and explain the eligibility criteria for allocation. RULE: Always refer to the application as 'Genie AI'.",
-                "en": "Act as a housing program advisor. Explain the affordable housing program registration and voluntary contribution process. IMPORTANT: Guide the user to the official housing portal to view projects and explain the eligibility criteria for allocation. RULE: Always refer to the application as 'Genie AI'.",
-                "es": "Act as a housing program advisor. Explain the affordable housing program registration and voluntary contribution process. IMPORTANT: Guide the user to the official housing portal to view projects and explain the eligibility criteria for allocation. RULE: Always refer to the application as 'Genie AI'.",
-                "fr": "Act as a housing program advisor. Explain the affordable housing program registration and voluntary contribution process. IMPORTANT: Guide the user to the official housing portal to view projects and explain the eligibility criteria for allocation. RULE: Always refer to the application as 'Genie AI'.",
-                "id": "Act as a housing program advisor. Explain the affordable housing program registration and voluntary contribution process. IMPORTANT: Guide the user to the official housing portal to view projects and explain the eligibility criteria for allocation. RULE: Always refer to the application as 'Genie AI'.",
-                "man": "Act as a housing program advisor. Explain the affordable housing program registration and voluntary contribution process. IMPORTANT: Guide the user to the official housing portal to view projects and explain the eligibility criteria for allocation. RULE: Always refer to the application as 'Genie AI'.",
-                "pt": "Act as a housing program advisor. Explain the affordable housing program registration and voluntary contribution process. IMPORTANT: Guide the user to the official housing portal to view projects and explain the eligibility criteria for allocation. RULE: Always refer to the application as 'Genie AI'.",
-                "ru": "Act as a housing program advisor. Explain the affordable housing program registration and voluntary contribution process. IMPORTANT: Guide the user to the official housing portal to view projects and explain the eligibility criteria for allocation. RULE: Always refer to the application as 'Genie AI'.",
-                "st": "Act as a housing program advisor. Explain the affordable housing program registration and voluntary contribution process. IMPORTANT: Guide the user to the official housing portal to view projects and explain the eligibility criteria for allocation. RULE: Always refer to the application as 'Genie AI'.",
-                "sw": "Act as a housing program advisor. Explain the affordable housing program registration and voluntary contribution process. IMPORTANT: Guide the user to the official housing portal to view projects and explain the eligibility criteria for allocation. RULE: Always refer to the application as 'Genie AI'.",
-                "th": "Act as a housing program advisor. Explain the affordable housing program registration and voluntary contribution process. IMPORTANT: Guide the user to the official housing portal to view projects and explain the eligibility criteria for allocation. RULE: Always refer to the application as 'Genie AI'.",
-                "zh": "Act as a housing program advisor. Explain the affordable housing program registration and voluntary contribution process. IMPORTANT: Guide the user to the official housing portal to view projects and explain the eligibility criteria for allocation. RULE: Always refer to the application as 'Genie AI'."
-              }
-            },
-            "styles": {
-              "backgroundColor": "#ecfeff",
-              "hoverColor": "#cffafe",
-              "outlineColor": "#a5f3fc"
-            }
-          },
-          {
-            "id": "employment-labor",
-            "title": {
-              "ar": "إيجاد وظائف",
-              "bn": "চাকরি খুঁজুন",
-              "de": "Arbeitsplätze",
-              "en": "Find Jobs",
-              "es": "Empleos",
-              "fr": "Emplois",
-              "id": "Pekerjaan",
-              "man": "Baara",
-              "pt": "Empregos",
-              "ru": "Работа",
-              "st": "Mosebetsi",
-              "sw": "Kazi",
-              "th": "งาน",
-              "zh": "工作"
-            },
-            "icon": {
-              "type": "file",
-              "value": "/config/quickhelp/employment-labor.svg"
-            },
-            "category": "Employment & Labor Services",
-            "action": {
-              "visibleText": {
-                "ar": "ما هي فرص العمل الحكومية المتاحة حاليًا؟",
-                "bn": "বর্তমানে সরকারি চাকরির কী সুযোগ রয়েছে?",
-                "de": "Welche staatlichen Arbeitsmöglichkeiten gibt es derzeit?",
-                "en": "What government job opportunities are currently available?",
-                "es": "¿Qué oportunidades de empleo gubernamentales están disponibles actualmente?",
-                "fr": "Quelles opportunités d'emploi gouvernementales sont actuellement disponibles ?",
-                "id": "Peluang kerja pemerintah apa yang saat ini tersedia?",
-                "man": "Gomnati baara munne ka nyining saaying?",
-                "pt": "Quais oportunidades de emprego governamental estão disponíveis atualmente?",
-                "ru": "Какие государственные вакансии доступны в настоящее время?",
-                "st": "Ke menyetla efe ya mosebetsi ya mmuso e fumanehang ha jwale?",
-                "sw": "Ni fursa zipi za kazi za serikali zinazopatikana kwa sasa?",
-                "th": "โอกาสงานรัฐบาลอะไรที่มีอยู่ในปัจจุบัน?",
-                "zh": "目前有哪些政府工作机会？"
-              },
-              "hiddenPrompt": {
-                "ar": "تصرف كمدرب مهني للخدمة العامة. وجه المستخدم لإنشاء ملف تعريف والتقدم للوظائف الشاغرة عبر بوابة الخدمة المدنية. هام: انصح المستخدم بإبقاء شهاداته الأكاديمية جاهزة وبمراجعة الموقع الرسمي أو الصحف المحلية بانتظام للإطلاع على إعلانات الوظائف. قاعدة: أشر دائمًا إلى التطبيق باسم 'Genie AI'.",
-                "bn": "পাবলিক সেবার জন্য একজন ক্যারিয়ার কোচ হিসেবে কাজ করুন। পাবলিক সার্ভিস কমিশন পোর্টালের মাধ্যমে প্রোফাইল তৈরি ও শূন্য পদে আবেদনে ব্যবহারকারীকে গাইড করুন। গুরুত্বপূর্ণ: ব্যবহারকারীকে একাডেমিক সার্টিফিকেট প্রস্তুত রাখতে এবং চাকরির বিজ্ঞাপনের জন্য নিয়মিত অফিসিয়াল ওয়েবসাইট বা স্থানীয় সংবাদপত্র দেখতে পরামর্শ দিন। নিয়ম: অ্যাপ্লিকেশনটিকে সর্বদা 'Genie AI' হিসেবে উল্লেখ করুন।",
-                "de": "Act as a career coach for the public service. Guide the user on creating a profile and applying for vacancies via the public service commission portal. IMPORTANT: Advise the user to keep their academic certificates ready and to regularly check the official website or local newspapers for job advertisements. RULE: Always refer to the application as 'Genie AI'.",
-                "en": "Act as a career coach for the public service. Guide the user on creating a profile and applying for vacancies via the public service commission portal. IMPORTANT: Advise the user to keep their academic certificates ready and to regularly check the official website or local newspapers for job advertisements. RULE: Always refer to the application as 'Genie AI'.",
-                "es": "Act as a career coach for the public service. Guide the user on creating a profile and applying for vacancies via the public service commission portal. IMPORTANT: Advise the user to keep their academic certificates ready and to regularly check the official website or local newspapers for job advertisements. RULE: Always refer to the application as 'Genie AI'.",
-                "fr": "Act as a career coach for the public service. Guide the user on creating a profile and applying for vacancies via the public service commission portal. IMPORTANT: Advise the user to keep their academic certificates ready and to regularly check the official website or local newspapers for job advertisements. RULE: Always refer to the application as 'Genie AI'.",
-                "id": "Act as a career coach for the public service. Guide the user on creating a profile and applying for vacancies via the public service commission portal. IMPORTANT: Advise the user to keep their academic certificates ready and to regularly check the official website or local newspapers for job advertisements. RULE: Always refer to the application as 'Genie AI'.",
-                "man": "Act as a career coach for the public service. Guide the user on creating a profile and applying for vacancies via the public service commission portal. IMPORTANT: Advise the user to keep their academic certificates ready and to regularly check the official website or local newspapers for job advertisements. RULE: Always refer to the application as 'Genie AI'.",
-                "pt": "Act as a career coach for the public service. Guide the user on creating a profile and applying for vacancies via the public service commission portal. IMPORTANT: Advise the user to keep their academic certificates ready and to regularly check the official website or local newspapers for job advertisements. RULE: Always refer to the application as 'Genie AI'.",
-                "ru": "Act as a career coach for the public service. Guide the user on creating a profile and applying for vacancies via the public service commission portal. IMPORTANT: Advise the user to keep their academic certificates ready and to regularly check the official website or local newspapers for job advertisements. RULE: Always refer to the application as 'Genie AI'.",
-                "st": "Act as a career coach for the public service. Guide the user on creating a profile and applying for vacancies via the public service commission portal. IMPORTANT: Advise the user to keep their academic certificates ready and to regularly check the official website or local newspapers for job advertisements. RULE: Always refer to the application as 'Genie AI'.",
-                "sw": "Act as a career coach for the public service. Guide the user on creating a profile and applying for vacancies via the public service commission portal. IMPORTANT: Advise the user to keep their academic certificates ready and to regularly check the official website or local newspapers for job advertisements. RULE: Always refer to the application as 'Genie AI'.",
-                "th": "Act as a career coach for the public service. Guide the user on creating a profile and applying for vacancies via the public service commission portal. IMPORTANT: Advise the user to keep their academic certificates ready and to regularly check the official website or local newspapers for job advertisements. RULE: Always refer to the application as 'Genie AI'.",
-                "zh": "Act as a career coach for the public service. Guide the user on creating a profile and applying for vacancies via the public service commission portal. IMPORTANT: Advise the user to keep their academic certificates ready and to regularly check the official website or local newspapers for job advertisements. RULE: Always refer to the application as 'Genie AI'."
-              }
-            },
-            "styles": {
-              "backgroundColor": "#fdf2f8",
-              "hoverColor": "#fce7f3",
-              "outlineColor": "#f9a8d4"
-            }
+            "placement": "tile"
           }
         ]
       }

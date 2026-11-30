@@ -195,10 +195,11 @@ workflow:
 .artifact_retention:
   # Everything read only around the pipeline that produced it: handed to a
   # later stage (scan:IMAGE to promote:IMAGE), consumed by GitLab at upload
-  # (test tab, coverage, Pages), or opened to debug a failed run — long
-  # enough to retry after a weekend. A later stage that starts after the
-  # expiry fails with "could not retrieve the needed artifacts".
-  short: &retention_short 3 days
+  # (test tab, coverage, Pages), or opened to debug a failed run. A day, not
+  # less: a later stage that starts after the expiry — or a retry of one
+  # after the hourly cleanup — fails with "could not retrieve the needed
+  # artifacts", and a day of these artifacts is a negligible volume.
+  short: &retention_short 1 day
   # Security and SBOM reports. GitLab ingests them at pipeline completion,
   # but the merge request approval policies compare a merge request's scan
   # artifacts with the target branch's, and re-read them when a manual job

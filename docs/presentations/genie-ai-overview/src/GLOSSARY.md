@@ -39,7 +39,7 @@ term's own name, and it is not translated either.
 | ingestion | turning a document into searchable knowledge |
 | abstention | the assistant refusing to answer without usable evidence |
 | pipeline | the sequence of stages a query goes through |
-| run | one agent execution that decides its own steps |
+| run | one agent execution that works through the steps of a written procedure |
 | tool | a capability the deployment declares the assistant may call |
 | limits | the steps, calls, tokens and seconds a run may spend |
 | pause | a run that stops and waits for the user's decision |

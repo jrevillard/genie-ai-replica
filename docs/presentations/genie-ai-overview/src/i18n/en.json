@@ -15,7 +15,7 @@
   "chapter.4.steps.0": "The shift",
   "chapter.4.steps.1": "The architecture",
   "chapter.4.steps.2": "A decision before action",
-  "chapter.4.summary": "A run that decides its own steps, reaches past the documents, and stays inside the tools and limits the institution declares.",
+  "chapter.4.summary": "A run that works through several steps, reaches past the documents, and stays inside the tools and limits the institution declares.",
   "chapter.4.title": "From a pipeline to a run.",
   "chapter.5.notes": "Explain that knowledge stewardship and access policy are application decisions with distinct lifecycle and security controls.",
   "chapter.5.steps.0": "Own the sources",

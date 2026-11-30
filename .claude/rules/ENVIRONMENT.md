@@ -366,3 +366,16 @@ docker compose up -d --force-recreate okf-server pii-service dataprep-arango-ser
 - **The shipped defaults are a floor, not a recommendation.** 4/4 on 24 cores is
   ~18 % utilisation (measured). If you are deploying to a host larger than a
   small VPS, set these deliberately from the table.
+
+## Sizing for large OKF repositories (#2197)
+
+The import and drain lanes above size the INGEST path. The CURATION path has
+its own knobs — the whole-corpus topic-link pass, the gateway proxy buffers,
+and the recall knobs the pass reads — and their table (with the measured
+evidence) lives in its own rule:
+
+→ `.claude/rules/OKF-SIZING.md`
+
+Both are configuration, never source edits: set the variables in `.env`
+(Compose) or as the matching Ansible group var, then recreate the affected
+containers (the values are read once at process start).

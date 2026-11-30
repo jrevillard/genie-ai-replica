@@ -62,6 +62,10 @@ router.delete('/:repo_id', requireRepoScope('repo_id', 'admin'), ctrl.deleteRepo
 // ACCESS_CONTROL_UNCONFIGURED until KC_OKF_ACCESS_CLIENT_SECRET is set on
 // okf-server); the toggle and the read-path ENFORCEMENT need no Keycloak.
 router.get('/:repo_id/access', requireRepoScope('repo_id', 'read'), accessCtrl.getAccess);
+// #2192 — the panel's ONE read: the holders, the restriction and the role
+// state in a single answer, so its mount stops asking Keycloak the same
+// question through three different doors.
+router.get('/:repo_id/access/summary', requireRepoScope('repo_id', 'read'), accessCtrl.getAccessSummary);
 router.get('/:repo_id/access/users', requireRepoScope('repo_id', 'admin'), accessCtrl.getAccessUsers);
 router.get('/:repo_id/access/groups', requireRepoScope('repo_id', 'admin'), accessCtrl.getAccessGroups);
 router.put('/:repo_id/access', requireRepoScope('repo_id', 'admin'), accessCtrl.putAccess);

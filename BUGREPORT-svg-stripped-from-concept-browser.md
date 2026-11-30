@@ -50,3 +50,14 @@ bundle (`js/app.bfc8ff00.js`) is served and the container healthy.
 - Alternative worth considering upstream: keep html-only and instead document that
   crawls must convert inline SVG to a hosted image reference — then this fix is the
   fallback, not the policy.
+
+## Resolution (2026-12-01, updated)
+
+**Fixed upstream as #2229** — `59c70f37 fix(frontend): an embedded SVG in
+a concept body renders again (#2229)`, merged into `release/belarus` in
+`4394d13`. Upstream went one step further than our local `abe8a5c5`:
+the html+svg+svgFilters profiles now live in a shared
+`utils/okfSanitize.js` used by BOTH the concept browser and the
+OkfMarkdownEditor (our fix had deliberately left the editor alone),
+with measured DOMPurify 3.4.18 evidence in the file header. Our local
+change is superseded; the dialog now calls `sanitizeOkfHtml(...)`.

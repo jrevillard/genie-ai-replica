@@ -3649,7 +3649,15 @@ export default {
           no_head: 'Ha ho vector head',
           serving: 'E sebetsa — ehlula esemepe bakeng sa tekamiso e tshebang'
         },
-        currentUnavailable: 'Se khabane ea pele ha e sa lekoloa'
+        currentUnavailable: 'Se khabane ea pele ha e sa lekoloa',
+        carrierDerived:
+          'Khetang le boela bo batho ba mokheh ea pele ({n} lisebelisoa). Ho fetola mokheh ho boetla bo qala bocha.',
+        currentOutOfCarrier:
+          'Lisebelisoa sena ha se letho la carrier la mokheh ea khahlisitseng — ho lekola ho sheba bokaholimo bo mokheh ea sa bue.',
+        carrierUnmeasurable:
+          'Carrier ya mokheh ea pele e bile lisebelisoa tse ntle le ho lekoloa — phatlalisa mme o lumise hore ho qeta, kapa kgetha mokheh o nang le carrier e ka sebetsang.',
+        carrierEmpty:
+          'Carrier ya mokheh ea pele ha ho na le lisebelisoa tse khahlisoang — phatlalisa mme o lumise hore ho qeta, kapa fana mokheh ea pele monyetla o fihlela lisebelisoa se sebetsang.'
       },
       grounding: {
         note: 'dipotseko {kept} ho tse {requested} li kwalehile — {discarded} ea ka ke ea hokahana le corpus eo e neng e hlajoa ({rounds} dikou tsa kopo hape)'

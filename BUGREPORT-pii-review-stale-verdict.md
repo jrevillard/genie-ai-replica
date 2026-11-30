@@ -89,3 +89,13 @@ dialog renders "Scanned — nothing found".
 - Related latent nit: `onRepoPiiRescanned` refreshes only repos, not concepts — any other
   consumer of `conceptsByRepo` stays stale after a scan. A store-level invalidation on
   scan completion would cover all consumers.
+
+## Resolution (2026-12-01, updated)
+
+**Fixed upstream as #2227** — `4012a801 fix(frontend): the publish
+verdict does not go stale when a scan completes (#2227)`, merged into
+`release/belarus` in `fce0356`. Same watcher design as our local
+`46642cab` (single watcher over a scan identity key of repo_id + status
++ timestamp), plus a store-level refresh in `okf.js` and 100 lines of
+tests (`pii-publish-banner.test.js`). Theirs preferred; our commit
+stays in history only.

@@ -27,3 +27,40 @@ gitlab_runner_version: "19.*"
 
 # gitlab_runner_concurrent: 4   # max parallel jobs across all runners
 # gitlab_runner_limit: 4        # max jobs for this specific runner
+
+# =============================================================================
+# RUNNER INSTANCES (multi-instance shape — GitLab.com migration)
+# =============================================================================
+# One [[runners]] section per entry in the host's config.toml. The dict is
+# keyed by inventory_hostname (same pattern as the gitlab_runner_tokens vault
+# dict); the template consumes the derived gitlab_runner_instances lookup.
+# Each entry: name (shown in the GitLab runner UI), url, token_key (lookup
+# key into the gitlab_runner_tokens dict in vault.yml).
+#
+# Transition (2026-11): both hosts serve UNICC AND gitlab.com. At cutover,
+# remove the opensource.unicc.org entry from each host's list and re-run the
+# playbook — the runners then serve gitlab.com only.
+#
+# Until the vault carries gitlab-com-cpu / gitlab-com-gpu tokens, DELETE the
+# two gitlab.com entries below (or fill the vault first): the multi-shape
+# assert fails loudly on a missing token_key, it never renders a broken
+# config.toml.
+gitlab_runner_instances_by_host:
+  genieai-runner:
+    - name: "genie-ai-runner-cpu"
+      url: "https://opensource.unicc.org"
+      token_key: "genieai-runner"
+    - name: "genie-ai-runner-cpu-gitlab-com"
+      url: "https://gitlab.com"
+      token_key: "gitlab-com-cpu"
+  genieai-runner-gpu:
+    - name: "genie-ai-runner-gpu"
+      url: "https://opensource.unicc.org"
+      token_key: "genieai-runner-gpu"
+    - name: "genie-ai-runner-gpu-gitlab-com"
+      url: "https://gitlab.com"
+      token_key: "gitlab-com-gpu"
+
+# Derived: the list THIS host renders. A host missing from the dict yields []
+# and the role fails loudly (the "no entry" task), never silently.
+gitlab_runner_instances: "{{ gitlab_runner_instances_by_host[inventory_hostname] | default([], true) }}"

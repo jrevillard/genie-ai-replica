@@ -165,6 +165,27 @@ const repoOkfService = {
       configured: Boolean(b && b.configured)
     };
   },
+  /**
+   * The panel's ONE read (#2192) — the holders, the restriction and the
+   * role state in a single answer.
+   *
+   * The panel used to ask for the read, the group search and the user
+   * search on mount, and each asked the server the same question about
+   * this repository's access. One call replaces the first; the other two
+   * now read the server's shared answer.
+   */
+  async getAccessSummary(repoId) {
+    const res = await httpService.get(`/okf/repos/${encodeURIComponent(repoId)}/access/summary`);
+    const b = res && res.data;
+    return {
+      restricted: Boolean(b && b.restricted),
+      required_scopes: (b && b.required_scopes) || [],
+      users: (b && b.users) || [],
+      groups: (b && b.groups) || [],
+      role_state: (b && b.role_state) || {},
+      configured: Boolean(b && b.configured)
+    };
+  },
   async putAccess(repoId, restricted) {
     const res = await httpService.put(`/okf/repos/${encodeURIComponent(repoId)}/access`, { restricted });
     return res && res.data;

@@ -78,6 +78,7 @@ describe('keycloak-access-service HTTP seam', () => {
   // granted 404s BOTH member listings — the users leg threw and the panel
   // said "An error occurred". A role that does not exist has no members.
   test('roleMembers treats a MISSING role as empty members, not an error', async () => {
+    svc._resetRoleCache();
     global.fetch
       .mockResolvedValueOnce(respond(200, { access_token: 'tok' }))
       // role users → 404 (the live failure: "OKF access: role users failed")
@@ -86,13 +87,144 @@ describe('keycloak-access-service HTTP seam', () => {
       .mockResolvedValueOnce(respond(404, JSON.stringify({ error: 'Could not find role' })));
 
     const members = await svc.roleMembers(SCOPE);
-    expect(members).toEqual({ users: [], groups: [] });
+    expect(members).toEqual({ users: [], groups: [], roleExists: false });
+  });
+
+  // #2192 — the NEGATIVE cache. A role that does not exist yet is a FACT
+  // ("no grant ever ran"), not a transient failure: the panel asked Keycloak
+  // the same question three times in one second, on every mount (measured
+  // 2026-11-26: ~12 admin calls, all 404s, for a repository with no
+  // grant yet).
+  test('a MISSING role is answered from the negative cache — no second admin call', async () => {
+    svc._resetRoleCache();
+    global.fetch
+      .mockResolvedValueOnce(respond(200, { access_token: 'tok' }))
+      .mockResolvedValueOnce(respond(404, JSON.stringify({ error: 'Could not find role' })))
+      .mockResolvedValueOnce(respond(404, JSON.stringify({ error: 'Could not find role' })));
+    await svc.roleMembers(SCOPE);
+    const callsAfterFirst = global.fetch.mock.calls.length;
+
+    // The second ask costs NOTHING: no token, no admin call.
+    const again = await svc.roleMembers(SCOPE);
+    expect(again).toEqual({ users: [], groups: [], roleExists: false });
+    expect(global.fetch.mock.calls.length).toBe(callsAfterFirst);
+  });
+
+  test('creating the role (a grant) invalidates the negative entry', async () => {
+    svc._resetRoleCache();
+    // Phase 1 — the role does not exist yet.
+    global.fetch.mockReset();
+    global.fetch
+      .mockResolvedValueOnce(respond(200, { access_token: 'tok' }))
+      .mockResolvedValueOnce(respond(404, JSON.stringify({ error: 'Could not find role' })))
+      .mockResolvedValueOnce(respond(404, JSON.stringify({ error: 'Could not find role' })));
+    await svc.roleMembers(SCOPE);
+
+    // Phase 2 — the grant creates the role. (The token cache is cleared
+    // between the phases so each mock sequence is unambiguous.)
+    svc._clearTokenCache();
+    global.fetch.mockReset();
+    global.fetch
+      .mockResolvedValueOnce(respond(200, { access_token: 'tok' }))
+      .mockResolvedValueOnce(respond(404, JSON.stringify({ error: 'Could not find role' })))
+      .mockResolvedValueOnce(respond(201, null))
+      .mockResolvedValueOnce(respond(200, { id: 'role-1', name: SCOPE }));
+    await svc.ensureRole(SCOPE);
+
+    // Phase 3 — the role exists: the lookup asks Keycloak again, and the
+    // negative entry would have hidden the members it just gained.
+    svc._clearTokenCache();
+    global.fetch.mockReset();
+    global.fetch
+      .mockResolvedValueOnce(respond(200, { access_token: 'tok' }))
+      .mockResolvedValueOnce(respond(200, [{ id: 'u1', username: 'holder' }]))
+      .mockResolvedValueOnce(respond(200, []));
+    const members = await svc.roleMembers(SCOPE);
+    expect(members.roleExists).toBe(true);
+    expect(members.users).toEqual([{ id: 'u1', username: 'holder' }]);
   });
 
   test('roleMembers still surfaces NON-404 failures', async () => {
+    svc._resetRoleCache();
     global.fetch
       .mockResolvedValueOnce(respond(200, { access_token: 'tok' }))
       .mockResolvedValueOnce(respond(500, JSON.stringify({ error: 'boom' })));
     await expect(svc.roleMembers(SCOPE)).rejects.toMatchObject({ statusCode: 502 });
+  });
+
+  // #2192 review round — the negative cache must cache a FACT, not a
+  // partial failure. The two member listings are separate round-trips, and
+  // a role created BETWEEN them answers one leg with 404 and the other with
+  // 200 — caching that as "the role does not exist" would hide the fresh
+  // grant for the whole TTL.
+  test('a PARTIAL 404 is NOT negative-cached — the next lookup asks Keycloak again', async () => {
+    svc._resetRoleCache();
+    global.fetch
+      .mockResolvedValueOnce(respond(200, { access_token: 'tok' }))
+      // the users leg 404s — the role did not exist a moment ago
+      .mockResolvedValueOnce(respond(404, JSON.stringify({ error: 'Could not find role' })))
+      // the groups leg answers — the role was created in between
+      .mockResolvedValueOnce(respond(200, [{ id: 'g1', name: 'curators' }]));
+    const members = await svc.roleMembers(SCOPE);
+    expect(members.groups).toEqual([{ id: 'g1', name: 'curators' }]);
+    expect(members.roleExists).toBe(false);
+
+    // Nothing was cached: the next lookup goes to Keycloak and finds the
+    // role the grant created.
+    svc._clearTokenCache();
+    global.fetch.mockReset();
+    global.fetch
+      .mockResolvedValueOnce(respond(200, { access_token: 'tok' }))
+      .mockResolvedValueOnce(respond(200, [{ id: 'u1', username: 'holder' }]))
+      .mockResolvedValueOnce(respond(200, []));
+    const again = await svc.roleMembers(SCOPE);
+    expect(again.roleExists).toBe(true);
+    expect(again.users).toEqual([{ id: 'u1', username: 'holder' }]);
+  });
+
+  // #2192 review round — the same race, from the other side: a grant that
+  // lands while the lookup is in flight must not be undone by the lookup's
+  // own (older) 404.
+  test('a grant landing DURING the lookup is NOT negative-cached', async () => {
+    svc._resetRoleCache();
+    let created = false;
+    let usersLegs = 0;
+    let groupsLegs = 0;
+    global.fetch = jest.fn(async (url, opts = {}) => {
+      const u = String(url);
+      if (u.includes('/protocol/openid-connect/token')) return respond(200, { access_token: 'tok' });
+      if (u.endsWith(`/roles/${SCOPE}`)) {
+        if (!created) {
+          created = true;
+          return respond(404, JSON.stringify({ error: 'Could not find role' }));
+        }
+        return respond(200, { id: 'role-1', name: SCOPE });
+      }
+      if (u.endsWith('/roles') && (opts.method || 'GET') === 'POST') return respond(201, null);
+      if (u.includes('/users')) {
+        usersLegs += 1;
+        if (usersLegs === 1) {
+          // The grant lands NOW — it proves the role exists, so the
+          // lookup's own 404 must not become a cached fact.
+          await svc.ensureRole(SCOPE);
+          return respond(404, JSON.stringify({ error: 'Could not find role' }));
+        }
+        return respond(200, [{ id: 'u1', username: 'holder' }]);
+      }
+      if (u.includes('/groups')) {
+        groupsLegs += 1;
+        return groupsLegs === 1 ? respond(404, JSON.stringify({ error: 'Could not find role' })) : respond(200, []);
+      }
+      return respond(404, JSON.stringify({ error: 'Could not find role' }));
+    });
+
+    const members = await svc.roleMembers(SCOPE);
+    expect(members.roleExists).toBe(false);
+
+    // The negative entry was NOT written: the next lookup asks Keycloak and
+    // finds the role the grant created.
+    const again = await svc.roleMembers(SCOPE);
+    expect(again.roleExists).toBe(true);
+    expect(again.users).toEqual([{ id: 'u1', username: 'holder' }]);
   });
 });

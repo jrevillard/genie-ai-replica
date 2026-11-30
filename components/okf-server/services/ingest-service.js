@@ -1407,7 +1407,15 @@ async function deleteConcept(repo_id, concept_id, opts = {}) {
     err.status = 400;
     throw err;
   }
-  const removed = { meta: null, chunks: 0, has_source: 0, links_to: 0, entity: 0, reverse_link_rows: 0, log_rows_purged: 0 };
+  const removed = {
+    meta: null,
+    chunks: 0,
+    has_source: 0,
+    links_to: 0,
+    entity: 0,
+    reverse_link_rows: 0,
+    log_rows_purged: 0
+  };
 
   // 1. Meta row first — the worker's dedup (4e) reads it; once gone, an
   // in-flight re-index of this concept resolves to null and is skipped.

@@ -1503,6 +1503,11 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 # AGENT_VERDICT_POLICY=
 # Optional system-prompt override for governed runs (empty = the governed default).
 # AGENT_RUN_SYSTEM_PROMPT=
+# The bounded prior dialogue carried in the run request: prior conversation
+# turns carried to the run; the service truncates keeping the most recent;
+# absent = the service defaults (8 messages / 12000 chars).
+# AGENT_TURNS_MAX_MESSAGES=8
+# AGENT_TURNS_MAX_CHARS=12000
 # Port-assembly knobs the run surface reads fail-closed: an unset base URL
 # is answered 503 with the code run_surface_unconfigured naming what is
 # missing. Deliberate scope: the corpus/model knob set the full assembly

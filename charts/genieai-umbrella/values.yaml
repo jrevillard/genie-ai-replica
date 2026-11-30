@@ -875,6 +875,11 @@ services:
       # VictoriaLogs tenancy and query budget for the admin log views.
       VICTORIALOGS_TENANT_ID: "0:0"
       VL_QUERY_TIMEOUT_MS: "30000"
+      # Multi-turn context budget (S4). Empty = the code defaults, the
+      # same values Compose leaves unset — the parity gate compares
+      # these two rows with the Compose backend's entries.
+      AGENT_TURNS_MAX_MESSAGES: ""
+      AGENT_TURNS_MAX_CHARS: ""
     secrets:
       # KEYCLOAK_PROXY_CLIENT_SECRET for the genie-proxy-client service
       # account (the realm's admin-API proxy). The value reaches the

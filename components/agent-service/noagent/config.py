@@ -82,6 +82,15 @@ def _env_flag(source, name: str, default: str) -> bool:
 # The next consumer imports instead of copying.
 
 
+def tolerant_positive_int(source, name: str, default: int) -> int:
+    """Read one OPTIONAL integer bound: the tolerant family's positive twin
+    (``required_positive_int`` owns the sub-1 check for the required side).
+    A read below 1 falls back to the default — a zero or negative bound
+    would truncate the thing it bounds to nothing."""
+    value = _env_int(source, name, default)
+    return default if value < 1 else value
+
+
 def required_positive_int(source, name: str, failed: list[str]) -> int | None:
     """Read one REQUIRED integer knob; name it in ``failed`` when unset,
     empty, non-numeric or below 1 — a knob that fails its bound is as

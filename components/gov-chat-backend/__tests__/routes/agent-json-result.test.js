@@ -291,6 +291,10 @@ describe('POST /api/queries — the agentic success contract', () => {
       requested_labels: []
     });
     expect(body.bearer).toBe(`Bearer ${validToken}`);
+    // The non-streaming twin carries the SAME turns field: this fixture's
+    // history is the question alone, so the assembled turns are empty (the
+    // exclusion rule removed the question itself).
+    expect(body.turns).toEqual([]);
     expect(options.responseType).toBe('stream');
     expect(options.signal).toBeInstanceOf(AbortSignal);
 
@@ -333,6 +337,28 @@ describe('POST /api/queries — the agentic success contract', () => {
     // the tail).
     expect(collections.save).toHaveBeenCalledTimes(1);
     expect(collections.update).toHaveBeenCalledWith('q1', expect.anything());
+  });
+
+  it('the non-streaming run body carries the assembled conversation turns', async () => {
+    // The twin pin of the frame-writer's body pin: prior turns ride, the
+    // current question does not.
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: answeredRunStream() });
+    const history = [
+      { role: 'user', content: 'first question' },
+      { role: 'assistant', content: 'first answer' },
+      { role: 'user', content: 'What is the tax rate?' }
+    ];
+    await postQuery({ messages: history });
+    expect(axios.post).toHaveBeenCalledWith(
+      expect.stringContaining('/v1/runs'),
+      expect.objectContaining({
+        turns: [
+          { role: 'user', content: 'first question' },
+          { role: 'assistant', content: 'first answer' }
+        ]
+      }),
+      expect.anything()
+    );
   });
 
   it('the run request carries the language: the requested locale, null when none asked', async () => {

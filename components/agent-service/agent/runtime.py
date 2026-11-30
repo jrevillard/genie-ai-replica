@@ -139,7 +139,11 @@ class RunInputs:
     shape — the registry's own definitions, not a second shape. ``model``
     is the core's bounded client, ``dispatcher`` the core's tool dispatch:
     the runtime reaches the corpus through the dispatcher and through
-    nothing else.
+    nothing else. ``turns`` is the bounded prior dialogue (plain dicts of
+    role/content — the loop's message shape, no pydantic inside the core);
+    the loop inserts them between the system instruction and the question.
+    The field goes LAST: every other field is default-less, and a
+    defaulted field mid-class is a ``TypeError`` at import.
     """
 
     question: str
@@ -150,6 +154,7 @@ class RunInputs:
     monitor: RunBudgetMonitor
     token: CancellationToken
     emitter: EventEmitter
+    turns: tuple[dict, ...] = ()
 
 
 def build_run_inputs(
@@ -162,6 +167,7 @@ def build_run_inputs(
     emitter: EventEmitter,
     model_client: LoopModelClient,
     verifier: VerificationPipeline | None = None,
+    turns: tuple[dict, ...] = (),
 ) -> RunInputs:
     """The run's inputs, assembled from the parts every caller holds.
 
@@ -171,7 +177,8 @@ def build_run_inputs(
     (a dispatcher without the verifier, a client without the bound, the
     definitions of another registry). The callers that differ — the
     question, the instruction, the run's own emitter and monitor — stay
-    theirs.
+    theirs. ``turns`` (optional, default empty) is the bounded prior
+    dialogue; the production surface re-bounds it before calling.
     """
 
     return RunInputs(
@@ -183,7 +190,29 @@ def build_run_inputs(
         monitor=monitor,
         token=token,
         emitter=emitter,
+        turns=turns,
     )
+
+
+def apply_turn_bounds(turns: tuple[dict, ...], *, max_messages: int, max_chars: int) -> tuple[dict, ...]:
+    """Truncate a prior dialogue to the deployment's bounds, keeping the
+    MOST RECENT turns.
+
+    The bound is a budget, not a contract violation: a long-but-valid
+    history is truncated server-authoritatively (never refused), whole
+    messages only, deterministic. First the message bound — keep the most
+    recent ``max_messages`` turns; then the character bound — drop from
+    the OLDEST end while the total content characters exceed
+    ``max_chars``. The BFF pre-trims with the same rule to keep payloads
+    small; this function is the authority. One FLOOR: the most recent turn
+    always survives — a single oversized turn drains the OLDER turns only,
+    never the whole history (the run's whole point is the dialogue).
+    """
+
+    bounded = tuple(turns[-max_messages:]) if max_messages > 0 else ()
+    while len(bounded) > 1 and sum(len(t["content"]) for t in bounded) > max_chars:
+        bounded = bounded[1:]
+    return bounded
 
 
 @runtime_checkable

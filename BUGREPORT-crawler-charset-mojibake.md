@@ -74,3 +74,18 @@ true, uploaded files intact (named volume).
 - `iconv-lite` is a new (pure-JS, no native build) dependency of document-repository.
 - The `responseType: 'stream'` path (line ~609, large binary downloads) is untouched —
   binary files must stay bytes.
+
+## Resolution (2026-12-01, updated)
+
+**Fixed upstream as #2228** — `024f934f fix(doc-repo): the crawler
+decodes the server charset, not just UTF-8 (#2228)`, merged into
+`release/belarus` in `9151f68`. Upstream's crawler.js is byte-identical
+to our local `63be50bc` (same arraybuffer + iconv-lite +
+header→meta-sniff→utf-8 precedence, same degrade paths) — ours
+preferred the file, theirs adds unit tests
+(`crawler-charset.test.js`, `crawler-charset-degrade.test.js`). Both
+end at the same code; the running image now carries the fix and
+`decodeHtmlBody('привет', …)` round-trips. The operational notes above
+(the permanently damaged first mfa.gov.by crawl, the egress outage to
+.by sites) remain the standing TODO: re-crawl mfa.gov.by when the
+network path allows it.

@@ -1741,23 +1741,31 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// option. On a refusal (foreign turn, already decided, expired) the
   /// error names itself and the card stays for another attempt where one
   /// is possible.
+  /// The ONE definition of the pause decision window — the build site's
+  /// `enabled:` binding and the `_sendPauseDecision` guard both read it,
+  /// so the rendered controls and the handler cannot drift (the web twin
+  /// is the store's `agentPauseDecidable` getter). The transport terms
+  /// (`_canStream`, the base URL) stay handler-only: they are the POST's
+  /// own readiness, not a state the controls can render.
+  bool _pauseDecidable(Map<String, dynamic> msg) {
+    final pause = msg['agentPause'];
+    final pauseId = pause is Map<String, dynamic> ? pause['pauseId'] : null;
+    final queryId = msg['queryId'];
+    return !_agentPauseDeciding &&
+        !_isStreaming &&
+        !_isLoading &&
+        pauseId is String &&
+        pauseId.isNotEmpty &&
+        queryId is String &&
+        queryId.isNotEmpty;
+  }
+
   void _sendPauseDecision(
     Map<String, dynamic> message,
     Map<String, dynamic> decision,
   ) async {
     final base = streamBaseUrl;
-    final pause = message['agentPause'];
-    final queryId = message['queryId'];
-    final pauseId = pause is Map<String, dynamic> ? pause['pauseId'] : null;
-    if (!_canStream ||
-        base == null ||
-        pauseId is! String ||
-        pauseId.isEmpty ||
-        queryId is! String ||
-        queryId.isEmpty ||
-        _isStreaming ||
-        _isLoading ||
-        _agentPauseDeciding) {
+    if (!_canStream || base == null || !_pauseDecidable(message)) {
       return;
     }
 
@@ -1767,6 +1775,12 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
 
     _streamSubscription?.cancel();
     _streamSubscription = null;
+
+    final pause = message['agentPause'];
+    final queryId = message['queryId'] as String;
+    final pauseId = pause is Map<String, dynamic>
+        ? pause['pauseId'] as String
+        : null;
 
     // The decision endpoint is served at /api/queries (the query router's
     // mount) — the SAME mount the turn's own stream call below uses, never
@@ -1807,8 +1821,6 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         setState(() {
           _agentPauseDeciding = false;
         });
-      } else {
-        _agentPauseDeciding = false;
       }
     }
   }
@@ -3067,15 +3079,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                                 // well-formed window — never mid-stream,
                                 // mid-decision, or on a terminal frame
                                 // that names no pause/turn id.
-                                enabled:
-                                    !_agentPauseDeciding &&
-                                    !_isStreaming &&
-                                    !_isLoading &&
-                                    pauseState['pauseId'] is String &&
-                                    (pauseState['pauseId'] as String)
-                                        .isNotEmpty &&
-                                    msg['queryId'] is String &&
-                                    (msg['queryId'] as String).isNotEmpty,
+                                enabled: _pauseDecidable(msg),
                                 onDecide: (decision) =>
                                     _sendPauseDecision(msg, decision),
                               )

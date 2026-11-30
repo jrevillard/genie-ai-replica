@@ -79,6 +79,17 @@ class _PauseMockClient extends QuickHelpTreeMockClient {
     headers: {'content-type': 'text/event-stream'},
   );
 
+  /// The decision's ANSWER — the resumed run's SSE stream. The override
+  /// point for mocks that hold the answer back (the in-flight-window
+  /// mock); the capture below stays single-sourced.
+  http.StreamedResponse decisionResponse() => _sse(
+    _frames([
+      {'type': 'chunk', 'content': 'Booked. '},
+      {'type': 'chunk', 'content': 'Confirmed.'},
+      {'type': 'done', 'queryId': 'q-resume-1'},
+    ]),
+  );
+
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     final path = request.url.path;
@@ -105,13 +116,7 @@ class _PauseMockClient extends QuickHelpTreeMockClient {
                 as Map<String, dynamic>)['decision']
             as Map<String, dynamic>,
       );
-      return _sse(
-        _frames([
-          {'type': 'chunk', 'content': 'Booked. '},
-          {'type': 'chunk', 'content': 'Confirmed.'},
-          {'type': 'done', 'queryId': 'q-resume-1'},
-        ]),
-      );
+      return decisionResponse();
     }
     return super.send(request);
   }

@@ -961,7 +961,9 @@ export default {
     // never through an HTML string, so the operator-editable title is
     // rendered as escaped text and stays translatable in place.
     brandName() {
-      return this.cachedConfig?.app?.title || '';
+      // app.title may be a plain string or a {locale: text} dictionary —
+      // resolve it against the active locale (falls back to 'en').
+      return resolveConfigText(this.cachedConfig?.app?.title, this.$i18n.locale) || '';
     },
 
     // As in the navbar, only the GENIE.AI brand carries the gradient.

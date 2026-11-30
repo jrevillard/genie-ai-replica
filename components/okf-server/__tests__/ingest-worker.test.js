@@ -1436,19 +1436,24 @@ describe('drain-claim gate (#2223 — the poll must not full-scan while nothing 
   });
 
   test('D3: an idle claim backs the poll off; a claim resets the cadence', async () => {
+    // The contract is the CLAIM OUTCOME feeding the cadence — drive the
+    // claim directly, not the whole job cycle (whose awaits are unbounded
+    // on a slow CI runner and blew jest's default 5 s there).
     const base = 5000;
     process.env.OKF_INGEST_WORKER_INTERVAL_MS = String(base);
     // Idle: the gate returns empty → the claim is null → backoff.
     programArmed([]);
-    await worker._processOneJob();
+    await worker.claimNextSerialized(mockDb);
+    await Promise.resolve(); // the outcome note rides the resolution chain
     expect(worker.nextPollDelayMs()).toBe(base * 12);
     // A successful claim resets the cadence.
     programArmed(null);
     programQueries([{ repo_id: REPO, concept_id: 'wake', graph_name: `OKF_${REPO}`, frontmatter: {}, body: '# w' }]);
-    await worker._processOneJob();
+    await worker.claimNextSerialized(mockDb);
+    await Promise.resolve();
     expect(worker.nextPollDelayMs()).toBe(base);
     delete process.env.OKF_INGEST_WORKER_INTERVAL_MS;
-  });
+  }, 15000);
 
   test('the poll loop re-arms through nextPollDelayMs (the wiring is the production path)', () => {
     jest.useFakeTimers();

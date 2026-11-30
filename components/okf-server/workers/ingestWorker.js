@@ -1923,6 +1923,7 @@ module.exports = {
   _resetLaneCooldown,
   _unclaimAttempt,
   claimNextJob,
+  claimNextSerialized,
   nextPollDelayMs,
   scheduleNext,
   getBundleFileId,

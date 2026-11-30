@@ -1,5 +1,5 @@
 realm: $(env:KC_REALM)
-displayName: Кветка
+displayName: Зорка
 enabled: true
 # TLS is handled by NGINX (reverse proxy) — Keycloak receives plain HTTP internally
 sslRequired: none

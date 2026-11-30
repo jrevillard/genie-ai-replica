@@ -306,11 +306,17 @@ def test_a_cancelled_branch_propagates_cancellederror_never_an_error_terminal():
 
         model = CancellingModel([])
         base = _base_inputs(model)
-        spec = StepSpec(name="search", kind="fanout", tools=(), required=True,
-                        budget=StepBudget(max_model_calls=4, wall_clock_share=0.3))
+        spec = StepSpec(
+            name="search",
+            kind="fanout",
+            tools=(),
+            required=True,
+            budget=StepBudget(max_model_calls=4, wall_clock_share=0.3),
+        )
         with pytest.raises(asyncio.CancelledError):
-            await run_fanout_step(base, spec, _registry_with_two_tools(), model, None,
-                                  branches=("p1", "p2"), branch_instruction="SEARCH")
+            await run_fanout_step(
+                base, spec, _registry_with_two_tools(), model, None, branches=("p1", "p2"), branch_instruction="SEARCH"
+            )
 
     asyncio.run(_scenario())
 
@@ -329,17 +335,24 @@ def test_the_plan_step_carries_the_conversation_turns():
                 return ModelTurn(content="q2", tool_calls=(), prompt_tokens=1, completion_tokens=1)
 
         model = RecordingModel([])
-        base = replace(_base_inputs(model), turns=({"role": "user", "content": "first question"},
-                                                   {"role": "assistant", "content": "first answer"}))
-        spec = StepSpec(name="plan", kind="agent", tools=(), required=True,
-                        budget=StepBudget(max_model_calls=1, wall_clock_share=0.1))
-        await run_agent_step(base, spec, ToolRegistry(), model, None,
-                             instruction="PLAN", question="follow-up?", carry_turns=True)
+        base = replace(
+            _base_inputs(model),
+            turns=({"role": "user", "content": "first question"}, {"role": "assistant", "content": "first answer"}),
+        )
+        spec = StepSpec(
+            name="plan",
+            kind="agent",
+            tools=(),
+            required=True,
+            budget=StepBudget(max_model_calls=1, wall_clock_share=0.1),
+        )
+        await run_agent_step(
+            base, spec, ToolRegistry(), model, None, instruction="PLAN", question="follow-up?", carry_turns=True
+        )
         assert [m["content"] for m in seen["turns"]] == ["first question", "first answer"]
         # and the default stays off (the search branches run per-query, context-free)
         seen.clear()
-        await run_agent_step(base, spec, ToolRegistry(), model, None,
-                             instruction="SEARCH", question="q")
+        await run_agent_step(base, spec, ToolRegistry(), model, None, instruction="SEARCH", question="q")
         assert seen["turns"] == []
 
     asyncio.run(_scenario())

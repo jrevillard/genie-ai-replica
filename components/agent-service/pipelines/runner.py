@@ -65,9 +65,7 @@ class PipelineRunner:
                 output = await executor(spec, dict(step_input, prior_state=dict(state)))
             except Exception as failed:  # noqa: BLE001 — the failure IS the recorded outcome
                 reason = f"{type(failed).__name__}: {str(failed)[:MESSAGE_TRUNCATION]}"
-                return self._finish(
-                    step_span, spec, failed=True, reason=reason, output=None, error=failed
-                )
+                return self._finish(step_span, spec, failed=True, reason=reason, output=None, error=failed)
             spent = self._monitor.model_calls - calls_before
             if spent > spec.budget.max_model_calls:
                 reason = f"step {spec.name!r} breached its model-call cap ({spent} > {spec.budget.max_model_calls})"

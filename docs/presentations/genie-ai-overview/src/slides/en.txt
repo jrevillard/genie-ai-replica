@@ -152,8 +152,8 @@ A decision before action|Searching and listing happened on their own. Booking wa
 @flow|A core that knows nothing of the outside.
 ? THE ARCHITECTURE · ON THE APPOINTMENT
 The core|Held the run together — budgets, the verdict, the stop before the booking — and fetched nothing itself. No HTTP, no database driver, no agent framework.
-The ports|Three contracts did the work: the runtime that ran the loop, the tool source that offered the guide and the appointment service, the model.
-The adapters|They made the calls: the knowledge base for the guide, the MCP service for the openings, the model endpoint for the wording. Swapped at the edge, never in the core.
+The ports|Three contracts did the work: the runtime that ran the loop, the tool source that offered the guide and the appointment service, the model. Each one is declared by the core and fulfilled outside it.
+The adapters|They fulfil the contracts and make the calls: the knowledge base for the guide, the MCP service for the openings, the model endpoint for the wording. Swapped at the edge, never in the core.
 = The rules hold by construction: a core module that imports an I/O library fails the test suite, not a review.
 ! On the appointment: the orchestrator opened the run, watched its budget, and closed it on the pause; it never touched the network. The loop that chose “the guide first, then the service” ran behind the runtime port. The two tools came through the tool-source port, each with its own adapter: the knowledge base for the guide, the MCP adapter for the appointment service. The wording of the answer came through the model port, from the model endpoint. A host module assembles the adapters and hands them to the core, so nothing in the core knows which implementation it was given; the application backend keeps the state and the event stream the clients read. That is why a second runtime, or a real appointment service in place of the simulated one, changes an adapter and nothing else. The layering is enforced by architecture tests: a core module that imports an I/O library fails the suite.
 ~ architecture|api

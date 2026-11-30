@@ -13,6 +13,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An embedded SVG in a concept body renders again** (#2229). The corpus
+  renderer sanitized with DOMPurify’s html-ONLY profile, and that profile
+  excludes the SVG namespace — a body carrying an `<svg>` figure lost it
+  silently, with no error anywhere, so the reader saw a missing graphic and
+  could not tell the source had one. The sanitiser’s profile now lives in ONE
+  place (`src/utils/okfSanitize.js`) — the concept browser and the concept
+  editor render the same body under the same trust level, so the decision is
+  shared instead of duplicated (the same drift shape as #2200’s catalogue).
+  The profile keeps the SVG drawing vocabulary and the filter primitives, so
+  a filtered figure is not rendered half-empty. The SVG-borne XSS vectors stay
+  out: the profile allows markup, never code — a `<script>` element and an
+  `onload` handler inside an `<svg>` are stripped, and a `<foreignObject>`
+  cannot smuggle HTML back into the page (measured on the pinned DOMPurify
+  3.4.18).
+
 - **The RAGAS repo picker renders the whole catalogue — no 25-checkbox cap, no missing current repo** (#2200, seen live 2026-11-26 on a 33-repo venue: 25 checkboxes, and the open repository not among them while its id rode the selection invisibly). Three fixes: the silent `.slice(0, 25)` is gone — every fetched repo renders as a checkbox in a scroll-bound list; the current repo is injected at the top of the choices (badged 'current', checkbox disabled as before) whenever the store list omits it, and the mandatory selection is re-asserted after the load resolves (the seed ran before the load — a mid-load clear used to strand it); and `repoOkfService.list()` now follows `next_cursor` at limit=100 with a hard page cap (LIST_PAGE_CAP = 20 → a ~2,000-repo ceiling) that `console.warn`s when hit — past 50 repositories the drops happened upstream of the panel, at the store's first page. The same pattern the okf-server conformance controller already uses.
 
 - **Wire-citations no longer silently no-ops on a title hijack** (#2198, live 2026-11-26: three clicks, three HTTP 200s, zero Sources pages). The wire query's projection carried NO `is_index`, so the hub-detection guard `!r.is_index` was vacuously true for every row — and the title branch was a SUBSTRING match, so an index titled **"28-living-reference"** was "found" as the Sources hub, generation never ran, and the response rode back as bare success (`wired: 0`). Three fixes: the projection carries `is_index`; the title branch requires it explicitly false and matches **exactly** (`Sources`/`Citations`/`References`), never a substring; and the response now distinguishes its outcomes — `generated` / `using_existing` (with the alias page named) / `wired` / `nothing_to_do` — rendered honestly in the Validate step. UI strings in all 14 locales.

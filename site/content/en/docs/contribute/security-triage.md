@@ -22,7 +22,8 @@ decision — a scanner or a single web page is not proof.
    the same base image. If the installed version equals the repo candidate,
    no package bump helps.
 2. **Trivy `fix[]` empty?** Extract from the promote-stage
-   `gl-container-scanning-report.json` artifact.
+   `sbom/<image>.container-scanning.json` artifact — the per-image copy
+   every `promote:IMAGE` job archives for the release SBOM bundle.
 3. **Debian Security Tracker** (`security-tracker.debian.org/tracker/<CVE>`):
    `vulnerable` / `postponed` vs `fixed in <version>` per suite (bookworm
    vs trixie differ).

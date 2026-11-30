@@ -1636,6 +1636,10 @@ container_scanning:
       # Every promote:IMAGE job writes the same two file names, so each copy
       # goes under its image's name (the slim variant keeps its suffix).
       mkdir -p sbom
+      # A retry of this job starts in a reused workspace: drop the gap marker
+      # a previous attempt may have written, then write it back only if the
+      # SBOM is still absent.
+      rm -f "sbom/${IMAGE_NAME}${TAG_SUFFIX:-}.MISSING"
       cp gl-container-scanning-report.json "sbom/${IMAGE_NAME}${TAG_SUFFIX:-}.container-scanning.json"
       if [ -n "$SBOM_FILE" ] && [ -f "$SBOM_FILE" ]; then
         cp "$SBOM_FILE" "sbom/${IMAGE_NAME}${TAG_SUFFIX:-}.cdx.json"
@@ -3734,7 +3738,8 @@ release:create:
           --request PUT --user "gitlab-ci-token:${CI_JOB_TOKEN}" \
           --upload-file "$BUNDLE" "$URL")
         case "$STATUS" in
-          200|201|409) echo "SBOM bundle published: ${URL} (HTTP ${STATUS})" ;;
+          200|201) echo "SBOM bundle published: ${URL} (HTTP ${STATUS})" ;;
+          409) echo "WARN: the settings reject duplicate uploads — HTTP 409, the existing archive at the URL was NOT updated; the release link serves the previous bundle" ;;
           *) echo "SBOM bundle publish failed (HTTP ${STATUS})"; exit 1 ;;
         esac
       fi
@@ -3744,6 +3749,8 @@ release:create:
     description: release-notes.md
     assets:
       links:
+        # Keep in sync with BUNDLE/URL in the script above — the keyword only
+        # expands CI variables and cannot see the script's own variables.
         - name: SBOM bundle (CycloneDX SBOM and container-scanning report per image)
           url: '${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/genie-ai-sbom/${CI_COMMIT_TAG}/genie-ai-sbom-${CI_COMMIT_TAG}.tar.gz'
   rules:

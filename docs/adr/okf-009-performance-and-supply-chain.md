@@ -19,7 +19,7 @@ The PRD names NFR-PR1/PR2 and SM-1 with placeholder values; supply-chain integri
 - Bundle-to-agent freshness ≤ **15 min** from source change to queryable (SM-1), configurable per source (poll interval / webhook).
 - Per-response token cap default **4–8k tokens**, configurable; `okf_get_doc` slices on request (NFR-PR2).
 
-**Supply-chain CI:** the `okf-server` image goes through the ADR-0001 **build → scan → promote** pipeline (`tmp/` quarantine → CycloneDX SBOM retained 1 yr → container-scanning blocking MR gate → promote by digest); non-root CPU image; phase-2 cosign signing + deploy-time verify.
+**Supply-chain CI:** the `okf-server` image goes through the ADR-0001 **build → scan → promote** pipeline (`tmp/` quarantine → CycloneDX SBOM published with the release → container-scanning blocking MR gate → promote by digest); non-root CPU image; phase-2 cosign signing + deploy-time verify.
 
 ## Alternatives considered
 

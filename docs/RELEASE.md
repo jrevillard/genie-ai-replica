@@ -297,7 +297,7 @@ git tag push
   → scan (Trivy + Syft SBOM)
   → e2e (skipped for tag pipelines)
   → promote (tmp/ → stable namespace, tags: v2.1.0 + latest)
-  → release (GitLab Release created from changelog)
+  → release (GitLab Release created from changelog; SBOM bundle published and linked)
 ```
 
 Docker tag summary:
@@ -320,6 +320,8 @@ Docker tag summary:
 
 3. **Verify the GitLab Release** at
    [Deploy → Releases](https://opensource.unicc.org/un/itu/genie-ai/-/releases).
+   It links the SBOM bundle (`genie-ai-sbom-v2.1.0.tar.gz`: the CycloneDX SBOM
+   and the container-scanning report of every released image, with checksums).
 
 4. **Verify `latest` tag** (stable releases only):
    ```bash
@@ -541,7 +543,7 @@ Copy this checklist into the release MR or issue.
 
 - [ ] CI pipeline passed (lint → test → config → build → scan → promote → release)
 - [ ] All 15 Docker images tagged with the new version in Container Registry
-- [ ] GitLab Release created with changelog content
+- [ ] GitLab Release created with changelog content and the SBOM bundle link
 - [ ] `latest` Docker tag updated (stable releases only — skip for pre-releases)
 - [ ] Dry-run deployment with the new tag succeeds
 

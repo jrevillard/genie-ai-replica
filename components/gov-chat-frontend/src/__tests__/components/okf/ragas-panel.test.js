@@ -2080,3 +2080,169 @@ describe('RagasPanel repo availability (#2202)', () => {
     ).toBeUndefined();
   });
 });
+
+// #2201 — the DEFAULT selection follows the bound context's CARRIER.
+//
+// The Lab's Evaluation Context selector bound the suite to a context, but
+// choosing one did NOT change which repositories were pre-selected: the
+// operator hand-picked, and could easily mint a suite whose repo_ids
+// disagree with the context's carrier — the exact mismatch the
+// context-native machinery exists to prevent. With a context bound the
+// server MEASURES the carrier (the caller's list never widens it), so the
+// panel's selection must show the carrier, or the operator is looking at a
+// selection that is not what will be measured.
+describe('RagasPanel context carrier selection (#2201)', () => {
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  function carrierRepos(over = {}) {
+    return {
+      ok: true,
+      repos: [
+        { repo_id: 'me', name: 'Agri', head: {}, availability: { available: true, reason: null } },
+        { repo_id: 'other', name: 'Legal', head: {}, availability: { available: true, reason: null } },
+        {
+          repo_id: 'third',
+          name: 'Third',
+          head: {},
+          availability: { available: true, reason: null },
+          ...(over.third || {})
+        }
+      ]
+    };
+  }
+
+  function mountWithCarrierRepos(over) {
+    dispatch.mockImplementation(async (action) =>
+      action === 'okf/fetchRepos' ? carrierRepos(over) : { ok: true, runs: [] }
+    );
+    return mountPanel();
+  }
+
+  it('selecting a context selects EXACTLY its carrier repositories, plus the current one', async () => {
+    const w = mountWithCarrierRepos();
+    await flush();
+    await w.setData({ carrierRepoIds: ['me', 'other'] });
+    await w.setData({ contextId: 'ec-1' });
+    await w.vm.$nextTick();
+    expect(w.vm.selectedRepoIds).toEqual(['me', 'other']);
+  });
+
+  it('the carrier selection is INTERSECTED with availability', async () => {
+    // 'third' is in the carrier, but the server says it cannot be measured
+    // — selecting it would ride into the generation as a 409.
+    const w = mountWithCarrierRepos({ third: { availability: { available: false, reason: 'not_ingested' } } });
+    await flush();
+    await w.setData({ carrierRepoIds: ['me', 'other', 'third'] });
+    await w.setData({ contextId: 'ec-1' });
+    await w.vm.$nextTick();
+    expect(w.vm.selectedRepoIds).toEqual(['me', 'other']);
+  });
+
+  it('a MANUAL override survives a background load — and dies at the next context change', async () => {
+    const w = mountWithCarrierRepos();
+    await flush();
+    await w.setData({ carrierRepoIds: ['me', 'other'] });
+    await w.setData({ contextId: 'ec-1' });
+    await w.vm.$nextTick();
+    expect(w.vm.selectedRepoIds).toEqual(['me', 'other']);
+
+    // The operator unticks 'other' by hand — a REAL checkbox change, not a
+    // direct call: the DOM event is what marks the selection as the
+    // operator's own.
+    const box = w.find('[data-test-id="ragas-repo-row-other"] input[type="checkbox"]');
+    await box.setValue(false);
+    expect(w.vm.selectionTouched).toBe(true);
+    expect(w.vm.selectedRepoIds).toEqual(['me']);
+
+    // A background load (the choices reload) must NOT undo the operator's
+    // choice — the same discipline the metric selection follows.
+    await w.vm.loadRepoChoices();
+    expect(w.vm.selectedRepoIds).toEqual(['me']);
+
+    // An EXPLICIT context change re-derives: the override is gone, and the
+    // new carrier is what is selected.
+    await w.setData({ carrierRepoIds: ['other'] });
+    await w.setData({ contextId: 'ec-2' });
+    await w.vm.$nextTick();
+    expect(w.vm.selectionTouched).toBe(false);
+    expect(w.vm.selectedRepoIds).toEqual(['me', 'other']);
+  });
+
+  it('a context whose carrier yields NO measurable repository disables Generate with a reason', async () => {
+    const w = mountWithCarrierRepos({ third: { availability: { available: false, reason: 'not_ingested' } } });
+    await flush();
+    // The carrier names one repository, and that one cannot be measured.
+    await w.setData({ carrierRepoIds: ['third'] });
+    await w.setData({ contextId: 'ec-1' });
+    await w.vm.$nextTick();
+    expect(w.vm.generationBlockedReasons).toContain('carrier_empty');
+    expect(w.vm.generationBlockedReason).not.toBeNull();
+    await w.vm.$nextTick();
+    expect(w.find('[data-test-id="ragas-carrier-empty"]').exists()).toBe(true);
+  });
+
+  it('a carrier repository that cannot be measured refuses the whole generation', async () => {
+    // With a context bound the corpus IS the carrier — so a carrier
+    // repository that cannot be measured refuses the generation, even
+    // though the operator's own pick is measurable. The panel says so
+    // before the click (the server would answer 409).
+    const w = mountWithCarrierRepos({ third: { availability: { available: false, reason: 'not_ingested' } } });
+    await flush();
+    await w.setData({ carrierRepoIds: ['me', 'third'] });
+    await w.setData({ contextId: 'ec-1' });
+    await w.vm.$nextTick();
+    expect(w.vm.generationBlockedReasons).toContain('carrier_unmeasurable');
+    expect(w.vm.generationBlockedReasons).not.toContain('carrier_empty'); // 'me' is measurable
+    await w.vm.$nextTick();
+    expect(w.find('[data-test-id="ragas-carrier-unmeasurable"]').exists()).toBe(true);
+  });
+
+  it('the current repository OUTSIDE the carrier disables Generate — the server refuses that run', async () => {
+    // The server refuses the whole generation with 409
+    // UNDER_TEST_OUT_OF_CARRIER when the repository under test is not in
+    // the context's carrier. The panel must say so before the click.
+    const w = mountWithCarrierRepos();
+    await flush();
+    await w.setData({ carrierRepoIds: ['other'] });
+    await w.setData({ contextId: 'ec-1' });
+    await w.vm.$nextTick();
+    expect(w.vm.generationBlockedReasons).toContain('current_out_of_carrier');
+    expect(w.vm.generationBlockedReason).toBe('current_out_of_carrier');
+    await w.vm.$nextTick();
+    expect(w.find('[data-test-id="ragas-current-out-of-carrier"]').exists()).toBe(true);
+  });
+
+  it('no context bound → no carrier gate (the open deployment posture)', async () => {
+    const w = mountWithCarrierRepos();
+    await flush();
+    expect(w.vm.contextId).toBe('');
+    expect(w.vm.generationBlockedReason).toBeNull();
+    expect(w.vm.selectedRepoIds).toEqual(['me']);
+  });
+
+  it('the panel takes the carrier the picker reports', async () => {
+    // The picker's `carrier` event IS the panel's entry point for the
+    // carrier — the handler must land it, and a carrier that is not a
+    // list must never land as one.
+    const w = mountWithCarrierRepos();
+    await flush();
+    w.vm.onCarrier(['me', 'other']);
+    await w.vm.$nextTick();
+    expect(w.vm.carrierRepoIds).toEqual(['me', 'other']);
+    w.vm.onCarrier(undefined);
+    expect(w.vm.carrierRepoIds).toEqual([]);
+  });
+
+  it('the panel TELLS the operator that the selection follows the carrier', async () => {
+    // "documented, not silent" (the issue): the operator must know the
+    // selection is derived, and that changing the context re-derives it.
+    const w = mountWithCarrierRepos();
+    await flush();
+    await w.setData({ carrierRepoIds: ['me', 'other'] });
+    await w.setData({ contextId: 'ec-1' });
+    await w.vm.$nextTick();
+    const hint = w.find('[data-test-id="ragas-carrier-hint"]');
+    expect(hint.exists()).toBe(true);
+    expect(hint.text()).toContain('2');
+  });
+});

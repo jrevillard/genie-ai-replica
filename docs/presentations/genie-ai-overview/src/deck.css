@@ -101,6 +101,13 @@ html, body { margin: 0; background: #071330; }
    the introduction over the footer. At 84px it takes three. */
 [dir="rtl"] .cover-content h1 { font-size: 84px; }
 .cover-intro { max-width: 663px; color: #fff; border-top: 2px solid #34bdf0; padding-top: 19px; margin: 33px 0 0; font-size: 30px; line-height: 1.13; }
+/* The cover holds one title and one introduction. A translation that
+   runs longer shrinks them a step at a time, the way the blocks of the
+   other slides do. */
+.deck-slide.tight .cover-content h1 { font-size: 84px; }
+.deck-slide.tight .cover-intro { font-size: 27px; }
+.deck-slide.squeeze .cover-content h1 { font-size: 76px; }
+.deck-slide.squeeze .cover-intro { font-size: 24px; }
 .readout h2, .scene h2, .field-grid h2 { margin: 0 0 8px; font-size: 27px; font-weight: 700; line-height: 1.06; letter-spacing: -.01em; }
 .readout p, .scene p, .field-grid p { margin: 0; font-size: 23px; line-height: 1.17; }
 .readout h2 { color: var(--accent-ink); }

@@ -8,8 +8,8 @@ It comes in two lengths, built from the same sources:
 
 | Variant | Slides | Length | Published at |
 | --- | --- | --- | --- |
-| full | 43 | 60 minutes | `/presentations/genie-ai/index.html` |
-| light | 27 | 30 minutes | `/presentations/genie-ai-30/index.html` |
+| full | 52 | 71 minutes | `/presentations/genie-ai/index.html` |
+| light | 32 | 30 minutes | `/presentations/genie-ai-30/index.html` |
 
 The short deck leaves out the OKF tooling, the web and mobile screens, the
 retrieval, reranking and generation detail, the observability and
@@ -137,7 +137,7 @@ Mixed text is the part that needs care. A Latin name inside an Arabic sentence
 not place the punctuation around it on the wrong side. The runtime marks those
 runs left-to-right and isolates them. The slide number and the source links
 are Latin in every language, so they are isolated as a whole: without that,
-`28 / 43` would read as `43 / 28`.
+`28 / 52` would read as `52 / 28`.
 
 The Mermaid diagrams stay in English in every language. Their labels are part
 of the drawing; the description that names the diagram for a screen reader is

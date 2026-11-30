@@ -30,6 +30,38 @@ jest.mock('../config', () => ({
   documentRepository: { url: 'http://document-repository:3001' },
   dataprep: { url: 'http://dataprep:5000' }
 }));
+// The topic-link authoring service is MOCKED at the MODULE boundary: the
+// producer's contract is that the import runs the pass UNDER THE GUARDS and
+// records its progress. The service's own behaviour — the lease, the resume
+// cursor, the fail-soft tally — is pinned by the topic-link suite, not from
+// here. Mocking the module (rather than letting the real service run against
+// the store mock) is what keeps the import's leg honest: a store mock that
+// answers "no rows" for the lease write made every import's pass look
+// REFUSED, and the import carried on silently without links.
+jest.mock('../services/topic-link-authoring-service', () => ({
+  enabled: jest.fn(() => true),
+  authorRepoTopicLinksGuarded: jest.fn(async (repo, opts) => {
+    if (opts && opts.onProgress) {
+      opts.onProgress({
+        phase: 'authoring',
+        batches_done: 2,
+        batches_total: 2,
+        written: 6,
+        batches_failed: 1,
+        concepts_unlinked: 4,
+        final: true
+      });
+    }
+    return {
+      total: 8,
+      written: 6,
+      concepts_linked: 5,
+      batches_failed: 1,
+      concepts_unlinked: 4,
+      elapsed_ms: 12
+    };
+  })
+}));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 const { captureEnv } = require('./fixtures/env');
@@ -1316,6 +1348,32 @@ describe('producer-service — startDocumentsConversion + run', () => {
     await expect(
       producer.startDocumentsConversion({ repo_id: RID2, file_ids: ['f1'], requested_name: 'y' })
     ).rejects.toMatchObject({ code: 'DUPLICATE_CONTENT', status: 409 });
+  });
+
+  it('the import runs the topic-link pass UNDER THE GUARDS and records its progress', async () => {
+    // The import runs the pass too — and it used to run it with NO guard at
+    // all: no in-process slot, no lease. An editor start could then run a
+    // SECOND pass over the same concepts while the import's pass was writing
+    // them, and the write is per batch, so the two passes could lose each
+    // other's links. The import calls the GUARDED pass, and the progress the
+    // import records is the guarded pass's own tally.
+    const topicLinkAuthoring = require('../services/topic-link-authoring-service');
+    await mockDb.collection('okf_repositories').save({ _key: RID, repo_id: RID, name: 'Mine', domain: 'general' });
+    mockDocs({ f1: 'alpha.md' });
+    await producer.startDocumentsConversion({ repo_id: RID, file_ids: ['f1'], requested_name: 'x' });
+    await producer.live.get(RID);
+
+    expect(topicLinkAuthoring.authorRepoTopicLinksGuarded).toHaveBeenCalled();
+    const repo = await mockDb.collection('okf_repositories').document(RID);
+    expect(repo.conversion.link_progress).toMatchObject({
+      batches_done: 2,
+      batches_total: 2,
+      written: 6,
+      // A skipped batch is not a clean success — the import's own record
+      // says so.
+      batches_failed: 1,
+      concepts_unlinked: 4
+    });
   });
 
   it('fails the start when the durable source_documents record cannot be written', async () => {

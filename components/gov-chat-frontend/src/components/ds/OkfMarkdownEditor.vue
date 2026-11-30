@@ -166,7 +166,7 @@
 
 <script>
 import MarkdownIt from 'markdown-it';
-import DOMPurify from 'dompurify';
+import { sanitizeOkfHtml } from '../../utils/okfSanitize';
 import hljs from 'highlight.js/lib/core';
 import javascript from 'highlight.js/lib/languages/javascript';
 import bash from 'highlight.js/lib/languages/bash';
@@ -571,7 +571,7 @@ export default {
       let html = '';
       for (let i = 0; i < chunks.length; i++) {
         if (seq !== this._renderSeq) return; // superseded by a newer edit
-        html += DOMPurify.sanitize(this.md.render(chunks[i]), { USE_PROFILES: { html: true } });
+        html += sanitizeOkfHtml(this.md.render(chunks[i]));
         this.renderDone = i + 1;
         if (i < chunks.length - 1) await new Promise((r) => setTimeout(r, 0));
       }

@@ -530,6 +530,106 @@ describe('repository-service', () => {
       expect(db.query).toHaveBeenCalled();
     });
 
+    // #2193 + #2200 — the catalogue's VERSION.
+    //
+    // The dashboard's poll asks ONE question — "did the catalogue
+    // change?" — and the server answers it for the WHOLE authorised set:
+    // a marker over the (repo_id, _rev) pairs AND the per-repo concept
+    // counts, computed IN the database so nothing but the hash crosses
+    // the wire. The marker is the poll's VALIDATOR.
+    //
+    // The LIST never computes it: the wizard, the editor and the picker
+    // read the list too, and none of them reads a set-wide marker — they
+    // would pay a scan for a signal nobody asked for.
+    describe('the catalogue version (#2193 + #2200)', () => {
+      beforeEach(() => {
+        db.query.mockImplementation((q) => {
+          const text = q && q.query ? String(q.query) : '';
+          if (text.includes('SHA512')) return { all: async () => ['marker-hash'] };
+          return { all: async () => [] };
+        });
+      });
+
+      test('the marker is ONE query, computed in the database', async () => {
+        const result = await repoService.catalogueVersion({});
+        expect(result.catalogue_version).toBe('marker-hash');
+        expect(db.query).toHaveBeenCalledTimes(1);
+      });
+
+      test('the marker is the hash over the (repo_id, _rev) pairs', async () => {
+        await repoService.catalogueVersion({});
+        const text = String(db.query.mock.calls[0][0].query);
+        expect(text).toContain('SHA512');
+        expect(text).toContain('d.repo_id');
+        // The REVISION is what makes the marker move on a write: the scope
+        // carries it, and the hash is over IT. A marker over anything else
+        // (a timestamp, a name) would not move when a repository changes
+        // in place.
+        expect(text).toContain('rev: d._rev');
+        expect(text).toMatch(/CONCAT\(s\.repo_id, ':', s\.rev\)/);
+      });
+
+      test('the marker is DETERMINISTIC — the pairs are sorted, and the scope is the live set', async () => {
+        // Without the sort the hash depends on the order the database
+        // hands the rows back in: the same catalogue would hash
+        // differently on two consecutive reads, and the poll would never
+        // get its 304.
+        await repoService.catalogueVersion({});
+        const text = String(db.query.mock.calls[0][0].query);
+        expect(text).toContain('SORT d.repo_id');
+        expect(text).toContain('d.deleted_at == null');
+      });
+
+      test('the marker covers the COUNTS the body carries — the concept meta rows ride it', async () => {
+        // The list's body is a function of TWO collections: the repository
+        // documents AND the per-repo concept counts (concept_count,
+        // failed_count, indexing_pending). A concept's index_status
+        // flips when the drain indexes it, and NOTHING writes a
+        // repository document then — so a marker over the documents alone
+        // would certify a body whose counts had changed, and the card's
+        // counts would freeze for the whole drain.
+        await repoService.catalogueVersion({});
+        const arg = db.query.mock.calls[0][0];
+        const text = String(arg.query);
+        expect(text).toContain('index_status');
+        expect(text).toContain('COLLECT');
+        // The meta collection rides as a BIND VAR (arangojs renders a
+        // collection name as a parameter), so the assertion reads the
+        // collection the query asked for, not the query text.
+        expect(db.collection).toHaveBeenCalledWith('okf_concepts_meta');
+      });
+
+      test('the authorised set rides the marker query — the poll answers for the set it may read', async () => {
+        await repoService.catalogueVersion({ authz: new Set(['repoA', 'repoB']) });
+        const arg = db.query.mock.calls[0][0];
+        expect(String(arg.query)).toContain('IN @');
+        expect(JSON.stringify(arg.bindVars || {})).toContain('repoA');
+      });
+
+      test('an EMPTY authorised set certifies nothing — no marker and no query', async () => {
+        const result = await repoService.catalogueVersion({ authz: new Set() });
+        expect(result.catalogue_version).toBeNull();
+        expect(db.query).not.toHaveBeenCalled();
+      });
+
+      test("a wrong-typed authz is refused — the marker's scope is never open", async () => {
+        // The marker's scope IS the caller's reach: a wrong-typed authz
+        // must fail closed, never widen to the unrestricted catalogue
+        // (Story 6.1, G3). The rule is one shared definition (list,
+        // getById and the catalogue's version all take it) — the marker
+        // is the read that would leak, so it is pinned here.
+        await expect(repoService.catalogueVersion({ authz: ['repoA'] })).rejects.toMatchObject({
+          code: 'AUTHZ_TYPE_ERROR'
+        });
+      });
+
+      test('the LIST never computes the marker', async () => {
+        db.query.mockResolvedValue({ all: async () => [] });
+        await repoService.list({});
+        expect(String(db.query.mock.calls[0][0].query)).not.toContain('SHA512');
+      });
+    });
+
     test('400 on a malformed cursor', async () => {
       await expect(repoService.list({ cursor: '!!!not-base64!!!' })).rejects.toMatchObject({
         code: 'VALIDATION_ERROR',

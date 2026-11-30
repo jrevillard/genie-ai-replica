@@ -396,21 +396,69 @@ async function convertFromDocuments(req, res, next) {
 async function listRepos(req, res, next) {
   try {
     const { cursor, limit } = req.query;
-    const result = await repoService.list({
-      authz: authzForService(req),
-      cursor,
-      limit: parseInt(limit, 10),
-      // #2191 (2026-11-26, measured): the list shipped the FULL document per
-      // repo — 5.2 MB for 33 repos, a Kong temp-file spool per call, and a
-      // main-thread JSON.parse on the dashboard. The dashboard needs the
-      // card, not the corpus; the full document stays behind GET /:id.
-      projection: 'summary'
-    });
+    // #2193 + #2200 — the catalogue's VERSION.
+    //
+    // The dashboard's poll asks ONE question: "did the catalogue change?".
+    // A validator over ONE page cannot answer it — that page's body says
+    // nothing about the repositories on the other pages, so a repository
+    // whose state changed on page 3 would leave every card frozen.
+    //
+    // So the poll asks for the catalogue's marker: a hash over the
+    // (repo_id, _rev) pairs of the WHOLE authorised set AND over the
+    // per-repo concept counts the list's body carries (a drain flips a
+    // concept's index_status and writes no repository document, so a
+    // marker over the documents alone would certify a body whose counts
+    // had moved). The marker is stamped as the response's ETag, and a
+    // revalidation carrying it is answered 304 — the answer "no
+    // repository changed", for the whole catalogue.
+    //
+    // It is OPT-IN ON THE SERVER: a caller that does not ask pays
+    // nothing. The CLIENT asks on every FIRST-PAGE read — one URL
+    // builder serves the poll and the wizard/editor/picker alike (#2200
+    // deliberately unified them), and the poll's validator must be the
+    // MARKER's, so the first page always asks for it. The walk's later
+    // pages do not.
+    const wantVersion = req.query.catalogue_version === '1' && !cursor;
+    const authz = authzForService(req);
+    let catalogueVersion = null;
+    if (wantVersion) {
+      const version = await repoService.catalogueVersion({ authz });
+      catalogueVersion = version.catalogue_version;
+    }
+    // The catalogue's marker as the response's validator. The FORMAT and
+    // the COMPARISON both live in lib/conditional-get: the route that
+    // answers 304 before it fetches the page and the helper that stamps
+    // the ETag can never disagree about what "the same validator" means.
+    const validator = sendConditional.entityTag(catalogueVersion);
+    // The body is a THUNK, and the lib owns the order: the marker alone
+    // answers "did the catalogue change?", so an unchanged catalogue never
+    // pays for the page it will not read. The validator is an ARGUMENT, so
+    // the comparison happens before the body exists.
+    //
     // Explicit conditional GET (#2191): express's built-in freshness check
-    // does not fire in this service (measured: matched If-None-Match answered
-    // 200 on every route), and the dashboard's poll MUST 304 — the whole
-    // point of the ETag.
-    sendConditional(req, res, result);
+    // does not fire in this service (measured: matched If-None-Match
+    // answered 200 on every route), and the dashboard's poll MUST 304 —
+    // the whole point of the ETag.
+    await sendConditional.sendConditionalLazy(req, res, validator, async () => {
+      const result = await repoService.list({
+        authz,
+        cursor,
+        limit: parseInt(limit, 10),
+        // #2191 (2026-11-26, measured): the list shipped the FULL document per
+        // repo — 5.2 MB for 33 repos, a Kong temp-file spool per call, and a
+        // main-thread JSON.parse on the dashboard. The dashboard needs the
+        // card, not the corpus; the full document stays behind GET /:id.
+        projection: 'summary'
+      });
+      if (catalogueVersion) {
+        // The validator is the MARKER, not a hash of this body: the marker
+        // covers every page of the catalogue, so the 304 it buys is the
+        // answer about the WHOLE catalogue. It was computed BEFORE this
+        // page was fetched, so it is never newer than the body it certifies.
+        result.catalogue_version = catalogueVersion;
+      }
+      return result;
+    });
   } catch (err) {
     next(err);
   }

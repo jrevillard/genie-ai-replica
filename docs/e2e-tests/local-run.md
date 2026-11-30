@@ -201,6 +201,20 @@ fallback the suite forbids.
 The run's output lists every skipped spec with its reason, so **a green run
 never means "nothing ran"** — the report names what did not run and why.
 
+One spec carries **no skip**: `tests/e2e/chatbot/real-web-citation.spec.js`
+drives the REAL agent chain (login → question → backend → agent-service →
+SearXNG + PII → answer → rendered WEB source cards), and the agent
+capability is a REQUIRED venue premise. The venue must run the
+agent-service with `AGENT_ENABLED=1` on the backend and the web-search
+egress it forwards to (`AGENT_WEB_SEARCH_ENABLED=1`, the SearXNG service,
+the PII sidecar — on a raw compose deployment also
+`PII_SERVICE_ENABLED=1`; compose pairs the flag with the `agent` profile:
+`docker compose --profile agent up -d` or `COMPOSE_PROFILES=agent`). On
+the laptop venue the agent deployments are hand-rolled beside the chart —
+the spec ships with the venue configuration that carries them. A venue
+without the capability answers the question from the corpus, no WEB badge
+renders, and the spec **reds loudly** — the correct signal, never a skip.
+
 ## The post-run ROPC posture gate
 
 After the suite, the run asserts the venue's auth posture: the primary realm

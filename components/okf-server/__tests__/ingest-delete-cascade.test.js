@@ -75,7 +75,6 @@ beforeEach(() => {
 describe('deleteConcept cascade extension (#2230)', () => {
   test('G1: other concepts links[] entries referencing the deleted concept are swept', async () => {
     const removed = await service.deleteConcept('repo-1', 'c-1', { actor: { sub: 'u1', name: 'U One' } });
-    // eslint-disable-next-line no-console
     console.log(
       'QUERY CALLS:',
       JSON.stringify(

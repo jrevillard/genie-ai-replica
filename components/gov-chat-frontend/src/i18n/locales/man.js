@@ -3028,7 +3028,10 @@ export default {
         progress: 'Cross-link… batchu {done} to {total}',
         progressIdle: 'Cross-link… repository a looti',
         done: 'Linku {n} page {c} kono kafuta.',
-        failed: 'Cross-link filita: {msg}'
+        failed: 'Cross-link filita: {msg}',
+        tally: 'Batchu {f} di tigã — {u} hakɛ ɓe diɲɛ naas fɔlɔ linku.',
+        resumed: 'A seliɲi — batchu {done} to {total} a fura.',
+        reasked: 'Batchu {n} bɛ kɔnɔ kɛmɛ — ɲuɲɛ ɲɔgɔma bɛ fɔlɔ.'
       },
       action: {
         suggestLinks: 'Suggest links',

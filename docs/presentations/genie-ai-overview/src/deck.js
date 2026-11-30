@@ -98,7 +98,10 @@
     // text left. A translation that runs longer needs the room back:
     // the blocks shrink a step at a time until they fit.
     if (!section) return;
-    const content = section.querySelector(".slide-content");
+    // The cover holds its blocks in its own box; it is measured the
+    // same way, so a translation whose introduction runs long shrinks
+    // the cover instead of running over the footer.
+    const content = section.querySelector(".slide-content, .cover-content");
     const footer = section.querySelector(".slide-footer");
     if (!content || !footer) return;
     // A slide that is not on screen has no height to measure, so it is

@@ -3099,7 +3099,10 @@ export default {
         progress: 'Interliage… {done} sur {total} lots',
         progressIdle: 'Interliage… lecture du dépôt',
         done: '{n} lien(s) ajouté(s) sur {c} page(s).',
-        failed: "Échec de l'interliage : {msg}"
+        failed: "Échec de l'interliage : {msg}",
+        tally: '{f} lot(s) en échec — {u} concept(s) sans lien de cette exécution.',
+        resumed: 'Reprise — {done} lot(s) sur {total} déjà traités.',
+        reasked: '{n} lot(s) ont été reposés — le dépôt a changé pendant la passe.'
       },
       action: {
         suggestLinks: 'Suggest links',

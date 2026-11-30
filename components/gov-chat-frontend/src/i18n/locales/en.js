@@ -3987,7 +3987,10 @@ export default {
         progress: 'Cross-linking… {done} of {total} batches',
         progressIdle: 'Cross-linking… reading the repository',
         done: 'Added {n} link(s) across {c} page(s).',
-        failed: 'Cross-linking failed: {msg}'
+        failed: 'Cross-linking failed: {msg}',
+        tally: '{f} batch(es) failed — {u} concept(s) carry no link from this run.',
+        resumed: 'Resumed — {done} of {total} batches were already done.',
+        reasked: '{n} batch(es) were asked again — the repository changed while the pass ran.'
       },
       action: {
         suggestLinks: 'Suggest links',

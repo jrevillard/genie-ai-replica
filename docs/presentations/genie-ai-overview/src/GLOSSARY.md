@@ -11,7 +11,8 @@ before translating, so the six versions say the same thing the same way.
 `Grafana`, `VictoriaMetrics`, `VictoriaLogs`, `VictoriaTraces`, `vLLM`, `TEI`,
 `Hugging Face`, `ClamAV`, `Apache 2.0`, `BM25`, `RAG`, `PDF`, `DOCX`,
 `XLSX`, `CSV`, `MD`, `HTML`, `TXT`, `JSON`, `API`, `GPU`, `CPU`, `CUDA`,
-`ROCm`, `NVIDIA`, `AMD`, `OKF`, `OKF Studio`, `Testing Lab`, `Query Inspector`.
+`ROCm`, `NVIDIA`, `AMD`, `OKF`, `OKF Studio`, `Testing Lab`, `Query Inspector`,
+`MCP`, `Model Context Protocol`, `list_slots`, `book_slot`, `get_appointment`.
 
 Product names keep their Latin spelling in every language, including the
 right-to-left ones. They are never given an Arabic or Chinese translation.
@@ -38,6 +39,10 @@ term's own name, and it is not translated either.
 | ingestion | turning a document into searchable knowledge |
 | abstention | the assistant refusing to answer without usable evidence |
 | pipeline | the sequence of stages a query goes through |
+| run | one agent execution that works through the steps of a written procedure |
+| tool | a capability the deployment declares the assistant may call |
+| limits | the steps, calls, tokens and seconds a run may spend |
+| pause | a run that stops and waits for the user's decision |
 | deployment | an installed instance, on Compose, Swarm or Kubernetes |
 | overlay | the per-cluster configuration layer of the Helm chart |
 | scope | a permission attached to a user or a repository |
@@ -60,6 +65,11 @@ point, and adjust the sentence around them so it reads naturally.
 | knowledge available for serving | connaissances mises à disposition pour la recherche | conocimiento disponible para la búsqueda | знания, доступные для поиска | معرفة متاحة للبحث | 可供检索的知识 |
 | model endpoint | API du modèle | API del modelo | API модели | واجهة النموذج البرمجية | 模型 API |
 | branding | identité visuelle | identidad visual | оформление | الهوية البصرية | 品牌 |
+| run | exécution | ejecución | запуск | تشغيل | 执行 |
+| tool | outil | herramienta | инструмент | أداة | 工具 |
+| limits | limites | límites | пределы | الحدود | 限额 |
+| pause | pause | pausa | пауза | توقّف | 暂停 |
+| appointment service | service de planification | servicio de citas | служба записи | خدمة المواعيد | 预约服务 |
 
 Keep `Pending` and `Ingest` unchanged when naming the exact interface states or
 actions. In explanatory prose, describe the document-ingestion workflow using
@@ -80,7 +90,7 @@ the preferred wording above.
   language. The notes open in a separate window. Chinese can be substantially
   shorter than English while keeping the same meaning.
 - **Numbers, times and chapter markers stay as they are.** `00:00–05:00`,
-  `43 slides`, `§2` are not translated.
+  `52 slides`, `§2` are not translated.
 - **The status names stay as they are.** `Pending` and `Ingest` are the
   values the interface stores and shows; a note that names one names it
   as it is written there.

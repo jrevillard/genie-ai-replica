@@ -3084,7 +3084,10 @@ export default {
         progress: "Ho hokahanya ka har'a… dilihlopha {done} ho tse {total}",
         progressIdle: "Ho hokahanya ka har'a… ho bala repo",
         done: 'Dilink {n} tse kentsoeng ho maqephe {c}.',
-        failed: "Ho hokahanya ka har'a ho hlolehile: {msg}"
+        failed: "Ho hokahanya ka har'a ho hlolehile: {msg}",
+        tally: 'Dilihlopha {f} li hokotseha — melaeo {u} ha na lekane ho tsoha ena.',
+        resumed: 'E qapehela — {done} ho tse {total} dilihlopha li bile li qetile.',
+        reasked: '{n} sehlopha li ile qoqa ka mor’a — poloketo e fetohlehlehologa nako ea tshebetsa.'
       },
       action: {
         suggestLinks: 'Suggest links',

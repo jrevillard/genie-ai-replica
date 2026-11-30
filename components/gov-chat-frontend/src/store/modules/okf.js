@@ -613,6 +613,42 @@ const actions = {
     }
   },
 
+  /**
+   * The dashboard's POLL path (#2193) — the conditional list.
+   *
+   * `fetchRepos` is the FIRST load: it always needs the body. The poll
+   * does not: it REVALIDATES, and on "not modified" it commits NOTHING —
+   * no upsert, no lane recompute, no re-render. Measured on the venue
+   * (2026-11-26): the poll shipped and committed the whole list every
+   * five seconds, so a deployment where nothing changed still paid a full
+   * re-render every five seconds.
+   *
+   * The validator lives HERE, not in the state: a persisted validator
+   * would outlive the page, and a stale validator against an empty store
+   * would answer 304 to a dashboard that has nothing to show.
+   */
+  async fetchReposIfChanged({ commit, state }, { stage = 'all' } = {}) {
+    const haveRepos = Object.keys(state.reposById).length > 0;
+    try {
+      const res = await repoOkfService.listConditional({
+        stage,
+        // The store HAS the list or it does not: a store with nothing must
+        // not revalidate, because a 304 carries no body to show.
+        revalidate: haveRepos
+      });
+      if (res.notModified) {
+        return { ok: true, notModified: true, repos: [] };
+      }
+      const repos = res.items;
+      repos.forEach((r) => commit('upsertRepo', r));
+      commit('setReposByStage', laneFor(repos));
+      return { ok: true, notModified: false, repos };
+    } catch (err) {
+      commit('setError', err.message || 'fetchRepos failed');
+      return { ok: false, code: 'FETCH_FAILED', message: err.message };
+    }
+  },
+
   async fetchRepoMetrics({ commit }, repoId) {
     try {
       const metrics = await repoOkfService.getMetrics(repoId);

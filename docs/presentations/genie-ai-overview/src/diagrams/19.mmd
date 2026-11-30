@@ -1,11 +1,24 @@
 flowchart LR
- I["Keycloak<br/>verified token"]:::channel --> P["OKF read<br/>policy"]:::core
- P --> O["Default open"]:::core
- P --> C["Closed"]:::option
- O --> S[("Authorised<br/>serving graphs")]:::data
- C --> S
- S --> R["Retrieval"]:::model
- class I,P step0
- class O step1
- class C step2
- class S,R step3
+ B["Application<br/>backend"]:::channel --> O
+ subgraph CORE["Core · no I/O"]
+  O["Orchestrator"]:::core
+ end
+ subgraph PORTS["Ports"]
+  RT["Runtime"]:::core
+  TS["Tool source"]:::core
+  MC["Model"]:::core
+ end
+ subgraph ADAPTERS["Adapters"]
+  LOOP["Decision<br/>loop"]:::model
+  TA["Knowledge<br/>Web search<br/>MCP services"]:::data
+  V["Model<br/>endpoint"]:::model
+ end
+ O --> RT
+ O --> TS
+ O --> MC
+ RT --- LOOP
+ TS --- TA
+ MC --- V
+ class B,O step0
+ class RT,TS,MC step1
+ class LOOP,TA,V step2

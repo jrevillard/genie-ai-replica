@@ -11,7 +11,7 @@ deployment.
 
 [Open the animated presentation](/presentations/genie-ai/index.html)
 
-A 30-minute version tells the same story in 27 slides.
+A 30-minute version tells the same story in 32 slides.
 
 [Open the 30-minute presentation](/presentations/genie-ai-30/index.html)
 

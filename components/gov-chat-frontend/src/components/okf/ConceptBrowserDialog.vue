@@ -169,7 +169,7 @@
 
 <script>
 import MarkdownIt from 'markdown-it';
-import DOMPurify from 'dompurify';
+import { sanitizeOkfHtml } from '../../utils/okfSanitize';
 import translateMixin from '../../mixins/translateMixin';
 import DsDialog from '../ds/Dialog.vue';
 import DsButton from '../ds/Button.vue';
@@ -301,7 +301,7 @@ export default {
       // The OkfMarkdownEditor pipeline: MarkdownIt render + DOMPurify
       // sanitize (html profile). One-shot on selection — no per-keystroke
       // cadence, so the editor's chunked renderer is not needed here.
-      return DOMPurify.sanitize(this.md.render(body), { USE_PROFILES: { html: true } });
+      return sanitizeOkfHtml(this.md.render(body));
     }
   },
   watch: {

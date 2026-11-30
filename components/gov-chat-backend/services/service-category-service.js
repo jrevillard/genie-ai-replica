@@ -54,6 +54,7 @@ class ServiceCategoryService {
       // categoryExists) so a DB outage surfaces as 5xx, not a fake 404.
       await this._documentOr404(this.serviceCategories, categoryKey, 'Category');
       this._validateTranslationsPayload(payload.translations);
+      this._validateReplaceTranslations(payload);
       logger.info(`Creating service "${payload.nameEN}" under category ${categoryKey}`);
 
       // 1. Get the current maximum order number for services IN THIS CATEGORY
@@ -84,8 +85,10 @@ class ServiceCategoryService {
       await this.categoryServices.save(edgeDoc);
       logger.info(`Edge created from category ${categoryKey} to service ${newService._key} with order ${newOrder}`);
 
-      // 4. Save all translations
-      await this.updateServiceWithTranslations(newService._key, payload);
+      // 4. Save all translations — via the update path, with the replace
+      // flag STRIPPED (#2226): a create has nothing to replace, so creation
+      // can never destroy a row no matter what the caller sent.
+      await this.updateServiceWithTranslations(newService._key, { ...payload, replaceTranslations: undefined });
 
       return newService;
     } catch (error) {
@@ -141,6 +144,32 @@ class ServiceCategoryService {
   }
 
   /**
+   * Validates the `replaceTranslations` flag of a write payload (#2226).
+   *
+   * The flag is the ONLY way to remove a language, so it must mean exactly
+   * one thing: "the rows this payload does not name are removed". A replace
+   * without the array it replaces with is a contradiction — it would read
+   * as "remove everything that is not in a payload that says nothing" —
+   * so it is rejected instead of guessed.
+   *
+   * @param {Object} payload - The write payload { translations, replaceTranslations }.
+   */
+  _validateReplaceTranslations(payload) {
+    const flag = payload.replaceTranslations;
+    if (flag === undefined || flag === null) {
+      return;
+    }
+    if (typeof flag !== 'boolean') {
+      throw new ValidationError('replaceTranslations must be a boolean');
+    }
+    if (flag && !Array.isArray(payload.translations)) {
+      throw new ValidationError(
+        'replaceTranslations requires a translations array — a replace needs the set it replaces with'
+      );
+    }
+  }
+
+  /**
    * Normalizes a language code to its stored form. The storage key of a
    * translation is `${ownerKey}_${LOCALE}`, so the validator's duplicate
    * detection and the document builder MUST normalize identically.
@@ -185,11 +214,23 @@ class ServiceCategoryService {
    * kept under any other key is not matched by the UPDATE branch and is
    * removed by the GC pass.
    *
-   * When `translations` is undefined or null the payload omits the field:
-   * the non-EN rows are left untouched and no GC pass runs — the EN row
-   * is still upserted, it carries the payload's nameEN. An explicit empty
-   * array is the clear-all — the upsert writes the EN row and the GC
-   * removes every other row of the owner.
+   * MERGE BY DEFAULT (#2226). The GC pass — the removal of the rows the
+   * payload does not carry — runs ONLY on an explicit replace
+   * (`replaceTranslations: true`). A write that carries SOME of the
+   * languages used to DELETE every other language of the owner, silently: a
+   * writer that did not know about a language destroyed it. Two real losses
+   * on 2026-11-30 (a scripted localization sweep, then a rename through the
+   * admin UI) took the knowledge hierarchy from 14 languages to 2 on every
+   * node, with no error anywhere.
+   *
+   * The contract:
+   * - `translations` omitted or null → the EN row is upserted (it carries
+   *   the payload's nameEN), nothing else is touched, no GC pass.
+   * - `translations` present → those rows are upserted; the rows the
+   *   payload does not name are LEFT ALONE (the merge).
+   * - `replaceTranslations: true` → the rows the payload does not name are
+   *   removed (the old replace-all). An empty array with the flag is the
+   *   clear-all.
    *
    * The caller has already validated the entries (shape, duplicates, EN)
    * BEFORE any mutation — this helper must only ever see valid rows.
@@ -201,8 +242,10 @@ class ServiceCategoryService {
    *   like an omitted field, it writes no payload row (the English row
    *   still is) and runs no GC pass.
    * @param {String} englishName - The English name (the payload's nameEN), stored as the EN row.
+   * @param {Boolean} replace - TRUE to remove the rows the payload does not
+   *   carry (the explicit replace). FALSE (the default) merges.
    */
-  async _upsertTranslations(collection, fkField, ownerKey, translations, englishName) {
+  async _upsertTranslations(collection, fkField, ownerKey, translations, englishName, replace = false) {
     const now = new Date().toISOString();
     const docs = [
       this._buildTranslationDoc(ownerKey, fkField, { languageCode: 'EN', translation: englishName })
@@ -217,7 +260,9 @@ class ServiceCategoryService {
     `);
     logger.info(`Upserted ${docs.length} translations for ${fkField} ${ownerKey}`);
 
-    if (translations) {
+    // The GC pass is the DESTRUCTIVE half, and it runs ONLY on an
+    // explicit replace (#2226). A merge never removes a row.
+    if (replace) {
       const keys = docs.map((doc) => doc._key);
       await this.db.query(aql`
         FOR trans IN ${collection}
@@ -244,6 +289,7 @@ class ServiceCategoryService {
         throw new ValidationError('nameEN is required and must be a non-empty string');
       }
       this._validateTranslationsPayload(payload.translations);
+      this._validateReplaceTranslations(payload);
       const nameEN = payload.nameEN.trim();
       logger.info(`Updating service ${serviceKey} with name "${nameEN}"`);
 
@@ -254,10 +300,18 @@ class ServiceCategoryService {
       await this.services.update(serviceKey, { nameEN });
 
       // 3. Upsert the English translation beside the payload's rows in one
-      // round trip, removing the rows the payload no longer carries.
+      // round trip. The rows the payload does not carry are removed ONLY
+      // on an explicit replace (#2226) — a partial write merges.
       // nameEN stays the SSOT of the EN row — see _upsertTranslations for
-      // the omitted-vs-empty-array contract.
-      await this._upsertTranslations(this.serviceTranslations, 'serviceId', serviceKey, payload.translations, nameEN);
+      // the merge-vs-replace contract.
+      await this._upsertTranslations(
+        this.serviceTranslations,
+        'serviceId',
+        serviceKey,
+        payload.translations,
+        nameEN,
+        payload.replaceTranslations === true
+      );
 
       return { _key: serviceKey, status: 'updated' };
     } catch (error) {
@@ -1018,6 +1072,7 @@ class ServiceCategoryService {
       // Validate before any write: a rejected payload must not leave a
       // half-created category behind.
       this._validateTranslationsPayload(payload.translations);
+      this._validateReplaceTranslations(payload);
       logger.info(`Creating new category "${payload.nameEN}"`);
 
       // 1. Get the current maximum order number for categories
@@ -1038,7 +1093,9 @@ class ServiceCategoryService {
       const newCategory = await this.serviceCategories.save(categoryDoc);
 
       // 3. Create the English and other translations (same logic as before)
-      await this.updateCategoryWithTranslations(newCategory._key, payload);
+      // The replace flag is STRIPPED (#2226): a create has nothing to
+      // replace — creation can never destroy a row.
+      await this.updateCategoryWithTranslations(newCategory._key, { ...payload, replaceTranslations: undefined });
 
       return newCategory;
     } catch (error) {
@@ -1062,6 +1119,7 @@ class ServiceCategoryService {
         throw new ValidationError('nameEN is required and must be a non-empty string');
       }
       this._validateTranslationsPayload(payload.translations);
+      this._validateReplaceTranslations(payload);
       const nameEN = payload.nameEN.trim();
       logger.info(`Updating category ${categoryKey} with name "${nameEN}"`);
 
@@ -1070,15 +1128,17 @@ class ServiceCategoryService {
       await this.serviceCategories.update(categoryKey, { nameEN });
 
       // 2. Upsert the English translation beside the payload's rows in one
-      // round trip, removing the rows the payload no longer carries (same
+      // round trip. The rows the payload does not carry are removed ONLY
+      // on an explicit replace (#2226) — a partial write merges (same
       // write as the service path — see _upsertTranslations for the
-      // omitted-vs-empty-array contract).
+      // merge-vs-replace contract).
       await this._upsertTranslations(
         this.serviceCategoryTranslations,
         'serviceCategoryId',
         categoryKey,
         payload.translations,
-        nameEN
+        nameEN,
+        payload.replaceTranslations === true
       );
 
       return { _key: categoryKey, status: 'updated' };

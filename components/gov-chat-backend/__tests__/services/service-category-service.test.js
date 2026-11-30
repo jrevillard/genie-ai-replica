@@ -129,6 +129,29 @@ describe('ServiceCategoryService', () => {
       );
     });
 
+    it('rejects replaceTranslations without a translations array on create', async () => {
+      await expect(
+        service.createServiceWithTranslations('cat-1', { nameEN: 'New Service', replaceTranslations: true })
+      ).rejects.toThrow('replaceTranslations requires a translations array');
+    });
+
+    it('a create never GCs — even with the replace flag set', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([2]));
+      mockServices.save.mockResolvedValue({ _key: 'svc-new' });
+
+      await service.createServiceWithTranslations('cat-1', {
+        nameEN: 'New Service',
+        translations: [{ languageCode: 'fr', translation: 'Nouveau' }],
+        replaceTranslations: true
+      });
+
+      // The create path runs its own queries (the sibling order lookup,
+      // the upsert) — the count is not the contract. The contract: a fresh
+      // owner has no prior rows, so NO query may carry a REMOVE.
+      const texts = mockDb.query.mock.calls.map((c) => c[0].strings.join('|'));
+      expect(texts.some((t) => /REMOVE/.test(t))).toBe(false);
+    });
+
     it('rejects malformed translations without creating the service or its edge', async () => {
       await expect(
         service.createServiceWithTranslations('cat-1', {
@@ -178,9 +201,8 @@ describe('ServiceCategoryService', () => {
       expect(result._key).toBe('svc-1');
       expect(result.status).toBe('updated');
       expect(mockServices.update).toHaveBeenCalledWith('svc-1', { nameEN: 'Updated' });
-      // The parent update runs BEFORE the translation write: the GC pass
-      // removes rows, so a failure after it must not have rows already
-      // gone (a failed save must leave the old rows intact).
+      // The parent update runs BEFORE the translation write: a failure in
+      // the write must leave the old name intact on the parent.
       expect(mockServices.update.mock.invocationCallOrder[0]).toBeLessThan(mockDb.query.mock.invocationCallOrder[0]);
       // One upsert round trip carries the EN row and the payload rows.
       const docs = mockDb.query.mock.calls[0][0].values[0];
@@ -209,7 +231,12 @@ describe('ServiceCategoryService', () => {
       expect(text).toMatch(/UPDATE\s*\{\s*translation:\s*doc\.translation,\s*isActive:\s*true,\s*updatedAt:/);
     });
 
-    it('removes rows the payload no longer carries, keeping the payload keys', async () => {
+    // THE #2226 REGRESSION. The pre-fix code GC'd on every array write: a
+    // payload that carried SOME languages DELETED every other language of
+    // the owner, silently (the 2026-11-30 loss: 14 languages to 2). A
+    // partial PUT must upsert its rows and touch nothing else — the only
+    // query is the upsert, and no query may carry a REMOVE.
+    it('merges a partial array: a language the payload does not carry survives', async () => {
       mockDb.query.mockResolvedValue(createMockCursor([]));
 
       await service.updateServiceWithTranslations('svc-1', {
@@ -217,11 +244,54 @@ describe('ServiceCategoryService', () => {
         translations: [{ languageCode: 'fr', translation: 'Mis a jour' }]
       });
 
+      // One upsert round trip only — no GC pass, however few rows the
+      // payload carries.
+      expect(mockDb.query).toHaveBeenCalledTimes(1);
+      const text = mockDb.query.mock.calls[0][0].strings.join('|');
+      expect(text).not.toMatch(/REMOVE/);
+      const docs = mockDb.query.mock.calls[0][0].values[0];
+      expect(docs).toHaveLength(2);
+    });
+
+    it('replaceTranslations: true removes the rows the payload does not carry', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([]));
+
+      await service.updateServiceWithTranslations('svc-1', {
+        nameEN: 'Updated',
+        translations: [{ languageCode: 'fr', translation: 'Mis a jour' }],
+        replaceTranslations: true
+      });
+
       // Upsert round trip + GC round trip.
       expect(mockDb.query).toHaveBeenCalledTimes(2);
       const gc = mockDb.query.mock.calls[1][0];
       expect(gc.strings.join('|')).toMatch(/REMOVE/);
       expect(gcKeys(1)).toEqual(['svc-1_EN', 'svc-1_FR']);
+    });
+
+    it('an explicit replaceTranslations: false behaves like the merge default', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([]));
+
+      await service.updateServiceWithTranslations('svc-1', {
+        nameEN: 'Updated',
+        translations: [{ languageCode: 'fr', translation: 'Mis a jour' }],
+        replaceTranslations: false
+      });
+
+      expect(mockDb.query).toHaveBeenCalledTimes(1);
+      expect(mockDb.query.mock.calls[0][0].strings.join('|')).not.toMatch(/REMOVE/);
+    });
+
+    it('rejects a replaceTranslations that is not a boolean before mutating', async () => {
+      await expect(
+        service.updateServiceWithTranslations('svc-1', {
+          nameEN: 'Updated',
+          translations: [],
+          replaceTranslations: 'yes'
+        })
+      ).rejects.toThrow('replaceTranslations must be a boolean');
+      expect(mockDb.query).not.toHaveBeenCalled();
+      expect(mockServices.update).not.toHaveBeenCalled();
     });
 
     it('stores a trimmed nameEN on the parent document and the EN translation', async () => {
@@ -403,12 +473,28 @@ describe('ServiceCategoryService', () => {
       expect(mockDb.query.mock.calls[0][0].values[0]).toHaveLength(1);
     });
 
-    it('treats an explicit empty translations array as clear-all', async () => {
+    it('an empty array without the replace flag merges — it is not a clear-all', async () => {
       mockDb.query.mockResolvedValue(createMockCursor([]));
 
       await service.updateServiceWithTranslations('svc-1', { nameEN: 'Renamed', translations: [] });
 
-      // Upsert (EN row only) + GC removing every non-EN row of the owner.
+      // The EN upsert only. The old contract read [] as "delete every
+      // non-EN row" — a save from a form whose rows failed to load wiped
+      // the owner. Nothing is removed without the explicit flag.
+      expect(mockDb.query).toHaveBeenCalledTimes(1);
+      expect(mockDb.query.mock.calls[0][0].values[0]).toHaveLength(1);
+      expect(mockDb.query.mock.calls[0][0].strings.join('|')).not.toMatch(/REMOVE/);
+    });
+
+    it('an empty array WITH replaceTranslations: true is the explicit clear-all', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([]));
+
+      await service.updateServiceWithTranslations('svc-1', {
+        nameEN: 'Renamed',
+        translations: [],
+        replaceTranslations: true
+      });
+
       expect(mockDb.query).toHaveBeenCalledTimes(2);
       expect(gcKeys(1)).toEqual(['svc-1_EN']);
     });
@@ -1040,6 +1126,12 @@ describe('ServiceCategoryService', () => {
       ).rejects.toThrow('unexpected shape');
       expect(mockServiceCategories.save).not.toHaveBeenCalled();
     });
+
+    it('rejects replaceTranslations without a translations array on create', async () => {
+      await expect(service.createCategory({ nameEN: 'New Category', replaceTranslations: true })).rejects.toThrow(
+        'replaceTranslations requires a translations array'
+      );
+    });
   });
 
   describe('updateCategoryWithTranslations', () => {
@@ -1117,14 +1209,53 @@ describe('ServiceCategoryService', () => {
       expect(mockDb.query.mock.calls[0][0].values[0]).toHaveLength(1);
     });
 
-    it('treats an explicit empty translations array as clear-all', async () => {
+    // The category path mirrors the service path — the same #2226
+    // contract, proved on the second owner so a future edit cannot fix one
+    // and silently regress the other.
+    it('merges a partial array: a language the payload does not carry survives', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([]));
+
+      await service.updateCategoryWithTranslations('cat-1', {
+        nameEN: 'Updated',
+        translations: [{ languageCode: 'fr', translation: 'Mis a jour' }]
+      });
+
+      expect(mockDb.query).toHaveBeenCalledTimes(1);
+      expect(mockDb.query.mock.calls[0][0].strings.join('|')).not.toMatch(/REMOVE/);
+    });
+
+    it('an empty array without the replace flag merges — it is not a clear-all', async () => {
       mockDb.query.mockResolvedValue(createMockCursor([]));
 
       await service.updateCategoryWithTranslations('cat-1', { nameEN: 'Renamed', translations: [] });
 
-      // Upsert (EN row only) + GC removing every non-EN row of the owner.
+      expect(mockDb.query).toHaveBeenCalledTimes(1);
+      expect(mockDb.query.mock.calls[0][0].values[0]).toHaveLength(1);
+    });
+
+    it('replaceTranslations: true removes the rows the payload does not carry', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([]));
+
+      await service.updateCategoryWithTranslations('cat-1', {
+        nameEN: 'Updated',
+        translations: [{ languageCode: 'fr', translation: 'Mis a jour' }],
+        replaceTranslations: true
+      });
+
       expect(mockDb.query).toHaveBeenCalledTimes(2);
-      expect(gcKeys(1)).toEqual(['cat-1_EN']);
+      expect(gcKeys(1)).toEqual(['cat-1_EN', 'cat-1_FR']);
+    });
+
+    it('rejects a replaceTranslations that is not a boolean before mutating', async () => {
+      await expect(
+        service.updateCategoryWithTranslations('cat-1', {
+          nameEN: 'Updated',
+          translations: [],
+          replaceTranslations: 1
+        })
+      ).rejects.toThrow('replaceTranslations must be a boolean');
+      expect(mockDb.query).not.toHaveBeenCalled();
+      expect(mockServiceCategories.update).not.toHaveBeenCalled();
     });
   });
 });

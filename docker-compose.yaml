@@ -3341,7 +3341,7 @@ services:
     # CLOSE-WAIT states and data loss.
     ports:
       - target: 24224
-        published: 24224
+        published: 24225
         protocol: tcp
         mode: host
         host_ip: 127.0.0.1

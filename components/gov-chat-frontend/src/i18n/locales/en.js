@@ -2163,7 +2163,15 @@ export default {
           no_head: 'No vectorized head yet',
           serving: 'Serving — retract it first for a stable measurement'
         },
-        currentUnavailable: 'The current repository cannot be measured'
+        currentUnavailable: 'The current repository cannot be measured',
+        carrierDerived:
+          'The selection follows this context’s carrier ({n} repositories). Changing the context re-derives it.',
+        currentOutOfCarrier:
+          'This repository is not in the selected context’s carrier — the measurement would cover a corpus the context does not name.',
+        carrierUnmeasurable:
+          'This context’s carrier names a repository that cannot be measured — publish it and let the drain finish, or pick a context whose carrier is measurable.',
+        carrierEmpty:
+          'This context’s carrier has no measurable repository — publish it and let the drain finish, or grant the context access to a serving repository.'
       },
       grounding: {
         note: '{kept} of {requested} questions grounded — {discarded} could not be tied to the evaluated corpus (re-asked {rounds} round(s))'

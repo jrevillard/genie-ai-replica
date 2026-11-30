@@ -6984,6 +6984,38 @@ describe('W9 browse affordance (answer cards)', () => {
       wrapper.unmount();
     });
 
+    it('the decision buttons are DISABLED until the turn’s queryId exists (the swallow window)', async () => {
+      // The venue proof's live finding: the card renders on the pause frame
+      // (before the finalize lands the turn's queryId on the message), and a
+      // click in that window hits decidePause's silent early-return — the
+      // user's decision is swallowed with no POST, no error, no retry. The
+      // card must not offer an armed control during that window: the buttons
+      // carry the same queryId guard the handler has, so a pre-done click is
+      // a disabled click (Playwright's actionability waits it out; a human
+      // sees a grey control, never a swallowed tap).
+      const wrapper = await mountWithPause(INPUT_PAUSE, { queryId: null });
+      expect(wrapper.find('[data-testid="agent-pause-option-0"]').attributes('disabled')).toBeDefined();
+      expect(wrapper.find('[data-testid="agent-pause-option-1"]').attributes('disabled')).toBeDefined();
+      wrapper.unmount();
+
+      const approval = await mountWithPause(APPROVAL_PAUSE, { queryId: null });
+      expect(approval.find('[data-testid="agent-pause-approve"]').attributes('disabled')).toBeDefined();
+      expect(approval.find('[data-testid="agent-pause-decline"]').attributes('disabled')).toBeDefined();
+      approval.unmount();
+    });
+
+    it('the decision buttons ARM when the queryId lands (the done frame settles the turn)', async () => {
+      const wrapper = await mountWithPause(INPUT_PAUSE, { queryId: null });
+      expect(wrapper.find('[data-testid="agent-pause-option-0"]').attributes('disabled')).toBeDefined();
+      wrapper.vm.$store.commit('conversation/setLastBotProperty', ['queryId', 'q-turn-1']);
+      await wrapper.vm.$nextTick();
+      expect(wrapper.find('[data-testid="agent-pause-option-0"]').attributes('disabled')).toBeUndefined();
+      await wrapper.find('[data-testid="agent-pause-option-0"]').trigger('click');
+      expect(mockSubmitDecisionStream).toHaveBeenCalledTimes(1);
+      expect(mockSubmitDecisionStream.mock.calls.at(-1)[0]).toBe('q-turn-1');
+      wrapper.unmount();
+    });
+
     it('the card survives the done frame (a paused turn finished streaming — the decision is still pending)', async () => {
       // Production mutation flipped red: gating the card on msg.isStreaming
       // dismisses the surface the moment the paused stream's done frame

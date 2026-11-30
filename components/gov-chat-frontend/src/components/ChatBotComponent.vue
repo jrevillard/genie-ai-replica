@@ -204,7 +204,7 @@
                       type="button"
                       class="agent-pause__btn agent-pause__btn--approve"
                       data-testid="agent-pause-approve"
-                      :disabled="agentPauseDeciding"
+                      :disabled="agentPauseDeciding || !msg.queryId"
                       @click="decidePause(msg, { approve: true })"
                     >
                       {{ translate('chatbot.agentPause.approve', 'Approve') }}
@@ -213,7 +213,7 @@
                       type="button"
                       class="agent-pause__btn"
                       data-testid="agent-pause-decline"
-                      :disabled="agentPauseDeciding"
+                      :disabled="agentPauseDeciding || !msg.queryId"
                       @click="decidePause(msg, { approve: false })"
                     >
                       {{ translate('chatbot.agentPause.decline', 'Decline') }}
@@ -226,7 +226,7 @@
                       type="button"
                       class="agent-pause__btn"
                       :data-testid="'agent-pause-option-' + oi"
-                      :disabled="agentPauseDeciding"
+                      :disabled="agentPauseDeciding || !msg.queryId"
                       @click="decidePause(msg, { chosen_option: option })"
                     >
                       {{ option }}

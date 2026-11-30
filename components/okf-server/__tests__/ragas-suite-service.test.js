@@ -95,7 +95,11 @@ beforeEach(() => {
     repo_id: rid,
     name: rid === 'me' ? 'Agri' : 'Legal',
     version: 3,
-    head: { version: 42 }
+    // #2202 — a corpus member is a DRAINED repository with a BUILT head: the
+    // availability gate refuses the others (not_ingested / no_head).
+    ingested_version: 3,
+    ingested_at: '2026-11-01T00:00:00.000Z',
+    head: { version: 42, vector: [0.1, 0.2] }
   }));
   frontmatterService.teiEmbed.mockResolvedValue([[0.1, 0.2, 0.3]]);
   frontmatterService.vllmChatCompletions.mockResolvedValue(
@@ -308,6 +312,69 @@ describe('beginSuiteGeneration / getSuite', () => {
     // deployment default) plus the resolved judge that generated it.
     expect(doc.payload.judge_pick).toEqual({ config_key: null, model: null });
     expect(doc.payload.judge).toMatchObject({ source: expect.stringMatching(/^(env|builtin-default)$/), config: null });
+  });
+
+  // #2202 — the AVAILABILITY gate. The corpus build SKIPS a repository with
+  // no chunks (`if (!total) continue;`), so a pick that was never drained used
+  // to vanish from the measurement SILENTLY: the suite was minted over a
+  // smaller corpus than the operator named, and the shortfall surfaced later
+  // as a coverage number nobody asked for. The refusal names the repository
+  // and the reason, and it happens BEFORE any suite doc exists.
+  describe('#2202 — the availability gate', () => {
+    it('refuses a pick that was never drained (409, before any suite doc)', async () => {
+      repositoryService.getById.mockImplementation(async (rid) => ({
+        _key: rid,
+        repo_id: rid,
+        name: 'Never drained',
+        version: 3
+        // no ingested_version / ingested_at → not_ingested
+      }));
+      await expect(svc.beginSuiteGeneration('me', { repo_ids: ['me'] }, {})).rejects.toMatchObject({
+        code: 'RAGAS_REPO_UNAVAILABLE',
+        status: 409
+      });
+      expect(global.fetch).not.toHaveBeenCalled();
+      expect(Object.keys(__mockDb._stores.okf_head_test_runs || {})).toHaveLength(0);
+    });
+
+    it('does NOT refuse a pick whose vectorized head was never built — it is a note', async () => {
+      // The head is built BEST-EFFORT at publish (a TEI outage must not
+      // block the publish) and the corpus build never reads it, so a
+      // headless repository still has a buildable corpus. Refusing here
+      // would block a generation the system CAN do; the operator is told
+      // instead (the retriever cannot route what it cannot head).
+      repositoryService.getById.mockImplementation(async (rid) => ({
+        _key: rid,
+        repo_id: rid,
+        name: 'No head',
+        version: 3,
+        ingested_version: 3,
+        ingested_at: '2026-11-01T00:00:00.000Z',
+        head: { version: 42 } // no vector → a no_head NOTE
+      }));
+      const begun = await svc.beginSuiteGeneration('me', { repo_ids: ['me'], testset_size: 1 }, {});
+      await begun.done;
+      expect(begun.suite_key).toBeTruthy();
+    });
+
+    it('the refusal NAMES the repository and its reason', async () => {
+      repositoryService.getById.mockImplementation(async (rid) => ({
+        _key: rid,
+        repo_id: rid,
+        name: 'Never drained',
+        version: 3
+      }));
+      await expect(svc.beginSuiteGeneration('me', { repo_ids: ['me'] }, {})).rejects.toThrow(/Never drained/);
+      await expect(svc.beginSuiteGeneration('me', { repo_ids: ['me'] }, {})).rejects.toThrow(/not_ingested/);
+    });
+
+    it('a SERVING pick is NOT refused — it is a note (measuring the live corpus is the point)', async () => {
+      // The default fixture is a serving repo (drained + a built head +
+      // published): the gate must let it through.
+      const begun = await svc.beginSuiteGeneration('me', { repo_ids: ['me'], testset_size: 1 }, {});
+      await begun.done;
+      expect(begun.suite_key).toBeTruthy();
+    });
   });
 
   it('the IN-FLIGHT generation names the judge it is using (2026-10-21)', async () => {

@@ -455,6 +455,13 @@ const CONTEXTUAL_LABELS = {
   retract: 'Retract'
 };
 
+// #2193 — the dashboard's list poll interval. 20 s, not 5 s: measured
+// 2026-11-26, the poll shipped and committed the whole list every five
+// seconds, so a deployment where nothing changed still paid a full
+// re-render every five seconds. The poll now revalidates (a 304 commits
+// nothing), so the interval is the only cost left to tune.
+const POLL_INTERVAL_MS = 20000;
+
 export default {
   name: 'OkfStudioDashboard',
   components: {
@@ -508,7 +515,9 @@ export default {
       buildPopStyle: {},
       buildHoverTimer: null,
       pollTimer: null,
-      pollBusy: false
+      pollBusy: false,
+      // #2193 — the visibility listener, torn down with the component.
+      onVisibility: null
     };
   },
   computed: {
@@ -610,13 +619,27 @@ export default {
     // showing "Building…" for hours after the import finished — chips and
     // lanes read the Vuex store, which never refreshed itself. While ANY repo
     // is building, poll the repo list so cards flip on their own.
-    this.pollTimer = setInterval(this.pollBuilding, 5000);
+    //
+    // #2193 — the interval is 20 s, not 5 s (measured 2026-11-26: the poll
+    // shipped and committed the whole list every five seconds, so a
+    // deployment where nothing changed still paid a full re-render every
+    // five seconds), and the poll REVALIDATES: the server answers an
+    // unchanged list with 304 and no body, and nothing is committed.
+    this.pollTimer = setInterval(this.pollBuilding, POLL_INTERVAL_MS);
+    // The operator must not wait a full interval to see what changed while
+    // they were away: the tab comes back, the poll runs at once.
+    this.onVisibility = () => {
+      if (!document.hidden) this.pollBuilding();
+    };
+    document.addEventListener('visibilitychange', this.onVisibility);
   },
   beforeUnmount() {
     if (this.pollTimer) {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
     }
+    document.removeEventListener('visibilitychange', this.onVisibility);
+    this.onVisibility = null;
   },
   methods: {
     /**
@@ -654,17 +677,30 @@ export default {
         r.failed_count > 0
       );
     },
-    /** 5s store poll — UNCONDITIONAL while the dashboard is mounted (David,
-     * 2026-09-08, standing directive "no clever gates": every frozen-card
-     * complaint this week traced to gate starvation — a gate keyed on the
-     * STALE store objects can never see a state it doesn't already show).
-     * One list query per 5s; cards project whatever the fresh doc says
-     * (isBuilding/isRedraining/failed all keep working, fed live data). */
+    /** The store poll — UNCONDITIONAL while the dashboard is on screen
+     * (David, 2026-09-08, standing directive "no clever gates": every
+     * frozen-card complaint this week traced to gate starvation — a gate
+     * keyed on the STALE store objects can never see a state it doesn't
+     * already show). Cards project whatever the fresh doc says
+     * (isBuilding/isRedraining/failed all keep working, fed live data).
+     *
+     * #2193 — two things changed, and neither is a "clever gate": the poll
+     * REVALIDATES (a 304 commits nothing — the poll costs no main-thread
+     * work on a quiet deployment), and it does not run when the dashboard
+     * is not on screen (a hidden tab, or the editor open over it). Those
+     * are the two states where the answer cannot be SEEN — not gates keyed
+     * on the store's own freshness. */
     async pollBuilding() {
       if (this.pollBusy) return;
+      // The tab is hidden: the browser throttles the TIMER in a hidden tab,
+      // not the request it fires — and there is nobody to see the answer.
+      if (document.hidden) return;
+      // The editor (the Testing Lab) is open OVER the dashboard: it has its
+      // own polling to do, and the dashboard behind it is not on screen.
+      if (this.headTestRepo !== null) return;
       this.pollBusy = true;
       try {
-        await this.$store.dispatch('okf/fetchRepos', { stage: 'all' });
+        await this.$store.dispatch('okf/fetchReposIfChanged', { stage: 'all' });
       } catch {
         /* transient — the next tick retries */
       } finally {

@@ -78,6 +78,13 @@ function queryText(q) {
   return q && q.query ? String(q.query) : '';
 }
 
+// The ARMED-SET rows the gate query returns (#2223). Default ARMED so the
+// pre-existing tests (whose claim row rides results[0]) keep their meaning;
+// the gate tests set this to [] / a custom list.
+let armedRows = null;
+function programArmed(rows) {
+  armedRows = rows;
+}
 function programQueries(...results) {
   let i = 0;
   let claimRow = null; // the row the claim-read returned (the stamp mirrors its attempts)
@@ -101,6 +108,12 @@ function programQueries(...results) {
     }
     if (text.includes('UPDATE r WITH') && text.includes('rag_ingestion')) {
       return { all: async () => [] }; // fused progress write — unpositioned side-write
+    }
+    // The #2223 armed-set gate: a standalone read of okf_repositories for
+    // the drain-armed ids (NOT the fair strategy's fused LET — that one
+    // also reads okf_concepts_meta).
+    if (text.includes('rag_drain_active') && text.includes('okf_repositories') && !text.includes('okf_concepts_meta')) {
+      return { all: async () => armedRows || [{ _key: 'armed-by-default' }] };
     }
     const r = results[Math.min(i, results.length - 1)];
     i += 1;
@@ -486,7 +499,11 @@ describe('ingestWorker._processOneJob (content-only — claim a parsed meta row 
       .find((q) => q && q.query && q.query.includes('RETURN KEEP(m,'));
     expect(claimRead).toBeDefined();
     // The projection LIST is a bind value: it must name the claim field.
-    const projected = Object.values(claimRead.bindVars || {}).find((v) => Array.isArray(v));
+    // The KEEP projection list — selected by its CONTENTS (the #2223 scan
+    // adds an IN-bind whose array precedes it in the bind map).
+    const projected = Object.values(claimRead.bindVars || {}).find(
+      (v) => Array.isArray(v) && v.includes('worker_claimed_at')
+    );
     expect(projected).toBeDefined();
     expect(projected).toContain('worker_claimed_at');
   });
@@ -976,7 +993,9 @@ describe('kick-5xx backoff (spec #1020 §5.5 — OKF_KICK_BACKOFF_BASE_MS)', () 
     expect(claim.query).toContain('next_attempt_after');
     // Review fix #4: the claim projection carries ingest_attempts — the §5.5
     // exponential is computed from the REAL attempt count, not undefined.
-    const keepBind = Object.values(claim.bindVars || {}).find((v) => Array.isArray(v));
+    // The KEEP projection list — selected by its CONTENTS (the #2223 scan
+    // adds an IN-bind whose array precedes it in the bind map).
+    const keepBind = Object.values(claim.bindVars || {}).find((v) => Array.isArray(v) && v.includes('ingest_attempts'));
     expect(keepBind).toBeDefined();
     expect(keepBind).toContain('ingest_attempts');
     expect(keepBind).toContain('next_attempt_after');
@@ -1380,6 +1399,65 @@ describe("the bundle-id resolution (issue #1709: the repo's CURRENT bundle doc)"
     authedAxios.get.mockResolvedValue({ data: { data: [{ file_id: 'bundle-2' }] } });
     expect(await worker.getBundleFileId(REPO)).toBe('bundle-2');
     expect(authedAxios.get).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('drain-claim gate (#2223 — the poll must not full-scan while nothing is armed)', () => {
+  beforeEach(() => {
+    programArmed(null); // back to the harness default (armed)
+  });
+
+  test('D1: an empty armed set ends the claim before okf_concepts_meta is touched', async () => {
+    programArmed([]);
+    const res = await worker._processOneJob();
+    expect(res).toEqual({ outcome: 'idle' });
+    const metaScans = mockDb.query.mock.calls
+      .map((c) => queryText(c[0]))
+      .filter((t) => t.includes('okf_concepts_meta'));
+    expect(metaScans).toEqual([]);
+  });
+
+  test('D2: the fifo scan is scoped to the armed repos (repo_id IN the armed ids)', async () => {
+    programArmed([{ _key: 'repo-a' }, { _key: 'repo-b' }]);
+    programQueries([]); // nothing claimable; we only assert the scan shape
+    await worker._processOneJob();
+    const scans = mockDb.query.mock.calls
+      .map((c) => c[0])
+      .filter((q) => {
+        const t = queryText(q);
+        return t.includes('okf_concepts_meta') && t.includes("m.index_status == 'parsed'");
+      });
+    expect(scans.length).toBeGreaterThan(0);
+    // The scan names the armed set as a filter.
+    expect(queryText(scans[0])).toContain('IN');
+    const binds = JSON.stringify(scans[0].bindVars || {});
+    expect(binds).toContain('repo-a');
+    expect(binds).toContain('repo-b');
+  });
+
+  test('D3: an idle claim backs the poll off; a claim resets the cadence', async () => {
+    const base = 5000;
+    process.env.OKF_INGEST_WORKER_INTERVAL_MS = String(base);
+    // Idle: the gate returns empty → the claim is null → backoff.
+    programArmed([]);
+    await worker._processOneJob();
+    expect(worker.nextPollDelayMs()).toBe(base * 12);
+    // A successful claim resets the cadence.
+    programArmed(null);
+    programQueries([{ repo_id: REPO, concept_id: 'wake', graph_name: `OKF_${REPO}`, frontmatter: {}, body: '# w' }]);
+    await worker._processOneJob();
+    expect(worker.nextPollDelayMs()).toBe(base);
+    delete process.env.OKF_INGEST_WORKER_INTERVAL_MS;
+  });
+
+  test('the poll loop re-arms through nextPollDelayMs (the wiring is the production path)', () => {
+    jest.useFakeTimers();
+    const calls = [];
+    worker.scheduleNext(() => calls.push('tick'));
+    // Idle state never set → normal cadence.
+    jest.advanceTimersByTime(15000);
+    expect(calls).toEqual(['tick']);
+    jest.useRealTimers();
   });
 });
 

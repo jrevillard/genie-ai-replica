@@ -125,6 +125,32 @@ const claimRetryDelayMs = (attempt) => {
 let _dataprepBusyUntil = 0;
 /** File-local sleep (same idiom as rerank-client / ragas-suite-service). */
 const sleepMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// ── #2223 D3 — the idle cadence ───────────────────────────────────────────
+// A claim that answers "nothing to do" (armed set empty, or nothing
+// claimable) backs the lane's next poll off; a claim resets it. The
+// acceptance bound for pickup latency after the ingest transition is ONE
+// BACKOFF CYCLE (idle 5 s × 12 = 60 s at the defaults).
+const IDLE_BACKOFF_MULT = () => safeInt('OKF_INGEST_WORKER_IDLE_BACKOFF_MULT', 12);
+let _lastClaimAt = 0;
+let _lastIdleAt = 0;
+function noteClaimOutcome(job) {
+  if (job) {
+    _lastClaimAt = Date.now();
+  } else {
+    _lastIdleAt = Date.now();
+  }
+}
+/** The delay the lane's re-schedule uses: ×IDLE_BACKOFF_MULT while the last
+ * claim found nothing, the normal cadence after any claim. */
+function nextPollDelayMs() {
+  const idle = _lastIdleAt > _lastClaimAt;
+  return intervalMs() * (idle ? IDLE_BACKOFF_MULT() : 1);
+}
+/** The production re-arm point (extracted so tests can pin the wiring). */
+function scheduleNext(poll) {
+  return setTimeout(poll, nextPollDelayMs());
+}
 /** Park delay for a failed kick: exponential in the CURRENT attempt number
  * (job.ingest_attempts — the claim already bumped it), capped, jittered.
  * Returns null when backoff is disabled (base 0). */
@@ -278,13 +304,32 @@ const CLAIM_KEEP_FIELDS = [
  * parsed rows are INVISIBLE to the worker: import does not enqueue dataprep
  * work; RAG preparation starts only at the ingest transition. */
 async function claimNextJob(db) {
+  // #2223 D1 — GATE ON THE ARMED SET FIRST. The old shape evaluated the
+  // gate PER SCANNED META ROW (a per-row DOCUMENT point read): with 0 repos
+  // drain-armed the query still walked the whole (index_status, updated_at)
+  // range — measured 244k rows, 12-15 s, 433 MB, ~120% of a core, per poll
+  // per lane, forever answering "nothing to claim". The 76-doc repository
+  // collection answers in microseconds and the claim exits without
+  // touching okf_concepts_meta.
+  const armed = await (
+    await db.query(aql`
+      FOR r IN okf_repositories
+        FILTER r.deleted_at == null AND r.rag_drain_active == true
+        RETURN r._key
+    `)
+  ).all();
+  if (!armed.length) {
+    return null;
+  }
   const rows = await (
     await db.query(aql`
     FOR m IN okf_concepts_meta
       FILTER m.index_status == 'parsed' AND m.repo_id != null
+      // #2223 D2 — the scan is SCOPED to the armed repos: the (repo_id,
+      // index_status, updated_at) persistent index turns the collection
+      // walk into per-armed-repo range scans.
+      FILTER m.repo_id IN ${armed}
       // WORKFLOW GATE: only repos whose RAG drain is armed (ingest transition).
-      LET repo = DOCUMENT('okf_repositories', m.repo_id)
-      FILTER repo != null AND repo.deleted_at == null AND repo.rag_drain_active == true
       // Lanes claim in parallel: a row claimed within its OWN window is
       // in-flight on another lane — never double-claim it. A STALE claim
       // (past that row's window, issue #2005) belongs to a dead lane and is
@@ -1742,6 +1787,12 @@ function claimNextSerialized(db) {
     () => undefined,
     () => undefined
   );
+  // #2223 D3 — the idle cadence reads the claim's outcome. One place, both
+  // strategies: a claim resets the poll cadence; an idle claim backs it off.
+  run.then(
+    (job) => noteClaimOutcome(job || null),
+    () => noteClaimOutcome(null)
+  );
   return run;
 }
 
@@ -1804,8 +1855,11 @@ function start() {
         // stop() never re-arms its lane (otherwise stop leaks one more
         // cycle and one more timer).
         if (!_stopping) {
+          // #2223 D3 — the re-arm delay reads the idle cadence: an idle
+          // claim backs the poll off ×IDLE_BACKOFF_MULT; a claim restores
+          // the normal cadence.
           const i = _drainTimers.indexOf(poll);
-          _drainTimers[i >= 0 ? i : _drainTimers.length] = setTimeout(poll, intervalMs());
+          _drainTimers[i >= 0 ? i : _drainTimers.length] = scheduleNext(poll);
         }
       }
     };
@@ -1869,6 +1923,8 @@ module.exports = {
   _resetLaneCooldown,
   _unclaimAttempt,
   claimNextJob,
+  nextPollDelayMs,
+  scheduleNext,
   getBundleFileId,
   jobWindowMs,
   reapGraceMs,

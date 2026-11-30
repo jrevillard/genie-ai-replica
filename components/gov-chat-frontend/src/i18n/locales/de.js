@@ -1440,6 +1440,13 @@ export default {
         }
       }
     },
+    agentPause: {
+      title: 'Ihre Entscheidung ist erforderlich',
+      approve: 'Genehmigen',
+      decline: 'Ablehnen',
+      decisionFailed: 'Die Entscheidung konnte nicht übermittelt werden. Bitte versuchen Sie es erneut.',
+      decisionInProgress: 'Eine Entscheidung wird noch übermittelt — versuchen Sie es gleich erneut.'
+    },
     newChatTitle: 'Neuen Chat starten',
     exportChat: 'Chat exportieren',
     exportFilename: 'Dateiname',

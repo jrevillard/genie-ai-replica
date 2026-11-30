@@ -10,11 +10,15 @@ verification and the terminal stay the envelope's, unchanged, which is
 what makes pipelines runtime-agnostic by construction (ADR agentic-006).
 """
 
-from agent.runtime import OUTCOME_ANSWERED, OUTCOME_ERROR, RunResult
+from dataclasses import dataclass
 
-from .base import PipelineSpec, PipelineStepError
+from agent.runtime import OUTCOME_ANSWERED, OUTCOME_ERROR, OUTCOME_PAUSED, RunResult
+
+from .base import PAUSE_STEP_KIND, PipelinePaused, PipelineSpec, PipelineStepError
+from .errand import ERRAND
 from .extended_research import EXTENDED_RESEARCH
 from .runner import PipelineRunner
+from .steps import run_pause_step
 
 
 class UnknownPlanError(ValueError):
@@ -29,7 +33,11 @@ def resolve_pipeline(plan: str | None) -> PipelineSpec | None:
         return None
     if plan == EXTENDED_RESEARCH.name:
         return EXTENDED_RESEARCH
-    raise UnknownPlanError(f"plan {plan!r} is not a declared pipeline (declared: {EXTENDED_RESEARCH.name})")
+    if plan == ERRAND.name:
+        return ERRAND
+    raise UnknownPlanError(
+        f"plan {plan!r} is not a declared pipeline (declared: {EXTENDED_RESEARCH.name}, {ERRAND.name})"
+    )
 
 
 def build_executors(pipeline, base_inputs, model_client, verifier, registry) -> dict:
@@ -42,15 +50,38 @@ def build_executors(pipeline, base_inputs, model_client, verifier, registry) -> 
     pipeline module (``pipeline.binder``): the driver stays
     kind-generic, and two pipelines can never collide on a step name."""
     scoped = {spec.name: registry.scoped(spec.tools) for spec in pipeline.steps}
-    return pipeline.binder(base_inputs, model_client, verifier, scoped)
+    executors = pipeline.binder(base_inputs, model_client, verifier, scoped)
+    if any(spec.kind == PAUSE_STEP_KIND for spec in pipeline.steps):
+        # The pause kind is wired GENERICALLY: everything the executor
+        # needs (tool, template, slot, options callable, label) is
+        # declared on the spec's PauseSpec, so no per-pipeline binding
+        # exists to collide — the runner stays kind-generic, the driver
+        # stays the wiring.
+        async def run_pause(spec, step_input):
+            await run_pause_step(base_inputs, spec, prior_outputs=dict(step_input["prior_state"]))
+
+        executors[PAUSE_STEP_KIND] = run_pause
+    return executors
+
+
+@dataclass(frozen=True)
+class PipelineResume:
+    """A resumed pipeline segment's starting facts (ADR agentic-006 §5):
+    the step index the continuation carries, and the initial state — the
+    carried step outputs of the finished steps plus the resume facts the
+    pipeline's resume step dispatches (``base.RESUME_PENDING_CALLS``)."""
+
+    start_index: int
+    initial_state: dict
 
 
 class PipelineDriver:
     """The runtime-port face of one pipeline."""
 
-    def __init__(self, pipeline: PipelineSpec, executors: dict) -> None:
+    def __init__(self, pipeline: PipelineSpec, executors: dict, resume: PipelineResume | None = None) -> None:
         self._pipeline = pipeline
         self._executors = executors
+        self._resume = resume
 
     @property
     def runtime_id(self) -> str:
@@ -59,9 +90,29 @@ class PipelineDriver:
     async def run(self, inputs) -> RunResult:
         runner = PipelineRunner(self._pipeline, self._executors, inputs.monitor, inputs.emitter)
         try:
-            records, _state = await runner.run({"question": inputs.question})
+            if self._resume is not None:
+                records, _state = await runner.run(
+                    {"question": inputs.question},
+                    start_index=self._resume.start_index,
+                    initial_state=self._resume.initial_state,
+                )
+            else:
+                records, _state = await runner.run({"question": inputs.question})
         except PipelineStepError as failed:
             return RunResult.from_monitor(inputs.monitor, OUTCOME_ERROR, error=str(failed))
+        except PipelinePaused as paused:
+            # ADR agentic-006 §3/§5: an approved write inside a step — or a
+            # declared input pause — is the SEGMENT outcome: the pending
+            # call and the ONE trigger record (the resume position, the
+            # mint channel) ride the paused result; the envelope (never
+            # the driver) emits the pause pair. The draft is None: nothing
+            # was delivered.
+            return RunResult.from_monitor(
+                inputs.monitor,
+                OUTCOME_PAUSED,
+                pending_calls=((paused.trigger.name, paused.trigger.arguments),),
+                paused=paused.trigger,
+            )
         # The draft comes from the last FINISHED step — a trailing
         # optional step that was skipped must not erase the answer the
         # finished steps already produced (None here would turn the

@@ -1105,6 +1105,12 @@ const Map<String, dynamic> ruLocale = {
         },
       },
     },
+    "agentPause": {
+      "title": "Чтобы продолжить, ассистенту нужно ваше решение:",
+      "approve": "Одобрить",
+      "decline": "Отклонить",
+      "decisionFailed": "Не удалось передать решение. Попробуйте ещё раз.",
+    },
     "contextPrefix": "Контекст:",
     "removeContext": "Удалить контекст",
     "dialogs": {

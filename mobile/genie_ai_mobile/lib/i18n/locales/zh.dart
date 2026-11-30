@@ -989,6 +989,12 @@ const Map<String, dynamic> zhLocale = {
         },
       },
     },
+    "agentPause": {
+      "title": "助手需要您的决定才能继续：",
+      "approve": "批准",
+      "decline": "拒绝",
+      "decisionFailed": "决定未能送达，请重试。",
+    },
     "contextPrefix": "上下文：",
     "removeContext": "移除上下文",
     "dialogs": {

@@ -32,9 +32,10 @@ model contributes can widen the scope.
 """
 
 import asyncio
+import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Annotated, Protocol
+from typing import Annotated, Literal, Protocol
 
 from pydantic import StringConstraints, TypeAdapter
 
@@ -53,6 +54,7 @@ from capabilities.contract import (
     SourceRef,
     TransientError,
     WebSearchPort,
+    byte_truncate,
 )
 from preparation.detection import detect_language
 from preparation.prepare import QueryPreparer
@@ -132,6 +134,14 @@ class ToolSourceContext:
     preparation status and the insufficiency reason) are all the core's.
     The host builds the sources FROM the bundle — the host declares
     WHICH sources and HOW, the core owns WHAT one request carries.
+
+    ``idempotency_keys`` is the resume's carry (ADR agentic-006 §5): the
+    EXPOSED tool name → the idempotency key the continuation recorded for
+    it, bound into that tool's executor at construction. The transport is
+    the executor binding itself — the closure passes the key as the
+    adapter call's ``meta`` — so a resumed write dispatches with the
+    CARRIED key through the same dispatch path as any call (no second
+    path, no protocol change). Unset on every non-resume run.
     """
 
     context: CallerContext
@@ -140,6 +150,7 @@ class ToolSourceContext:
     preparer: QueryPreparer | None = None
     on_preparation_status: Callable[[str], None] | None = None
     abstention_sink: list[str] | None = None
+    idempotency_keys: dict[str, str] | None = None
 
 
 class ToolSource(Protocol):
@@ -311,6 +322,148 @@ def _make_web_search_executor(port: WebSearchPort, budget: OperationBudget):
         # never a TypeError that would kill the run, never a port call).
         query_text = _QUERY_TEXT.validate_python(arguments.get("query"))
         return await port.search(query_text, budget)
+
+    return execute
+
+
+class McpToolAdapter(Protocol):
+    """The face of the leaf adapter a binding holds.
+
+    The MCP adapter (``capabilities/adapters/mcp.py``) is the leaf that
+    imports the ``mcp`` SDK; this protocol is what the source sees of it —
+    one call, the served tool's name, the model's arguments and the bound
+    in seconds. ``meta`` is the request's ``_meta`` pass-through (the
+    resume's idempotency key rides it; ``None`` sends none). The source
+    imports no ``mcp`` symbol.
+    """
+
+    async def call(self, tool_name: str, arguments: dict, timeout: float, *, meta: dict | None = None) -> dict: ...
+
+
+@dataclass(frozen=True)
+class McpToolBinding:
+    """One catalog-declared MCP tool, resolved against its server's
+    discovery: the model-facing definition (the exposed name, the served
+    description and schema), the SERVED tool name on the server, and the
+    adapter that reaches it.
+
+    ``requires_approval`` carries the catalog entry's approval fact: the
+    host passes the loaded entry's declared value into every binding, and
+    the host's assembly derives the registry's approval set from these
+    bindings — the dispatcher's interception (before the started event)
+    is what enforces the fact. ``risk`` rides the SAME chain (the
+    catalog entry's declared value): the pause's display item shows it,
+    so an approval-marked read never displays as a write.
+    """
+
+    definition: ToolDefinition
+    tool: str
+    adapter: McpToolAdapter
+    requires_approval: bool = False
+    risk: Literal["read", "write"] = "read"
+
+
+class McpToolSource:
+    """The MCP source: the catalog's door to the discovered MCP servers.
+
+    The ``WebSearchToolSource`` shape: the deployment's fact ON THE CLASS
+    (the id the catalog names it by), the per-tool budget override map, no
+    preparation leg. What differs is where the tools come from: the
+    bindings are RESOLVED, not static — the host discovers the servers at
+    startup, resolves the catalog's server-scoped entries against the
+    discovery, and hands this source the factory that yields the resolved
+    bindings. The served names are discovered per deployment, so the class
+    carries no ``served_tool_names`` (the host's ``DeclaredSource`` record
+    carries them).
+
+    The adapter carries no caller identity (the call passes the arguments
+    and the bound, nothing else — ``context`` and ``bearer`` arrive with
+    ``tools()`` like every sibling and are not forwarded), and the served
+    schema IS the arguments' contract: a model that ignores it gets the
+    server's refusal mapped onto the structured error envelope, and reacts.
+    """
+
+    source_id = "mcp"
+
+    def __init__(
+        self,
+        adapter_factory: Callable[[], Sequence[McpToolBinding]],
+        operation_budget: OperationBudget,
+        *,
+        budgets: dict[str, OperationBudget] | None = None,
+        idempotency_keys: dict[str, str] | None = None,
+    ) -> None:
+        self._adapter_factory = adapter_factory
+        self._operation_budget = operation_budget
+        self._budgets = budgets or {}
+        self._idempotency_keys = idempotency_keys
+
+    def _budget_for(self, name: str) -> OperationBudget:
+        """One tool's bound: the catalog's override when it declares one,
+        the deployment's ceiling otherwise (the siblings' rule)."""
+        return self._budgets.get(name, self._operation_budget)
+
+    @classmethod
+    def from_bundle(
+        cls,
+        adapter_factory: Callable[[], Sequence[McpToolBinding]],
+        bundle: ToolSourceContext,
+        *,
+        budgets: dict[str, OperationBudget] | None = None,
+    ) -> "McpToolSource":
+        """The siblings' one construction home: the factory positional
+        first (the host's ``DeclaredSource.build`` pre-binds it with
+        ``partial``), the bundle's ceiling, the catalog's budget map on the
+        keyword. The bundle carries no preparation leg and no sinks here —
+        an MCP tool is called as the model wrote it, bounded by the
+        budget. The bundle's idempotency keys (a resume's carry) forward:
+        the executors for those names bind the carried key."""
+        return cls(adapter_factory, bundle.operation_budget, budgets=budgets, idempotency_keys=bundle.idempotency_keys)
+
+    def tools(self, context: CallerContext, bearer: str | None) -> Sequence[tuple[ToolDefinition, ToolExecutor]]:
+        """The resolved bindings, bound to THIS request's budget — and to
+        the bundle's idempotency keys when the run is a resume (the
+        carried key rides the executor closure, not the arguments)."""
+        bindings = tuple(self._adapter_factory())
+        keys = self._idempotency_keys or {}
+        return tuple(
+            (
+                binding.definition,
+                _make_mcp_executor(
+                    binding,
+                    self._budget_for(binding.definition.name),
+                    idempotency_key=keys.get(binding.definition.name),
+                ),
+            )
+            for binding in bindings
+        )
+
+
+def _make_mcp_executor(binding: McpToolBinding, budget: OperationBudget, *, idempotency_key: str | None = None):
+
+    async def execute(arguments: dict) -> dict:
+        # The bound is the budget's: the wire call cannot outlive the
+        # dispatch's timeout (ADR agentic-005 §4). The arguments are the
+        # model's, validated by the SERVED schema on the server — its
+        # refusal comes back as the structured transient envelope. A bound
+        # idempotency key (the resume's carry) rides the request's
+        # ``_meta`` — the mock's dedupe contract reads it there; an
+        # unbound call sends no ``_meta`` at all.
+        if idempotency_key is None:
+            payload = await binding.adapter.call(binding.tool, arguments, budget.timeout_ms / 1000)
+        else:
+            payload = await binding.adapter.call(
+                binding.tool, arguments, budget.timeout_ms / 1000, meta={"idempotency_key": idempotency_key}
+            )
+        # The clamp rides ``contract.byte_truncate`` — the same
+        # bytes-in-message discipline as the web adapter (the loop puts
+        # ``json.dumps(result)`` into the tool message verbatim, so an
+        # unclamped payload would ride past the evidence budget the run
+        # reserved). The envelope flip marks the truncation honestly.
+        serialized = json.dumps(payload)
+        if len(serialized.encode("utf-8")) <= budget.max_result_bytes:
+            return payload
+        return {"payload": byte_truncate(serialized, budget.max_result_bytes), "truncated": True}
 
     return execute
 

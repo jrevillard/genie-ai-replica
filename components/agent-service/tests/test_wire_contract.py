@@ -39,13 +39,25 @@ JSON_RESULT = BFF_SERVICES / "agent-json-result.js"
 # activity frames belong to the STREAM's frames; the JSON answer carries
 # the text, the verdict and the terminal. It is a documented SUBSET, not a
 # hole — the streaming answer is the one that shows the activity. The step
-# progress belongs to the stream for the same reason.
-JSON_RESULT_OMITS = frozenset({"tool_call_started", "tool_call_finished", "step_started", "step_finished"})
+# progress belongs to the stream for the same reason. The pause pair is
+# projected since plan-3 Task 1 (the JSON consumer renders a paused turn),
+# so it no longer omits.
+JSON_RESULT_OMITS = frozenset(
+    {
+        "tool_call_started",
+        "tool_call_finished",
+        "step_started",
+        "step_finished",
+    }
+)
 
 # The seam kinds the frame writer does not project YET — empty since the
-# writer's agent_activity projection of both step kinds landed (S5): the
-# guard now pins the FULL vocabulary on both sides. A future kind that
-# reaches the seam before its projection lands goes here.
+# writer's agent_activity projection of both step kinds landed (S5), and
+# again since the pause pair's projection landed (plan-3 Task 1: the
+# agent_pause frame + the paused finalize): the guard pins the FULL
+# vocabulary on both sides. A future kind that reaches the seam before its
+# projection lands goes here — the mechanism stays for the NEXT additive
+# kind, the way the pause pair used it.
 PENDING_PROJECTION = frozenset()
 
 

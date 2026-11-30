@@ -134,6 +134,41 @@ const emptyStreamMetadata = () => ({
 });
 
 /**
+ * The persisted pause block, assembled from a `pause_requested` payload —
+ * ONE shape home for both consumers (the streaming finalize and the JSON
+ * result), the same reason assembleAgentMetadata exists. Every field is
+ * forwarded VERBATIM from the payload (the BFF never re-derives; the items
+ * keep the core's snake_case display shape — tool, label, the bounded
+ * argument_summary, a declared risk when the tool carries one), and
+ * `decided: false` is minted HERE: the single-use fact starts false and only
+ * the decision endpoint (the block's owner) records a decision on it.
+ * `options` rides only when the payload declared a set — the core omits the
+ * key for an approval pause, and an omitted key says "no options" where an
+ * empty array would claim a declared empty set.
+ *
+ * @param {Object|null} payload - The captured `pause_requested` payload.
+ * @returns {Object|null} The block, or null for an absent payload.
+ */
+function agentPauseBlock(payload) {
+  if (!payload || typeof payload !== 'object') {
+    return null;
+  }
+  const block = {
+    pause_id: payload.pause_id,
+    kind: payload.kind,
+    items: payload.items,
+    minted_at: payload.minted_at,
+    lifetime_s: payload.lifetime_s,
+    continuation: payload.continuation,
+    decided: false
+  };
+  if (payload.options !== undefined) {
+    block.options = payload.options;
+  }
+  return block;
+}
+
+/**
  * Assemble the metadata object one agentic turn persists and streams.
  *
  * Base: the legacy empty-stream shape (`emptyStreamMetadata()` — abstained
@@ -177,6 +212,10 @@ const emptyStreamMetadata = () => ({
  *   states the scope instead of the base's "not recorded" null; an empty
  *   array is the honest "ran unfiltered", the same value the noagent lane
  *   records. Omitted (or null) keeps the base's null.
+ * @param {Object|null} [params.pause] - The captured `pause_requested`
+ *   payload, on a turn the agent paused. Assembled into
+ *   `agent_run.pause` (agentPauseBlock — the payload's fields verbatim +
+ *   `decided: false`); the outcome the caller carries names `paused`.
  * @returns {Object}
  */
 function assembleAgentMetadata({
@@ -186,7 +225,8 @@ function assembleAgentMetadata({
   usageRecord,
   runStart,
   outcome,
-  filterLabels
+  filterLabels,
+  pause
 }) {
   // ONE deliberate override on the legacy empty-stream base:
   // analytics vocabulary parity with the legacy answered path.
@@ -219,11 +259,61 @@ function assembleAgentMetadata({
   if (usageRecord) {
     metadata.agent_run.usage_record = usageRecord;
   }
+  if (pause) {
+    metadata.agent_run.pause = agentPauseBlock(pause);
+  }
   if (outcome) {
     metadata.agent_run.outcome = outcome;
     metadata.agent_run.finished_at = new Date().toISOString();
   }
   return metadata;
+}
+
+/**
+ * The client-facing projection of the persisted pause block: the server-side
+ * pair — the signed `continuation` and the `decided` single-use fact — NEVER
+ * leaves the server (AD-12). A client holding the continuation could bypass
+ * the BFF's single-use gate by resuming directly; clients address the
+ * decision by pauseId through the decision endpoint. Applied to every
+ * client-facing carrier (the JSON body's `pause` render, the JSON body's
+ * `metadata`, the SSE metadata frame) AFTER the persisted copy has taken the
+ * full block — the decision endpoint resumes from the STORED continuation,
+ * so the strip must never reach persistence.
+ *
+ * @param {Object|null|undefined} block - The persisted pause block
+ *   (`agentPauseBlock`'s shape).
+ * @returns {Object|null|undefined} The display-safe block (same reference
+ *   contract as the input: null/undefined pass through).
+ */
+function clientFacingPause(block) {
+  if (!block || typeof block !== 'object') {
+    return block;
+  }
+  const display = { ...block };
+  delete display.continuation;
+  delete display.decided;
+  return display;
+}
+
+/**
+ * The client-facing projection of the metadata one agentic turn carries:
+ * `agent_run.pause` is replaced by its display-safe projection
+ * (`clientFacingPause`); a metadata without a pause rides back UNCHANGED —
+ * the same reference, so the legacy lanes' frames stay byte-identical.
+ *
+ * @param {Object|undefined} metadata - The assembled turn metadata.
+ * @returns {Object|undefined} The client-safe metadata (same reference when
+ *   there is nothing to strip).
+ */
+function clientFacingMetadata(metadata) {
+  const pause = metadata?.agent_run?.pause;
+  if (!pause || typeof pause !== 'object') {
+    return metadata;
+  }
+  return {
+    ...metadata,
+    agent_run: { ...metadata.agent_run, pause: clientFacingPause(pause) }
+  };
 }
 
 // ─── the run attribution ────────────────────────────────────────────────────
@@ -402,6 +492,9 @@ module.exports = {
   deriveDeadlineMs,
   emptyStreamMetadata,
   assembleAgentMetadata,
+  agentPauseBlock,
+  clientFacingPause,
+  clientFacingMetadata,
   captureRunStart,
   seamRunOutcome,
   createAgentRunAttribution,

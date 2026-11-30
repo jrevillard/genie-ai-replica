@@ -1415,6 +1415,13 @@ export default {
         }
       }
     },
+    agentPause: {
+      title: 'Ta briwnys striead',
+      approve: 'Doll seose',
+      decline: 'Ool-doll',
+      decisionFailed: 'The decision could not be delivered. Please try again.',
+      decisionInProgress: 'A decision is still being recorded — try again in a moment.'
+    },
     newChatTitle: 'Kuma Kura Damina',
     exportChat: 'Kuma Kii Banta',
     exportFilename: 'Fayil Toh',

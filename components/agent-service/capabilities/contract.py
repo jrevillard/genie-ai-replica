@@ -499,6 +499,20 @@ class OperationBudget(BaseModel):
     max_result_bytes: int = Field(gt=0)
 
 
+def byte_truncate(text: str, limit: int) -> str:
+    """``text`` cut at the byte limit — ``max_result_bytes``'s one reading.
+
+    The cut counts UTF-8 BYTES (the budget names bytes, not characters),
+    and the cut never splits a code point mid-sequence: ``decode`` with
+    ``"ignore"`` drops the dangling continuation bytes the slice leaves.
+    Every capability that enforces the byte bound cuts through THIS one
+    function, so the discipline cannot drift between adapters."""
+    encoded = text.encode("utf-8")
+    if len(encoded) <= limit:
+        return text
+    return encoded[:limit].decode("utf-8", "ignore")
+
+
 @dataclass(frozen=True)
 class OperationSpec:
     """What one operation declares: its types, its outcomes and its limits."""

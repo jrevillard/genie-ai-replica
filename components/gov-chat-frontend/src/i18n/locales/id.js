@@ -1431,6 +1431,13 @@ export default {
         }
       }
     },
+    agentPause: {
+      title: 'Keputusan Anda diperlukan',
+      approve: 'Setujui',
+      decline: 'Tolak',
+      decisionFailed: 'Keputusan tidak dapat dikirim. Silakan coba lagi.',
+      decisionInProgress: 'Keputusan masih sedang dicatat — coba lagi sebentar lagi.'
+    },
     newChatTitle: 'Mulai Obrolan Baru',
     exportChat: 'Ekspor Obrolan',
     exportFilename: 'Nama File',

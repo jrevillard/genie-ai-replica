@@ -48,6 +48,32 @@ OUTCOME_ANSWERED = "answered"
 OUTCOME_ERROR = "error"
 OUTCOME_BUDGET_EXHAUSTED = "budget_exhausted"
 OUTCOME_CANCELLED = "cancelled"
+OUTCOME_PAUSED = "paused"
+
+
+@dataclass(frozen=True)
+class PauseTrigger:
+    """The ONE record of what paused a segment (ADR agentic-006 §3/§5.4).
+
+    The intercepted call — ``name`` with its ``arguments`` AS WRITTEN —
+    and the trigger's metadata: an input pause's ``kind``/``options``/
+    ``template_slot``/``label``, the resume position (``step_index`` — 0
+    for a simple run's pause) and the finished steps' outputs (the mint
+    channel the orchestrator's ONE mint consumes verbatim). Every paused
+    producer composes this record: the loop's approval interception (the
+    defaults — an approval pauses at step 0 with no input metadata), and
+    the pipeline's conversions raise, carry and land it WHOLE, field for
+    field, instead of re-stating the fields per carrier.
+    """
+
+    name: str
+    arguments: dict
+    kind: str = "approval"
+    options: tuple[str, ...] = ()
+    template_slot: str | None = None
+    label: str | None = None
+    step_index: int = 0
+    step_outputs: tuple[str | None, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -75,6 +101,13 @@ class RunResult:
     prompt_tokens: int | None
     completion_tokens: int | None
     error: str | None = None
+    # The paused segment's record (ADR agentic-006 §3): the (tool,
+    # arguments) pairs the dispatcher intercepted, arguments as written,
+    # and the ONE trigger record beside them (the resume position, the
+    # input pause's metadata, the finished steps' outputs — the mint
+    # channel). Defaults keep every untouched path byte-identical.
+    pending_calls: tuple[tuple[str, dict], ...] = ()
+    paused: PauseTrigger | None = None
 
     @classmethod
     def from_monitor(
@@ -84,6 +117,8 @@ class RunResult:
         *,
         final_text: str | None = None,
         error: str | None = None,
+        pending_calls: tuple[tuple[str, dict], ...] = (),
+        paused: PauseTrigger | None = None,
     ) -> "RunResult":
         """The record built from the run's budget monitor.
 
@@ -105,6 +140,8 @@ class RunResult:
             prompt_tokens=monitor.prompt_tokens,
             completion_tokens=monitor.completion_tokens,
             error=error,
+            pending_calls=pending_calls,
+            paused=paused,
         )
 
 

@@ -11,6 +11,7 @@ Method | HTTP request | Description
 ------------- | ------------- | -------------
 [**apiQueriesGet**](QueriesApi.md#apiqueriesget) | **GET** /api/queries | Search queries
 [**apiQueriesPost**](QueriesApi.md#apiqueriespost) | **POST** /api/queries | Create a new query
+[**apiQueriesQueryIdAgentPausePauseIdDecisionPost**](QueriesApi.md#apiqueriesqueryidagentpausepauseiddecisionpost) | **POST** /api/queries/{queryId}/agent-pause/{pauseId}/decision | Decide a paused agent turn
 [**apiQueriesQueryIdAnsweredPatch**](QueriesApi.md#apiqueriesqueryidansweredpatch) | **PATCH** /api/queries/{queryId}/answered | Mark query as answered
 [**apiQueriesQueryIdConversationPost**](QueriesApi.md#apiqueriesqueryidconversationpost) | **POST** /api/queries/{queryId}/conversation | Create conversation from query
 [**apiQueriesQueryIdConversationsGet**](QueriesApi.md#apiqueriesqueryidconversationsget) | **GET** /api/queries/{queryId}/conversations | Get conversations for a query
@@ -122,6 +123,54 @@ Name | Type | Description  | Notes
 
  - **Content-Type**: application/json
  - **Accept**: application/json
+
+[[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
+
+# **apiQueriesQueryIdAgentPausePauseIdDecisionPost**
+> String apiQueriesQueryIdAgentPausePauseIdDecisionPost(queryId, pauseId, apiQueriesQueryIdAgentPausePauseIdDecisionPostRequest)
+
+Decide a paused agent turn
+
+Records the caller's decision on the pause the turn persisted and starts the resumed run, relaying its SSE stream back as the response — the resumed run IS the response body, rendered by the same client machinery a normal streamed answer uses. 
+
+### Example
+```dart
+import 'package:openapi/api.dart';
+final api_client = ApiClient(authentication: OAuth(accessToken: 'YOUR_ACCESS_TOKEN'));
+
+final api_instance = QueriesApi(api_client);
+final queryId = queryId_example; // String | ID of the paused turn's query.
+final pauseId = pauseId_example; // String | ID of the pause being decided.
+final apiQueriesQueryIdAgentPausePauseIdDecisionPostRequest = ApiQueriesQueryIdAgentPausePauseIdDecisionPostRequest(); // ApiQueriesQueryIdAgentPausePauseIdDecisionPostRequest | 
+
+try {
+    final result = api_instance.apiQueriesQueryIdAgentPausePauseIdDecisionPost(queryId, pauseId, apiQueriesQueryIdAgentPausePauseIdDecisionPostRequest);
+    print(result);
+} catch (e) {
+    print('Exception when calling QueriesApi->apiQueriesQueryIdAgentPausePauseIdDecisionPost: $e\n');
+}
+```
+
+### Parameters
+
+Name | Type | Description  | Notes
+------------- | ------------- | ------------- | -------------
+ **queryId** | **String**| ID of the paused turn's query. | 
+ **pauseId** | **String**| ID of the pause being decided. | 
+ **apiQueriesQueryIdAgentPausePauseIdDecisionPostRequest** | [**ApiQueriesQueryIdAgentPausePauseIdDecisionPostRequest**](ApiQueriesQueryIdAgentPausePauseIdDecisionPostRequest.md)|  | 
+
+### Return type
+
+**String**
+
+### Authorization
+
+[KeycloakOAuth2](../README.md#KeycloakOAuth2)
+
+### HTTP request headers
+
+ - **Content-Type**: application/json
+ - **Accept**: text/event-stream
 
 [[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
 

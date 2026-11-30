@@ -7,6 +7,8 @@ propagation."""
 
 import importlib
 import io
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import httpx
 import pytest
@@ -230,16 +232,32 @@ def test_outbound_httpx_calls_carry_the_traceparent(traced_app):
     exporter, provider, _ = traced_app
     captured = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        captured["traceparent"] = request.headers.get("traceparent")
-        return httpx.Response(200, json={})
+    # The instrumentation (0.66b2) wraps the httpx TRANSPORT classes, so the
+    # hop must ride a real transport: a MockTransport subclasses BaseTransport
+    # and bypasses the wrap entirely. The loopback server captures the header
+    # server-side instead.
+    class _Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            captured["traceparent"] = self.headers.get("traceparent")
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"{}")
 
-    with tracing_module.background_span("agent.parent") as span:
-        parent_span_id = format(span.get_span_context().span_id, "016x")
-        transport = httpx.MockTransport(handler)
-        import asyncio
+        def log_message(self, *args: object) -> None:
+            pass
 
-        asyncio.run(httpx.AsyncClient(transport=transport).get("http://endpoint.invalid/v1/models"))
+    server = HTTPServer(("127.0.0.1", 0), _Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    try:
+        with tracing_module.background_span("agent.parent") as span:
+            parent_span_id = format(span.get_span_context().span_id, "016x")
+            import asyncio
+
+            asyncio.run(httpx.AsyncClient().get(f"http://127.0.0.1:{server.server_port}/v1/models"))
+    finally:
+        server.shutdown()
+        server.server_close()
 
     provider.force_flush()
     assert captured["traceparent"] is not None

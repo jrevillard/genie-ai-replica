@@ -17,9 +17,10 @@ from conftest import run_budget
 
 from agent.budget import RunBudgetMonitor
 from agent.events import EventEmitter
-from agent.registry import ToolDefinition, ToolRegistry, UnregisteredToolError
+from agent.registry import ApprovalRequired, ToolDefinition, ToolRegistry, UnregisteredToolError
+from agent.runtime import OUTCOME_PAUSED
 from pipelines.base import PipelineSpec, StepBudget, StepSpec
-from pipelines.driver import PipelineDriver, build_executors
+from pipelines.driver import PipelineDriver, PipelineResume, build_executors
 from pipelines.extended_research import EXTENDED_RESEARCH
 
 
@@ -173,3 +174,92 @@ def _inputs_like():
         question="q",
     )
     return inputs
+
+
+# ---------------------------------------------------------------------
+# The pause: an approval inside a step is the segment outcome
+# ---------------------------------------------------------------------
+
+
+def test_an_approval_inside_a_step_ends_the_pipeline_paused_not_errored():
+    """ADR agentic-006 §3/§5: the dispatcher's interception inside a step
+    propagates as the segment outcome — the paused RunResult carrying the
+    pending call and the resume position — never the OUTCOME_ERROR a
+    required-step failure takes. The driver drafts nothing."""
+
+    async def _scenario():
+        async def executor(spec, step_input):
+            if spec.name == "book":
+                raise ApprovalRequired(name="book_slot", arguments={"slot": "s2"})
+            return "the found slots"
+
+        spec = PipelineSpec(
+            name="p",
+            binder=lambda base_inputs, model_client, verifier, scoped: {"agent": executor},
+            steps=(
+                StepSpec(
+                    name="find",
+                    kind="agent",
+                    tools=(),
+                    required=True,
+                    budget=StepBudget(max_model_calls=1, wall_clock_share=0.1),
+                ),
+                StepSpec(
+                    name="book",
+                    kind="agent",
+                    tools=(),
+                    required=True,
+                    budget=StepBudget(max_model_calls=1, wall_clock_share=0.1),
+                ),
+            ),
+        )
+        driver = PipelineDriver(spec, {"agent": executor})
+        result = await driver.run(_inputs_like())
+        assert result.outcome == OUTCOME_PAUSED
+        assert result.pending_calls == (("book_slot", {"slot": "s2"}),)
+        assert result.paused.step_index == 1  # the SECOND step paused
+        assert result.final_text is None
+
+    asyncio.run(_scenario())
+
+
+def test_the_driver_resumes_at_the_carried_index_with_the_carried_state():
+    """ADR agentic-006 §5: the driver passes the resume to the runner — the
+    segment starts AT the carried index, the carried state rides, and the
+    final FINISHED step of the resumed records is still the draft."""
+
+    async def _scenario():
+        ran: list[str] = []
+
+        async def executor(spec, step_input):
+            ran.append(spec.name)
+            return f"out:{spec.name}"
+
+        spec = PipelineSpec(
+            name="p",
+            binder=lambda base_inputs, model_client, verifier, scoped: {"agent": executor},
+            steps=(
+                StepSpec(
+                    name="a",
+                    kind="agent",
+                    tools=(),
+                    required=True,
+                    budget=StepBudget(max_model_calls=1, wall_clock_share=0.1),
+                ),
+                StepSpec(
+                    name="execute",
+                    kind="agent",
+                    tools=(),
+                    required=True,
+                    budget=StepBudget(max_model_calls=1, wall_clock_share=0.1),
+                ),
+            ),
+        )
+        resume = PipelineResume(start_index=1, initial_state={"a": "carried"})
+        driver = PipelineDriver(spec, {"agent": executor}, resume=resume)
+        result = await driver.run(_inputs_like())
+        assert ran == ["execute"]  # the finished step did not re-run
+        assert result.outcome == "answered"
+        assert result.final_text == "out:execute"
+
+    asyncio.run(_scenario())

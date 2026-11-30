@@ -1111,6 +1111,12 @@ const Map<String, dynamic> ptLocale = {
         },
       },
     },
+    "agentPause": {
+      "title": "O assistente precisa da sua decisão para continuar:",
+      "approve": "Aprovar",
+      "decline": "Recusar",
+      "decisionFailed": "Não foi possível entregar a decisão. Tente novamente.",
+    },
     "contextPrefix": "Contexto:",
     "removeContext": "Remover Contexto",
     "dialogs": {

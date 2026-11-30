@@ -1094,6 +1094,13 @@ const Map<String, dynamic> manLocale = {
         },
       },
     },
+    "agentPause": {
+      "title": "Ta briwnys striead",
+      "approve": "Doll seose",
+      "decline": "Ool-doll",
+      "decisionFailed":
+          "The decision could not be delivered. Please try again.",
+    },
     "contextPrefix": "Kumo:",
     "removeContext": "Kumo wulu",
     "dialogs": {

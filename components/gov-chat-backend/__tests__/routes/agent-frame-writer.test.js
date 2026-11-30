@@ -252,6 +252,7 @@ const {
   GROUNDED_VERDICT,
   INSUFFICIENCY_VERDICT,
   INSUFFICIENCY_RESPONSE,
+  PAUSE_REQUESTED,
   legacyPosture,
   envelope,
   seamStream,
@@ -1069,14 +1070,16 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
 
   it('ignores an unknown seam kind instead of breaking the stream (additive envelope)', async () => {
     setupAgentQuery();
-    // A kind the seam MAY add later (the design's pause surface names
-    // run_paused). This BFF does not know it — the envelope is additive by
+    // A kind the seam MAY add later (run_compacted — a plausible future
+    // compaction surface; the pause pair this file used to pin here is
+    // PROJECTED since plan-3 Task 1, so the pin moved to a still-unknown
+    // name). This BFF does not know it — the envelope is additive by
     // design, so a newer agent service must not break an older BFF.
     axios.post.mockResolvedValue({
       status: 200,
       headers: {},
       data: seamStream([
-        envelope('run_paused', { pause_id: 'p-1', kind: 'approval' }, { seq: 0 }),
+        envelope('run_compacted', { compacted_from: 'p-1' }, { seq: 0 }),
         envelope('text_message_content', { text: 'ok' }, { seq: 1 }),
         envelope('run_finished', { outcome: 'answered' }, { seq: 2 }),
         { usage_record: USAGE_RECORD }
@@ -1767,6 +1770,42 @@ describe('proxyAgentRun — client disconnect mid-run (res.on close)', () => {
     expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
   });
 
+  it('a disconnect after pause_requested with NO text still persists the pause block (the user SAW the card)', async () => {
+    // Production bug flipped red: the zero-text disconnect branch ran
+    // persistRunOutcome('cancelled') alone, so the at-start doc stayed
+    // pause-less — the decision endpoint would 404 a pause the UI had
+    // already offered. The zero-text disconnect finalizes WITH the pause
+    // block (outcome paused, empty answer): the user can reload and decide.
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
+
+    const res = fakeRes();
+    const runPromise = directRun(res);
+    await flush();
+    mockStream.push(`data: ${JSON.stringify(envelope('pause_requested', PAUSE_REQUESTED, { seq: 0 }))}\n\n`);
+    await flush();
+    // The client leaves after the card went out, before any text chunk.
+    res.emit('close');
+    await runPromise;
+    await flush();
+
+    expect(queryService.finalizeStreamQuery).toHaveBeenCalledWith(
+      'q1',
+      '',
+      expect.any(Number),
+      expect.objectContaining({
+        // The verdict was never terminal: "decision never reported", never
+        // the assembled base's false.
+        abstained: null,
+        agent_run: expect.objectContaining({
+          outcome: 'paused',
+          pause: expect.objectContaining({ pause_id: PAUSE_REQUESTED.pause_id, decided: false })
+        })
+      }),
+      expect.anything()
+    );
+  });
+
   it('a normal completion is not re-finalized as a partial save by the close event', async () => {
     axios.post.mockResolvedValue({
       status: 200,
@@ -2365,5 +2404,272 @@ describe('POST /api/queries/stream — the step projection (S5)', () => {
 
     const frames = parseSSEEvents(response.text);
     expect(frames.some((f) => f.type === 'run_started')).toBe(false);
+  });
+});
+
+describe('POST /api/queries/stream — the pause projection (plan-3 Task 1)', () => {
+  function pausedRunStream() {
+    return seamStream([
+      envelope('run_started', { question: 'Book a slot' }, { seq: 0 }),
+      envelope('pause_requested', PAUSE_REQUESTED, { seq: 1 }),
+      envelope('run_paused', { pause_id: PAUSE_REQUESTED.pause_id, kind: PAUSE_REQUESTED.kind }, { seq: 2 }),
+      // The segment's record arrives AFTER the run_paused event — the reason
+      // the finalize must ride the end-of-stream terminal, never the event.
+      { usage_record: USAGE_RECORD }
+    ]);
+  }
+
+  it('projects pause_requested as the agent_pause frame — camelCase envelope, verbatim payload', async () => {
+    setupAgentQuery();
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: pausedRunStream() });
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'Book a slot' }]
+    });
+
+    expect(response.status).toBe(200);
+    const frames = parseSSEEvents(response.text);
+    // The envelope keys are the JS-side camelCase of the payload's scalars;
+    // the items keep the core's snake_case payload VERBATIM (the verdict
+    // frame's envelope-vs-payload split — the BFF never re-derives, and the
+    // clients read item.argument_summary).
+    expect(frames).toContainEqual({
+      type: 'agent_pause',
+      version: 1,
+      pauseId: PAUSE_REQUESTED.pause_id,
+      kind: PAUSE_REQUESTED.kind,
+      items: PAUSE_REQUESTED.items,
+      options: PAUSE_REQUESTED.options,
+      mintedAt: PAUSE_REQUESTED.minted_at,
+      lifetimeS: PAUSE_REQUESTED.lifetime_s
+    });
+    // Nothing of the opaque continuation leaks onto the display frame (AD-12:
+    // the BFF never opens it, the client never sees it here — it travels on
+    // the decision endpoint's stored block, server-side).
+    expect(JSON.stringify(frames.find((f) => f.type === 'agent_pause'))).not.toContain('continuation');
+    // The SSE metadata frame is the SECOND client-facing carrier of the
+    // persisted block (the web store persists it onto the transcript): the
+    // same server-side pair — the signed continuation and the `decided`
+    // single-use fact — must stay out of it too. The client never sees it.
+    const metadataFrame = frames.find((f) => f.type === 'metadata');
+    expect(JSON.stringify(metadataFrame)).not.toContain('continuation');
+    expect(JSON.stringify(metadataFrame)).not.toContain('"decided"');
+    // The finalize's full-block equality is owned by the END-OF-STREAM
+    // finalize pin below — the strip's boundary is what THIS pin owns.
+  });
+
+  it('finalizes paused on the END-OF-STREAM terminal — outcome, block and the usage record that outlives run_paused', async () => {
+    setupAgentQuery();
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: pausedRunStream() });
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'Book a slot' }]
+    });
+
+    const frames = parseSSEEvents(response.text);
+    // The paused turn ends the stream like an answered one (metadata + done),
+    // never the error contract — run_error's finishWithErrorFrame would skip
+    // the usage record, which is exactly what this finalize must carry.
+    expect(frames[frames.length - 1].type).toBe('done');
+    expect(frames.some((f) => f.type === 'error')).toBe(false);
+
+    expect(queryService.finalizeStreamQuery).toHaveBeenCalledTimes(1);
+    const finalizeArg = queryService.finalizeStreamQuery.mock.calls[0][3];
+    expect(finalizeArg.agent_run.outcome).toBe('paused');
+    // The persisted block: the payload's fields verbatim + the single-use
+    // fact minted false. The display scalars stay snake_case (server-side
+    // block — no envelope split here).
+    expect(finalizeArg.agent_run.pause).toEqual({
+      pause_id: PAUSE_REQUESTED.pause_id,
+      kind: PAUSE_REQUESTED.kind,
+      items: PAUSE_REQUESTED.items,
+      options: PAUSE_REQUESTED.options,
+      minted_at: PAUSE_REQUESTED.minted_at,
+      lifetime_s: PAUSE_REQUESTED.lifetime_s,
+      continuation: PAUSE_REQUESTED.continuation,
+      decided: false
+    });
+    // THE point of not finalizing at run_paused: the segment's usage record
+    // (which arrives after the event) survives into the persisted block.
+    expect(finalizeArg.agent_run.usage_record).toEqual(USAGE_RECORD);
+  });
+
+  it('a paused turn translates NOTHING — the partial pre-pause text never reaches a translator', async () => {
+    // Production bug flipped red: the terminal's translation gate keyed on
+    // the relay alone, so a paused turn's partial text ran the CPU
+    // translator fallback (AD-14's agentic GPU-only rule broken) and wrote
+    // a translation outcome for text that was never an answer. No frame,
+    // no spend, no claimed outcome.
+    setupAgentQuery();
+    axios.post.mockResolvedValue({
+      status: 200,
+      headers: {},
+      data: seamStream([
+        envelope('run_started', { question: 'Book a slot' }, { seq: 0 }),
+        envelope('text_message_content', { text: 'Let me check the calendar…' }, { seq: 1 }),
+        envelope('pause_requested', PAUSE_REQUESTED, { seq: 2 }),
+        envelope('run_paused', { pause_id: PAUSE_REQUESTED.pause_id, kind: PAUSE_REQUESTED.kind }, { seq: 3 }),
+        { usage_record: USAGE_RECORD }
+      ])
+    });
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'Book a slot' }],
+      context: { language: 'DE' }
+    });
+
+    const frames = parseSSEEvents(response.text);
+    // No translation frame: the partial text is not the turn's translation.
+    expect(frames.some((f) => f.type === 'translation')).toBe(false);
+    // No GPU leg was constructed (the terminal's construction gate) and no
+    // CPU translator was spent (the skip reached handleStreamDone — the
+    // markdown translator is the request-resolved one the fallback uses).
+    expect(createWholeAnswerTranslator).not.toHaveBeenCalled();
+    expect(translationService.translateMarkdown).not.toHaveBeenCalled();
+    // The done frame keeps its honest face: no failed-translation latch.
+    expect(frames[frames.length - 1].translationFailed).toBe(false);
+    // And no claimed outcome in the persisted metadata: absent = none
+    // delivered, never 'ok'.
+    const finalizeArg = queryService.finalizeStreamQuery.mock.calls[0][3];
+    expect(finalizeArg.translation_status).toBeUndefined();
+    expect(finalizeArg.query_translation_status).toBeUndefined();
+  });
+
+  it('a RELAYED-then-paused stream persists NO translation_status — the pre-pause units are not the answer', async () => {
+    // Production bug flipped red: the delivered fact keyed on the relay
+    // alone, so a turn whose chunks streamed (and relayed translated
+    // units) BEFORE pause_requested persisted translation_status 'ok' on
+    // an outcome of 'paused' — a restored conversation read "translated"
+    // on a turn that has no answer to have translated. The claim's
+    // discriminator is a delivery TO THE ANSWER, and a paused turn has
+    // none.
+    process.env.STREAMING_TRANSLATION_ENABLED = '1';
+    setupAgentQuery();
+    translationService.init.mockResolvedValue(undefined);
+    translationService.translateMarkdown.mockImplementation((content) => Promise.resolve(`fr:${content}`));
+    axios.post.mockResolvedValue({
+      status: 200,
+      headers: {},
+      data: seamStream([
+        envelope('run_started', { question: 'Book a slot' }, { seq: 0 }),
+        envelope('text_message_content', { text: 'Let me check the calendar…' }, { seq: 1 }),
+        envelope('pause_requested', PAUSE_REQUESTED, { seq: 2 }),
+        envelope('run_paused', { pause_id: PAUSE_REQUESTED.pause_id, kind: PAUSE_REQUESTED.kind }, { seq: 3 }),
+        { usage_record: USAGE_RECORD }
+      ])
+    });
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'Book a slot' }],
+      context: { language: 'FR' }
+    });
+
+    expect(response.status).toBe(200);
+    const finalizeArg = queryService.finalizeStreamQuery.mock.calls[0][3];
+    expect(finalizeArg.agent_run.outcome).toBe('paused');
+    // The relay fired, the turn paused: neither 'ok' (nothing was
+    // delivered — there is no answer) nor 'failed' (no translation was
+    // attempted for an answer). Absent on the persisted block, exactly
+    // like the non-relay paused turn.
+    expect(finalizeArg.translation_status).toBeUndefined();
+    expect(finalizeArg.query_translation_status).toBeUndefined();
+  });
+
+  it('a relay unit that FAILS then the run pauses persists NO translation_status — the failure latch does not travel', async () => {
+    // Production bug flipped red: the failure latch persisted 'failed'
+    // before the streamingUnitsDelivered discriminator read it, so a relay
+    // unit failing BEFORE pause_requested persisted translation_status
+    // 'failed' on a paused outcome — a claim about an answer's translation
+    // on a turn that has no answer. The latch is gated exactly like the
+    // 'ok' branch it sits beside.
+    process.env.STREAMING_TRANSLATION_ENABLED = '1';
+    setupAgentQuery();
+    translationService.init.mockResolvedValue(undefined);
+    translationService.translateMarkdown.mockRejectedValue(new Error('translator down'));
+    axios.post.mockResolvedValue({
+      status: 200,
+      headers: {},
+      data: seamStream([
+        envelope('run_started', { question: 'Book a slot' }, { seq: 0 }),
+        envelope('text_message_content', { text: 'Let me check the calendar…' }, { seq: 1 }),
+        envelope('pause_requested', PAUSE_REQUESTED, { seq: 2 }),
+        envelope('run_paused', { pause_id: PAUSE_REQUESTED.pause_id, kind: PAUSE_REQUESTED.kind }, { seq: 3 }),
+        { usage_record: USAGE_RECORD }
+      ])
+    });
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'Book a slot' }],
+      context: { language: 'FR' }
+    });
+
+    expect(response.status).toBe(200);
+    const frames = parseSSEEvents(response.text);
+    const finalizeArg = queryService.finalizeStreamQuery.mock.calls[0][3];
+    expect(finalizeArg.agent_run.outcome).toBe('paused');
+    expect(finalizeArg.translation_status).toBeUndefined();
+    // The done frame keeps its honest face: no failed-translation latch on
+    // a turn that has no answer to have failed translating.
+    expect(frames[frames.length - 1].translationFailed).toBe(false);
+  });
+});
+
+describe('POST /api/queries/stream — the run body plan leg', () => {
+  it('carries the request plan verbatim when the request names one', async () => {
+    setupAgentQuery();
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: answeredRunStream() });
+
+    await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'Book me a slot Tuesday' }],
+      plan: 'errand'
+    });
+
+    expect(axios.post).toHaveBeenCalledTimes(1);
+    const [, body] = axios.post.mock.calls[0];
+    // Forwarded verbatim — the core's RunRequestBody.plan names the
+    // pipeline; the BFF never re-derives it.
+    expect(body.plan).toBe('errand');
+  });
+
+  it('carries NO plan key on an ordinary question — the simple run, the wire unchanged', async () => {
+    setupAgentQuery();
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: answeredRunStream() });
+
+    await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'What is the tax rate?' }]
+    });
+
+    expect(axios.post).toHaveBeenCalledTimes(1);
+    const [, body] = axios.post.mock.calls[0];
+    // The wire truth: an absent key, never an always-present null — a plan
+    // the request did not name must not claim one (null would read as a
+    // caller-chosen "no pipeline" where absence means "ordinary run").
+    expect(JSON.parse(JSON.stringify(body)).plan).toBeUndefined();
+    expect(body.resume).toBeUndefined();
+  });
+
+  it('carries turn_id — the queries doc key — on the run body (§4.9 turn identity)', async () => {
+    setupAgentQuery();
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: answeredRunStream() });
+
+    await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'Book me a slot Tuesday' }]
+    });
+
+    expect(axios.post).toHaveBeenCalledTimes(1);
+    const [, body] = axios.post.mock.calls[0];
+    // EVERY run request names its turn: the queries doc key initStreamQuery
+    // minted (the resumed run sends ITS OWN fresh key — the turn identity
+    // is per run request). The derivation core-side replaces the user with
+    // this id, so a retried turn carries one identity.
+    expect(body.turn_id).toBe('q1');
   });
 });

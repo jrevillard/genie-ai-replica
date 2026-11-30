@@ -43,8 +43,9 @@ import asyncio
 import json
 import logging
 import os
+import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass
 
@@ -52,8 +53,8 @@ from capabilities.contract import CallerContext, OperationBudget
 from capabilities.model import LoopModelClient
 from noagent.config import required_positive_float, required_positive_int, tolerant_positive_int
 from noagent.lane import Lane, LaneBusyError
-from pipelines.base import SEGMENT_STEP_RESERVE
-from pipelines.driver import PipelineDriver, build_executors, resolve_pipeline
+from pipelines.base import PAUSE_STEP_KIND, RESUME_PENDING_CALLS, SEGMENT_STEP_RESERVE
+from pipelines.driver import PipelineDriver, PipelineResume, build_executors, resolve_pipeline
 from preparation.config import PreparationConfig
 from preparation.prepare import QueryPreparer
 from preparation.registry import LanguageRegistry
@@ -61,14 +62,18 @@ from preparation.translation import ModelEndpointCache, TranslationClient
 
 from .budget import RunBudget, RunBudgetMonitor
 from .cancellation import CancellationToken
+from .continuation import Continuation, ResumeBody, parse_continuation, serialize_continuation
 from .events import MESSAGE_TRUNCATION, EventEmitter, EventKind, EventSink, run_started_payload
 from .governance import governed_run
 from .loop import AgentLoop
+from .pause import PAUSE_PIPELINE_SIMPLE, emit_pause, mint_continuation, new_pause_id
 from .prompt import PRODUCTION_SYSTEM_PROMPT
 from .registry import build_registry
+from .resume import SimpleResumeRuntime
 from .runtime import (
     OUTCOME_CANCELLED,
     OUTCOME_ERROR,
+    OUTCOME_PAUSED,
     RunResult,
     RuntimeDriver,
     apply_turn_bounds,
@@ -138,7 +143,17 @@ class OrchestratorConfig:
     policy value that disables verification — the pipeline runs on every
     governed run. ``judge_timeout_ms`` (``AGENT_VERDICT_JUDGE_TIMEOUT_MS``)
     is the grounding judge's REQUIRED hard bound: missing or unusable is a
-    missing knob like any other.
+    missing knob like any other. ``pause_ttl_s`` (``AGENT_PAUSE_TTL``) is
+    the pause lifetime in seconds — like the turns bounds a server setting
+    with a SHIPPED DEFAULT (86400 = 24 h), read tolerantly and carried AT
+    MINT on the continuation: the resume validates against the carried
+    value, so a knob change never strands a live pause.
+    ``pause_secret`` (``AGENT_PAUSE_SECRET``) is the continuation
+    signature's key — a tolerant read with NO shipped value: the empty
+    default keeps the pause path DARK (the mint and the resume refuse
+    while it is unset — the continuation is a client-held blob, and
+    signing it with nothing would serve a forgeable one), so the
+    operator's opt-in is what turns the pause path on.
     """
 
     max_steps: int
@@ -153,6 +168,8 @@ class OrchestratorConfig:
     judge_timeout_ms: int
     turns_max_messages: int
     turns_max_chars: int
+    pause_ttl_s: int = 86400
+    pause_secret: str = ""
 
     @classmethod
     def load(cls, env=None) -> "OrchestratorConfig":
@@ -194,6 +211,8 @@ class OrchestratorConfig:
             )
         turns_max_messages = tolerant_positive_int(source, "AGENT_TURNS_MAX_MESSAGES", 8)
         turns_max_chars = tolerant_positive_int(source, "AGENT_TURNS_MAX_CHARS", 12000)
+        pause_ttl_s = tolerant_positive_int(source, "AGENT_PAUSE_TTL", 86400)
+        pause_secret = str(source.get("AGENT_PAUSE_SECRET", "")).strip()
         return cls(
             max_steps=max_steps,
             max_model_calls=max_model_calls,
@@ -209,6 +228,8 @@ class OrchestratorConfig:
             judge_timeout_ms=judge_timeout_ms,
             turns_max_messages=turns_max_messages,
             turns_max_chars=turns_max_chars,
+            pause_ttl_s=pause_ttl_s,
+            pause_secret=pause_secret,
         )
 
     def budget_for(self, deadline_ms: int) -> RunBudget:
@@ -239,9 +260,17 @@ class AgentRunRequest:
     before the run — the request's shape is the BFF's optimization, the
     deployment's bounds are the authority. ``plan`` names a pipeline
     (optional): ``None`` is a simple run, an unknown name is the build
-    failure the honest terminal reports. The field goes LAST: the
-    dataclass is frozen with defaulted fields only after the required
-    ones, and a defaulted field mid-class is a ``TypeError`` at import."""
+    failure the honest terminal reports. ``resume`` is the pause-resume
+    body (§6.1: the continuation and one decision per pending call) —
+    present only on a resumed segment; its validation is the ordered
+    refusal list of :func:`_validate_resume`. ``turn_id`` is the run's
+    turn identity (optional, the BFF's queryId, §4.9): the pause mint
+    feeds it to the idempotency derivation, where it replaces the user as
+    the turn's identity. The identity is PER RUN REQUEST — a resumed
+    segment is its own turn (its own queryId from the BFF's fresh doc),
+    never the paused doc's. Every field after
+    ``deadline_ms`` is defaulted, and the defaults trail: a defaulted
+    field mid-class would be a ``TypeError`` at import."""
 
     question: str
     deadline_ms: int
@@ -250,12 +279,151 @@ class AgentRunRequest:
     language: str | None = None
     turns: tuple[dict, ...] = ()
     plan: str | None = None
+    resume: ResumeBody | None = None
+    turn_id: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.question, str) or not self.question.strip():
             raise ValueError("a run request carries a non-empty question")
         if not isinstance(self.deadline_ms, int) or isinstance(self.deadline_ms, bool) or self.deadline_ms <= 0:
             raise ValueError(f"deadline_ms must be a positive integer, got {self.deadline_ms!r}")
+
+
+@dataclass(frozen=True)
+class ResumedSegment:
+    """The validated resume facts one resumed run needs: the request's
+    resume body verbatim (the decisions ride to the runtime), the parsed
+    continuation, and the two maps the assembly consumes — the DECIDED
+    names removed from the resumed registry's approval set (the decision
+    IS the approval: a set that still carried them would intercept the
+    very call the decision approved, the approve-forever chain), and the
+    carried idempotency keys bound into those names' executors (the key's
+    transport is the executor binding, never the arguments)."""
+
+    body: ResumeBody
+    continuation: Continuation
+    executing_names: frozenset[str]
+    idempotency_keys: dict[str, str]
+
+
+def _validate_resume(request: AgentRunRequest, *, secret: str = "") -> ResumedSegment:
+    """The resume's ordered refusals — each ONE honest terminal, like a
+    bad plan (the caller's ``except Exception`` path turns the raise into
+    the run_error event and the "error" usage record, after the
+    handshake):
+
+    1. the deployment carries a pause secret — an empty
+       ``AGENT_PAUSE_SECRET`` cannot verify a continuation's signature,
+       so the resume refuses naming the knob (the same fail-closed
+       posture that keeps the mint dark);
+    2. the continuation parses AND verifies against the secret — a
+       forged, tampered or unsigned payload refuses;
+    3. it has not expired, judged against its CARRIED lifetime;
+    4. its user binding accepts the caller;
+    5. the plan binding holds — the request's pipeline (or ``simple``)
+       IS the pipeline that paused (the replay guard the core can
+       check);
+    6. the decisions cover every pending call exactly once;
+    7. an input decision names one of the declared options — a value
+       outside the set never reaches the tool's arguments.
+    """
+    if not secret:
+        raise RuntimeError(
+            "AGENT_PAUSE_SECRET is unset: the deployment cannot verify a continuation's signature — "
+            "refusing the resume (set the knob to serve the pause path)"
+        )
+    body = request.resume
+    continuation = parse_continuation(body.continuation, secret=secret)
+    if continuation is None:
+        raise RuntimeError("the resume body's continuation is not a valid continuation: refusing the resume")
+    if continuation.expired(time.time()):
+        raise RuntimeError(
+            f"the continuation expired: its carried lifetime is {continuation.lifetime_s}s — "
+            "re-run the turn to mint a new pause"
+        )
+    refusal = continuation.refuses_user(request.context.user_id)
+    if refusal is not None:
+        raise RuntimeError(refusal)
+    expected = request.plan or PAUSE_PIPELINE_SIMPLE
+    if continuation.pipeline != expected:
+        raise RuntimeError(
+            f"the continuation names pipeline {continuation.pipeline!r} but the request named {expected!r}: "
+            "the resume is bound to the pipeline that paused"
+        )
+    pending = continuation.pending_calls
+    indices = [decision.call_index for decision in body.decisions]
+    if sorted(indices) != list(range(len(pending))):
+        raise RuntimeError(
+            f"the resume decisions cover call indices {sorted(indices)} but the pending calls are "
+            f"{list(range(len(pending)))}: exactly one decision per pending call"
+        )
+    executing: list = []
+    for decision in body.decisions:
+        call = pending[decision.call_index]
+        if not call.executes_with(decision):
+            # Refused: nothing executes — the runtime tells the model as
+            # data, and the name KEEPS its approval fact (a model that
+            # retries the tool re-pauses, never writes).
+            continue
+        if call.kind == "input" and decision.chosen_option not in call.options:
+            raise RuntimeError(
+                f"decision {decision.call_index} chose {decision.chosen_option!r} but the options are "
+                f"{list(call.options)}: an option outside the set never reaches the tool"
+            )
+        executing.append(call)
+    return ResumedSegment(
+        body=body,
+        continuation=continuation,
+        executing_names=frozenset(call.tool for call in executing),
+        idempotency_keys={call.tool: call.idempotency_key for call in executing},
+    )
+
+
+def _pipeline_resume(pipeline, resumed: ResumedSegment) -> PipelineResume:
+    """A resumed pipeline segment's starting facts: the continuation's
+    step index; the carried step outputs mapped positionally onto the
+    finished steps' names (the state the paused segment carried); and the
+    pending calls as READY dispatch facts under ``RESUME_PENDING_CALLS`` —
+    arguments with the decision's option already filled, the carried key,
+    and whether the decision executes — for the pipeline's resume step to
+    dispatch through the run's dispatcher."""
+    continuation = resumed.continuation
+    outputs = {
+        spec.name: output
+        for spec, output in zip(pipeline.steps[: continuation.step_index], continuation.step_outputs, strict=False)
+    }
+    ordered = sorted(resumed.body.decisions, key=lambda decision: decision.call_index)
+    pending: list[dict] = []
+    for decision in ordered:
+        call = continuation.pending_calls[decision.call_index]
+        pending.append(
+            {
+                "tool": call.tool,
+                "arguments": call.arguments_for(decision.chosen_option),
+                "idempotency_key": call.idempotency_key,
+                "executes": call.executes_with(decision),
+            }
+        )
+    initial_state = {**outputs, RESUME_PENDING_CALLS: tuple(pending)}
+    # The resumed segment's first step IS the pending dispatch (ADR
+    # agentic-006 §5): a declared pause step at the carried index has its
+    # decision in hand — the facts ride RESUME_PENDING_CALLS above — so
+    # re-entering it would re-pause the very decision it collected. The
+    # resume position advances ONLY past the pause steps whose pending
+    # calls the decisions cover — the decisions correspond to the
+    # continuation's pending calls index-wise from the paused step — and
+    # stops at the first pause step no pending call covers: that step's
+    # decision is not in hand, and it pauses again with ITS call (honest
+    # chaining). Advancing past EVERY consecutive pause step would run
+    # past a decision nobody made.
+    start = continuation.step_index
+    while (
+        start < len(pipeline.steps)
+        and pipeline.steps[start].kind == PAUSE_STEP_KIND
+        and start - continuation.step_index < len(continuation.pending_calls)
+    ):
+        start += 1
+    return PipelineResume(start_index=start, initial_state=initial_state)
 
 
 @dataclass(frozen=True)
@@ -399,6 +567,7 @@ class RequestOrchestrator:
         concept_source,
         preparer_factory=None,
         runtime_factory=None,
+        approval: Mapping[str, str | None] | None = None,
     ) -> None:
         self._config = config
         self._lane = lane
@@ -409,6 +578,17 @@ class RequestOrchestrator:
         # request's bundle — the caller's identity, the operation budget
         # and the run's own sinks — and answers the pairs to register.
         self._tool_source_factory = tool_source_factory
+        # The approval fact, read once from the sources' bindings as ONE
+        # map: name → the binding's DECLARED risk (None = none declared).
+        # build_registry marks the names, and the dispatcher intercepts an
+        # approved call BEFORE its started event — the pause path's one
+        # registration fact — and the risk rides the SAME registration:
+        # the run's registry answers risk_of at the mint, so an input
+        # pause on a risk-declared tool mints the true risk and a scoped
+        # step carries the fact mechanically. A paused tool absent from
+        # the map mints NO risk claim (no claim beats a wrong claim — the
+        # emitted item omits the key).
+        self._approval = dict(approval) if approval else {}
         # The document repository, through the port: the verdict's citation
         # cards carry the documents' names (ADR agentic-009, F5).
         self._metadata_source = metadata_source
@@ -490,9 +670,18 @@ class RequestOrchestrator:
             )
 
         try:
-            # The plan resolves FIRST: an unknown name is a build failure
-            # like any other — the honest terminal below, no stream side
-            # door (ADR agentic-006 §2). ``None`` is a simple run.
+            # The resume validates FIRST (the ordered refusals of
+            # _validate_resume — each ONE honest terminal, like a bad
+            # plan): the parsed continuation, the decided names to remove
+            # from the approval set, and the carried keys to bind into the
+            # executors all come from it.
+            resumed = (
+                _validate_resume(request, secret=self._config.pause_secret) if request.resume is not None else None
+            )
+            # The plan resolves before any wiring: an unknown name is a
+            # build failure like any other — the honest terminal below, no
+            # stream side door (ADR agentic-006 §2). ``None`` is a simple
+            # run.
             pipeline = resolve_pipeline(request.plan)
             if pipeline is not None:
                 # ADR agentic-006 §6 read from the deployment side: the
@@ -547,8 +736,18 @@ class RequestOrchestrator:
                 preparer=preparer,
                 on_preparation_status=preparation_statuses.append,
                 abstention_sink=abstention_reasons,
+                idempotency_keys=resumed.idempotency_keys if resumed is not None else None,
             )
-            registry = build_registry(self._tool_source_factory(bundle))
+            # The approval map MINUS the decided names on a resume: the
+            # decision IS the approval — a resumed registry that still
+            # carried them would intercept the very call the decision
+            # approved. A REFUSED call's name keeps its fact: a model
+            # that retries it re-pauses, never writes.
+            decided = resumed.executing_names if resumed is not None else frozenset()
+            registry = build_registry(
+                self._tool_source_factory(bundle),
+                approval={name: risk for name, risk in self._approval.items() if name not in decided},
+            )
             verifier = VerificationPipeline(
                 policy=self._config.verdict_policy,
                 judge_timeout_ms=self._config.judge_timeout_ms,
@@ -588,9 +787,18 @@ class RequestOrchestrator:
             # run; ``execution_versions`` stays keyed on the UNDERLYING
             # runtime's id — it names the model-serving runtime, not the
             # pipeline shape.
-            if pipeline is not None:
+            if resumed is not None and resumed.continuation.pipeline == PAUSE_PIPELINE_SIMPLE:
+                # The resumed simple segment (ADR agentic-006 §5): the
+                # decided calls dispatch as a PRE-STEP through the run's
+                # dispatcher — after the handshake on the wire — and the
+                # CHOSEN runtime (the factory's product) answers from the
+                # results as prior context.
+                runtime = SimpleResumeRuntime(resumed.continuation, resumed.body.decisions, runtime)
+            elif pipeline is not None:
                 runtime = PipelineDriver(
-                    pipeline, build_executors(pipeline, inputs, self._model_client, verifier, registry)
+                    pipeline,
+                    build_executors(pipeline, inputs, self._model_client, verifier, registry),
+                    resume=_pipeline_resume(pipeline, resumed) if resumed is not None else None,
                 )
             # The core's governed run: the handshake, the runtime, the
             # delivered text, the verdict and the terminal. The runtime
@@ -618,6 +826,68 @@ class RequestOrchestrator:
             emitter.emit(EventKind.RUN_STARTED, run_started_payload(request.question, record_or_degraded))
             emitter.emit(EventKind.RUN_ERROR, {"code": OUTCOME_ERROR, "message": message})
             return record(OUTCOME_ERROR, error=message)
+        if result.outcome == OUTCOME_PAUSED:
+            # The CORE's pause emission (ADR agentic-006 §3 — the ONE
+            # emit home: the runtime never emits run_paused, the
+            # envelope emits nothing on the paused path). It sits OUTSIDE
+            # the guarded region above — governed_run absorbs its own
+            # failures, so the guard's re-announcement is for PRE-HANDSHAKE
+            # build failures only, and a sink that refuses the pair
+            # mid-emission must never reach it: that would re-announce the
+            # handshake and fabricate an error terminal after the pause.
+            # The exception propagates instead — the recorded stream keeps
+            # its one handshake and its pause. The continuation is minted
+            # HERE — pipeline id and resume position from the ONE trigger
+            # record, the idempotency key derived from the turn, the call
+            # and the mint's nonce, the payload SIGNED with the
+            # deployment's pause secret (the resume verifies it), the TTL
+            # carried at mint, the trigger's mint channel
+            # (an input pause's kind/options/slot/label, the finished
+            # steps' outputs) and the paused tool's DECLARED risk read off
+            # the run's registry (the one approval fact channel — a
+            # risk-declared tool mints its true risk) — then the pair
+            # rides the run's own emitter, in order: pause_requested then
+            # run_paused (terminal). The usage record's outcome stays the
+            # core's `paused`.
+            trigger = result.paused
+            paused_tool = next((name for name, _ in result.pending_calls), None)
+            # The mint is fail-closed on the signing secret: the
+            # continuation is a client-held blob, and an unset
+            # AGENT_PAUSE_SECRET would emit one a forger can craft. The
+            # refusal names the knob and propagates (this sits outside the
+            # guarded region) — the pause path stays dark until the
+            # operator sets it.
+            secret = self._config.pause_secret
+            if not secret:
+                raise RuntimeError(
+                    "AGENT_PAUSE_SECRET is unset: the pause would mint an unsigned continuation — "
+                    "the mint is refused (set the knob to serve the pause path)"
+                )
+            continuation = mint_continuation(
+                pipeline=request.plan or PAUSE_PIPELINE_SIMPLE,
+                step_index=trigger.step_index,
+                pending_calls=result.pending_calls,
+                question=request.question,
+                user_id=request.context.user_id,
+                run_id=run_id,
+                lifetime_s=self._config.pause_ttl_s,
+                kind=trigger.kind,
+                risk=registry.risk_of(paused_tool),
+                options=trigger.options,
+                template_slot=trigger.template_slot,
+                label=trigger.label,
+                step_outputs=trigger.step_outputs,
+                turn_id=request.turn_id,
+            )
+            emit_pause(
+                emitter,
+                pause_id=new_pause_id(),
+                kind=trigger.kind,
+                pending_calls=continuation.pending_calls,
+                continuation_raw=serialize_continuation(continuation, secret=secret),
+                minted_at=continuation.minted_at,
+                lifetime_s=continuation.lifetime_s,
+            )
         return record(result.outcome, error=result.error)
 
     async def _execution_versions(self, runtime_id: str) -> dict:

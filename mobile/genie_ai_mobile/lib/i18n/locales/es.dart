@@ -1109,6 +1109,12 @@ const Map<String, dynamic> esLocale = {
         },
       },
     },
+    "agentPause": {
+      "title": "El asistente necesita tu decisión para continuar:",
+      "approve": "Aprobar",
+      "decline": "Rechazar",
+      "decisionFailed": "No se pudo entregar la decisión. Inténtalo de nuevo.",
+    },
     "contextPrefix": "Contexto:",
     "removeContext": "Eliminar contexto",
     "dialogs": {

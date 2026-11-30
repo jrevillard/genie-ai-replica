@@ -1111,6 +1111,12 @@ const Map<String, dynamic> stLocale = {
         },
       },
     },
+    "agentPause": {
+      "title": "Mofani oa thuso o hloka kgetho ea hau ho tsoela pele:",
+      "approve": "Amohela",
+      "decline": "Hana",
+      "decisionFailed": "Kgetho e sa romelloa. Ka kopo leka hape.",
+    },
     "contextPrefix": "Moelelo:",
     "removeContext": "Tlosa Moelelo",
     "dialogs": {

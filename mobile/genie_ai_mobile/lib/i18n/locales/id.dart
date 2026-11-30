@@ -1102,6 +1102,12 @@ const Map<String, dynamic> idLocale = {
         },
       },
     },
+    "agentPause": {
+      "title": "Asisten memerlukan keputusan Anda untuk melanjutkan:",
+      "approve": "Setujui",
+      "decline": "Tolak",
+      "decisionFailed": "Keputusan tidak dapat dikirim. Silakan coba lagi.",
+    },
     "contextPrefix": "Konteks:",
     "removeContext": "Hapus Konteks",
     "dialogs": {

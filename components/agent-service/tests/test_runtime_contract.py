@@ -35,7 +35,7 @@ from agent.dispatcher import ToolDispatcher
 from agent.events import EventEmitter, EventKind
 from agent.governance import governed_run
 from agent.loop import AgentLoop
-from agent.registry import ToolDefinition, ToolRegistry, UnregisteredToolError
+from agent.registry import ApprovalRequired, ToolDefinition, ToolRegistry, UnregisteredToolError, build_registry
 from agent.runtime import OUTCOME_ANSWERED, OUTCOME_BUDGET_EXHAUSTED, BoundedModelClient, RunInputs, RunResult
 from capabilities.model import ModelTurn, ToolCallRequest
 
@@ -514,6 +514,44 @@ def test_the_c4_violator_is_caught():
     """A runtime that emits a lifecycle event of its own breaks C4."""
 
     assert not _c4_holds(_ChattyRuntime())
+
+
+# ---------------------------------------------------------------------
+# The dispatcher's approval interception: BEFORE the started event
+# ---------------------------------------------------------------------
+
+
+def test_the_interception_fires_before_the_started_emission():
+    """C4: a dispatcher whose emitter records the kinds shows NO
+    ``tool_call_started`` for an intercepted call — the events list
+    carries none. The approval check sits after the budget and token
+    checks and before the emission, so an approved call can never leave a
+    started without its finished."""
+    executed = []
+
+    async def _executor(arguments):
+        executed.append(arguments)
+        return {"ok": True}
+
+    registry = build_registry(
+        ((ToolDefinition(name="book_slot", description="d", parameters={"type": "object"}), _executor),),
+        approval={"book_slot": None},
+    )
+    collected: list = []
+    emitter = EventEmitter(run_id="run-1", sink=collected.append)
+    dispatcher = ToolDispatcher(
+        registry=registry,
+        monitor=RunBudgetMonitor(_budget()),
+        token=CancellationToken(),
+        emitter=emitter,
+    )
+    request = ToolCallRequest(call_id="call-1", name="book_slot", arguments={"slot": "s9"})
+    with pytest.raises(ApprovalRequired) as paused:
+        asyncio.run(dispatcher.dispatch(request))
+    assert paused.value.name == "book_slot"
+    assert paused.value.arguments == {"slot": "s9"}
+    assert executed == []
+    assert [event.kind.value for event in collected] == []
 
 
 # ---------------------------------------------------------------------

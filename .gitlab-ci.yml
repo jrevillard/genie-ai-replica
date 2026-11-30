@@ -1313,12 +1313,22 @@ container_scanning:
 .agent_service_source_changes: &agent_service_source_changes
   ["components/agent-service/**/*", ".gitlab-ci.yml"]
 
+# The mock scheduler's own paths: its image jobs and its test lane answer
+# the same question — "did the sidecar change?" — so the list is named once.
+.mock_scheduler_source_changes: &mock_scheduler_source_changes
+  ["components/mock-scheduler/**/*", ".gitlab-ci.yml"]
+
 # The seam's trigger list: the vocabulary drift guard (the BFF's
 # tests/test_wire_contract.py) lives in the agent-service lane, so that lane
-# must run when the seam's CONSUMER changes too — the three rules below
-# answer the same question and must not drift apart.
+# must run when the seam's CONSUMER changes too. The tool catalog
+# (configs/agent/**/*) is the deployment file the lane's loader consumes and
+# the config suite pins, and the mock's server.py is the integration fixture
+# the lane's wire tests spawn — the rules below answer the same question and
+# must not drift apart.
 .agent_service_seam_changes: &agent_service_seam_changes
   - "components/agent-service/**/*"
+  - "components/mock-scheduler/**/*"
+  - "configs/agent/**/*"
   - "components/gov-chat-backend/services/agent-frame-writer.js"
   - "components/gov-chat-backend/services/agent-json-result.js"
   - "components/gov-chat-backend/services/agent-seam-parser.js"
@@ -2348,11 +2358,57 @@ scan:agent-service:
       changes:
         paths: *agent_service_source_changes
 
+# Smoke-test the agent-service candidate image: import the app entry — the
+# import chain pulls the orchestrator, and through it every runtime module
+# the service needs at boot. Catches the "module never copied into the
+# image" class that a green build and the source-tree unit suites do NOT
+# surface (the S6 venue proof: the pipelines module rode the source tree
+# only, the image answered ModuleNotFoundError at first import, and nothing
+# in CI ran it).
+smoke:agent-service:
+  stage: scan
+  image: docker:28
+  tags: [docker]
+  interruptible: true
+  needs:
+    - job: build:agent-service
+  variables:
+    IMAGE_NAME: "genie-ai-agent-server"
+  before_script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+  script:
+    - |
+      if [ "$CI_PIPELINE_SOURCE" = "merge_request_event" ]; then
+        CANDIDATE_TAG="mr-${CI_MERGE_REQUEST_IID}-${CI_COMMIT_SHORT_SHA}"
+      else
+        CANDIDATE_TAG="pending-${CI_COMMIT_SHORT_SHA}"
+      fi
+      REGISTRY_REF="$CI_REGISTRY_IMAGE/tmp/$IMAGE_NAME:${CANDIDATE_TAG}"
+      echo "Smoke-testing the app import chain in $REGISTRY_REF"
+      docker run --rm --entrypoint python "$REGISTRY_REF" -c "import app; print('agent-server app import OK')"
+  rules:
+    - *train_skip
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *agent_service_source_changes
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        paths: *agent_service_source_changes
+    - if: $CI_COMMIT_BRANCH =~ /^release\//
+      changes:
+        paths: *agent_service_source_changes
+
 promote:agent-service:
   <<: *promote_template
   needs:
     - job: scan:agent-service
       artifacts: true
+    - job: smoke:agent-service
   variables:
     IMAGE_NAME: "genie-ai-agent-server"
   rules:
@@ -2409,6 +2465,119 @@ test:agent-service:
     - if: $CI_COMMIT_BRANCH =~ /^release\//
       changes:
         paths: *agent_service_seam_changes
+
+# genie-ai-mock-scheduler — the MCP scheduler sidecar the agent service's
+# integration fixture spawns. Its build/scan/promote lanes mirror the
+# agent-service's exactly: the compose service and the ansible
+# `genieai_images` list both default to the REGISTRY tag, so without a
+# published image a swarm venue flipping AGENT_ENABLED pull-loops an image
+# that exists nowhere.
+build:mock-scheduler:
+  <<: *build_template
+  variables:
+    IMAGE_NAME: "genie-ai-mock-scheduler"
+    CONTEXT: "components/mock-scheduler/"
+    DOCKERFILE: "components/mock-scheduler/Dockerfile"
+  rules:
+    - *train_skip
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *mock_scheduler_source_changes
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        paths: *mock_scheduler_source_changes
+    - if: $CI_COMMIT_BRANCH =~ /^release\//
+      changes:
+        paths: *mock_scheduler_source_changes
+
+scan:mock-scheduler:
+  <<: *scan_template
+  needs:
+    - job: build:mock-scheduler
+      artifacts: true
+  variables:
+    IMAGE_NAME: "genie-ai-mock-scheduler"
+  rules:
+    - *train_skip
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *mock_scheduler_source_changes
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        paths: *mock_scheduler_source_changes
+    - if: $CI_COMMIT_BRANCH =~ /^release\//
+      changes:
+        paths: *mock_scheduler_source_changes
+
+promote:mock-scheduler:
+  <<: *promote_template
+  needs:
+    - job: scan:mock-scheduler
+      artifacts: true
+  variables:
+    IMAGE_NAME: "genie-ai-mock-scheduler"
+  rules:
+    - *train_skip
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *mock_scheduler_source_changes
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        paths: *mock_scheduler_source_changes
+    - if: $CI_COMMIT_BRANCH =~ /^release\//
+      changes:
+        paths: *mock_scheduler_source_changes
+
+# The mock scheduler — test lane: the sidecar's own suite (the four
+# scheduler tools' wire contract, the _meta idempotency, the
+# read-after-write rule).
+test:mock-scheduler:
+  stage: test
+  image: python:3.11-slim
+  before_script:
+    # The test tree (runtime tree + the test-only pins): the mcp SDK's
+    # transitive tree is the agent-service evidence's subject (the mock's
+    # deps ride mcp's tree — see components/mock-scheduler/requirements.txt).
+    - pip install --no-cache-dir -r components/mock-scheduler/requirements-test.txt
+  script:
+    - cd components/mock-scheduler
+    - python -m pytest tests/ -q --junitxml=reports/pytest-report.xml
+  artifacts:
+    when: always
+    reports:
+      junit: components/mock-scheduler/reports/pytest-report.xml
+    paths:
+      - components/mock-scheduler/reports/
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *mock_scheduler_source_changes
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        paths: *mock_scheduler_source_changes
+    - if: $CI_COMMIT_BRANCH =~ /^release\//
+      changes:
+        paths: *mock_scheduler_source_changes
 
 # genie-ai-ragas-service (OKF RAGAS benchmark sidecar)
 build:ragas-service:
@@ -6215,7 +6384,13 @@ config:validate:
         # merge. One glob per agent-path package (the manifest's list is
         # extensible) plus the manifest itself, which is an input to the gate.
         - "components/agent-service/**/*"
+        - "components/mock-scheduler/**/*"
         - "scripts/ci/agent-path-packages.json"
+        # The tool catalog (configs/agent/tool-catalog.json) is the
+        # deployment file the suite pins (the shipped-catalog reads, the
+        # agent-service parity tests) and the agent-service loader consumes:
+        # a catalog-only edit must run the gate that pins its content.
+        - "configs/agent/**/*"
         # The #1716 lint-home pins read the root Playwright config (the
         # suppression pin) and the root package.json scripts (the gate and
         # hook pins): an MR that silences the gate from either file must

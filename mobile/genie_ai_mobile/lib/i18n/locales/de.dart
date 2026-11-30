@@ -1119,6 +1119,13 @@ const Map<String, dynamic> deLocale = {
         },
       },
     },
+    "agentPause": {
+      "title": "Der Assistent benötigt Ihre Entscheidung, um fortzufahren:",
+      "approve": "Genehmigen",
+      "decline": "Ablehnen",
+      "decisionFailed":
+          "Die Entscheidung konnte nicht übermittelt werden. Bitte versuchen Sie es erneut.",
+    },
     "contextPrefix": "Kontext:",
     "removeContext": "Kontext entfernen",
     "dialogs": {

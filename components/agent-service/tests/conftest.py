@@ -13,6 +13,10 @@ surface or policy change lands once.
 """
 
 import asyncio
+import socket
+import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -669,6 +673,13 @@ REQUIRED_KNOBS = (
 """The REQUIRED run-budget knobs the orchestrator reads fail-closed — one
 home for the suites that pin the fail-closed surface."""
 
+PAUSE_SECRET = "the-tests-pause-signing-secret"
+"""The suites' continuation-signing secret — the value the default
+orchestrator config carries and the suites serialize/parse continuations
+with, so every mint→resume round-trip the suites exercise verifies end to
+end. One home: a suite importing the constant instead of restating the
+string cannot drift from the config it runs under."""
+
 
 def run_budget(**overrides) -> RunBudget:
     """The default run budget of the loop/orchestrator suites."""
@@ -698,6 +709,11 @@ def orchestrator_config(**overrides) -> OrchestratorConfig:
         judge_timeout_ms=5000,
         turns_max_messages=8,
         turns_max_chars=12000,
+        # The suites' signing secret: every mint→resume round-trip the
+        # suites exercise verifies against the SAME value the suites
+        # serialize with (tests/test_continuation.py carries the same
+        # constant). The unset-secret refusals override it with "".
+        pause_secret=PAUSE_SECRET,
     )
     return OrchestratorConfig(**{**values, **overrides})
 
@@ -744,3 +760,39 @@ def document_source_factory(port_factory):
 def fake_port() -> AgentFakePort:
     """The canned port: one successful search and one successful read."""
     return AgentFakePort(search_result=canned_search_result(), read_result=canned_read_result())
+
+
+# --- the mock-scheduler wire fixture (shared: the source suite and the
+# assembly suite both boot the same subprocess; the mock component's own
+# suite keeps its copy — separate component, separate CI lane) ----------
+
+COMPONENT_DIR = Path(__file__).resolve().parents[2] / "mock-scheduler"
+SERVER_PATH = COMPONENT_DIR / "server.py"
+
+
+@pytest.fixture()
+def scheduler_server():
+    """The scheduler mock as a subprocess on a free port, readiness bounded,
+    teardown unconditional — the mock's own wire fixture."""
+    with socket.socket() as picker:
+        picker.bind(("127.0.0.1", 0))
+        port = picker.getsockname()[1]
+    proc = subprocess.Popen(
+        [sys.executable, str(SERVER_PATH), "--host", "127.0.0.1", "--port", str(port)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        cwd=str(COMPONENT_DIR),
+    )
+    try:
+        for _ in range(30):
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
+                break
+            except OSError:
+                time.sleep(0.2)
+        else:
+            raise AssertionError("mock scheduler never accepted a connection")
+        yield f"http://127.0.0.1:{port}/mcp"
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)

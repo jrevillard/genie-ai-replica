@@ -867,6 +867,32 @@ describe('QueryService', () => {
       expect(result.opeaPayload.stream).toBe(true);
     });
 
+    it('persists the request plan on the queries doc beside the question', async () => {
+      // The plan leg: the resumed segment reads the plan back from the doc
+      // (the decision endpoint replays it into the resume body), so the
+      // run-start doc must carry it where the question lives.
+      const data = createMockQueryData({ plan: 'errand' });
+      mockQueriesCollection.save.mockResolvedValueOnce({ _key: 'stream-1' });
+
+      await queryService.initStreamQuery(data, {});
+
+      const savedDoc = mockQueriesCollection.save.mock.calls[0][0];
+      expect(savedDoc.plan).toBe('errand');
+      expect(savedDoc.text).toBe('What is the tax rate?');
+    });
+
+    it('saves no plan key on an ordinary question', async () => {
+      // Absence means "simple run": an always-present empty plan would claim
+      // a caller-chosen pipeline where the request named none.
+      const data = createMockQueryData();
+      mockQueriesCollection.save.mockResolvedValueOnce({ _key: 'stream-1' });
+
+      await queryService.initStreamQuery(data, {});
+
+      const savedDoc = mockQueriesCollection.save.mock.calls[0][0];
+      expect('plan' in savedDoc).toBe(false);
+    });
+
     it('should throw when messages and text are both missing', async () => {
       const data = { userId: 'u1', sessionId: 's1' };
       await expect(queryService.initStreamQuery(data, {})).rejects.toThrow('Missing required query data');
@@ -1175,6 +1201,29 @@ describe('QueryService', () => {
       mockAnalyticsService.recordQuery.mockRejectedValueOnce(new Error('analytics fail'));
       await queryService.finalizeStreamQuery('q1', 'text', 100, {});
       expect(mockQueriesCollection.update).toHaveBeenCalled();
+    });
+
+    it('a paused turn persists isAnswered:false — the metadata pause block carries the truth', async () => {
+      // Production bug flipped red: the finalize hardcoded isAnswered:true,
+      // so a paused turn persisted isAnswered:true beside response:'' — the
+      // boolean disagreeing with the metadata outcome 'paused' it carries.
+      await queryService.finalizeStreamQuery('q1', '', 100, {
+        agent_run: { outcome: 'paused', pause: { pause_id: 'p1', kind: 'approval', decided: false } }
+      });
+      expect(mockQueriesCollection.update).toHaveBeenCalledWith(
+        'q1',
+        expect.objectContaining({ response: '', isAnswered: false })
+      );
+    });
+
+    it('a turn without a pause block keeps the answered flag (the legacy shape unchanged)', async () => {
+      await queryService.finalizeStreamQuery('q1', 'text', 100, {
+        agent_run: { outcome: 'answered', run_id: 'run-abc' }
+      });
+      expect(mockQueriesCollection.update).toHaveBeenCalledWith(
+        'q1',
+        expect.objectContaining({ response: 'text', isAnswered: true })
+      );
     });
 
     it('an agentic answer leaves the session sticky set untouched (no okfRoutedGraphs on the update)', async () => {

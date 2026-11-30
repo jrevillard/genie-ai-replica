@@ -18,6 +18,7 @@ step. The fraction-sum assertion is a TEST, not a runtime knob.
 import json
 
 from .base import PipelineSpec, PipelineStepError, StepBudget, StepSpec
+from .parsing import parse_string_list_output
 from .steps import run_agent_step, run_fanout_step
 
 PLAN_MAX_QUERIES = 4
@@ -52,20 +53,7 @@ def parse_plan_queries(raw: str) -> list[str]:
     """The plan step's output → bounded queries. Unparseable output is a
     step FAILURE (the runner's contract) — never a silent fallback to
     the raw question."""
-    try:
-        parsed = json.loads(raw.strip())
-    except json.JSONDecodeError as failed:
-        raise RuntimeError(f"the plan step's output is not JSON: {failed}") from failed
-    if not isinstance(parsed, list) or not parsed:
-        raise RuntimeError("the plan step's output is not a non-empty JSON array")
-    # The bound lands AFTER the parse, per QUERY: a bound applied to the
-    # raw reply would cut a well-formed array mid-string and manufacture
-    # the very parse failure it was meant to cap (the turn-bounds rule:
-    # a bound truncates, it never refuses).
-    queries = [q.strip()[:PLAN_QUERY_MAX_CHARS] for q in parsed if isinstance(q, str) and q.strip()]
-    if not queries:
-        raise RuntimeError("the plan step's output carried no usable query")
-    return queries[:PLAN_MAX_QUERIES]
+    return parse_string_list_output(raw, step_label="plan", item_max=PLAN_QUERY_MAX_CHARS, max_items=PLAN_MAX_QUERIES)
 
 
 def build_evidence_block(branch_outputs, *, question: str) -> str:

@@ -1092,6 +1092,12 @@ const Map<String, dynamic> thLocale = {
         },
       },
     },
+    "agentPause": {
+      "title": "ผู้ช่วยต้องการการตัดสินใจของคุณเพื่อดำเนินการต่อ:",
+      "approve": "อนุมัติ",
+      "decline": "ปฏิเสธ",
+      "decisionFailed": "ไม่สามารถส่งการตัดสินใจได้ โปรดลองอีกครั้ง",
+    },
     "contextPrefix": "บริบท:",
     "removeContext": "นำบริบทออก",
     "dialogs": {

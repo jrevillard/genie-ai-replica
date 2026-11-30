@@ -1425,6 +1425,13 @@ export default {
         }
       }
     },
+    agentPause: {
+      title: 'আপনার সিদ্ধান্ত প্রয়োজন',
+      approve: 'অনুমোদন',
+      decline: 'প্রত্যাখ্যান',
+      decisionFailed: 'সিদ্ধান্তটি পাঠানো যায়নি। আবার চেষ্টা করুন।',
+      decisionInProgress: 'একটি সিদ্ধান্ত এখনও রেকর্ড হচ্ছে — একটু পরে আবার চেষ্টা করুন।'
+    },
     newChatTitle: 'নতুন চ্যাট শুরু করুন',
     exportChat: 'চ্যাট এক্সপোর্ট করুন',
     exportFilename: 'ফাইলের নাম',

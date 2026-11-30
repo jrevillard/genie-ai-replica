@@ -14,15 +14,18 @@ refusal into a pass — or a warning into silence — turns them red.
 import asyncio
 import json
 import logging
+import re
 from functools import partial
 
 import pytest
 from conftest import SHIPPED_CATALOG, AgentFakePort, FakeWebSearchPort, canned_search_result, canned_web_result
 
+import assembly
 from agent.registry import UnregisteredToolError, build_registry
 from agent.sources import DocumentToolSource, ToolSourceContext, WebSearchToolSource
 from capabilities.contract import CallerContext, OperationBudget
 from tool_catalog import (
+    ENV_SAFE_SERVER_NAME,
     MAX_CATALOG_ENTRIES,
     CatalogError,
     DeclaredSource,
@@ -59,17 +62,39 @@ def _write(tmp_path, tools, version=1):
     return path
 
 
-def test_the_shipped_catalog_carries_the_two_document_tools():
+def test_the_shipped_catalog_carries_the_document_and_scheduler_reads():
     shipped = json.loads(SHIPPED_CATALOG.read_text())
     assert shipped["version"] == 1
-    assert sorted(entry["name"] for entry in shipped["tools"]) == ["read_source", "search_knowledge"]
+    assert sorted(entry["name"] for entry in shipped["tools"]) == [
+        "book_slot",
+        "get_appointment",
+        "list_slots",
+        "read_source",
+        "search_knowledge",
+    ]
     for entry in shipped["tools"]:
-        assert entry["source"] == "document"
         assert entry["allow"] is True
-        assert entry["risk"] == "read"
-        assert entry["requires_approval"] is False
         assert entry["egress"] == "internal"
         assert entry["scopes"] == []
+    for entry in shipped["tools"]:
+        if entry["name"] == "book_slot":
+            # The errand's write: the ONE shipped approval entry — a write
+            # whose decision (the pause) gates every dispatch.
+            assert entry["risk"] == "write"
+            assert entry["requires_approval"] is True
+            continue
+        assert entry["risk"] == "read"
+        assert entry["requires_approval"] is False
+    for entry in shipped["tools"]:
+        if entry["name"] in ("search_knowledge", "read_source"):
+            assert entry["source"] == "document"
+            assert entry["server"] is None
+            assert entry["tool"] is None
+    for entry in shipped["tools"]:
+        if entry["name"] in ("list_slots", "get_appointment", "book_slot"):
+            assert entry["source"] == "mcp"
+            assert entry["server"] == "scheduler"
+            assert entry["tool"] == entry["name"]
 
 
 def test_a_duplicate_exposed_name_is_a_startup_error(tmp_path):
@@ -127,12 +152,87 @@ def test_a_required_scope_is_refused_until_the_identity_slice_lands(tmp_path, ca
     assert catalog.entry("search_knowledge") is None
 
 
-def test_a_write_tool_is_refused_until_the_approval_path_lands(tmp_path, caplog):
-    path = _write(tmp_path, [_entry(name="search_knowledge", risk="write", requires_approval=True)])
-    with caplog.at_level(logging.ERROR):
-        catalog = load_catalog(path, served_names=SERVED, ceiling=CEILING)
-    assert "approval" in caplog.text.lower()
-    assert catalog.entry("search_knowledge") is None
+def test_an_approved_write_entry_loads(tmp_path):
+    """ADR agentic-006 §3: an entry carrying requires_approval: true
+    loads ON A SOURCE THAT CARRIES THE APPROVAL FACT — the dispatcher's
+    interception (before the started event) is the enforcement, so
+    refusing the entry would be a lie in the other direction."""
+    path = _write(
+        tmp_path,
+        [_entry(name="book_slot", source="mcp", server="scheduler", risk="write", requires_approval=True)],
+    )
+    catalog = load_catalog(
+        path,
+        served_names={"document": SERVED["document"], "mcp": frozenset({"book_slot"})},
+        ceiling=CEILING,
+        server_scoped_sources=frozenset({"mcp"}),
+        approval_capable_sources=frozenset({"mcp"}),
+    )
+    assert catalog.entry("book_slot") is not None
+    assert catalog.entry("book_slot").requires_approval is True
+
+
+def test_a_write_without_approval_is_refused(tmp_path, caplog):
+    """The lie rule, kept: risk: write with requires_approval: false is
+    refused — a write that would run unapproved is exactly what the
+    loader exists to refuse (the approval pause is the only write path)."""
+    path = _write(
+        tmp_path,
+        [_entry(name="book_slot", source="mcp", server="scheduler", risk="write", requires_approval=False)],
+    )
+    with caplog.at_level(logging.ERROR, logger="tool_catalog"):
+        catalog = load_catalog(
+            path,
+            served_names={"document": SERVED["document"], "mcp": frozenset({"book_slot"})},
+            ceiling=CEILING,
+            server_scoped_sources=frozenset({"mcp"}),
+            approval_capable_sources=frozenset({"mcp"}),
+        )
+    assert catalog.entries == ()
+    assert "without an approval" in caplog.text
+
+
+def test_an_approval_entry_on_a_source_without_the_approval_fact_is_refused(tmp_path, caplog):
+    """The approval fact is enforced PER SOURCE CAPABILITY, at the LOADER:
+    requires_approval legalizes an entry only where the approval ROUTE
+    exists — today the MCP source's bindings. An approval entry on the
+    document source would register UNMARKED (the host's approval map
+    derives from the bindings alone) and dispatch UNAPPROVED — the tool
+    is refused instead, and the refusal names the source. The default
+    (an empty capable set) refuses EVERY approval entry, so a caller that
+    forgets the declaration cannot serve one."""
+    path = _write(
+        tmp_path,
+        [_entry(name="read_source", risk="write", requires_approval=True)],
+    )
+    with caplog.at_level(logging.ERROR, logger="tool_catalog"):
+        catalog = load_catalog(
+            path,
+            served_names=SERVED,
+            ceiling=CEILING,
+            approval_capable_sources=frozenset({"mcp"}),
+        )
+    assert catalog.entries == ()
+    assert "the approval fact" in caplog.text
+    assert "'document'" in caplog.text
+
+
+def test_an_approval_on_a_read_is_also_routed(tmp_path):
+    """requires_approval on a read is legal (a pipeline may want a read
+    confirmed) — it loads on the capable source and rides the same
+    registration fact."""
+    path = _write(
+        tmp_path,
+        [_entry(name="list_slots", source="mcp", server="scheduler", risk="read", requires_approval=True)],
+    )
+    catalog = load_catalog(
+        path,
+        served_names={"document": SERVED["document"], "mcp": frozenset({"list_slots"})},
+        ceiling=CEILING,
+        server_scoped_sources=frozenset({"mcp"}),
+        approval_capable_sources=frozenset({"mcp"}),
+    )
+    assert catalog.entry("list_slots") is not None
 
 
 def test_an_open_web_entry_whose_source_declares_no_pii_egress_path_is_refused(tmp_path, caplog):
@@ -193,6 +293,41 @@ def test_a_server_scoped_entry_is_refused_while_no_mcp_source_is_deployed(tmp_pa
     assert catalog.entry("search_knowledge") is None
 
 
+def test_the_shipped_scheduler_reads_load_through_the_declared_mcp_source():
+    """The shipped catalog's scheduler entries are server-scoped entries on
+    the MCP source, and they load when the host declares that source the way
+    the run surface does: the discovery's served names fed as the source's
+    ``served_names`` and the source named in ``server_scoped_sources``. The
+    entries ride the file with the document tools; the loader's verdict on
+    them is the server-scoped acceptance, not the undeclared-source refusal.
+    book_slot loads WITH its approval fact — the write whose dispatch the
+    pause gates."""
+    catalog = load_catalog(
+        SHIPPED_CATALOG,
+        served_names={
+            "document": frozenset({"search_knowledge", "read_source"}),
+            "mcp": frozenset({"list_slots", "get_appointment", "book_slot"}),
+        },
+        ceiling=CEILING,
+        server_scoped_sources=frozenset({"mcp"}),
+        approval_capable_sources=frozenset({"mcp"}),
+    )
+    for name in ("list_slots", "get_appointment"):
+        entry = catalog.entry(name)
+        assert entry is not None
+        assert entry.source == "mcp"
+        assert entry.server == "scheduler"
+        assert entry.tool == name
+        assert entry.requires_approval is False
+    booked = catalog.entry("book_slot")
+    assert booked is not None
+    assert booked.source == "mcp"
+    assert booked.server == "scheduler"
+    assert booked.tool == "book_slot"
+    assert booked.risk == "write"
+    assert booked.requires_approval is True
+
+
 def test_a_budget_above_the_ceiling_refuses_the_entry(tmp_path, caplog):
     """The Decision's one rule, at the budget dimension: a budget that
     would widen the ceiling refuses the ENTRY (the loud startup ERROR,
@@ -230,6 +365,55 @@ def test_a_broken_file_is_a_startup_error(tmp_path):
     with pytest.raises(CatalogError) as refusal:
         load_catalog(path, served_names=SERVED, ceiling=CEILING)
     assert "JSON" in str(refusal.value)
+
+
+def test_a_non_utf8_file_is_a_startup_error(tmp_path):
+    """The corrupt-encoding twin of the broken-JSON pin: ``read_text`` with
+    ``encoding="utf-8"`` raises ``UnicodeDecodeError`` for a file carrying
+    one invalid byte, and that error joins the same honest startup refusal
+    — a raw decode crash escaping the loader would bypass the run surface's
+    503 mapping entirely."""
+    path = tmp_path / "tool-catalog.json"
+    path.write_bytes(b'{"version": 1, "tools": [\xff]}')
+    with pytest.raises(CatalogError) as refusal:
+        load_catalog(path, served_names=SERVED, ceiling=CEILING)
+    assert "not readable JSON" in str(refusal.value)
+
+
+def test_a_server_name_outside_the_env_safe_charset_costs_the_entry(tmp_path, caplog):
+    """The env-safe server name: the URL knob is DERIVED from the catalog's
+    ``server`` field (``AGENT_MCP_SERVER_<SERVER>_URL``), and a name the
+    derivation cannot express (a dash, a dot) would silently read an unset
+    knob — the entry costs itself with the refusal naming the constraint."""
+    path = _write(tmp_path, [_entry(name="list_slots", source="mcp", server="eu-scheduler")])
+    with caplog.at_level(logging.ERROR, logger="tool_catalog"):
+        catalog = load_catalog(
+            path,
+            served_names={"document": SERVED["document"], "mcp": frozenset({"list_slots"})},
+            ceiling=CEILING,
+            server_scoped_sources=frozenset({"mcp"}),
+        )
+    assert catalog.entries == ()
+    assert "eu-scheduler" in caplog.text
+    assert "AGENT_MCP_SERVER_" in caplog.text
+
+
+def test_every_charset_accepted_name_derives_an_env_safe_knob():
+    """The round-trip the refusal guards: a name ``ENV_SAFE_SERVER_NAME``
+    accepts ALWAYS derives a knob the environment can carry — upper-cased,
+    still inside ``[A-Za-z0-9_]``. The cross-module property (the loader's
+    regex × the assembly's derivation): loosening the regex to admit a
+    dash or a dot turns this red, because the derived knob then carries
+    the character no env file can export."""
+    for name in ("scheduler", "EU_Scheduler", "a", "S1_x9", "sched_uler_2"):
+        assert ENV_SAFE_SERVER_NAME.fullmatch(name), f"the fixture name {name!r} must stay accepted"
+        # The round-trip itself: only the OUTPUT property is pinned here
+        # (exportable env name) — restating the derivation's formula would
+        # test the helper against itself. The literal knob string for the
+        # shipped server is pinned against the deployment channels by the
+        # config-validator's agent-service suite.
+        knob = assembly.mcp_server_url_knob(name)
+        assert re.fullmatch(r"[A-Za-z0-9_]+", knob), f"{knob!r} is not an exportable env name"
 
 
 def _bundle(context=CONTEXT):

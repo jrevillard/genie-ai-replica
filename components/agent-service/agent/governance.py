@@ -36,6 +36,7 @@ from .runtime import (
     OUTCOME_BUDGET_EXHAUSTED,
     OUTCOME_CANCELLED,
     OUTCOME_ERROR,
+    OUTCOME_PAUSED,
     RunInputs,
     RunResult,
     RuntimeDriver,
@@ -47,7 +48,7 @@ logger = logging.getLogger(__name__)
 # The core's outcome vocabulary — the ONLY outcomes the seam's terminals
 # carry (ADR-005: the vocabulary is closed and seam-owned). A runtime's own
 # string never reaches the wire as a code.
-_CORE_OUTCOMES = frozenset({OUTCOME_ERROR, OUTCOME_BUDGET_EXHAUSTED})
+_CORE_OUTCOMES = frozenset({OUTCOME_ERROR, OUTCOME_BUDGET_EXHAUSTED, OUTCOME_PAUSED})
 
 
 async def governed_run(
@@ -72,7 +73,9 @@ async def governed_run(
     runtime's failure, the delivery's failure, the refusal, the exhausted
     budget: the core owns the terminal, so a runtime that breaks its side
     of the port still gets an honest ending (and the caller keeps its
-    usage record).
+    usage record). The one exception is the PAUSED outcome: the envelope
+    emits nothing there — the orchestrator emits the pause pair the moment
+    the result comes back.
     """
 
     # The run-path span uses the ACTIVATING helper deliberately: the
@@ -98,6 +101,16 @@ async def governed_run(
                 # is a BaseException, so it crosses the ``except Exception``
                 # below untouched.
                 raise asyncio.CancelledError()
+
+            if result.outcome == OUTCOME_PAUSED:
+                # The paused segment (ADR agentic-006 §3): the runtime
+                # recorded the pending call and cancelled the token; the
+                # failure terminal is NOT taken. The pause pair
+                # (``pause_requested`` then ``run_paused``) is the
+                # orchestrator's emission at this outcome (design §3.2: a
+                # runtime never emits run_paused); the envelope returns the
+                # result untouched.
+                return result
 
             if result.outcome != OUTCOME_ANSWERED:
                 # The runtime reported the failure itself (a protocol anomaly

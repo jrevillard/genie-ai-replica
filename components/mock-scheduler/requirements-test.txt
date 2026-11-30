@@ -1,0 +1,11 @@
+# Test-only dependencies of the mock scheduler. The runtime tree stays in
+# requirements.txt (the image installs only that one); this file adds the
+# packages the test suite needs.
+#
+# pytest is pinned to the version the repository's CI lanes install
+# (PYTEST_VERSION in .gitlab-ci.yml) — the same pin the agent-service
+# component carries, so every Python lane in the pipeline runs one pytest.
+
+-r requirements.txt
+
+pytest==9.1.1

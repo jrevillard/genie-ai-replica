@@ -1407,7 +1407,7 @@ async function deleteConcept(repo_id, concept_id, opts = {}) {
     err.status = 400;
     throw err;
   }
-  const removed = { meta: null, chunks: 0, has_source: 0, links_to: 0, entity: 0 };
+  const removed = { meta: null, chunks: 0, has_source: 0, links_to: 0, entity: 0, reverse_link_rows: 0, log_rows_purged: 0 };
 
   // 1. Meta row first — the worker's dedup (4e) reads it; once gone, an
   // in-flight re-index of this concept resolves to null and is skipped.
@@ -1461,6 +1461,43 @@ async function deleteConcept(repo_id, concept_id, opts = {}) {
           REMOVE v IN ${db.collection(graphName + '_ENTITY')}`
     );
     removed.entity = r4.extra ? r4.extra.deleted || 0 : 0;
+
+    // #2230 G1 — REVERSE-LINKS SWEEP. The author graph is stored on the
+    // meta rows (links[], {to_concept_id, label}): every OTHER concept
+    // whose links[] named the deleted concept keeps an entry whose target
+    // no longer exists, and the editor's graph view renders it as an edge
+    // to a ghost. Sweep those entries; the deleted row's own links died
+    // with the row.
+    const linkRows = await (
+      await db.query(aql`
+        FOR m IN ${db.collection('okf_concepts_meta')}
+          FILTER m.repo_id == ${repo_id}
+          FILTER m.concept_id != ${concept_id}
+          FILTER m.links != null AND LENGTH(FOR l IN m.links FILTER l.to_concept_id == ${concept_id} RETURN 1) > 0
+          UPDATE m WITH {
+            links: (FOR l IN m.links FILTER l.to_concept_id != ${concept_id} RETURN l)
+          } IN ${db.collection('okf_concepts_meta')}
+          RETURN m._key
+      `)
+    ).all();
+    removed.reverse_link_rows = linkRows.length;
+
+    // #2230 G2 — the concept's ingestion_log rows (dataprep keys
+    // per-concept progress by file_id == concept_id). The W8 repo-wide
+    // purge guards the SHARED-ID hazard (the same concept_id in another
+    // repo must keep its log); the per-concept purge reuses that guard.
+    const purgedLogs = await (
+      await db.query(aql`
+        LET shared = LENGTH(FOR m IN ${db.collection('okf_concepts_meta')}
+          FILTER m.repo_id != ${repo_id} AND m.concept_id == ${concept_id} RETURN 1)
+        FILTER shared == 0
+        FOR log IN ${db.collection('ingestion_log')}
+          FILTER log.file_id == ${concept_id}
+          REMOVE log IN ${db.collection('ingestion_log')}
+          RETURN OLD.file_id
+      `)
+    ).all();
+    removed.log_rows_purged = purgedLogs.length;
   } catch (err) {
     // Meta row is already gone (source of truth) — graph leftovers are
     // orphaned-but-harmless; log and succeed. Mirrors clearRepoConceptsAndGraph's
@@ -1473,14 +1510,26 @@ async function deleteConcept(repo_id, concept_id, opts = {}) {
   }
 
   try {
+    // #2230 G3 — requirement 4: the audit names WHO, WHEN, the concept id
+    // AND the repo's lifecycle state at deletion time. Read best-effort:
+    // the registry read failing must not fail an already-done delete.
+    let lifecycleState = null;
+    try {
+      const repo = await repositoryService.getById(repo_id).catch(() => null);
+      lifecycleState = (repo && (repo.lifecycle_state || repo.status)) || null;
+    } catch {
+      /* the audit still carries the sweep facts */
+    }
     await auditService.writeAudit({
       action: 'concept.delete',
       actor: (opts.actor && opts.actor.sub) || null,
       actor_name: (opts.actor && opts.actor.name) || null,
       repo_id,
       concept_id,
+      repo_lifecycle_state: lifecycleState,
       source_ip: (opts.actor && opts.actor.source_ip) || null,
-      description: 'Deleted concept "' + concept_id + '" with its meta row, indexed chunks and graph edges',
+      description:
+        'Deleted concept "' + concept_id + '" with its meta row, its graph content, its reverse links and its log rows',
       details: removed
     });
   } catch {

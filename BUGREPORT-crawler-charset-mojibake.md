@@ -1,0 +1,76 @@
+# Bug 4 — Crawler decodes every page as UTF-8, ignoring the response charset: windows-1251 sites crawl as U+FFFD mojibake
+
+**Component:** document-repository (`src/utils/crawler.js` fetch path) · **Severity:** high
+(content corruption at the point of capture — **unrecoverable downstream**) ·
+**Status:** fixed locally + deployed (patch below) · Found 2026-11-30 (Belarus demo)
+
+## Summary
+
+The crawl fetch uses axios with `responseType: 'text'`. In Node, axios always decodes
+the body with `responseEncoding` (default **utf8**) and **ignores the charset declared
+by the server** (both the `Content-Type` parameter and the HTML `<meta charset>`).
+Sites serving windows-1251 (typical for `.by` government sites — mfa.gov.by among
+them) therefore have every non-ASCII byte replaced with U+FFFD **at fetch time**.
+Cheerio → turndown → markdown → concept import → vector ingest all faithfully persist
+the destroyed text; no later stage can repair it because the original bytes are gone.
+
+## Evidence (byte-level, 2026-11-30)
+
+- Crawl source file in the document repository
+  (`1796015675506_e70ccbd2.md`, the full mfa.gov.by/en crawl, 1.17 MB):
+  **317 lines contain U+FFFD**, stored as the literal UTF-8 sequence `\xef\xbf\xbd` —
+  e.g. `Biala Podlaska (\xef\xbf\xbd…)` where the site renders Cyrillic
+  («Бяла Подляска»). Raw bytes inspected inside the container.
+- Contrast case isolates the cause: the president.gov.by/en crawl
+  (`1796009796454_b913f242.md`) is **0 lines with U+FFFD** — that site serves UTF-8,
+  the identical crawler handles it perfectly. Same tool, different charset, divergent
+  result ⇒ the decoder, not the sites.
+- Downstream state: **105 of 107** concepts in repo `mfa-gov-by-full-crawl`
+  contain U+FFFD in their stored bodies; the PII scan over that mojibake reports
+  "clean" (nothing recognizable to flag — a consequence, not a mitigation).
+  president (158 concepts) and tourism (92 concepts): 0 affected.
+
+## Root cause
+
+`src/utils/crawler.js`, fetch loop:
+
+```js
+const response = await axios.get(url, { headers, responseType: 'text', … });
+… return response;           // response.data = UTF-8-mangled string
+```
+
+Consumers (`crawlWorker` → `pageProcessor.js`: `cheerio.load(html)` →
+`turndownService.turndown(contentHtml)`) receive the already-mangled string.
+
+## Fix (applied locally, built + deployed 2026-11-30)
+
+1. `responseType: 'arraybuffer'` — fetch bytes, not pre-decoded text.
+2. New `decodeHtmlBody(buffer, contentType)`:
+   charset from the `Content-Type` parameter → else sniff `<meta charset>` from a
+   latin1 rendering of the first 2 KB → else UTF-8 default; decode via **iconv-lite**
+   (pure JS, added to package.json; missing-dependency and unknown-charset paths
+   degrade to utf8 with a warning, never throw into the crawl loop).
+3. Decode runs inside the fetch success path before `return response`, so every
+   downstream consumer sees proper text with no caller changes.
+
+Verified: decoder unit-checked for header-declared, meta-sniffed and default-UTF-8
+cases; rebuilt container loads the module, `iconv.encodingExists('windows-1251')`
+true, uploaded files intact (named volume).
+
+## Consequences / operations
+
+- **Existing mfa.gov.by crawl data is permanently damaged.** U+FFFD replaced the
+  original bytes at capture; no rescan/re-ingest can restore the Cyrillic. The repo
+  must be **re-crawled** (and concepts re-imported) with the fixed crawler. Note:
+  as of 2026-11-30 09:1x, egress from the deployment to mfa.gov.by (195.50.7.181:443)
+  is refused (`ECONNREFUSED`) — the site was reachable during the original crawl, so
+  this is a current network/firewall condition on the demo host; re-crawl once
+  egress is restored.
+- Same latent damage applies to any future windows-1251 source (president.gov.by RU
+  pages, likely most `.by` ministries).
+
+## Notes for upstream
+
+- `iconv-lite` is a new (pure-JS, no native build) dependency of document-repository.
+- The `responseType: 'stream'` path (line ~609, large binary downloads) is untouched —
+  binary files must stay bytes.

@@ -63,6 +63,71 @@ describe('GET /api/okf/repos (list)', () => {
   });
 });
 
+// #2193 + #2200 — the catalogue's VERSION.
+//
+// The dashboard's poll asks ONE question: "did the catalogue change?". A
+// validator over ONE page cannot answer it — that page's body says
+// nothing about the repositories on the other pages. So the poll asks for
+// the catalogue's marker (a hash over the WHOLE authorised set) and the
+// server stamps it as the response's validator: a revalidation carrying it
+// is answered 304, which is the answer "no repository changed".
+describe('GET /api/okf/repos (the catalogue version)', () => {
+  test('?catalogue_version=1 answers with the marker as the validator', async () => {
+    authScoped(['okf:t1:r1:read']);
+    repoService.catalogueVersion.mockResolvedValue({ catalogue_version: 'marker-hash' });
+    repoService.list.mockResolvedValue({ items: [{ repo_id: 'r1' }], next_cursor: null });
+    const res = await request(createApp()).get('/api/okf/repos?catalogue_version=1').set('Authorization', TOKEN);
+    expect(res.status).toBe(200);
+    expect(res.body.catalogue_version).toBe('marker-hash');
+    // WEAK on purpose: the marker identifies the CATALOGUE, not one
+    // representation of it (the same marker rides a first page of any
+    // limit, and those bodies differ).
+    expect(res.headers.etag).toBe('W/"marker-hash"');
+  });
+
+  test('a revalidation carrying the marker answers 304 — and NEVER fetches the page', async () => {
+    // The poll's cheap path: the marker alone answers the question, so an
+    // unchanged catalogue never pays for a page it will not read.
+    authScoped(['okf:t1:r1:read']);
+    repoService.catalogueVersion.mockResolvedValue({ catalogue_version: 'marker-hash' });
+    repoService.list.mockResolvedValue({ items: [{ repo_id: 'r1' }], next_cursor: null });
+    const res = await request(createApp())
+      .get('/api/okf/repos?catalogue_version=1')
+      .set('Authorization', TOKEN)
+      .set('If-None-Match', 'W/"marker-hash"');
+    expect(res.status).toBe(304);
+    expect(res.headers.etag).toBe('W/"marker-hash"');
+    expect(repoService.list).not.toHaveBeenCalled();
+  });
+
+  test('a STRENGTHENED revalidation still answers 304 — If-None-Match compares weakly', async () => {
+    // RFC 9110 §13.1.2: If-None-Match compares WEAKLY, so `W/"marker-hash"`
+    // and `"marker-hash"` name the same entity. An exact comparison would
+    // answer 200 here, and the poll would re-read the whole catalogue on
+    // every tick — the regression this poll exists to kill.
+    authScoped(['okf:t1:r1:read']);
+    repoService.catalogueVersion.mockResolvedValue({ catalogue_version: 'marker-hash' });
+    repoService.list.mockResolvedValue({ items: [{ repo_id: 'r1' }], next_cursor: null });
+    const res = await request(createApp())
+      .get('/api/okf/repos?catalogue_version=1')
+      .set('Authorization', TOKEN)
+      .set('If-None-Match', '"marker-hash"');
+    expect(res.status).toBe(304);
+    expect(repoService.list).not.toHaveBeenCalled();
+  });
+
+  test('without the flag the list is untouched — no marker, no version call', async () => {
+    // The wizard, the editor and the picker read this list too; none of
+    // them reads a set-wide marker, and none of them may pay for it.
+    authScoped(['okf:t1:r1:read']);
+    repoService.list.mockResolvedValue({ items: [{ repo_id: 'r1' }], next_cursor: null });
+    const res = await request(createApp()).get('/api/okf/repos').set('Authorization', TOKEN);
+    expect(res.status).toBe(200);
+    expect(repoService.catalogueVersion).not.toHaveBeenCalled();
+    expect(res.body.catalogue_version).toBeUndefined();
+  });
+});
+
 describe('POST /api/okf/repos (create)', () => {
   test('201 when tools-admin + valid body', async () => {
     authUser(['tools-admin']);

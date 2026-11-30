@@ -1,8 +1,8 @@
 flowchart LR
- A["Application<br/>signals"]:::channel --> C["OpenTelemetry<br/>Collector"]:::core
- C --> V[("VictoriaMetrics<br/>VictoriaLogs<br/>VictoriaTraces")]:::data
- V --> G["Grafana"]:::model
- class A step0
+ S["Document, crawl<br/>or bundle"]:::channel --> D["OKF draft"]:::core
+ D --> C["Curate and test<br/>draft routing"]:::core
+ C --> P["Approve and<br/>publish version"]:::model
+ P --> T[("Ingested and<br/>serving")]:::data
+ class S,D step0
  class C step1
- class V step2
- class G step3
+ class P,T step2

@@ -12,14 +12,23 @@ import { eventBus } from '../../eventBus';
 import notificationService from '@/services/notificationService';
 
 describe('the event bus', () => {
+  const events = [];
+  const listen = (event, handler) => {
+    eventBus.$on(event, handler);
+    events.push(event);
+  };
+
+  afterEach(() => {
+    for (const event of events) eventBus.$off(event);
+    events.length = 0;
+  });
+
   it('carries a notification from the service to a handler registered through the public path', () => {
     const handler = jest.fn();
-    eventBus.$on('notification:show', handler);
+    listen('notification:show', handler);
 
     notificationService.show('saved', 'info', 1500);
 
     expect(handler).toHaveBeenCalledWith({ message: 'saved', type: 'info', duration: 1500 });
-
-    eventBus.$off('notification:show', handler);
   });
 });

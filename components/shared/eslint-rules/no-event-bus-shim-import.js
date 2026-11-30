@@ -25,6 +25,11 @@
  * on require(), which the store uses inline. Non-literal specifiers
  * (variables, template literals) escape every spelling-based rule and are
  * accepted here too.
+ *
+ * Only the frontend's eslint.config.js enables this rule. It self-scopes by
+ * path, so wiring it into another component is inert until that component
+ * grows the same directory layout — enabling it "for consistency" elsewhere
+ * installs a silent no-op.
  */
 
 'use strict';

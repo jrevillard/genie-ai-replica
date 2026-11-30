@@ -21,7 +21,9 @@ LLM. The minimum for a 7B model is 16 GB. See
 
 ### 2. Can I run GENIE.AI fully air-gapped?
 
-Yes. Pull the 18 Docker images from the GitLab Container Registry, plus
+Yes. Pull the 18 Docker images from the GitLab Container Registry (21 tags:
+   the dataprep-arango, retriever-arango and reranker images also have a
+   `-slim` variant), plus
 `quay.io/keycloak/keycloak:26.8.2` (Keycloak runs from its upstream image
 rather than a GENIE.AI-built one), onto a machine with internet, copy them
 (`docker save` / `docker load`), and run the Compose stack on the

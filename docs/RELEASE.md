@@ -318,7 +318,9 @@ Docker tag summary:
 
 2. **Verify Docker images** in the
    [Container Registry](https://opensource.unicc.org/un/itu/genie-ai/container_registry).
-   All 18 images should have the `v2.1.0` tag.
+   All 18 images should have the `v2.1.0` tag — and the dataprep-arango,
+   retriever-arango and reranker repositories additionally `v2.1.0-slim`
+   (different digest): 21 image variants per release.
 
 3. **Verify the GitLab Release** at
    [Deploy → Releases](https://opensource.unicc.org/un/itu/genie-ai/-/releases).
@@ -545,6 +547,8 @@ Copy this checklist into the release MR or issue.
 
 - [ ] CI pipeline passed (lint → test → config → build → scan → promote → release)
 - [ ] All 18 Docker images tagged with the new version in Container Registry
+      (plus the 3 `-slim` variants on dataprep-arango, retriever-arango and
+      reranker)
 - [ ] GitLab Release created with changelog content and the SBOM bundle link
 - [ ] `latest` Docker tag updated (stable releases only — skip for pre-releases)
 - [ ] Dry-run deployment with the new tag succeeds

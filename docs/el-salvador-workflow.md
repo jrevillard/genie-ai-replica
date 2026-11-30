@@ -291,7 +291,8 @@ There are **two scopes** of tag control when deploying via `--extra-vars`.
 
 #### Global tag (`genie_ai_image_tag`)
 
-All 18 images share this tag. Use when validating a full dev branch
+All 18 images share this tag (the 3 slim-capable ones carry the same tag
+suffixed `-slim`). Use when validating a full dev branch
 end-to-end:
 
 ```bash

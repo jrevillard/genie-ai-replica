@@ -20,9 +20,13 @@ const TREE_FETCH_TIMEOUT_MS = 15000;
  * create/update endpoints.
  *
  * A payload without a translations array is returned untouched: the backend
- * treats an omitted field as "leave the existing translations untouched" and
- * an empty array as clear-all. A row in any other shape is rejected by the
- * backend with a 400 naming the keys it received.
+ * treats an omitted field as "leave the existing translations untouched".
+ * An empty array is a MERGE (there is no row to write) — the rows the
+ * payload does not carry are removed only when the payload asks for it with
+ * `replaceTranslations: true` (#2226), which the hierarchy editor sends
+ * only when the curator deleted a language the form had loaded. A row in
+ * any other shape is rejected by the backend with a 400 naming the keys it
+ * received.
  * @param {Object} payload - { nameEN, translations: [{lang, text}] }.
  * @returns {Object} The wire payload with {languageCode, translation} rows.
  */

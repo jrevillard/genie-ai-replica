@@ -15,6 +15,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The publish dialog’s personal-data verdict no longer goes stale when a scan completes** (#2227, seen on a
+  REAL publish 2026-11-30: 107 pages, the server had already scanned them clean, and the banner still said
+  "Not scanned — 107 page(s) never scanned"). The banner computed its verdict from a concept list read
+  **once, at dialog-open**, and from a repository row that the dashboard’s publish-ask holds as a
+  **snapshot** — so a scan that finished while the dialog was open left the banner on the pre-scan
+  verdict: a false UNKNOWN on a clean repository. The verdict now reads the **live** row (the
+  store’s, not the snapshot) and re-reads the concept list when the scan completes; the store
+  invalidates the cached concept list on a completion, so every consumer of it — the banner, the
+  editor’s concept list, the flagged-pages count — stops reading the pre-scan states. The banner
+  says it is checking in the window between the completion and the fresh read landing: it never renders
+  "no personal data was found" from an empty list.
+
 - **The RAGAS repo picker renders the whole catalogue — no 25-checkbox cap, no missing current repo** (#2200, seen live 2026-11-26 on a 33-repo venue: 25 checkboxes, and the open repository not among them while its id rode the selection invisibly). Three fixes: the silent `.slice(0, 25)` is gone — every fetched repo renders as a checkbox in a scroll-bound list; the current repo is injected at the top of the choices (badged 'current', checkbox disabled as before) whenever the store list omits it, and the mandatory selection is re-asserted after the load resolves (the seed ran before the load — a mid-load clear used to strand it); and `repoOkfService.list()` now follows `next_cursor` at limit=100 with a hard page cap (LIST_PAGE_CAP = 20 → a ~2,000-repo ceiling) that `console.warn`s when hit — past 50 repositories the drops happened upstream of the panel, at the store's first page. The same pattern the okf-server conformance controller already uses.
 
 - **Wire-citations no longer silently no-ops on a title hijack** (#2198, live 2026-11-26: three clicks, three HTTP 200s, zero Sources pages). The wire query's projection carried NO `is_index`, so the hub-detection guard `!r.is_index` was vacuously true for every row — and the title branch was a SUBSTRING match, so an index titled **"28-living-reference"** was "found" as the Sources hub, generation never ran, and the response rode back as bare success (`wired: 0`). Three fixes: the projection carries `is_index`; the title branch requires it explicitly false and matches **exactly** (`Sources`/`Citations`/`References`), never a substring; and the response now distinguishes its outcomes — `generated` / `using_existing` (with the alias page named) / `wired` / `nothing_to_do` — rendered honestly in the Validate step. UI strings in all 14 locales.

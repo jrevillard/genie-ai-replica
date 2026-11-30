@@ -24,7 +24,7 @@
           :class="brandWordmarkClass"
           data-test-id="nav-brand-name"
           :data-wordmark="brandWordmarkClass ? 'true' : 'false'"
-          >{{ config.app.title }}</router-link
+          >{{ resolveConfigText(config.app.title, $i18n.locale) }}</router-link
         >
 
         <!-- Mobile controls - Only shown on mobile devices -->
@@ -333,6 +333,7 @@
 import LanguageSelector from '@/components/LanguageSelector.vue';
 import DsButton from './ds/Button.vue';
 import { mapGetters } from 'vuex';
+import { resolveConfigText } from '@/utils/configResolver';
 
 export default {
   name: 'NavBarComponent',
@@ -385,6 +386,7 @@ export default {
   beforeUnmount() {},
 
   methods: {
+    resolveConfigText,
     //Logout handler — delegates to Vuex store (keycloakAuthService handles Keycloak redirect)
     async handleLogout() {
       try {

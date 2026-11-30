@@ -3655,6 +3655,17 @@ export default {
       }
     },
     ragas: {
+      repos: {
+        reason: {
+          not_ingested: 'Non ingéré — publiez-le et laissez l’ingestion se terminer',
+          not_in_carrier: 'Hors du porteur de ce contexte'
+        },
+        note: {
+          no_head: 'Pas encore de tête vectorisée',
+          serving: 'En service — retirez-le d’abord pour une mesure stable'
+        },
+        currentUnavailable: 'Le dépôt courant ne peut pas être mesuré'
+      },
       grounding: {
         note: '{kept} questions sur {requested} ancrées — {discarded} n’ont pas pu être rattachées au corpus évalué (relance : {rounds} tour(s))'
       },

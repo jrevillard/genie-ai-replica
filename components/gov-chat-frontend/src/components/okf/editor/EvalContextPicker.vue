@@ -29,7 +29,7 @@
       size="sm"
       :disabled="disabled"
       :placeholder="translate('okf.testingLab.contexts.pickerNone', 'No context — the whole deployment')"
-      @update:model-value="$emit('update:modelValue', $event)"
+      @update:model-value="onPick($event)"
     >
       <option v-for="c in contexts" :key="c._key" :value="c._key">{{ label(c) }}</option>
     </DsSelect>
@@ -60,7 +60,7 @@ export default {
       default: 'okf-evalctx-picker'
     }
   },
-  emits: ['update:modelValue'],
+  emits: ['update:modelValue', 'carrier'],
   data() {
     return {
       contexts: [],
@@ -75,9 +75,27 @@ export default {
       this.error = '';
       try {
         this.contexts = await evalContextService.listContexts();
+        this.emitCarrier();
       } catch (err) {
         this.error = this.errorText(err, 'the contexts could not be read');
       }
+    },
+
+    /** #2202 — the CARRIER of the selected context, as repository ids. The
+     *  picker already holds the catalogue; the consumer (the RAGAS repo
+     *  picker) needs the ids to say "this repository is not in this
+     *  context's carrier" — the reach facts expose only the count, and a
+     *  pick outside the carrier is not measured at all (the server
+     *  REPLACES the caller's picks with the carrier's). */
+    emitCarrier() {
+      const selected = this.contexts.find((c) => c && c._key === this.modelValue);
+      this.$emit('carrier', selected ? this.contextCarrierIds(selected) : []);
+    },
+    onPick(value) {
+      this.$emit('update:modelValue', value);
+      // The carrier of the NEW selection — the ids, not the old ones.
+      const selected = this.contexts.find((c) => c && c._key === value);
+      this.$emit('carrier', selected ? this.contextCarrierIds(selected) : []);
     },
 
     /** "ministry-a readers — v2 · 13 repositories": the name, the version

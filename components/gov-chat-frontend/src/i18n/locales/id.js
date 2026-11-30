@@ -3619,6 +3619,17 @@ export default {
       }
     },
     ragas: {
+      repos: {
+        reason: {
+          not_ingested: 'Belum diindeks — terbitkan dan biarkan prosesnya selesai',
+          not_in_carrier: 'Bukan bagian dari carrier konteks ini'
+        },
+        note: {
+          no_head: 'Belum ada head vektor',
+          serving: 'Sedang melayani — tarik dulu untuk pengukuran yang stabil'
+        },
+        currentUnavailable: 'Repositori saat ini tidak dapat diukur'
+      },
       grounding: {
         note: '{kept} dari {requested} pertanyaan ditanamkan — {discarded} tidak dapat dikaitkan ke korpus yang dievaluasi (minta ulang {rounds} putaran)'
       },

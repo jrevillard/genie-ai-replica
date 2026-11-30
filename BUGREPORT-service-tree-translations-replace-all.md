@@ -123,3 +123,15 @@ Make deletion explicit; make shrinking loud. Pick at least one:
 - Add a regression test: partial-array PUT must not reduce stored
   language coverage (or must require the explicit replace flag).
 - Consider a `updatedAt/updatedBy` on translation rows for forensic value.
+
+## Resolution (2026-12-01, updated)
+
+**Fixed upstream as #2226** — `fa2d4b55 fix(admin): the hierarchy
+translations write merges by default (#2226)`, merged into
+`release/belarus` in `9738ba87`. The root cause is closed: writes merge
+by default; `replaceTranslations: true` is now the only way to remove a
+language, it must name the full replacement array, the create path
+strips the flag entirely, and the admin UI + serviceTreeService send
+merges. Our incident fix (manual restore of the 14-language matrix,
+see below) stands as the repaired data; no code of ours to drop. The
+14-language trees verified complete in all categories/services today.

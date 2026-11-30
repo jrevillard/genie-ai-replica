@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The Studio's long operations now surface app-level wait state** (#2195). During a curation session on a 10k-concept repository the UI repeatedly locked with no in-app affordance — the browser's native busy state did work the app should do, and the only progress bar that existed needed the very main thread the work saturated, so it rendered late or never. A new operation-wait registry (`operationWaitService`) plus an overlay mounted in the AdminDashboard (the OKF Studio is a dashboard tab) now carries every long Studio operation: the 10k-row concept-list crawl (with live `{done}/{total}` progress), the repos-list load, the 1.6 MB editor-graph links fetch, RAGAS benchmark generation (cancellable — the overlay's Cancel drives the real server cancel path, not a fake affordance), topic-link run starts, and dashboard-list loads. The registry is deliberately Vue-free: the overlay renders off the reactive data path the operation feeds, so a saturated main thread cannot wedge the wait UI through the operation's own reactivity. Operations that lack a real abort path are registered non-cancellable — a Cancel button that does not cancel the work would be the fake affordance this exists to kill (the concept-list abort lands with #2188's parallel page fetch). Store-level registrations carry i18n keys the overlay translates (the store has no translate context). UI strings in all 14 locales.
 
 ### Fixed
+
+- **Fixed** the crawler decoding every page as UTF-8 regardless of the server's charset: windows-1251 sites crawled as U+FFFD mojibake at fetch time (mfa.gov.by: 317 crawl lines, 105 of 107 stored concepts damaged). The fetch now gets bytes and decodes once, honoring the Content-Type charset, then an HTML `<meta charset>`, then UTF-8; unknown charsets degrade to UTF-8 with a warning instead of throwing. Existing crawl data from non-UTF-8 sites is permanently damaged — re-crawl required.
 - **The unscoped head-suite generation no longer fails with a 500** (#2225, seen live 2026-11-30: every test-suite generation that runs WITHOUT an evaluation context answered `ArangoError: bind parameter 'ids' was not declared in the query`, and the generation aborted). The sibling scan builds its AQL conditionally — the `@ids` filter is in the text only for a scoped scan — and bound the `ids` variable unconditionally; ArangoDB refuses a bound variable the query never declares. The variable is now bound exactly when the filter is there, so the unscoped path (a suite minted straight from a repository) generates again. The scoped path is unchanged.
 
 - **The publish dialog’s personal-data verdict no longer goes stale when a scan completes** (#2227, seen on a
@@ -736,7 +738,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are 2048 (Compose, T4) and 8192 (RTX 6000), whose char budgets stay far
   below it, so no shipped configuration saw the refusal. (#1241, !657)
 
-  instead of shipping with the trust-all TLS client armed.** Both flavors set
+  instead of shipping with the trust-all TLS client armed.\*\* Both flavors set
   `allowInsecureConnections` for local development; a release build resolving
   one of them was either broken (localhost endpoints) or — with `DEV_SERVER`
   repointed — a working app that accepts any certificate. In release mode

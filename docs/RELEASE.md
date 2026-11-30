@@ -53,9 +53,11 @@ See [Section 5 — Pre-releases](#5-pre-releases).
 
 ### What Gets Versioned
 
-The **only deliverable** is the set of Docker images. Each Git tag produces
-18 Docker images tagged with the version number in the
-[GitLab Container Registry](https://opensource.unicc.org/un/itu/genie-ai/container_registry).
+The deliverables are the set of Docker images and the SBOM bundle. Each Git
+tag produces 18 Docker images tagged with the version number in the
+[GitLab Container Registry](https://opensource.unicc.org/un/itu/genie-ai/container_registry). The same tag also publishes the SBOM bundle
+(`genie-ai-sbom-vX.Y.Z.tar.gz` and its `.sha256`) as a generic package that
+does not expire, linked from the GitLab Release.
 
 Component-level versions in `package.json`, `pyproject.toml`, and `pubspec.yaml` are
 **informational only** — nothing is published to npm, PyPI, or pub.dev.

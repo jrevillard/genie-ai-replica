@@ -1636,10 +1636,6 @@ container_scanning:
       # Every promote:IMAGE job writes the same two file names, so each copy
       # goes under its image's name (the slim variant keeps its suffix).
       mkdir -p sbom
-      # A retry of this job starts in a reused workspace: drop the gap marker
-      # a previous attempt may have written, then write it back only if the
-      # SBOM is still absent.
-      rm -f "sbom/${IMAGE_NAME}${TAG_SUFFIX:-}.MISSING"
       cp gl-container-scanning-report.json "sbom/${IMAGE_NAME}${TAG_SUFFIX:-}.container-scanning.json"
       if [ -n "$SBOM_FILE" ] && [ -f "$SBOM_FILE" ]; then
         cp "$SBOM_FILE" "sbom/${IMAGE_NAME}${TAG_SUFFIX:-}.cdx.json"
@@ -3726,22 +3722,33 @@ release:create:
       if ! ls sbom/*.json > /dev/null 2>&1; then
         echo "WARN: no sbom/ artifacts — build/scan/promote did not run; creating the release without the SBOM bundle (its asset link will not resolve)"
       else
-        (cd sbom && sha256sum *.json > SHA256SUMS)
-        tar -czf "$BUNDLE" -C sbom .
-        echo "Bundle sha256: $(sha256sum "$BUNDLE" | awk '{print $1}')"
-        # Generic packages accept duplicate uploads by default (HTTP 201 — a
-        # 409 only when an Owner turns duplicates off): a retried job
-        # re-publishes the same archive, and a re-pushed tag publishes the
-        # new bundle at the same URL — the copy of record follows the tag.
-        STATUS=$(curl --silent --output /dev/null --write-out '%{http_code}' \
-          --retry 3 --retry-delay 5 --connect-timeout 15 --max-time 600 \
-          --request PUT --user "gitlab-ci-token:${CI_JOB_TOKEN}" \
-          --upload-file "$BUNDLE" "$URL")
-        case "$STATUS" in
-          200|201) echo "SBOM bundle published: ${URL} (HTTP ${STATUS})" ;;
-          409) echo "WARN: the settings reject duplicate uploads — HTTP 409, the existing archive at the URL was NOT updated; the release link serves the previous bundle" ;;
-          *) echo "SBOM bundle publish failed (HTTP ${STATUS})"; exit 1 ;;
-        esac
+        # SHA256SUMS covers every per-image file, gap markers included.
+        (cd sbom && ls genie-ai-* | sort | xargs sha256sum > SHA256SUMS)
+        # The archive unpacks into its own top-level directory (an auditor
+        # extracting it in a busy cwd does not get 40 loose files).
+        STAGE="genie-ai-sbom-${CI_COMMIT_TAG}"
+        mkdir "$STAGE" && cp sbom/* "$STAGE"/
+        tar -czf "$BUNDLE" "$STAGE"
+        sha256sum "$BUNDLE" > "${BUNDLE}.sha256"
+        # Generic packages accept duplicate uploads by default (HTTP 201): a
+        # retried job re-publishes the same archive, and a re-pushed tag
+        # re-publishes the new bundle at the same URL — the copy of record
+        # follows the tag. A 409 only fires when an Owner disables
+        # duplicates: the URL would then keep serving the previous archive,
+        # which is a wrong-SBOM release — fail loud, not publish.
+        put() {
+          STATUS=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            --retry 3 --retry-delay 5 --connect-timeout 15 --max-time 600 \
+            --request PUT --user "gitlab-ci-token:${CI_JOB_TOKEN}" \
+            --upload-file "$1" "$2") || STATUS=000
+          case "$STATUS" in
+            200|201) echo "published $1 (HTTP ${STATUS})" ;;
+            409) echo "SBOM upload failed for $1 (HTTP 409 — duplicates disabled, the existing file at the URL was kept); delete the stale package file or re-enable duplicates, then retry"; exit 1 ;;
+            *) echo "SBOM upload failed for $1 (HTTP ${STATUS})"; exit 1 ;;
+          esac
+        }
+        put "$BUNDLE" "$URL"
+        put "${BUNDLE}.sha256" "${URL}.sha256"
       fi
     - echo "GitLab Release created for ${CI_COMMIT_TAG}."
   release:
@@ -3753,6 +3760,8 @@ release:create:
         # expands CI variables and cannot see the script's own variables.
         - name: SBOM bundle (CycloneDX SBOM and container-scanning report per image)
           url: '${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/genie-ai-sbom/${CI_COMMIT_TAG}/genie-ai-sbom-${CI_COMMIT_TAG}.tar.gz'
+        - name: SBOM bundle checksum (sha256)
+          url: '${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/genie-ai-sbom/${CI_COMMIT_TAG}/genie-ai-sbom-${CI_COMMIT_TAG}.tar.gz.sha256'
   rules:
     - if: '$CI_COMMIT_TAG =~ /^v/'
 

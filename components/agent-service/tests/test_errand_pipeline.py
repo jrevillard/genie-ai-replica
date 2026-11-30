@@ -242,6 +242,16 @@ def test_the_resume_dispatches_the_write_once_and_confirms_by_reading(tmp_path):
         assert "pause_requested" not in kinds
         started = [event.payload["name"] for event in events if event.kind.value == "tool_call_started"]
         assert started == ["book_slot", "get_appointment"]
+        # The DELIVERED answer is the confirm step's settled fact — the
+        # governance insufficiency gate (an empty retrieval ledger) must not
+        # swallow the pipeline's declared output behind the standard
+        # message. MUTATION GATE: dropping PipelineDriver's
+        # delivers_declared_output declaration reds THIS pin (the resumed
+        # segment's ledger retrieval-empty → text replaced) while the
+        # tool-call and event-kind pins above stay green — the
+        # end-to-end delivery contract on the REAL wiring.
+        [answer] = [event.payload["text"] for event in events if event.kind.value == "text_message_content"]
+        assert answer.startswith('{"booked": true')
 
     asyncio.run(_scenario())
 

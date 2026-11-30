@@ -55,6 +55,7 @@ class _ScriptedRuntime:
     """A runtime that returns what the suite hands it, and nothing else."""
 
     runtime_id = "scripted-guarantees"
+    delivers_declared_output = False
 
     def __init__(self, result=None, raises: Exception | None = None) -> None:
         self._result = result

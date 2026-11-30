@@ -80,12 +80,12 @@ class PipelineDriver:
 
     # The pipeline's answer is its declared final step's output — the driver
     # delivers what the steps produced (the errand's confirm verdict, a TOOL
-    # fact), never a drafted RAG answer. The simple run's mechanical
-    # insufficiency gate (an empty evidence ledger replaces the draft) does
-    # not own this text: a resumed segment's ledger is honestly empty and the
-    # gate must not swallow the settled fact behind the standard message. The
-    # verdict still rides the delivered text — unverified on an empty ledger,
-    # the honest marking; verification degrades, it never fabricates grounding.
+    # fact), never a drafted RAG answer. The insufficiency gate in
+    # governed_run skips on this flag — the full rationale (a resumed
+    # segment's ledger holds no citable RETRIEVALS, and the gate must not
+    # swallow the settled fact behind the standard message) lives at the
+    # consumer. The verdict still rides the delivered text — unverified on
+    # the empty ledger, the honest marking.
     delivers_declared_output = True
 
     def __init__(self, pipeline: PipelineSpec, executors: dict, resume: PipelineResume | None = None) -> None:

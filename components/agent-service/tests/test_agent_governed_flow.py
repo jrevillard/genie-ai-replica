@@ -167,6 +167,10 @@ def test_a_pipeline_runtime_delivers_its_declared_output_past_the_gate():
         "required": True,
         "reasons": [REASON_NO_SUCCESSFUL_RETRIEVAL],
     }
+    # The bypass never silences verification: the delivered text is marked
+    # like the simple run's insufficiency — a successful answer type,
+    # unverified, never marked.
+    assert verdict["marking"] == {"required": False, "reason": None}
 
 
 def test_the_real_pipeline_driver_declares_its_output_delivery():

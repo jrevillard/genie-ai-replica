@@ -51,6 +51,15 @@ class SimpleResumeRuntime:
     """The resumed segment's runtime identity — it rides the execution
     version record, so a run is attributable to the shape that served it."""
 
+    delivers_declared_output = False
+    """The resumed simple segment's answer is the WRAPPED loop's draft —
+    the model answers from the settled tool results as prior context, it
+    does not deliver a declared product. The insufficiency gate keeps
+    owning this text (the executed dispatch is not a retrieval, so the
+    ledger stays retrieval-empty; whether a settled tool fact should
+    discharge the gate is the follow-up question, not this declaration's
+    answer)."""
+
     def __init__(
         self, continuation: Continuation, decisions: tuple[PauseDecision, ...], runtime: RuntimeDriver
     ) -> None:

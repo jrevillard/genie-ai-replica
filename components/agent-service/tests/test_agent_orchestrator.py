@@ -596,6 +596,7 @@ class _CustomRuntime:
     """A runtime of the suite's own, over the seam's port."""
 
     runtime_id = "custom-runtime-under-test"
+    delivers_declared_output = False
 
     def __init__(self) -> None:
         self.calls = 0

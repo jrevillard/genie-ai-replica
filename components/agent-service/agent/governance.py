@@ -147,7 +147,7 @@ async def governed_run(
             # Time-to-first-chunk never absorbs the judge latency.
             if (
                 verifier is not None
-                and not getattr(runtime, "delivers_declared_output", False)
+                and not runtime.delivers_declared_output
                 and verifier.insufficiency_decision()["required"]
             ):
                 text = INSUFFICIENCY_RESPONSE

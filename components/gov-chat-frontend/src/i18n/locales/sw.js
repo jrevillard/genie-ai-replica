@@ -3627,7 +3627,14 @@ export default {
           no_head: 'Hakuna kichwa cha vector',
           serving: 'Inahudumia — iondoe kwanza ili kupima thabiti'
         },
-        currentUnavailable: 'Hakiki hazina hawezi kupimwa'
+        currentUnavailable: 'Hakiki hazina hawezi kupimwa',
+        carrierDerived: 'Uteuzi hofuata carrier ya muktadha huu ({n} hazina). Kubadilisha muktadha hubadilisha upya.',
+        currentOutOfCarrier:
+          'Hazina hii haiko katika carrier ya muktadha uliochaguliwa — kupima kwingine kujenga mkusanyiko ambao muktadha hauatai.',
+        carrierUnmeasurable:
+          'Carrier ya muktadha huu inataa hazina isiyopimika — chapisha na acha kuingizaji ukamilike, au chagua muktadha ambaye carrier yake inaweza kupimwa.',
+        carrierEmpty:
+          'Carrier ya muktadha huu hana hazina inayopimika — chapisha na acha kuingizaji ukamilike, au kipea muktadha ruhusa ya kufikia hazina inayohudumia.'
       },
       grounding: {
         note: 'maswali {kept} kati ya {requested} yamegundwa — {discarded} hayakuweza kuhusishwa na mkusanyiko uliopimwa (kombora tena: {rounds})'

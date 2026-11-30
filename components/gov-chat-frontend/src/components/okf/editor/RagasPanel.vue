@@ -75,6 +75,7 @@
             type="checkbox"
             :value="r.repo_id"
             :disabled="r.repo_id === (repo && repo.repo_id) || generateBusy || !repoAvailable(r)"
+            @change="onRepoSelectionChange"
           />
           <span>{{ r.name }}</span>
           <DsPill v-if="r.repo_id === (repo && repo.repo_id)" variant="accent">{{
@@ -188,13 +189,22 @@
           v-model="contextId"
           input-id="okf-ragas-context"
           :disabled="generateBusy"
-          @carrier="carrierRepoIds = $event"
+          @carrier="onCarrier"
         />
+        <span v-if="contextId" class="okf-ragas__muted" data-test-id="ragas-carrier-hint">
+          {{
+            translate(
+              'okf.ragas.repos.carrierDerived',
+              'The selection follows this context’s carrier ({n} repositories). Changing the context re-derives it.',
+              { n: carrierRepoIds.length }
+            )
+          }}
+        </span>
         <DsButton
           v-if="!readOnly"
           variant="primary"
           small
-          :disabled="generateBusy || !selectedRepoIds.length || !!currentRepoUnavailable"
+          :disabled="generateBusy || !!generationBlockedReason"
           @click="onGenerate"
         >
           {{ translate('okf.ragas.generate.button', 'Generate') }}
@@ -204,8 +214,51 @@
              checkbox is disabled (the subject of the measurement is never
              a choice), so a disabled Generate is the ONLY honest answer —
              the alternative is a 409 the operator cannot act on. -->
-        <span v-if="currentRepoUnavailable" class="okf-ragas__repo-reason" data-test-id="ragas-current-unavailable">
+        <span
+          v-if="generationBlockedReasons.includes('current_unavailable')"
+          class="okf-ragas__repo-reason"
+          data-test-id="ragas-current-unavailable"
+        >
           {{ translate('okf.ragas.repos.currentUnavailable', 'The current repository cannot be measured') }}
+        </span>
+        <!-- #2201 — the CARRIER reasons. Each one is a refusal the server
+             would answer with a 409 the operator cannot act on, so the
+             panel says it BEFORE the click. -->
+        <span
+          v-if="generationBlockedReasons.includes('current_out_of_carrier')"
+          class="okf-ragas__repo-reason"
+          data-test-id="ragas-current-out-of-carrier"
+        >
+          {{
+            translate(
+              'okf.ragas.repos.currentOutOfCarrier',
+              'This repository is not in the selected context’s carrier — the measurement would cover a corpus the context does not name.'
+            )
+          }}
+        </span>
+        <span
+          v-if="generationBlockedReasons.includes('carrier_unmeasurable')"
+          class="okf-ragas__repo-reason"
+          data-test-id="ragas-carrier-unmeasurable"
+        >
+          {{
+            translate(
+              'okf.ragas.repos.carrierUnmeasurable',
+              'This context’s carrier names a repository that cannot be measured — publish it and let the drain finish, or pick a context whose carrier is measurable.'
+            )
+          }}
+        </span>
+        <span
+          v-if="generationBlockedReasons.includes('carrier_empty')"
+          class="okf-ragas__repo-reason"
+          data-test-id="ragas-carrier-empty"
+        >
+          {{
+            translate(
+              'okf.ragas.repos.carrierEmpty',
+              'This context’s carrier has no measurable repository — publish it and let the drain finish, or grant the context access to a serving repository.'
+            )
+          }}
         </span>
         <DsSpinner v-if="generateBusy" size="sm">
           {{ translate('okf.ragas.generate.working', 'Generating — this takes minutes…') }}
@@ -1081,6 +1134,10 @@ export default {
       // a background loadSuite re-seeded the 4 defaults mid-dialog, and the
       // run scored 4 — the judge-picker bug family, metrics edition).
       metricsTouched: false,
+      // #2201 — the operator has hand-picked the repositories. A manual
+      // override survives a background load; only an EXPLICIT context
+      // change re-derives the selection (and drops the override).
+      selectionTouched: false,
       suite: null,
       runDoc: null,
       runHistory: [],
@@ -1143,7 +1200,91 @@ export default {
       const currentId = this.repo && this.repo.repo_id;
       if (!currentId) return null;
       const row = this.repoChoices.find((r) => r.repo_id === currentId);
-      return row ? this.repoReason(row) : null;
+      if (!row) return null;
+      // The SERVER's own verdict — NOT the carrier rule: a repository
+      // outside the carrier has its own line (#2201), and folding the two
+      // together made the panel say "cannot be measured" about a
+      // repository that measures perfectly well.
+      return row.available === false ? row.reason || null : null;
+    },
+    /**
+     * #2201 — the CARRIER repositories that cannot be measured.
+     *
+     * With a context bound the server MEASURES the carrier (the caller's
+     * list never widens it), so a carrier repository that cannot be
+     * measured refuses the WHOLE generation — the panel says so before
+     * the click instead of letting the operator meet the 409.
+     */
+    carrierUnmeasurableIds() {
+      if (!this.carrierRepoIds.length) return [];
+      const byId = new Map(this.repoChoices.map((r) => [r.repo_id, r]));
+      return this.carrierRepoIds.filter((id) => {
+        const row = byId.get(id);
+        return row && row.available === false;
+      });
+    },
+    /**
+     * #2201 — the CARRIER's MEASURABLE repositories: the ids the bound
+     * context names, minus the ones the server says cannot be measured.
+     *
+     * The server MEASURES the carrier when a context is bound (the
+     * caller's list never widens it), so this set — not the operator's
+     * checkbox list — is what the corpus will be.
+     */
+    carrierAvailableIds() {
+      if (!this.carrierRepoIds.length) return [];
+      const measurable = new Set(this.repoChoices.filter((r) => r.available).map((r) => r.repo_id));
+      return this.carrierRepoIds.filter((id) => measurable.has(id));
+    },
+    /**
+     * #2201 — the selection a context change DERIVES: the carrier's
+     * measurable repositories, plus the repository UNDER TEST (the suite's
+     * attribution anchor — it is never a choice, but it is always the
+     * subject of the measurement).
+     */
+    contextDerivedSelection() {
+      const currentId = this.repo && this.repo.repo_id;
+      const ids = this.carrierAvailableIds.filter((id) => id !== currentId);
+      if (currentId) ids.unshift(currentId);
+      return ids;
+    },
+    /**
+     * #2201 — WHY the generation cannot proceed right now — every reason,
+     * in the order they bite.
+     *
+     * Each one is a refusal the server would otherwise answer with a 409
+     * the operator cannot act on:
+     *   current_unavailable    — the subject cannot be measured (#2202);
+     *   current_out_of_carrier — the subject is not in the bound context's
+     *                            carrier, so the server refuses the whole
+     *                            run (409 UNDER_TEST_OUT_OF_CARRIER);
+     *   carrier_unmeasurable   — the carrier names a repository that
+     *                            cannot be measured, and the corpus IS the
+     *                            carrier (409 RAGAS_REPO_UNAVAILABLE);
+     *   carrier_empty         — the carrier names no MEASURABLE
+     *                            repository at all;
+     *   no_selection          — nothing is picked at all.
+     *
+     * They are a LIST, not one code: an operator can be wrong in more
+     * than one way, and each fact gets its own sentence.
+     */
+    generationBlockedReasons() {
+      const reasons = [];
+      if (this.currentRepoUnavailable) reasons.push('current_unavailable');
+      if (this.contextId) {
+        const currentId = this.repo && this.repo.repo_id;
+        if (currentId && this.carrierRepoIds.length && !this.carrierRepoIds.includes(currentId)) {
+          reasons.push('current_out_of_carrier');
+        }
+        if (this.carrierUnmeasurableIds.length) reasons.push('carrier_unmeasurable');
+        if (this.carrierRepoIds.length && !this.carrierAvailableIds.length) reasons.push('carrier_empty');
+      }
+      if (!reasons.length && !this.selectedRepoIds.length) reasons.push('no_selection');
+      return reasons;
+    },
+    /** The FIRST reason — the one that decides the Generate button. */
+    generationBlockedReason() {
+      return this.generationBlockedReasons[0] || null;
     },
     /** DsDialog emits the action KEY (RepoEditor's piiBulkAsk discipline). */
     runDeleteActions() {
@@ -1732,6 +1873,21 @@ export default {
         this.resetSuiteRecords();
       }
     },
+    /**
+     * #2201 — an EXPLICIT context change RE-DERIVES the repository
+     * selection: the new context's carrier, minus what cannot be measured,
+     * plus the repository under test.
+     *
+     * The operator's manual override survives until this moment — the
+     * issue's rule, made explicit rather than silent: a hand-picked
+     * selection is the operator's, but it cannot outlive the context it
+     * was made under (the server measures the carrier, so a stale manual
+     * list would disagree with what is actually measured).
+     */
+    contextId(next, prev) {
+      if (next === prev) return;
+      this.applyContextSelection({ force: true });
+    },
     /** A pick the dropdown cannot DISPLAY must never travel with the
      * request (live 2026-10-21): the run went to a personal MiniMax key
      * while the panel showed "Deployment default" — the active GLM config
@@ -2165,6 +2321,34 @@ export default {
     repoAvailable(r) {
       return !this.repoReason(r);
     },
+    /**
+     * #2201 — the CARRIER of the bound context, as the picker reports it.
+     *
+     * The derivation is NOT done here: the carrier arrives before the
+     * context id does (the picker emits the carrier, then the model
+     * update), so deriving here would use the PREVIOUS context's carrier.
+     * The context watcher derives, once the new id is in.
+     */
+    onCarrier(ids) {
+      this.carrierRepoIds = Array.isArray(ids) ? ids : [];
+    },
+    /**
+     * #2201 — derive the selection from the bound context's carrier.
+     *
+     * A manual override is the operator's and survives a background load;
+     * only an EXPLICIT context change (force) re-derives and drops it.
+     *
+     * @param {{force?: boolean}} [opts]
+     */
+    applyContextSelection(opts = {}) {
+      if (this.selectionTouched && !opts.force) return;
+      this.selectedRepoIds = this.contextDerivedSelection;
+      if (opts.force) this.selectionTouched = false;
+    },
+    /** #2201 — the operator hand-picked a repository. */
+    onRepoSelectionChange() {
+      this.selectionTouched = true;
+    },
     async loadRepoChoices() {
       const res = await this.$store.dispatch('okf/fetchRepos', { silent: true }).catch(() => null);
       const repos = (res && res.ok && res.repos) || [];
@@ -2218,6 +2402,12 @@ export default {
       const measurable = new Set(choices.filter((r) => r.available).map((r) => r.repo_id));
       const kept = this.selectedRepoIds.filter((id) => id === currentId || measurable.has(id));
       if (kept.length !== this.selectedRepoIds.length) this.selectedRepoIds = kept;
+      // #2201 — the carrier's intersection needs the CHOICES: they are what
+      // says which carrier repositories can be measured. They land after
+      // the seed (the mount seeds before this await), so the derived
+      // selection is (re-)derived here — unless the operator has since
+      // picked by hand, which a background load must not undo.
+      this.applyContextSelection();
     },
     async loadLatest() {
       const res = await this.$store.dispatch('okf/ragasListRuns', {

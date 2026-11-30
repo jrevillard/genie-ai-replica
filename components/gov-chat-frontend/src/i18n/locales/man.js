@@ -3578,7 +3578,13 @@ export default {
           no_head: 'head ndone',
           serving: 'e serving — tekamiso laata nɔ ye, a retract ka'
         },
-        currentUnavailable: 'repo tani tehi kene kelen'
+        currentUnavailable: 'repo tani tehi kene kelen',
+        carrierDerived: 'Kaɲi ka bɛɛ carrier ena mokheh ({n} repo). Kaɲi ka ɲi mokheh, ka bɛɛ ka recalcule ye.',
+        currentOutOfCarrier: 'Repo sina tɛ ye carrier ena mokheh — measurement bɛɛ corpus la mokheh ma fɛn.',
+        carrierUnmeasurable:
+          'Carrier ena mokheh ye bɛɛ repo ma kan ye measurable — publish ka, drain bɛɛ na, walla bɛɛ mokheh o ye carrier ye measurable.',
+        carrierEmpty:
+          'Carrier ena mokheh ma repo measurable tɛ ye — publish ka, drain bɛɛ na, walla mokheh access ka repo serving ye.'
       },
       grounding: {
         note: 'jumee {kept} ka {requested} la khaka di taba — {discarded} ma se ka ke ji bo corpus min be ti taba ({rounds} roundw kura)'

@@ -3628,7 +3628,15 @@ export default {
           no_head: 'Belum ada head vektor',
           serving: 'Sedang melayani — tarik dulu untuk pengukuran yang stabil'
         },
-        currentUnavailable: 'Repositori saat ini tidak dapat diukur'
+        currentUnavailable: 'Repositori saat ini tidak dapat diukur',
+        carrierDerived:
+          'Pilihan mengikuti pembawa konteks ini ({n} repositori). Mengubah konteks akan menghitung ulang.',
+        currentOutOfCarrier:
+          'Repositori ini tidak ada dalam pembawa konteks yang dipilih — pengukuran akan mencakup korpus yang tidak disebut konteks tersebut.',
+        carrierUnmeasurable:
+          'Pembawa konteks ini menamai repositori yang tidak dapat diukur — terbitkan dan biarkan drain selesai, atau pilih konteks dengan pembawa yang dapat diukur.',
+        carrierEmpty:
+          'Pembawa konteks ini tidak memiliki repositori yang dapat diukur — terbitkan dan biarkan drain selesai, atau beri konteks akses ke repositori yang melayani.'
       },
       grounding: {
         note: '{kept} dari {requested} pertanyaan ditanamkan — {discarded} tidak dapat dikaitkan ke korpus yang dievaluasi (minta ulang {rounds} putaran)'

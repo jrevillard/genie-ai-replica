@@ -3664,7 +3664,14 @@ export default {
           no_head: 'Pas encore de tête vectorisée',
           serving: 'En service — retirez-le d’abord pour une mesure stable'
         },
-        currentUnavailable: 'Le dépôt courant ne peut pas être mesuré'
+        currentUnavailable: 'Le dépôt courant ne peut pas être mesuré',
+        carrierDerived: 'La sélection suit le porteur de ce contexte ({n} dépôts). Changer de contexte la recalcule.',
+        currentOutOfCarrier:
+          'Ce dépôt n’est pas dans le porteur du contexte sélectionné — la mesure porterait sur un corpus que le contexte ne nomme pas.',
+        carrierUnmeasurable:
+          'Le porteur de ce contexte nomme un dépôt qui ne peut pas être mesuré — publiez-le et laissez le drainage se terminer, ou choisissez un contexte dont le porteur est mesurable.',
+        carrierEmpty:
+          'Le porteur de ce contexte n’a aucun dépôt mesurable — publiez-le et laissez le drainage se terminer, ou accordez au contexte l’accès à un dépôt en service.'
       },
       grounding: {
         note: '{kept} questions sur {requested} ancrées — {discarded} n’ont pas pu être rattachées au corpus évalué (relance : {rounds} tour(s))'

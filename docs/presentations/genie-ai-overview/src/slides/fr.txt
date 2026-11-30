@@ -120,7 +120,80 @@ Déploiement|L’application s’exécute sur Docker Compose, Docker Swarm ou Ku
 ! Chaque couche a son rôle : les interfaces accueillent les utilisateurs ; le serveur Node.js et Express achemine les requêtes, tandis que Keycloak gère la connexion et l’identité ; Docling analyse les documents, qu’ArangoDB stocke sous forme de connaissances indexées, vectorielles et graphiques ; OPEA ChatQnA orchestre le RAG, TEI calcule les représentations vectorielles et reclasse les résultats, et vLLM exécute le modèle de génération ; enfin, OpenTelemetry collecte la télémétrie, les composants Victoria la stockent et Grafana la visualise lorsque ces options sont activées. Cette pile de référence est documentée, mais tous ses composants facultatifs ne sont pas requis dans chaque déploiement. Compose, Swarm et Kubernetes impliquent aussi des composants d’accès et d’exploitation différents. La licence Apache 2.0 couvre le code de la plateforme ; les poids des modèles, les jeux de données et les services tiers sont soumis à leurs propres conditions, que l’institution doit examiner.
 ~ architecture|licence
 
-# Comment la connaissance est gouvernée|24:00–33:00
+# D’une chaîne de traitement à une exécution de l’agent|24:00–35:00
+@chat|La même conversation, une demande plus longue.|+light
+? SCÉNARIO ILLUSTRATIF · LE RENOUVELLEMENT DE PERMIS, LA SUITE
+La réponse|Présentez votre permis en cours de validité et un justificatif de domicile récent : c’est ce que liste le guide de renouvellement. Le guichet de renouvellement propose deux créneaux : mardi à 10 h et jeudi à 14 h 30. Lequel dois-je réserver ?
+Les étapes|Rechercher dans le guide les pièces requises, interroger le service de planification sur ses disponibilités, puis s’arrêter là.
+La décision|L’utilisateur choisit mardi 10 h. La réservation est faite une seule fois, au nom de l’utilisateur, puis relue : réservé, mardi 10 h.
+= Une seule conversation : une réponse sourcée, puis une action menée avec la décision de l’utilisateur.
+! Revenez à la conversation d’ouverture, un tour plus tard. Lisez la réponse comme l’assistant la donne : d’abord les pièces, prises dans le guide et citées ; puis les deux créneaux, demandés au service de planification — celui qui gère les disponibilités du guichet ; puis la question rendue à l’utilisateur, car l’assistant ne réserve pas tout seul. Dessous, trois choses se sont passées que la première question n’exigeait pas : une recherche dans le guide pour les pièces requises, un appel au service de planification pour ses disponibilités, un arrêt avant toute écriture. L’utilisateur choisit mardi 10 h ; ce n’est qu’alors que la réservation est faite, une seule fois, et confirmée par une relecture. Le guichet de renouvellement, ses créneaux et le guide sont fictifs. Le scénario sert à expliquer la plateforme, il ne montre pas un service déployé.
+~ architecture|api
+
+@flow|D’une chaîne de traitement à une exécution de l’agent.
+? LE MÊME USAGER, DEUX QUESTIONS
+La chaîne de traitement|« Que dois-je apporter ? » a suivi le chemin fixe : le passage du guide retrouvé, la réponse générée. Un seul passage ; le modèle a choisi ses mots.
+L’exécution|« …et pouvez-vous réserver ? » demande plus. L’exécution décide de ses étapes : chercher dans le guide, puis interroger le service de planification, puis s’arrêter.
+Ce qui change|Chaque résultat décide de l’étape suivante. Le guide donne les pièces ; le service donne deux créneaux ; aucun des deux ne répond seul à la question.
+Ce qui ne change pas|Le déploiement a déclaré le guide et le service comme outils. L’exécution s’arrête avant la réservation, et sa réponse cite toujours le guide.
+= La chaîne déroule ses étapes. L’exécution décide.
+! Suivez les deux questions sur le schéma. La ligne du haut est la question d’ouverture, à laquelle la chaîne du chapitre précédent a répondu : une recherche dans le guide, une génération, une réponse avec sa source. La ligne du bas est la question suivante. Elle entre dans une exécution, et l’exécution choisit ses étapes : chercher dans le guide les pièces, lire le résultat, interroger le service de planification sur ses disponibilités, lire ce résultat, puis s’arrêter avant la réservation. Rien dans le code ne liste ces étapes à l’avance. Ce que le code contient, c’est la liste des outils — ici la recherche dans les connaissances et le service de planification — et les limites : combien d’étapes, d’appels au modèle, de jetons et de secondes une exécution peut dépenser. Une limite atteinte met fin à l’exécution. Une recherche simple comme la première question n’a pas besoin de la boucle ; savoir si l’exécution répond mieux que la chaîne aux questions en plusieurs étapes se mesure, cela ne se suppose pas.
+~ architecture|rag
+
+@spread|Trois idées portent ce changement.|+light
+? LES CONCEPTS, SUR LA RÉSERVATION
+Une exécution|Une seule exécution a répondu à la demande : le guide pour les pièces, le service pour les créneaux, l’arrêt avant la réservation. Elle s’achève par une réponse sourcée ou déclare que les preuves sont insuffisantes. Chaque exécution est enregistrée.
+Les outils et les limites|L’exécution a pu appeler le guide et le service de planification parce que le déploiement les a déclarés. Le nombre d’étapes, d’appels et de secondes qu’elle peut dépenser se fixe de la même façon ; laissé vide, le service ne démarre pas.
+Une décision avant d’agir|La recherche dans le guide et la liste des créneaux n’ont attendu personne. La réservation, elle, a attendu : l’exécution s’est arrêtée et a montré les deux créneaux pour que l’utilisateur choisisse.
+= Le modèle choisit les étapes. Le déploiement choisit les outils et les limites. L’utilisateur choisit l’action.
+! Prenez les trois colonnes sur la réservation. D’abord, une seule exécution a couvert toute la demande. Elle est enregistrée : les outils qu’elle a appelés, les limites qu’elle a consommées, la décision qu’elle a attendue. Si le guide n’avait rien dit des pièces, l’exécution l’aurait déclaré au lieu de deviner. Ensuite, rien dans l’exécution n’a inventé ses outils : le déploiement a déclaré la recherche dans les connaissances et le service de planification dans un catalogue, et les limites — un nombre d’étapes, d’appels au modèle, de jetons et de secondes — se fixent de la même façon. Laissées vides, le service refuse de démarrer plutôt que de tourner sans borne. Enfin, lire et écrire ne se traitent pas de la même façon : chercher dans le guide et lister les créneaux sont des lectures, dans les droits de l’utilisateur connecté ; la réservation est une écriture, et elle a attendu l’utilisateur. Le chapitre suivant montre comment ces droits se définissent.
+~ architecture|authz
+
+@flow|Un cœur qui ne connaît rien de l’extérieur.
+? L’ARCHITECTURE · SUR LA RÉSERVATION
+Le cœur|A tenu l’exécution — budgets, verdict, arrêt avant la réservation — et n’est allé rien chercher lui-même. Pas de HTTP, pas de pilote de base de données, pas de cadre d’agents.
+Les ports|Trois contrats ont fait le travail : le moteur qui a exécuté la boucle, la source d’outils qui a offert le guide et le service de planification, le modèle.
+Les adaptateurs|Eux ont passé les appels : la base de connaissances pour le guide, le service MCP pour les créneaux, le point d’accès au modèle pour le texte. Remplaçables au bord, jamais dans le cœur.
+= Les règles tiennent par construction : un module du cœur qui importe une bibliothèque d’entrées-sorties fait échouer la suite de tests, pas une revue.
+! Sur la réservation : l’orchestrateur a ouvert l’exécution, a surveillé son budget et l’a refermée sur la pause ; il n’a jamais touché au réseau. La boucle qui a choisi « le guide d’abord, puis le service » s’est exécutée derrière le port du moteur. Les deux outils sont arrivés par le port de source d’outils, chacun avec son adaptateur : la base de connaissances pour le guide, l’adaptateur MCP pour le service de planification. Le texte de la réponse est passé par le port du modèle, depuis le point d’accès au modèle. Un module hôte assemble les adaptateurs et les remet au cœur, si bien que rien dans le cœur ne sait quelle implémentation il a reçue ; le backend de l’application garde l’état et le flux d’événements que lisent les clients. C’est pourquoi un second moteur, ou un vrai service de planification à la place du service simulé, change un adaptateur et rien d’autre. Le découpage en couches est imposé par des tests d’architecture : un module du cœur qui importe une bibliothèque d’entrées-sorties fait échouer la suite.
+~ architecture|api
+
+@rail|L’institution déclare les outils.
+? TROIS SOURCES, UN CONTRAT · SUR LA RÉSERVATION
+Recherche dans les connaissances|A rendu le passage du guide sur les pièces requises — la recherche du chapitre précédent, avec la même règle : seulement ce que cet utilisateur a le droit de lire.
+Services publics via MCP|A répondu à list_slots avec mardi 10 h et jeudi 14 h 30. Son opération book_slot est déclarée elle aussi, et c’est celle qui attend l’utilisateur.
+Recherche web|Pas nécessaire ici. Si le guide n’avait pas donné l’adresse du guichet, l’exécution aurait pu chercher l’avis officiel — la requête ne partant qu’après l’analyse des données personnelles.
+= Un outil que le déploiement n’a pas déclaré ne peut pas être appelé.
+! Prenez les trois sources sur la réservation. La recherche dans les connaissances est celle du chapitre précédent, derrière le même contrat : elle a rendu le passage du guide sur les pièces requises, et seulement parce que l’utilisateur connecté a le droit de lire ce guide. Le service de planification est la partie nouvelle. Il se branche par MCP, le Model Context Protocol, un standard ouvert ; le déploiement a déclaré ses opérations dans le catalogue — list_slots pour lire les disponibilités, book_slot pour écrire une réservation — et l’exécution n’a su que cela : un nom, une description, des paramètres. list_slots a répondu mardi 10 h et jeudi 14 h 30. book_slot est déclarée elle aussi, mais c’est une écriture : c’est donc l’appel qui attend l’utilisateur. La recherche web n’était pas nécessaire. Si le guide n’avait pas donné l’adresse du guichet, l’exécution aurait pu chercher l’avis officiel, et la requête ne serait partie qu’après le contrôle de l’analyse des données personnelles de la plateforme ; une analyse en échec bloque la requête.
+~ architecture|authz|api
+
+@split|Deux procédures fixes, écrites dans le code.
+? DEUX PROCÉDURES, DEUX QUESTIONS
+Recherche approfondie|« Les règles de renouvellement ont-elles changé cette année ? » — planifier les recherches, les mener en parallèle sur le guide et les avis officiels, rédiger une synthèse vérifiée contre ses sources. En lecture seule.
+Une démarche|« Réservez mon créneau. » — lister les disponibilités, s’arrêter pour le choix de l’utilisateur, appeler book_slot une seule fois avec le créneau choisi, relire la réservation.
+= La boucle de décision est un moteur derrière un port. Un second moteur pourra entrer plus tard sans toucher à une procédure.
+! Deux procédures sont écrites dans le code, au-dessus du moteur ; le modèle s’exécute dans leurs étapes et n’invente pas le déroulement. Prenez d’abord celle qui est en lecture seule : « Les règles de renouvellement ont-elles changé cette année ? » ne se répond pas par une seule recherche. La procédure planifie ses requêtes, cherche le guide et les avis officiels en parallèle, puis rédige une synthèse, qui passe par la même vérification que toute réponse. La démarche, c’est la réservation elle-même : list_slots pour les disponibilités, un arrêt pour le choix de l’utilisateur, book_slot une seule fois avec le créneau choisi, get_appointment pour relire la réservation. La boucle qui décide de chaque étape se trouve derrière le port du moteur, et le cycle de vie, le texte livré et le verdict restent dans l’orchestrateur — un autre moteur pourrait donc entrer plus tard sans réécrire une procédure. Laisser le modèle déléguer à d’autres agents est une étape ultérieure, pas une fonctionnalité de cette conception.
+~ architecture|api
+
+@flow|Rien n’est écrit au nom de l’utilisateur sans une décision.|+light
+? LA PAUSE, SUR LA RÉSERVATION
+L’exécution s’arrête|Avant book_slot, l’exécution se met en pause et envoie l’action en attente : un créneau de renouvellement, mardi 10 h ou jeudi 14 h 30, au nom de l’utilisateur.
+L’utilisateur décide|La carte propose les deux créneaux ; l’utilisateur choisit mardi 10 h. Ce choix appartient à cet utilisateur et à cette conversation, expire au bout d’un jour par défaut et ne sert qu’une fois.
+L’action a lieu une fois|book_slot est appelé une seule fois avec mardi 10 h, puis get_appointment relit la réservation. Une action refusée n’est jamais exécutée.
+= Une pause est un résultat de l’exécution, enregistré dans la conversation — pas un état gardé par le modèle.
+! Parcourez la réservation une fois. L’exécution avait les deux créneaux et s’est arrêtée avant book_slot : elle a envoyé l’action en attente — ce qu’elle ferait, avec quels arguments, pour qui — au lieu de l’exécuter. L’application a enregistré la pause dans la conversation et a affiché la carte sur le web et le mobile : mardi 10 h ou jeudi 14 h 30. L’utilisateur a choisi mardi 10 h. Ce choix est lié à cet utilisateur et à cette conversation, il expire — au bout d’un jour par défaut — et il ne peut servir qu’une fois. L’exécution a repris, a appelé book_slot exactement une fois avec mardi 10 h, puis get_appointment pour relire la réservation, de sorte qu’une issue incertaine se règle par une lecture plutôt que par une seconde écriture. Pour une action unique proposée, la carte offre d’approuver ou de refuser au lieu d’une liste ; une action refusée n’est jamais exécutée. La pause est un résultat de l’exécution, enregistré avec la conversation — le modèle ne garde aucun état par lui-même.
+~ api|web
+
+@index|Ce que cela ouvre.|+light
+? DE LA RÉSERVATION EN AVANT
+Les questions à plusieurs étapes|« Qu’est-ce que j’apporte, et quand puis-je venir ? » a demandé le guide et le service de planification. Une question plus longue peut ajouter les avis officiels, avec chaque source affichée.
+Les services propres de l’administration|Le service de planification s’est branché en déclarant ses opérations. Un service d’état civil ou un service de paiement se branchent de la même façon, sous la décision de l’utilisateur.
+La suite|Sur les mêmes rails — outils déclarés, limites, décision avant d’agir : des procédures que l’institution compose elle-même, comme renouveler, réserver et payer dans une même conversation.
+= Le mode agentique s’active par déploiement, à côté de la chaîne actuelle, et se désactive de la même façon.
+! Clôturez le chapitre sur ce que la réservation rend visible, pas sur une promesse. La chaîne reste la référence pour une recherche simple. L’exécution a ajouté une question qui demandait deux sources, et elle a branché un service de l’administration : le service de planification a exposé list_slots, book_slot et get_appointment, et cela est devenu une offre de l’assistant, dans les droits de l’utilisateur et sous sa décision. Le même contrat branche d’autres services — un service d’état civil, un service de paiement — et les mêmes rails tiennent : des outils déclarés par le déploiement, des limites, une décision avant toute action. Des procédures que l’institution compose elle-même, comme renouveler, réserver et payer dans une même conversation, sont l’étape suivante sur ces rails ; des agents qui se délèguent entre eux et une orchestration sont une direction au-delà. Le mode agentique s’active par déploiement, à côté de la chaîne actuelle, et se désactive de la même façon.
+~ architecture|licence
+
+# Comment la connaissance est gouvernée|35:00–44:00
 @graph|OKF permet de structurer les connaissances et d’en gérer les versions.
 ? OPEN KNOWLEDGE FORMAT · CONCEPTS, LIENS ET GRAPHES DE SERVICE
 Concepts|Chaque concept est un document Markdown doté d’un en-tête YAML. Il décrit un sujet précis, comme le justificatif de domicile.
@@ -170,7 +243,7 @@ Suivi opérationnel|Vérifier la version disponible et le journal d’indexation
 ! La gestion des connaissances relève aussi de l’exploitation, comme le montre tout changement d’exigence. Le responsable de la politique confirme ce qui a changé et quelle source fait autorité ; la personne chargée de la rédaction met à jour les sources concernées et leurs versions publiées, puis vérifie et publie la révision ; l’équipe d’exploitation confirme l’indexation et contrôle la réponse attendue. Le journal d’audit et le journal d’indexation permettent de vérifier les changements et la mise à disposition de la nouvelle version. L’institution doit définir ce relais entre équipes ; le logiciel ne le fait pas à sa place.
 ~ ingest|admin
 
-# Exploiter un service fiable|33:00–42:00
+# Exploiter un service fiable|44:00–53:00
 @console|Le tableau de bord d’administration rassemble le travail courant.|+light
 Documents|Déposer des sources, suivre leur indexation et consulter les résultats du traitement selon votre rôle.
 Utilisateurs et accès|Examiner les utilisateurs et les responsabilités dans le périmètre délégué de l’administrateur. Séparer les autorisations de dépôt des rôles du tableau de bord.
@@ -221,7 +294,7 @@ Suivre la requête|Lorsque le tracing est activé, suivre l’identifiant de tra
 ! Voici une démarche d’investigation, pas un diagnostic automatique. Le responsable métier vérifie d’abord l’exigence dans la source officielle à jour et identifie la question signalée. Un opérateur autorisé examine ensuite les dépôts consultés, les fragments trouvés et les références retenues. Si le traçage est activé, il suit la requête entre les services pour repérer où l’information utile a été perdue ou écartée. Les traces opérationnelles et les contenus sensibles doivent rester accessibles aux seuls rôles autorisés.
 ~ admin|observeOverview|tracing
 
-# Déploiement et exploitation|42:00–51:00
+# Déploiement et exploitation|53:00–62:00
 @split|Choisir séparément la plateforme applicative et l’emplacement des GPU.|+light
 Plateforme applicative|Docker Compose exécute la pile applicative sur un hôte. Docker Swarm peut l’orchestrer sur plusieurs nœuds. Kubernetes utilise le chart Helm GENIE.AI.
 Placement des services de modèle|Les services de modèle peuvent tourner près de l’application, sur des hôtes équipés de GPU, ou derrière une API GPU externe dédiée. Les trois plateformes peuvent utiliser cette API.
@@ -275,21 +348,21 @@ Exploiter|Prévoir les ressources nécessaires pour actualiser les contenus, exp
 ! Le budget découle de la conception du service. Il couvre la préparation des sources, l’intégration, les règles d’accès, l’évaluation, l’hébergement de la plateforme et son exploitation. Le service de modèle peut être dimensionné séparément du niveau applicatif, notamment si la capacité GPU est mutualisée ou gérée de façon centralisée. Il faut aussi prévoir les personnes qui actualisent les connaissances et traitent les incidents, pas seulement le calcul et le stockage. La plateforme est sous licence Apache 2.0 ; les modèles, les données et l’exploitation des services ont leurs propres coûts et conditions. Il n’existe pas de tarif universel.
 ~ licence|models|topologies
 
-# Ce que l’institution peut contrôler|51:00–60:00
+# Ce que l’institution peut contrôler|62:00–71:00
 @chat|Revenir à la question du renouvellement.|+light
 ? LA MÊME CONVERSATION, MAINTENANT AVEC LE SYSTÈME EN VUE
-La réponse|« Présentez votre permis en cours de validité et un justificatif de domicile récent. » Dans cet exemple, les fragments sélectionnés étayent cette consigne.
+La réponse|« Présentez votre permis en cours de validité et un justificatif de domicile récent. » Les fragments sélectionnés étayent cette consigne. Un tour plus tard, l’utilisateur ayant choisi un créneau : « Votre réservation est confirmée pour mardi à 10 h. » L’exécution enregistrée étaye cette phrase.
 La source|La référence renvoie au guide retrouvé. L’agent vérifie que le passage confirme la consigne et que le guide est à jour.
-Le service|Les opérateurs peuvent vérifier les droits d’accès aux connaissances et leur état de publication. Si le traçage est configuré, ils peuvent suivre les services qui ont traité la requête.
-= Une réponse vérifiable relie la connaissance, l’accès et l’infrastructure.
-! Revenons à la question posée au début, maintenant que nous avons vu le système qui se trouve derrière la réponse. Pour la reconstituer, vérifiez trois éléments : quel guide à jour a été sélectionné, si l’utilisateur pouvait accéder au dépôt et quels services ont traité la requête. L’agent peut consulter la source et la comparer à la règle en vigueur ; un opérateur peut examiner la recherche et les détails de traçage, s’ils sont activés et s’il y est autorisé. Une réponse vérifiable offre un parcours visible pour la contrôler ; elle ne garantit pas l’exactitude de chaque phrase générée.
+Le service|Les opérateurs peuvent vérifier les droits d’accès aux connaissances et leur état de publication. Si le traçage est configuré, ils peuvent suivre les services qui ont traité la requête. L’exécution est enregistrée elle aussi : les outils appelés, la pause qui a attendu le choix de l’utilisateur, la réservation unique, vérifiée par une relecture.
+= Une réponse vérifiable relie la connaissance, l’accès et l’infrastructure. Une action vérifiable ajoute la décision de l’utilisateur.
+! Revenons à la question posée au début, maintenant que nous avons vu le système qui se trouve derrière la réponse. Pour la reconstituer, vérifiez trois éléments : quel guide à jour a été sélectionné, si l’utilisateur pouvait accéder au dépôt et quels services ont traité la requête. L’agent peut consulter la source et la comparer à la règle en vigueur ; un opérateur peut examiner la recherche et les détails de traçage, s’ils sont activés et s’il y est autorisé. La conversation a ensuite fait un pas de plus, avec la réservation. La seconde phrase n’est étayée par aucun passage du guide : ce qui l’étaye, c’est le relevé de l’exécution — les outils appelés, la pause qui a attendu le choix de l’utilisateur, la réservation unique — et le service de planification lui-même, relu après la réservation. Les trois vérifications valent toujours, plus une qui est propre à une action : la décision de l’utilisateur. Une réponse vérifiable offre un parcours visible pour la contrôler ; elle ne garantit pas l’exactitude de chaque phrase générée.
 ~ authz|api|observeOverview
 
 @finale|Une plateforme. Trois niveaux de contrôle pour l’institution.|+light
-Le service|Choisir les publics, les langues, les canaux et les intégrations.
+Le service|Choisir les publics, les langues, les canaux et les intégrations — et les outils que l’assistant peut appeler.
 La connaissance|Sélectionner et actualiser les sources, gérer les versions publiées, définir les droits d’accès et tester les réponses.
 L’infrastructure|Choisir les modèles et leur environnement d’exécution. Consulter les métriques ou les traces lorsque les services correspondants sont activés.
-! Trois niveaux, dans l’ordre du parcours : définir les publics et les canaux ; gouverner les connaissances et leurs accès ; choisir les modèles et l’infrastructure qui les font fonctionner. L’institution garde la maîtrise en rendant ces choix explicites et en désignant des responsables. La question de départ montre comment la conception du service, la gouvernance des connaissances et l’exploitation se rejoignent dans une seule réponse.
+! Trois niveaux, dans l’ordre du parcours : définir les publics et les canaux ; gouverner les connaissances et leurs accès ; choisir les modèles et l’infrastructure qui les font fonctionner. L’institution garde la maîtrise en rendant ces choix explicites et en désignant des responsables. La question de départ montre comment la conception du service, la gouvernance des connaissances et l’exploitation se rejoignent dans une seule réponse ; la réservation montre la même institution décider ce que l’assistant peut faire au nom de l’utilisateur.
 ~ itu|welcome
 
 @resources|Ressources et échanges|+light

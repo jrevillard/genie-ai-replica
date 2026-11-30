@@ -120,7 +120,80 @@ AI服务|OPEA ChatQnA编排RAG流程。TEI提供向量化和重排序服务。vL
 ! 各层各司其职。用户通过网页和移动界面访问服务；Node.js与Express后端转发请求，Keycloak处理登录和身份验证；Docling解析文档，ArangoDB保存已索引知识及向量和图数据；OPEA ChatQnA编排RAG流程，TEI生成向量并重排序，vLLM负责生成；OpenTelemetry采集监测数据，Victoria组件存储，启用后由Grafana展示。这是文档记录的参考技术栈，并不要求每次部署启用全部可选组件。Compose、Swarm和Kubernetes在入口和运维组件上也有所不同。Apache 2.0许可适用于平台代码；模型权重、数据集和第三方服务各有条款，机构应分别审查。
 ~ architecture|licence
 
-# 知识如何治理|24:00–33:00
+# From a pipeline to a run|24:00–35:00
+@chat|The same conversation, a longer request.|+light
+? ILLUSTRATIVE SCENARIO · THE PERMIT RENEWAL, CONTINUED
+The answer|Bring your current permit and a recent proof of address. The renewal desk has two openings next week; choose one and the booking is made for you.
+The steps|The assistant searched the renewal guide, asked the appointment service for its openings and stopped before writing anything.
+The decision|The user picks a slot. The booking is made once, in the user’s name, and confirmed by reading it back.
+= A question is answered, then an action is taken with the user’s decision.
+! The conversation from the opening, one turn later. The first question needed one search and one answer. The follow-up needs several steps: the assistant reads the guide again for the requirements, asks the appointment service for its openings, and stops. It books nothing on its own. The user chooses the slot; only then is the booking made, once, and confirmed by reading it back. The renewal desk, its openings and the guide are fictional. The scenario is a thread for explaining the framework, not a demonstration of a deployed service.
+~ architecture|api
+
+@flow|From a pipeline to a run.
+? THE SAME QUESTION, TWO WAYS OF WORKING
+The pipeline|Today’s path is fixed: embed the question, retrieve, rerank, generate. One pass, written in code. The model chooses its words, not its steps.
+The run|An agent run is a loop. The model decides the next step, calls a tool, reads what came back and decides again.
+What changes|A question may need several searches and several sources. The assistant pursues it instead of fetching one passage.
+What does not change|The institution still decides the tools, the limits and the rights. Every answer still shows its sources.
+= The pipeline flows. The run decides.
+! Put the two paths side by side. The first path is the one the previous chapter followed: the stages are written in code and always run in the same order, and the model writes the answer. The run keeps the retrieval as one tool among others and adds a loop: the model chooses which tool to call next and with what arguments, reads the result, and chooses again until the evidence is enough or a limit is reached. Two things stay in the institution’s hands: the tools a run may call and the limits it runs within, and the access rules — a run searches only what the signed-in user may read. A simple lookup does not need the loop. Whether the run answers multi-step questions better than the pipeline is being measured, not assumed.
+~ architecture|rag
+
+@spread|Three ideas carry the shift.|+light
+? THE CONCEPTS
+A run|The unit of work. A question goes in, several steps follow, and an answer with its sources comes out — or an explicit statement that the evidence is insufficient. Each run is recorded.
+Tools and limits|A run may call only the tools the institution declared, and only as far as the limits allow: steps, model calls, tokens and time. A limit reached ends the run.
+A decision before action|Reading stays within the rights of the user. Writing — booking, sending, filing — waits for the user’s decision.
+= The model chooses the steps. The institution chooses the tools, the limits and the point where a human decides.
+! Three ideas, one per column. A run is the new unit of work: not one retrieval but as many steps as the question needs, ending in a sourced answer or in an explicit statement that the evidence is insufficient — never a guess. Every run is recorded: the tools it called and the limits it consumed. The second column is what keeps a run governable: the catalogue of tools and the limits are written by the deployment, not negotiated with the model; when a limit is reached the run ends. The third column is the boundary between reading and writing: reading is bounded by the user’s rights, and the next chapter shows how those rights are defined; any write waits for the user’s decision.
+~ architecture|authz
+
+@flow|A core that knows nothing of the outside.
+? THE ARCHITECTURE · CORE, PORTS, ADAPTERS
+The core|Speaks only of runs, registered tools, limits and events. No HTTP, no database driver, no agent framework. It decides; it does not fetch.
+The ports|The contracts the core speaks: the runtime that runs the loop, the source of the tools, the model.
+The adapters|One implementation per outside system: the knowledge base, the web, the MCP services, the model endpoint. They change at the edge, never in the core.
+= The rules hold by construction: a core module that imports an I/O library fails the test suite, not a review.
+! The agent service is built in three rings. The core speaks of runs, registered tools, limits and events, and of nothing else: no HTTP client, no database driver, no agent framework. It decides; it does not fetch. The ports are the contracts it speaks — the runtime that runs the decision loop, the source of the tools, the model. The adapters are one implementation per outside system, and they change at the edge: the knowledge base, the web, the MCP services, the model endpoint. A host module assembles the adapters and hands them to the core, so nothing in the core knows which implementation it was given; the application backend keeps the state and the event stream the clients read. The layering is enforced by architecture tests: a core module that imports an I/O library fails the suite.
+~ architecture|api
+
+@rail|The institution declares the tools.
+? ONE CONTRACT, SEVERAL SOURCES
+Knowledge search|The retrieval of the previous chapter, behind the same contract. A run searches only what the signed-in user may read.
+Web search|A metasearch engine inside the deployment. Before a query leaves, the personal-data scan checks it; if the scan fails, the query does not leave. Pages come back as sources.
+Public services through MCP|The administration’s own services, connected through an open protocol — today a simulated appointment scheduler. The model is told what each service can do, and nothing more.
+= A tool the deployment did not declare cannot be called.
+! One contract, three sources. The first source is the retrieval of the previous chapter: the same access rules apply, resolved for the signed-in user before the run starts. The second is new. A metasearch engine hosted in the deployment forwards the query to public search engines, so the query leaves — and before it does, the platform’s personal-data scan checks it; a failed scan blocks the query instead of sending it unchecked. The pages come back as a new kind of source, shown beside the documents. The third source connects the administration’s own services through MCP, the Model Context Protocol, an open standard; the first one is a simulated appointment scheduler. What the model sees of a service is a name, a description and the parameters of each operation. The catalogue is written by the deployment, and a tool outside it cannot be called.
+~ architecture|authz|api
+
+@split|Procedures are code above the runtime.
+? FIXED PIPELINES FIRST, DELEGATION LATER
+Extended research|Plan the searches, run them in parallel over the knowledge and the web, then write one synthesis that is verified against its sources. Read-only.
+An errand|Find the options, stop for the user’s decision, carry out the chosen action once, then read it back.
+= The decision loop is a runtime behind a port. A second runtime can be admitted later without touching a procedure.
+! Two procedures are written in code, above the runtime. The model runs inside their steps; it does not invent the workflow. Extended research is read-only: it plans its queries, searches in parallel over the knowledge and the web, and writes one synthesis, which passes the same verification as any answer. The errand is the first procedure that writes: it finds the options, stops for the decision, executes the approved call once and reads the result back. The loop that decides each step — the runtime — sits behind a contract. The lifecycle, the delivered text and the verdict stay in the orchestrator, so another runtime could be admitted later without rewriting a procedure. Letting the model delegate to other agents is a later step, not a feature of this design.
+~ architecture|api
+
+@flow|Nothing is written in the user’s name without a decision.|+light
+? THE PAUSE, STEP BY STEP
+The run stops|Before a write, the run pauses and sends the pending action: what it would do, with which details, at what risk.
+The user decides|A card on web and mobile: approve or decline. The decision belongs to that user and that conversation, expires, and is used once.
+The action runs once|The approved call is carried out exactly once, then read back to confirm it. A declined action is never executed.
+= A pause is an outcome of the run, recorded on the conversation — not a state kept in the model.
+! Walk the loop once. The run finds the options and stops before the write: it sends the pending action, with its details and its risk, instead of executing it. The application records the pause on the conversation and shows a card on web and mobile. The user approves or declines; the decision is bound to that user and that conversation, it expires, and it can be used once. On approval, the run resumes and carries out exactly the call that was shown, once; then it reads the result back, so an unknown outcome is settled by a read rather than by a second write. A declined action is never executed. The pause is an outcome of the run, recorded with the conversation — the model keeps no state of its own.
+~ api|web
+
+@index|What this opens.|+light
+? AN OPENING, WITH ITS GUARDRAILS
+Questions that need several steps|Research across the knowledge and the web, compared and synthesised, with every source shown.
+The administration’s own services|Connected through one contract. What a service can do becomes something the assistant can offer — under the user’s decision.
+What comes next|On the same rails — declared tools, limits, a decision before action: procedures composed by the institution, delegation between agents, orchestration.
+= The agentic path is enabled per deployment, beside the current pipeline, and switched off the same way.
+! Close the chapter on what the shift makes possible, not on a promise. The pipeline stays the reference for a simple lookup. The run adds the questions that need several steps, and it connects the administration’s own services: a service that exposes what it can do becomes something the assistant can offer, inside the user’s rights and under the user’s decision. What could come next is built on the same rails — tools declared by the deployment, limits, a decision before any action: procedures the institution composes itself, agents delegating to each other, orchestration. Those later steps are a direction, not a delivered feature; the point is that the door stays open without loosening the rules. The agentic path is switched on per deployment, beside the current pipeline, and switched off the same way.
+~ architecture|licence
+
+# 知识如何治理|35:00–44:00
 @graph|OKF让知识结构可管理、版本可追溯。
 ? OPEN KNOWLEDGE FORMAT · 概念、关系与检索图谱
 概念|每个概念都是带有YAML头信息的Markdown文档，用来描述一个独立主题，例如居住地址证明。
@@ -170,7 +243,7 @@ AI服务|OPEA ChatQnA编排RAG流程。TEI提供向量化和重排序服务。vL
 ! 知识管理也是运维责任，要求变更时尤其如此。政策负责人确认变更内容和权威来源；编辑人员更新受影响的来源及其发布版本，审阅后发布新版本；运维团队确认索引完成并检查预期回答。审计日志和索引记录有助于确认变更内容及新版本是否已可供检索。机构应自行明确团队之间如何交接；软件不会替机构决定。
 ~ ingest|admin
 
-# 运营可靠的服务|33:00–42:00
+# 运营可靠的服务|44:00–53:00
 @console|管理仪表盘汇集日常工作。|+light
 文档|按分配的角色上传来源资料、查看索引状态并检查处理结果。
 用户与访问|在管理员获授的范围内查看用户和职责。知识库授权与仪表盘角色应分别管理。
@@ -221,7 +294,7 @@ Grafana|仪表盘和追踪视图展示已配置的数据源。可用的监测数
 ! 这是排查流程，不是自动诊断。首先由业务负责人核实缺失要求是否出自当前有效的官方资料，并定位被报告的请求。随后，由获授权的运维人员检查该请求实际访问的知识库、找到的片段和选中的来源。如果启用了追踪，就沿服务调用路径检查资料在哪一步丢失或未被使用。运维追踪和敏感内容只应向具备相应权限的角色开放。
 ~ admin|observeOverview|tracing
 
-# 部署与运维|42:00–51:00
+# 部署与运维|53:00–62:00
 @split|应用平台与GPU服务的部署位置应分别选择。|+light
 应用平台|Docker Compose在一台主机上运行应用栈。Docker Swarm可跨多节点编排服务。Kubernetes使用GENIE.AI Helm chart。
 模型服务位置|模型服务可以运行在应用环境附近的GPU主机上，也可以通过专用外部GPU API调用。三种平台均可使用该API。
@@ -275,7 +348,7 @@ GPU选项|vLLM支持使用CUDA的NVIDIA GPU和使用ROCm的AMD GPU进行生成�
 ! 预算取决于服务设计，涵盖资料准备、集成、访问设计、评估、平台托管和运营方式。模型服务可以与应用层分开规划，特别是在GPU资源共享或集中管理时。更新知识和处理故障的人力同样要纳入预算，不能只计算算力和存储。平台采用Apache 2.0许可；模型、数据和服务有各自的成本和条款，没有统一报价。
 ~ licence|models|topologies
 
-# 机构能掌控什么|51:00–60:00
+# 机构能掌控什么|62:00–71:00
 @chat|回到续期问题。|+light
 ? 同一段对话，现在把系统也纳入视野
 回答|“请提供仍在有效期内的许可证和近期的居住地址证明。”在本例中，选中的片段为这项指引提供了依据。

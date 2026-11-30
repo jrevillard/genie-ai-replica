@@ -152,10 +152,10 @@ SLIDE_MARKS = {
     ),
     5: (("vue",), ("flutter",)),
     7: ((), (), ("docling",), ("vllm", "nvidia", "amd")),
-    23: (("keycloak",), ()),
-    26: ((), ("otel",), ("victoria",), ("grafana",)),
-    29: (("docker",), ("docker",), ("kube", "helm")),
-    31: (("vllm", "hf"), ("nvidia", "amd"), ()),
+    31: (("keycloak",), ()),
+    34: ((), ("otel",), ("victoria",), ("grafana",)),
+    37: (("docker",), ("docker",), ("kube", "helm")),
+    39: (("vllm", "hf"), ("nvidia", "amd"), ()),
 }
 DIAGRAMS = loads((WORK / "diagrams.json").read_text(encoding="utf-8"))
 
@@ -574,13 +574,23 @@ def conversation(prefix, slide, n):
             f"<p{A(f'{prefix}.items.2.f1')}>{e(t(f'{prefix}.items.2.f1', third[1]))}</p>"
         )
     else:
-        question_key, question = (
-            "chrome.conversation.question",
-            T("chrome.conversation.question"),
-        )
+        if n == 16:
+            # The follow-up of the opening conversation: the same window, its
+            # own question and its own kicker.
+            question_key, question = (
+                "chrome.conversation.followUp",
+                T("chrome.conversation.followUp"),
+            )
+            kicker = "chrome.conversation.nextSteps"
+        else:
+            question_key, question = (
+                "chrome.conversation.question",
+                T("chrome.conversation.question"),
+            )
+            kicker = "chrome.conversation.verifiable"
         answer_key, answer = f"{prefix}.items.0.f1", t(f"{prefix}.items.0.f1", first[1])
         pane = (
-            f'<p class="pane-kicker"{A("chrome.conversation.verifiable")}>{e(T("chrome.conversation.verifiable"))}</p>'
+            f'<p class="pane-kicker"{A(kicker)}>{e(T(kicker))}</p>'
             f"<h2{A(f'{prefix}.items.1.f0')}>{e(t(f'{prefix}.items.1.f0', second[0]))}</h2>"
             f"<p{A(f'{prefix}.items.1.f1')}>{e(t(f'{prefix}.items.1.f1', second[1]))}</p>"
             f"<h2{A(f'{prefix}.items.2.f0')}>{e(t(f'{prefix}.items.2.f0', third[0]))}</h2>"
@@ -809,7 +819,7 @@ def console_scene(prefix, slide, n):
             ("chrome.console.userRoles", "chrome.console.delegated"),
             ("chrome.console.systemHealth", "chrome.console.serviceStatus"),
         )
-        if n == 22
+        if n == 30
         else (
             ("chrome.console.requiredEvidence", "chrome.console.expectedSource"),
             ("chrome.console.expiredPermit", "chrome.console.missingEvidence"),
@@ -844,8 +854,8 @@ def trace(prefix, slide, n):
     )
     return (
         f'<div class="scene trace-scene" data-scene><div class="trace-visual" aria-label="Illustrative request trace">'
-        f"{visual}</div>{blocks(prefix, slide.items, 'trace-legend', n == 27)}"
-        f"{stages(len(slide.items)) if n == 27 else ''}</div>"
+        f"{visual}</div>{blocks(prefix, slide.items, 'trace-legend', n == 35)}"
+        f"{stages(len(slide.items)) if n == 35 else ''}</div>"
     )
 
 
@@ -911,7 +921,7 @@ RENDER = {
 DIAGRAM_RENDER = {"languages": language_journey, "ingestion": ingestion}
 
 
-def render(slide, n, position, total, opening=False):
+def render(slide, n, position, total, chapters, opening=False):
     theme = "night" if not opening and slide.layout in {"cover", "finale"} else "day"
     num = f"{n:02}"
     display = f"{position:02}"
@@ -934,10 +944,10 @@ def render(slide, n, position, total, opening=False):
     refs = " · ".join(references)
     footer = (
         '<footer class="slide-footer">'
-        f'<div class="chapter-progress" aria-label="Chapter {slide.chapter_number} of 7" data-i18n-aria="chrome.ui.chapterOf">'
+        f'<div class="chapter-progress" aria-label="Chapter {slide.chapter_number} of {chapters}" data-i18n-aria="chrome.ui.chapterOf">'
         + "".join(
             f'<span class="{("current" if i == slide.chapter_number else "")}"></span>'
-            for i in range(1, 8)
+            for i in range(1, chapters + 1)
         )
         + f'</div><div class="source-links">{refs}</div><div class="slide-numbering">{display} / {total}</div></footer>'
     )
@@ -995,8 +1005,11 @@ def build_slides(slides, numbers):
             last_chapter = slide.chapter_number
         sequence.append((slide, i, False))
     total = len(sequence)
+    # The footer's progress bar counts the chapters of the slide file, not
+    # only the ones a variant shows.
+    chapters = max(slide.chapter_number for slide in slides)
     return "\n".join(
-        render(slide, i, position, total, opening)
+        render(slide, i, position, total, chapters, opening)
         for position, (slide, i, opening) in enumerate(sequence, 1)
     )
 

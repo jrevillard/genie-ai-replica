@@ -120,7 +120,80 @@ Deployment|The application runs on Docker Compose, Docker Swarm or Kubernetes vi
 ! Each layer has a role. The user interfaces; the application and identity layer, where the Node.js and Express backend brokers the requests and Keycloak handles sign-in; document processing and storage, with Docling parsing and ArangoDB holding the indexed knowledge, vector and graph data; AI orchestration and model services, where OPEA ChatQnA orchestrates the RAG, TEI serves the embeddings and the reranking and vLLM serves the generation; and telemetry, collected by OpenTelemetry, stored by the Victoria components and shown in Grafana when enabled. This is the documented reference stack, not a requirement to activate every optional component in every deployment. Compose, Swarm and Kubernetes also differ in their edge and operational components. The Apache 2.0 licence applies to the framework code; model weights, datasets and third-party services carry their own terms, which the institution must review.
 ~ architecture|licence
 
-# How knowledge is governed|24:00–33:00
+# From a pipeline to a run|24:00–35:00
+@chat|The same conversation, a longer request.|+light
+? ILLUSTRATIVE SCENARIO · THE PERMIT RENEWAL, CONTINUED
+The answer|Bring your current permit and a recent proof of address — that is what the Permit Renewal Guide lists. The renewal desk has two openings: Tuesday at 10:00 and Thursday at 14:30. Which one should I book?
+The steps|Searched the guide for the required documents, asked the appointment service for its openings, and stopped there.
+The decision|The user picks Tuesday at 10:00. The booking is made once, in the user’s name, and read back: booked, Tuesday 10:00.
+= One conversation: a sourced answer, then an action taken with the user’s decision.
+! The conversation from the opening, one turn later. Read the answer as the assistant gives it: first the documents, taken from the guide and cited; then the two openings, asked from the appointment service; then the question back to the user, because the assistant does not book on its own. Underneath, three things happened that the first question never needed: a search in the guide for the required documents, a call to the appointment service for its openings, and a stop before writing anything. The user picks Tuesday at 10:00; only then is the booking made, once, and confirmed by reading it back. The renewal desk, its openings and the guide are fictional. The scenario is a thread for explaining the framework, not a demonstration of a deployed service.
+~ architecture|api
+
+@flow|From a pipeline to a run.
+? THE SAME CITIZEN, TWO QUESTIONS
+The pipeline|“What should I bring?” went through the fixed path: the guide’s passage retrieved, the answer generated. One pass; the model chose its words.
+The run|“…and can you book it?” needs more. The run decides its steps: search the guide, then ask the appointment service, then stop.
+What changes|Each result decides the next step. The guide gives the documents; the service gives two openings; neither alone answers the question.
+What does not change|The deployment declared the guide and the service as tools. The run stops before booking, and its answer still cites the guide.
+= The pipeline flows. The run decides.
+! Follow the two questions on the diagram. The upper line is the opening question, answered by the previous chapter’s pipeline: one retrieval in the guide, one generation, one answer with its source. The lower line is the follow-up. It enters a run, and the run chooses its steps: search the guide for the documents, read what came back, ask the appointment service for its openings, read that, then stop before the booking. Nothing in the code lists those steps in advance. What the code holds is the list of tools — here the knowledge search and the appointment service — and the limits: how many steps, model calls, tokens and seconds a run may spend. A limit reached ends the run. A simple lookup such as the first question does not need the loop; whether the run answers multi-step questions better than the pipeline is being measured, not assumed.
+~ architecture|rag
+
+@spread|Three ideas carry the shift.|+light
+? THE CONCEPTS, ON THE APPOINTMENT
+A run|One run answered the follow-up: the guide for the documents, the service for the openings, the stop before booking. It ends with a sourced answer or says the evidence is insufficient. Each run is recorded.
+Tools and limits|The run could call the guide and the appointment service because the deployment declared them. How many steps, calls and seconds it may spend is set the same way; left unset, the service does not start.
+A decision before action|Searching and listing happened on their own. Booking waited: the run stopped and showed the two openings for the user to choose.
+= The model chooses the steps. The deployment chooses the tools and the limits. The user chooses the action.
+! Take the three columns on the appointment. First, one run covered the whole follow-up. It is recorded: the tools it called, the limits it consumed, the decision it waited for. Had the guide said nothing about the documents, the run would say so instead of guessing. Second, nothing in the run invented its tools: the deployment declared the knowledge search and the appointment service in a catalogue, and the limits — a number of steps, model calls, tokens and seconds — are set the same way. Left unset, the service refuses to start rather than run without a bound. Third, reading and writing are not treated alike. Searching the guide and listing the openings are reads, inside the rights of the signed-in user; the booking is a write, and it waited for the user. The next chapter shows how those rights are defined.
+~ architecture|authz
+
+@flow|A core that knows nothing of the outside.
+? THE ARCHITECTURE · ON THE APPOINTMENT
+The core|Held the run together — budgets, the verdict, the stop before the booking — and fetched nothing itself. No HTTP, no database driver, no agent framework.
+The ports|Three contracts did the work: the runtime that ran the loop, the tool source that offered the guide and the appointment service, the model.
+The adapters|They made the calls: the knowledge base for the guide, the MCP service for the openings, the model endpoint for the wording. Swapped at the edge, never in the core.
+= The rules hold by construction: a core module that imports an I/O library fails the test suite, not a review.
+! On the appointment: the orchestrator opened the run, watched its budget, and closed it on the pause; it never touched the network. The loop that chose “the guide first, then the service” ran behind the runtime port. The two tools came through the tool-source port, each with its own adapter: the knowledge base for the guide, the MCP adapter for the appointment service. The wording of the answer came through the model port, from the model endpoint. A host module assembles the adapters and hands them to the core, so nothing in the core knows which implementation it was given; the application backend keeps the state and the event stream the clients read. That is why a second runtime, or a real appointment service in place of the simulated one, changes an adapter and nothing else. The layering is enforced by architecture tests: a core module that imports an I/O library fails the suite.
+~ architecture|api
+
+@rail|The institution declares the tools.
+? THREE SOURCES, ONE CONTRACT · ON THE APPOINTMENT
+Knowledge search|Returned the guide’s passage on the required documents — the retrieval of the previous chapter, with the same rule: only what this user may read.
+Public services through MCP|Answered list_slots with Tuesday 10:00 and Thursday 14:30. Its book_slot operation is declared too, and it is the one that waits for the user.
+Web search|Not needed here. Had the guide been silent on the desk’s address, the run could have searched the official notice — the query leaving only after the personal-data scan.
+= A tool the deployment did not declare cannot be called.
+! Take the three sources on the appointment. The knowledge search is the retrieval of the previous chapter behind the same contract: it returned the guide’s passage on the required documents, and only because the signed-in user may read that guide. The appointment service is the new part. It is connected through MCP, the Model Context Protocol, an open standard; the deployment declared its operations in the catalogue — list_slots to read the openings, book_slot to write a booking — and the run was told only that: a name, a description, the parameters. list_slots answered Tuesday 10:00 and Thursday 14:30. book_slot is declared too, but it is a write, so it is the call that waits for the user. Web search was not needed. Had the guide been silent on the desk’s address, the run could have searched for the official notice, and the query would have left only after the platform’s personal-data scan checked it; a failed scan blocks the query.
+~ architecture|authz|api
+
+@split|Two fixed procedures, written in code.
+? TWO PROCEDURES, TWO QUESTIONS
+Extended research|“Did the renewal rules change this year?” — plan the searches, run them in parallel over the guide and the official notices, write one synthesis checked against its sources. Read-only.
+An errand|“Book my appointment.” — list the openings, stop for the user’s choice, call book_slot once with the chosen slot, read the booking back.
+= The decision loop is a runtime behind a port. A second runtime can be admitted later without touching a procedure.
+! Two procedures are written in code, above the runtime; the model runs inside their steps and does not invent the workflow. Take the read-only one first: “Did the renewal rules change this year?” cannot be answered by one retrieval. The procedure plans its queries, searches the guide and the official notices in parallel, and writes one synthesis, which passes the same verification as any answer. The errand is the appointment itself: list_slots for the openings, a stop for the user’s choice, book_slot once with the chosen slot, get_appointment to read the booking back. The loop that decides each step sits behind the runtime port, and the lifecycle, the delivered text and the verdict stay in the orchestrator — so another runtime could be admitted later without rewriting either procedure. Letting the model delegate to other agents is a later step, not a feature of this design.
+~ architecture|api
+
+@flow|Nothing is written in the user’s name without a decision.|+light
+? THE PAUSE, ON THE APPOINTMENT
+The run stops|Before book_slot, the run pauses and sends the pending action: a renewal appointment, Tuesday 10:00 or Thursday 14:30, in the user’s name.
+The user decides|The card offers both openings; the user picks Tuesday 10:00. The choice belongs to that user and that conversation, expires after a day by default, and works once.
+The action runs once|book_slot runs once with Tuesday 10:00, then get_appointment reads the booking back. A declined action is never executed.
+= A pause is an outcome of the run, recorded on the conversation — not a state kept in the model.
+! Walk the appointment once. The run had the two openings and stopped before book_slot: it sent the pending action — what it would do, with which arguments, for whom — instead of executing it. The application recorded the pause on the conversation and showed the card on web and mobile: Tuesday 10:00 or Thursday 14:30. The user picked Tuesday 10:00. That choice is bound to this user and this conversation, it expires — after a day by default — and it can be used once. The run resumed, called book_slot exactly once with Tuesday 10:00, then get_appointment to read the booking back, so an unknown outcome is settled by a read rather than a second write. For a single proposed action the card offers approve or decline instead of a list; a declined action is never executed. The pause is an outcome of the run, recorded with the conversation — the model keeps no state of its own.
+~ api|web
+
+@index|What this opens.|+light
+? FROM THE APPOINTMENT ONWARDS
+Questions that need several steps|“What do I bring, and when can I come?” needed the guide and the appointment service. A longer one may add the official notices, with every source shown.
+The administration’s own services|The appointment service connected by declaring its operations. A records desk or a payment service connects the same way, under the user’s decision.
+What comes next|On the same rails — declared tools, limits, a decision before action: procedures the institution composes itself, such as renew, book and pay in one conversation.
+= The agentic path is enabled per deployment, beside the current pipeline, and switched off the same way.
+! Close the chapter on what the appointment makes visible, not on a promise. The pipeline stays the reference for a simple lookup. The run added a question that needed two sources, and it connected an administration service: the appointment service exposed list_slots, book_slot and get_appointment, and that became something the assistant can offer, inside the user’s rights and under the user’s decision. The same contract connects other services — a records desk, a payment service — and the same rails hold: tools declared by the deployment, limits, a decision before any action. Procedures the institution composes itself, such as renew, book and pay in one conversation, are the next step on those rails; agents delegating to each other and orchestration are a direction beyond that. The agentic path is switched on per deployment, beside the current pipeline, and switched off the same way.
+~ architecture|licence
+
+# How knowledge is governed|35:00–44:00
 @graph|OKF makes curated knowledge versionable.
 ? OPEN KNOWLEDGE FORMAT · CONCEPTS, LINKS AND SERVING GRAPHS
 Concepts|Each concept is a Markdown document with YAML frontmatter. It captures a distinct topic such as proof of address.
@@ -170,7 +243,7 @@ Operational follow-up|Check the serving version and the ingestion log. Use the a
 ! Knowledge ownership is an operating responsibility, and a changed requirement shows why. The policy owner confirms what changed and which source is authoritative; the editor updates the affected sources and their published versions, reviews and publishes the revision; the operations or service team confirms the ingestion and checks the expected answer. The audit history and the ingestion log help investigate what changed and whether the new version is serving. The handoff has to be defined by the institution, not assumed from the software.
 ~ ingest|admin
 
-# Running a trustworthy service|33:00–42:00
+# Running a trustworthy service|44:00–53:00
 @console|The administration dashboard brings routine work together.|+light
 Documents|Upload sources, monitor ingestion and inspect processing outcomes according to the assigned role.
 Users and access|Review users and responsibilities within the administrator’s delegated scope. Keep repository grants separate from dashboard roles.
@@ -221,7 +294,7 @@ Follow the request|When tracing is enabled, follow the trace ID across retrieval
 ! An investigation path, not an automatic diagnosis. First the business owner confirms that the missing requirement is present in the current authoritative source. Then an authorised operator inspects the query's effective repository set, the retrieved chunks and the selected references; with the tracing enabled, the request is followed across the services to find where the evidence was lost or not used. The operational traces and the sensitive content stay restricted to the appropriate roles.
 ~ admin|observeOverview|tracing
 
-# Deployment and operations|42:00–51:00
+# Deployment and operations|53:00–62:00
 @split|Choose the app platform and the GPU placement separately.|+light
 Application platform|Docker Compose runs the app stack on one host. Docker Swarm can orchestrate it across nodes. Kubernetes uses the GENIE.AI Helm chart.
 Model-serving placement|Model services can run alongside the app environment on suitable GPU hosts or behind a dedicated external GPU API. All three platforms can use that API.
@@ -275,21 +348,21 @@ Operate|Budget for the people who update the corpus, run the platform, investiga
 ! The budget follows the design. It covers the source preparation, the integration, the access design, the evaluation, the platform hosting and the operating model. The model serving can be sized separately from the application tier, particularly where the GPU capacity is shared or centrally managed. The people who curate the knowledge and respond to the incidents belong in the budget, not only the compute and the storage. The framework licence is Apache 2.0; the costs and the terms of the models, the data and the services are separate, and there is no universal price.
 ~ licence|models|topologies
 
-# What the institution can control|51:00–60:00
+# What the institution can control|62:00–71:00
 @chat|Back to the renewal question.|+light
 ? THE SAME CONVERSATION, NOW WITH THE SYSTEM IN VIEW
-The answer|“Bring your current permit and a recent proof of address.” The selected passages support the instruction in this example.
+The answer|“Bring your current permit and a recent proof of address.” The selected passages support the instruction. One turn later, once the user has chosen a slot: “Your appointment is booked for Tuesday at 10:00.” The recorded run supports that sentence.
 The source|The reference points to the retrieved guide. The officer checks that the passage supports the instruction and that the guide is current.
-The service|Operators can verify knowledge scope and publication status. When tracing is configured, they can follow the services that handled the request.
-= A verifiable answer connects knowledge, access and infrastructure.
-! The opening question, now that the system behind it has been shown. The answer reconstructs from three checks: which current guide was selected, whether the user could access the repository, and which services processed the request. The officer can inspect the source and compare it with the current policy; an operator can investigate the retrieval or the trace details where that is enabled and authorised. This is what a checkable answer means in practice: a visible path for the review, not a guarantee that every generated sentence is correct.
+The service|Operators can verify knowledge scope and publication status. When tracing is configured, they can follow the services that handled the request. The run is recorded as well: the tools it called, the pause that waited for the user’s choice, the single booking, checked by reading it back.
+= A verifiable answer connects knowledge, access and infrastructure. A verifiable action adds the user’s decision.
+! The opening question, now that the system behind it has been shown. The answer reconstructs from three checks: which current guide was selected, whether the user could access the repository, and which services processed the request. The officer can inspect the source and compare it with the current policy; an operator can investigate the retrieval or the trace details where that is enabled and authorised. The conversation then went one step further, with the appointment. The second sentence is not supported by a passage of the guide but by the record of the run — the tools it called, the pause that waited for the user’s choice, the single booking — and by the appointment service, read again after the booking. The same three checks apply, plus one that belongs to an action: the user’s decision. This is what a checkable answer means in practice: a visible path for the review, not a guarantee that every generated sentence is correct.
 ~ authz|api|observeOverview
 
 @finale|One framework. Three layers of institutional control.|+light
-The service|Choose audiences, languages, channels and integrations.
+The service|Choose audiences, languages, channels and integrations — and the tools the assistant may call.
 The knowledge|Curate sources, manage published versions, set access policy and test the answers.
 The infrastructure|Choose the models and where they run. Inspect metrics or traces when the corresponding services are enabled.
-! Three layers, in the order of the story. Define the audiences and the channels; govern the knowledge and its access; then choose the models and the infrastructure that serve it. The institution's control comes from making these choices explicit and assigning an owner to each. The opening question shows where the service design, the knowledge governance and the operations meet in a single answer.
+! Three layers, in the order of the story. Define the audiences and the channels; govern the knowledge and its access; then choose the models and the infrastructure that serve it. The institution's control comes from making these choices explicit and assigning an owner to each. The opening question shows where the service design, the knowledge governance and the operations meet in a single answer; the appointment shows the same institution deciding what the assistant may do in the user’s name.
 ~ itu|welcome
 
 @resources|Resources and discussion|+light

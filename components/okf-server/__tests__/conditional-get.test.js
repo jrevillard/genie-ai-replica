@@ -75,3 +75,39 @@ test('a changed body misses and answers 200 with a NEW etag', () => {
   expect(fresh.res.statusCode).toBe(200);
   expect(fresh.res.headers.etag).not.toBe(old);
 });
+
+// #2193 + #2200 — the catalogue's poll stamps an EXPLICIT validator: the
+// marker over the WHOLE authorised set, not a hash of this body. The
+// marker was computed BEFORE the body was fetched, so it is never newer
+// than the body it certifies.
+test('an explicit validator is the ETag, and a matched one answers 304', () => {
+  const { res, reqFor, body } = harness({ items: [1] });
+  sendConditional(reqFor(null), res, body, 'W/"marker-hash"');
+  expect(res.headers.etag).toBe('W/"marker-hash"');
+  const fresh = harness(body);
+  sendConditional(fresh.reqFor('W/"marker-hash"'), fresh.res, fresh.body, 'W/"marker-hash"');
+  expect(fresh.res.statusCode).toBe(304);
+  expect(fresh.res.ended).toBe(true);
+  expect(fresh.res.body).toBeNull();
+});
+
+// RFC 9110 §13.1.2: If-None-Match compares WEAKLY — `W/"abc"` and `"abc"`
+// name the same entity. The exact comparison this helper used before
+// missed the other strength, and the poll would have re-read the whole
+// catalogue on every tick instead of answering 304.
+test('a STRENGTHENED revalidation matches the weak validator — the weak comparison', () => {
+  const { res, reqFor, body } = harness({ items: [1] });
+  sendConditional(reqFor(null), res, body, 'W/"marker-hash"');
+  const fresh = harness(body);
+  sendConditional(fresh.reqFor('"marker-hash"'), fresh.res, fresh.body, 'W/"marker-hash"');
+  expect(fresh.res.statusCode).toBe(304);
+  expect(fresh.res.ended).toBe(true);
+});
+
+test('a DIFFERENT validator misses — the weak comparison is not a wildcard', () => {
+  const { res, reqFor, body } = harness({ items: [1] });
+  sendConditional(reqFor(null), res, body, 'W/"marker-hash"');
+  const fresh = harness(body);
+  sendConditional(fresh.reqFor('"other-marker"'), fresh.res, fresh.body, 'W/"marker-hash"');
+  expect(fresh.res.statusCode).toBe(200);
+});

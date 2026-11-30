@@ -38,6 +38,7 @@ const request = require('supertest');
 const { createApp } = require('../index');
 const keycloakAuthService = require('../shared-lib/keycloak-auth-service');
 const keycloakAccess = require('../services/keycloak-access-service');
+const holdersService = require('../services/access-holders-service');
 const { writeAudit } = require('../services/audit-service');
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 
@@ -79,6 +80,8 @@ function seedRepo(overrides) {
 beforeEach(() => {
   jest.clearAllMocks();
   keycloakAccess.isConfigured.mockReturnValue(true);
+  // #2192 — the holders memo is module-level state; a suite must drop it.
+  holdersService._resetHoldersCache();
 });
 
 describe('GET /api/okf/repos/:repo_id/access', () => {
@@ -126,6 +129,87 @@ describe('GET /api/okf/repos/:repo_id/access', () => {
     const res = await request(createApp()).get('/api/okf/repos/r-none/access').set('Authorization', TOKEN);
     expect(res.status).toBe(404);
     expect(res.body.error).toBe('REPO_NOT_FOUND');
+  });
+});
+
+describe('GET /api/okf/repos/:repo_id/access/summary (#2192 — the panel’s ONE read)', () => {
+  test('200 — the holders, the restriction and the role state in ONE answer', async () => {
+    authReader();
+    seedRepo({ acl: { restricted: true, required_scopes: ['okf:t:island-tourism:admin'] } });
+    keycloakAccess.usersWithAttribute.mockImplementation(async (scope) =>
+      scope.endsWith(':read') ? [{ id: 'u1', username: 'alice' }] : []
+    );
+    keycloakAccess.roleMembers.mockImplementation(async (scope) =>
+      scope.endsWith(':admin')
+        ? { users: [], groups: [{ id: 'g1', name: 'curators' }], roleExists: true }
+        : { users: [], groups: [], roleExists: false }
+    );
+    const res = await request(createApp()).get(`/api/okf/repos/${RID}/access/summary`).set('Authorization', TOKEN);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ repo_id: RID, restricted: true, configured: true });
+    expect(res.body.users).toEqual([{ user_id: 'u1', username: 'alice', levels: ['read'], via: 'user' }]);
+    expect(res.body.groups).toEqual([{ group_id: 'g1', name: 'curators', levels: ['admin'] }]);
+    // The ROLE STATE — which of this repository's scope roles exist yet.
+    expect(res.body.role_state).toEqual({ [`okf:t:${RID}:read`]: 'missing', [`okf:t:${RID}:admin`]: 'present' });
+  });
+
+  test('the summary and the read model answer the SAME facts — one computation', async () => {
+    authReader();
+    seedRepo();
+    keycloakAccess.usersWithAttribute.mockResolvedValue([{ id: 'u1', username: 'alice' }]);
+    keycloakAccess.roleMembers.mockResolvedValue({ users: [], groups: [], roleExists: true });
+    const app = createApp();
+    const summary = await request(app).get(`/api/okf/repos/${RID}/access/summary`).set('Authorization', TOKEN);
+    const callsAfterSummary = keycloakAccess.usersWithAttribute.mock.calls.length;
+    const read = await request(app).get(`/api/okf/repos/${RID}/access`).set('Authorization', TOKEN);
+    // The second read costs NOTHING — the memo served it.
+    expect(keycloakAccess.usersWithAttribute.mock.calls.length).toBe(callsAfterSummary);
+    expect(read.body.user_holders).toEqual(summary.body.users);
+    expect(read.body.group_holders).toEqual(summary.body.groups);
+  });
+
+  test('404 for an unknown repo — the summary does not answer for a repo that is not there', async () => {
+    keycloakAuthService.verifyToken.mockResolvedValue({
+      sub: 'steward-1',
+      realm_access: { roles: ['tools-admin'] }
+    });
+    mockDb._reset();
+    const res = await request(createApp()).get('/api/okf/repos/r-none/access/summary').set('Authorization', TOKEN);
+    expect(res.status).toBe(404);
+    expect(res.body.error).toBe('REPO_NOT_FOUND');
+  });
+
+  test('read-only holder gets 403 for another repository — the summary is scoped like the read model', async () => {
+    keycloakAuthService.verifyToken.mockResolvedValue({
+      sub: 'reader-1',
+      okf_scopes: [`okf:itu:${RID}:read`],
+      realm_access: { roles: ['user'] }
+    });
+    mockDb._reset();
+    mockDb.collection('okf_repositories').save({
+      _key: 'r-other-0002',
+      repo_id: 'r-other-0002',
+      name: 'Other',
+      lifecycle_state: 'publish'
+    });
+    const res = await request(createApp())
+      .get('/api/okf/repos/r-other-0002/access/summary')
+      .set('Authorization', TOKEN);
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe('FORBIDDEN_SCOPE');
+  });
+
+  test('unconfigured deployment: 200 with configured=false and no Keycloak calls', async () => {
+    authReader();
+    seedRepo();
+    keycloakAccess.isConfigured.mockReturnValue(false);
+    const res = await request(createApp()).get(`/api/okf/repos/${RID}/access/summary`).set('Authorization', TOKEN);
+    expect(res.status).toBe(200);
+    expect(res.body.configured).toBe(false);
+    expect(res.body.users).toEqual([]);
+    expect(res.body.groups).toEqual([]);
+    expect(res.body.role_state).toEqual({});
+    expect(keycloakAccess.usersWithAttribute).not.toHaveBeenCalled();
   });
 });
 

@@ -33,6 +33,10 @@ const availabilityService = require('./ragas-availability-service');
 const { intentName } = require('./slug');
 
 const COLLECTION = 'okf_repositories';
+// The concept meta rows — the per-repo counts the list's body carries
+// (concept_count, failed_count, indexing_pending). The catalogue's marker
+// covers them too, or a 304 would certify a body whose counts moved.
+const META_COLLECTION = 'okf_concepts_meta';
 
 // FR-9 lifecycle states — inlined per story; extract to lifecycle.js in Story 4.3.
 // 'draft' (Story 4.8, design addendum D-V5): a CLONED repository enters 'draft' —
@@ -140,6 +144,18 @@ function toResponse(doc) {
   delete out._id;
   delete out._rev;
   delete out._key;
+  // #2196 — the topic-link run state's CURSOR is internal (it certifies which
+  // batches are on disk) and it grows with the run — one entry per done
+  // batch. The run state itself stays (the editor reads its counters); the
+  // cursor never leaves the server.
+  if (out.topic_links && typeof out.topic_links === 'object') {
+    out.topic_links = { ...out.topic_links };
+    delete out.topic_links.cursor;
+  }
+  // #2196 — the LEASE is internal too: it names the instance that holds the
+  // run (the container id). It is the service's own liveness signal, not the
+  // caller's business, and the instance id has no business leaving the host.
+  delete out.topic_links_heartbeat;
   return out;
 }
 
@@ -207,6 +223,153 @@ function toSummary(doc) {
 
 function encodeCursor(created_at, repo_id) {
   return Buffer.from(JSON.stringify({ ts: created_at, id: repo_id })).toString('base64url');
+}
+
+/**
+ * The authorisation TYPE check — ONE definition for every reader that
+ * scopes by `authz` (Story 6.1, G3).
+ *
+ * A wrong-typed authz must never fail open to unrestricted. The rule lives
+ * here, once: `list`, `getById` and the catalogue's VERSION all scope by
+ * the same set, and a copy that drifts would let one read's scope leak
+ * into another's.
+ *
+ * @param {*} authz a Set of repo_ids, or null/absent for unrestricted
+ */
+function assertAuthzSet(authz) {
+  if (authz != null && !(authz instanceof Set)) {
+    throw new RepoError('AUTHZ_TYPE_ERROR', 'authz must be a Set of repo_ids or null', 500);
+  }
+}
+
+/**
+ * The SCOPE filters — the two AQL fragments every reader that scopes by
+ * `domain` and/or `authz` uses.
+ *
+ * @param {object} opts { domain?, authz?: Set<string>|null }
+ * @returns {{domainFilter: *, authzFilter: *}} the AQL fragments
+ */
+function scopeFilters({ domain, authz } = {}) {
+  const domainFilter = domain ? aql`FILTER d.domain == ${domain}` : aql``;
+  const authzFilter = authz instanceof Set ? aql`FILTER d.repo_id IN ${[...authz]}` : aql``;
+  return { domainFilter, authzFilter };
+}
+
+/**
+ * The catalogue's marker — a hash over the (repo_id, _rev) pairs of the
+ * authorised set.
+ *
+ * WHY IT EXISTS (#2193 + #2200): the dashboard's poll asks ONE question —
+ * "did the catalogue change?" — and a validator over ONE page cannot
+ * answer it, because that page's body says nothing about the repositories
+ * on the other pages. The marker covers the WHOLE set, so the validator
+ * that carries it answers the question for the whole catalogue.
+ *
+ * WHY `_rev`: ArangoDB stamps EVERY write with a collection-wide
+ * increasing revision, so any write to any repository in the set — a
+ * lifecycle change, a frontmatter write, a drain flag — moves it. No
+ * clock, no field enumeration, and no writer can slip past it by
+ * forgetting to restamp `updated_at`.
+ *
+ * WHY THE COUNTS: the list's body is a function of TWO collections — the
+ * repository documents AND the per-repo concept counts read from
+ * `okf_concepts_meta` (concept_count, failed_count, indexing_pending, the
+ * ones the card renders). The counts move when a concept's index_status
+ * flips, and NOTHING writes a repository document then: the drain's
+ * per-concept callback touches the meta rows alone. A marker over the
+ * documents alone would therefore certify a body whose counts had
+ * changed — the poll would answer 304 and the card's counts would freeze
+ * for the whole drain. So the marker covers the counts too: the same
+ * aggregate the body carries, over the same (scoped) set.
+ *
+ * MEASURED on the local build (2026-11-29): stable across reads, moves on
+ * every write (a no-op write included), 3 ms for 13 repositories and 9,515
+ * concept rows; the counts take it to 6-7 ms, and it still moves when a
+ * concept's status flips (both measured against the running ArangoDB).
+ * It is computed IN the database (SHA512 over the sorted parts), so
+ * nothing but the hash crosses the wire.
+ *
+ * @param {object} db the ArangoDB handle
+ * @param {object} opts { domain?, authz?: Set<string>|null }
+ * @returns {Promise<string|null>} the marker, or null when the set is empty
+ */
+async function catalogueMarker(db, { domain, authz } = {}) {
+  const { domainFilter, authzFilter } = scopeFilters({ domain, authz });
+  // The counts leg reads the concept meta rows BY repository — the same
+  // index-served read every sibling reader of that collection takes first
+  // (concept-meta-service's ensureTreeIndex: the index is created when the
+  // collection predates it, and the verdict is cached per process). The
+  // marker reads the WHOLE authorised set on every poll, so an un-indexed
+  // read here is the one read in this service that scales with the corpus.
+  // Lazy require — concept-meta-service lazily requires ingest-service,
+  // which loads repository-service (the same cycle the studio-draft
+  // cascade dodges); no load-order surprise is worth a top-level require.
+  await require('./concept-meta-service').ensureTreeIndex(db, META_COLLECTION, ['repo_id']);
+  const query = aql`
+    LET scope = (
+      FOR d IN ${db.collection(COLLECTION)}
+        FILTER d.deleted_at == null
+        ${domainFilter}
+        ${authzFilter}
+        SORT d.repo_id
+        RETURN { repo_id: d.repo_id, rev: d._rev }
+    )
+    LET ids = (FOR s IN scope RETURN s.repo_id)
+    LET parts = (FOR s IN scope RETURN CONCAT(s.repo_id, ':', s.rev))
+    LET counts = (
+      FOR m IN ${db.collection(META_COLLECTION)}
+        FILTER m.repo_id IN ids
+        COLLECT repo_id = m.repo_id, st = (m.index_status == null ? 'none' : m.index_status) WITH COUNT INTO n
+        SORT repo_id, st
+        RETURN CONCAT(repo_id, ':', st, ':', n)
+    )
+    RETURN SHA512(CONCAT(parts, counts, ''))
+  `;
+  const cursor = await db.query(query);
+  const rows = await cursor.all();
+  return rows.length ? rows[0] : null;
+}
+
+/**
+ * The catalogue's VERSION — the marker over the authorised set (#2193 +
+ * #2200).
+ *
+ * ONE query, and it is the ONLY query this method issues: the marker is
+ * computed IN the database (SHA512 over the sorted pairs), so nothing but
+ * the hash crosses the wire.
+ *
+ * The marker is the poll's VALIDATOR. The list route stamps it as the
+ * response's ETag, and a revalidation whose If-None-Match carries it is
+ * answered 304 — the answer "no repository in the catalogue changed", for
+ * the WHOLE catalogue and not for one page of it.
+ *
+ * Default-deny (Story 6.1, G3) exactly like `list`: an EMPTY authorised
+ * set sees NOTHING (a null marker — there is nothing to certify), and a
+ * wrong-typed authz THROWS rather than failing open.
+ *
+ * @param {object} opts { domain?, authz?: Set<string>|null }
+ * @returns {Promise<{catalogue_version: string|null}>}
+ */
+async function catalogueVersion({ domain, authz } = {}) {
+  return withSpan('okf.repo.catalogueVersion', async (span) => {
+    span.setAttribute('okf.operation', 'catalogueVersion');
+    if (domain) span.setAttribute('okf.domain', domain);
+    assertAuthzSet(authz);
+    if (authz instanceof Set && authz.size === 0) {
+      // Nothing is reachable — the marker would certify an empty set, and
+      // an empty set's marker is indistinguishable from "never computed".
+      span.setAttribute('okf.catalogue_version', '');
+      recordOp('catalogueVersion', 'success');
+      logger.info('OKF catalogue version computed (empty authorized set)', { marker: null });
+      return { catalogue_version: null };
+    }
+    const db = await getDb();
+    const marker = await catalogueMarker(db, { domain, authz });
+    span.setAttribute('okf.catalogue_version', marker || '');
+    recordOp('catalogueVersion', 'success');
+    logger.info('OKF catalogue version computed', { marker: marker || null });
+    return { catalogue_version: marker };
+  });
 }
 
 function decodeCursor(cursor) {
@@ -494,9 +657,7 @@ async function list({ domain, authz, cursor, limit, projection } = {}) {
     span.setAttribute('okf.operation', 'list');
     if (projection) span.setAttribute('okf.projection', projection);
     if (domain) span.setAttribute('okf.domain', domain);
-    if (authz != null && !(authz instanceof Set)) {
-      throw new RepoError('AUTHZ_TYPE_ERROR', 'authz must be a Set of repo_ids or null', 500);
-    }
+    assertAuthzSet(authz);
     // Fail fast on a typo'd projection (code review !1095): an unknown value
     // must not silently mean "full document" — that resurfaces the 5.2 MB
     // body with nothing in the logs, while the span claims the projection.
@@ -523,13 +684,20 @@ async function list({ domain, authz, cursor, limit, projection } = {}) {
       cursorId = c.id;
     }
 
-    const domainFilter = domain ? aql`FILTER d.domain == ${domain}` : aql``;
-    const authzFilter = authz instanceof Set ? aql`FILTER d.repo_id IN ${[...authz]}` : aql``;
+    const { domainFilter, authzFilter } = scopeFilters({ domain, authz });
     // Sort is created_at DESC, repo_id ASC — so "after the cursor" within the same
     // created_at means repo_id STRICTLY GREATER than the cursor's repo_id.
     const cursorFilter = cursor
       ? aql`FILTER d.created_at < ${cursorTs} OR (d.created_at == ${cursorTs} AND d.repo_id > ${cursorId})`
       : aql``;
+
+    // The catalogue's MARKER is NOT computed here (#2193 + #2200): the list
+    // stays ONE query. The marker lives in `catalogueVersion()`, which the
+    // route calls only when the caller asks for the catalogue's version
+    // (`?catalogue_version=1`) — and the CLIENT asks on every FIRST-PAGE
+    // read (one URL builder serves the poll and the wizard/editor/picker
+    // alike), so a first-page read pays for the marker whether or not that
+    // reader will revalidate with it.
 
     // #2191 — project IN THE QUERY, not in Node: the ArangoDB → okf-server
     // leg is the hot-path cost the issue measured, and the codebase's own
@@ -552,9 +720,10 @@ async function list({ domain, authz, cursor, limit, projection } = {}) {
     // projection:'summary' — the list endpoint's card projection (#2191).
     // Absent ⇒ the full document (internal callers unchanged; additive-first).
     const items = docs.map(projection === 'summary' ? toSummary : toResponse);
-    await attachIndexingPending(items);
-    await attachConceptCounts(items);
-    await attachFailedCounts(items);
+    // The three counts are INDEPENDENT reads over the same page (each one
+    // filters the concept meta rows by its own status), so they run
+    // TOGETHER: one round trip's latency instead of three.
+    await Promise.all([attachIndexingPending(items), attachConceptCounts(items), attachFailedCounts(items)]);
     const next_cursor =
       items.length === safeLimit && items.length > 0
         ? encodeCursor(items[items.length - 1].created_at, items[items.length - 1].repo_id)
@@ -674,9 +843,7 @@ async function getById(repo_id, { domain, authz } = {}) {
   return withSpan('okf.repo.getById', async (span) => {
     span.setAttribute('okf.operation', 'get');
     span.setAttribute('okf.repo_id', repo_id);
-    if (authz != null && !(authz instanceof Set)) {
-      throw new RepoError('AUTHZ_TYPE_ERROR', 'authz must be a Set of repo_ids or null', 500);
-    }
+    assertAuthzSet(authz);
     const db = await getDb();
     let doc;
     try {
@@ -1199,6 +1366,7 @@ module.exports = {
   create,
   cloneRepository,
   list,
+  catalogueVersion,
   getById,
   update,
   remove,

@@ -3087,7 +3087,10 @@ export default {
         progress: 'Criando links cruzados… {done} de {total} lotes',
         progressIdle: 'Criando links cruzados… lendo o repositório',
         done: '{n} link(s) adicionado(s) em {c} página(s).',
-        failed: 'Falha ao criar links cruzados: {msg}'
+        failed: 'Falha ao criar links cruzados: {msg}',
+        tally: '{f} lote(s) falharam — {u} conceito(s) sem ligação desta execução.',
+        resumed: 'Retomado — {done} de {total} lotes já estavam prontos.',
+        reasked: '{n} lote(s) foram perguntados de novo — o repositório mudou durante a execução.'
       },
       action: {
         suggestLinks: 'Suggest links',

@@ -17,7 +17,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - **The unscoped head-suite generation no longer fails with a 500** (#2225, seen live 2026-11-30: every test-suite generation that runs WITHOUT an evaluation context answered `ArangoError: bind parameter 'ids' was not declared in the query`, and the generation aborted). The sibling scan builds its AQL conditionally — the `@ids` filter is in the text only for a scoped scan — and bound the `ids` variable unconditionally; ArangoDB refuses a bound variable the query never declares. The variable is now bound exactly when the filter is there, so the unscoped path (a suite minted straight from a repository) generates again. The scoped path is unchanged.
 
-
+- **The publish dialog’s personal-data verdict no longer goes stale when a scan completes** (#2227, seen on a
+  REAL publish 2026-11-30: 107 pages, the server had already scanned them clean, and the banner still said
+  "Not scanned — 107 page(s) never scanned"). The banner computed its verdict from a concept list read
+  **once, at dialog-open**, and from a repository row that the dashboard’s publish-ask holds as a
+  **snapshot** — so a scan that finished while the dialog was open left the banner on the pre-scan
+  verdict: a false UNKNOWN on a clean repository. The verdict now reads the **live** row (the
+  store’s, not the snapshot) and re-reads the concept list when the scan completes; the store
+  invalidates the cached concept list on a completion, so every consumer of it — the banner, the
+  editor’s concept list, the flagged-pages count — stops reading the pre-scan states. The banner
+  says it is checking in the window between the completion and the fresh read landing: it never renders
+  "no personal data was found" from an empty list.
 - **An embedded SVG in a concept body renders again** (#2229). The corpus
   renderer sanitized with DOMPurify’s html-ONLY profile, and that profile
   excludes the SVG namespace — a body carrying an `<svg>` figure lost it

@@ -47,7 +47,7 @@
  *   OKF_TOPIC_LINK_NEIGHBORS         candidate neighbours per concept (default 12)
  *   OKF_TOPIC_LINK_SNIPPET_CHARS     body chars fed to the LLM (default 700)
  *   OKF_TOPIC_LINK_CATALOG_CAP       max candidate rows in one prompt (default 60)
- *   OKF_TOPIC_LINK_MAX_TOKENS        completion budget per call (default 1500)
+ *   OKF_TOPIC_LINK_MAX_TOKENS        completion budget per call (default 2000)
  *   OKF_TOPIC_LINK_TIMEOUT_MS        per-call timeout (default 60000)
  *
  * RESUMABLE (#2196): a whole-corpus pass on a 10k-concept repository is 1,002

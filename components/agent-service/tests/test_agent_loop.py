@@ -115,7 +115,7 @@ def _verifying_loop(model, judge_turns=(), budget=None, token=None):
     return runner, collector, monitor
 
 
-def _loop(model, port=None, budget=None, token=None, registry=None, verifier=None):
+def _loop(model, port=None, budget=None, token=None, registry=None, verifier=None, turns=()):
     collector: list[AgentEvent] = []
     token = token if token is not None else CancellationToken()
     if registry is None:
@@ -130,6 +130,7 @@ def _loop(model, port=None, budget=None, token=None, registry=None, verifier=Non
         emitter=EventEmitter(run_id="run-1", sink=collector.append),
         verifier=verifier,
         instruction="probe system prompt",
+        turns=turns,
     )
     return runner, collector, monitor
 
@@ -255,6 +256,69 @@ def test_the_loop_feeds_tool_results_back_as_role_tool_messages():
     assert tool_result["role"] == "tool"
     assert tool_result["tool_call_id"] == "call-1"
     assert json.loads(tool_result["content"]) == {"result": _search_result().model_dump(mode="json")}
+
+
+def test_the_loop_puts_the_turns_between_the_system_and_the_question():
+    """The FIRST model request carries the turns inside its messages, in
+    order, between the system instruction and the current question — the
+    budget pin too: the turns ride the messages both consumers read (the
+    bounded client's room estimate serializes the whole list plus the
+    tools, and the monitor records the served prompt_tokens), so history
+    counts against the run's budget with no new accounting code."""
+    turns = (
+        {"role": "user", "content": "first question"},
+        {"role": "assistant", "content": "first answer"},
+    )
+    model = ScriptedLoopModel(MULTI_HOP_TURNS)
+    loop, _, _ = _loop(model, turns=turns)
+    asyncio.run(loop.run("How are complaints handled?"))
+
+    first_request = model.requests[0]
+    assert first_request["messages"][0] == {"role": "system", "content": "probe system prompt"}
+    assert first_request["messages"][1:-1] == [
+        {"role": "user", "content": "first question"},
+        {"role": "assistant", "content": "first answer"},
+    ]
+    assert first_request["messages"][-1] == {"role": "user", "content": "How are complaints handled?"}
+
+
+def test_apply_turn_bounds_keeps_the_most_recent_within_both_bounds():
+    from agent.runtime import apply_turn_bounds
+
+    turns = tuple({"role": "user" if i % 2 == 0 else "assistant", "content": f"c{i}"} for i in range(12))
+    bounded = apply_turn_bounds(turns, max_messages=8, max_chars=12000)
+    assert len(bounded) == 8
+    assert bounded[-1]["content"] == "c11"  # the most recent survives
+    assert bounded[0]["content"] == "c4"  # the oldest dropped are the FIRST
+
+
+def test_apply_turn_bounds_drops_from_the_oldest_end_on_chars():
+    from agent.runtime import apply_turn_bounds
+
+    turns = (
+        {"role": "user", "content": "L" * 12000},  # huge old turn — 12000 + 2 + 25 > 12000
+        {"role": "assistant", "content": "ok"},
+        {"role": "user", "content": "the real question context"},
+    )
+    bounded = apply_turn_bounds(turns, max_messages=8, max_chars=12000)
+    assert bounded == (
+        {"role": "assistant", "content": "ok"},
+        {"role": "user", "content": "the real question context"},
+    )
+
+
+def test_apply_turn_bounds_keeps_the_most_recent_turn_over_a_char_drain():
+    """The floor: a single oversized turn drains the OLDER turns only — the
+    most recent survives (a run whose whole history drained to nothing lost
+    the dialogue the run needs)."""
+    from agent.runtime import apply_turn_bounds
+
+    bounded = apply_turn_bounds(
+        ({"role": "user", "content": "L" * 12000}, {"role": "assistant", "content": "ok"}),
+        max_messages=8,
+        max_chars=12000,
+    )
+    assert bounded == ({"role": "assistant", "content": "ok"},)
 
 
 def test_the_registry_definitions_reach_the_model_call_verbatim():

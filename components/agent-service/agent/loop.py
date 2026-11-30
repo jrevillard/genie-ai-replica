@@ -75,6 +75,7 @@ class AgentLoop:
         """Drive one run to its terminal outcome; cancellation propagates."""
         messages = [
             {"role": "system", "content": inputs.instruction},
+            *inputs.turns,
             {"role": "user", "content": inputs.question},
         ]
         while True:

@@ -285,6 +285,10 @@ async function proxyAgentRun({
 
   const runBody = {
     question: queryService.pickUserText(queryData.messages, queryData.userQuestion),
+    // The bounded prior dialogue, assembled from the persisted records (the
+    // current question is excluded); the service re-bounds authoritatively,
+    // this trim is payload hygiene.
+    turns: queryService.agentRunTurns(queryData.messages),
     deadline_ms: deriveDeadlineMs(effectiveTimeoutMs),
     context: callerContext,
     // The named-locale display hint the preparation module consumes (beats

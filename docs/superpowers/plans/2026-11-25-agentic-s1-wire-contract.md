@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3.11, pytest 9.1.1, Node 20, jest.
 
-**Spec:** `docs/superpowers/specs/2026-11-25-agentic-iteration-2-architecture-design.md` — §3.4 (the record's runtime axis), §6 (the wire contract), ADR-005 (the vocabulary is closed and seam-owned), ADR-008 (additive and versioned).
+**Spec:** `docs/superpowers/specs/2026-11-25-agentic-iteration-2-architecture-design.md` — §3.4 (the record's runtime axis), §6 (the wire contract), ADR-005 (the vocabulary is closed and seam-owned), ADR agentic-006 (additive and versioned).
 
 ## Global Constraints
 

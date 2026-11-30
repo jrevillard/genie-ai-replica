@@ -1,0 +1,187 @@
+{
+  "producer": "measurement.s05_pipeline_comparison",
+  "venue": "forge-k3s-live",
+  "captured_at_utc": "2026-11-27T22:39:49+00:00",
+  "identity": {
+    "generation_endpoint": "https://ai.assembly.govstack.global:444/llm",
+    "version_raw": "{\"version\": \"0.29.0\"}",
+    "version_note": null,
+    "model_id": "ibm-granite/granite-4.1-8b",
+    "max_model_len": null,
+    "served_at_utc": "2026-11-27T22:38:21+00:00",
+    "venue": "forge-k3s-live"
+  },
+  "posture": {
+    "model_endpoint_reachable": true,
+    "web_search": {
+      "reachable": true,
+      "detail": "answered"
+    },
+    "corpus_source": "not_wired",
+    "notes": [
+      "the web source's search sidecars (pii + searxng) may be undeployed: a transient search failure flows back to the model as tool data and the run continues on the evidence it has \u2014 that posture is the record's subject here, not a defect of the arms"
+    ]
+  },
+  "questions": [
+    {
+      "id": "sample-ans-pub-1",
+      "query": "How do I submit the quarterly service report?"
+    },
+    {
+      "id": "sample-cite-pub-1",
+      "query": "Which document defines the complaint-filing deadline?"
+    },
+    {
+      "id": "sample-mh-pub-1",
+      "query": "Which unit reviews request SR-1, and which desk handles commercial filings?"
+    },
+    {
+      "id": "sample-mh-pub-2",
+      "query": "Where does an applicant follow up on a request, and where is that desk located?"
+    }
+  ],
+  "arms": {
+    "simple": {
+      "questions": 4,
+      "outcome_counts": {
+        "answered": 4
+      },
+      "answered": 4,
+      "model_calls": 14,
+      "tool_calls": 10,
+      "wall_clock_seconds": 35.093
+    },
+    "pipeline": {
+      "questions": 4,
+      "outcome_counts": {
+        "answered": 4
+      },
+      "answered": 4,
+      "model_calls": 50,
+      "tool_calls": 28,
+      "wall_clock_seconds": 51.878
+    }
+  },
+  "outcomes": [
+    {
+      "question_id": "sample-ans-pub-1",
+      "arm": "simple",
+      "plan": null,
+      "outcome": "answered",
+      "steps": 3,
+      "model_calls": 3,
+      "aux_model_calls": 0,
+      "tool_calls": 2,
+      "wall_clock_seconds": 10.145490104099736,
+      "prompt_tokens": 1243,
+      "completion_tokens": 307,
+      "answer_preview": "I'm sorry, but I don't have access to the specific tools or knowledge base needed to provide detailed instructions on submitting a quarterly service report. However, I can offer some general guidance ",
+      "error": null
+    },
+    {
+      "question_id": "sample-ans-pub-1",
+      "arm": "pipeline",
+      "plan": "extended_research",
+      "outcome": "answered",
+      "steps": 14,
+      "model_calls": 14,
+      "aux_model_calls": 0,
+      "tool_calls": 8,
+      "wall_clock_seconds": 22.442264839075506,
+      "prompt_tokens": 5422,
+      "completion_tokens": 1088,
+      "answer_preview": "Based on the collected evidence, while specific instructions for submitting a quarterly service report are not directly provided, a general process can be inferred from the available information:\n\n1. ",
+      "error": null
+    },
+    {
+      "question_id": "sample-cite-pub-1",
+      "arm": "simple",
+      "plan": null,
+      "outcome": "answered",
+      "steps": 3,
+      "model_calls": 3,
+      "aux_model_calls": 0,
+      "tool_calls": 2,
+      "wall_clock_seconds": 7.228140292922035,
+      "prompt_tokens": 1273,
+      "completion_tokens": 140,
+      "answer_preview": "I'm sorry, but I couldn't find any specific document that defines the complaint-filing deadline through the available tools. The search in the authorized knowledge corpus and a web search did not yiel",
+      "error": null
+    },
+    {
+      "question_id": "sample-cite-pub-1",
+      "arm": "pipeline",
+      "plan": "extended_research",
+      "outcome": "answered",
+      "steps": 14,
+      "model_calls": 14,
+      "aux_model_calls": 0,
+      "tool_calls": 8,
+      "wall_clock_seconds": 8.30111836688593,
+      "prompt_tokens": 5076,
+      "completion_tokens": 505,
+      "answer_preview": "Based on the collected evidence, there is no document retrieved that defines the complaint-filing deadline. Both sources [1] and [2] explicitly state that they were unable to find any relevant definit",
+      "error": null
+    },
+    {
+      "question_id": "sample-mh-pub-1",
+      "arm": "simple",
+      "plan": null,
+      "outcome": "answered",
+      "steps": 3,
+      "model_calls": 3,
+      "aux_model_calls": 0,
+      "tool_calls": 2,
+      "wall_clock_seconds": 6.027051733108237,
+      "prompt_tokens": 1286,
+      "completion_tokens": 167,
+      "answer_preview": "I'm sorry, but I don't have access to the specific tools or databases needed to answer your question about which unit reviews request SR-1 and which desk handles commercial filings. The search attempt",
+      "error": null
+    },
+    {
+      "question_id": "sample-mh-pub-1",
+      "arm": "pipeline",
+      "plan": "extended_research",
+      "outcome": "answered",
+      "steps": 8,
+      "model_calls": 8,
+      "aux_model_calls": 0,
+      "tool_calls": 4,
+      "wall_clock_seconds": 11.462056834017858,
+      "prompt_tokens": 2625,
+      "completion_tokens": 413,
+      "answer_preview": "Based on the collected evidence:\n\n1. Regarding **which unit reviews request SR-1**: The evidence states that a search for \"SR-1 unit reviews\" returned no results, indicating that there is no available",
+      "error": null
+    },
+    {
+      "question_id": "sample-mh-pub-2",
+      "arm": "simple",
+      "plan": null,
+      "outcome": "answered",
+      "steps": 5,
+      "model_calls": 5,
+      "aux_model_calls": 0,
+      "tool_calls": 4,
+      "wall_clock_seconds": 11.692027231212705,
+      "prompt_tokens": 2427,
+      "completion_tokens": 212,
+      "answer_preview": "I'm sorry, but I couldn't find specific information about where an applicant should follow up on a request and the location of that desk using the available tools. The web search and knowledge corpus ",
+      "error": null
+    },
+    {
+      "question_id": "sample-mh-pub-2",
+      "arm": "pipeline",
+      "plan": "extended_research",
+      "outcome": "answered",
+      "steps": 14,
+      "model_calls": 14,
+      "aux_model_calls": 0,
+      "tool_calls": 8,
+      "wall_clock_seconds": 9.672592458082363,
+      "prompt_tokens": 5120,
+      "completion_tokens": 604,
+      "answer_preview": "Based on the collected evidence, there is no specific information available regarding the location of an \"applicant follow-up desk\" or where an applicant would go to follow up on a request. The search",
+      "error": null
+    }
+  ]
+}

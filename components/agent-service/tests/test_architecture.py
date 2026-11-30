@@ -78,7 +78,13 @@ class Layout(NamedTuple):
 
 SERVICE_LAYOUT = Layout(
     host=("app", "tracing", "lane", "assembly", "tool_catalog"),
-    core_packages=("agent", "noagent", "preparation"),
+    # "pipelines" — core code above the runtime port (ADR agentic-006):
+    # imports agent.*; the ONE agent.* module that imports pipelines is
+    # agent.orchestrator (the plan-resolution edge, sanctioned by
+    # ADR-006 — the dependency direction orchestrator > pipelines >
+    # agent is by design, and no agent.* module besides the
+    # orchestrator may import pipelines)
+    core_packages=("agent", "noagent", "preparation", "pipelines"),
     core_modules=(
         "capabilities",
         "capabilities.__init__",
@@ -193,6 +199,8 @@ KNOWN_MEASUREMENT_EDGES = {
     ("measurement.probe", "assembly"),
     ("measurement.probe", "capabilities.adapters"),
     ("measurement.v06_harness", "capabilities.adapters"),
+    ("measurement.s05_pipeline_comparison", "assembly"),
+    ("measurement.s05_pipeline_comparison", "capabilities.adapters"),
 }
 
 # R4 — the platform vocabulary the core's TEXT carries.

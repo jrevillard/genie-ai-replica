@@ -2258,3 +2258,112 @@ describe('POST /api/queries/stream — the terminal facts (the W-P2 wave)', () =
     );
   });
 });
+
+// ── S5 — the step projection (the pipeline step rides agent_activity) ───────
+
+describe('POST /api/queries/stream — the step projection (S5)', () => {
+  it('projects step_started and step_finished onto agent_activity with step + plan', async () => {
+    setupAgentQuery();
+    axios.post.mockResolvedValue({
+      status: 200,
+      headers: {},
+      data: seamStream([
+        envelope('run_started', { question: 'q' }, { seq: 0 }),
+        envelope('step_started', { step: 'plan_queries', plan: 'extended_research' }, { seq: 1 }),
+        envelope('step_finished', { step: 'plan_queries', status: 'finished', plan: 'extended_research' }, { seq: 2 }),
+        envelope('run_finished', { outcome: 'answered' }, { seq: 3 }),
+        { usage_record: USAGE_RECORD }
+      ])
+    });
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'hello' }]
+    });
+
+    const frames = parseSSEEvents(response.text).filter((f) => f.type === 'agent_activity');
+    expect(frames).toHaveLength(2);
+    expect(frames[0]).toEqual({
+      type: 'agent_activity',
+      version: 1,
+      status: 'started',
+      step: 'plan_queries',
+      plan: 'extended_research'
+    });
+    // The frame status comes from the KIND — the seam payload's own
+    // `status` ('finished') is never copied (the frame vocabulary is
+    // started/completed), and the finished frame carries no `plan`.
+    expect(frames[1]).toEqual({
+      type: 'agent_activity',
+      version: 1,
+      status: 'completed',
+      step: 'plan_queries'
+    });
+  });
+
+  it('a skipped step reports completed + the reason (the frame status comes from the KIND)', async () => {
+    setupAgentQuery();
+    axios.post.mockResolvedValue({
+      status: 200,
+      headers: {},
+      data: seamStream([
+        envelope(
+          'step_finished',
+          { step: 'plan_queries', status: 'skipped', reason: 'transient', plan: 'extended_research' },
+          { seq: 1 }
+        ),
+        envelope('run_finished', { outcome: 'answered' }, { seq: 2 }),
+        { usage_record: USAGE_RECORD }
+      ])
+    });
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'hello' }]
+    });
+
+    const frames = parseSSEEvents(response.text).filter((f) => f.type === 'agent_activity');
+    expect(frames).toHaveLength(1);
+    expect(frames[0].step).toBe('plan_queries');
+    // The invalid 'skipped' value never reaches the frame: the kind says
+    // completed, the skip surfaces through `reason`.
+    expect(frames[0].status).toBe('completed');
+    expect(frames[0].reason).toBe('transient');
+  });
+
+  it('a REQUIRED step failure maps to frame status failed (the tool_call_finished precedent)', async () => {
+    setupAgentQuery();
+    axios.post.mockResolvedValue({
+      status: 200,
+      headers: {},
+      data: seamStream([
+        envelope('step_finished', { step: 'synthesize', status: 'failed', reason: 'cap' }, { seq: 1 }),
+        envelope('run_error', { code: 'error', message: 'cap' }, { seq: 2 }),
+        { usage_record: USAGE_RECORD }
+      ])
+    });
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'hello' }]
+    });
+
+    const frames = parseSSEEvents(response.text).filter((f) => f.type === 'agent_activity');
+    expect(frames).toHaveLength(1);
+    expect(frames[0].status).toBe('failed');
+    expect(frames[0].reason).toBe('cap');
+  });
+
+  it('keeps run_started frame-free (the handshake writes no frame — the existing contract)', async () => {
+    setupAgentQuery();
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: answeredRunStream() });
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'hello' }]
+    });
+
+    const frames = parseSSEEvents(response.text);
+    expect(frames.some((f) => f.type === 'run_started')).toBe(false);
+  });
+});

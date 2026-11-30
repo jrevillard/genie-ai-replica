@@ -108,6 +108,17 @@ class ToolRegistry:
             for tool in self._tools.values()
         )
 
+    def scoped(self, names: tuple[str, ...]) -> "ToolRegistry":
+        """A filtered view over this registry: only the named tools.
+        The executors are SHARED (a scoped dispatch runs the same code
+        path); an unknown name raises HERE, at assembly — a pipeline
+        naming a tool the registry does not carry is a build failure,
+        never a mid-run refusal."""
+        unknown = [name for name in names if name not in self._tools]
+        if unknown:
+            raise UnregisteredToolError(unknown[0])
+        return ToolRegistry(_tools={name: self._tools[name] for name in names})
+
     async def dispatch(self, name: str, arguments: dict) -> dict:
         """Run one registered tool's executor; refuse an unregistered name first.
 

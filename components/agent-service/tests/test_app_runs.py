@@ -328,6 +328,7 @@ def test_the_stream_carries_the_seam_envelope_then_the_usage_record(tmp_path, mo
         "preparation_status",
         "abstention_reason",
         "injection_findings",
+        "pipeline_id",
     }
     assert usage["outcome"] == "answered"
     assert usage["run_id"] == frames[0]["run_id"]
@@ -335,6 +336,7 @@ def test_the_stream_carries_the_seam_envelope_then_the_usage_record(tmp_path, mo
     assert usage["language"] == "fr"  # the request's UI locale rides the record
     assert usage["injection_findings"] == 0  # a clean run records no attempt
     assert usage["abstention_reason"] is None  # a successful search fires no sink
+    assert usage["pipeline_id"] is None  # a simple run names no pipeline
 
 
 def test_the_verdict_projects_citations_onto_the_frontend_source_documents_shape(tmp_path, monkeypatch):
@@ -728,3 +730,29 @@ def test_the_web_search_port_follows_the_deployments_intent_and_its_knob_pair():
         build_web_search_port(env={"AGENT_WEB_SEARCH_ENABLED": "1", "AGENT_SEARXNG_URL": "http://searxng:8080"})
     with pytest.raises(ValueError, match="AGENT_SEARXNG_URL"):
         build_web_search_port(env={"AGENT_WEB_SEARCH_ENABLED": "1", "PII_SERVICE_URL": "http://pii-service:8000"})
+
+
+# ---------------------------------------------------------------------
+# The plan: an optional field naming a pipeline (ADR agentic-006 §2)
+# ---------------------------------------------------------------------
+
+
+def test_plan_is_an_optional_field_and_unknown_plan_ends_run_error(tmp_path, monkeypatch):
+    grounded_script = multihop_turns(judge_reply='{"verdict": "grounded"}')
+    monkeypatch.setattr(app_module, "_RUNTIME", _runtime(ScriptedLoopModel(grounded_script), tmp_path))
+    with TestClient(app_module.app) as client:
+        response = client.post("/v1/runs", json=BODY)
+        assert response.status_code == 200  # plan absent = a simple run, unchanged
+
+        body_unknown = {**BODY, "plan": "no_such_plan"}
+        response = client.post("/v1/runs", json=body_unknown)
+        assert response.status_code == 200  # the stream still starts (handshake first)
+        kinds = [frame["kind"] for frame in _frames(response) if "kind" in frame]
+        assert kinds[0] == "run_started"
+        assert kinds[-1] == "run_error"
+
+
+def test_extra_forbid_still_holds():
+    with TestClient(app_module.app) as client:
+        response = client.post("/v1/runs", json={**BODY, "nonsense": 1})
+    assert response.status_code == 422

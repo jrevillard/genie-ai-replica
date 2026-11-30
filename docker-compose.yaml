@@ -372,6 +372,13 @@ services:
       # Kong is internal-only; nginx on the same network is the TLS termination layer.
       # Restrict to Docker bridge subnet to prevent header spoofing from outside.
       - KONG_TRUSTED_IPS=${KONG_TRUSTED_IPS:-172.16.0.0/12}
+      # #2197 — the PROXY BUFFERS (nginx directives injected by Kong's
+      # nginx_http_* mechanism). A response larger than the buffers is spooled
+      # to a temp file on the proxy host ("an upstream response is buffered to
+      # a temporary file" in the Kong log). Unset = nginx's defaults.
+      - KONG_NGINX_HTTP_PROXY_BUFFER_SIZE=${KONG_NGINX_HTTP_PROXY_BUFFER_SIZE:-}
+      - KONG_NGINX_HTTP_PROXY_BUFFERS=${KONG_NGINX_HTTP_PROXY_BUFFERS:-}
+      - KONG_NGINX_HTTP_PROXY_MAX_TEMP_FILE_SIZE=${KONG_NGINX_HTTP_PROXY_MAX_TEMP_FILE_SIZE:-}
       - ENABLE_OBSERVABILITY=${ENABLE_OBSERVABILITY:-0}
     healthcheck:
       test: ["CMD", "kong", "health"]
@@ -1213,6 +1220,19 @@ services:
       - OKF_TOPIC_LINK_LANES=${OKF_TOPIC_LINK_LANES:-}
       - OKF_TOPIC_LINK_BATCH=${OKF_TOPIC_LINK_BATCH:-}
       - OKF_TOPIC_LINK_MAX_PER_CONCEPT=${OKF_TOPIC_LINK_MAX_PER_CONCEPT:-}
+      # #2197 — the SIZING knobs the code reads but nothing exposed. They are
+      # empty passthroughs: unset, the code's own default applies.
+      - OKF_TOPIC_LINK_MAX_TOKENS=${OKF_TOPIC_LINK_MAX_TOKENS:-}
+      - OKF_TOPIC_LINK_SNIPPET_CHARS=${OKF_TOPIC_LINK_SNIPPET_CHARS:-}
+      - OKF_TOPIC_LINK_NEIGHBORS=${OKF_TOPIC_LINK_NEIGHBORS:-}
+      - OKF_TOPIC_LINK_CATALOG_CAP=${OKF_TOPIC_LINK_CATALOG_CAP:-}
+
+      # #2196 — the topic-link LEASE: the run leaves a lease on the repository
+      # so a second instance cannot resume a live run. The refresh interval is
+      # how often the run renews it; the freshness window is how long a lease
+      # without a refresh counts as alive.
+      - OKF_TOPIC_LINK_HEARTBEAT_MS=${OKF_TOPIC_LINK_HEARTBEAT_MS:-}
+      - OKF_TOPIC_LINK_HEARTBEAT_FRESH_MS=${OKF_TOPIC_LINK_HEARTBEAT_FRESH_MS:-}
       # Stuck-parsed reaper signals (claim-stamp semantics): a claimed row with
       # no terminal callback after REAP_GRACE_MS, or one claimed too many
       # times, is dead-lettered. WAITING rows are never reaped.

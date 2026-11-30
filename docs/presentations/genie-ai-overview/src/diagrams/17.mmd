@@ -1,8 +1,7 @@
 flowchart LR
- R["Permit renewal"]:::core --> P["Proof of<br/>address"]:::data
- B["Address change"]:::channel --> P
- R --> E["Unreadable<br/>document"]:::option
- E --> G["Public handling<br/>notes"]:::option
- class R step0
- class P,B step1
- class E,G step2
+ Q["“What should<br/>I bring?”"]:::channel --> P["Retrieve<br/>the guide"]:::core --> G["Generate"]:::model --> A["Answer<br/>with source"]:::channel
+ Q -.-> N["“…and can you<br/>book it?”"]:::channel --> R["Agent run"]:::core --> S1["Search<br/>the guide"]:::data --> S2["Ask the<br/>appointment service"]:::data --> Z["Stop before<br/>the booking"]:::option
+ class Q,P,G,A step0
+ class N,R step1
+ class S1,S2 step2
+ class Z step3

@@ -6,7 +6,7 @@ Use **Reveal.js and Mermaid** for new GENIE.AI presentations. The
 [GENIE.AI walkthrough](genie-ai-overview/README.md) is the reference for the
 source layout, slide design, build and Hugo integration.
 
-The walkthrough itself ships in two lengths — 60 minutes and 30 minutes —
+The walkthrough itself ships in two lengths — 71 minutes and 30 minutes —
 built from the same sources. See
 [the two lengths](genie-ai-overview/README.md#the-two-lengths).
 

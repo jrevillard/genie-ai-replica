@@ -10,6 +10,22 @@
 - **A bind mount never falls back to image contents.** Unseeded `CONFIG_DIR_FRONTEND` /
   `CONFIG_DIR_KEYCLOAK` = unbranded frontend and Keycloak with no error anywhere.
 
+## Sizing a large OKF repository
+
+**Sizing is configuration — never edit service source to change it.** The
+whole-corpus topic-link pass, the gateway proxy buffers and the recall knobs
+it reads are all environment variables; the table with the measured numbers
+behind each is in `.claude/rules/OKF-SIZING.md` (human twin:
+`site/content/en/docs/operate/okf-large-repositories.md`).
+
+The two that bite: `OKF_TOPIC_LINK_LANES` is the wall-clock lever (the
+batch lever halves the CALL COUNT, not the time), and
+`KONG_NGINX_HTTP_PROXY_BUFFER_SIZE` / `_BUFFERS` keep a multi-megabyte
+response off the proxy's disk — an unraised buffer shows up as Kong's
+`an upstream response is buffered to a temporary file`.
+
+→ Full table: `.claude/rules/OKF-SIZING.md`
+
 ## Observability Stack (Optional)
 
 Disabled by default. Enable: `docker compose --profile observability up -d` or `ENABLE_OBSERVABILITY=1` in `.env`.

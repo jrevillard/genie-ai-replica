@@ -847,6 +847,29 @@ HUGGING_FACE_HUB_TOKEN=
 # Use "docker exec <kong-container> kong reload" for immediate DNS flush.
 # KONG_DNS_STALE_TTL=
 
+# Kong PROXY BUFFERS — the upstream-response buffer (nginx directives, set
+# through Kong's nginx_http_* injection).
+# A response larger than the buffers is spooled to a TEMPORARY FILE on the
+# proxy host — Kong logs "an upstream response is buffered to a temporary
+# file" — which costs a disk write per fetch. The OKF full-graph links
+# payload measured 1,724,893 bytes (6,352 concepts) and 3,539,066 bytes
+# (1,112 concepts) on the local build (2026-11-28); the repos list is 59,060
+# bytes for 13 repositories (the card projection is the default since the
+# repos-summary change).
+# Unset = nginx's defaults (unchanged behaviour). Raise the buffers to keep
+# a multi-megabyte response in memory instead of on disk.
+# KONG_NGINX_HTTP_PROXY_BUFFER_SIZE=1m
+#   Default: unset (nginx's default). The size of ONE upstream-response
+#   buffer. Compose: yes (empty passthrough). Ansible: guarded.
+# KONG_NGINX_HTTP_PROXY_BUFFERS=8 1m
+#   Default: unset (nginx's default). The COUNT and size of the upstream
+#   response buffers — a 3.5 MB response needs about four of them.
+#   Compose: yes (empty passthrough). Ansible: guarded.
+# KONG_NGINX_HTTP_PROXY_MAX_TEMP_FILE_SIZE=0
+#   Default: unset (nginx's default). 0 disables the temp-file spool
+#   entirely: the response streams instead of being written to disk.
+#   Compose: yes (empty passthrough). Ansible: guarded.
+
 # =============================================================================
 # SECTION 8: LLM PROMPTS & FLAGS (OPTIONAL)
 # =============================================================================
@@ -2018,6 +2041,37 @@ GENIE_AI_TEMPO_PROXY_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-late
 # OKF_TOPIC_LINK_MAX_PER_CONCEPT=6
 #   Default: 6 links written per page (graph density; higher = denser but
 #   noisier traversal). Compose: yes (empty passthrough). Ansible: guarded.
+# OKF_TOPIC_LINK_MAX_TOKENS=2000
+#   Default: 2000 completion tokens per assistant call. Keep it — a batch
+#   prompt for 8 concepts fits. Raise ONLY together with a bigger batch: a
+#   truncated answer is a failed batch, and a failed batch is a silently
+#   unlinked concept.
+#   Compose: yes (empty passthrough). Ansible: guarded.
+# OKF_TOPIC_LINK_SNIPPET_CHARS=700
+#   Default: 700 body characters fed to the assistant per concept. A RECALL
+#   knob: raising it widens what the assistant sees (and the prompt cost),
+#   lowering it starves it. Measure the link quality before touching it.
+#   Compose: yes (empty passthrough). Ansible: guarded.
+# OKF_TOPIC_LINK_NEIGHBORS=12
+#   Default: 12 candidate neighbours considered per concept. A RECALL knob —
+#   document it, do not raise blindly: every neighbour is a prompt row and
+#   a candidate pair.
+#   Compose: yes (empty passthrough). Ansible: guarded.
+# OKF_TOPIC_LINK_CATALOG_CAP=60
+#   Default: 60 candidate rows in one prompt. A RECALL knob — document it, do
+#   not raise blindly: the cap bounds the prompt, and the prompt is what the
+#   assistant can reason over.
+
+# OKF_TOPIC_LINK_HEARTBEAT_MS=10000
+#   Default: 10000 — how often a running pass renews its LEASE on the
+#   repository. The lease is what stops a second instance from resuming a
+#   live run; raise it to renew less often, lower it to renew more often.
+#   Compose: yes (empty passthrough). Ansible: guarded.
+# OKF_TOPIC_LINK_HEARTBEAT_FRESH_MS=60000
+#   Default: 60000 — how long a lease without a refresh still counts as alive.
+#   This is also how long a run that died has to wait before its lease expires
+#   and the next start may resume it.
+#   Compose: yes (empty passthrough). Ansible: guarded.
 
 # --- okf-server: TEI embedding + the vectorized head (Story 1.7a / 1-8) ---
 # TEI_EMBED_HOST=https://GPU_HOST:444

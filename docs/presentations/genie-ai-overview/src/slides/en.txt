@@ -14,41 +14,41 @@ The source|Permit Renewal Guide · sections 2 and 3. The fictional guide lists t
 
 @spread|Local knowledge changes the service.|+light
 ? THE PUBLIC-SERVICE CHALLENGE · THE PERMIT RENEWAL
-What the model already knows|A general model says “your permit and a recent proof of address” — and may add a form this office never asks for, sending the citizen to the counter twice.
-What the institution knows|The renewal desk knows which form the counter asks for, and how old a proof of address it accepts.
+What the model already knows|A general model says “your permit and a recent proof of address” — and may add a form this office never asks for, sending the citizen back to the renewal desk twice.
+What the institution knows|The renewal desk knows which form it asks for — the renewal form REN-3 — and how old a proof of address it accepts.
 What the user needs|An answer for this jurisdiction, with the passage to check it against.
-! A fluent, plausible explanation is not the same as an answer that applies to a particular jurisdiction today. A general model can help phrase an answer; the local requirements have to come from the institution’s own maintained sources. Here the difference is concrete: the general answer asks for a recent proof of address and adds a form the desk never asks for, and the citizen comes back a second time. The desk knows which form it asks for and how old a proof it accepts, and the passage behind the answer has to come from the institution's own maintained source. When the policy changes, the knowledge and its publication process must carry that change into the service. The first design question follows from this: who owns the source, and how does a change reach the users?
+! A fluent, plausible explanation is not the same as an answer that applies to a particular jurisdiction today. A general model can help phrase an answer; the local requirements have to come from the institution’s own maintained sources. Here the difference is concrete: the general answer asks for a recent proof of address and adds a form the desk never asks for, and the citizen comes back to the renewal desk a second time. The desk’s own answer does not send them back twice — it names the form the desk asks for and how old a proof it accepts — and the passage behind it has to come from the institution’s own maintained source. When the policy changes, the knowledge and its publication process must carry that change into the service. The first design question follows from this: who owns the source, and how does a change reach the users?
 
 # The service people use|05:00–13:00
 @spread|A single framework can support many public services.|+light
 For citizens|Explain a process, point to the right form, and — once the answer is given — open the appointment calendar of the renewal desk.
-For frontline staff|Find the authoritative procedure, the exceptions and the internal guidance that the counter needs, in the documents that hold them.
+For frontline staff|Find the authoritative procedure, the exceptions and the internal procedure the frontline staff need, in the documents that hold them.
 For service teams|Maintain the renewal guide once, and serve it to the portal, the web client and the mobile app, under the access rules that apply.
-! The renewal example shows why one framework can serve several audiences. The citizen needs plain-language guidance and, after the answer, the desk’s opening times. The frontline officer needs the same public procedure plus the material they are authorised to see — here, the internal guidance behind the counter. The service team maintains the guide once and serves it to several channels. The channel and the permissions shape the experience — the example does not mean that every user receives the same knowledge.
+! The renewal example shows why one framework can serve several audiences. The citizen needs plain-language guidance and, after the answer, the desk’s opening times. The frontline officer needs the same public procedure plus the material they are authorised to see — here, the internal procedure they may not show to the citizen. The service team maintains the guide once and serves it to several channels. The channel and the permissions shape the experience — the example does not mean that every user receives the same knowledge.
 ~ itu|welcome
 
 @surfaces|The same knowledge reaches web and mobile.
 ? ILLUSTRATIVE INTERFACE VIEWS · THE PERMIT RENEWAL
-Web · Vue 3|The citizen asks “What should I bring?” and reads the answer with its source; the desk’s opening times appear in the same conversation.
+Web · Vue 3|The citizen asks “What should I bring when I renew my permit?” and reads the answer with its source; the desk’s opening times appear in the same conversation.
 Mobile · Flutter|The same conversation on a phone: the answer, the related documents, and the appointment card to confirm or decline.
 = Language, branding and available actions depend on the service configuration.
 ! The same knowledge reaches the web client and the mobile client, with familiar elements on both: ask a question, read the response, inspect the related documents, return to a conversation. On the renewal example, the conversation carries three moments — the answer and its source, the two openings of the renewal desk, and the card where the citizen confirms the slot. The screens illustrate the experience rather than promise identical layouts or features on every deployment. The useful continuity is that answers can expose source information across channels, subject to the service’s configuration.
 ~ web|mobile
 
 @rail|An institution can shape the assistant around its service.|+light
-Branding and language|The renewal desk’s name on the sign-in page, and the languages the counter serves, in the interface and in Keycloak’s own theme.
-Knowledge|The renewal guide as a document, or an OKF repository curated before it is ingested; the internal guidance in its own restricted repository.
+Branding and language|The renewal desk’s name on the sign-in page, and the languages it serves, in the interface and in Keycloak’s own theme.
+Knowledge|The renewal guide as a document, or an OKF repository curated before it is ingested; the internal procedure in its own restricted repository.
 Model and retrieval|The model that writes the answer, and the retrieval tuned on the reference question “What should I bring?”.
-! Some choices are visible and some are not. Branding and the active UI locales affect how people meet the service — here, the renewal desk’s name and the languages its counter serves. The choice of documents, models and retrieval affects what it can answer: the guide, the model and the retrieval settings are tuned against the reference question of the renewal. Identity and access rules affect what each person may retrieve. Reusing the application does not remove the local decisions: a new service still needs its own content, access policy, representative questions and validation.
+! Some choices are visible and some are not. Branding and the active UI locales affect how people meet the service — here, the renewal desk’s name and the languages it serves. The choice of documents, models and retrieval affects what it can answer: the guide, the model and the retrieval settings are tuned against the reference question of the renewal. Identity and access rules affect what each person may retrieve. Reusing the application does not remove the local decisions: a new service still needs its own content, access policy, representative questions and validation.
 ~ branding|locale|models|authz
 
 @flow|Several ways to fit GENIE.AI into an existing ecosystem.|+light
 ? FOUR INTEGRATION POINTS · THE PERMIT RENEWAL
 Your applications|The renewal portal calls the assistant API and shows the answer with its sources inside its own pages, as the web and mobile apps do.
-Your sign-in|The citizen and the counter staff sign in with the institution’s own identity provider. The platform trusts it, and each request carries the user’s roles.
-Your documents|The renewal guide and the internal guidance reach the knowledge base through the document APIs or the dashboard: upload, ingestion and search, in the usual office formats.
+Your sign-in|The citizen and the frontline staff sign in with the institution’s own identity provider. The platform trusts it, and each request carries the user’s roles.
+Your documents|The renewal guide and the internal procedure reach the knowledge base through the document APIs or the dashboard: upload, ingestion and search, in the usual office formats.
 Your models|The model that writes the renewal answer can run on the institution’s own GPU hosts or behind a dedicated GPU API.
-! Four ways into an existing ecosystem, one per card. The renewal portal calls the assistant API and presents the answer itself; the web and mobile clients are clients of that same API. Users keep the identity they already have: the platform’s sign-in service (Keycloak) brokers the institution’s provider and issues the token the applications present, and the roles in that token decide what each request may read — the public guide for the citizen, the internal guidance for the staff who have a grant. Documents already published reach the knowledge base through the document APIs or the dashboard. The model services can run on the institution’s own GPU hosts or behind a GPU API it controls. The integrating agency remains responsible for its application logic and for any decision it makes from the response.
+! Four ways into an existing ecosystem, one per card. The renewal portal calls the assistant API and presents the answer itself; the web and mobile clients are clients of that same API. Users keep the identity they already have: the platform’s sign-in service (Keycloak) brokers the institution’s provider and issues the token the applications present, and the roles in that token decide what each request may read — the public guide for the citizen, the internal procedure for the staff who have a grant. Documents already published reach the knowledge base through the document APIs or the dashboard. The model services can run on the institution’s own GPU hosts or behind a GPU API it controls. The integrating agency remains responsible for its application logic and for any decision it makes from the response.
 ~ api|idp|ingest|gpu
 
 @field|The same software can serve very different local needs.|+light
@@ -113,27 +113,27 @@ Translate the answer|The response is translated at the rendering edge. Test whet
 ? AN ITU-INITIATED FRAMEWORK · APACHE 2.0 CODE LICENCE
 Web & mobile|Vue 3 serves the citizen’s question and the appointment card; Flutter serves the same on Android and iOS.
 Application & identity|The Node.js and Express backend brokers the request; Keycloak signs the citizen and the staff in and carries their roles.
-Knowledge|Docling parsed the renewal guide; ArangoDB holds its chunks, their vectors and their links.
-AI services|OPEA ChatQnA ran the retrieval, TEI served the embeddings and the reranking, vLLM wrote the answer.
+Knowledge|Docling parses the renewal guide; ArangoDB holds its chunks, their vectors and their links.
+AI services|OPEA ChatQnA runs the retrieval, TEI serves the embeddings and the reranking, vLLM writes the answer.
 Observability|OpenTelemetry follows one renewal request; Victoria stores the signals; Grafana visualises them when enabled.
 Deployment|The stack runs on Docker Compose, Docker Swarm or Kubernetes via Helm.
 ! Each layer has a role, and each one did something for the renewal. The user interfaces, where the citizen asks the question and confirms the slot; the application and identity layer, where the Node.js and Express backend brokers the requests and Keycloak handles sign-in; document processing and storage, with Docling parsing the renewal guide and ArangoDB holding the indexed knowledge, vector and graph data; AI orchestration and model services, where OPEA ChatQnA orchestrates the RAG, TEI serves the embeddings and the reranking and vLLM serves the generation; and telemetry, collected by OpenTelemetry, stored by the Victoria components and shown in Grafana when enabled. This is the documented reference stack, not a requirement to activate every optional component in every deployment. Compose, Swarm and Kubernetes also differ in their edge and operational components. The Apache 2.0 licence applies to the framework code; model weights, datasets and third-party services carry their own terms, which the institution must review.
 ~ architecture|licence
 
 # From a pipeline to a run|24:00–35:00
-@chat|The same conversation, a longer request.|+light
+@chat|The same conversation, and now the assistant acts.|+light
 ? ILLUSTRATIVE SCENARIO · THE PERMIT RENEWAL, CONTINUED
 The answer|Bring your current permit and a recent proof of address — that is what the Permit Renewal Guide lists. The renewal desk has two openings: Tuesday at 10:00 and Thursday at 14:30. Which one should I book?
 The steps|Searched the guide for the required documents, asked the appointment service for its openings, and stopped there.
 The decision|The user picks Tuesday at 10:00. The booking is made once, in the user’s name, and read back: booked, Tuesday 10:00.
-= One conversation: a sourced answer, then an action taken with the user’s decision.
+= One conversation: a sourced answer, then an action the user’s decision allows — and a live service the documents do not describe.
 ! The conversation from the opening, one turn later. Read the answer as the assistant gives it: first the documents, taken from the guide and cited; then the two openings, asked from the appointment service; then the question back to the user, because the assistant does not book on its own. Underneath, three things happened that the first question never needed: a search in the guide for the required documents, a call to the appointment service for its openings, and a stop before writing anything. The user picks Tuesday at 10:00; only then is the booking made, once, and confirmed by reading it back. The renewal desk, its openings and the guide are fictional. The scenario is a thread for explaining the framework, not a demonstration of a deployed service.
 ~ architecture|api
 
 @flow|From a pipeline to a run.
 ? THE SAME CITIZEN, TWO QUESTIONS
-The pipeline|“What should I bring?” went through the fixed path: the guide’s passage retrieved, the answer generated. One pass; the model chose its words.
-The run|“…and can you book it?” needs more. The run decides its steps: search the guide, then ask the appointment service, then stop.
+The pipeline|“What should I bring when I renew my permit?” went through the fixed path: the guide’s passage retrieved, the answer generated. One pass; the model chose its words.
+The run|“…and can you book a slot for me?” needs more. The run decides its steps: search the guide, then ask the appointment service, then stop.
 What changes|Each result decides the next step. The guide gives the documents; the service gives two openings; neither alone answers the question.
 What does not change|The deployment declared the guide and the service as tools. The run stops before booking, and its answer still cites the guide.
 = The pipeline flows. The run decides.
@@ -197,17 +197,17 @@ What comes next|On the same rails — declared tools, limits, a decision before 
 @graph|OKF makes curated knowledge versionable.
 ? OPEN KNOWLEDGE FORMAT · CONCEPTS, LINKS AND SERVING GRAPHS
 Concepts|Each concept is a Markdown document with YAML frontmatter. “Proof of address” is one; the renewal procedure is another.
-Relationships|Typed links connect the concepts: the renewal procedure requires the proof of address, and the handling notes apply to both.
+Relationships|Typed links connect the concepts: the renewal procedure requires the proof of address, and another procedure reuses it.
 Serving graph|Enable OKF and select OKF-only or hybrid retrieval to search published, ingested repositories as separate graphs.
-! OKF is a structured way to curate concepts and their typed relationships, with the content stored in a versioned repository. On the renewal example, “proof of address” is a concept of its own, the renewal procedure links to it, and the handling notes for an unreadable document apply to both — which is why a change to the accepted evidence reaches every service that reuses that concept. Three actions stay distinct: editing a draft, publishing a version, and making the resulting knowledge available for serving after the ingestion. OKF is configurable and can be disabled; the existing free-form corpus remains a separate path. When OKF is enabled, the selected retrieval mode decides whether the queries use the OKF serving graph alone or combine it with the legacy corpus. The benefit is a governed structure and a visible lifecycle, not automatic correctness.
+! OKF is a structured way to curate concepts and their typed relationships, with the content stored in a versioned repository. On the renewal example, “proof of address” is a concept of its own, the renewal procedure links to it, and another procedure reuses it — which is why a change to the accepted evidence reaches every service that reuses that concept. Three actions stay distinct: editing a draft, publishing a version, and making the resulting knowledge available for serving after the ingestion. OKF is configurable and can be disabled; the existing free-form corpus remains a separate path. When OKF is enabled, the selected retrieval mode decides whether the queries use the OKF serving graph alone or combine it with the legacy corpus. The benefit is a governed structure and a visible lifecycle, not automatic correctness.
 ~ okf|authz|okfConfig
 
 @graph|A concept can be linked to several procedures.
 ? ONE EXAMPLE FROM THE PERMIT CORPUS
 Renewal procedure|Links to the types of evidence the service accepts and the exceptions staff should know about.
 Proof of address|A reusable concept. The same evidence may also be required in other services.
-Handling notes|An illustrative concept can record general guidance for an unreadable document. The next access example uses a separate restricted internal guide.
-! The renewal procedure refers to the proof of address, which in turn refers to the handling note. A concept can be reused by more than one procedure, so the editors express a connection once and can see where it matters. This is a simplified view of the knowledge model, not a live query result. When a referenced requirement is amended, the change process has to reach the concepts that point at it — which is what OKF Studio is for.
+Handling notes|An illustrative concept can record general guidance for an unreadable document. The next access example uses a separate restricted internal procedure.
+! The renewal procedure refers to the proof of address, and to the handling notes for an unreadable document. A concept can be reused by more than one procedure, so the editors express a connection once and can see where it matters. This is a simplified view of the knowledge model, not a live query result. When a referenced requirement is amended, the change process has to reach the concepts that point at it — which is what OKF Studio is for.
 ~ okf
 
 @document|OKF Studio separates review, publication and serving.
@@ -215,7 +215,7 @@ Handling notes|An illustrative concept can record general guidance for an unread
 Start a draft|The new edition of the renewal guide is imported — the edition that says a proof of address issued in the last three months.
 Curate and test|Review concepts, links and flagged personal data. Use the Testing Lab to check how the draft’s routing metadata responds to queries.
 Publish and verify|Publication creates a version and starts ingestion. Verify serving status and probe real corpus retrieval after ingestion.
-! The workflow runs from the draft to the serving: create or import the source material, curate the concepts and their links, inspect the flagged personal data, then test the query routing in the Testing Lab. That test checks the intended repository selection before the publication; it does not prove that the ingested corpus will return the desired passage. The publication creates a version and triggers the ingestion, after which the operators verify the serving status and probe the retrieval — and the answer that comes back for “What should I bring?” must now say “issued in the last three months”. The supporting lifecycle controls — approval, version history, unpublishing and retraction — are the tools for a managed change.
+! The workflow runs from the draft to the serving: create or import the source material, curate the concepts and their links, inspect the flagged personal data, then test the query routing in the Testing Lab. That test checks the intended repository selection before the publication; it does not prove that the ingested corpus will return the desired passage. The publication creates a version and triggers the ingestion, after which the operators verify the serving status and probe the retrieval — and the answer that comes back for “What should I bring?” must then say “issued in the last three months”. The supporting lifecycle controls — approval, version history, unpublishing and retraction — are the tools of a managed change. The chapter on the operations shows what this verification looks like when the ingestion does not finish.
 ~ docsokf|okf|lab
 
 @flow|Which repositories can the account search?
@@ -225,7 +225,7 @@ Default open mode|Unrestricted serving repositories are available, the public re
 Closed mode|Regular users can search explicitly scoped repositories. Administrator and wildcard grants have broader access.
 Retrieval|The retriever receives the authorised graph set before it selects evidence for the answer.
 = Verify effective access with representative accounts.
-! Two assumptions come first: the public renewal guide is unrestricted, the internal procedure behind the counter sits in a separate restricted repository. In the default open mode, the unrestricted repositories are available and a matching grant can add the restricted one — the caseworker who received it sees both, the officer who did not sees only the guide. In closed mode, the regular users need explicit read scopes for the repositories they may search. These settings define the retrieval access; they do not grant editing or publishing rights, which are controlled separately. Each grant needs an owner and a review.
+! Two assumptions come first: the public renewal guide is unrestricted, the internal procedure sits in a separate restricted repository. In the default open mode, the unrestricted repositories are available and a matching grant can add the restricted one — the caseworker who received it sees both, the officer who did not sees only the guide. In closed mode, the regular users need explicit read scopes for the repositories they may search. These settings define the retrieval access; they do not grant editing or publishing rights, which are controlled separately. Each grant needs an owner and a review.
 ~ authz|okfConfig|okfResolver
 
 @profiles|The same question can draw on different sources.
@@ -245,18 +245,18 @@ Operational follow-up|Check the serving version and the ingestion log. Use the a
 
 # Running a trustworthy service|44:00–53:00
 @console|The administration dashboard brings routine work together.|+light
-Documents|Upload the new edition of the renewal guide, watch its ingestion reach “Ingested”, and inspect the processing outcome.
-Users and access|Review who may read the internal guidance, within the administrator’s delegated scope. Keep repository grants separate from dashboard roles.
+Documents|Upload the new edition of the renewal guide, follow its ingestion, and inspect the processing outcome.
+Users and access|Review who may read the internal procedure, within the administrator’s delegated scope. Keep repository grants separate from dashboard roles.
 Service health|Check service status, operational logs and Query Inspector when a citizen reports a wrong answer.
 = Illustrative dashboard layout.
-! The dashboard gathers the routine, role-based operations: managing the documents and the ingestion — here, the new edition of the renewal guide, uploaded and followed until it is ingested — inspecting the authorised users and the access, reviewing the service status, and investigating a reported query. The reported query is the one that matters here: a citizen says the answer still asks for a “recent” proof of address, and the Query Inspector shows what was retrieved and why. Query Inspector can expose the retrieved passages and other operational details, so its access belongs to the appropriate operators. The screen is illustrative — the exact tabs and the available actions depend on the roles and the configuration. The administrator’s work here is the platform-operation side of the distinction between the content stewardship and the platform operation.
+! The dashboard gathers the routine, role-based operations: managing the documents and the ingestion — here, the new edition of the renewal guide, uploaded and followed while its ingestion runs — inspecting the authorised users and the access, reviewing the service status, and investigating a reported query. The reported query is the one that matters here: a citizen says the answer still asks for a “recent” proof of address, and the Query Inspector shows what was retrieved and why. Query Inspector can expose the retrieved passages and other operational details, so its access belongs to the appropriate operators. The screen is illustrative — the exact tabs and the available actions depend on the roles and the configuration. The administrator’s work here is the platform-operation side of the distinction between the content stewardship and the platform operation.
 ~ admin|authz
 
 @split|Keycloak identifies the user. GENIE.AI applies access rules.|+light
 Authentication|Keycloak issues the OIDC tokens and can broker sign-in through the institution’s configured identity provider.
 Authorisation|The backend verifies the token. Application roles control functions, and repository read scopes decide which knowledge the citizen and the staff member may search.
 = Test the sign-in flow and the effective document access separately.
-! Two profiles, two controls. Keycloak establishes the identity and issues the OIDC token; the application validates that identity and uses the configured roles and scopes to decide the access. The application roles govern the functions in GENIE.AI, while the repository read scopes decide which knowledge repositories can be searched — the renewal guide for everyone, the internal guidance for the caseworker who holds the grant. The two are related but not interchangeable. Both the sign-in and the effective retrieval need testing with representative accounts, before the launch and after every access change.
+! Two profiles, two controls. Keycloak establishes the identity and issues the OIDC token; the application validates that identity and uses the configured roles and scopes to decide the access. The application roles govern the functions in GENIE.AI, while the repository read scopes decide which knowledge repositories can be searched — the renewal guide for everyone, the internal procedure for the caseworker who holds the grant. The two are related but not interchangeable. Both the sign-in and the effective retrieval need testing with representative accounts, before the launch and after every access change.
 ~ authz|idp|api
 
 @spread|Data protection, level by level.|+light
@@ -273,7 +273,7 @@ Before serving|Use the Testing Lab to check that the reference question “What 
 After ingestion|Probe the live corpus to confirm that the passage with the new requirement can actually be retrieved.
 Answer quality|Use the RAGAS benchmarks and review citations and abstention with representative questions.
 = Illustrative evaluation workflow.
-! Three checks, one required source and one confusable question. Before the serving, the Testing Lab shows whether the query metadata routes to the intended repository — here, the renewal question must land on the public guide, not on the internal procedure behind the counter. After the ingestion, a corpus probe checks that the expected passage is actually retrievable: the one that says a proof of address must be issued in the last three months. The answer assessment then examines the response quality, the references and the abstention on representative questions; the repository includes a RAGAS benchmark harness for a structured evaluation. The scores are signals to investigate, not a substitute for the expert review of the answers that matter.
+! Three checks, one required source and one confusable question. Before the serving, the Testing Lab shows whether the query metadata routes to the intended repository — here, the renewal question must land on the public guide, not on the internal procedure. After the ingestion, a corpus probe checks that the expected passage is actually retrievable: the one that says a proof of address must be issued in the last three months. The answer assessment then examines the response quality, the references and the abstention on representative questions; the repository includes a RAGAS benchmark harness for a structured evaluation. The scores are signals to investigate, not a substitute for the expert review of the answers that matter.
 ~ lab|generation
 
 @flow|From application telemetry to Grafana.
@@ -291,7 +291,7 @@ Confirm the symptom|The citizen reports that the answer still asks for a “rece
 Inspect retrieval|Use Query Inspector to compare the effective graphs, retrieved chunks and selected references. Here the chunk served comes from the previous edition of the guide.
 Follow the request|When tracing is enabled, follow the trace ID across retrieval and generation. Check where the evidence was lost or unused.
 = Illustrative timeline of a case to investigate. The bar lengths represent example durations.
-! A case to investigate, not an automatic diagnosis. First the business owner confirms that the missing requirement is present in the current authoritative source — the renewal desk now requires a document issued in the last three months, and the guide it published still says “recent”. Then an authorised operator inspects the query’s effective repository set, the retrieved chunks and the selected references; with the tracing enabled, the request is followed across the services to find where the evidence was lost or not used. Here the retrieval was not at fault. The new edition was published — and the ingestion that publication starts did not complete, so the retriever kept serving the chunk of the previous edition. The chapter on the knowledge shows the whole path — publish, then ingest, then verify — and the trace says which step did not finish. The fix is operational: check the ingestion log, run the ingestion again, then replay the reference question. The operational traces and the sensitive content stay restricted to the appropriate roles.
+! A case to investigate, not an automatic diagnosis. First the business owner confirms that the missing requirement is present in the current authoritative source — the renewal desk now requires a document issued in the last three months, and the edition being served still says “recent”. Then an authorised operator inspects the query’s effective repository set, the retrieved chunks and the selected references; with the tracing enabled, the request is followed across the services to find where the evidence was lost or not used. Here the retrieval was not at fault. The new edition was published — and the ingestion that publication starts did not complete, so the retriever kept serving the chunk of the previous edition. The chapter on the knowledge shows the whole path — publish, then ingest, then verify — and the trace says which step did not finish. The fix is operational: check the ingestion log, run the ingestion again, then replay the reference question. The operational traces and the sensitive content stay restricted to the appropriate roles.
 ~ admin|observeOverview|tracing
 
 # Deployment and operations|53:00–62:00
@@ -307,7 +307,7 @@ Docker Compose|Single application host. NGINX and Kong at the edge.|Run GPU serv
 Docker Swarm|Single or multiple Swarm nodes. NGINX and Kong at the edge.|Place model services on GPU-labelled Swarm nodes.|Set GPU_NODE_HOST and disable local model replicas.
 Kubernetes & Helm|Helm chart with Gateway API and Envoy Gateway by default.|Select in-cluster GPU mode and meet the chart’s device-plugin requirements.|Select external mode and configure the GPU host and paths.
 = Every row supports a dedicated GPU API.
-! Each row pairs an application platform with the two GPU-placement options. Compose and Swarm use the dual-mode Compose configuration and can point to a dedicated node with GPU_NODE_HOST and the GPU API credential; they can also run local model services when the host and the scheduling support it. Kubernetes uses the Helm chart: the external mode takes the configured GPU host and the service paths, while the in-cluster mode uses the chart's GPU workload configuration and the documented NVIDIA device-plugin requirements. All three platforms support an external GPU API, and choosing that API does not dictate which application platform to use.
+! Each row pairs an application platform with the two GPU-placement options. Compose and Swarm use the dual-mode Compose configuration and can point to a dedicated node with GPU_NODE_HOST and the GPU API credential; they can also run local model services when the host and the scheduling support it. Kubernetes uses the Helm chart: the external mode takes the configured GPU host and the service paths, while the in-cluster mode uses the chart’s GPU workload configuration and the documented NVIDIA device-plugin requirements. All three platforms support an external GPU API, and choosing that API does not dictate which application platform to use.
 ~ compose|swarm|k8s
 
 @flow|One GPU API can serve all three platforms.
@@ -355,7 +355,7 @@ The answer|“Bring your current permit and a proof of address issued in the las
 The source|The reference points to the published version of the renewal guide. The officer checks that the passage supports the instruction and that the version is current.
 The service|Operators can verify knowledge scope and publication status. When tracing is configured, they can follow the services that handled the request. The run is recorded as well: the tools it called, the pause that waited for the user’s choice, the single booking, checked by reading it back.
 = A verifiable answer connects knowledge, access and infrastructure. A verifiable action adds the user’s decision.
-! The opening question, now that the system behind it has been shown — and now that the rule has changed. The answer reconstructs from three checks: which version of the guide was selected, whether the user could access the repository, and which services processed the request. The officer can inspect the source and compare it with the current policy; an operator can investigate the retrieval or the trace details where that is enabled and authorised. The conversation then went one step further, with the appointment. The second sentence is not supported by a passage of the guide but by the record of the run — the tools it called, the pause that waited for the user’s choice, the single booking — and by the appointment service, read again after the booking. The same three checks apply, plus one that belongs to an action: the user’s decision. This is what a checkable answer means in practice: a visible path for the review, not a guarantee that every generated sentence is correct.
+! The opening question, now that the system behind it has been shown — and now that the rule has changed and the ingestion that carries it has completed. The answer reconstructs from three checks: which version of the guide was selected, whether the user could access the repository, and which services processed the request. The officer can inspect the source and compare it with the current policy; an operator can investigate the retrieval or the trace details where that is enabled and authorised. The conversation then went one step further, with the appointment. The second sentence is not supported by a passage of the guide but by the record of the run — the tools it called, the pause that waited for the user’s choice, the single booking — and by the appointment service, read again after the booking. The same three checks apply, plus one that belongs to an action: the user’s decision. This is what a checkable answer means in practice: a visible path for the review, not a guarantee that every generated sentence is correct.
 ~ authz|api|observeOverview
 
 @finale|One framework. Three layers of institutional control.|+light

@@ -91,7 +91,9 @@ beforeEach(() => {
   frontmatterService.vllmChatCompletions.mockResolvedValue({
     data: {
       choices: [
-        { message: { content: JSON.stringify({ positive: [{ query: 'q', reason: 'r' }], negative: [], keywords: [] }) } }
+        {
+          message: { content: JSON.stringify({ positive: [{ query: 'q', reason: 'r' }], negative: [], keywords: [] }) }
+        }
       ]
     }
   });

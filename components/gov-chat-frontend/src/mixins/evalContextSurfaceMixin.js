@@ -76,25 +76,31 @@ export default {
     },
     /**
      * The CARRIER's repository ids — the repositories a bound context
-     * measures over (#2202).
+     * measures over (#2202, #2201).
      *
      * The reach facts expose only the COUNT; the PICKER needs the ids to
-     * say "this repository is not in this context's carrier". The server
-     * REPLACES a caller's picks with the carrier's when a context is bound
-     * (the pool is the carrier's — a caller may not widen it), so a pick
-     * outside the carrier is not measured at all: the operator has to be
-     * told, or their extra picks vanish silently.
+     * say "this repository is not in this context's carrier" and to derive
+     * its default selection from the carrier. The server REPLACES a
+     * caller's picks with the carrier's when a context is bound (the pool
+     * is the carrier's — a caller may not widen it), so a pick outside the
+     * carrier is not measured at all: the operator has to be told, or their
+     * extra picks vanish silently.
      *
-     * The two shapes the carrier really occurs in: a CATALOGUE document
-     * (`resolved.repos`) and a SUITE's frozen snapshot (`repos` flat).
+     * The three shapes the carrier really occurs in:
+     *   1. a CATALOGUE document — `resolved.repo_ids` (the flat contract the
+     *      server publishes) or `resolved.repos` (the rows it derives them
+     *      from — an OLDER catalogue document carries only those);
+     *   2. a SUITE's frozen snapshot — `repos` flat.
      *
      * @param {object} ctx
      * @returns {string[]}
      */
     contextCarrierIds(ctx) {
+      const resolved = (ctx && ctx.resolved) || {};
       const rows =
-        (ctx && ctx.resolved && Array.isArray(ctx.resolved.repos) && ctx.resolved.repos) ||
-        (ctx && Array.isArray(ctx.repos) && ctx.repos) ||
+        (Array.isArray(resolved.repo_ids) && resolved.repo_ids) ||
+        (Array.isArray(resolved.repos) && resolved.repos) ||
+        (Array.isArray(ctx && ctx.repos) && ctx.repos) ||
         [];
       return rows.map((r) => (typeof r === 'string' ? r : r && r.repo_id)).filter(Boolean);
     },

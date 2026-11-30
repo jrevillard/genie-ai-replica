@@ -1884,11 +1884,18 @@ export default {
       // flag or unblock the form the newer fetch already answered.
       hierarchyTranslationsSeq: 0,
       // The current edit form's translation load FAILED. The backend's
-      // update path treats `translations: []` as clear-all, so a save from
-      // a form whose rows never loaded would silently wipe every existing
-      // translation. While this is true, Save is disabled and the save
-      // action refuses to run.
+      // update path MERGES by default (#2226) — a save can no longer delete
+      // a language the payload does not carry — but a save from a form
+      // whose rows never loaded would still write an EMPTY set over the
+      // owner's languages if the curator asked for a replace. While this is
+      // true, Save is disabled and the save action refuses to run.
       translationsLoadFailed: false,
+      // The language codes the form LOADED (#2226). The submitted set is
+      // compared against them: a language that was loaded and is missing
+      // from the submission is a DELETION the curator asked for — and only
+      // then does the write replace (and remove) the rows the payload does
+      // not carry. Every other save merges.
+      hierarchyLoadedLangCodes: [],
       // Dedicated to the hierarchy form: the dashboard-wide isLoading is
       // shared by unrelated operations, so gating the Save button on it
       // disabled the form during a log/security scan and let one
@@ -3557,6 +3564,13 @@ export default {
         this.hierarchyForm.translations =
           filteredTranslations.length > 0 ? filteredTranslations : [{ lang: '', text: '' }];
 
+        // The LOADED language codes (#2226): the set the save is compared
+        // against to tell a deletion the curator asked for (a replace)
+        // from an accident (a merge).
+        this.hierarchyLoadedLangCodes = filteredTranslations
+          .map((t) => (typeof t?.lang === 'string' ? t.lang.trim().toUpperCase() : ''))
+          .filter(Boolean);
+
         // Store the initial state for the unsaved changes check
         this.originalHierarchyFormState = JSON.stringify(this.hierarchyForm);
       } catch {
@@ -3578,6 +3592,10 @@ export default {
         if (this.hierarchyForm.translations.length === 0) {
           this.hierarchyForm.translations.push({ lang: '', text: '' });
         }
+        // NOTHING was loaded, so nothing can have been dropped: the save
+        // must not ask for a replace (which would clear the owner's
+        // languages). The failed-load guard blocks the save anyway.
+        this.hierarchyLoadedLangCodes = [];
         // Snapshot the failed-load state too: the user can still edit the
         // form, and Cancel must warn about those edits like any other.
         this.originalHierarchyFormState = JSON.stringify(this.hierarchyForm);
@@ -3684,9 +3702,21 @@ export default {
 
       // --- 2. PREPARE PAYLOAD ---
       // A legacy doc can hold a non-string nameEN; the empty string lets the backend answer its 400.
+      //
+      // The DELETE intent (#2226): a language the form LOADED and the
+      // submission does not carry is a row the curator removed — that is a
+      // REPLACE, and only a replace removes the rows the payload does not
+      // name. Every other save merges, so a save can never delete a
+      // language the payload simply did not mention (the 2026-11-30 loss:
+      // a rename re-saved two languages and GC'd the other twelve).
+      const submittedLangCodes = new Set(langCodes.map((c) => c.toUpperCase()));
+      const droppedLangCodes = this.hierarchyLoadedLangCodes
+        .map((code) => (typeof code === 'string' ? code.trim().toUpperCase() : ''))
+        .filter((code) => code && !submittedLangCodes.has(code));
       const payload = {
         nameEN: typeof this.hierarchyForm.nameEN === 'string' ? this.hierarchyForm.nameEN.trim() : '',
-        translations: rows
+        translations: rows,
+        ...(droppedLangCodes.length > 0 ? { replaceTranslations: true } : {})
       };
 
       this.isLoading = true;

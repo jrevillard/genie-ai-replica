@@ -575,6 +575,34 @@ async function getContext(id) {
   return doc;
 }
 
+/**
+ * The CATALOGUE projection — the carrier's repository IDS, added to the
+ * document (#2201).
+ *
+ * The reach facts expose only a COUNT (the binding badge says "13
+ * repositories"); the RAGAS picker needs the IDS — it derives its default
+ * selection from the carrier and says "this repository is not in this
+ * context's carrier" on a row. A catalogue that carried only a count would
+ * leave the panel to guess.
+ *
+ * The projection is ADDITIVE: the STORED document is untouched (the
+ * carrier's rows stay the authority — `carrierOf` reads them), and a
+ * document with no resolution at all answers with an EMPTY list rather
+ * than undefined, which the picker would read as "unknown".
+ *
+ * @param {object} doc
+ * @returns {object}
+ */
+function withCarrierIds(doc) {
+  const resolved = (doc && doc.resolved) || {};
+  const rows = Array.isArray(resolved.repos) ? resolved.repos : [];
+  const ids =
+    Array.isArray(resolved.repo_ids) && resolved.repo_ids.length
+      ? resolved.repo_ids
+      : rows.map((r) => r && r.repo_id).filter(Boolean);
+  return { ...doc, resolved: { ...resolved, repo_ids: ids } };
+}
+
 /** LIST the contexts (newest first). */
 async function listContexts() {
   const db = await dbService.getConnection();
@@ -589,7 +617,7 @@ async function listContexts() {
     '@collection': COLLECTION
   });
   const rows = await cursor.all();
-  return rows || [];
+  return (rows || []).map(withCarrierIds);
 }
 
 /**

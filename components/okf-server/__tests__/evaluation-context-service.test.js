@@ -297,6 +297,39 @@ describe('#2061 E-1: the context is a named, versioned, immutable object', () =>
     expect(Object.keys(bindVars)).toEqual(['@collection']);
   });
 
+  // #2201 — the CATALOGUE must carry the carrier's repository IDS, not only
+  // the COUNT the reach facts expose. The RAGAS picker derives its default
+  // selection from the carrier and says "this repository is not in this
+  // context's carrier" — both need the ids, and a catalogue that carried
+  // only a count would leave the panel to guess (or to show nothing).
+  test("the CATALOGUE carries the carrier's repository ids (not only the count)", async () => {
+    seedServing([servingRow({ repo_id: 'r-a' }), servingRow({ repo_id: 'r-b' })]);
+    await evalCtx.createContext(
+      { name: 'analysts', scopes: ['okf:t:r-a:read', 'okf:t:r-b:read'], principal_refs: [] },
+      { actor: { user_id: 'admin-1' } }
+    );
+    const items = await evalCtx.listContexts();
+    expect(items[0].resolved.repo_ids).toEqual(['r-a', 'r-b']);
+    // The rows themselves are untouched — the ids are an ADDITION.
+    expect(items[0].resolved.repos.map((r) => r.repo_id)).toEqual(['r-a', 'r-b']);
+  });
+
+  test('a context document with NO resolution still lists (its id list is empty, never undefined)', async () => {
+    // An OLD document (or a hand-made one) has no `resolved` at all: the
+    // catalogue must still answer the question the picker asks of every
+    // context it renders — with an empty list, never undefined, which the
+    // picker would read as "unknown".
+    await mockDb.collection('okf_evaluation_contexts').save({
+      _key: 'ec-old',
+      name: 'old',
+      version: 1,
+      created_at: '2026-01-01T00:00:00.000Z'
+    });
+    const items = await evalCtx.listContexts();
+    const old = items.find((c) => c._key === 'ec-old');
+    expect(old.resolved.repo_ids).toEqual([]);
+  });
+
   test('the snapshot records the EFFECTIVE scopes it resolved from (not only the inputs)', async () => {
     // The input scopes are what the operator typed; the EFFECTIVE scopes are
     // what the groups contributed — the union that was actually resolved.

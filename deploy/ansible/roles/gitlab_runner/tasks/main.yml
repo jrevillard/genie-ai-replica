@@ -76,6 +76,7 @@
     quiet: true
   loop: "{{ gitlab_runner_instances }}"
   loop_control:
+    loop_var: inst
     label: "{{ inst.name | default(inst.url | default('unnamed')) }}"
 
 - name: Validate gitlab_runner_version (both shapes)

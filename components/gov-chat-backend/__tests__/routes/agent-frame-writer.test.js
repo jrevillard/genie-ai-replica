@@ -2337,11 +2337,7 @@ describe('POST /api/queries/stream — the step projection (S5)', () => {
       status: 200,
       headers: {},
       data: seamStream([
-        envelope(
-          'step_finished',
-          { step: 'synthesize', status: 'failed', reason: 'cap' },
-          { seq: 1 }
-        ),
+        envelope('step_finished', { step: 'synthesize', status: 'failed', reason: 'cap' }, { seq: 1 }),
         envelope('run_error', { code: 'error', message: 'cap' }, { seq: 2 }),
         { usage_record: USAGE_RECORD }
       ])

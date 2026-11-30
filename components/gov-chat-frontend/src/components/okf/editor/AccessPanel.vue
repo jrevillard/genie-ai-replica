@@ -377,12 +377,18 @@ export default {
       this.loading = true;
       this.error = '';
       try {
-        const m = await repoOkfService.getAccess(this.repoId);
+        // #2192 — the panel reads ONCE: the summary carries the holders,
+        // the restriction and the role state in one answer. The panel used
+        // to ask the server the same question through three different
+        // doors on every mount (measured 2026-11-26: ~12 Keycloak admin
+        // calls per mount, every one of them 404ing for a repository with
+        // no grant yet).
+        const m = await repoOkfService.getAccessSummary(this.repoId);
         this.model = {
           restricted: m.restricted,
           required_scopes: m.required_scopes,
-          user_holders: m.user_holders || [],
-          group_holders: m.group_holders || [],
+          user_holders: m.users || [],
+          group_holders: m.groups || [],
           configured: m.configured
         };
       } catch (err) {

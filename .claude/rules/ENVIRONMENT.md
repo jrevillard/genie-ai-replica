@@ -169,7 +169,11 @@ the knobs to lower.
   `OKF_TOPIC_LINK_TIMEOUT_MS` (60s default — 7/19 batches exceeded it on
   a 144-concept import), `OKF_TOPIC_LINK_BATCH`, `OKF_TOPIC_LINK_LANES`,
   `OKF_TOPIC_LINK_MAX_PER_CONCEPT`; failures are fail-soft, re-runs
-  densify. Full runbook (role seeding, lifecycle by API, failure-class
+  densify. The topic-link LEASE knobs are `OKF_TOPIC_LINK_HEARTBEAT_MS`
+  (10s — how often a running pass renews its lease on the repository) and
+  `OKF_TOPIC_LINK_HEARTBEAT_FRESH_MS` (60s — how long a lease without a
+  refresh counts as alive, and therefore how long a pass that died blocks the
+  next start). Full runbook (role seeding, lifecycle by API, failure-class
   table): `docs/rocm-venue-okf-runbook.md`.
 - Split / self-signed venues pin `KEYCLOAK_HOSTNAME` to the FULL public
   frontend URL (`https://<domain>:<port>/auth`) — issuer consistency for

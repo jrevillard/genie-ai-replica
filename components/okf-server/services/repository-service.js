@@ -137,6 +137,18 @@ function toResponse(doc) {
   delete out._id;
   delete out._rev;
   delete out._key;
+  // #2196 — the topic-link run state's CURSOR is internal (it certifies which
+  // batches are on disk) and it grows with the run — one entry per done
+  // batch. The run state itself stays (the editor reads its counters); the
+  // cursor never leaves the server.
+  if (out.topic_links && typeof out.topic_links === 'object') {
+    out.topic_links = { ...out.topic_links };
+    delete out.topic_links.cursor;
+  }
+  // #2196 — the LEASE is internal too: it names the instance that holds the
+  // run (the container id). It is the service's own liveness signal, not the
+  // caller's business, and the instance id has no business leaving the host.
+  delete out.topic_links_heartbeat;
   return out;
 }
 

@@ -3090,7 +3090,10 @@ export default {
         progress: 'Enlazando… {done} de {total} lotes',
         progressIdle: 'Enlazando… leyendo el repositorio',
         done: 'Añadidos {n} enlace(s) en {c} página(s).',
-        failed: 'Falló el enlazado: {msg}'
+        failed: 'Falló el enlazado: {msg}',
+        tally: '{f} lote(s) fallaron — {u} concepto(s) sin enlace de esta ejecución.',
+        resumed: 'Reanudado — {done} de {total} lotes ya estaban hechos.',
+        reasked: '{n} lote(s) se volvieron a preguntar — el repositorio cambió durante la ejecución.'
       },
       action: {
         suggestLinks: 'Suggest links',

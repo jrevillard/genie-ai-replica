@@ -3068,7 +3068,10 @@ export default {
         progress: 'Inaunganisha… {done} kati ya {total} makundi',
         progressIdle: 'Inaunganisha… inasoma hazina',
         done: 'Viungo {n} vimeongezwa katika kurasa {c}.',
-        failed: 'Uunganishaji umeshindwa: {msg}'
+        failed: 'Uunganishaji umeshindwa: {msg}',
+        tally: 'Makundi {f} yameshakika — dhana {u} hazina kiungani kutoka katika kifu hiki.',
+        resumed: 'Imeendeshwa upya — {done} kati ya {total} makundi yalikuwa yamekamilika.',
+        reasked: 'Pakundi {n} zilizoaluli tena — repozitori ilibadilika wakati wa kukimbia.'
       },
       action: {
         suggestLinks: 'Suggest links',

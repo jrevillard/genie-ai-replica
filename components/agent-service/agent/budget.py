@@ -147,6 +147,12 @@ class RunBudgetMonitor:
     def elapsed_seconds(self) -> float:
         return time.monotonic() - self._started
 
+    @property
+    def clock_seconds(self) -> float:
+        """The run's effective wall clock in seconds — what
+        ``check_wall_clock`` compares ``elapsed_seconds`` against."""
+        return self._budget.wall_clock_seconds
+
     def check_wall_clock(self) -> None:
         """Refuse everything when the run's wall clock is spent."""
         elapsed = self.elapsed_seconds

@@ -31,6 +31,8 @@ EXPECTED_KINDS = {
     "tool_call_started",
     "tool_call_finished",
     "verdict",
+    "step_started",
+    "step_finished",
 }
 
 
@@ -63,6 +65,15 @@ def test_the_bff_frame_snapshot_is_exactly_the_v05_inventory():
 def test_no_kind_value_is_a_bff_frame_name():
     for kind in EventKind:
         assert kind.value not in BFF_FRAME_NAMES
+
+
+def test_the_step_additions_stay_out_of_the_bff_frame_namespace():
+    # The S5 additions are pipeline progress, not client frames: no
+    # vocabulary value ever carries a BFF frame name (the convention the
+    # closed-set pin above enforces by membership, this enforces by
+    # prefix against FUTURE additions).
+    for kind in EventKind:
+        assert not kind.value.startswith("agent_")
 
 
 def test_the_boundary_guard_fires_when_a_kind_collides_with_a_bff_frame(monkeypatch):

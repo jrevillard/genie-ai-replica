@@ -1,0 +1,70 @@
+# Copyright (C) 2026 International Telecommunication Union (ITU)
+# SPDX-License-Identifier: Apache-2.0
+"""The pipeline driver: a pipeline that satisfies the runtime port.
+
+The core's envelope (``governed_run``) drives EXACTLY ONE runtime per
+run. A pipeline is that runtime: the driver implements the port (a
+``runtime_id`` and ``run(inputs)``), runs the steps through the runner,
+and returns the FINAL step's output as the draft — the delivery, the
+verification and the terminal stay the envelope's, unchanged, which is
+what makes pipelines runtime-agnostic by construction (ADR agentic-006).
+"""
+
+from agent.runtime import OUTCOME_ANSWERED, OUTCOME_ERROR, RunResult
+
+from .base import PipelineSpec, PipelineStepError
+from .extended_research import EXTENDED_RESEARCH
+from .runner import PipelineRunner
+
+
+class UnknownPlanError(ValueError):
+    """The request named a plan no pipeline module declares."""
+
+
+def resolve_pipeline(plan: str | None) -> PipelineSpec | None:
+    """The plan registry. ``None`` (absent) = a simple run. An unknown
+    plan raises :class:`UnknownPlanError` — the orchestrator's build-
+    failure path turns it into the honest terminal."""
+    if plan is None:
+        return None
+    if plan == EXTENDED_RESEARCH.name:
+        return EXTENDED_RESEARCH
+    raise UnknownPlanError(f"plan {plan!r} is not a declared pipeline (declared: {EXTENDED_RESEARCH.name})")
+
+
+def build_executors(pipeline, base_inputs, model_client, verifier, registry) -> dict:
+    """The wiring-time kind→executor map: the scoped registries are built
+    HERE — BEFORE the handshake — so an unwired tool name (a deployment
+    whose declared sources lack a step's tool) is a BUILD failure through
+    the orchestrator's honest terminal, never a mid-run step refusal
+    that already spent earlier steps. The per-pipeline BINDING (the
+    instructions, the parse hooks, the branch building) lives with the
+    pipeline module (``pipeline.binder``): the driver stays
+    kind-generic, and two pipelines can never collide on a step name."""
+    scoped = {spec.name: registry.scoped(spec.tools) for spec in pipeline.steps}
+    return pipeline.binder(base_inputs, model_client, verifier, scoped)
+
+
+class PipelineDriver:
+    """The runtime-port face of one pipeline."""
+
+    def __init__(self, pipeline: PipelineSpec, executors: dict) -> None:
+        self._pipeline = pipeline
+        self._executors = executors
+
+    @property
+    def runtime_id(self) -> str:
+        return f"pipeline:{self._pipeline.name}"
+
+    async def run(self, inputs) -> RunResult:
+        runner = PipelineRunner(self._pipeline, self._executors, inputs.monitor, inputs.emitter)
+        try:
+            records, _state = await runner.run({"question": inputs.question})
+        except PipelineStepError as failed:
+            return RunResult.from_monitor(inputs.monitor, OUTCOME_ERROR, error=str(failed))
+        # The draft comes from the last FINISHED step — a trailing
+        # optional step that was skipped must not erase the answer the
+        # finished steps already produced (None here would turn the
+        # envelope's honest check into a wasted run_error).
+        final = next((r.output for r in reversed(records) if r.status == "finished"), None)
+        return RunResult.from_monitor(inputs.monitor, OUTCOME_ANSWERED, final_text=final)

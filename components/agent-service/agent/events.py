@@ -73,6 +73,11 @@ class EventKind(StrEnum):
     TOOL_CALL_STARTED = "tool_call_started"
     TOOL_CALL_FINISHED = "tool_call_finished"
     VERDICT = "verdict"
+    # (ADR agentic-006): pipeline progress, emitted by the pipeline
+    # runner (core code). Not a BFF frame name — the BFF projects both
+    # onto agent_activity's optional `step` field (agent-frame-writer.js).
+    STEP_STARTED = "step_started"
+    STEP_FINISHED = "step_finished"
 
 
 def _vocabulary_never_carries_a_bff_frame_name() -> None:

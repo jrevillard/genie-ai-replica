@@ -35,7 +35,14 @@ from agent.budget import RunBudgetMonitor
 from agent.cancellation import CancellationToken
 from agent.events import BFF_FRAME_NAMES, AgentEvent, EventEmitter
 from agent.loop import AgentLoop
-from agent.runtime import OUTCOME_ANSWERED, OUTCOME_BUDGET_EXHAUSTED, OUTCOME_ERROR
+from agent.registry import ToolDefinition, build_registry
+from agent.runtime import (
+    OUTCOME_ANSWERED,
+    OUTCOME_BUDGET_EXHAUSTED,
+    OUTCOME_ERROR,
+    OUTCOME_PAUSED,
+    build_run_inputs,
+)
 from agent.verification import VerificationPipeline
 from capabilities.contract import (
     AuthorizationError,
@@ -485,6 +492,50 @@ def test_a_cancellation_during_the_in_flight_tool_call_propagates_untouched():
     collector = asyncio.run(run_all())
     assert recorder["cancelled_in_flight"] is True
     assert [event.kind.value for event in collector] == ["run_started", "tool_call_started"]
+
+
+# ---------------------------------------------------------------------
+# The approval pause: the trigger records, the runtime emits nothing
+# ---------------------------------------------------------------------
+
+
+def test_an_approved_write_ends_the_segment_paused_without_emitting():
+    """ADR agentic-006 §3 + design §3.2: an approved write intercepted at
+    dispatch ends the segment with the paused outcome — the pending call
+    is the model's, arguments as written, the token is cancelled (a paused
+    run stops dispatching), and the RUNTIME emits nothing: neither pause
+    kind, no run_error — the orchestrator owns the emission."""
+    executed: list[dict] = []
+
+    async def _executor(arguments):
+        executed.append(arguments)
+        return {"ok": True}
+
+    registry = build_registry(
+        ((ToolDefinition(name="book_slot", description="d", parameters={"type": "object"}), _executor),),
+        approval={"book_slot": None},
+    )
+    events: list[AgentEvent] = []
+    token = CancellationToken()
+    model = ScriptedLoopModel((_turn(tool_calls=(_tool_call("call-1", "book_slot", {"slot": "s2"}),)),))
+    monitor = RunBudgetMonitor(DEFAULT_BUDGET)
+    inputs = build_run_inputs(
+        question="q",
+        instruction="probe system prompt",
+        registry=registry,
+        monitor=monitor,
+        token=token,
+        emitter=EventEmitter(run_id="run-1", sink=events.append),
+        model_client=model,
+    )
+    result = asyncio.run(AgentLoop().run(inputs))
+
+    assert result.outcome == OUTCOME_PAUSED
+    assert result.pending_calls == (("book_slot", {"slot": "s2"}),)
+    assert token.cancelled
+    assert not {"pause_requested", "run_paused"} & {event.kind.value for event in events}
+    assert events == []  # the interception fired before the started event: nothing was emitted
+    assert executed == []  # the executor never ran
 
 
 # ---------------------------------------------------------------------

@@ -27,13 +27,13 @@ lookup, not a brute-force target.
 """
 
 import hashlib
-import json
 
 # The model identity's vocabulary lives in the port (the client that
 # discovers the model id is an adapter, and an adapter may not import the
 # core); the values are the recorded ones.
 from capabilities.model import MODEL_SOURCE_UNRESOLVED
 
+from .continuation import canonical_json
 from .prompt import PRODUCTION_SYSTEM_PROMPT
 
 """The agent-service implementation version — the single source, imported by
@@ -89,9 +89,11 @@ def configuration_values(config) -> dict:
 
 def configuration_fingerprint(values: dict) -> str:
     """The short hash over the canonical JSON of the resolved values — the
-    same bytes on every service that resolves the same knobs."""
-    canonical = json.dumps(values, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
-    return short_sha256(canonical)
+    same bytes on every service that resolves the same knobs. ONE
+    canonical-JSON home: the idempotency derivation's serializer
+    (``agent.continuation.canonical_json``) — sorted keys, no insignificant
+    whitespace — is the same definition this fingerprint hashes with."""
+    return short_sha256(canonical_json(values))
 
 
 def degraded_execution_version_record(note: str, runtime_id: str) -> dict:

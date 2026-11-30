@@ -206,6 +206,76 @@ class QueriesApi {
     return null;
   }
 
+  /// Decide a paused agent turn
+  ///
+  /// Records the caller's decision on the pause the turn persisted and starts the resumed run, relaying its SSE stream back as the response — the resumed run IS the response body, rendered by the same client machinery a normal streamed answer uses. 
+  ///
+  /// Note: This method returns the HTTP [Response].
+  ///
+  /// Parameters:
+  ///
+  /// * [String] queryId (required):
+  ///   ID of the paused turn's query.
+  ///
+  /// * [String] pauseId (required):
+  ///   ID of the pause being decided.
+  ///
+  /// * [ApiQueriesQueryIdAgentPausePauseIdDecisionPostRequest] apiQueriesQueryIdAgentPausePauseIdDecisionPostRequest (required):
+  Future<Response> apiQueriesQueryIdAgentPausePauseIdDecisionPostWithHttpInfo(String queryId, String pauseId, ApiQueriesQueryIdAgentPausePauseIdDecisionPostRequest apiQueriesQueryIdAgentPausePauseIdDecisionPostRequest,) async {
+    // ignore: prefer_const_declarations
+    final path = r'/api/queries/{queryId}/agent-pause/{pauseId}/decision'
+      .replaceAll('{queryId}', queryId)
+      .replaceAll('{pauseId}', pauseId);
+
+    // ignore: prefer_final_locals
+    Object? postBody = apiQueriesQueryIdAgentPausePauseIdDecisionPostRequest;
+
+    final queryParams = <QueryParam>[];
+    final headerParams = <String, String>{};
+    final formParams = <String, String>{};
+
+    const contentTypes = <String>['application/json'];
+
+
+    return apiClient.invokeAPI(
+      path,
+      'POST',
+      queryParams,
+      postBody,
+      headerParams,
+      formParams,
+      contentTypes.isEmpty ? null : contentTypes.first,
+    );
+  }
+
+  /// Decide a paused agent turn
+  ///
+  /// Records the caller's decision on the pause the turn persisted and starts the resumed run, relaying its SSE stream back as the response — the resumed run IS the response body, rendered by the same client machinery a normal streamed answer uses. 
+  ///
+  /// Parameters:
+  ///
+  /// * [String] queryId (required):
+  ///   ID of the paused turn's query.
+  ///
+  /// * [String] pauseId (required):
+  ///   ID of the pause being decided.
+  ///
+  /// * [ApiQueriesQueryIdAgentPausePauseIdDecisionPostRequest] apiQueriesQueryIdAgentPausePauseIdDecisionPostRequest (required):
+  Future<String?> apiQueriesQueryIdAgentPausePauseIdDecisionPost(String queryId, String pauseId, ApiQueriesQueryIdAgentPausePauseIdDecisionPostRequest apiQueriesQueryIdAgentPausePauseIdDecisionPostRequest,) async {
+    final response = await apiQueriesQueryIdAgentPausePauseIdDecisionPostWithHttpInfo(queryId, pauseId, apiQueriesQueryIdAgentPausePauseIdDecisionPostRequest,);
+    if (response.statusCode >= HttpStatus.badRequest) {
+      throw ApiException(response.statusCode, await _decodeBodyBytes(response));
+    }
+    // When a remote server returns no body with a status of 204, we shall not decode it.
+    // At the time of writing this, `dart:convert` will throw an "Unexpected end of input"
+    // FormatException when trying to decode an empty string.
+    if (response.body.isNotEmpty && response.statusCode != HttpStatus.noContent) {
+      return await apiClient.deserializeAsync(await _decodeBodyBytes(response), 'String',) as String;
+    
+    }
+    return null;
+  }
+
   /// Mark query as answered
   ///
   /// Marks a query as answered and updates response time

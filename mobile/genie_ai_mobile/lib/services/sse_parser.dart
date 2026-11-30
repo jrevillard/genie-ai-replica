@@ -10,6 +10,8 @@ import 'dart:convert';
 /// - error: Stream-level error from the backend
 /// - agent_activity: One agent tool call's lifecycle (additive, versioned
 ///   frame; the BFF writes it between the chunks)
+/// - agent_pause: The turn's pause for a human decision (additive,
+///   versioned frame; the BFF writes it when the agent run pauses)
 /// - agent_verdict: The grounding verdict of the finished answer (additive,
 ///   versioned frame; the BFF writes it after the last chunk, before
 ///   metadata)
@@ -123,6 +125,43 @@ class SseAgentActivityEvent extends SseEvent {
     required this.status,
     this.operation,
     this.callId,
+  });
+}
+
+/// The turn's pause for a human decision (`agent_pause` frame, version 1).
+///
+/// The envelope keys are the BFF's camelCase of the core's display-safe
+/// scalars; every entry of [items] stays the core's snake_case payload
+/// VERBATIM (`tool`, `label`, `argument_summary`, `risk?`) — the BFF
+/// forwards it without re-deriving, so the renderer reads
+/// `item['argument_summary']` under that exact key. [options] rides only
+/// on an input pause (the declared choices); the opaque continuation is
+/// server-side only and never rides the frame.
+class SseAgentPauseEvent extends SseEvent {
+  final String? pauseId;
+  final String? kind;
+
+  /// The pending calls, verbatim: each `{tool, label, argument_summary,
+  /// risk?}` — `label` is the display text, `argument_summary` the bounded
+  /// secondary detail (never a raw argument).
+  final List<dynamic> items;
+
+  /// The declared choices of an input pause; null on an approval one.
+  final List<dynamic>? options;
+
+  /// The display-safe lifetime scalars: when the pause was minted and for
+  /// how long it stays decidable. The server enforces the bound; these
+  /// feed nothing here beyond the card's context.
+  final num? mintedAt;
+  final int? lifetimeS;
+
+  const SseAgentPauseEvent({
+    required this.items,
+    this.pauseId,
+    this.kind,
+    this.options,
+    this.mintedAt,
+    this.lifetimeS,
   });
 }
 
@@ -329,6 +368,16 @@ class SseParser {
         status: _asString(json, 'status') ?? 'started',
         operation: _asString(json, 'operation'),
         callId: _asString(json, 'callId'),
+      ),
+      'agent_pause' => SseAgentPauseEvent(
+        pauseId: _asString(json, 'pauseId'),
+        kind: _asString(json, 'kind'),
+        items: _asList(json, 'items'),
+        options: json['options'] is List<dynamic>
+            ? json['options'] as List<dynamic>
+            : null,
+        mintedAt: _asNum(json, 'mintedAt'),
+        lifetimeS: _asNum(json, 'lifetimeS')?.toInt(),
       ),
       'agent_verdict' => _parseVerdict(json),
       _ => null,

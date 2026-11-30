@@ -7,6 +7,7 @@ const { NotFoundError } = require('../middleware/errors');
 const { normalizeRequestedLanguage } = require('./translation/language-request');
 const { isAgentPathEnabled, agentRunUrl } = require('./agent-routing');
 const { runAgentJsonTurn } = require('./agent-json-result');
+const { clientFacingMetadata, clientFacingPause } = require('./agent-run-contract');
 const api = require('@opentelemetry/api');
 const { parsePositiveInt } = require('../shared-lib');
 const retrievalConfigClient = require('./retrieval-config-client');
@@ -137,6 +138,16 @@ function turnsBounds() {
 // a call site cannot pair the assembler with the wrong bounds.
 function agentRunTurns(messages) {
   return buildConversationTurns(messages, turnsBounds());
+}
+
+// The typed refusal an agent-pause endpoint answers with: the route's
+// catch reads statusCode + code and renders the machine-readable body —
+// the same typed-error contract the streaming entry maps.
+function agentPauseError(statusCode, code, message) {
+  const error = new Error(message);
+  error.statusCode = statusCode;
+  error.code = code;
+  return error;
 }
 
 // The OPEA upstream is deployment configuration. Compose and the Helm chart
@@ -726,6 +737,13 @@ class QueryService {
       context: queryData.context,
       text: queryText
     };
+    // The plan leg: a run that names a pipeline carries it beside the
+    // question, so the decision endpoint can replay it into the resume body
+    // of a paused turn. Absent on ordinary questions — the key is not
+    // written, the doc stays the simple-run shape.
+    if (queryData.plan !== undefined) {
+      basicQueryDoc.plan = queryData.plan;
+    }
 
     const query = await this.queries.save(basicQueryDoc);
     const queryId = query._key;
@@ -1231,7 +1249,11 @@ class QueryService {
     const updateData = {
       response: responseText,
       responseTime,
-      isAnswered: true,
+      // A paused turn is not an answered one: the metadata's pause block is
+      // the truth (the outcome 'paused' rides beside it), and the boolean
+      // must agree — response '' + isAnswered true would read as an empty
+      // answered turn.
+      isAnswered: !(metadata && metadata.agent_run && metadata.agent_run.pause),
       metadata
     };
     // Persist the routed set (empty persists too: it RESETS stickiness).
@@ -1319,6 +1341,195 @@ class QueryService {
           metadata: MERGE(doc.metadata || {}, { agent_run: MERGE(doc.metadata.agent_run || {}, ${patch}) })
         } IN queries
     `);
+  }
+
+  /**
+   * Resolve the agent pause a decision endpoint addresses: read the turn's
+   * doc, verify the caller owns it, and return the pause block plus the
+   * facts the resumed run needs (the session, the original question, the
+   * stored plan).
+   *
+   * The refusals, in the endpoint's order:
+   * - a missing doc and a doc owned by someone else share ONE answer
+   *   (404 QUERY_NOT_FOUND) — a mismatched userId must be indistinguishable
+   *   from a missing queryId, existence is never revealed;
+   * - a turn that carries no pause block, or a pauseId that names no pause
+   *   on it, share ONE answer too (404 PAUSE_NOT_FOUND) — pause ids cannot
+   *   be enumerated either.
+   *
+   * @param {string} queryId - The `queries` doc key the caller addresses.
+   * @param {string} userId - The authenticated caller (the doc's userId).
+   * @param {string} pauseId - The pause the caller names in the path.
+   * @returns {Promise<Object>} `{sessionId, question, plan, messages, pause}` —
+   *   `pause` is the persisted block (`agentPauseBlock`'s shape, `decided`
+   *   still false for a live pause) INCLUDING the signed `continuation`:
+   *   SERVER-SIDE ONLY — the route resumes the run from it, and must
+   *   never log the context (the continuation is the single-use gate's
+   *   credential, AD-12); `plan` is undefined on a simple run; `messages`
+   *   is the ORIGINAL request's dialogue (basicQueryDoc.messages — the
+   *   prior turns plus the current question, what the run body's `turns`
+   *   pre-trim reads) or null when the doc predates the persisted
+   *   messages.
+   */
+  async resolveAgentPause(queryId, userId, pauseId) {
+    let doc;
+    try {
+      doc = await this.queries.document(queryId);
+    } catch (error) {
+      // The driver's own not-found (ARANGO_DOCUMENT_NOT_FOUND, errorNum
+      // 1202) is the ONLY read failure that is a genuine miss — it shares
+      // the 404 with the ownership refusal below, existence never revealed.
+      // Anything else is a transport-class failure (an ArangoDB outage): it
+      // propagates unchanged (the route's error mapping answers 5xx), never
+      // disguised as a query that does not exist — an outage is not a
+      // not-found.
+      if (error.name === 'ArangoError' && error.errorNum === 1202) {
+        logger.warn('QueryService.agent_pause_query_unreadable', { queryId });
+        throw agentPauseError(404, 'QUERY_NOT_FOUND', 'query not found');
+      }
+      throw error;
+    }
+    if (!doc || doc.userId !== userId) {
+      logger.warn('QueryService.agent_pause_not_owned', { queryId });
+      throw agentPauseError(404, 'QUERY_NOT_FOUND', 'query not found');
+    }
+    const pause = doc?.metadata?.agent_run?.pause;
+    if (!pause || typeof pause !== 'object' || pause.pause_id !== pauseId) {
+      logger.warn('QueryService.agent_pause_not_found', { queryId });
+      throw agentPauseError(404, 'PAUSE_NOT_FOUND', 'no pending agent pause under that id on this query');
+    }
+    return {
+      sessionId: doc.sessionId,
+      question: doc.text,
+      plan: doc.plan,
+      // The original request's dialogue, persisted at start (basicQueryDoc
+      // .messages): the resume body replays it so the resumed segment keeps
+      // the bounded prior dialogue. null on a doc that predates the
+      // persisted messages — the route falls back to the question alone.
+      messages: Array.isArray(doc.messages) && doc.messages.length > 0 ? doc.messages : null,
+      pause
+    };
+  }
+
+  /**
+   * Record a decision on the pause block — the single-use write, ONE
+   * conditional AQL UPDATE whose filter carries the whole gate: the pause
+   * this id names, not yet decided, still inside its minted lifetime
+   * (`minted_at + lifetime_s`, the payload's display-safe scalars — the
+   * BFF never opens the continuation to check anything). The merge reaches
+   * the pause block server-side and flips it to
+   * `{decided: true, decision, decided_at}`.
+   *
+   * The updated-doc count IS the outcome: non-zero = recorded; zero means
+   * the filter lost the race or the clock — the doc is re-read once to
+   * classify it (`already_decided` when the block now reads decided,
+   * `expired` with the lifetime otherwise). Two concurrent decisions on the
+   * same pause: exactly one UPDATE matches, the other classifies
+   * `already_decided`. A decided-before-expiry pause therefore answers 409
+   * even after its lifetime passes — the single-use fact outranks the
+   * clock, because it happened first.
+   *
+   * @param {string} queryId - The `queries` doc key.
+   * @param {string} pauseId - The pause the decision addresses.
+   * @param {Object} decision - The caller's decision
+   *   (`{call_index, approve?, chosen_option?}`), bound verbatim.
+   * @returns {Promise<Object>} `{status: 'recorded'}` |
+   *   `{status: 'already_decided'}` |
+   *   `{status: 'expired', lifetime_s}` — the route maps the three to
+   *   success / 409 / 410.
+   */
+  async recordAgentPauseDecision(queryId, pauseId, decision) {
+    const cursor = await this.db.query(aql`
+      FOR doc IN queries
+        FILTER doc._key == ${queryId}
+        FILTER doc.metadata.agent_run.pause.pause_id == ${pauseId}
+        FILTER doc.metadata.agent_run.pause.decided != true
+        FILTER doc.metadata.agent_run.pause.minted_at != null
+          AND doc.metadata.agent_run.pause.minted_at * 1000 + doc.metadata.agent_run.pause.lifetime_s * 1000 >= DATE_NOW()
+        UPDATE doc WITH {
+          metadata: MERGE(doc.metadata || {}, { agent_run: MERGE(doc.metadata.agent_run || {}, {
+            pause: MERGE(doc.metadata.agent_run.pause || {}, {
+              decided: true,
+              decision: ${decision},
+              decided_at: ${new Date().toISOString()}
+            })
+          }) })
+        } IN queries
+        RETURN OLD._key
+    `);
+    const updated = await cursor.all();
+    if (updated.length > 0) {
+      logger.info('QueryService.agent_pause_decision_recorded', { queryId, pauseId });
+      return { status: 'recorded' };
+    }
+    // The update matched nothing. One re-read classifies the refusal — the
+    // block is the truth, not a client flag.
+    let doc;
+    try {
+      doc = await this.queries.document(queryId);
+    } catch {
+      // The doc vanished between the UPDATE and the read — nothing left to
+      // decide on; the expired classification names the lifetime it cannot
+      // read. (A deleted turn's decision is refused either way.)
+      logger.warn('QueryService.agent_pause_doc_gone_at_classification', { queryId });
+      return { status: 'expired', lifetime_s: null };
+    }
+    const pause = doc?.metadata?.agent_run?.pause;
+    if (pause?.decided === true) {
+      logger.info('QueryService.agent_pause_already_decided', { queryId, pauseId });
+      return { status: 'already_decided' };
+    }
+    logger.info('QueryService.agent_pause_expired', { queryId, pauseId, lifetime_s: pause?.lifetime_s ?? null });
+    return { status: 'expired', lifetime_s: pause?.lifetime_s ?? null };
+  }
+
+  /**
+   * Revert a recorded decision — the record's mirror, ONE conditional AQL
+   * UPDATE on the same gates reversed. The decision endpoint consumes the
+   * single use BEFORE the resumed run starts; when the run fails to start
+   * (a proxy refusal, a posture throw, a user abort — anything before the
+   * SSE headers), the consumed decision must not strand the pause: every
+   * retry would answer 409 forever on a decision whose run never existed.
+   *
+   * The merge flips the record's three keys back (`decided: false`,
+   * `decision: null`, `decided_at: null`) — the block stays, the single-use
+   * gate (`decided != true`) passes again. No lifetime gate: a decision
+   * recorded just before expiry must revert regardless of when the start
+   * failure surfaced. The zero-count case (`absent`) is the nothing-to-
+   * revert case — reported, never thrown (the caller runs on a failing
+   * path already).
+   *
+   * @param {string} queryId - The `queries` doc key.
+   * @param {string} pauseId - The pause the decision addressed.
+   * @returns {Promise<Object>} `{status: 'reverted'}` |
+   *   `{status: 'absent'}` — reverted when the UPDATE matched (the count
+   *   decides, the same contract the record uses), absent when no decided
+   *   block under that id existed.
+   */
+  async revertAgentPauseDecision(queryId, pauseId) {
+    const cursor = await this.db.query(aql`
+      FOR doc IN queries
+        FILTER doc._key == ${queryId}
+        FILTER doc.metadata.agent_run.pause.pause_id == ${pauseId}
+        FILTER doc.metadata.agent_run.pause.decided == true
+        UPDATE doc WITH {
+          metadata: MERGE(doc.metadata || {}, { agent_run: MERGE(doc.metadata.agent_run || {}, {
+            pause: MERGE(doc.metadata.agent_run.pause || {}, {
+              decided: false,
+              decision: null,
+              decided_at: null
+            })
+          }) })
+        } IN queries
+        RETURN OLD._key
+    `);
+    const updated = await cursor.all();
+    if (updated.length > 0) {
+      logger.info('QueryService.agent_pause_decision_reverted', { queryId, pauseId });
+      return { status: 'reverted' };
+    }
+    logger.warn('QueryService.agent_pause_revert_absent', { queryId, pauseId });
+    return { status: 'absent' };
   }
 
   /**
@@ -1427,6 +1638,14 @@ class QueryService {
         context: queryData.context,
         text: queryText
       };
+      // The plan leg: a run that names a pipeline carries it beside the
+      // question, exactly like initStreamQuery — the decision endpoint
+      // replays the stored plan into the resume body of a paused turn,
+      // whatever entry triggered it. Absent on ordinary questions — the
+      // key is not written, the doc stays the simple-run shape.
+      if (queryData.plan !== undefined) {
+        basicQueryDoc.plan = queryData.plan;
+      }
 
       logger.debug('QueryService.saving_query_document', { basicQueryDoc });
       const query = await this.queries.save(basicQueryDoc);
@@ -1442,6 +1661,10 @@ class QueryService {
       // sibling of the streaming `done.translationFailed` flag). Legacy
       // branches never set it, so the flag-off return stays byte-identical.
       let jsonTranslationFailed = false;
+      // The paused render (the same additive discipline): the `paused` +
+      // `pause` keys ride the 201 body ONLY on a turn the agent paused —
+      // the payload the JSON consumer rendered, forwarded unchanged.
+      let jsonPausedPayload = null;
       // Whether THIS request was served by the agentic branch (the tail's
       // routed-graph skip is branch-driven, never sniffed off the metadata).
       let agenticTurn = false;
@@ -1475,6 +1698,7 @@ class QueryService {
         opeaMetadata = turn.metadata;
         opeaResponseTime = turn.responseTime;
         jsonTranslationFailed = turn.translationFailed === true;
+        jsonPausedPayload = turn.paused ? turn.pause : null;
         // This branch produced the answer: its finalize must not touch the
         // sticky routed-graph set (branch-driven skip — see
         // _persistRoutedGraphs; never sniffed off the metadata).
@@ -1563,7 +1787,9 @@ class QueryService {
       const updateData = {
         response: opeaResponseContent,
         responseTime: opeaResponseTime,
-        isAnswered: true,
+        // The finalize's rule (the stream lane's twin): a paused turn is not
+        // an answered one — the metadata's pause block decides the boolean.
+        isAnswered: !(opeaMetadata && opeaMetadata.agent_run && opeaMetadata.agent_run.pause),
         metadata: opeaMetadata
       };
       // Sticky persistence (empty persists too: RESETS stickiness).
@@ -1591,12 +1817,29 @@ class QueryService {
       const result = {
         queryId,
         response: opeaResponseContent,
-        metadata: opeaMetadata,
+        // The body's metadata is the CLIENT projection: the persisted doc
+        // took the full block above (the pause's signed continuation and
+        // its single-use fact live only there — AD-12); a metadata without
+        // a pause rides back as the same reference (the legacy branches'
+        // bytes unchanged).
+        metadata: clientFacingMetadata(opeaMetadata),
         responseTime: opeaResponseTime
       };
       if (jsonTranslationFailed) {
         // Additive only: the legacy branches never carry the key.
         result.translationFailed = true;
+      }
+      if (jsonPausedPayload) {
+        // Additive only, the translationFailed sibling: the paused render
+        // keys ride beside the legacy shape, and the response is empty (a
+        // paused turn is not an answer). The producer's return carries the
+        // FULL block (the one persisted copy's twin); the display-safe
+        // projection is applied HERE, at the egress — the same
+        // producer-full/consumer-projected split the metadata field above
+        // follows. The signed `continuation` and the `decided` single-use
+        // fact never reach a client byte (AD-12).
+        result.paused = true;
+        result.pause = clientFacingPause(jsonPausedPayload);
       }
       return result;
     } catch (error) {

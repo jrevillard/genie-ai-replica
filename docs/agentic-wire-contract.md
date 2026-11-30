@@ -42,6 +42,7 @@ seam-owned), ADR agentic-006 (the client frames are additive and versioned).
 | `language` | no | the UI locale the answer is displayed in; the BFF's translation leg translates on the same terms as any answer |
 | `turns` | no | the bounded prior dialogue (user/assistant, plain text); the service truncates keeping the MOST RECENT within `AGENT_TURNS_MAX_MESSAGES` / `AGENT_TURNS_MAX_CHARS` (defaults 8 / 12000); history tokens count against the run's token budget through the served `prompt_tokens` and the bounded client's room estimate (ADR agentic-010) |
 | `plan` | no | names a pipeline to run INSTEAD of the simple run; absent = a simple run (today's behavior, byte-identical at the envelope level). Declared values: `extended_research` (plan → fan-out web search → synthesize, `pipelines/extended_research.py`). An unknown or empty name is the run's honest `run_error` terminal through the orchestrator's existing build-failure path — never a silent fallback to the simple run (ADR agentic-006 §2). The terminal usage record names the plan in `pipeline_id` (`None` for a simple run, the raw string on a build failure). The declared pipeline's step instructions are code-declared constants (ADR agentic-006: fixed pipelines first) — `AGENT_RUN_SYSTEM_PROMPT` governs the SIMPLE run only and does NOT reach a plan's steps; the run must also fit the deployment's segment budget (`AGENT_RUN_MAX_MODEL_CALLS`/`AGENT_RUN_MAX_STEPS`): a plan whose declared caps exceed the knobs fails at build naming both — raise the knobs to serve pipelines |
+| `turn_id` | no | the run's turn identity (the BFF's queries doc key), carried on EVERY run request so a retried turn names one identity. The pause mint feeds it to the idempotency key's derivation, where it REPLACES the user as the turn's identity (§4.9); absent keeps the `(user_id, question)` identity. The identity is PER RUN REQUEST: a resumed segment is its own turn (the BFF's fresh doc key), never the paused doc's |
 
 The body is `extra="forbid"` (`app.py`, `RunRequestBody`): an unknown field
 is a 422, never a silent ignore.
@@ -156,14 +157,15 @@ and writes every client frame itself
 | `chunk` | one `text_message_content` — the answer's text |
 | `agent_activity` (version 1) | one `tool_call_started` / `tool_call_finished` — `status` is `started`, `completed` or `failed` |
 | `agent_verdict` (version 1) | the terminal, after the last chunk and before the metadata |
+| `agent_pause` (version 1) | one `pause_requested` — the turn's decision surface; the signed continuation never rides it |
 | `metadata` | the terminal (the run's attribution) |
 | `translation` | the terminal, when the answer is translated |
 | `done` | the terminal, ALWAYS last |
 | `error` | a genuine failure — the error frame then the end: no `done`, no metadata |
 
 The five legacy client types are byte-compatible with the pre-agentic
-dialect. The two additive types (`agent_activity`, `agent_verdict`) are
-ignored by a client that does not know them.
+dialect. The three additive types (`agent_activity`, `agent_verdict`,
+`agent_pause`) are ignored by a client that does not know them.
 
 **A seam kind the BFF does not know is IGNORED, at debug level** — the
 envelope is additive by design, so a newer agent service does not break an
@@ -193,5 +195,5 @@ older BFF. The pair is deployed together.
 
 ## 8. Not in this contract
 
-- **The pause surface** (the design's §5.4): `pause_requested`, `run_paused`, the `agent_pause` client frame and the decision endpoint are NOT part of the frozen wire. They arrive with the pipelines, and their UX is an operator decision.
-- **The pipelines' request fields** (`plan`, `resume`): the design's §6.1 proposes them; they are not in the request body today, and `extra="forbid"` refuses them. (`turns` was on this list and is RESOLVED: `turns` is in the request since S4 — ADR agentic-010.)
+- **The pause surface** (the design's §5.4): RESOLVED — `pause_requested` and `run_paused` are in the seam vocabulary since S6p2 (ADR agentic-006), and the `agent_pause` client frame (version 1) and the decision endpoint (`POST /api/queries/:queryId/agent-pause/:pauseId/decision`) are in the wire since plan-3; additive versioned frames throughout, so the §5 unknown-kind rule still covers an older BFF facing them. The UX decision that remains is which surfaces carry the card, not whether the wire speaks it.
+- **The pipelines' request fields** (`plan`, `resume`): the design's §6.1 proposes them; they are not in the request body today, and `extra="forbid"` refuses them. (`turns` was on this list and is RESOLVED: `turns` is in the request since S4 — ADR agentic-010. `plan` and `resume` are RESOLVED too: both are in the request since S5 — see the §1 field table.) **The amendment record (additive axis):** §6.1 proposed THREE optional request fields and the request now carries FOUR — `turn_id` (the turn identity, §4.9) joined after them, a deliberate divergence recorded here and on the field's docstring (`app.py`, `RunRequestBody`). Additive on purpose: absent on every request that does not name a turn, `extra="forbid"` still holds, and an older caller that never sends it keeps today's byte-identical behavior. The additive claim holds in ONE direction only: a NEW BFF against a core older than the `turn_id` amendment is refused with 422 on EVERY agentic turn — the core's `extra="forbid"` rejects the unknown field. A BFF that sends `turn_id` requires a core at this commit or later; the lockstep deployment of §6 (rule 4) is mandatory, not optional.

@@ -143,7 +143,6 @@ IO_LIBRARIES_NOT_YET_IMPORTED = (
     "uvicorn",
     "sqlite3",
     "redis",
-    "mcp",
     "openai",
     "subprocess",
 )
@@ -168,6 +167,7 @@ CORE_ALLOWED_STDLIB = (
     "dataclasses",
     "enum",
     "hashlib",
+    "hmac",
     "json",
     "logging",
     "math",

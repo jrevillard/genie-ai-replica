@@ -1427,6 +1427,13 @@ export default {
         }
       }
     },
+    agentPause: {
+      title: 'Uamuzi wako unahitajika',
+      approve: 'Idhinisha',
+      decline: 'Kataa',
+      decisionFailed: 'Uamuzi haukuweza kutumwa. Tafadhali jaribu tena.',
+      decisionInProgress: 'Uamuzi bado unarekodiwa — jaribu tena baada ya kidogo.'
+    },
     newChatTitle: 'Anza Mazungumzo Mapya',
     exportChat: 'Hamisha Mazungumzo',
     exportFilename: 'Jina la Faili',

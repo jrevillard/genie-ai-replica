@@ -152,6 +152,83 @@ async function sendMessage(page, message) {
   await textarea.press('Enter');
 }
 
+// The pause card's handle — the chat surface's `data-testid` spelling
+// (ChatBotComponent.vue renders the card when the streaming message carries
+// the agent_pause frame's state). ONE home: the round-trip spec's waits and
+// its negative control resolve the same element through this string.
+const AGENT_PAUSE_CARD = '[data-testid="agent-pause-card"]';
+
+/**
+ * Send a message that names a pipeline — the plan leg (the BFF reads `plan`
+ * off the POST body and persists it beside the question; the decision
+ * endpoint replays it into the resume). The composer's payload has no plan
+ * field — the chat surface ships no plan selector — so the helper wraps the
+ * page's fetch to ADD the key to the outgoing stream POST's JSON body. Only
+ * the outgoing request is touched: no route interception, no fulfillment,
+ * every response passes through the app's own path untouched (the venue
+ * premise the round-trip spec runs under). The wrapper is installed for the
+ * page's lifetime — a spec that also sends plain questions sends them with
+ * plain `sendMessage` BEFORE installing it.
+ *
+ * The wrapper matches the stream endpoint by path, so the decision POST
+ * (a different URL, whose resume replays the stored plan) never carries a
+ * client-added plan.
+ *
+ * @param {import('@playwright/test').Page} page
+ * @param {string} message - the question text
+ * @param {string} plan - the pipeline name the run should carry
+ */
+async function sendMessageWithPlan(page, message, plan) {
+  // The merge lives page-side (the fetch wrapper is serialized to the page
+  // and cannot close over Node scope): parse the outgoing JSON body, add
+  // the key, re-stringify. The evaluator argument carries the endpoint path
+  // and the plan — the same literals the Node side uses.
+  await page.evaluate(
+    ({ streamPath, plan: planName }) => {
+      const originalFetch = window.fetch.bind(window);
+      window.fetch = (input, init) => {
+        const url = typeof input === 'string' ? input : input && input.url;
+        if (typeof url === 'string' && url.includes(streamPath) && init && typeof init.body === 'string') {
+          const parsed = JSON.parse(init.body);
+          init = { ...init, body: JSON.stringify({ ...parsed, plan: planName }) };
+        }
+        return originalFetch(input, init);
+      };
+    },
+    { streamPath: STREAM_PATH, plan }
+  );
+  await sendMessage(page, message);
+}
+
+/**
+ * Wait for the pause card to render — the turn paused and the decision
+ * surface is up. The card mounts the moment the agent_pause frame lands
+ * (the frame precedes the terminal metadata + done), so this is the
+ * wait-for-condition with a hard bound the pause turn needs; an expiry is
+ * the failure (a venue whose run never pauses fails here, honestly).
+ *
+ * @param {import('@playwright/test').Page} page
+ * @param {object} [options]
+ * @param {number} [options.timeout] - the hard bound in ms
+ */
+async function waitForAgentPause(page, options = {}) {
+  const timeout = options.timeout || 60000;
+  await expect(page.locator(AGENT_PAUSE_CARD)).toBeVisible({ timeout });
+}
+
+/**
+ * Click one of the pause card's option buttons — the decision for an input
+ * kind (the errand's slot choice). The POST goes out and the resumed run's
+ * stream replaces the turn's streaming state; the resumed answer is read
+ * with `waitForBotResponse` + `getLastBotMessage` like any turn's.
+ *
+ * @param {import('@playwright/test').Page} page
+ * @param {number} index - the option's index in the card's option set
+ */
+async function clickAgentPauseOption(page, index) {
+  await page.locator(`[data-testid="agent-pause-option-${index}"]`).click();
+}
+
 /**
  * Wait for a bot response to complete in the chat window.
  *
@@ -639,6 +716,9 @@ module.exports = {
   navigateToChatbot,
   LOGIN_BUDGET_TIMEOUT_MS,
   sendMessage,
+  sendMessageWithPlan,
+  waitForAgentPause,
+  clickAgentPauseOption,
   waitForBotResponse,
   waitForBotMessage,
   sseBody,
@@ -660,6 +740,7 @@ module.exports = {
   MESSAGE_ROW,
   BOT_BUBBLE,
   USER_BUBBLE,
+  AGENT_PAUSE_CARD,
   NAV_STATUS,
   STREAM_PATH,
   STREAM_ROUTE

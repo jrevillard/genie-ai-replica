@@ -64,7 +64,13 @@ function markEntryInterrupted(entry) {
 const initialState = () => ({
   openId: OPEN_ID,
   conversations: { [OPEN_ID]: emptyConversation() },
-  agentActivity: freshAgentActivity()
+  agentActivity: freshAgentActivity(),
+  // A pause decision POST in flight (tap → server acceptance/refusal).
+  // Transient UI at the module root like agentActivity: never serialized,
+  // the card's buttons disable over it and the composer's send guard reads
+  // it — one decision at a time, a concurrent send would interleave two
+  // answers into one turn.
+  agentPauseDeciding: false
 });
 
 const state = initialState;
@@ -74,7 +80,8 @@ const getters = {
   // The activity line's turn-scoped state sits at the module root, beside
   // the conversations map — never inside a conversation entry, which is
   // what persistence serializes.
-  agentActivity: (st) => st.agentActivity
+  agentActivity: (st) => st.agentActivity,
+  agentPauseDeciding: (st) => st.agentPauseDeciding
 };
 
 const mutations = {
@@ -231,6 +238,80 @@ const mutations = {
   },
   resetAgentActivity(st) {
     st.agentActivity = freshAgentActivity();
+  },
+  // The agent_pause frame: the turn's decision surface, carried on the
+  // STREAMING message. Transient by design (agentic-003, the reload
+  // posture): the pause lives on the queries record, and the persisted
+  // transcript never carries it — persistConversation strips it, so a
+  // reload loses the card while the endpoint stays valid. The payload's
+  // six fields are taken verbatim: the items stay the core's snake_case
+  // rows (the client never re-derives), the envelope fields arrive
+  // camelCase.
+  agentPauseFrame(st, frame) {
+    const entry = st.conversations[st.openId];
+    const last = entry.messages.at(-1);
+    if (!last || last.sender !== 'bot') return;
+    last.agentPause = {
+      pauseId: typeof frame?.pauseId === 'string' ? frame.pauseId : null,
+      kind: frame?.kind || null,
+      items: Array.isArray(frame?.items) ? frame.items : [],
+      options: Array.isArray(frame?.options) ? frame.options : [],
+      mintedAt: frame?.mintedAt ?? null,
+      lifetimeS: frame?.lifetimeS ?? null
+    };
+  },
+  // The decision was accepted: the resumed run's stream replaces the
+  // turn's streaming state exactly as a new answer would — the same
+  // message streams again from an empty content, the pause surface gone.
+  // The reset targets the message HOLDING the pause (identity, not
+  // position): a message newer than the card (a send that raced the
+  // decision) keeps its placeholder — the resumed run replaces the PAUSED
+  // turn, never the newest bubble.
+  beginAgentResume(st) {
+    const entry = st.conversations[st.openId];
+    let target = null;
+    for (let i = entry.messages.length - 1; i >= 0; i--) {
+      const m = entry.messages[i];
+      if (m && m.sender === 'bot' && m.agentPause) {
+        target = m;
+        break;
+      }
+    }
+    if (target) {
+      delete target.agentPause;
+      target.isStreaming = true;
+      target.isError = false;
+      target.content = '';
+      target.translationFailed = false;
+    }
+    entry.isStreaming = true;
+    entry.streamingQueryId = null;
+  },
+  // A decision refusal the endpoint wrote a reason for (409/410/404 on the
+  // decision path): the reason renders ON the card — the card stays (the
+  // retry IS the card), the question's Retry affordance is never armed.
+  // Same identity rule as beginAgentResume: the card the user tapped.
+  agentPauseRefused(st, message) {
+    const entry = st.conversations[st.openId];
+    for (let i = entry.messages.length - 1; i >= 0; i--) {
+      const m = entry.messages[i];
+      if (m && m.sender === 'bot' && m.agentPause) {
+        m.agentPause.refusal = message;
+        break;
+      }
+    }
+  },
+  setAgentPauseDeciding(st, value) {
+    st.agentPauseDeciding = Boolean(value);
+  },
+  // A pending pause the user walked away from: a fresh send or an abort
+  // abandons the card (the endpoint stays valid server-side — the BFF's
+  // single-use and lifetime checks own the pause's truth, a client flag
+  // never did).
+  abandonAgentPause(st) {
+    const entry = st.conversations[st.openId];
+    const last = entry.messages.at(-1);
+    if (last && last.sender === 'bot') delete last.agentPause;
   }
 };
 
@@ -370,122 +451,190 @@ function graftOkfIdentityOntoRestored(entry) {
   return entry;
 }
 
+// The stream callbacks both entry points share — the question stream and
+// the decision's resumed stream. One intake: the resumed answer arrives
+// through the same frames (chunk, metadata, translation, the agent-path
+// set, done, error) and lands on the turn exactly as a new answer would.
+function streamHandlers({ commit, state, dispatch }) {
+  return {
+    onChunk: (content) => {
+      commit('appendChunk', content);
+      // The collapse latch fires on the FIRST chunk of the turn; once it
+      // is latched the commit is a no-op, so the hot path skips it.
+      if (!state.agentActivity.collapsed) commit('collapseAgentActivity');
+    },
+    onMetadata: (metadata) => {
+      commit('status/setOnline', null, { root: true });
+      if (metadata.responseTime) {
+        commit('status/setResponseTime', metadata.responseTime, { root: true });
+      }
+      // One array instance for the answer card and the sidebar: the
+      // repository metadata patch later lands in both through the same
+      // objects.
+      const sources = translateSources(metadata.source_documents);
+      commit('setLastBotMetadata', { metadata, sources });
+      // The sidebar keeps its accumulated view; a source already cited
+      // by an earlier turn is not added twice.
+      const knownIds = new Set(state.conversations[state.openId].relatedDocuments.map((d) => d.id));
+      commit(
+        'unshiftRelatedDocuments',
+        sources.filter((d) => !knownIds.has(d.id))
+      );
+      // The repository TYPE · size fields degrade to the extension type
+      // when the metadata fetch fails — same as the component did. OKF
+      // concept rows skip it: they resolve in okf-server, not doc-repo
+      // (the fetch 404s BY DESIGN for concepts), and their title swap is
+      // the CAP-3 resolver below.
+      sources.forEach((doc) => {
+        // An OKF concept is NOT a repository document (the concept's
+        // markdown never becomes a doc-repo files doc) — the lookup can
+        // only 404. A projected web row is not one either: its id IS its
+        // url, so the lookup would request the url as a file path. The
+        // guards read the SHARED predicates (okfCitation.js — one
+        // predicate, fetch guard and card badge alike), covering both
+        // the mapped shape and a raw citation slipping through.
+        if (!doc.id || isOkfConceptSource(doc) || isWebSource(doc)) return;
+        documentFileService
+          .getFileMetadata(doc.id)
+          .then((file) => {
+            commit('patchSource', [
+              doc.id,
+              { _size: file?.file_size || 0, _type: (file?.file_type || doc.type || 'LINK').toUpperCase() }
+            ]);
+          })
+          .catch(() => {});
+      });
+      // CAP-3 title-first cards: swap the id-based title for the real
+      // frontmatter title, asynchronously, never blocking the render.
+      dispatch('resolveOkfSourceTitles').catch(() => {});
+    },
+    // A `translation` frame is the post-stream whole-answer delivery (the
+    // streaming-unit mode never sends one): marking the mode here gives the
+    // translation-scope caption its second carrier. Legacy turns carry no
+    // grounding_status, so the marker is inert there.
+    onTranslation: (text) => {
+      commit('setLastBotProperty', ['translationMode', 'post-stream']);
+      commit('setTranslation', text);
+    },
+    // The agent_activity frames drive the line (the state machine above);
+    // the verdict frame's translation_mode lands on the bot msg BEFORE the
+    // metadata frame replaces msg.metadata — the caption signal cannot ride
+    // metadata from this frame, so it takes its own property. The tri-state
+    // itself is read from msg.metadata.grounding_status (set by the agent
+    // metadata assembly); nothing here touches the five legacy callbacks.
+    // An agent_pause frame lands the turn's decision surface on the
+    // streaming message (the mutation above); the card is the only
+    // consumer.
+    onAgentActivity: (frame) => commit('agentActivityFrame', frame),
+    onAgentPause: (frame) => commit('agentPauseFrame', frame),
+    onAgentVerdict: (verdict) => {
+      if (verdict && typeof verdict.translation_mode === 'string') {
+        commit('setLastBotProperty', ['translationMode', verdict.translation_mode]);
+      }
+    },
+    onDone: (data) => {
+      commit('finishStream', data.queryId);
+      if (data.queryId) commit('setLastBotProperty', ['queryId', data.queryId]);
+      // The answer is complete either way; only its language is affected,
+      // and only the message carries that — the status stays healthy.
+      commit('setLastBotProperty', ['translationFailed', Boolean(data.translationFailed)]);
+    },
+    onError: (error) => {
+      // A 4xx is a request the backend refused: the deployment is up and
+      // answered, so it stays online and the reason it gave is what the
+      // user is shown. Anything else — a 5xx, a dropped connection —
+      // leaves the deployment down.
+      const refused = Number.isInteger(error?.status) && error.status >= 400 && error.status < 500;
+      // Server error frames carry their own user-facing message — prose
+      // without an i18n key, shown as it was written; a frame without a
+      // message falls back to the generic failure. Transport-level
+      // failures (timeout, premature close, network) render localized —
+      // a raw fetch message is developer text.
+      const unsupported = error.code === 'UNSUPPORTED_LANGUAGE';
+      const timedOut = !error.fromServer && error.code === 'STREAM_IDLE_TIMEOUT';
+      let errorKey = 'chatbot.streamingError';
+      if (refused) {
+        errorKey = unsupported ? 'chatbot.unsupportedLanguage' : 'chatbot.processingError';
+      } else if (timedOut) {
+        errorKey = 'chatbot.streamTimeout';
+      } else if (error.fromServer && error.message) {
+        errorKey = null;
+      }
+      const message = errorKey === null ? error.message : t(errorKey, FALLBACK_WORDINGS[errorKey]);
+      if (refused) {
+        // The backend answered the request, so the deployment is up:
+        // restore the online view a previous failure may have taken
+        // down, and drop its stale error line with it.
+        commit('status/setOnline', null, { root: true });
+      } else {
+        commit('status/setOffline', message, { root: true });
+      }
+      commit('failStream', { message, errorKey });
+    }
+  };
+}
+
 const actions = {
   sendStream({ commit, state, dispatch }, queryData) {
     commit('setStreaming', { isStreaming: true, streamingQueryId: null });
     // A fresh turn owns a fresh line: the previous turn's activity state
     // never leaks into it.
     commit('resetAgentActivity');
-    const controller = chatbotService.submitQueryStream(queryData, {
-      onChunk: (content) => {
-        commit('appendChunk', content);
-        // The collapse latch fires on the FIRST chunk of the turn; once it
-        // is latched the commit is a no-op, so the hot path skips it.
-        if (!state.agentActivity.collapsed) commit('collapseAgentActivity');
-      },
-      onMetadata: (metadata) => {
-        commit('status/setOnline', null, { root: true });
-        if (metadata.responseTime) {
-          commit('status/setResponseTime', metadata.responseTime, { root: true });
-        }
-        // One array instance for the answer card and the sidebar: the
-        // repository metadata patch later lands in both through the same
-        // objects.
-        const sources = translateSources(metadata.source_documents);
-        commit('setLastBotMetadata', { metadata, sources });
-        // The sidebar keeps its accumulated view; a source already cited
-        // by an earlier turn is not added twice.
-        const knownIds = new Set(state.conversations[state.openId].relatedDocuments.map((d) => d.id));
-        commit(
-          'unshiftRelatedDocuments',
-          sources.filter((d) => !knownIds.has(d.id))
-        );
-        // The repository TYPE · size fields degrade to the extension type
-        // when the metadata fetch fails — same as the component did. OKF
-        // concept rows skip it: they resolve in okf-server, not doc-repo
-        // (the fetch 404s BY DESIGN for concepts), and their title swap is
-        // the CAP-3 resolver below.
-        sources.forEach((doc) => {
-          // An OKF concept is NOT a repository document (the concept's
-          // markdown never becomes a doc-repo files doc) — the lookup can
-          // only 404. A projected web row is not one either: its id IS its
-          // url, so the lookup would request the url as a file path. The
-          // guards read the SHARED predicates (okfCitation.js — one
-          // predicate, fetch guard and card badge alike), covering both
-          // the mapped shape and a raw citation slipping through.
-          if (!doc.id || isOkfConceptSource(doc) || isWebSource(doc)) return;
-          documentFileService
-            .getFileMetadata(doc.id)
-            .then((file) => {
-              commit('patchSource', [
-                doc.id,
-                { _size: file?.file_size || 0, _type: (file?.file_type || doc.type || 'LINK').toUpperCase() }
-              ]);
-            })
-            .catch(() => {});
-        });
-        // CAP-3 title-first cards: swap the id-based title for the real
-        // frontmatter title, asynchronously, never blocking the render.
-        dispatch('resolveOkfSourceTitles').catch(() => {});
-      },
-      // A `translation` frame is the post-stream whole-answer delivery (the
-      // streaming-unit mode never sends one): marking the mode here gives the
-      // translation-scope caption its second carrier. Legacy turns carry no
-      // grounding_status, so the marker is inert there.
-      onTranslation: (text) => {
-        commit('setLastBotProperty', ['translationMode', 'post-stream']);
-        commit('setTranslation', text);
-      },
-      // The agent_activity frames drive the line (the state machine above);
-      // the verdict frame's translation_mode lands on the bot msg BEFORE the
-      // metadata frame replaces msg.metadata — the caption signal cannot ride
-      // metadata from this frame, so it takes its own property. The tri-state
-      // itself is read from msg.metadata.grounding_status (set by the agent
-      // metadata assembly); nothing here touches the five legacy callbacks.
-      onAgentActivity: (frame) => commit('agentActivityFrame', frame),
-      onAgentVerdict: (verdict) => {
-        if (verdict && typeof verdict.translation_mode === 'string') {
-          commit('setLastBotProperty', ['translationMode', verdict.translation_mode]);
-        }
-      },
-      onDone: (data) => {
-        commit('finishStream', data.queryId);
-        if (data.queryId) commit('setLastBotProperty', ['queryId', data.queryId]);
-        // The answer is complete either way; only its language is affected,
-        // and only the message carries that — the status stays healthy.
-        commit('setLastBotProperty', ['translationFailed', Boolean(data.translationFailed)]);
+    // A pause left pending by the previous turn is abandoned with it: the
+    // new turn replaces the decision surface (the endpoint stays valid
+    // server-side — the BFF owns the pause's truth).
+    commit('abandonAgentPause');
+    const controller = chatbotService.submitQueryStream(queryData, streamHandlers({ commit, state, dispatch }));
+    activeController = controller;
+  },
+  // The decision POST returns the resumed run's SSE: the same consumption
+  // the question stream uses (the service's shared machinery), so the
+  // resumed answer streams into the turn exactly as a new answer would.
+  // The turn's reset rides the SERVER's acceptance (the onAccepted hook —
+  // the POST returned 200), not the tap: a refusal (already decided,
+  // expired, foreign turn, transient outage) leaves the card and the
+  // partial content exactly as they are — the pause stays live server-side
+  // and the user can retry (the mobile twin's contract). Only an accepted
+  // decision consumed the single use, so only it may replace the turn.
+  decideAgentPause({ commit, state, dispatch }, { queryId, pauseId, decision }) {
+    if (!queryId || !pauseId || !decision) return;
+    // The in-flight window starts at the dispatch (synchronously, before
+    // any response): the card's buttons disable over it and the composer's
+    // send guard refuses inside it. Cleared on EVERY terminal of the POST.
+    commit('setAgentPauseDeciding', true);
+    const handlers = streamHandlers({ commit, state, dispatch });
+    const controller = chatbotService.submitDecisionStream(queryId, pauseId, decision, {
+      ...handlers,
+      onAccepted: () => {
+        commit('setAgentPauseDeciding', false);
+        commit('beginAgentResume');
+        commit('resetAgentActivity');
       },
       onError: (error) => {
-        // A 4xx is a request the backend refused: the deployment is up and
-        // answered, so it stays online and the reason it gave is what the
-        // user is shown. Anything else — a 5xx, a dropped connection —
-        // leaves the deployment down.
-        const refused = Number.isInteger(error?.status) && error.status >= 400 && error.status < 500;
-        // Server error frames carry their own user-facing message — prose
-        // without an i18n key, shown as it was written; a frame without a
-        // message falls back to the generic failure. Transport-level
-        // failures (timeout, premature close, network) render localized —
-        // a raw fetch message is developer text.
-        const unsupported = error.code === 'UNSUPPORTED_LANGUAGE';
-        const timedOut = !error.fromServer && error.code === 'STREAM_IDLE_TIMEOUT';
-        let errorKey = 'chatbot.streamingError';
-        if (refused) {
-          errorKey = unsupported ? 'chatbot.unsupportedLanguage' : 'chatbot.processingError';
-        } else if (timedOut) {
-          errorKey = 'chatbot.streamTimeout';
-        } else if (error.fromServer && error.message) {
-          errorKey = null;
-        }
-        const message = errorKey === null ? error.message : t(errorKey, FALLBACK_WORDINGS[errorKey]);
-        if (refused) {
-          // The backend answered the request, so the deployment is up:
-          // restore the online view a previous failure may have taken
-          // down, and drop its stale error line with it.
+        commit('setAgentPauseDeciding', false);
+        // A duplicate decision (the double-tap that raced the disabled
+        // binding, a second client): the WINNER owns the turn — the loser's
+        // POST answered 409 and never opened an SSE, so its stream
+        // terminates as a no-op. The shared onError's failStream would mark
+        // the winner's in-flight answer errored mid-stream.
+        if (error?.code === 'PAUSE_ALREADY_DECIDED') return;
+        // Every other 4xx is a refusal the endpoint wrote a reason for
+        // (410 expired naming the lifetime, 404 a foreign or missing
+        // turn): the reason renders on the card. The deployment answered —
+        // the online view is restored, the card stays (the retry IS the
+        // card), and the question's Retry affordance is never armed.
+        if (Number.isInteger(error?.status) && error.status >= 400 && error.status < 500) {
           commit('status/setOnline', null, { root: true });
-        } else {
-          commit('status/setOffline', message, { root: true });
+          commit(
+            'agentPauseRefused',
+            error.message ||
+              t('chatbot.agentPause.decisionFailed', 'The decision could not be delivered. Please try again.')
+          );
+          return;
         }
-        commit('failStream', { message, errorKey });
+        // 5xx / transport: the shared handler's vocabulary (the offline
+        // status line, the localized stream failure).
+        handlers.onError(error);
       }
     });
     activeController = controller;
@@ -499,6 +648,9 @@ const actions = {
     // so nothing else closes the turn it was writing — mark it here, and
     // the retry affordance replaces the eternal spinner.
     commit('markInterrupted');
+    // A pending pause the user abandoned by stopping the turn is not a
+    // surface worth keeping on a dead stream.
+    commit('abandonAgentPause');
     commit('setStreaming', { isStreaming: false, streamingQueryId: null });
   },
 
@@ -668,13 +820,56 @@ export default {
 
 export const STORAGE_KEY = 'genie.conversation.v1';
 
+// The message-scoped transient keys the persisted payload never carries.
+// ONE list: the next message-scoped transient joins here — one entry, not
+// a second inline strip.
+const PERSISTENCE_STRIPPED_MESSAGE_KEYS = ['agentPause'];
+
+// The pause surface is transient by design (agentic-003, the reload
+// posture): the pause lives on the queries record and a paused turn's
+// card renders from the LIVE frame only — a stored conversation never
+// carries it, so a reload loses the decision card while the endpoint
+// stays valid. Persisting one is forbidden, never read back.
+//
+// ONE strip op for both directions: the persist path drops the surfaces
+// from the stored state, the rehydrate path drops them from a payload
+// that somehow carried one (a hand-edited or older payload must not
+// resurrect the surface — the defense itself stays). The next
+// message-scoped transient joins PERSISTENCE_STRIPPED_MESSAGE_KEYS and
+// both directions strip it with no further edit.
+function withoutPauseSurface(entry) {
+  const messages = entry.messages;
+  if (
+    !Array.isArray(messages) ||
+    !messages.some((m) => m && PERSISTENCE_STRIPPED_MESSAGE_KEYS.some((key) => m[key] !== undefined))
+  ) {
+    return entry;
+  }
+  return {
+    ...entry,
+    messages: messages.map((m) => {
+      if (!m) return m;
+      const rest = { ...m };
+      for (const key of PERSISTENCE_STRIPPED_MESSAGE_KEYS) {
+        delete rest[key];
+      }
+      return rest;
+    })
+  };
+}
+
 export function persistConversation(moduleState) {
   try {
     // The payload IS the rehydrate contract: the two keys the reader
     // consumes, nothing else — transient module state (the agent activity
     // line, and any future root-level transient) is excluded structurally,
     // not by a per-feature denylist.
-    const persisted = { openId: moduleState.openId, conversations: moduleState.conversations };
+    const persisted = {
+      openId: moduleState.openId,
+      conversations: Object.fromEntries(
+        Object.entries(moduleState.conversations).map(([id, entry]) => [id, withoutPauseSurface(entry)])
+      )
+    };
     sessionStorage.setItem(STORAGE_KEY, JSON.stringify(persisted));
   } catch (error) {
     // A full or blocked storage degrades to navigation-only survival —
@@ -701,7 +896,13 @@ export function rehydrateConversation(moduleState) {
       return;
     }
     const clean = emptyConversation();
-    clean.messages = entry.messages.filter((m) => m && typeof m === 'object');
+    // The pause surface never rides storage (the reload posture): a
+    // payload that somehow carried one — a hand-edited or older payload —
+    // rehydrates without it. The persist path's ONE strip op (above): both
+    // directions strip the same list, never a second inline delete.
+    clean.messages = withoutPauseSurface({
+      messages: entry.messages.filter((m) => m && typeof m === 'object')
+    }).messages;
     clean.relatedDocuments = Array.isArray(entry.relatedDocuments) ? entry.relatedDocuments : [];
     // CAP-3: persisted pre-W3 concept rows carry the dead doc-repo URL and no
     // okf tag; the raw metadata entries still tag them — graft the identity

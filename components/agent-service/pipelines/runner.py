@@ -15,8 +15,10 @@ from collections.abc import Callable
 
 import tracing
 from agent.events import MESSAGE_TRUNCATION, EventKind
+from agent.registry import ApprovalRequired
+from agent.runtime import PauseTrigger
 
-from .base import PipelineSpec, PipelineStepError, StepRecord, StepSpec
+from .base import PipelinePaused, PipelineSpec, PipelineStepError, StepRecord, StepSpec
 
 # The step failure's reason rides the record and the events — never raw
 # tool or model text. The seam's own truncation bound is the ONE clamp
@@ -38,13 +40,56 @@ class PipelineRunner:
         self._monitor = monitor
         self._emitter = emitter
 
-    async def run(self, step_input: dict) -> tuple[list[StepRecord], dict]:
+    async def run(
+        self,
+        step_input: dict,
+        *,
+        start_index: int = 0,
+        initial_state: dict | None = None,
+    ) -> tuple[list[StepRecord], dict]:
         """The whole pipeline to its records and its state (step name →
-        output). A required failure raises :class:`PipelineStepError`."""
-        state: dict = {}
+        output). A required failure raises :class:`PipelineStepError`; an
+        approved-write interception raises :class:`PipelinePaused` (the
+        segment ends paused, never failed).
+
+        ``start_index`` is the resume position (ADR agentic-006 §5): the
+        steps before it do not re-run — their outputs arrive as
+        ``initial_state``, the state the paused segment carried — and the
+        resumed records start at the resumed step."""
+        state: dict = dict(initial_state) if initial_state else {}
         records: list[StepRecord] = []
-        for spec in self._spec.steps:
-            records.append(await self._run_one(spec, step_input, state))
+        for index, spec in enumerate(self._spec.steps):
+            if index < start_index:
+                continue
+            try:
+                records.append(await self._run_one(spec, step_input, state))
+            except ApprovalRequired as paused:
+                # The dispatcher intercepted an approved write inside this
+                # step — or the step is a declared input pause that raised
+                # the same trigger: the pipeline stops here — the typed
+                # raise carries the pending call, THIS step's index (the
+                # resume position), the trigger's metadata (an input
+                # pause's kind/options/slot/label) and the finished steps'
+                # outputs (the mint channel) to the driver. The outputs
+                # are POSITIONAL over the steps before the pause: the
+                # carried state (a resumed segment's initial state) seeds
+                # the positions AHEAD of this segment's own records, so a
+                # second pause mints a continuation whose outputs still
+                # align with the pipeline's steps — this segment's records
+                # alone would drop every output the paused segment
+                # carried.
+                raise PipelinePaused(
+                    PauseTrigger(
+                        name=paused.name,
+                        arguments=dict(paused.arguments),
+                        kind=paused.kind,
+                        options=paused.options,
+                        template_slot=paused.template_slot,
+                        label=paused.label,
+                        step_index=index,
+                        step_outputs=tuple(state.get(step.name) for step in self._spec.steps[:index]),
+                    )
+                ) from paused
         return records, state
 
     async def _run_one(self, spec: StepSpec, step_input: dict, state: dict) -> StepRecord:
@@ -63,6 +108,16 @@ class PipelineRunner:
         ) as step_span:
             try:
                 output = await executor(spec, dict(step_input, prior_state=dict(state)))
+            except ApprovalRequired:
+                # The approved write never ran: the step's own pair still
+                # lands (no started without a finished — the additive
+                # ``paused`` status), then the trigger continues to the
+                # driver. ``ApprovalRequired`` is a BaseException, so the
+                # ``except Exception`` below never swallows it.
+                self._emitter.emit(
+                    EventKind.STEP_FINISHED, {"step": spec.name, "status": "paused", "plan": self._spec.name}
+                )
+                raise
             except Exception as failed:  # noqa: BLE001 — the failure IS the recorded outcome
                 reason = f"{type(failed).__name__}: {str(failed)[:MESSAGE_TRUNCATION]}"
                 return self._finish(step_span, spec, failed=True, reason=reason, output=None, error=failed)

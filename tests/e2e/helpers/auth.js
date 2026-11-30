@@ -71,7 +71,10 @@ function isRawEdgeReset(method, res) {
  * Make an HTTPS request ignoring self-signed certificate errors.
  * @param {string} method - HTTP method
  * @param {string} path - URL path
- * @param {object} [options] - Additional options (headers, body)
+ * @param {object} [options] - Additional options (headers, body, raw,
+ *   contentType, timeoutMs) — `timeoutMs` overrides the 30 s transport
+ *   budget for a caller whose leg is legitimately slower (the venue
+ *   profile's agent posture probe); expiry stays the failure.
  * @returns {Promise<{status: number, data: object, headers: object}>}
  */
 function request(method, path, options = {}) {
@@ -88,7 +91,7 @@ function request(method, path, options = {}) {
         path: url.pathname + url.search,
         method,
         rejectUnauthorized: false,
-        timeout: 30000,
+        timeout: options.timeoutMs || 30000,
         headers: options.headers || {},
         // One socket per request. The global agent keeps sockets alive
         // (Node >= 19), and an endpoint that does not consume the request

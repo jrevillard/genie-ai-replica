@@ -263,8 +263,8 @@ describe('the agent service observability pair (story 2.11 — AD-11)', () => {
 
   test('the outbound instrumentation pins are in the audited tree', () => {
     const requirements = fs.readFileSync(path.join(AGENT_DIR, 'requirements.txt'), 'utf-8');
-    expect(requirements).toMatch(/^opentelemetry-instrumentation-httpx==0\.48b0$/m);
-    expect(requirements).toMatch(/^opentelemetry-instrumentation-requests==0\.48b0$/m);
+    expect(requirements).toMatch(/^opentelemetry-instrumentation-httpx==0\.66b2$/m);
+    expect(requirements).toMatch(/^opentelemetry-instrumentation-requests==0\.66b2$/m);
     // Their licence evidence rows exist (the generic per-pin gate below
     // verifies licence + defaults; this pins the pins' PRESENCE).
     const evidence = JSON.parse(fs.readFileSync(EVIDENCE_PATH, 'utf-8'));
@@ -588,7 +588,7 @@ describe('the web-search egress is deployed behind the pii service', () => {
   });
 
   test('a catalog that declares web_search requires the deployed infrastructure', () => {
-    // THE CONSISTENCY GATE. The shipped catalog stays two tools, so the
+    // THE CONSISTENCY GATE. The shipped catalog declares no web entry, so the
     // branch is armed but not taken today; the day the catalog (shipped or
     // an operator's committed copy) declares a web_search entry, the
     // searxng service and the documented knobs must exist with it — the
@@ -606,7 +606,7 @@ describe('the web-search egress is deployed behind the pii service', () => {
       }
     };
 
-    // The SHIPPED posture: two tools, no web entry — the rule's branch is
+    // The SHIPPED posture: no web entry — the rule's branch is
     // not taken, and the searxng service still ships (the catalog's CONTENT
     // contract stays owned by the loader-side Python pin).
     const shipped = JSON.parse(fs.readFileSync(path.join(ROOT, 'configs/agent/tool-catalog.json'), 'utf-8'));
@@ -622,5 +622,133 @@ describe('the web-search egress is deployed behind the pii service', () => {
         { name: 'web_search', source: 'web', egress: 'open_web' }
       ]
     });
+  });
+});
+
+describe('the mock-scheduler sidecar and the agent MCP knob', () => {
+  let mockBlock;
+  let mockContract;
+  let agentBlock;
+  let envDocumented;
+  let envJ2;
+  let groupVars;
+
+  beforeAll(() => {
+    const composeText = fs.readFileSync(COMPOSE_PATH, 'utf-8');
+    mockBlock = parseComposeServiceBlock(composeText, 'mock-scheduler');
+    mockContract = parseComposeServiceContracts(COMPOSE_PATH).find((entry) => entry.service === 'mock-scheduler');
+    agentBlock = parseComposeServiceBlock(composeText, 'agent-service');
+    envDocumented = parseEnvTemplate(ENV_PATH).documented;
+    envJ2 = fs.readFileSync(ENV_J2_PATH, 'utf-8');
+    groupVars = fs.readFileSync(GROUP_VARS_PATH, 'utf-8');
+  });
+
+  test('the mock-scheduler service ships dark, internal and hardened', () => {
+    expect(mockBlock).not.toBeNull();
+    // The agent-tier dark pair (the agent-service/searxng shape): the
+    // profile keeps it out of a plain compose up; AGENT_ENABLED decides the
+    // replica count (Swarm ignores profiles). Consumption is the URL knob's
+    // decision, not the service's presence.
+    expect(mockContract.profiles).toEqual(['agent']);
+    expect(mockContract.replicas).toBe('${AGENT_ENABLED:-0}');
+    // Internal only: no host port, no gateway route.
+    expect(mockBlock).not.toMatch(/^\s*ports:/m);
+    // Least privilege, the file's convention for every Python sidecar.
+    expect(mockBlock).toMatch(/cap_drop:\s*\n\s*- ALL/);
+    expect(mockBlock).toMatch(/no-new-privileges:true/);
+    expect(mockBlock).toMatch(/logging: \*fluent-logging/);
+    // Non-root: the image's runtime user is pinned at compose level too
+    // (the Dockerfile USER is the numeric source of truth).
+    expect(mockBlock).toMatch(/user: "10001:10001"/);
+    // Built from its own sovereign component (never the agent-service's
+    // heavier tree); the healthcheck is the TCP probe (/mcp is a JSON-RPC
+    // endpoint — no honest single-URL 200 probe exists).
+    expect(mockBlock).toMatch(/context: components\/mock-scheduler\//);
+    expect(mockBlock).toMatch(/healthcheck:/);
+    expect(mockBlock).toMatch(/create_connection/);
+  });
+
+  test('the agent-service container receives the scheduler knob', () => {
+    // A variable absent from the service's environment block is unreachable
+    // by the container; an unset one costs the catalog's scheduler entries
+    // at startup (the loud ERROR names the knob) — the compose default
+    // stays EMPTY, so the shipped posture serves without the mock.
+    expect(agentBlock).toMatch(/- AGENT_MCP_SERVER_SCHEDULER_URL=\$\{AGENT_MCP_SERVER_SCHEDULER_URL:-\}/);
+  });
+
+  test('the knob carries the documentation-channel coverage (env, env.j2, group_vars — the compose leg is the sibling pin)', () => {
+    // The web-search knob pattern: the four deployment channels move
+    // TOGETHER — a knob half-wired on one channel is a deployment whose
+    // channels disagree about what the agent could serve. Unconditional:
+    // the knob's wiring does not depend on the catalog's content — the
+    // catalog's own content contract is the loader-side Python pin.
+    const documented = envDocumented.find((entry) => entry.name === 'AGENT_MCP_SERVER_SCHEDULER_URL');
+    expect(documented).toBeDefined();
+    expect(documented.value).toBe('');
+    expect(envJ2).toMatch(/AGENT_MCP_SERVER_SCHEDULER_URL=\{\{ agent_mcp_server_scheduler_url \| default\(''\) \}\}/);
+    expect(groupVars).toMatch(/^agent_mcp_server_scheduler_url: ""$/m);
+  });
+});
+
+describe('the pause lifetime knob', () => {
+  let agentBlock;
+  let envDocumented;
+  let envJ2;
+  let groupVars;
+
+  beforeAll(() => {
+    const composeText = fs.readFileSync(COMPOSE_PATH, 'utf-8');
+    agentBlock = parseComposeServiceBlock(composeText, 'agent-service');
+    envDocumented = parseEnvTemplate(ENV_PATH).documented;
+    envJ2 = fs.readFileSync(ENV_J2_PATH, 'utf-8');
+    groupVars = fs.readFileSync(GROUP_VARS_PATH, 'utf-8');
+  });
+
+  test('AGENT_PAUSE_TTL reaches the container and carries the documentation-channel coverage', () => {
+    // The four deployment channels move TOGETHER (the scheduler-knob
+    // pattern): a knob half-wired on one channel is a deployment whose
+    // channels disagree about how long a pause lives. The compose default
+    // ships 86400 — the service's own tolerant-read default — and the
+    // lifetime is consumed AT MINT: the resume validates against the
+    // CONTINUATION's carried value, so a knob change never strands a
+    // live pause.
+    expect(agentBlock).toMatch(/- AGENT_PAUSE_TTL=\$\{AGENT_PAUSE_TTL:-86400\}/);
+    const documented = envDocumented.find((entry) => entry.name === 'AGENT_PAUSE_TTL');
+    expect(documented).toBeDefined();
+    expect(documented.value).toBe('86400');
+    expect(envJ2).toMatch(/AGENT_PAUSE_TTL=\{\{ agent_pause_ttl \| default\('86400'\) \}\}/);
+    expect(groupVars).toMatch(/^agent_pause_ttl: "86400"$/m);
+  });
+});
+
+describe('the pause secret knob', () => {
+  let agentBlock;
+  let envDocumented;
+  let envJ2;
+  let groupVars;
+
+  beforeAll(() => {
+    const composeText = fs.readFileSync(COMPOSE_PATH, 'utf-8');
+    agentBlock = parseComposeServiceBlock(composeText, 'agent-service');
+    envDocumented = parseEnvTemplate(ENV_PATH).documented;
+    envJ2 = fs.readFileSync(ENV_J2_PATH, 'utf-8');
+    groupVars = fs.readFileSync(GROUP_VARS_PATH, 'utf-8');
+  });
+
+  test('AGENT_PAUSE_SECRET reaches the container fail-closed across the four deployment channels', () => {
+    // The four deployment channels move TOGETHER (the scheduler-knob
+    // pattern). The knob is FAIL-CLOSED by design: the EMPTY shipped
+    // default keeps the pause path dark — the core's mint and resume
+    // refuse naming AGENT_PAUSE_SECRET while it is unset, because an
+    // unsigned continuation is a forgeable client-held blob. The pins
+    // therefore assert the EMPTY default on every channel (not a value):
+    // a channel that ships a default value would silently turn the pause
+    // path on for venues that never chose a secret.
+    expect(agentBlock).toMatch(/- AGENT_PAUSE_SECRET=\$\{AGENT_PAUSE_SECRET:-\}/);
+    const documented = envDocumented.find((entry) => entry.name === 'AGENT_PAUSE_SECRET');
+    expect(documented).toBeDefined();
+    expect(documented.value).toBe('');
+    expect(envJ2).toMatch(/AGENT_PAUSE_SECRET=\{\{ agent_pause_secret \| default\(''\) \}\}/);
+    expect(groupVars).toMatch(/^agent_pause_secret: ""$/m);
   });
 });

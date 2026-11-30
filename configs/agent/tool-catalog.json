@@ -22,6 +22,39 @@
       "requires_approval": false,
       "egress": "internal",
       "scopes": []
+    },
+    {
+      "name": "list_slots",
+      "source": "mcp",
+      "server": "scheduler",
+      "tool": "list_slots",
+      "allow": true,
+      "risk": "read",
+      "requires_approval": false,
+      "egress": "internal",
+      "scopes": []
+    },
+    {
+      "name": "get_appointment",
+      "source": "mcp",
+      "server": "scheduler",
+      "tool": "get_appointment",
+      "allow": true,
+      "risk": "read",
+      "requires_approval": false,
+      "egress": "internal",
+      "scopes": []
+    },
+    {
+      "name": "book_slot",
+      "source": "mcp",
+      "server": "scheduler",
+      "tool": "book_slot",
+      "allow": true,
+      "risk": "write",
+      "requires_approval": true,
+      "egress": "internal",
+      "scopes": []
     }
   ]
 }

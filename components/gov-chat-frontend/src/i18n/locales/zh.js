@@ -1395,6 +1395,13 @@ export default {
         }
       }
     },
+    agentPause: {
+      title: '需要您做出决定',
+      approve: '批准',
+      decline: '拒绝',
+      decisionFailed: '决定未能送达，请重试。',
+      decisionInProgress: '决定仍在记录中 — 请稍后重试。'
+    },
     newChatTitle: '开始新聊天',
     exportChat: '导出聊天',
     exportFilename: '文件名',

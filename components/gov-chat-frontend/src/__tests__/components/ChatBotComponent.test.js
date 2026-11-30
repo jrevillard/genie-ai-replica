@@ -26,9 +26,11 @@ const mockSubmitQueryStream = jest.fn((_queryData, callbacks) => {
   capturedCallbacks = callbacks;
   return { abort: jest.fn(), signal: {} };
 });
+const mockSubmitDecisionStream = jest.fn(() => ({ abort: jest.fn(), signal: {} }));
 
 jest.mock('../../services/chatbotService', () => ({
   submitQueryStream: mockSubmitQueryStream,
+  submitDecisionStream: mockSubmitDecisionStream,
   submitFeedback: jest.fn().mockResolvedValue({}),
   submitQuery: jest.fn().mockResolvedValue({}),
   updateQueryResponseTime: jest.fn().mockResolvedValue({}),
@@ -6846,6 +6848,245 @@ describe('W9 browse affordance (answer cards)', () => {
         expect(wrapper.find('[data-testid="answer-verification-note"]').exists()).toBe(false);
         wrapper.unmount();
       });
+    });
+  });
+
+  // -----------------------------------------------------------------------
+  // The agent pause card: the paused turn's decision surface, fed through
+  // the store exactly as the live agent_pause frame arrives.
+  // -----------------------------------------------------------------------
+  describe('the agent pause card', () => {
+    const enPause = enChatbot.agentPause;
+    const tCatalogue = realI18nMock().t;
+
+    // This describe lives outside the top-level beforeEach's scope (it
+    // hangs off the W9 describe, which registers none): the decision
+    // mock's call counts are cleared here, per test.
+    beforeEach(() => {
+      jest.clearAllMocks();
+    });
+
+    const INPUT_PAUSE = {
+      type: 'agent_pause',
+      version: 1,
+      pauseId: 'pause-1',
+      kind: 'input',
+      items: [
+        { tool: 'book_slot', label: 'Tue 10:00 — Room alpha', argument_summary: 'slot=2026-12-01T10:00; room=alpha' }
+      ],
+      options: ['10:00', '11:00'],
+      mintedAt: 1700000000.5,
+      lifetimeS: 3600
+    };
+    const APPROVAL_PAUSE = {
+      ...INPUT_PAUSE,
+      kind: 'approval',
+      options: []
+    };
+
+    // Mount + feed the frame through the store, exactly as the live SSE
+    // intake commits it; the done frame's queryId rides the message (the
+    // id the decision URL builds from).
+    async function mountWithPause(pause = INPUT_PAUSE, { queryId = 'q-turn-1' } = {}) {
+      const wrapper = createChatBotWrapper({}, { t: tCatalogue });
+      wrapper.vm.$store.commit('conversation/appendBotMessage', {
+        sender: 'bot',
+        content: '',
+        timestamp: '2026-11-22T00:00:00.000Z',
+        isSaved: false,
+        metadata: {},
+        isStreaming: true,
+        translationFailed: false
+      });
+      wrapper.vm.$store.commit('conversation/agentPauseFrame', pause);
+      wrapper.vm.$store.commit('conversation/finishStream', null);
+      if (queryId) wrapper.vm.$store.commit('conversation/setLastBotProperty', ['queryId', queryId]);
+      await wrapper.vm.$nextTick();
+      return wrapper;
+    }
+
+    it('renders the card with the items’ LABELS as the primary text (the summary is secondary, never the label)', async () => {
+      // Production mutation flipped red (the label-only gate): rendering
+      // item.argument_summary in the label span makes the card announce
+      // the raw bounded summary as the choice's name — labels only.
+      const wrapper = await mountWithPause();
+      const cards = wrapper.findAll('[data-testid="answer-card"]');
+      const card = cards.at(cards.length - 1);
+      expect(card.find('[data-testid="agent-pause-card"]').exists()).toBe(true);
+      const item = card.find('[data-testid="agent-pause-item-0"]');
+      expect(item.exists()).toBe(true);
+      expect(item.find('.agent-pause__item-label').text()).toBe(INPUT_PAUSE.items[0].label);
+      expect(item.find('.agent-pause__item-label').text()).not.toContain(INPUT_PAUSE.items[0].argument_summary);
+      const summary = item.find('.agent-pause__item-summary');
+      expect(summary.exists()).toBe(true);
+      expect(summary.text()).toBe(INPUT_PAUSE.items[0].argument_summary);
+      wrapper.unmount();
+    });
+
+    it('an input-kind pause renders one button per option; a click posts chosen_option through the store', async () => {
+      const wrapper = await mountWithPause();
+      const option0 = wrapper.find('[data-testid="agent-pause-option-0"]');
+      const option1 = wrapper.find('[data-testid="agent-pause-option-1"]');
+      expect(option0.exists()).toBe(true);
+      expect(option1.exists()).toBe(true);
+      expect(option0.text()).toBe(INPUT_PAUSE.options[0]);
+      // An approval-kind card never shows on an input pause (and vice versa).
+      expect(wrapper.find('[data-testid="agent-pause-approve"]').exists()).toBe(false);
+
+      await option1.trigger('click');
+      expect(mockSubmitDecisionStream).toHaveBeenCalledTimes(1);
+      const [queryId, pauseId, decision, callbacks] = mockSubmitDecisionStream.mock.calls.at(-1);
+      expect(queryId).toBe('q-turn-1');
+      expect(pauseId).toBe('pause-1');
+      expect(decision).toEqual({ call_index: 0, chosen_option: INPUT_PAUSE.options[1] });
+      expect(typeof callbacks.onAccepted).toBe('function'); // the acceptance hook is the contract — not just any object
+      wrapper.unmount();
+    });
+
+    it('an approval-kind pause renders approve/decline; approve posts approve true', async () => {
+      // Production mutation flipped red: a decision body without the
+      // approve flag (or the wrong call_index) is refused by the endpoint's
+      // shape — the card must post exactly { call_index: 0, approve }.
+      const wrapper = await mountWithPause(APPROVAL_PAUSE);
+      expect(wrapper.find('[data-testid="agent-pause-approve"]').exists()).toBe(true);
+      expect(wrapper.find('[data-testid="agent-pause-decline"]').exists()).toBe(true);
+      expect(wrapper.find('[data-testid="agent-pause-option-0"]').exists()).toBe(false);
+
+      await wrapper.find('[data-testid="agent-pause-approve"]').trigger('click');
+      expect(mockSubmitDecisionStream).toHaveBeenCalledTimes(1);
+      expect(mockSubmitDecisionStream.mock.calls.at(-1).slice(0, 3)).toEqual([
+        'q-turn-1',
+        'pause-1',
+        { call_index: 0, approve: true }
+      ]);
+      wrapper.unmount();
+    });
+
+    it('decline posts approve false (its own mount — the first decision unmounts the card)', async () => {
+      const wrapper = await mountWithPause(APPROVAL_PAUSE);
+      await wrapper.find('[data-testid="agent-pause-decline"]').trigger('click');
+      expect(mockSubmitDecisionStream).toHaveBeenCalledTimes(1);
+      expect(mockSubmitDecisionStream.mock.calls.at(-1).slice(0, 3)).toEqual([
+        'q-turn-1',
+        'pause-1',
+        { call_index: 0, approve: false }
+      ]);
+      wrapper.unmount();
+    });
+
+    it('no decision POST without the turn’s queryId', async () => {
+      // Production mutation flipped red: dropping the msg.queryId guard
+      // posts to a URL with an undefined turn id — an endpoint 404 the
+      // card should never have invited.
+      const wrapper = await mountWithPause(INPUT_PAUSE, { queryId: null });
+      await wrapper.find('[data-testid="agent-pause-option-0"]').trigger('click');
+      expect(mockSubmitDecisionStream).not.toHaveBeenCalled();
+      wrapper.unmount();
+    });
+
+    it('the card survives the done frame (a paused turn finished streaming — the decision is still pending)', async () => {
+      // Production mutation flipped red: gating the card on msg.isStreaming
+      // dismisses the surface the moment the paused stream's done frame
+      // lands — the user could never decide.
+      const wrapper = await mountWithPause();
+      const last = wrapper.vm.$store.state.conversation.conversations.open.messages.at(-1);
+      expect(last.isStreaming).toBe(false);
+      expect(wrapper.find('[data-testid="agent-pause-card"]').exists()).toBe(true);
+      wrapper.unmount();
+    });
+
+    it('the decision clears the card on the SERVER’s acceptance; the tap alone moves nothing', async () => {
+      // Production mutation flipped red: a card that survives its own
+      // decision invites a second POST (the endpoint 409s — the client
+      // must not ask twice). The flip side (r1): the reset rides the
+      // endpoint's 200, not the tap — a refused decision (409/410,
+      // transient) leaves the surface up for a retry while the pause is
+      // still live server-side.
+      const wrapper = await mountWithPause();
+      // While pending, the pause turn's own bubble yields to the card (the
+      // welcome card ahead of it is untouched).
+      const cards = wrapper.findAll('[data-testid="answer-card"]');
+      expect(
+        cards
+          .at(cards.length - 1)
+          .find('[data-testid="message-bubble-bot"]')
+          .exists()
+      ).toBe(false);
+      await wrapper.find('[data-testid="agent-pause-option-0"]').trigger('click');
+      await wrapper.vm.$nextTick();
+      // The tap alone moved nothing: the card is still up.
+      expect(wrapper.find('[data-testid="agent-pause-card"]').exists()).toBe(true);
+      // The acceptance (the POST returned 200 — the resumed stream's start)
+      // is what clears it.
+      mockSubmitDecisionStream.mock.calls.at(-1)[3].onAccepted();
+      await wrapper.vm.$nextTick();
+      expect(wrapper.find('[data-testid="agent-pause-card"]').exists()).toBe(false);
+      wrapper.unmount();
+    });
+
+    it('uses the catalogue wording for the decision affordances', async () => {
+      const wrapper = await mountWithPause(APPROVAL_PAUSE);
+      expect(wrapper.find('[data-testid="agent-pause-approve"]').text()).toBe(enPause.approve);
+      expect(wrapper.find('[data-testid="agent-pause-decline"]').text()).toBe(enPause.decline);
+      expect(wrapper.find('[data-testid="agent-pause-card"]').text()).toContain(enPause.title);
+      wrapper.unmount();
+    });
+
+    it('the decision buttons disable while a decision is in flight — the double-tap loser never POSTs', async () => {
+      // Production bug flipped red: two taps fired two POSTs; the 409 loser
+      // marked the winner's resumed stream errored. The disabled binding on
+      // the in-flight store flag is the primary half of that fix.
+      const wrapper = await mountWithPause(INPUT_PAUSE);
+      await wrapper.find('[data-testid="agent-pause-option-0"]').trigger('click');
+      await wrapper.vm.$nextTick();
+
+      // The dispatch set the flag synchronously; no response has arrived.
+      expect(wrapper.vm.$store.state.conversation.agentPauseDeciding).toBe(true);
+      expect(wrapper.find('[data-testid="agent-pause-option-0"]').attributes('disabled')).toBeDefined();
+      // The card itself stays up until the server answers.
+      expect(wrapper.find('[data-testid="agent-pause-card"]').exists()).toBe(true);
+      wrapper.unmount();
+    });
+
+    it('a decision refusal renders the backend’s reason on the card — never the question Retry', async () => {
+      const wrapper = await mountWithPause();
+      await wrapper.find('[data-testid="agent-pause-option-0"]').trigger('click');
+      const callbacks = mockSubmitDecisionStream.mock.calls.at(-1)[3];
+      callbacks.onError(
+        Object.assign(new Error('the pause expired — its minted lifetime was 3600 seconds'), {
+          status: 410,
+          code: 'PAUSE_EXPIRED'
+        })
+      );
+      await wrapper.vm.$nextTick();
+
+      const refusal = wrapper.find('[data-testid="agent-pause-refusal"]');
+      expect(refusal.exists()).toBe(true);
+      expect(refusal.text()).toBe('the pause expired — its minted lifetime was 3600 seconds');
+      // The card stays (the retry IS the card); the question-level Retry
+      // affordance (armed by isError) never renders for a decision refusal.
+      expect(wrapper.find('[data-testid="agent-pause-card"]').exists()).toBe(true);
+      expect(wrapper.find('[data-testid="answer-retry"]').exists()).toBe(false);
+      wrapper.unmount();
+    });
+
+    it('a send during an in-flight decision is refused honestly — no turn committed', async () => {
+      // Production bug flipped red: the send raced the decision POST's
+      // acceptance — the resume reset wiped the new turn's placeholder and
+      // the two answers interleaved into one bubble. The guard refuses
+      // before any commit, naming the in-flight decision.
+      const wrapper = await mountWithPause(INPUT_PAUSE);
+      await wrapper.find('[data-testid="agent-pause-option-0"]').trigger('click');
+      const entry = wrapper.vm.$store.state.conversation.conversations.open;
+      const before = entry.messages.length;
+
+      await wrapper.vm.sendMessageFromText('a question sent mid-decision');
+
+      expect(entry.messages.length).toBe(before);
+      expect(mockNotificationError).toHaveBeenCalled();
+      // The decision POST itself was not disturbed (still in flight).
+      expect(wrapper.vm.$store.state.conversation.agentPauseDeciding).toBe(true);
+      wrapper.unmount();
     });
   });
 });

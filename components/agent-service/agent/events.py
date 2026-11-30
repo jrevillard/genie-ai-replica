@@ -49,8 +49,9 @@ passes through this cap."""
 class EventKind(StrEnum):
     """The seam's event kinds — AG-UI-shaped, seam-owned, closed.
 
-    Run lifecycle: ``run_started``; ``run_finished`` or ``run_error``
-    terminal (a cancelled run emits NEITHER — a cancellation has no honest
+    Run lifecycle: ``run_started``; ``run_finished``, ``run_error`` or
+    ``run_paused`` terminal (``terminal_kinds()`` is the one home of that
+    set; a cancelled run emits NEITHER — a cancellation has no honest
     terminal state to fabricate). Text-message lifecycle:
     ``text_message_started``, ``text_message_content``,
     ``text_message_finished``. Tool-call lifecycle: ``tool_call_started``,
@@ -67,6 +68,13 @@ class EventKind(StrEnum):
     RUN_STARTED = "run_started"
     RUN_FINISHED = "run_finished"
     RUN_ERROR = "run_error"
+    # (ADR agentic-006 §3): the pause pair — a run awaiting approval ends
+    # its segment: ``pause_requested`` carries the pause for display;
+    # ``run_paused`` is the terminal event of the paused segment, the same
+    # rank as ``run_finished``/``run_error``. Neither name is a BFF frame —
+    # the guard below enforces that mechanically.
+    PAUSE_REQUESTED = "pause_requested"
+    RUN_PAUSED = "run_paused"
     TEXT_MESSAGE_STARTED = "text_message_started"
     TEXT_MESSAGE_CONTENT = "text_message_content"
     TEXT_MESSAGE_FINISHED = "text_message_finished"
@@ -93,6 +101,17 @@ def _vocabulary_never_carries_a_bff_frame_name() -> None:
 
 
 _vocabulary_never_carries_a_bff_frame_name()
+
+
+def terminal_kinds() -> frozenset[EventKind]:
+    """The kinds that end a run's stream (ADR agentic-006 §3):
+    ``run_finished`` (an answer was delivered), ``run_error`` (the run
+    failed) and ``run_paused`` (the run paused awaiting an approval — the
+    same terminal rank). The ONE home of the terminal EVENT-kind set, and
+    the app's terminal gate is its consumer: governance classifies
+    OUTCOMES through its own ``_CORE_OUTCOMES`` vocabulary and the driver
+    returns results — neither reads this helper."""
+    return frozenset({EventKind.RUN_FINISHED, EventKind.RUN_ERROR, EventKind.RUN_PAUSED})
 
 
 def run_started_payload(question: str, execution_versions: dict | None) -> dict:

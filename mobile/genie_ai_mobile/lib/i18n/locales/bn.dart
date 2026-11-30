@@ -1108,6 +1108,12 @@ const Map<String, dynamic> bnLocale = {
         },
       },
     },
+    "agentPause": {
+      "title": "চালিয়ে যেতে সহকারীর আপনার সিদ্ধান্ত প্রয়োজন:",
+      "approve": "অনুমোদন",
+      "decline": "প্রত্যাখ্যান",
+      "decisionFailed": "সিদ্ধান্তটি পাঠানো যায়নি। আবার চেষ্টা করুন।",
+    },
     "contextPrefix": "কনটেক্সট:",
     "removeContext": "কনটেক্সট সরান",
     "dialogs": {

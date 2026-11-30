@@ -18,6 +18,7 @@ from functools import partial
 
 import pytest
 from conftest import (
+    PAUSE_SECRET,
     REQUIRED_KNOBS,
     SHIPPED_CATALOG,
     FakeConceptSource,
@@ -32,11 +33,14 @@ from conftest import (
 from fastapi.testclient import TestClient
 
 import app as app_module
+from agent.continuation import parse_continuation
 from agent.events import BFF_FRAME_NAMES
 from agent.orchestrator import AdmissionRefused, RequestOrchestrator
-from agent.sources import DocumentToolSource
+from agent.registry import ToolDefinition
+from agent.sources import DocumentToolSource, McpToolBinding, McpToolSource
 from assembly import build_web_search_port
 from capabilities.contract import CallerContext, PreparedQuery, QueryPreparationStatus
+from capabilities.model import ModelTurn, ToolCallRequest
 from lane import AdmissionLane
 from preparation.prepare import PreparationResult
 from tool_catalog import DeclaredSource, build_tool_source_factory, load_catalog
@@ -756,3 +760,168 @@ def test_extra_forbid_still_holds():
     with TestClient(app_module.app) as client:
         response = client.post("/v1/runs", json={**BODY, "nonsense": 1})
     assert response.status_code == 422
+
+
+# ---------------------------------------------------------------------
+# The resume: one decision per call, the carried key dispatched once,
+# no re-pause (ADR agentic-006 §5)
+# ---------------------------------------------------------------------
+
+
+class RecordingSchedulerAdapter:
+    """The MCP adapter double: recorded calls WITH their ``meta`` — the
+    carried idempotency key's transport — and a canned payload."""
+
+    def __init__(self, payload=None):
+        self.calls: list[dict] = []
+        self._payload = payload if payload is not None else {"ok": True}
+
+    async def call(self, tool_name, arguments, timeout, *, meta=None):
+        self.calls.append({"tool": tool_name, "arguments": arguments, "timeout": timeout, "meta": meta})
+        return dict(self._payload)
+
+
+def _mcp_runtime(model, tmp_path, adapter):
+    """The app under test over an MCP source whose one binding requires
+    approval: the approval set genuinely rides the registry (loop-level
+    fixtures would mask a re-pause), and the adapter records every call."""
+    lane = AdmissionLane(1, str(tmp_path / "lane.lock"))
+
+    def tool_source_factory(bundle):
+        binding = McpToolBinding(
+            definition=ToolDefinition(
+                name="book_slot", description="the served description", parameters={"type": "object"}
+            ),
+            tool="book_slot",
+            adapter=adapter,
+            requires_approval=True,
+        )
+        # The host's build shape: the bundle (the carried keys on a
+        # resume) reaches the source through from_bundle, never a side door.
+        build = partial(McpToolSource.from_bundle, lambda: (binding,))
+        return build(bundle).tools(bundle.context, bundle.bearer)
+
+    return RequestOrchestrator(
+        config=orchestrator_config(),
+        lane=lane,
+        model_client=model,
+        tool_source_factory=tool_source_factory,
+        metadata_source=FakeMetadataSource(),
+        concept_source=FakeConceptSource(),
+        approval={"book_slot": None},
+    )
+
+
+_BOOK_TURN = ModelTurn(tool_calls=(ToolCallRequest(call_id="call-1", name="book_slot", arguments={"slot_id": "s9"}),))
+
+
+def test_a_resume_dispatches_the_carried_key_exactly_once(tmp_path, monkeypatch):
+    """ADR agentic-006 §5: the resumed segment's pre-step IS the pending
+    call — through the dispatcher, with the recorded arguments and the
+    CARRIED idempotency key in the adapter's ``meta`` (the mock's dedupe
+    contract makes a retried resume safe; §8.4). The write dispatches
+    exactly once; the segment answers from the result context."""
+    adapter = RecordingSchedulerAdapter()
+    model = ScriptedLoopModel(
+        (_BOOK_TURN, ModelTurn(content="the slot is booked"), ModelTurn(content='{"verdict": "grounded"}'))
+    )
+    monkeypatch.setattr(app_module, "_RUNTIME", _mcp_runtime(model, tmp_path, adapter))
+    with TestClient(app_module.app) as client:
+        paused = _frames(client.post("/v1/runs", json=BODY))
+        assert paused[-1]["usage_record"]["outcome"] == "paused"
+        raw = next(f for f in paused if f.get("kind") == "pause_requested")["payload"]["continuation"]
+        # The mint SIGNED the payload: the suite reads it back through the
+        # core's parser under the SAME secret the runtime config carries —
+        # not json.loads, whose extra-data error the suffix would raise.
+        continuation = parse_continuation(raw, secret=PAUSE_SECRET)
+        assert continuation is not None
+        resumed = _frames(
+            client.post(
+                "/v1/runs",
+                json={
+                    **BODY,
+                    "resume": {
+                        "continuation": raw,
+                        "decisions": [{"call_index": 0, "approve": True}],
+                    },
+                },
+            )
+        )
+    kinds = [f.get("kind") for f in resumed if "kind" in f]
+    # The dispatch follows the handshake (the tool pair rides the resumed
+    # segment's own stream), then the loop answers and the verdict lands.
+    assert kinds == [
+        "run_started",
+        "tool_call_started",
+        "tool_call_finished",
+        "text_message_started",
+        "text_message_content",
+        "text_message_finished",
+        "verdict",
+        "run_finished",
+    ]
+    assert len(adapter.calls) == 1  # the write dispatched ONCE
+    call = adapter.calls[0]
+    assert call["tool"] == "book_slot"
+    assert call["arguments"] == {"slot_id": "s9"}  # the call as recorded at pause
+    assert call["meta"] == {"idempotency_key": continuation.pending_calls[0].idempotency_key}
+    assert resumed[-1]["usage_record"]["outcome"] == "answered"
+
+
+def test_a_resumed_registry_does_not_re_pause_the_decided_call(tmp_path, monkeypatch):
+    """r1 finding 6: the resumed approval set EXCLUDES the decided name —
+    a set that still carried book_slot would intercept the very call the
+    decision approved (the approve-forever chain: the interception raises
+    before any started event, so the red here is a stream with no
+    tool_call_started and no run_finished). The fixture's registry
+    genuinely carries the approval set."""
+    adapter = RecordingSchedulerAdapter()
+    model = ScriptedLoopModel(
+        (_BOOK_TURN, ModelTurn(content="booked on the approval"), ModelTurn(content='{"verdict": "grounded"}'))
+    )
+    monkeypatch.setattr(app_module, "_RUNTIME", _mcp_runtime(model, tmp_path, adapter))
+    with TestClient(app_module.app) as client:
+        paused = _frames(client.post("/v1/runs", json=BODY))
+        raw = next(f for f in paused if f.get("kind") == "pause_requested")["payload"]["continuation"]
+        resumed = _frames(
+            client.post(
+                "/v1/runs",
+                json={**BODY, "resume": {"continuation": raw, "decisions": [{"call_index": 0, "approve": True}]}},
+            )
+        )
+    kinds = [f.get("kind") for f in resumed if "kind" in f]
+    assert "tool_call_started" in kinds  # the decided call dispatched, it did not re-pause
+    assert kinds[-1] == "run_finished"  # the segment answered — no second pause, no error
+
+
+def test_a_resume_into_a_different_pipeline_is_refused(tmp_path, monkeypatch):
+    """The plan binding — the replay guard the core CAN check: the
+    continuation names the pipeline that paused ("simple"), the request
+    names another ("extended_research") → run_error naming BOTH, and
+    nothing dispatches."""
+    adapter = RecordingSchedulerAdapter()
+    model = ScriptedLoopModel((_BOOK_TURN,))
+    monkeypatch.setattr(app_module, "_RUNTIME", _mcp_runtime(model, tmp_path, adapter))
+    with TestClient(app_module.app) as client:
+        paused = _frames(client.post("/v1/runs", json=BODY))
+        raw = next(f for f in paused if f.get("kind") == "pause_requested")["payload"]["continuation"]
+        refused = _frames(
+            client.post(
+                "/v1/runs",
+                json={
+                    **BODY,
+                    "plan": "extended_research",
+                    "resume": {"continuation": raw, "decisions": [{"call_index": 0, "approve": True}]},
+                },
+            )
+        )
+    kinds = [f.get("kind") for f in refused if "kind" in f]
+    assert kinds[0] == "run_started"
+    assert kinds[-1] == "run_error"
+    error = next(f for f in refused if f.get("kind") == "run_error")
+    assert "simple" in error["payload"]["message"]
+    assert "extended_research" in error["payload"]["message"]
+    assert adapter.calls == []  # the replay guard fires before any dispatch
+    usage = refused[-1]["usage_record"]
+    assert usage["outcome"] == "error"
+    assert usage["pipeline_id"] == "extended_research"

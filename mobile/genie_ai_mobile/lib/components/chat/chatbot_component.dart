@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:genie_ai_mobile/components/shared/confirm_dialog.dart';
 import 'package:genie_ai_mobile/components/chat/agent_activity_line.dart';
+import 'package:genie_ai_mobile/components/chat/agent_pause_card.dart';
 import 'package:genie_ai_mobile/components/chat/answer_sources_bar.dart';
 import 'package:genie_ai_mobile/components/chat/chat_response_feedback_dialog.dart';
 import 'package:genie_ai_mobile/design_system/components/ds_button.dart';
@@ -1303,6 +1304,81 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         'timestamp': DateTime.now().toUtc().toIso8601String(),
       });
 
+    try {
+      final streamedResponse = await _openTurnStream(
+        request,
+        onRefusal: (body, statusCode) async {
+          // The backend refuses a language the deployment cannot answer in
+          // before the stream opens. The refusal names the refused side in
+          // its body: the client shows its own text for it.
+          final String? code = languageRefusalCode(body);
+          if (code != null) {
+            throw LanguageRefusal(code);
+          }
+          throw Exception('SSE returned $statusCode');
+        },
+      );
+
+      if (streamedResponse == null) return;
+
+      _beginTurnStream(streamedResponse);
+    } catch (e) {
+      debugPrint('[SSE] Connection error: $e');
+      if (!mounted) return;
+      _failOpenTurn(e);
+    }
+  }
+
+  /// Opens a turn stream: sends [request], and on a non-200 answer reads
+  /// the refusal body and hands it to [onRefusal] — each opener's own
+  /// refusal policy (the question send maps it to a LanguageRefusal, the
+  /// pause decision shows its caption). Returns the OPENED response for
+  /// the ONE turn-stream consumer ([_beginTurnStream]), or null when the
+  /// widget unmounted mid-send or the refusal was handled without a
+  /// stream. A refusal the policy throws (the question send's
+  /// LanguageRefusal) and a network failure both propagate to the
+  /// caller's own catch. ONE scaffold for both ways a turn stream opens
+  /// — the web client's openSsePost is the same shape: one opener, a
+  /// per-caller refusal policy.
+  Future<http.StreamedResponse?> _openTurnStream(
+    http.Request request, {
+    required Future<void> Function(String body, int statusCode) onRefusal,
+  }) async {
+    final streamedResponse = await httpClient!.send(request);
+
+    if (!mounted) return null;
+
+    if (streamedResponse.statusCode != 200) {
+      final String body = await streamedResponse.stream.bytesToString();
+      await onRefusal(body, streamedResponse.statusCode);
+      return null;
+    }
+    return streamedResponse;
+  }
+
+  /// The turn-pause state a message carries (`agentPause`): the frame's
+  /// fields verbatim — the envelope keys camelCase, the items the core's
+  /// snake_case rows. ONE builder for both arms that receive the frame
+  /// (the live event loop and the end-of-stream flush), so the next
+  /// envelope field is edited once.
+  Map<String, dynamic> _pauseStateOf(SseAgentPauseEvent e) {
+    return {
+      'pauseId': e.pauseId,
+      'kind': e.kind,
+      'items': e.items,
+      'options': ?e.options,
+      'mintedAt': e.mintedAt,
+      'lifetimeS': e.lifetimeS,
+    };
+  }
+
+  /// Consumes an OPENED turn stream: the streaming placeholder, the frame
+  /// loop and the terminal finalize. ONE consumer for both ways a turn
+  /// stream opens — the question send and the pause decision's resumed
+  /// run (the POST /decision response is an SSE stream of exactly the
+  /// same frames, so the resumed answer renders exactly like a new
+  /// answer).
+  void _beginTurnStream(http.StreamedResponse streamedResponse) async {
     String? streamQueryId;
     String accumulatedContent = '';
     List<dynamic>? sources;
@@ -1329,6 +1405,10 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     // outcome: a failure reported for the previous answer must not follow
     // this one.
     bool answerTranslationFailed = false;
+    // The turn's pause (the agent_pause frame's fields): stamped on the
+    // turn's message at the terminal, where the card renders from. Live
+    // SSE state only — nothing of it persists onto a conversation.
+    Map<String, dynamic>? turnPause;
 
     // The millisecond alone suffices (no send counter needed): only one
     // streaming placeholder exists at a time and it mutates in place.
@@ -1355,22 +1435,6 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     }
 
     try {
-      final streamedResponse = await httpClient!.send(request);
-
-      if (!mounted) return;
-
-      if (streamedResponse.statusCode != 200) {
-        // The backend refuses a language the deployment cannot answer in
-        // before the stream opens. The refusal names the refused side in its
-        // body: the client shows its own text for it.
-        final String body = await streamedResponse.stream.bytesToString();
-        final String? code = languageRefusalCode(body);
-        if (code != null) {
-          throw LanguageRefusal(code);
-        }
-        throw Exception('SSE returned ${streamedResponse.statusCode}');
-      }
-
       final parser = SseParser();
 
       _streamSubscription = streamedResponse.stream
@@ -1412,6 +1476,13 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                       });
                       _scrollToBottom();
                     }
+                  case SseAgentPauseEvent pauseEvent:
+                    // The turn pauses: captured, like the verdict — the
+                    // card stamps the turn's message at the terminal
+                    // finalize, where the bubble renders it from. The
+                    // envelope keys are camelCase, the items stay the
+                    // core's snake_case verbatim.
+                    turnPause = _pauseStateOf(pauseEvent);
                   case SseAgentVerdictEvent(translationMode: final mode):
                     // The verdict is an answer-level statement, never a
                     // line state: the answer warning renders from the
@@ -1507,6 +1578,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     // turn's end, where the line is already gone: accepted
                     // but unrendered, like any post-chunk frame.
                     break;
+                  case SseAgentPauseEvent pauseEvent:
+                    // A buffered pause is the turn's OUTCOME, not a
+                    // post-chunk frame to drop: the finalize below stamps
+                    // it on the message either way.
+                    turnPause = _pauseStateOf(pauseEvent);
                   case SseAgentVerdictEvent(translationMode: final mode):
                     translationMode = mode;
                 }
@@ -1558,6 +1634,13 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     // verdict exactly like a live one.
                     'translation_mode': ?translationMode,
                   }..removeWhere((key, value) => value == null);
+                  // The turn's pause, beside the message's fields — the
+                  // card renders from it and the decision POST reads it.
+                  // It rides NO save vocabulary: the pause is live-SSE
+                  // state, and a paused turn never joins the conversation.
+                  if (turnPause != null) {
+                    msg['agentPause'] = turnPause;
+                  }
                 });
               }
 
@@ -1619,6 +1702,108 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       });
       NotificationService.error(_failureMessage(e));
     }
+  }
+
+  /// Fails a turn whose stream never opened (a connection error, a
+  /// pre-stream refusal): no placeholder exists yet — the streaming
+  /// placeholder is created inside [_beginTurnStream], after the stream
+  /// opens — so the failure bubble is created HERE, with the same
+  /// failure text and state reset the opened-stream path produces.
+  void _failOpenTurn(Object e) {
+    if (!mounted) return;
+    setState(() {
+      _isStreaming = false;
+      _isLoading = false;
+      _resetAgentActivityLine();
+      _messages.add({
+        'id': 'stream_${DateTime.now().millisecondsSinceEpoch}',
+        'role': 'assistant',
+        'content': _failureMessage(e),
+        'timestamp': DateTime.now().toIso8601String(),
+        'isSaved': false,
+      });
+    });
+    NotificationService.error(_failureMessage(e));
+  }
+
+  /// POSTs the pause decision and consumes the resumed run's SSE stream
+  /// through the ONE turn-stream consumer ([_beginTurnStream]) — the
+  /// resumed answer renders exactly like a new answer.
+  ///
+  /// The decision goes to the turn's own endpoint with the ONE decision
+  /// a one-pending-call pause takes today: `{call_index, approve}` for
+  /// the approval pair, `{call_index, chosen_option}` for a picked
+  /// option. On a refusal (foreign turn, already decided, expired) the
+  /// error names itself and the card stays for another attempt where one
+  /// is possible.
+  void _sendPauseDecision(
+    Map<String, dynamic> message,
+    Map<String, dynamic> decision,
+  ) async {
+    final base = streamBaseUrl;
+    final pause = message['agentPause'];
+    final queryId = message['queryId'];
+    final pauseId = pause is Map<String, dynamic> ? pause['pauseId'] : null;
+    if (!_canStream ||
+        base == null ||
+        pauseId is! String ||
+        pauseId.isEmpty ||
+        queryId is! String ||
+        queryId.isEmpty ||
+        _isStreaming ||
+        _isLoading) {
+      return;
+    }
+
+    _streamSubscription?.cancel();
+    _streamSubscription = null;
+
+    // The decision endpoint is served at /api/queries (the query router's
+    // mount) — the SAME mount the turn's own stream call below uses, never
+    // /api/chat/queries.
+    final uri = Uri.parse(
+      '$base/api/queries/$queryId/agent-pause/$pauseId/decision',
+    );
+    final request = http.Request('POST', uri)
+      ..headers['Content-Type'] = 'application/json'
+      ..headers['Accept'] = 'text/event-stream'
+      ..body = jsonEncode({'decision': decision});
+    try {
+      final streamedResponse = await _openTurnStream(
+        request,
+        onRefusal: (body, _) async {
+          NotificationService.error(_decisionFailureMessage(body));
+        },
+      );
+      if (streamedResponse == null) return;
+
+      setState(() {
+        // The decided pause leaves the transcript: a paused turn never
+        // joins the conversation, and the resumed run arrives as its own
+        // turn below.
+        _messages.remove(message);
+        _resetAgentActivityLine();
+      });
+
+      _beginTurnStream(streamedResponse);
+    } catch (e) {
+      debugPrint('[SSE] Decision error: $e');
+      if (!mounted) return;
+      NotificationService.error(tr('chatbot.agentPause.decisionFailed'));
+    }
+  }
+
+  /// The decision POST's refusal text: the endpoint's own reason
+  /// (`message`) when it names one, the generic caption otherwise.
+  String _decisionFailureMessage(String body) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map) {
+        final message = decoded['message'];
+        if (message is String && message.isNotEmpty) return message;
+      }
+    } catch (_) {}
+    return tr('chatbot.agentPause.decisionFailed');
   }
 
   void _sendNonStreaming(
@@ -2810,6 +2995,13 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     final msg = _messages[index];
                     final bool isUser = msg['role'] == 'user';
                     final verdict = _verdictTruthTableOf(msg, isUser);
+                    // The turn's live pause: the card replaces the answer
+                    // body (a paused turn has no answer — the resumed run
+                    // streams a fresh one into its own turn).
+                    final Map<String, dynamic>? pauseState =
+                        (!isUser && msg['agentPause'] is Map<String, dynamic>)
+                        ? msg['agentPause'] as Map<String, dynamic>
+                        : null;
 
                     return Align(
                       alignment: isUser
@@ -2847,33 +3039,42 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            MarkdownBody(
-                              data: msg['content'] ?? '',
-                              styleSheet: MarkdownStyleSheet(
-                                p: TextStyle(
-                                  color: isUser ? tokens.accentFg : tokens.fg,
-                                  fontSize: tokens.textMd,
-                                  height: 1.5,
-                                ),
-                                codeblockDecoration: BoxDecoration(
-                                  color: isUser
-                                      ? tokens.accentFg.withValues(alpha: 0.1)
-                                      : (isDark ? tokens.fg30 : tokens.muted20),
-                                  borderRadius: BorderRadius.circular(
-                                    DsRadii.md,
+                            if (pauseState != null)
+                              AgentPauseCard(
+                                pause: pauseState,
+                                onDecide: (decision) =>
+                                    _sendPauseDecision(msg, decision),
+                              )
+                            else
+                              MarkdownBody(
+                                data: msg['content'] ?? '',
+                                styleSheet: MarkdownStyleSheet(
+                                  p: TextStyle(
+                                    color: isUser ? tokens.accentFg : tokens.fg,
+                                    fontSize: tokens.textMd,
+                                    height: 1.5,
+                                  ),
+                                  codeblockDecoration: BoxDecoration(
+                                    color: isUser
+                                        ? tokens.accentFg.withValues(alpha: 0.1)
+                                        : (isDark
+                                              ? tokens.fg30
+                                              : tokens.muted20),
+                                    borderRadius: BorderRadius.circular(
+                                      DsRadii.md,
+                                    ),
                                   ),
                                 ),
+                                selectable: true,
+                                onTapLink: (text, href, title) {
+                                  if (href != null) {
+                                    launchUrl(
+                                      Uri.parse(href),
+                                      mode: LaunchMode.externalApplication,
+                                    );
+                                  }
+                                },
                               ),
-                              selectable: true,
-                              onTapLink: (text, href, title) {
-                                if (href != null) {
-                                  launchUrl(
-                                    Uri.parse(href),
-                                    mode: LaunchMode.externalApplication,
-                                  );
-                                }
-                              },
-                            ),
 
                             // The per-answer related-sources bar (#1937):
                             // the same citation rows the web chat renders

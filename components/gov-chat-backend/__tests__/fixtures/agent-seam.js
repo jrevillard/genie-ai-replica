@@ -66,6 +66,31 @@ const INSUFFICIENCY_VERDICT = {
 // when the ledger requires insufficiency (the BFF never substitutes text).
 const INSUFFICIENCY_RESPONSE = 'I could not find supporting evidence in the knowledge base to answer this question.';
 
+// The pause_requested projection payload, faithful to agent/pause.py
+// emit_pause: the display-safe scalars (minted_at/lifetime_s — Task 0)
+// ride TOP-LEVEL beside pause_id/kind, the items are the bounded display
+// pairs (tool + label + argument_summary, a declared risk when the tool
+// carries one — never a raw argument), the continuation is the opaque
+// signed string the BFF stores without opening (AD-12). `options` rides
+// only for a choice pause — an approval pause omits the key (emit_pause
+// writes it only when the pending call declared a set).
+const PAUSE_REQUESTED = {
+  pause_id: 'pause-123',
+  kind: 'choice',
+  minted_at: 1764300000.5,
+  lifetime_s: 3600,
+  items: [
+    {
+      tool: 'book_slot',
+      label: 'Book the slot',
+      argument_summary: '{"slot_id": "slot-b", "date": "2026-12-01"}',
+      risk: 'write'
+    }
+  ],
+  options: ['Monday 09:00', 'Tuesday 14:00'],
+  continuation: 'v1.opaque-signed-continuation.not-opened-by-the-bff'
+};
+
 function legacyPosture() {
   return {
     available: true,
@@ -106,6 +131,7 @@ module.exports = {
   GROUNDED_VERDICT,
   INSUFFICIENCY_VERDICT,
   INSUFFICIENCY_RESPONSE,
+  PAUSE_REQUESTED,
   legacyPosture,
   envelope,
   seamStream,

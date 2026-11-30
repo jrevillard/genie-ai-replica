@@ -6,13 +6,16 @@ Mutation-sensitive pins: an unregistered name is refused BEFORE any
 resolution (the executor never runs — nothing unregistered is callable),
 a duplicate registration is refused (one name, one tool), and the
 model-facing definitions carry the exact OpenAI function-tool shape.
+The approval fact is a REGISTRATION fact: ``build_registry`` marks it,
+``approval_required`` reads it, and ``scoped()`` — which shares the
+registrations whole — carries it mechanically.
 """
 
 import asyncio
 
 import pytest
 
-from agent.registry import ToolDefinition, ToolRegistry, UnregisteredToolError
+from agent.registry import ApprovalRequired, ToolDefinition, ToolRegistry, UnregisteredToolError, build_registry
 
 
 def _definition(name="search_knowledge"):
@@ -100,6 +103,42 @@ def test_a_registration_without_a_name_is_refused():
 def test_names_report_the_registered_set():
     registry, _ = _registry_with_recording_executor()
     assert registry.names() == ("search_knowledge",)
+
+
+# ---------------------------------------------------------------------
+# The approval fact: a registration fact
+# ---------------------------------------------------------------------
+
+
+def test_an_approved_write_intercepts_before_the_started_event_through_scoped():
+    """The dispatcher intercepts an approved write BEFORE
+    ``tool_call_started`` — the executor never runs, the pending call is
+    the model's with its arguments as written, and the audit never reads a
+    started without a finished. The interception rides the registration:
+    a scoped registry still intercepts (a registry-level side set would
+    lose the fact in ``scoped()``), and a name outside the approval set
+    carries none."""
+    executed = []
+
+    async def _executor(arguments):
+        executed.append(arguments)
+        return {"ok": True}
+
+    pairs = (
+        (ToolDefinition(name="book_slot", description="d", parameters={"type": "object"}), _executor),
+        (ToolDefinition(name="list_slots", description="d", parameters={"type": "object"}), _executor),
+    )
+    registry = build_registry(pairs, approval={"book_slot": None})
+    assert registry.approval_required("book_slot")
+    assert not registry.approval_required("list_slots")
+    # The scoped view KEEPS the fact: the registrations are shared whole.
+    scoped = registry.scoped(("book_slot",))
+    assert scoped.approval_required("book_slot")
+    with pytest.raises(ApprovalRequired) as paused:
+        asyncio.run(scoped.dispatch("book_slot", {"slot": "s9"}))
+    assert paused.value.name == "book_slot"
+    assert paused.value.arguments == {"slot": "s9"}
+    assert executed == []
 
 
 # ---------------------------------------------------------------------

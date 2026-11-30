@@ -1094,6 +1094,12 @@ const Map<String, dynamic> arLocale = {
         },
       },
     },
+    "agentPause": {
+      "title": "يحتاج المساعد إلى قرارك للمتابعة:",
+      "approve": "موافقة",
+      "decline": "رفض",
+      "decisionFailed": "تعذّر إرسال القرار. يُرجى المحاولة مرة أخرى.",
+    },
     "contextPrefix": "السياق:",
     "removeContext": "إزالة السياق",
     "dialogs": {

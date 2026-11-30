@@ -9,7 +9,10 @@ import asyncio
 
 import pytest
 
+from agent.registry import ApprovalRequired
 from pipelines.base import (
+    RESUME_PENDING_CALLS,
+    PipelinePaused,
     PipelineSpec,
     PipelineStepError,
     StepBudget,
@@ -193,5 +196,107 @@ def test_a_direct_step_receives_the_state_and_returns_its_output():
         )
         records, state = await runner.run({"question": "q"})
         assert state["count"] == "direct:q"
+
+    asyncio.run(_scenario())
+
+
+# ---------------------------------------------------------------------
+# The approval pause: the step's pair still lands, the pipeline stops
+# ---------------------------------------------------------------------
+
+
+def test_an_approval_pause_finishes_the_step_pair_and_stops_the_pipeline():
+    """ADR agentic-006 §3 + contract C4's shape: the intercepted call never
+    leaves a started without its finished — the paused step's step_finished
+    carries the additive `paused` status — and the pipeline STOPS: the
+    typed raise carries the pending call and the resume position to the
+    driver (the runner is the only emitter; it emits no pause kind)."""
+
+    async def _scenario():
+        spec = _spec(_agent_step("a")[0], _agent_step("b")[0])
+        recorder = RecorderEmitter()
+        emitter = recorder.as_emitter()
+        monitor = CountingMonitor()
+
+        async def executor(step_spec, step_input):
+            if step_spec.name == "b":
+                raise ApprovalRequired(name="book_slot", arguments={"slot": "s2"})
+            return f"out:{step_spec.name}"
+
+        runner = PipelineRunner(spec, {AGENT: executor, DIRECT: None}, monitor, emitter)
+        with pytest.raises(PipelinePaused) as stopped:
+            await runner.run({"question": "q"})
+        assert stopped.value.trigger.name == "book_slot"
+        assert stopped.value.trigger.arguments == {"slot": "s2"}
+        assert stopped.value.trigger.step_index == 1
+        kinds = [k for k, _ in recorder.events]
+        assert kinds == ["step_started", "step_finished", "step_started", "step_finished"]
+        assert recorder.events[3][1] == {"step": "b", "status": "paused", "plan": "p1"}
+        assert not {"pause_requested", "run_paused"} & set(kinds)
+
+    asyncio.run(_scenario())
+
+
+# ---------------------------------------------------------------------
+# The resume: start at the carried index with the carried state
+# ---------------------------------------------------------------------
+
+
+def test_the_runner_starts_at_the_resume_index_with_the_carried_state():
+    """ADR agentic-006 §5: a resumed pipeline segment starts AT the
+    continuation's step index — the steps before it do not re-run (their
+    outputs are the carried state), and only the remaining steps' event
+    pairs land on the resumed segment's stream."""
+
+    async def _scenario():
+        spec = _spec(_agent_step("a")[0], _agent_step("b")[0])
+        ran: list[str] = []
+        recorder = RecorderEmitter()
+        monitor = CountingMonitor()
+
+        async def executor(step_spec, step_input):
+            ran.append(step_spec.name)
+            assert step_input["prior_state"]["a"] == "carried"  # the carried outputs rode the state
+            return f"out:{step_spec.name}"
+
+        runner = PipelineRunner(spec, {AGENT: executor, DIRECT: None}, monitor, recorder.as_emitter())
+        records, state = await runner.run({"question": "q"}, start_index=1, initial_state={"a": "carried"})
+        assert ran == ["b"]  # the finished steps did not re-run
+        assert [r.name for r in records] == ["b"]
+        assert state["a"] == "carried"
+        assert state["b"] == "out:b"
+        kinds = [k for k, _ in recorder.events]
+        assert kinds == ["step_started", "step_finished"]  # only the remaining step's pair
+
+    asyncio.run(_scenario())
+
+
+def test_a_second_pause_in_a_resumed_segment_carries_the_full_outputs():
+    """A pause inside a resumed segment carries the FULL ordered outputs:
+    the trigger's step_outputs are the carried outputs (the initial state
+    minus the resume facts) AHEAD of the current records — a second pause
+    that dropped the carried ones would mint a continuation whose
+    step_outputs no longer align with the pipeline's steps, and the NEXT
+    resume would re-map the wrong outputs onto the wrong steps."""
+
+    async def _scenario():
+        spec = _spec(_agent_step("a")[0], _agent_step("b")[0], _agent_step("c")[0])
+
+        async def executor(step_spec, step_input):
+            if step_spec.name == "c":
+                raise ApprovalRequired(name="book_slot", arguments={"slot": "s2"})
+            return f"out:{step_spec.name}"
+
+        runner = PipelineRunner(
+            spec, {AGENT: executor, DIRECT: None}, CountingMonitor(), RecorderEmitter().as_emitter()
+        )
+        with pytest.raises(PipelinePaused) as stopped:
+            await runner.run(
+                {"question": "q"},
+                start_index=1,
+                initial_state={"a": "carried:a", RESUME_PENDING_CALLS: ({"tool": "book_slot"},)},
+            )
+        assert stopped.value.trigger.step_index == 2
+        assert stopped.value.trigger.step_outputs == ("carried:a", "out:b")  # carried AHEAD of this segment's
 
     asyncio.run(_scenario())

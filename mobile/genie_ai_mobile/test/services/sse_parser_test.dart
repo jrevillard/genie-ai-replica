@@ -214,6 +214,62 @@ void main() {
       expect((events[0] as SseAgentActivityEvent).status, 'started');
     });
 
+    test('parses the agent_pause frame: camelCase envelope, verbatim items', () {
+      // The wire contract: the ENVELOPE keys are the BFF's camelCase of the
+      // core's display-safe scalars; the fields INSIDE each item stay the
+      // core's snake_case, forwarded verbatim (the BFF never re-derives, so
+      // the client reads item.argument_summary).
+      final events = parser.parseChunk(
+        'data: {"type":"agent_pause","version":1,"pauseId":"p-1","kind":"approval",'
+        '"items":[{"tool":"book_slot","label":"Book the slot","argument_summary":"{\\"slot_id\\":\\"tue-1000\\"}","risk":"write"}],'
+        '"mintedAt":1764300000.5,"lifetimeS":3600}\n\n',
+      );
+      expect(events, hasLength(1));
+      final pause = events[0] as SseAgentPauseEvent;
+      expect(pause.pauseId, 'p-1');
+      expect(pause.kind, 'approval');
+      expect(pause.items, hasLength(1));
+      // The item is the core's payload VERBATIM — snake_case keys survive
+      // the parser boundary untouched.
+      expect(pause.items[0]['tool'], 'book_slot');
+      expect(pause.items[0]['label'], 'Book the slot');
+      expect(pause.items[0]['argument_summary'], '{"slot_id":"tue-1000"}');
+      expect(pause.items[0]['risk'], 'write');
+      expect(pause.mintedAt, 1764300000.5);
+      expect(pause.lifetimeS, 3600);
+      // An approval pause names no options: the key is absent on the wire.
+      expect(pause.options, isNull);
+    });
+
+    test('parses an input pause: the options ride the frame', () {
+      final events = parser.parseChunk(
+        'data: {"type":"agent_pause","version":1,"pauseId":"p-2","kind":"input",'
+        '"items":[{"tool":"book_slot","label":"Pick a slot","argument_summary":"{}"}],'
+        '"options":["Tue 10:00","Wed 14:00"],"mintedAt":1764300000,"lifetimeS":3600}\n\n',
+      );
+      final pause = events[0] as SseAgentPauseEvent;
+      expect(pause.kind, 'input');
+      expect(pause.options, ['Tue 10:00', 'Wed 14:00']);
+    });
+
+    test(
+      'degrades a badly typed agent_pause field instead of dropping the frame',
+      () {
+        // A numeric lifetimeS (a proxy rewriting the body) costs THAT field,
+        // not the frame: the pauseId and the items must still reach the
+        // client — the card cannot render from a dropped frame.
+        final events = parser.parseChunk(
+          'data: {"type":"agent_pause","version":1,"pauseId":"p-3","kind":"approval",'
+          '"items":"not-a-list","lifetimeS":"3600"}\n\n',
+        );
+        expect(events, hasLength(1));
+        final pause = events[0] as SseAgentPauseEvent;
+        expect(pause.pauseId, 'p-3');
+        expect(pause.items, isEmpty);
+        expect(pause.lifetimeS, isNull);
+      },
+    );
+
     test('parses agent_verdict frame with projection extra', () {
       final events = parser.parseChunk(
         'data: {"type":"agent_verdict","version":1,"grounding_status":"grounded","is_grounded":true,'

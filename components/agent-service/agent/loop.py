@@ -41,6 +41,11 @@ What the loop owns, and the invariants it keeps:
   failure) and a model-argument validation error are structured tool
   results the model can react to — retrieved/error content is data, never
   an instruction channel. The loop never invents a result for them.
+* **An approved write pauses the segment.** The dispatcher's
+  ``ApprovalRequired`` interception (raised before any started event) ends
+  the run with the ``paused`` outcome: the pending call is recorded on the
+  result, the token is cancelled, and NO event is emitted — the pause pair
+  belongs to the orchestrator (design §3.2).
 
 The message list is the loop's own state, in the OpenAI-compatible shape
 its model clients speak (the conventions ``noagent.generation`` records):
@@ -53,7 +58,9 @@ import tracing
 from capabilities.model import ModelTurn
 
 from .cancellation import run_cancellable
-from .runtime import OUTCOME_ANSWERED, OUTCOME_ERROR, RunInputs, RunResult
+from .dispatcher import dispatch_measured
+from .registry import ApprovalRequired
+from .runtime import OUTCOME_ANSWERED, OUTCOME_ERROR, OUTCOME_PAUSED, PauseTrigger, RunInputs, RunResult
 
 
 class AgentLoop:
@@ -99,11 +106,16 @@ class AgentLoop:
             if turn.tool_calls:
                 messages.append(self._assistant_tool_call_message(turn))
                 for request in turn.tool_calls:
-                    result_payload = await inputs.dispatcher.dispatch(request)
-                    # One serialization home: the evidence size and the
-                    # tool message report the same bytes.
-                    result_json = json.dumps(result_payload)
-                    inputs.monitor.record_evidence(len(result_json.encode("utf-8")))
+                    try:
+                        result_json = await dispatch_measured(inputs.dispatcher, inputs.monitor, request)
+                    except ApprovalRequired as paused:
+                        # The dispatcher intercepted an approved write BEFORE
+                        # its started event: the segment ends paused — the
+                        # pending call is recorded (the model's, arguments as
+                        # written), the token stops any further dispatch, and
+                        # the runtime emits NOTHING (design §3.2: the pause
+                        # pair is the orchestrator's).
+                        return self._paused(paused, inputs)
                     messages.append(
                         {
                             "role": "tool",
@@ -157,14 +169,50 @@ class AgentLoop:
             ],
         }
 
+    def _paused(self, paused: ApprovalRequired, inputs: RunInputs) -> RunResult:
+        """The approval interception's record: the pending (tool, arguments)
+        pair rides the paused result beside its ONE trigger record (the
+        defaults — an approval pauses at step 0 with no input metadata),
+        the token is cancelled (a paused run stops dispatching), and the
+        segment's outcome is ``paused``. The terminal pair belongs to the
+        orchestrator — this path emits no event of its own."""
+        inputs.token.cancel()
+        return self._terminal(
+            OUTCOME_PAUSED,
+            inputs,
+            pending_calls=((paused.name, dict(paused.arguments)),),
+            paused=PauseTrigger(
+                name=paused.name,
+                arguments=dict(paused.arguments),
+                kind=paused.kind,
+                options=paused.options,
+                template_slot=paused.template_slot,
+                label=paused.label,
+            ),
+        )
+
     # -- failure and usage -------------------------------------------------
 
     def _terminal(
-        self, outcome: str, inputs: RunInputs, *, final_text: str | None = None, error: str | None = None
+        self,
+        outcome: str,
+        inputs: RunInputs,
+        *,
+        final_text: str | None = None,
+        error: str | None = None,
+        pending_calls: tuple[tuple[str, dict], ...] = (),
+        paused: PauseTrigger | None = None,
     ) -> RunResult:
         """The terminal record every completed run returns: the run's monitor
         counts, the accumulated usage, and the outcome the caller asked for."""
-        return RunResult.from_monitor(inputs.monitor, outcome, final_text=final_text, error=error)
+        return RunResult.from_monitor(
+            inputs.monitor,
+            outcome,
+            final_text=final_text,
+            error=error,
+            pending_calls=pending_calls,
+            paused=paused,
+        )
 
     def _failed(self, outcome: str, message: str, inputs: RunInputs) -> RunResult:
         """The runtime's own protocol failure — reported, never dressed up as

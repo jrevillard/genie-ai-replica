@@ -81,6 +81,17 @@ const List<String> agentActivityKeys = [
   'operations.read_source.failed',
 ];
 
+/// The `chatbot.agentPause.*` keys the pause card renders: the caption, the
+/// approval pair's two labels and the decision-refusal fallback. Same
+/// contract as the activity keys above — every shipped locale carries the
+/// full set, a missing key degrades to English silently.
+const List<String> agentPauseKeys = [
+  'title',
+  'approve',
+  'decline',
+  'decisionFailed',
+];
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -238,5 +249,21 @@ void main() {
         expect(bad, isEmpty);
       },
     );
+
+    test('all 4 chatbot.agentPause keys ship in all 14 dart locale files', () {
+      final bad = <String>[];
+      for (final entry in shippedLocales.entries) {
+        for (final key in agentPauseKeys) {
+          final value = resolveDottedKey(
+            entry.value,
+            'chatbot.agentPause.$key',
+          );
+          if (value is! String || value.isEmpty) {
+            bad.add('${entry.key}: missing chatbot.agentPause.$key');
+          }
+        }
+      }
+      expect(bad, isEmpty);
+    });
   });
 }

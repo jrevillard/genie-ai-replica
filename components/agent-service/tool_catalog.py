@@ -18,16 +18,21 @@ The rules (the design's §4.4):
 
 Everything the catalog declares that this deployment cannot HONOUR is
 refused at startup rather than ignored: a required scope (the
-enforcement lands with the identity slice), a write risk or an approval
-(no approval path yet), and an open-web egress whose source does not
-DECLARE the PII egress path (the query must pass the pii-service or the
-call fails closed — a source that declares no such path cannot honour
-it). A catalog that declared one of those and was silently unenforced
-would be a lie the deployment believes.
+enforcement lands with the identity slice), a write without an approval
+(the approval pause is the only write path — ADR agentic-006 §3), an
+approval entry on a source that does not DECLARE the approval fact (the
+route exists only on the sources that declare it — an entry elsewhere
+would register unmarked and dispatch unapproved), and
+an open-web egress whose source does not DECLARE the PII egress path
+(the query must pass the pii-service or the call fails closed — a
+source that declares no such path cannot honour it). A catalog that
+declared one of those and was silently unenforced would be a lie the
+deployment believes.
 """
 
 import json
 import logging
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -71,6 +76,15 @@ MAX_CATALOG_ENTRIES = 16
 tools a run surface declares today (two); the point is the CEILING's
 existence, not the number — a slice that adds tools raises it in the
 same commit that measures the budget impact."""
+
+
+ENV_SAFE_SERVER_NAME = re.compile(r"[A-Za-z0-9_]+")
+"""The charset a server-scoped entry's ``server`` field must stay inside:
+the URL knob is DERIVED from the name (``AGENT_MCP_SERVER_<SERVER>_URL``,
+the assembly's ``mcp_server_url_knob``), and a name the derivation cannot
+express — a dash, a dot — would silently read an unset knob at discovery
+time and cost every entry that named it. An env-safe name is refused at
+the loader instead, where the loud ERROR names the constraint."""
 
 
 class CatalogEntry(BaseModel):
@@ -158,12 +172,25 @@ class ToolCatalog:
         return self._by_name.get(name)
 
 
+def read_catalog_json(path) -> dict:
+    """The catalog file's parsed JSON — the ONE read home. ``FileNotFoundError``
+    propagates distinct (the loader phrases the missing case specially); every
+    other read failure rides the caller's tuple. The discovery ordering
+    (``app._raw_catalog_tools``) consumes THIS, never a second parser of the
+    same file (the drift proved itself: the decode-error fix had to land in
+    two copies before this extraction)."""
+    location = Path(path)
+    return json.loads(location.read_text(encoding="utf-8"))
+
+
 def load_catalog(
     path: str | Path,
     *,
     served_names: Mapping[str, frozenset[str]],
     ceiling: OperationBudget,
     egress_capable_sources: frozenset[str] = frozenset(),
+    server_scoped_sources: frozenset[str] = frozenset(),
+    approval_capable_sources: frozenset[str] = frozenset(),
 ) -> ToolCatalog:
     """The catalog at ``path``, validated against the declared sources.
 
@@ -172,16 +199,27 @@ def load_catalog(
     budget ceiling: an entry's budget may TIGHTEN it, never widen it.
     ``egress_capable_sources`` names the sources that DECLARE the PII
     egress path — an open-web entry on any other source is refused.
+    ``server_scoped_sources`` names the sources that DECLARE server-scoped
+    discovery — the MCP source, whose served names ARE its startup
+    discovery. ``approval_capable_sources`` names the sources that DECLARE
+    the approval fact — the route a requires_approval entry's decision
+    rides (today the MCP source's bindings): an approval entry on any
+    other source is refused, because the host's approval map derives from
+    those bindings alone and the entry would register UNMARKED and
+    dispatch UNAPPROVED. The empty default refuses EVERY approval entry —
+    a caller that forgets the declaration cannot serve one.
 
     Raises :class:`CatalogError` for the defects that fail the whole
     file: a duplicate exposed name (the model would see an ambiguity)
     and a file that is missing, unreadable or not the declared shape.
 
     EVERY per-entry defect costs the ENTRY, not the catalog: an
-    undeclared source, a server-scoped tool, a required scope, a write,
-    an approval, an open-web egress whose source declares no PII egress
-    path, and a budget that would WIDEN the ceiling — a loud startup
-    ERROR names each and the tool is absent.
+    undeclared source, a server-scoped tool on a source that declares no
+    discovery, a server-scoped tool startup discovery did not serve, a
+    required scope, a write without an approval, an approval entry on a
+    source that carries no approval fact, an open-web egress whose
+    source declares no PII egress path, and a budget that would WIDEN the
+    ceiling — a loud startup ERROR names each and the tool is absent.
     The catalog still loads, and the deployment's other tools keep
     working.
 
@@ -190,12 +228,12 @@ def load_catalog(
     """
     location = Path(path)
     try:
-        raw = json.loads(location.read_text(encoding="utf-8"))
+        raw = read_catalog_json(location)
     except FileNotFoundError as missing:
         raise CatalogError(
             f"the tool catalog {location} is missing: the run surface declares no tool without it"
         ) from missing
-    except (OSError, json.JSONDecodeError) as broken:
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as broken:
         raise CatalogError(f"the tool catalog {location} is not readable JSON: {broken}") from broken
     try:
         document = CatalogDocument.model_validate(raw)
@@ -211,7 +249,13 @@ def load_catalog(
                 "a duplicate exposed name is a startup error"
             )
         seen.add(entry.name)
-        refusal = _refusal(entry, served_names, egress_capable_sources)
+        refusal = _refusal(
+            entry,
+            served_names,
+            egress_capable_sources,
+            server_scoped_sources,
+            approval_capable_sources,
+        )
         if refusal is None and entry.budget is not None:
             refusal = _check_budget(entry, ceiling)
         if refusal is not None:
@@ -243,16 +287,25 @@ def _refusal(
     entry: CatalogEntry,
     served_names: Mapping[str, frozenset[str]],
     egress_capable_sources: frozenset[str],
+    server_scoped_sources: frozenset[str],
+    approval_capable_sources: frozenset[str],
 ) -> str | None:
     """Why this entry cannot be served HERE, or ``None`` when it can.
 
     Every reason is a fact about THIS deployment's capabilities, not about
     the file's shape: an entry that names a source this deployment does
-    not declare, a server-scoped tool (no MCP source yet), a required
-    scope (the enforcement lands with the identity slice), a write or an
-    approval (no approval path yet), and an open-web egress whose source
-    does not DECLARE the PII egress path. The tool is ABSENT rather than
-    served unenforced. An open_web entry is honoured only when its source
+    not declare, a server-scoped tool on a source that declares no
+    discovery, a server-scoped tool the startup discovery did not serve,
+    a required scope (the enforcement lands with the identity slice), a
+    write without an approval (the approval pause is the only write
+    path — ADR agentic-006 §3), an approval entry on a source that
+    declares no approval fact (the route exists only on the sources that
+    declare it — elsewhere the entry would register UNMARKED), and an
+    open-web egress whose source does
+    not DECLARE the PII egress path. The tool is ABSENT
+    rather than served unenforced. A server-scoped entry is honoured only
+    on a source that declares the discovery AND only for a tool that
+    discovery SERVED; an open_web entry is honoured only when its source
     declares that path (the adapter carries the Server-Side Tools rule);
     a source that declares none is refused here, and an UNDECLARED source
     takes the undeclared-source refusal above.
@@ -263,14 +316,31 @@ def _refusal(
             f"(declared: {', '.join(sorted(served_names))})"
         )
     if entry.server is not None or entry.tool is not None:
-        return "it is a server-scoped tool: no MCP source is deployed yet"
+        if entry.source not in server_scoped_sources:
+            return "it is a server-scoped tool: no MCP source is deployed yet"
+        if entry.server is not None and ENV_SAFE_SERVER_NAME.fullmatch(entry.server) is None:
+            return (
+                f"its server name {entry.server!r} carries characters outside [A-Za-z0-9_]: the URL knob "
+                "derivation AGENT_MCP_SERVER_<SERVER>_URL cannot express it"
+            )
+        if entry.name not in served_names[entry.source]:
+            return (
+                f"it names server {entry.server!r} / tool {entry.tool!r}, which the source's startup "
+                "discovery did not serve"
+            )
     if entry.scopes:
         return (
             f"it requires scopes ({', '.join(entry.scopes)}): the identity slice that enforces them "
             "has not landed, and a scope that reads as enforced would be a lie"
         )
-    if entry.risk == RISK_WRITE or entry.requires_approval:
-        return "it is a write or an approval tool: no approval path is deployed yet"
+    if entry.risk == RISK_WRITE and not entry.requires_approval:
+        return "it is a write without an approval: no write reaches a tool outside the approval pause"
+    if entry.requires_approval and entry.source not in approval_capable_sources:
+        return (
+            f"its source {entry.source!r} does not carry the approval fact: the approval route exists "
+            "only on the sources that declare it, and an approval entry elsewhere would register "
+            "unmarked and dispatch unapproved"
+        )
     if entry.egress == EGRESS_OPEN_WEB and entry.source not in egress_capable_sources:
         return (
             "it has an open-web egress and its source declares no PII egress path: "

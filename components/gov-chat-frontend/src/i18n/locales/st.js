@@ -1437,6 +1437,13 @@ export default {
         }
       }
     },
+    agentPause: {
+      title: 'Ho hlokahala kgetho ea hau',
+      approve: 'Amohela',
+      decline: 'Hana',
+      decisionFailed: 'Kgetho e sa romelloa. Ka kopo leka hape.',
+      decisionInProgress: 'Kgetho e sa ntse e rekota — leka hape ka nako e tlatsa.'
+    },
     newChatTitle: 'Qala Moqoqo o Motjha',
     exportChat: 'Ntshetsa Moqoqo Kantle',
     exportFilename: 'Lebitso la Faele',

@@ -1,0 +1,109 @@
+# GENIE.AI mock scheduler — fully pinned dependency tree.
+#
+# Every version is pinned (not just the top-level one) for reproducibility:
+# an image built today and one built next month resolve the same tree. The
+# licence evidence lives with the agent-service tree the mock's dependencies
+# share (mcp's tree): docs/dependencies/agent-service-dependency-evidence.json
+# covers that shared tree. A dedicated evidence file for the mock is a named
+# follow-up. Regenerate with:
+#
+#   uv pip compile <top-level pins> --python-version 3.11
+#
+# The top-level intent (ONE direct dependency — the mock is a sovereign
+# component: the agent-service's heavier tree never leaks into this image):
+#
+#   mcp — the MCP SDK; the MCPServer over Streamable HTTP and the four
+#         scheduler tools. Everything below rides mcp's own transitive
+#         tree: the serving stack (uvicorn, starlette, sse-starlette,
+#         python-multipart), its HTTP clients (httpx2/httpcore2 — SEPARATE
+#         distributions from httpx/httpcore), the auth/session pieces
+#         (pyjwt -> cryptography, truststore, jsonschema), the typed
+#         schema (pydantic, mcp-types) and opentelemetry-api.
+mcp==2.3.0
+
+annotated-types==0.8.0
+    # via pydantic
+anyio==4.16.0
+    # via
+    #   httpx2
+    #   mcp
+    #   sse-starlette
+    #   starlette
+attrs==26.1.0
+    # via
+    #   jsonschema
+    #   referencing
+cffi==2.1.1
+    # via cryptography
+click==8.5.1
+    # via uvicorn
+cryptography==50.0.2
+    # via pyjwt
+h11==0.16.0
+    # via
+    #   httpcore2
+    #   uvicorn
+httpcore2==2.16.2
+    # via httpx2
+httpx2==2.16.2
+    # via mcp
+idna==3.20
+    # via
+    #   anyio
+    #   httpx2
+jsonschema==4.26.0
+    # via mcp
+jsonschema-specifications==2025.9.1
+    # via jsonschema
+mcp-types==2.3.0
+    # via mcp
+opentelemetry-api==1.45.2
+    # via mcp
+pycparser==3.12
+    # via cffi
+pydantic==2.14.4
+    # via
+    #   mcp
+    #   mcp-types
+pydantic-core==2.50.5
+    # via pydantic
+pyjwt==2.15.1
+    # via mcp
+python-multipart==0.0.34
+    # via mcp
+referencing==0.37.0
+    # via
+    #   jsonschema
+    #   jsonschema-specifications
+rpds-py==2026.9.1
+    # via
+    #   jsonschema
+    #   referencing
+sse-starlette==3.7.1
+    # via mcp
+starlette==1.10.0
+    # via
+    #   mcp
+    #   sse-starlette
+truststore==0.10.5
+    # via
+    #   httpcore2
+    #   httpx2
+typing-extensions==4.16.0
+    # via
+    #   anyio
+    #   httpx2
+    #   mcp
+    #   mcp-types
+    #   opentelemetry-api
+    #   pydantic
+    #   pydantic-core
+    #   referencing
+    #   starlette
+    #   typing-inspection
+typing-inspection==0.4.5
+    # via
+    #   mcp
+    #   pydantic
+uvicorn==0.52.1
+    # via mcp

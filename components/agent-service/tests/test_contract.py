@@ -35,6 +35,7 @@ from capabilities.contract import (
     SearchKnowledgeInput,
     SearchKnowledgeResult,
     TransientError,
+    byte_truncate,
     is_compatible,
 )
 
@@ -648,3 +649,18 @@ def test_every_semantic_change_is_declared_breaking():
     assert "changing the carrier, the retry rule or the fallback rule of an outcome code" in breaking
     assert "changing the carrier or the semantics of a limit declaration" in breaking
     assert "changing the identity a provenance variant carries" in breaking
+
+
+def test_the_byte_cut_never_splits_a_code_point():
+    """``byte_truncate`` counts UTF-8 BYTES and never returns a dangling
+    partial character: a multibyte string cut mid-code-point drops the
+    incomplete tail (``decode(..., "ignore")``), so the result always
+    decodes cleanly and stays inside the byte limit. The clamp tests at
+    the executors exercise ASCII payloads — this edge is the helper's own."""
+    text = "é" * 100  # 2 bytes per char: 200 bytes total
+    cut = byte_truncate(text, 51)
+    assert len(cut.encode("utf-8")) <= 51
+    cut.encode("utf-8").decode("utf-8")  # raises when a code point is split
+    assert cut == "é" * 25  # 25 chars = 50 bytes; the 51st byte dangles, dropped
+    # under the limit the text returns verbatim — no cut, no surprise
+    assert byte_truncate(text, 200) == text

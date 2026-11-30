@@ -1106,6 +1106,13 @@ const Map<String, dynamic> enLocale = {
         },
       },
     },
+    "agentPause": {
+      "title": "The assistant needs your input to continue:",
+      "approve": "Approve",
+      "decline": "Decline",
+      "decisionFailed":
+          "The decision could not be delivered. Please try again.",
+    },
     "contextPrefix": "Context:",
     "removeContext": "Remove Context",
     "dialogs": {

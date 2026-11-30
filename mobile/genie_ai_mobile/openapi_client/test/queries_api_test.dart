@@ -35,6 +35,15 @@ void main() {
       // TODO
     });
 
+    // Decide a paused agent turn
+    //
+    // Records the caller's decision on the pause the turn persisted and starts the resumed run, relaying its SSE stream back as the response — the resumed run IS the response body, rendered by the same client machinery a normal streamed answer uses. 
+    //
+    //Future<String> apiQueriesQueryIdAgentPausePauseIdDecisionPost(String queryId, String pauseId, ApiQueriesQueryIdAgentPausePauseIdDecisionPostRequest apiQueriesQueryIdAgentPausePauseIdDecisionPostRequest) async
+    test('test apiQueriesQueryIdAgentPausePauseIdDecisionPost', () async {
+      // TODO
+    });
+
     // Mark query as answered
     //
     // Marks a query as answered and updates response time

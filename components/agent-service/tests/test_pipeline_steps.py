@@ -6,20 +6,45 @@ non-answered outcome raises (the runner's failure contract applies), and a
 direct step is plain code wrapped as an executor (ADR agentic-006 §5.2)."""
 
 import asyncio
+import json
 from dataclasses import replace
+from functools import partial
+from types import SimpleNamespace
 
 import pytest
-from conftest import run_budget
+from conftest import (
+    PAUSE_SECRET,
+    FakeConceptSource,
+    FakeMetadataSource,
+    ScriptedLoopModel,
+    document_source_factory,
+    fake_port,
+    orchestrator_config,
+    run_budget,
+)
 
 from agent.budget import RunBudgetMonitor
 from agent.cancellation import CancellationToken
+from agent.continuation import PauseDecision, ResumeBody, parse_continuation
 from agent.events import EventEmitter
 from agent.loop import AgentLoop
-from agent.registry import ToolDefinition, ToolRegistry
-from agent.runtime import OUTCOME_ERROR, RunResult, build_run_inputs
-from capabilities.model import ModelTurn
-from pipelines.base import StepBudget, StepSpec
-from pipelines.steps import run_agent_step, run_fanout_step
+from agent.orchestrator import AgentRunRequest, RequestOrchestrator
+from agent.registry import ApprovalRequired, ToolDefinition, ToolRegistry
+from agent.runtime import OUTCOME_ERROR, OUTCOME_PAUSED, RunResult, build_run_inputs
+from agent.sources import McpToolBinding, McpToolSource
+from capabilities.contract import CallerContext
+from capabilities.model import ModelTurn, ToolCallRequest
+from lane import AdmissionLane
+from pipelines.base import (
+    PAUSE_SLOT_MARKER,
+    PAUSE_STEP_KIND,
+    PauseSpec,
+    PipelineSpec,
+    StepBudget,
+    StepSpec,
+)
+from pipelines.driver import PipelineDriver, build_executors
+from pipelines.steps import run_agent_step, run_fanout_step, run_pause_step
 
 
 class ScriptedModel:
@@ -354,5 +379,554 @@ def test_the_plan_step_carries_the_conversation_turns():
         seen.clear()
         await run_agent_step(base, spec, ToolRegistry(), model, None, instruction="SEARCH", question="q")
         assert seen["turns"] == []
+
+    asyncio.run(_scenario())
+
+
+# ---------------------------------------------------------------------
+# The pause step (§5.4 input kind): a declared input pause through the
+# ONE mint/emit home
+# ---------------------------------------------------------------------
+
+
+def _pause_probe_pipeline():
+    """The probe pipeline (find → pause): the pause's options callable
+    parses the slot ids out of the find step's JSON output — the errand's
+    declared shape (§5.6), kept minimal here."""
+    find_output = json.dumps(["s1", "s2"])
+
+    def slot_options(prior_outputs):
+        return tuple(json.loads(prior_outputs.get("find") or "[]"))
+
+    def binder(base_inputs, model_client, verifier, scoped):
+        async def run_find(spec, step_input):
+            return await run_agent_step(
+                base_inputs,
+                spec,
+                scoped[spec.name],
+                model_client,
+                verifier,
+                instruction="FIND",
+                question=step_input["question"],
+            )
+
+        return {"agent": run_find}
+
+    return (
+        PipelineSpec(
+            name="pause_probe",
+            binder=binder,
+            steps=(
+                StepSpec(
+                    name="find",
+                    kind="agent",
+                    tools=(),
+                    required=True,
+                    budget=StepBudget(max_model_calls=1, wall_clock_share=0.1),
+                ),
+                StepSpec(
+                    name="ask",
+                    kind=PAUSE_STEP_KIND,
+                    tools=(),
+                    required=True,
+                    budget=StepBudget(max_model_calls=0, wall_clock_share=0.1),
+                    pause=PauseSpec(
+                        tool="scheduler.book_slot",
+                        template={"slot_id": PAUSE_SLOT_MARKER, "patient_name": "Ann"},
+                        options=slot_options,
+                        label="book a slot",
+                    ),
+                ),
+            ),
+        ),
+        find_output,
+    )
+
+
+def test_the_pause_step_raises_the_input_trigger_and_cancels_without_emitting():
+    """§5.4 input kind: the pause step evaluates the options callable
+    against the prior steps' outputs, cancels the run's token and raises
+    the SAME trigger the approval interception raises — carrying the
+    input metadata beside the call as written (the slot marker still
+    unfilled; the fill happens at resume via ``arguments_for``). The
+    executor emits NOTHING: the step pair is the runner's, the pause pair
+    is the orchestrator's (C4)."""
+
+    async def _scenario():
+        seen: dict = {}
+
+        def slot_options(prior_outputs):
+            seen["prior"] = dict(prior_outputs)
+            return tuple(json.loads(prior_outputs["find"]))
+
+        events = []
+        base = replace(
+            _base_inputs(ScriptedModel([])),
+            emitter=EventEmitter(run_id="run-pause", sink=events.append),
+            token=CancellationToken(),
+        )
+        spec = StepSpec(
+            name="ask",
+            kind=PAUSE_STEP_KIND,
+            tools=(),
+            required=True,
+            budget=StepBudget(max_model_calls=0, wall_clock_share=0.1),
+            pause=PauseSpec(
+                tool="scheduler.book_slot",
+                template={"slot_id": PAUSE_SLOT_MARKER, "patient_name": "Ann"},
+                options=slot_options,
+                label="book a slot",
+            ),
+        )
+        with pytest.raises(ApprovalRequired) as triggered:
+            await run_pause_step(base, spec, prior_outputs={"find": '["s1", "s2"]'})
+        paused = triggered.value
+        assert paused.name == "scheduler.book_slot"
+        assert paused.arguments == {"slot_id": "{slot}", "patient_name": "Ann"}
+        assert paused.kind == "input"
+        assert paused.options == ("s1", "s2")
+        assert paused.template_slot == "slot_id"
+        assert paused.label == "book a slot"
+        assert seen["prior"] == {"find": '["s1", "s2"]'}
+        assert base.token.cancelled
+        assert events == []  # the executor emits nothing (C4)
+
+    asyncio.run(_scenario())
+
+
+def test_the_pause_step_refuses_a_template_without_exactly_one_slot_marker():
+    """ONE template value is the slot marker: zero markers means the
+    decision has nothing to fill (the call would dispatch half-written);
+    several markers means one decision fills two arguments. Either is a
+    declaration error the pause step refuses — never a silent call."""
+
+    async def _scenario():
+        base = _base_inputs(ScriptedModel([]))
+        spec = StepSpec(
+            name="ask",
+            kind=PAUSE_STEP_KIND,
+            tools=(),
+            required=True,
+            budget=StepBudget(max_model_calls=0, wall_clock_share=0.1),
+            pause=PauseSpec(
+                tool="scheduler.book_slot",
+                template={"patient_name": "Ann"},
+                options=lambda prior_outputs: (),
+                label="book a slot",
+            ),
+        )
+        with pytest.raises(RuntimeError, match="slot marker"):
+            await run_pause_step(base, spec, prior_outputs={})
+
+    asyncio.run(_scenario())
+
+
+def test_a_pause_step_whose_options_evaluate_to_empty_refuses_at_pause():
+    """The GENERIC step's guard beside the errand's own parse refusal: a
+    PauseSpec whose options callable returns the EMPTY tuple pauses with
+    zero options — no decision could ever satisfy it and the continuation
+    would strand. The step refuses at pause time with the declaration-
+    style error instead of raising the trigger. The empty-set raise fires
+    BEFORE the token is cancelled and the trigger raised."""
+    events = []
+    base = replace(
+        _base_inputs(ScriptedModel([])),
+        emitter=EventEmitter(run_id="run-empty", sink=events.append),
+        token=CancellationToken(),
+    )
+    spec = StepSpec(
+        name="ask",
+        kind=PAUSE_STEP_KIND,
+        tools=(),
+        required=True,
+        budget=StepBudget(max_model_calls=0, wall_clock_share=0.1),
+        pause=PauseSpec(
+            tool="scheduler.book_slot",
+            template={"slot_id": PAUSE_SLOT_MARKER, "patient_name": "Ann"},
+            options=lambda prior_outputs: (),
+            label="book a slot",
+        ),
+    )
+    with pytest.raises(RuntimeError, match="empty"):
+        # A trigger raised here instead would surface as ApprovalRequired
+        # — the raises above refuse it: the guard fires, never the pause.
+        asyncio.run(run_pause_step(base, spec, prior_outputs={"find": "[]"}))
+    assert not base.token.cancelled  # the refusal precedes the cancellation
+    assert events == []
+
+
+def test_a_pause_step_pipeline_ends_the_segment_paused_through_the_driver():
+    """ADR agentic-006 §5: the declared input pause is the SEGMENT
+    outcome — the runner dispatches the pause kind to the pause executor,
+    the step pair lands with the ``paused`` status, and the paused
+    RunResult carries the call as written, the resume position, the input
+    metadata and the finished steps' outputs (the mint channel) — never
+    the OUTCOME_ERROR a required-step failure takes, and never a pause
+    event (the runner emits only the step pair — C4)."""
+
+    async def _scenario():
+        pipeline, find_output = _pause_probe_pipeline()
+        events = []
+        model = ScriptedModel([ModelTurn(content=find_output, tool_calls=(), prompt_tokens=10, completion_tokens=5)])
+        base = replace(_base_inputs(model), emitter=EventEmitter(run_id="run-p", sink=events.append))
+        executors = build_executors(pipeline, base, model, None, ToolRegistry())
+        driver = PipelineDriver(pipeline, executors)
+        result = await driver.run(
+            SimpleNamespace(monitor=base.monitor, token=base.token, emitter=base.emitter, question="q")
+        )
+        assert result.outcome == OUTCOME_PAUSED
+        assert result.pending_calls == (("scheduler.book_slot", {"slot_id": "{slot}", "patient_name": "Ann"}),)
+        assert result.paused.step_index == 1  # the SECOND step paused
+        assert result.paused.kind == "input"
+        assert result.paused.options == ("s1", "s2")
+        assert result.paused.template_slot == "slot_id"
+        assert result.paused.label == "book a slot"
+        assert result.paused.step_outputs == (find_output,)
+        statuses = [e.payload["status"] for e in events if e.kind.value == "step_finished"]
+        assert statuses == ["finished", "paused"]
+        assert not {"pause_requested", "run_paused"} & {e.kind.value for e in events}
+
+    asyncio.run(_scenario())
+
+
+def test_a_pause_step_pipeline_pauses_through_the_core_home(tmp_path, monkeypatch):
+    """The FULL input-pause path: the pipeline's pause step ends the
+    segment paused, and the CORE's ONE emit home mints the continuation —
+    kind input, the evaluated options, the slot, the DERIVED idempotency
+    key, the finished steps' outputs — then emits pause_requested and
+    run_paused (terminal), the same home the approval trigger rides."""
+    pipeline, find_output = _pause_probe_pipeline()
+    model = ScriptedLoopModel((ModelTurn(content=find_output, tool_calls=(), prompt_tokens=10, completion_tokens=5),))
+
+    from agent import orchestrator as orchestrator_module
+
+    monkeypatch.setattr(orchestrator_module, "resolve_pipeline", lambda plan: pipeline)
+
+    def port_factory(context, bearer):
+        return fake_port()
+
+    orchestrator = RequestOrchestrator(
+        config=orchestrator_config(),
+        lane=AdmissionLane(1, str(tmp_path)),
+        model_client=model,
+        tool_source_factory=document_source_factory(port_factory),
+        metadata_source=FakeMetadataSource(),
+        concept_source=FakeConceptSource(),
+        approval={},
+    )
+    events = []
+    context = CallerContext(user_id="u-1", authorized_graph_names=("GRAPH",))
+    request = AgentRunRequest(
+        question="book a slot", deadline_ms=5000, context=context, bearer="tok-1", plan="pause_probe"
+    )
+    record = asyncio.run(orchestrator.run(request, sink=events.append))
+
+    assert record.outcome == OUTCOME_PAUSED
+    assert record.error is None
+    kinds = [e.kind.value for e in events]
+    assert kinds.count("pause_requested") == 1
+    assert kinds.index("pause_requested") < kinds.index("run_paused")
+    assert kinds[-1] == "run_paused"
+    payload = next(e.payload for e in events if e.kind.value == "pause_requested")
+    assert payload["kind"] == "input"
+    assert payload["options"] == ["s1", "s2"]
+    # The fixture's toolset declares no risk fact: the item carries NO
+    # risk key — the mint never claims a risk nothing declared.
+    assert payload["items"] == [
+        {
+            "tool": "scheduler.book_slot",
+            "label": "book a slot",
+            "argument_summary": '{"slot_id": "{slot}", "patient_name": "Ann"}',
+        }
+    ]
+    continuation = parse_continuation(payload["continuation"], secret=PAUSE_SECRET)
+    assert continuation is not None
+    assert continuation.pipeline == "pause_probe"
+    assert continuation.step_index == 1
+    assert continuation.step_outputs == (find_output,)
+    call = continuation.pending_calls[0]
+    assert call.kind == "input"
+    assert call.tool == "scheduler.book_slot"
+    assert call.arguments == {"slot_id": "{slot}", "patient_name": "Ann"}
+    assert call.options == ("s1", "s2")
+    assert call.template_slot == "slot_id"
+    assert call.label == "book a slot"
+    # The mint derives the carried key with ITS nonce (two pauses over
+    # this turn derive different keys — the pin at the orchestrator and
+    # at the derivation), so the exact value is pinned as the carried 32-hex
+    # form, not recomputed here.
+    assert len(call.idempotency_key) == 32
+
+
+# ---------------------------------------------------------------------
+# The agent step's approval pause: the trigger propagates, never a step
+# failure
+# ---------------------------------------------------------------------
+
+
+class RecordingSchedulerAdapter:
+    """The MCP adapter double: every call recorded with its ``meta``, one
+    canned payload — the loop's interception happens before any call."""
+
+    def __init__(self):
+        self.calls: list[dict] = []
+
+    async def call(self, tool_name, arguments, timeout, *, meta=None):
+        self.calls.append({"tool": tool_name, "arguments": dict(arguments), "meta": meta})
+        return {"ok": True}
+
+
+def _approval_agent_pipeline():
+    """One agent step whose scoped tools carry the approval-marked
+    book_slot: the scripted model calls it and the dispatcher intercepts
+    INSIDE the step's loop run — the pause that must reach the segment
+    outcome, never die as a step failure."""
+    steps = (
+        StepSpec(
+            name="find",
+            kind="agent",
+            tools=("book_slot",),
+            required=True,
+            budget=StepBudget(max_model_calls=1, wall_clock_share=0.1),
+        ),
+    )
+
+    def binder(base_inputs, model_client, verifier, scoped):
+        async def run_find(spec, step_input):
+            return await run_agent_step(
+                base_inputs,
+                spec,
+                scoped[spec.name],
+                model_client,
+                verifier,
+                instruction="BOOK",
+                question=step_input["question"],
+            )
+
+        return {"agent": run_find}
+
+    return PipelineSpec(name="approval_probe", binder=binder, steps=steps)
+
+
+def test_an_agent_step_approval_pause_reaches_the_pause_pair(tmp_path, monkeypatch):
+    """A pipeline agent step whose scoped registry carries an
+    approval-marked tool ends the segment PAUSED: the loop's interception
+    (the run outcome ``paused``) is re-raised as the SAME trigger the
+    dispatcher raises, so the runner converts it — this step's index and
+    the finished outputs are the runner's to add — and the CORE mints the
+    continuation and emits the pair. The pending call is never lost to a
+    step failure: the stream carries the pause pair and a MINTABLE
+    continuation, never run_error."""
+
+    async def _scenario():
+        pipeline = _approval_agent_pipeline()
+        adapter = RecordingSchedulerAdapter()
+        book_turn = ModelTurn(
+            tool_calls=(ToolCallRequest(call_id="call-1", name="book_slot", arguments={"slot_id": "s9"}),)
+        )
+        model = ScriptedLoopModel((book_turn,))
+
+        from agent import orchestrator as orchestrator_module
+
+        monkeypatch.setattr(orchestrator_module, "resolve_pipeline", lambda plan: pipeline)
+
+        def tool_source_factory(bundle):
+            binding = McpToolBinding(
+                definition=ToolDefinition(name="book_slot", description="d", parameters={"type": "object"}),
+                tool="book_slot",
+                adapter=adapter,
+                requires_approval=True,
+            )
+            build = partial(McpToolSource.from_bundle, lambda: (binding,))
+            return document_source_factory(lambda _context, _bearer: fake_port())(bundle) + build(bundle).tools(
+                bundle.context, bundle.bearer
+            )
+
+        orchestrator = RequestOrchestrator(
+            config=orchestrator_config(),
+            lane=AdmissionLane(1, str(tmp_path)),
+            model_client=model,
+            tool_source_factory=tool_source_factory,
+            metadata_source=FakeMetadataSource(),
+            concept_source=FakeConceptSource(),
+            approval={"book_slot": None},
+        )
+        events = []
+        context = CallerContext(user_id="u-1", authorized_graph_names=("GRAPH",))
+        request = AgentRunRequest(
+            question="book slot s9", deadline_ms=5000, context=context, bearer="tok-1", plan="approval_probe"
+        )
+        record = await orchestrator.run(request, sink=events.append)
+
+        assert record.outcome == OUTCOME_PAUSED
+        assert record.error is None
+        assert adapter.calls == []  # the intercepted call never dispatched
+        kinds = [e.kind.value for e in events]
+        assert "run_error" not in kinds
+        assert kinds[-1] == "run_paused"
+        assert kinds.count("pause_requested") == 1
+        statuses = [e.payload["status"] for e in events if e.kind.value == "step_finished"]
+        assert statuses == ["paused"]  # the step's pair carries the additive paused status
+        payload = next(e.payload for e in events if e.kind.value == "pause_requested")
+        assert payload["kind"] == "approval"
+        [item] = payload["items"]
+        assert item["tool"] == "book_slot"
+        continuation = parse_continuation(payload["continuation"], secret=PAUSE_SECRET)
+        assert continuation is not None  # MINTABLE — the resume has everything
+        assert continuation.step_index == 0  # the agent step's index
+        [call] = continuation.pending_calls
+        assert call.kind == "approval"
+        assert call.tool == "book_slot"
+        assert call.arguments == {"slot_id": "s9"}  # the call as written
+
+    asyncio.run(_scenario())
+
+
+# The former pin "a declared slot that names no marker is refused" is gone:
+# PauseSpec carries no slot field anymore — the template's ONE marker key
+# IS the slot (run_pause_step reads the marked key), so a slot/marker
+# disagreement is structurally impossible to declare.
+
+
+# ---------------------------------------------------------------------
+# Consecutive pause steps: the resume advances only past DECIDED pauses
+# ---------------------------------------------------------------------
+
+
+def _two_pause_pipeline():
+    """find → pause1 → pause2: two CONSECUTIVE declared pauses. The first
+    run stops at pause1; the resume of pause1's decision must land pause2
+    (its decision is not in hand) — honest chaining, never a skip."""
+    find_output = json.dumps(["s1", "s2"])
+
+    def slot_options(prior_outputs):
+        return tuple(json.loads(prior_outputs.get("find") or "[]"))
+
+    def binder(base_inputs, model_client, verifier, scoped):
+        async def run_find(spec, step_input):
+            return await run_agent_step(
+                base_inputs,
+                spec,
+                scoped[spec.name],
+                model_client,
+                verifier,
+                instruction="FIND",
+                question=step_input["question"],
+            )
+
+        return {"agent": run_find}
+
+    return (
+        PipelineSpec(
+            name="two_pause_probe",
+            binder=binder,
+            steps=(
+                StepSpec(
+                    name="find",
+                    kind="agent",
+                    tools=(),
+                    required=True,
+                    budget=StepBudget(max_model_calls=1, wall_clock_share=0.1),
+                ),
+                StepSpec(
+                    name="book",
+                    kind=PAUSE_STEP_KIND,
+                    tools=(),
+                    required=True,
+                    budget=StepBudget(max_model_calls=0, wall_clock_share=0.1),
+                    pause=PauseSpec(
+                        tool="scheduler.book_slot",
+                        template={"slot_id": PAUSE_SLOT_MARKER, "patient_name": "Ann"},
+                        options=slot_options,
+                        label="book a slot",
+                    ),
+                ),
+                StepSpec(
+                    name="confirm_pause",
+                    kind=PAUSE_STEP_KIND,
+                    tools=(),
+                    required=True,
+                    budget=StepBudget(max_model_calls=0, wall_clock_share=0.1),
+                    pause=PauseSpec(
+                        tool="scheduler.confirm_slot",
+                        template={"slot_id": PAUSE_SLOT_MARKER},
+                        options=lambda prior_outputs: ("yes", "no"),
+                        label="confirm the slot",
+                    ),
+                ),
+            ),
+        ),
+        find_output,
+    )
+
+
+def test_a_second_consecutive_pause_step_pauses_again_on_the_resume(tmp_path, monkeypatch):
+    """The resume advances past a pause step only when a decision covers
+    its pending call: the decisions correspond to the continuation's
+    pending calls index-wise from the paused step, so the FIRST decided
+    pause advances and the SECOND — no pending call covers it — pauses
+    again with ITS call. A resume that skipped every consecutive pause
+    step would run past a decision nobody made."""
+
+    async def _scenario():
+        pipeline, find_output = _two_pause_pipeline()
+        model = ScriptedLoopModel(
+            (ModelTurn(content=find_output, tool_calls=(), prompt_tokens=10, completion_tokens=5),)
+        )
+
+        from agent import orchestrator as orchestrator_module
+
+        monkeypatch.setattr(orchestrator_module, "resolve_pipeline", lambda plan: pipeline)
+        orchestrator = RequestOrchestrator(
+            config=orchestrator_config(),
+            lane=AdmissionLane(1, str(tmp_path)),
+            model_client=model,
+            tool_source_factory=document_source_factory(lambda _context, _bearer: fake_port()),
+            metadata_source=FakeMetadataSource(),
+            concept_source=FakeConceptSource(),
+            approval={},
+        )
+        context = CallerContext(user_id="u-1", authorized_graph_names=("GRAPH",))
+        first_events: list = []
+        first = await orchestrator.run(
+            AgentRunRequest(
+                question="book a slot", deadline_ms=5000, context=context, bearer="tok-1", plan="two_pause_probe"
+            ),
+            sink=first_events.append,
+        )
+        assert first.outcome == OUTCOME_PAUSED
+        raw = next(e.payload["continuation"] for e in first_events if e.kind.value == "pause_requested")
+        first_continuation = parse_continuation(raw, secret=PAUSE_SECRET)
+        assert first_continuation.step_index == 1  # the FIRST pause step
+
+        resume_events: list = []
+        resumed = await orchestrator.run(
+            AgentRunRequest(
+                question="book a slot",
+                deadline_ms=5000,
+                context=context,
+                bearer="tok-1",
+                plan="two_pause_probe",
+                resume=ResumeBody(continuation=raw, decisions=(PauseDecision(call_index=0, chosen_option="s1"),)),
+            ),
+            sink=resume_events.append,
+        )
+        # MUTATION GATE: a resume that advanced past EVERY consecutive
+        # pause step would run past the undecided second pause (no steps
+        # follow it — the draft is None and the run errors) and red THIS
+        # pin. The honest chain: the second pause lands with ITS call.
+        assert resumed.outcome == OUTCOME_PAUSED
+        payload = next(e.payload for e in resume_events if e.kind.value == "pause_requested")
+        second_continuation = parse_continuation(payload["continuation"], secret=PAUSE_SECRET)
+        assert second_continuation is not None
+        assert second_continuation.step_index == 2  # the SECOND pause step
+        [call] = second_continuation.pending_calls
+        assert call.tool == "scheduler.confirm_slot"
+        assert call.kind == "input"
+        assert call.options == ("yes", "no")
+        # the decision coverage grew: the new continuation carries the FULL
+        # ordered outputs — find's carried output, positionally aligned
+        # (the first pause step itself produced none)
+        assert second_continuation.step_outputs == (find_output, None)
 
     asyncio.run(_scenario())

@@ -1416,6 +1416,13 @@ export default {
         }
       }
     },
+    agentPause: {
+      title: 'قرارك مطلوب',
+      approve: 'موافقة',
+      decline: 'رفض',
+      decisionFailed: 'تعذّر إرسال القرار. يُرجى المحاولة مرة أخرى.',
+      decisionInProgress: 'ما زال تسجيل القرار جارياً — حاول مرة أخرى بعد لحظات.'
+    },
     newChatTitle: 'بدء محادثة جديدة',
     exportChat: 'تصدير المحادثة',
     exportFilename: 'اسم الملف',

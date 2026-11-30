@@ -18,9 +18,16 @@ that runs the tool. WHAT ENFORCES them is the contract's own typed input
 against that model, not against the JSON schema; the schema is the
 DECLARATION the model is told, and the typed input is the ENFORCEMENT. The
 two are kept in step by the equivalence suite, not by one code path.
+
+The approval fact is a REGISTRATION fact: a tool whose call requires
+approval carries it on its ``_RegisteredTool``, so a scoped view — which
+shares the registrations whole — keeps it, and the dispatcher can
+intercept the call before it announces itself. The name's DECLARED risk
+rides the same registration, one fact channel: the pause mint reads it
+off the run's registry.
 """
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -36,6 +43,46 @@ class UnregisteredToolError(RuntimeError):
     def __init__(self, name: str) -> None:
         super().__init__(f"tool {name!r} is not registered; dispatch refused before any resolution")
         self.name = name
+
+
+class ApprovalRequired(BaseException):
+    """The dispatcher intercepted an approved tool: the call never started.
+
+    Raised by :meth:`ToolDispatcher.dispatch` AFTER the budget and token
+    checks and BEFORE the ``tool_call_started`` event — the audit never
+    reads a started without its finished. It is a ``BaseException``, like
+    ``CancelledError``: it must traverse the executor's declared-error
+    handling untouched, because an approval-required call is a run outcome
+    (the pause), never a structured tool result the model reacts to.
+
+    ``name`` is the intercepted tool's registered name; ``arguments`` is
+    the model's call as written — the pending call the pause records.
+
+    This is the ONE trigger shape a pause travels on: the dispatcher's
+    interception is an approval, and a pipeline's declared input pause
+    (``pipelines.steps.run_pause_step``) raises the same exception
+    carrying the input metadata — the kind, the evaluated options, the
+    one template slot the decision fills, the display label — beside the
+    call as written. One trigger, one runner conversion, one mint.
+    """
+
+    def __init__(
+        self,
+        name: str,
+        arguments: dict,
+        *,
+        kind: str = "approval",
+        options: tuple[str, ...] = (),
+        template_slot: str | None = None,
+        label: str | None = None,
+    ) -> None:
+        super().__init__(f"tool {name!r} requires approval; the dispatcher intercepted the call before it started")
+        self.name = name
+        self.arguments = arguments
+        self.kind = kind
+        self.options = tuple(options)
+        self.template_slot = template_slot
+        self.label = label
 
 
 @dataclass(frozen=True)
@@ -63,6 +110,8 @@ class ToolExecutor(Protocol):
 class _RegisteredTool:
     definition: ToolDefinition
     executor: ToolExecutor
+    approval: bool = False
+    risk: str | None = None  # the name's DECLARED risk; None = none declared
 
 
 @dataclass
@@ -78,16 +127,53 @@ class ToolRegistry:
 
     _tools: dict[str, _RegisteredTool] = field(default_factory=dict)
 
-    def register(self, definition: ToolDefinition, executor: ToolExecutor) -> None:
-        """Add one tool; a duplicate name is an authorization ambiguity."""
+    def register(
+        self, definition: ToolDefinition, executor: ToolExecutor, *, approval: bool = False, risk: str | None = None
+    ) -> None:
+        """Add one tool; a duplicate name is an authorization ambiguity.
+
+        ``approval`` is the registration fact the dispatcher reads: a tool
+        registered with it is intercepted before its started event, never
+        dispatched unapproved. ``risk`` is the same binding's DECLARED
+        risk (the name → risk map's value), read back through
+        :meth:`risk_of` — one fact channel beside ``approval``, never a
+        second map."""
         if not isinstance(definition.name, str) or not definition.name:
             raise ValueError("a tool definition needs a non-empty name")
         if definition.name in self._tools:
             raise ValueError(f"tool {definition.name!r} is already registered")
-        self._tools[definition.name] = _RegisteredTool(definition=definition, executor=executor)
+        self._tools[definition.name] = _RegisteredTool(
+            definition=definition, executor=executor, approval=approval, risk=risk
+        )
 
     def names(self) -> tuple[str, ...]:
         return tuple(self._tools)
+
+    def approval_required(self, name: str) -> bool:
+        """Whether THIS name's registration carries the approval fact.
+
+        The fact rides the registration, not a registry-level side set: a
+        scoped view shares the same ``_RegisteredTool`` objects, so the
+        fact survives scoping by construction. A name the registry does
+        not carry answers ``False`` — the dispatch refusal already speaks
+        for those names.
+        """
+        tool = self._tools.get(name)
+        return tool.approval if tool is not None else False
+
+    def risk_of(self, name: str) -> str | None:
+        """The DECLARED risk this name's registration carries (``None``
+        when none was declared, or the registry does not carry the name).
+
+        The risk rides the registration beside the approval fact — a
+        scoped view shares the registrations whole, so scoping carries it
+        mechanically — and the pause mint reads it here, so an input pause
+        on a risk-declared tool mints the TRUE risk. ``None`` mints no
+        risk claim: no claim beats a wrong claim (the emitted item omits
+        the key).
+        """
+        tool = self._tools.get(name)
+        return tool.risk if tool is not None else None
 
     def definitions(self) -> tuple[dict, ...]:
         """The model-facing definitions, in the OpenAI function-tool shape.
@@ -110,30 +196,43 @@ class ToolRegistry:
 
     def scoped(self, names: tuple[str, ...]) -> "ToolRegistry":
         """A filtered view over this registry: only the named tools.
-        The executors are SHARED (a scoped dispatch runs the same code
-        path); an unknown name raises HERE, at assembly — a pipeline
-        naming a tool the registry does not carry is a build failure,
-        never a mid-run refusal."""
+        The registrations are shared WHOLE — the same ``_RegisteredTool``
+        objects, so the executors are shared (a scoped dispatch runs the
+        same code path) and the approval fact rides along mechanically;
+        an unknown name raises HERE, at assembly — a pipeline naming a
+        tool the registry does not carry is a build failure, never a
+        mid-run refusal."""
         unknown = [name for name in names if name not in self._tools]
         if unknown:
             raise UnregisteredToolError(unknown[0])
         return ToolRegistry(_tools={name: self._tools[name] for name in names})
 
     async def dispatch(self, name: str, arguments: dict) -> dict:
-        """Run one registered tool's executor; refuse an unregistered name first.
+        """Run one registered tool's executor; refuse before any resolution.
 
-        The refusal precedes EVERY resolution — argument validation, port
-        access, anything. ``arguments`` is copied so an executor mutating
-        its input cannot reach back into the loop's message list.
+        Two refusals precede EVERY resolution — argument validation, port
+        access, anything: an unregistered name (nothing unregistered is
+        callable), and a registration carrying the approval fact (an
+        approved tool is never dispatched unapproved — the dispatcher
+        intercepts it before its started event; a direct dispatch here is
+        intercepted before the executor either way). ``arguments`` is
+        copied so an executor mutating its input cannot reach back into
+        the loop's message list, and the pending call the refusal carries
+        is exactly the call as written.
         """
         registered = self._tools.get(name)
         if registered is None:
             raise UnregisteredToolError(name)
+        if registered.approval:
+            raise ApprovalRequired(name=name, arguments=dict(arguments))
         result = await registered.executor(dict(arguments))
         return result
 
 
-def build_registry(pairs: Iterable[tuple[ToolDefinition, ToolExecutor]]) -> ToolRegistry:
+def build_registry(
+    pairs: Iterable[tuple[ToolDefinition, ToolExecutor]],
+    approval: Mapping[str, str | None] | None = None,
+) -> ToolRegistry:
     """The registry of one run: the pairs the declared sources offered.
 
     One door, still: every pair goes through :meth:`ToolRegistry.register`,
@@ -144,7 +243,17 @@ def build_registry(pairs: Iterable[tuple[ToolDefinition, ToolExecutor]]) -> Tool
     ``ToolDefinition.parameters`` is a mutable dict — a copy at the door
     means one request cannot mutate what every request is told, and the
     wire stays a plain JSON-serializable dict.
+
+    ``approval`` is the approval fact, threaded from the sources'
+    bindings as ONE map: name → the binding's DECLARED risk (``None`` =
+    none declared). A pair whose name is in the map registers WITH the
+    approval fact — the set survives as :meth:`ToolRegistry.approval_required`
+    — and the risk rides the SAME registration (read back through
+    :meth:`ToolRegistry.risk_of`), so a scoped view carries both facts
+    mechanically. A name in the map without a pair costs nothing —
+    nothing registers for it.
     """
+    marked = approval if approval is not None else {}
     registry = ToolRegistry()
     for definition, executor in pairs:
         copied = ToolDefinition(
@@ -152,5 +261,5 @@ def build_registry(pairs: Iterable[tuple[ToolDefinition, ToolExecutor]]) -> Tool
             description=definition.description,
             parameters=copy.deepcopy(definition.parameters),
         )
-        registry.register(copied, executor)
+        registry.register(copied, executor, approval=definition.name in marked, risk=marked.get(definition.name))
     return registry

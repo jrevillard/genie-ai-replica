@@ -385,6 +385,8 @@ are added).
 | `OKF_TOPIC_LINK_LANES` | `4` | Concurrent assistant calls. |
 | `OKF_TOPIC_LINK_BATCH` | `8` | Concepts per assistant call (prompt size vs call count). |
 | `OKF_TOPIC_LINK_MAX_PER_CONCEPT` | `6` | Links written per page (graph density). |
+| `OKF_TOPIC_LINK_HEARTBEAT_MS` | `10000` | Lease renewal interval of a running topic-link pass. |
+| `OKF_TOPIC_LINK_HEARTBEAT_FRESH_MS` | `60000` | Lease freshness window — how long a pass that died blocks the next start. |
 
 ### Frontmatter suggestion internals
 

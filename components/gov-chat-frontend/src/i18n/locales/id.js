@@ -3071,7 +3071,10 @@ export default {
         progress: 'Menaut silang… {done} dari {total} batch',
         progressIdle: 'Menaut silang… membaca repositori',
         done: '{n} tautan ditambahkan di {c} halaman.',
-        failed: 'Penautan silang gagal: {msg}'
+        failed: 'Penautan silang gagal: {msg}',
+        tally: '{f} batch gagal — {u} konsep tidak punya tautan dari proses ini.',
+        resumed: 'Dilanjutkan — {done} dari {total} batch sudah selesai.',
+        reasked: '{n} batch ditanyakan lagi — repositori berubah selama proses berjalan.'
       },
       action: {
         suggestLinks: 'Suggest links',

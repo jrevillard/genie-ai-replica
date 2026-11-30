@@ -127,6 +127,8 @@ wizard stores the raw import and stalls (the curation call refuses with
 | `OKF_TOPIC_LINK_BATCH` | 8 | concepts per LLM call |
 | `OKF_TOPIC_LINK_LANES` | 4 | parallel batches |
 | `OKF_TOPIC_LINK_MAX_PER_CONCEPT` | 6 | cap on links accepted per concept |
+| `OKF_TOPIC_LINK_HEARTBEAT_MS` | 10000 | lease renewal interval of a running topic-link pass |
+| `OKF_TOPIC_LINK_HEARTBEAT_FRESH_MS` | 60000 | lease freshness window — how long a dead pass blocks the next start |
 
 Batch failures are fail-soft (skipped, import continues); re-running the
 pass on the same repository densifies links.

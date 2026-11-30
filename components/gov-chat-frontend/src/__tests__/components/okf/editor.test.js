@@ -565,6 +565,10 @@ jest.mock('@/services/repoOkfService', () => ({
   __esModule: true,
   default: {
     list: jest.fn().mockResolvedValue([]),
+    // #2193 — the dashboard poll's path: the CONDITIONAL list. It
+    // revalidates (a 304 commits nothing) instead of fetching the whole
+    // list every tick.
+    listConditional: jest.fn().mockResolvedValue({ notModified: true, items: [], validator: 'W/"v1"' }),
     get: jest.fn(),
     getMetrics: jest.fn(),
     // #1577 story 2 — the split dialog's client. Defaults answer a preview
@@ -620,7 +624,7 @@ describe('OkfStudioDashboard — building poll (the 11-hour ghost fix, 2026-09-0
     });
   }
 
-  it('polls the repo list UNCONDITIONALLY while mounted (P0-UX: no gates — cards project the fresh doc each tick)', async () => {
+  it('polls the repo list while mounted (P0-UX: no gates — cards project the fresh doc each tick)', async () => {
     const store = buildStore();
     store.commit('okf/upsertRepo', {
       repo_id: 'r-b',
@@ -631,22 +635,26 @@ describe('OkfStudioDashboard — building poll (the 11-hour ghost fix, 2026-09-0
     const wrapper = mount(OkfStudioDashboard, { global: { plugins: [store] } });
     await jest.advanceTimersByTimeAsync(0); // mounted() fetchRepos
     const repoOkfService = require('@/services/repoOkfService').default;
-    const afterMount = repoOkfService.list.mock.calls.length;
-    expect(afterMount).toBeGreaterThan(0);
-    await jest.advanceTimersByTimeAsync(5000); // tick 1
-    expect(repoOkfService.list.mock.calls.length).toBe(afterMount + 1);
-    await jest.advanceTimersByTimeAsync(5000); // tick 2
-    expect(repoOkfService.list.mock.calls.length).toBe(afterMount + 2);
-    // NO idle state: the poll never gates (David, 2026-09-08) — every
-    // tick fetches, so a transition to done/draining arrives on its own.
+    const afterMount = repoOkfService.listConditional.mock.calls.length;
+    expect(afterMount).toBe(0); // the mount loads; the POLL revalidates
+    // #2193 — the poll REVALIDATES every 20 s (the conditional list), so a
+    // quiet deployment costs a 304 and no commit — and a transition still
+    // arrives on its own.
+    await jest.advanceTimersByTimeAsync(20000); // tick 1
+    expect(repoOkfService.listConditional.mock.calls.length).toBe(afterMount + 1);
+    await jest.advanceTimersByTimeAsync(20000); // tick 2
+    expect(repoOkfService.listConditional.mock.calls.length).toBe(afterMount + 2);
+    // NO idle state: the poll never gates on the store's own freshness
+    // (David, 2026-09-08) — every tick revalidates, so a transition to
+    // done/draining arrives on its own.
     store.commit('okf/upsertRepo', {
       repo_id: 'r-b',
       name: 'Building Repo',
       lifecycle_state: 'register',
       conversion: { status: 'done', stage: 'done' }
     });
-    await jest.advanceTimersByTimeAsync(10000); // two more ticks
-    expect(repoOkfService.list.mock.calls.length).toBe(afterMount + 4);
+    await jest.advanceTimersByTimeAsync(40000); // two more ticks
+    expect(repoOkfService.listConditional.mock.calls.length).toBe(afterMount + 4);
     wrapper.unmount();
   });
 });

@@ -2980,7 +2980,10 @@ export default {
         progress: '正在交叉链接…第 {done} 批，共 {total} 批',
         progressIdle: '正在交叉链接…正在读取仓库',
         done: '已在 {c} 个页面中添加 {n} 条链接。',
-        failed: '交叉链接失败：{msg}'
+        failed: '交叉链接失败：{msg}',
+        tally: '{f} 个批次失败 — 本次运行中有 {u} 个概念没有链接。',
+        resumed: '已续跑 — {total} 个批次中已有 {done} 个完成。',
+        reasked: '{n} 个批次被重新询问 — 运行期间仓库发生了变化。'
       },
       action: {
         suggestLinks: '建议链接',

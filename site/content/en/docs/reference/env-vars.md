@@ -222,6 +222,8 @@ required on the live ROCm venue and are recorded here because they are
 | `OKF_TOPIC_LINK_BATCH` | `8` | Concepts per LLM call — lower it to shorten prompts before raising the timeout |
 | `OKF_TOPIC_LINK_LANES` | `4` | Parallel topic-link batches |
 | `OKF_TOPIC_LINK_MAX_PER_CONCEPT` | `6` | Cap on links accepted per concept (over-cap proposals dropped) |
+| `OKF_TOPIC_LINK_HEARTBEAT_MS` | `10000` | How often a running topic-link pass renews its lease on the repository. The lease stops a second instance from resuming a live run. |
+| `OKF_TOPIC_LINK_HEARTBEAT_FRESH_MS` | `60000` | How long a topic-link lease without a refresh still counts as alive — and therefore how long a run that died waits before the next start may resume it. |
 
 The split-URL Keycloak trio (`KEYCLOAK_DISCOVERY_URL` /
 `KEYCLOAK_JWKS_URL` / `KEYCLOAK_PUBLIC_URL`) applies per service; on the

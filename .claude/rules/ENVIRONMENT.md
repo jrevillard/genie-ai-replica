@@ -169,7 +169,11 @@ the knobs to lower.
   `OKF_TOPIC_LINK_TIMEOUT_MS` (60s default — 7/19 batches exceeded it on
   a 144-concept import), `OKF_TOPIC_LINK_BATCH`, `OKF_TOPIC_LINK_LANES`,
   `OKF_TOPIC_LINK_MAX_PER_CONCEPT`; failures are fail-soft, re-runs
-  densify. Full runbook (role seeding, lifecycle by API, failure-class
+  densify. The topic-link LEASE knobs are `OKF_TOPIC_LINK_HEARTBEAT_MS`
+  (10s — how often a running pass renews its lease on the repository) and
+  `OKF_TOPIC_LINK_HEARTBEAT_FRESH_MS` (60s — how long a lease without a
+  refresh counts as alive, and therefore how long a pass that died blocks the
+  next start). Full runbook (role seeding, lifecycle by API, failure-class
   table): `docs/rocm-venue-okf-runbook.md`.
 - Split / self-signed venues pin `KEYCLOAK_HOSTNAME` to the FULL public
   frontend URL (`https://<domain>:<port>/auth`) — issuer consistency for
@@ -362,3 +366,16 @@ docker compose up -d --force-recreate okf-server pii-service dataprep-arango-ser
 - **The shipped defaults are a floor, not a recommendation.** 4/4 on 24 cores is
   ~18 % utilisation (measured). If you are deploying to a host larger than a
   small VPS, set these deliberately from the table.
+
+## Sizing for large OKF repositories (#2197)
+
+The import and drain lanes above size the INGEST path. The CURATION path has
+its own knobs — the whole-corpus topic-link pass, the gateway proxy buffers,
+and the recall knobs the pass reads — and their table (with the measured
+evidence) lives in its own rule:
+
+→ `.claude/rules/OKF-SIZING.md`
+
+Both are configuration, never source edits: set the variables in `.env`
+(Compose) or as the matching Ansible group var, then recreate the affected
+containers (the values are read once at process start).

@@ -40,8 +40,120 @@ describe('repoOkfService', () => {
       mockGet.mockResolvedValue({ data: [] });
       await repoOkfService.list({ stage: 'all' });
       const url = mockGet.mock.calls[0][0];
-      expect(url).toBe('/okf/repos?lifecycle=all&limit=100');
+      // The FIRST page asks for the catalogue's version (#2193 + #2200):
+      // the server stamps the marker over the WHOLE authorised set as the
+      // response's validator, so the poll's revalidation of this ONE url
+      // answers for every page of the catalogue.
+      expect(url).toBe('/okf/repos?lifecycle=all&limit=100&catalogue_version=1');
       expect(url.startsWith('/api/')).toBe(false);
+    });
+  });
+
+  // #2193 — the CONDITIONAL list. The dashboard polls the repository list
+  // every few seconds; the server answers a matched validator with 304 and
+  // NO body (#2191's explicit conditional GET), so the poll must be able to
+  // (a) send the validator it holds, and (b) treat a 304 as an ANSWER, not
+  // an error — axios rejects anything outside 2xx by default.
+  describe('listConditional (#2193)', () => {
+    it('sends NO validator on the first read, and returns the items + the validator', async () => {
+      mockGet.mockResolvedValue({
+        status: 200,
+        data: { items: [{ repo_id: 'a' }] },
+        headers: { etag: 'W/"abc"' }
+      });
+      const res = await repoOkfService.listConditional({ stage: 'all' });
+      expect(res.notModified).toBe(false);
+      expect(res.items).toEqual([{ repo_id: 'a' }]);
+      expect(res.validator).toBe('W/"abc"');
+      const options = mockGet.mock.calls[0][2];
+      expect(options.headers).toBeUndefined();
+    });
+
+    it('the validator the FIRST answer carried is the one the next read sends', async () => {
+      // The ETag is an HTTP concern, so the HTTP boundary keeps it: the
+      // mount's load primes the poll's revalidation.
+      mockGet.mockResolvedValue({
+        status: 200,
+        data: { items: [{ repo_id: 'a' }] },
+        headers: { etag: 'W/"abc"' }
+      });
+      await repoOkfService.list({ stage: 'all' });
+      mockGet.mockResolvedValue({ status: 304, data: '', headers: {} });
+      const res = await repoOkfService.listConditional({ stage: 'all' });
+      expect(res.notModified).toBe(true);
+      const options = mockGet.mock.calls[1][2];
+      expect(options.headers['If-None-Match']).toBe('W/"abc"');
+    });
+
+    it('a caller that does NOT revalidate sends no validator', async () => {
+      // A store with nothing must not revalidate: a 304 carries no body.
+      mockGet.mockResolvedValue({
+        status: 200,
+        data: { items: [{ repo_id: 'a' }] },
+        headers: { etag: 'W/"abc"' }
+      });
+      await repoOkfService.list({ stage: 'all' });
+      mockGet.mockResolvedValue({ status: 200, data: { items: [] }, headers: { etag: 'W/"abc"' } });
+      await repoOkfService.listConditional({ stage: 'all', revalidate: false });
+      const options = mockGet.mock.calls[1][2];
+      expect(options.headers).toBeUndefined();
+    });
+
+    it('a 304 is RESOLVED, never rejected (axios rejects anything outside 2xx)', async () => {
+      mockGet.mockResolvedValue({ status: 304, data: '', headers: {} });
+      const options = await repoOkfService.listConditional({ stage: 'all' });
+      expect(options).toBeTruthy();
+      const passed = mockGet.mock.calls[0][2];
+      expect(passed.validateStatus(304)).toBe(true);
+      expect(passed.validateStatus(200)).toBe(true);
+      expect(passed.validateStatus(500)).toBe(false);
+    });
+
+    it('the CONTENT HASH: a 200 carrying the same ETag is "not modified"', async () => {
+      // The server's ETag is a hash of the body it sends. The same
+      // validator means the same body — the cards cannot change, so the
+      // caller skips the commit (and the re-render with it).
+      mockGet.mockResolvedValue({
+        status: 200,
+        data: { items: [{ repo_id: 'a' }] },
+        headers: { etag: 'W/"abc"' }
+      });
+      await repoOkfService.list({ stage: 'all' });
+      mockGet.mockResolvedValue({
+        status: 200,
+        data: { items: [{ repo_id: 'a' }] },
+        headers: { etag: 'W/"abc"' }
+      });
+      const res = await repoOkfService.listConditional({ stage: 'all' });
+      expect(res.notModified).toBe(true);
+    });
+
+    it('a 200 with a DIFFERENT ETag is a change', async () => {
+      mockGet.mockResolvedValue({
+        status: 200,
+        data: { items: [{ repo_id: 'a' }] },
+        headers: { etag: 'W/"abc"' }
+      });
+      await repoOkfService.list({ stage: 'all' });
+      mockGet.mockResolvedValue({
+        status: 200,
+        data: { items: [{ repo_id: 'b' }] },
+        headers: { etag: 'W/"def"' }
+      });
+      const res = await repoOkfService.listConditional({ stage: 'all' });
+      expect(res.notModified).toBe(false);
+      expect(res.validator).toBe('W/"def"');
+      expect(res.items).toEqual([{ repo_id: 'b' }]);
+    });
+
+    it('a response with NO ETag is a change, and carries no validator', async () => {
+      // A server that does not stamp a validator answers 200 every time —
+      // the poll must read that as "no idea", not as "unchanged".
+      mockGet.mockResolvedValue({ status: 200, data: { items: [] }, headers: {} });
+      const res = await repoOkfService.listConditional({ stage: 'all' });
+      expect(res.notModified).toBe(false);
+      expect(res.validator).toBeNull();
+      expect(res.items).toEqual([]);
     });
   });
 
@@ -217,6 +329,137 @@ describe('getManifest silence (Story #978 — expected not-settled 404)', () => 
   });
 });
 
+// #2193 + #2200 — the two waves meet on ONE contract: the catalogue.
+// #2200's list() follows the endpoint's cursor, so the catalogue spans
+// PAGES; #2193's poll asks the server one question — "did the catalogue
+// change?" — and the SERVER answers it for the whole set: the first page
+// asks for the catalogue's marker, and the server stamps that marker as
+// the response's validator, so a 304 means "no repository changed", not
+// "page 1 did not change".
+//
+// So the poll is ONE request, a change anywhere is seen, and a catalogue
+// that was never read WHOLE is never certified as "unchanged".
+describe('repoOkfService — the catalogue contract (#2193 + #2200)', () => {
+  beforeEach(() => {
+    mockGet.mockReset();
+    console.warn.mockClear();
+  });
+  afterEach(() => {
+    mockGet.mockReset();
+  });
+
+  const page = (items, next, etag, marker) => ({
+    status: 200,
+    data: { items, next_cursor: next, ...(marker ? { catalogue_version: marker } : {}) },
+    headers: { etag }
+  });
+
+  // The validator is the server's MARKER, and the server stamps it as a
+  // STRONG entity tag (`"<sha512>"`). The fixtures use that form on
+  // purpose: a weak fixture would exercise a tag the marker path never
+  // produces, and a client-side regression that mangled the strong tag
+  // would still pass every pin.
+  it("the poll is ONE request — the first page's validator answers for the catalogue", async () => {
+    mockGet
+      .mockResolvedValueOnce(page([{ repo_id: 'a' }], 'c2', 'W/"p1"', 'v1'))
+      .mockResolvedValueOnce(page([{ repo_id: 'b' }], null, 'W/"p2"'));
+    await repoOkfService.list({ stage: 'all' });
+    expect(mockGet).toHaveBeenCalledTimes(2);
+
+    mockGet.mockResolvedValue({ status: 304, data: '', headers: {} });
+    const res = await repoOkfService.listConditional({ stage: 'all' });
+
+    expect(res.notModified).toBe(true);
+    // ONE revalidation — the FIRST PAGE's url, with the FIRST PAGE's
+    // validator. A poll that walked the chain would cost one request per
+    // page, and a 2,000-repository deployment would pay 21 of them every
+    // twenty seconds.
+    expect(mockGet).toHaveBeenCalledTimes(3);
+    expect(mockGet.mock.calls[2][0]).toBe('/okf/repos?lifecycle=all&limit=100&catalogue_version=1');
+    // The validator round-trips UNCHANGED — the strong tag the server
+    // stamped is the tag the poll sends back.
+    expect(mockGet.mock.calls[2][2].headers['If-None-Match']).toBe('W/"p1"');
+  });
+
+  it('a change hands back the WHOLE catalogue, not the page that changed', async () => {
+    mockGet
+      .mockResolvedValueOnce(page([{ repo_id: 'a' }], 'c2', 'W/"p1"', 'v1'))
+      .mockResolvedValueOnce(page([{ repo_id: 'b' }], null, 'W/"p2"'));
+    await repoOkfService.list({ stage: 'all' });
+
+    // The catalogue changed (the marker moved) → the poll reads it again.
+    // The revalidation ALREADY fetched the first page: it is the walk's
+    // seed, so the change costs ONE request for page 1 (not two) plus the
+    // pages after it.
+    mockGet
+      .mockResolvedValueOnce(page([{ repo_id: 'a' }], 'c2', 'W/"p1-new"', 'v2'))
+      .mockResolvedValueOnce(page([{ repo_id: 'b' }], null, 'W/"p2"'));
+    const res = await repoOkfService.listConditional({ stage: 'all' });
+
+    expect(res.notModified).toBe(false);
+    // The store recomputes its lanes from this list — a partial one would
+    // drop every repository it did not carry.
+    expect(res.items).toEqual([{ repo_id: 'a' }, { repo_id: 'b' }]);
+    // TWO requests for the first read, TWO for the change — and the
+    // change's second request is page 2 (it carries the cursor), never a
+    // second fetch of page 1.
+    expect(mockGet).toHaveBeenCalledTimes(4);
+    expect(mockGet.mock.calls[3][0]).toBe('/okf/repos?lifecycle=all&limit=100&cursor=c2');
+  });
+
+  it('a catalogue that was never read WHOLE is never certified as "unchanged"', async () => {
+    // The first page loads; the second fails. The walk throws, and the
+    // next poll must READ the catalogue rather than certify the partial
+    // state — the defect that made one transient 503 permanent.
+    mockGet
+      .mockResolvedValueOnce(page([{ repo_id: 'a' }], 'c2', 'W/"p1"', 'v1'))
+      .mockRejectedValueOnce(Object.assign(new Error('503'), { status: 503 }));
+    await expect(repoOkfService.list({ stage: 'all' })).rejects.toThrow('503');
+
+    mockGet.mockResolvedValue(page([{ repo_id: 'a' }], null, 'W/"p1"', 'v1'));
+    const res = await repoOkfService.listConditional({ stage: 'all' });
+
+    expect(res.notModified).toBe(false);
+    expect(res.items).toEqual([{ repo_id: 'a' }]);
+  });
+
+  it('a validator that is not an entity tag is never echoed back', async () => {
+    // The server treats "If-None-Match: *" as a match for ANY body — a
+    // wildcard reaching it would make the poll answer 304 forever, with
+    // no error anywhere.
+    mockGet.mockResolvedValue(page([{ repo_id: 'a' }], null, '*'));
+    await repoOkfService.list({ stage: 'all' });
+
+    mockGet.mockResolvedValue(page([{ repo_id: 'a' }], null, '*'));
+    await repoOkfService.listConditional({ stage: 'all' });
+
+    expect(mockGet.mock.calls[1][2].headers).toBeUndefined();
+  });
+
+  it('a cursor that is not a cursor stops the walk loudly', async () => {
+    mockGet.mockResolvedValue(page([{ repo_id: 'a' }], { not: 'a string' }, 'W/"p1"'));
+    const repos = await repoOkfService.list({ stage: 'all' });
+    expect(repos).toEqual([{ repo_id: 'a' }]);
+    expect(console.warn).toHaveBeenCalled();
+    expect(mockGet).toHaveBeenCalledTimes(1);
+  });
+
+  it('a catalogue that continues past the cap is not certified as "unchanged"', async () => {
+    // The cap is a ceiling the operator is told about; the poll must not
+    // answer "unchanged" about a catalogue it did not read to the end.
+    const cap = repoOkfService.LIST_PAGE_CAP;
+    for (let p = 0; p <= cap; p++) {
+      mockGet.mockResolvedValueOnce(page([{ repo_id: `r${p}` }], `c${p + 1}`, `W/"p${p}"`));
+    }
+    mockGet.mockResolvedValueOnce(page([{ repo_id: 'more' }], null, 'W/"probe"'));
+    await repoOkfService.list({ stage: 'all' });
+
+    mockGet.mockResolvedValue(page([{ repo_id: 'r0' }], null, 'W/"p0"'));
+    const res = await repoOkfService.listConditional({ stage: 'all' });
+    expect(res.notModified).toBe(false);
+  });
+});
+
 describe('repoOkfService.list — {items} unwrap (dashboard regression)', () => {
   beforeEach(() => jest.clearAllMocks());
 
@@ -302,13 +545,16 @@ describe('repoOkfService.list — cursor-following (#2200)', () => {
     expect(console.warn).not.toHaveBeenCalled();
   });
 
-  it('a mid-loop failure resolves the pages already in hand (warned, never silent)', async () => {
+  it('a mid-loop failure THROWS — the store must never be handed a partial catalogue', async () => {
+    // The store replaces its lanes with exactly what it is handed, so a
+    // partial catalogue silently drops the repositories it did not carry
+    // — and the poll would then certify that partial catalogue as
+    // "unchanged" forever. An error the operator can see is the honest
+    // outcome; the poll reads the catalogue again on its next tick.
     mockGet
       .mockResolvedValueOnce({ data: { items: [{ repo_id: 'a' }], next_cursor: 'c2' } })
       .mockRejectedValueOnce(Object.assign(new Error('503'), { status: 503 }));
-    const repos = await repoOkfService.list({ stage: 'all' });
-    expect(repos).toEqual([{ repo_id: 'a' }]);
-    expect(console.warn).toHaveBeenCalled();
+    await expect(repoOkfService.list({ stage: 'all' })).rejects.toThrow('503');
   });
 
   it('a first-page failure throws into the caller’s error path (nothing in hand)', async () => {
@@ -376,5 +622,52 @@ describe('repoOkfService.splitPreview / splitConcept (#1577 story 2)', () => {
     expect(mockPost.mock.calls[0][1]).toEqual({});
     expect(mockPost.mock.calls[0][2]).toMatchObject({ silent: true });
     expect(out).toMatchObject({ ok: true, created: 1 });
+  });
+});
+
+// #2192 — the panel's ONE read. Measured 2026-11-26: every AccessPanel
+// mount asked the server the same question about this repository's access
+// through three different doors (the read, the group search, the user
+// search), and each answer cost ~12 Keycloak admin calls. The summary
+// endpoint answers it once.
+describe('repoOkfService.getAccessSummary (#2192)', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it('GETs /okf/repos/:id/access/summary (no /api prefix), encoding the id', async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        restricted: true,
+        required_scopes: ['okf:t:r-1:admin'],
+        users: [{ user_id: 'u1', username: 'alice' }],
+        groups: [{ group_id: 'g1', name: 'curators' }],
+        role_state: { 'okf:t:r-1:read': 'present' },
+        configured: true
+      }
+    });
+    const out = await repoOkfService.getAccessSummary('r/1 x');
+    const url = mockGet.mock.calls[0][0];
+    expect(url).toBe('/okf/repos/r%2F1%20x/access/summary');
+    expect(url.startsWith('/api/')).toBe(false);
+    expect(out).toMatchObject({
+      restricted: true,
+      required_scopes: ['okf:t:r-1:admin'],
+      configured: true
+    });
+    expect(out.users).toEqual([{ user_id: 'u1', username: 'alice' }]);
+    expect(out.groups).toEqual([{ group_id: 'g1', name: 'curators' }]);
+    expect(out.role_state).toEqual({ 'okf:t:r-1:read': 'present' });
+  });
+
+  it('an EMPTY body degrades to the empty shape — the panel never renders undefined', async () => {
+    mockGet.mockResolvedValue({ data: null });
+    const out = await repoOkfService.getAccessSummary('r-1');
+    expect(out).toEqual({
+      restricted: false,
+      required_scopes: [],
+      users: [],
+      groups: [],
+      role_state: {},
+      configured: false
+    });
   });
 });

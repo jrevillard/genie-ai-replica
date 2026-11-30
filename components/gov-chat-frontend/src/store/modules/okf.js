@@ -291,7 +291,23 @@ const mutations = {
   },
   upsertRepo(state, repo) {
     if (!repo || !repo.repo_id) return;
+    const prev = state.reposById[repo.repo_id];
+    // #2227 — a PII scan that COMPLETES changes every concept's pii_state
+    // server-side, so the rows this repository's consumers hold are the
+    // PRE-scan states: the publish banner, the editor's concept list and
+    // the flagged-pages count all read them.
+    //
+    // The TRANSITION is the trigger, never the state: a repository seen
+    // already-scanned for the FIRST time (the editor read its concepts,
+    // then the repos list arrived) must not throw away a list the editor
+    // is showing — that is not a completion, it is the first sighting.
+    const scanCompleted = !!prev && prev.pii_scan_status !== 'complete' && repo.pii_scan_status === 'complete';
     state.reposById = { ...state.reposById, [repo.repo_id]: repo };
+    if (scanCompleted && state.editor.conceptsByRepo[repo.repo_id]) {
+      const next = { ...state.editor.conceptsByRepo };
+      delete next[repo.repo_id];
+      state.editor = { ...state.editor, conceptsByRepo: next };
+    }
   },
   setCrawlConversion(state, { repo_id, name, conversion, file_id }) {
     if (!repo_id) return;

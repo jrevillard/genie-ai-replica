@@ -43,10 +43,7 @@ test.describe('Chatbot — a real answer cites the web through the real agent ch
     // The turn produced content — the raw answer travels in the failure
     // message so an empty or degraded answer stays visible.
     const answer = await getLastBotMessage(page);
-    expect(
-      answer,
-      `the agent produced an answer (raw answer: ${JSON.stringify(answer)})`
-    ).not.toBe('');
+    expect(answer, `the agent produced an answer (raw answer: ${JSON.stringify(answer)})`).not.toBe('');
 
     // The metadata frame rode the turn: the sources section renders.
     await expect(page.locator('[data-testid="answer-sources"]'), 'the metadata frame rode the turn').toBeVisible({
@@ -62,9 +59,8 @@ test.describe('Chatbot — a real answer cites the web through the real agent ch
 
     // The badge is OUR rendering of the entry's source: 'web' marker — the
     // one stable name across runs, asserted on the card the badge lives in.
-    await expect(
-      cards.filter({ hasText: 'WEB' }).first(),
-      'a source card renders under the WEB badge'
-    ).toBeVisible({ timeout: 15000 });
+    await expect(cards.filter({ hasText: 'WEB' }).first(), 'a source card renders under the WEB badge').toBeVisible({
+      timeout: 15000
+    });
   });
 });

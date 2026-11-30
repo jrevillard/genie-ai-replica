@@ -221,12 +221,18 @@ function assertUnderTestInCarrier(repoId, repoName, binding) {
  */
 async function loadSiblingContext(db, underTestId, opts = {}) {
   const scoped = Array.isArray(opts.repoIds) ? opts.repoIds : null;
+  // The bind vars must carry `ids` ONLY when the query text declares @ids
+  // (the scoped scan): ArangoDB strict mode rejects a bound parameter the
+  // query never mentions ("bind parameter 'ids' was not declared"), which
+  // killed every unscoped head-suite generation (demo-caught 2026-11-30).
+  const bindVars = { me: underTestId, cap: SIBLING_CONTEXT_LIMIT };
+  if (scoped) bindVars.ids = scoped;
   const cursor = await db.query(
     'FOR r IN okf_repositories ' +
       (scoped ? 'FILTER r._key IN @ids ' : '') +
       'FILTER r._key != @me FILTER r.head != null ' +
       'SORT r.name LIMIT @cap RETURN { repo_id: r._key, name: r.name, text: r.head.text || "" }',
-    { me: underTestId, cap: SIBLING_CONTEXT_LIMIT, ids: scoped || [] }
+    bindVars
   );
   return cursor.all();
 }

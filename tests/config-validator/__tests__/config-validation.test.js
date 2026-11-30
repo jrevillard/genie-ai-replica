@@ -895,9 +895,7 @@ describe('Configuration Validation Suite', () => {
     test('every sizing knob is documented in the env template with its recommended value', () => {
       const envText = fs.readFileSync(ENV_FILE, 'utf8');
       for (const [name, def] of Object.entries({ ...TOPIC_LINK_KNOBS, ...PROXY_KNOBS })) {
-        expect(envText).toMatch(
-          new RegExp(`^#\\s*${name}=${def.replace(/\./g, '\\.')}\\s*(#.*)?$`, 'm')
-        );
+        expect(envText).toMatch(new RegExp(`^#\\s*${name}=${def.replace(/\./g, '\\.')}\\s*(#.*)?$`, 'm'));
       }
     });
 

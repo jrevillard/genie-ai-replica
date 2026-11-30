@@ -1,4 +1,61 @@
 const axios = require('axios');
+// #2228 — pure-JS charset transcoding (MIT). Optional at runtime: a missing
+// install degrades to utf8 with a warning instead of killing the crawler.
+// Re-resolvable per call (tests mock the module's capabilities).
+function _getIconv() {
+  try {
+    return require('iconv-lite');
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Decode a fetched HTML body honoring the server's charset (#2228).
+ *
+ * Precedence: the Content-Type parameter → an HTML <meta charset> sniffed
+ * from a latin1 rendering of the first 2 KB (latin1 never corrupts the
+ * sniff — a premature utf8 decode of cp1251 bytes would) → UTF-8.
+ * An unknown charset or an absent iconv-lite degrades to UTF-8 with a
+ * warning: never throw into the crawl loop.
+ *
+ * @param {Buffer|Uint8Array} buffer - the RAW response bytes
+ * @param {String} contentType - the response's Content-Type header
+ * @returns {String} the decoded HTML text
+ */
+function decodeHtmlBody(buffer, contentType) {
+  let charset = null;
+  let source = 'default';
+  const headerMatch = /charset=\s*"?([A-Za-z0-9_.:-]+)"?/i.exec(contentType || '');
+  if (headerMatch) {
+    charset = headerMatch[1];
+    source = 'header';
+  }
+  if (!charset) {
+    const head = buffer.slice(0, 2048).toString('latin1');
+    const metaMatch = /<meta[^>]+charset=["']?([A-Za-z0-9_.:-]+)/i.exec(head);
+    if (metaMatch) {
+      charset = metaMatch[1];
+      source = 'meta';
+    }
+  }
+  if (!charset) {
+    charset = 'utf-8';
+  }
+  const iconv = _getIconv();
+  if (!iconv || !iconv.encodingExists(charset)) {
+    logger.warn('crawler.charset_degraded', {
+      requested: charset,
+      fallback: 'utf-8',
+      reason: iconv ? 'unknown charset' : 'iconv-lite absent'
+    });
+    return buffer.toString('utf8');
+  }
+  if (source !== 'default') {
+    logger.info('crawler.charset_used', { charset, source });
+  }
+  return iconv.decode(buffer, charset).toString();
+}
 const cheerio = require('cheerio');
 const { URL: UrlParser } = require('url');
 const http = require('http');
@@ -309,9 +366,14 @@ class Crawler {
         await this._assertResolvableSafe(url);
 
         // nosemgrep: nodejs_scan.javascript-ssrf-rule-node_ssrf
+        // #2228 — fetch BYTES (arraybuffer). A 'text' response is decoded
+        // by axios with responseEncoding (default utf8) and the server's
+        // charset is IGNORED: every windows-1251 byte became U+FFFD before
+        // cheerio ever saw it. The decode happens once, charset-aware, on
+        // the success path below.
         const response = await axios.get(url, {
           headers,
-          responseType: 'text',
+          responseType: 'arraybuffer',
           validateStatus: null,
           timeout: this.timeoutMs,
           maxRedirects: 0,
@@ -341,6 +403,13 @@ class Crawler {
           }
         } else {
           logger.info(`Successfully fetched ${url} with status 200.`);
+          // #2228 — decode the bytes ONCE with the server's charset. Every
+          // downstream consumer (cheerio → turndown → markdown → concepts)
+          // reads response.data as text and is unchanged.
+          response.data = decodeHtmlBody(
+            Buffer.from(response.data),
+            response.headers && response.headers['content-type']
+          );
           this.stats.totalCrawled++; // Count successful fetch
           return response;
         }
@@ -662,3 +731,5 @@ class Crawler {
 }
 
 module.exports = Crawler;
+// #2228 — the charset-aware decoder, exported for its tests.
+module.exports.decodeHtmlBody = decodeHtmlBody;

@@ -290,3 +290,50 @@ describe('repoOkfService.splitPreview / splitConcept (#1577 story 2)', () => {
     expect(out).toMatchObject({ ok: true, created: 1 });
   });
 });
+
+// #2192 — the panel's ONE read. Measured 2026-11-26: every AccessPanel
+// mount asked the server the same question about this repository's access
+// through three different doors (the read, the group search, the user
+// search), and each answer cost ~12 Keycloak admin calls. The summary
+// endpoint answers it once.
+describe('repoOkfService.getAccessSummary (#2192)', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it('GETs /okf/repos/:id/access/summary (no /api prefix), encoding the id', async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        restricted: true,
+        required_scopes: ['okf:t:r-1:admin'],
+        users: [{ user_id: 'u1', username: 'alice' }],
+        groups: [{ group_id: 'g1', name: 'curators' }],
+        role_state: { 'okf:t:r-1:read': 'present' },
+        configured: true
+      }
+    });
+    const out = await repoOkfService.getAccessSummary('r/1 x');
+    const url = mockGet.mock.calls[0][0];
+    expect(url).toBe('/okf/repos/r%2F1%20x/access/summary');
+    expect(url.startsWith('/api/')).toBe(false);
+    expect(out).toMatchObject({
+      restricted: true,
+      required_scopes: ['okf:t:r-1:admin'],
+      configured: true
+    });
+    expect(out.users).toEqual([{ user_id: 'u1', username: 'alice' }]);
+    expect(out.groups).toEqual([{ group_id: 'g1', name: 'curators' }]);
+    expect(out.role_state).toEqual({ 'okf:t:r-1:read': 'present' });
+  });
+
+  it('an EMPTY body degrades to the empty shape — the panel never renders undefined', async () => {
+    mockGet.mockResolvedValue({ data: null });
+    const out = await repoOkfService.getAccessSummary('r-1');
+    expect(out).toEqual({
+      restricted: false,
+      required_scopes: [],
+      users: [],
+      groups: [],
+      role_state: {},
+      configured: false
+    });
+  });
+});

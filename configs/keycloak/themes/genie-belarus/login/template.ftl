@@ -175,7 +175,7 @@
         instead of its own mark. A child theme keeps the plain image.
       -->
       <div id="kc-header-wrapper"
-              class="pf-v5-c-brand"><picture><source srcset="${url.resourcesPath}/img/logo.webp" type="image/webp"><img src="${url.resourcesPath}/img/logo.png" alt="Кветка"></picture></div>
+              class="pf-v5-c-brand"><picture><source srcset="${url.resourcesPath}/img/logo.webp" type="image/webp"><img src="${url.resourcesPath}/img/logo.png" alt="Зорка"></picture></div>
     </header>
     <main class="${properties.kcLoginMain!}">
       <div class="${properties.kcLoginMainHeader!}">

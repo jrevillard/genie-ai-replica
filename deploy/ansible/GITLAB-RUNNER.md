@@ -125,7 +125,34 @@ deploy/ansible/
 
 | Variable | Description |
 |----------|-------------|
-| `gitlab_runner_tokens` | Dict of runner auth tokens keyed by inventory hostname (`glrt-xxx`); one entry per host in `[gitlab_runners]` |
+| `gitlab_runner_tokens` | Dict of runner auth tokens (`glrt-xxx`), keyed by inventory hostname for the legacy shape and by the entry's `token_key` for the multi-instance shape |
+
+### Runner Instances — multi-instance shape (group_vars/gitlab_runners/vars.yml)
+
+One `[[runners]]` section per entry in the host's `config.toml`. The dict is
+keyed by **inventory_hostname** (same pattern as the token vault); the template
+consumes the derived `gitlab_runner_instances` lookup:
+
+```yaml
+gitlab_runner_instances_by_host:
+  genieai-runner:
+    - { name: "genie-ai-runner-cpu", url: "https://opensource.unicc.org", token_key: "genieai-runner" }
+    - { name: "genie-ai-runner-cpu-gitlab-com", url: "https://gitlab.com", token_key: "gitlab-com-cpu" }
+gitlab_runner_instances: "{{ gitlab_runner_instances_by_host[inventory_hostname] | default([], true) }}"
+```
+
+- **Legacy shape** — `gitlab_runner_instances` empty (the role default): one
+  entry is built from `gitlab_url` + `gitlab_runner_tokens[inventory_hostname]`.
+  The rendered `config.toml` is byte-identical to the pre-multi-instance
+  template (gated by a render test).
+- **Missing host key** — a host absent from `gitlab_runner_instances_by_host`
+  fails loudly before any template is written.
+- **Missing token** — the per-instance assert fails on a `token_key` that does
+  not resolve in the vault; it never renders a broken `config.toml`.
+- **Transition** (GitLab.com migration, 2026-11): both hosts serve UNICC AND
+  gitlab.com; `concurrent`/`limit` are daemon-wide and shared across the
+  instances. At cutover, remove the `opensource.unicc.org` entry from each
+  host's list and re-run the playbook.
 
 ### Security (group_vars/gitlab_runners/vars.yml)
 

@@ -3574,6 +3574,17 @@ export default {
       }
     },
     ragas: {
+      repos: {
+        reason: {
+          not_ingested: 'ยังไม่ได้ ingest — เผยแพร่และปล่อยให้การดึงข้อมูลเสร็จสิ้น',
+          not_in_carrier: 'ไม่อยู่ใน carrier ของบริบทนี้'
+        },
+        note: {
+          no_head: 'ยังไม่มี vector head',
+          serving: 'กำลังให้บริการ — ถอนก่อนเพื่อการวัดที่คงที่'
+        },
+        currentUnavailable: 'ไม่สามารถวัดที่เก็บข้อมูลปัจจุบันได้'
+      },
       grounding: {
         note: 'ตรึงคำถามได้ {kept} จาก {requested} — {discarded} ข้อเชื่อมโยงกับคลังเนื้อหาที่ประเมินไม่ได้ (ขอซ้ำ {rounds} รอบ)'
       },

@@ -1158,6 +1158,32 @@ describe('list summary projection (#2191 — 5.2 MB → KB)', () => {
     expect(result.items[0]).toHaveProperty('documents');
     expect(result.items[0]).toHaveProperty('frontmatter');
   });
+
+  // #2202 — the AVAILABILITY verdict on the card. The panel MUST NOT
+  // re-derive it: the server is the authority (it is the one that refuses
+  // an unavailable pick), so the verdict travels with the row.
+  test('the summary card carries the availability verdict (#2202)', async () => {
+    db.query.mockResolvedValue({ all: async () => [seedRow('r1')] });
+    const result = await repoService.list({ projection: 'summary' });
+    const item = result.items[0];
+    expect(item.availability).toBeTruthy();
+    expect(item.availability.repo_id).toBe('r1');
+    // The seeded row carries a head WITHOUT a vector — the head was never
+    // built, so the repository is still MEASURABLE (the corpus build never
+    // reads the head) but the operator is told.
+    expect(item.availability.available).toBe(true);
+    expect(item.availability.reason).toBeNull();
+    expect(item.availability.note).toBe('no_head');
+  });
+
+  test('a drained repository with a BUILT head is available on the card (#2202)', async () => {
+    const row = seedRow('r1');
+    row.head = { version: 'v3', computed_at: 't', vector: [0.1, 0.2] };
+    db.query.mockResolvedValue({ all: async () => [row] });
+    const result = await repoService.list({ projection: 'summary' });
+    expect(result.items[0].availability.available).toBe(true);
+    expect(result.items[0].availability.reason).toBeNull();
+  });
 });
 
 describe('cloneRepository response concept_count (David 2026-09-30)', () => {

@@ -74,6 +74,30 @@ export default {
         0;
       return { version: (ctx && ctx.version) || 1, repos };
     },
+    /**
+     * The CARRIER's repository ids — the repositories a bound context
+     * measures over (#2202).
+     *
+     * The reach facts expose only the COUNT; the PICKER needs the ids to
+     * say "this repository is not in this context's carrier". The server
+     * REPLACES a caller's picks with the carrier's when a context is bound
+     * (the pool is the carrier's — a caller may not widen it), so a pick
+     * outside the carrier is not measured at all: the operator has to be
+     * told, or their extra picks vanish silently.
+     *
+     * The two shapes the carrier really occurs in: a CATALOGUE document
+     * (`resolved.repos`) and a SUITE's frozen snapshot (`repos` flat).
+     *
+     * @param {object} ctx
+     * @returns {string[]}
+     */
+    contextCarrierIds(ctx) {
+      const rows =
+        (ctx && ctx.resolved && Array.isArray(ctx.resolved.repos) && ctx.resolved.repos) ||
+        (ctx && Array.isArray(ctx.repos) && ctx.repos) ||
+        [];
+      return rows.map((r) => (typeof r === 'string' ? r : r && r.repo_id)).filter(Boolean);
+    },
     /** The server's error envelope, mapped to one honest sentence. */
     errorText(err, fallback = 'the request failed') {
       const data = err && err.data;

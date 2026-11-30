@@ -3569,6 +3569,17 @@ export default {
       }
     },
     ragas: {
+      repos: {
+        reason: {
+          not_ingested: 'ingest ndone — a publish ka, drain bɛɛ na',
+          not_in_carrier: 'carrier ena kɔnɔ nɔ ye'
+        },
+        note: {
+          no_head: 'head ndone',
+          serving: 'e serving — tekamiso laata nɔ ye, a retract ka'
+        },
+        currentUnavailable: 'repo tani tehi kene kelen'
+      },
       grounding: {
         note: 'jumee {kept} ka {requested} la khaka di taba — {discarded} ma se ka ke ji bo corpus min be ti taba ({rounds} roundw kura)'
       },

@@ -94,6 +94,8 @@ part 'model/api_queries_get200_response_pagination.dart';
 part 'model/api_queries_get200_response_queries_inner.dart';
 part 'model/api_queries_post_request.dart';
 part 'model/api_queries_post_request_messages_inner.dart';
+part 'model/api_queries_query_id_agent_pause_pause_id_decision_post_request.dart';
+part 'model/api_queries_query_id_agent_pause_pause_id_decision_post_request_decision.dart';
 part 'model/api_queries_query_id_answered_patch200_response.dart';
 part 'model/api_queries_query_id_conversation_post201_response.dart';
 part 'model/api_queries_query_id_feedback_post200_response.dart';

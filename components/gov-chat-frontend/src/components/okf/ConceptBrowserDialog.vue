@@ -169,7 +169,7 @@
 
 <script>
 import MarkdownIt from 'markdown-it';
-import DOMPurify from 'dompurify';
+import { sanitizeOkfHtml } from '../../utils/okfSanitize';
 import translateMixin from '../../mixins/translateMixin';
 import DsDialog from '../ds/Dialog.vue';
 import DsButton from '../ds/Button.vue';
@@ -301,14 +301,7 @@ export default {
       // The OkfMarkdownEditor pipeline: MarkdownIt render + DOMPurify
       // sanitize (html profile). One-shot on selection — no per-keystroke
       // cadence, so the editor's chunked renderer is not needed here.
-      // svg+svgFilters added (Belarus-demo bug 5, 2026-11-30): crawled gov
-      // content legitimately carries inline <svg> (site logos, map glyphs);
-      // the html-only profile silently stripped it to nothing. DOMPurify's
-      // svg profile still removes scripts, foreignObject and event handlers
-      // inside the SVG — it is the sanitizer, not a bypass.
-      return DOMPurify.sanitize(this.md.render(body), {
-        USE_PROFILES: { html: true, svg: true, svgFilters: true }
-      });
+      return sanitizeOkfHtml(this.md.render(body));
     }
   },
   watch: {

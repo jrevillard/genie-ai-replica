@@ -253,11 +253,6 @@
       {{ _fix_payload_prune_expr }}
       -o -print -exec chown -R -h {{ ansible_user }}:{{ ansible_user }} {} +
   tasks:
-    # Images come from GitLab registry; only compose + configs needed on target.
-    # Download individual files via GitLab raw API (reproducible, idempotent).
-    - name: Set raw base URL
-      ansible.builtin.set_fact:
-        _raw_base: "{{ repo_url | regex_replace('\\.git$', '') }}/-/raw/{{ repo_branch }}"
 
     # The prefix chain (deploy_dir → data_dir) is derived ONCE in
     # tasks/compute-ancestors.yml — the intermediate-ancestor handover in
@@ -341,9 +336,13 @@
         owner: "{{ ansible_user }}"
         group: "{{ ansible_user }}"
 
+    # Images come from GitLab registry; only compose + configs needed on target.
+    # Download individual files through the GitLab REST API (reproducible,
+    # idempotent): the web raw path is challenged by the Cloudflare WAF for
+    # non-browser clients, the API is not.
     - name: Download deploy files from GitLab
       ansible.builtin.get_url:
-        url: "{{ _raw_base }}/{{ item.src }}"
+        url: "{{ gitlab_api_base }}/repository/files/{{ item.src | replace('/', '%2F') }}/raw?ref={{ repo_branch }}"
         dest: "{{ item.dest }}"
         force: true
         mode: "{{ item.mode | default('0644') }}"
@@ -369,7 +368,7 @@
 
         - name: Download Grafana dashboards archive
           ansible.builtin.get_url:
-            url: "{{ repo_url | regex_replace('\\.git$', '') }}/-/archive/{{ repo_branch }}/grafana.tar.gz?path=configs/grafana/provisioning"
+            url: "{{ gitlab_api_base }}/repository/archive.tar.gz?sha={{ repo_branch }}&path=configs/grafana/provisioning"
             dest: "/tmp/grafana-dashboards-{{ repo_branch | replace('/', '-') }}.tar.gz"
             force: true
             mode: '0644'

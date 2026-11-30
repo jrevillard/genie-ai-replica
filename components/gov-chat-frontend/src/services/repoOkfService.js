@@ -17,17 +17,266 @@ function notReady(reason) {
   return err;
 }
 
-const repoOkfService = {
-  async list({ stage = 'all' } = {}) {
-    const res = await httpService.get(`/okf/repos?lifecycle=${encodeURIComponent(stage)}`);
+/**
+ * The list endpoint's body → the items it carries.
+ *
+ * The endpoint returns { items: [...], next_cursor } — unwrap it. (Returning
+ * the raw body made the store call .forEach on an object, which threw inside
+ * fetchRepos' try/catch and silently left the dashboard lanes empty:
+ * "Repositories 0" no matter what existed.) The legacy array shape and the
+ * empty answer are the two other shapes it really occurs in.
+ *
+ * ONE unwrapping for both readers of the list (the first load and the
+ * dashboard's conditional poll) — a second copy would drift.
+ */
+function unwrapItems(body) {
+  if (body && Array.isArray(body.items)) return body.items;
+  if (Array.isArray(body)) return body; // legacy array shape
+  return [];
+}
+
+/**
+ * The catalogue's state, per stage (#2193 + #2200).
+ *
+ * ONE entry per stage: the validator (the catalogue's marker, as the
+ * server's ETag), the marker itself (the same value, as the body carried
+ * it), and whether the last read was the WHOLE catalogue.
+ *
+ * The poll revalidates ONE url — the first page's, rebuilt by the ONE url
+ * builder. The server answers it with the catalogue's MARKER as the
+ * validator — a hash over the WHOLE authorised set — so a 304 means "no
+ * repository in the catalogue changed", not "page 1 did not change".
+ *
+ * The state is module state, not store state: the validator is an HTTP
+ * concern (a response header), so the HTTP boundary keeps it — not the
+ * store (whose state can be reset under it) and not the component (whose
+ * lifetime is shorter than the answer's).
+ */
+const listState = new Map();
+
+/**
+ * The entity tag, or null when the response carries none we can echo.
+ *
+ * RFC 9110's entity-tag grammar. A value that does not parse is never
+ * echoed back: the server treats `If-None-Match: *` as a match for ANY
+ * body, so a wildcard reaching it would make the poll answer 304 forever
+ * — and a value carrying CR/LF is a header injection in waiting. Both
+ * browsers and Node refuse such a header, so the safe answer is to treat
+ * the response as carrying no validator at all.
+ */
+const ENTITY_TAG_RE = /^(W\/)?"[\x21\x23-\x7E]*"$/;
+function usableValidator(res) {
+  // axios lower-cases the header names.
+  const raw = (res && res.headers && res.headers.etag) || null;
+  return raw && ENTITY_TAG_RE.test(raw) ? raw : null;
+}
+
+/** The catalogue's marker, as the body carried it. */
+function readMarker(body) {
+  return body && typeof body.catalogue_version === 'string' ? body.catalogue_version : null;
+}
+
+/**
+ * The catalogue's first page — the url BOTH readers use.
+ *
+ * The FIRST page asks for the catalogue's VERSION (catalogue_version=1):
+ * the server stamps the marker over the WHOLE authorised set as the
+ * response's ETag, so the poll's revalidation of this ONE url answers
+ * "did the catalogue change?" for every page of it. The walk's later
+ * pages do not ask — the marker is a property of the catalogue, not of a
+ * page.
+ */
+function catalogueUrl(stage, cursor) {
+  const base = `/okf/repos?lifecycle=${encodeURIComponent(stage)}&limit=100`;
+  return cursor ? `${base}&cursor=${encodeURIComponent(cursor)}` : `${base}&catalogue_version=1`;
+}
+
+/** A cursor the server sent that is not a cursor. */
+const MAX_CURSOR_CHARS = 512;
+function usableCursor(cursor) {
+  return typeof cursor === 'string' && cursor.length > 0 && cursor.length <= MAX_CURSOR_CHARS;
+}
+
+/**
+ * The catalogue walk — the pages, in order (#2200).
+ *
+ * The endpoint pages (server default 50, max 100), so the list follows
+ * `next_cursor` at limit=100 with a hard page cap. Never a silent drop:
+ * the cap warns.
+ *
+ * ONE walk serves both readers of the catalogue — the first load and the
+ * dashboard's conditional poll — so the pages, the unwrapping and the
+ * validator shape cannot drift apart.
+ *
+ * A page that fails mid-walk THROWS. The store replaces its lanes with
+ * exactly what it is handed, so a partial catalogue would silently drop
+ * the repositories it did not carry — and the poll would then certify
+ * that partial catalogue as "unchanged" forever. An error the operator
+ * can see is the honest outcome; the poll re-reads the catalogue on its
+ * next tick and the lanes heal.
+ *
+ * @param {string} stage the lifecycle filter
+ * @param {number} cap the hard page cap (pages of 100)
+ * @param {(url: string) => Promise<any>} readPage reads one page
+ * @param {*} [seed] the FIRST page's response, already in hand
+ * @returns {Promise<{items: Array, first: {validator: string|null, marker: string|null}, exhausted: boolean}>}
+ */
+async function walkCatalogue(stage, cap, readPage, seed) {
+  const items = [];
+  let cursor = null;
+  let first = null;
+  for (let page = 0; page <= cap; page++) {
+    const url = catalogueUrl(stage, cursor);
+    // The seed is the first page, already fetched (the poll's revalidation
+    // brought it): reusing it saves ONE request per change — a change used
+    // to fetch page 1 twice (once to revalidate, once to walk).
+    const res = page === 0 && seed ? seed : await readPage(url);
     const body = res && res.data;
-    // The list endpoint returns { items: [...], next_cursor } — unwrap it.
-    // (Returning the raw body made the store call .forEach on an object,
-    // which threw inside fetchRepos' try/catch and silently left the
-    // dashboard lanes empty: "Repositories 0" no matter what existed.)
-    if (body && Array.isArray(body.items)) return body.items;
-    if (Array.isArray(body)) return body; // legacy array shape
-    return [];
+    const pageItems = unwrapItems(body);
+    if (!first) {
+      first = { validator: usableValidator(res), marker: readMarker(body) };
+    }
+    items.push(...pageItems);
+    if (!body || !body.next_cursor) return { items, first, exhausted: true };
+    cursor = body.next_cursor;
+    if (!usableCursor(cursor)) {
+      // A cursor the server sent that is not a cursor: stop here, loudly.
+      console.warn(`[repoOkfService] the catalogue sent an unusable cursor (${typeof cursor}); the walk stops here`);
+      return { items, first, exhausted: false };
+    }
+  }
+  // Cap hit: probe ONE more page. Items on it mean the catalogue really
+  // continues past the cap — warn (the repos would otherwise vanish from
+  // every list consumer); an empty page was just the exact-multiple
+  // boundary. The probe's page rides along: more data beats less.
+  let exhausted;
+  try {
+    const url = catalogueUrl(stage, cursor);
+    const res = await readPage(url);
+    const body = res && res.data;
+    const more = unwrapItems(body);
+    // The catalogue ends where the probe found nothing AND the server set
+    // no further cursor. Items on the probe page mean it continues.
+    exhausted = (!body || !body.next_cursor) && more.length === 0;
+    if (more.length) {
+      items.push(...more);
+      console.warn(
+        `[repoOkfService] repo list truncated at ${cap + 1} pages (cursor following hit the hard cap); the catalogue continues beyond it`
+      );
+    }
+  } catch (err) {
+    // The probe failed: where the catalogue ends is unknown.
+    exhausted = false;
+    console.warn(
+      `[repoOkfService] repo list hit the ${cap}-page cap; the boundary probe failed (${(err && err.message) || err})`
+    );
+  }
+  return { items, first, exhausted };
+}
+
+const repoOkfService = {
+  // #2200 — the endpoint pages (server default 50, max 100) and the RAGAS
+  // repo picker rendered only the first page: past 50 repositories the
+  // checkboxes silently lost repos. Follow next_cursor at limit=100 (the
+  // okf-server conformance controller's pattern) with a hard page cap.
+  // Never a silent drop: a mid-loop failure resolves the pages already in
+  // hand (warned) — only a FIRST-page failure throws into the caller's
+  // error path; hitting the cap probes one more page, because the server
+  // sets next_cursor on every FULL page and an exact-multiple boundary
+  // would otherwise warn about truncation that is not there.
+  LIST_PAGE_CAP: 20, // pages of 100 → a ~2,000-repo ceiling
+  async list({ stage = 'all', firstPage = null } = {}) {
+    const previous = listState.get(stage);
+    let walked;
+    try {
+      walked = await walkCatalogue(
+        stage,
+        this.LIST_PAGE_CAP,
+        async (url) =>
+          // axios rejects anything outside 2xx by default, so a 304 (which
+          // carries NO body) throws here rather than reading as an empty
+          // catalogue — that would blank the dashboard's lanes.
+          httpService.get(url),
+        firstPage
+      );
+    } catch (err) {
+      // The catalogue could not be read whole: the next poll must try
+      // again, never certify the partial state as "unchanged".
+      listState.set(stage, { ...(previous || {}), trustworthy: false });
+      throw err;
+    }
+    listState.set(stage, {
+      validator: walked.first.validator,
+      marker: walked.first.marker,
+      // The poll may only answer "unchanged" about a catalogue it read
+      // WHOLE — a capped or truncated read is not one.
+      trustworthy: walked.exhausted
+    });
+    return walked.items;
+  },
+
+  /**
+   * The CONDITIONAL list — the dashboard poll's path (#2193).
+   *
+   * ONE request. The first page's validator covers the WHOLE catalogue
+   * (the server stamps the catalogue's marker — a hash over the
+   * authorised set — as that validator), so a 304 means "no repository
+   * changed" — the poll never has to walk the catalogue to know, and a
+   * repository whose state changed on the last page is seen exactly like
+   * one on the first.
+   *
+   * The VALIDATOR is the server's own marker: the same validator means
+   * the same catalogue, so the cards cannot have changed and the caller
+   * can skip the commit (and the re-render with it).
+   *
+   * `revalidate: false` is the CALLER's answer to "do I already have this
+   * list?" — a store with nothing must not revalidate, because a 304
+   * carries no body to show.
+   *
+   * @param {{stage?: string, revalidate?: boolean}} [opts]
+   * @returns {Promise<{notModified: boolean, items: Array, validator: string|null}>}
+   */
+  async listConditional({ stage = 'all', revalidate = true } = {}) {
+    const options = {
+      validateStatus: (status) => (status >= 200 && status < 300) || status === 304
+    };
+    const state = listState.get(stage);
+    // The poll may only answer "unchanged" about a catalogue it read
+    // WHOLE — and only when it holds a validator to revalidate with.
+    const trustworthy = Boolean(state && state.trustworthy);
+    const validator = revalidate && trustworthy ? state.validator : null;
+    const url = catalogueUrl(stage, null);
+    const res = await httpService.get(
+      url,
+      {},
+      validator ? { ...options, headers: { 'If-None-Match': validator } } : { ...options }
+    );
+    const etag = usableValidator(res);
+    // The answer "unchanged" has ONE shape, whatever the reason: a 304, a
+    // response whose validator is the one we sent, or a body whose marker
+    // is the one we hold (a proxy that stripped the header). The validator
+    // handed back is the response's when it carries one, else the one sent.
+    const unchanged = (carried) => ({ notModified: true, items: [], validator: carried });
+    if (res && res.status === 304) {
+      return unchanged(validator || null);
+    }
+    if (validator && etag && etag === validator) {
+      return unchanged(etag);
+    }
+    const marker = readMarker(res && res.data);
+    if (trustworthy && state && state.marker && marker && marker === state.marker) {
+      // The body came without a usable validator (a proxy that strips the
+      // header), but the catalogue's marker is unchanged: the catalogue
+      // did not change.
+      return unchanged(etag || validator || null);
+    }
+    // The catalogue changed — or there was nothing to revalidate. Hand
+    // back the WHOLE catalogue: the store recomputes its lanes from it.
+    // The revalidation ALREADY fetched the first page — it is handed to the
+    // walk as the seed, so a change costs ONE request for page 1 (not two)
+    // plus the pages after it.
+    const items = await this.list({ stage, firstPage: res });
+    return { notModified: false, items, validator: etag || null };
   },
 
   async get(repoId) {
@@ -162,6 +411,27 @@ const repoOkfService = {
       required_scopes: (b && b.required_scopes) || [],
       user_holders: (b && b.user_holders) || [],
       group_holders: (b && b.group_holders) || [],
+      configured: Boolean(b && b.configured)
+    };
+  },
+  /**
+   * The panel's ONE read (#2192) — the holders, the restriction and the
+   * role state in a single answer.
+   *
+   * The panel used to ask for the read, the group search and the user
+   * search on mount, and each asked the server the same question about
+   * this repository's access. One call replaces the first; the other two
+   * now read the server's shared answer.
+   */
+  async getAccessSummary(repoId) {
+    const res = await httpService.get(`/okf/repos/${encodeURIComponent(repoId)}/access/summary`);
+    const b = res && res.data;
+    return {
+      restricted: Boolean(b && b.restricted),
+      required_scopes: (b && b.required_scopes) || [],
+      users: (b && b.users) || [],
+      groups: (b && b.groups) || [],
+      role_state: (b && b.role_state) || {},
       configured: Boolean(b && b.configured)
     };
   },

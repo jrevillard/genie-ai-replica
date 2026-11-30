@@ -2061,6 +2061,16 @@ GENIE_AI_TEMPO_PROXY_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-late
 #   Default: 60 candidate rows in one prompt. A RECALL knob — document it, do
 #   not raise blindly: the cap bounds the prompt, and the prompt is what the
 #   assistant can reason over.
+
+# OKF_TOPIC_LINK_HEARTBEAT_MS=10000
+#   Default: 10000 — how often a running pass renews its LEASE on the
+#   repository. The lease is what stops a second instance from resuming a
+#   live run; raise it to renew less often, lower it to renew more often.
+#   Compose: yes (empty passthrough). Ansible: guarded.
+# OKF_TOPIC_LINK_HEARTBEAT_FRESH_MS=60000
+#   Default: 60000 — how long a lease without a refresh still counts as alive.
+#   This is also how long a run that died has to wait before its lease expires
+#   and the next start may resume it.
 #   Compose: yes (empty passthrough). Ansible: guarded.
 
 # --- okf-server: TEI embedding + the vectorized head (Story 1.7a / 1-8) ---

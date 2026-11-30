@@ -24,6 +24,7 @@
 
 const Joi = require('joi');
 const keycloakAccess = require('../services/keycloak-access-service');
+const holdersService = require('../services/access-holders-service');
 const { parseOkfScope } = require('../services/scope-authz-service');
 const { writeAudit } = require('../services/audit-service');
 const { logger } = require('../shared-lib/logger');
@@ -131,53 +132,67 @@ function requireConfigured() {
   }
 }
 
+/**
+ * The holders of a repository — computed ONCE and shared (#2192).
+ *
+ * The panel's read, the summary and the two pickers' searches all ask the
+ * same question; the memo means the second and third asking cost NOTHING
+ * (measured 2026-11-26: the panel's mount fired ~12 Keycloak admin calls,
+ * every one of them for an answer the first call had already bought).
+ */
+async function holdersFor(repo, configured) {
+  if (!configured) {
+    return { user_holders: [], group_holders: [], role_state: {} };
+  }
+  const holders = await holdersService.holdersFor(repo);
+  return {
+    user_holders: holders.user_holders,
+    group_holders: holders.group_holders,
+    role_state: holders.role_state
+  };
+}
+
 /** GET /:repo_id/access — the panel's read model, computed SERVER-SIDE. */
 async function getAccess(req, res, next) {
   try {
     const repo = await loadRepo(req.params.repo_id);
     const configured = keycloakAccess.isConfigured();
-    const userHolders = [];
-    const groupHolders = [];
-    if (configured) {
-      // Server-side attribute search per level — no realm listing, no cap.
-      for (const level of ['read', 'admin']) {
-        const scope = `okf:t:${repo.repo_id}:${level}`;
-        const users = await keycloakAccess.usersWithAttribute(scope);
-        users.forEach((u) => {
-          const row = userHolders.find((h) => h.user_id === u.id);
-          if (row) row.levels.push(level);
-          else userHolders.push({ user_id: u.id, username: u.username, levels: [level], via: 'user' });
-        });
-      }
-      // Group grants: the two roles named as this repo's scopes.
-      for (const level of ['read', 'admin']) {
-        const scope = `okf:t:${repo.repo_id}:${level}`;
-        let members;
-        try {
-          members = await keycloakAccess.roleMembers(scope);
-        } catch (err) {
-          if (err.statusCode === 404) continue; // role never created — no group grants
-          throw err;
-        }
-        members.groups.forEach((g) => {
-          const row = groupHolders.find((h) => h.group_id === g.id);
-          if (row) row.levels.push(level);
-          else groupHolders.push({ group_id: g.id, name: g.name, levels: [level] });
-        });
-        members.users.forEach((u) => {
-          // direct user-role assignments (not via attribute) count as user holders
-          const row = userHolders.find((h) => h.user_id === u.id);
-          if (row && !row.levels.includes(level)) row.levels.push(level);
-          else if (!row) userHolders.push({ user_id: u.id, username: u.username, levels: [level], via: 'role' });
-        });
-      }
-    }
+    const holders = await holdersFor(repo, configured);
     res.status(200).json({
       repo_id: repo.repo_id,
       restricted: Boolean(repo.acl && repo.acl.restricted),
       required_scopes: (repo.acl && repo.acl.required_scopes) || [],
-      user_holders: userHolders,
-      group_holders: groupHolders,
+      user_holders: holders.user_holders,
+      group_holders: holders.group_holders,
+      role_state: holders.role_state,
+      configured
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * GET /:repo_id/access/summary — the panel's ONE read (#2192).
+ *
+ * The same facts as GET /access, named for the panel: who holds the
+ * access (users, groups) and the ROLE STATE — which of this repository's
+ * two scope roles exist yet. The role state is why the panel's mount used
+ * to cost a dozen Keycloak calls: for a repository with no grant yet
+ * every one of them 404s.
+ */
+async function getAccessSummary(req, res, next) {
+  try {
+    const repo = await loadRepo(req.params.repo_id);
+    const configured = keycloakAccess.isConfigured();
+    const holders = await holdersFor(repo, configured);
+    res.status(200).json({
+      repo_id: repo.repo_id,
+      restricted: Boolean(repo.acl && repo.acl.restricted),
+      required_scopes: (repo.acl && repo.acl.required_scopes) || [],
+      users: holders.user_holders,
+      groups: holders.group_holders,
+      role_state: holders.role_state,
       configured
     });
   } catch (err) {
@@ -196,14 +211,10 @@ async function getAccessUsers(req, res, next) {
     const repo = await loadRepo(req.params.repo_id);
     const q = typeof req.query.q === 'string' ? req.query.q.slice(0, 200) : '';
     // Current query-access holders: attribute grants + direct role grants.
-    const readScope = `okf:t:${repo.repo_id}:read`;
-    const holderIds = new Set();
-    (await keycloakAccess.usersWithAttribute(readScope)).forEach((u) => holderIds.add(u.id));
-    try {
-      (await keycloakAccess.roleMembers(readScope)).users.forEach((u) => holderIds.add(u.id));
-    } catch (err) {
-      if (err.statusCode !== 404) throw err; // role never created — no role grants yet
-    }
+    // #2192 — read from the SHARED holders (the memo), not from a fresh
+    // pair of Keycloak lookups.
+    const readHolders = await holdersService.holdersAtLevel(repo, 'read');
+    const holderIds = new Set(readHolders.users.map((u) => u.id));
     const users = await keycloakAccess.searchUsers(q, 50);
     // Match count for the "select all N matching" action (grant-by-search).
     // Only for a non-empty query — an empty search is the whole realm, and
@@ -229,12 +240,9 @@ async function getAccessGroups(req, res, next) {
     const repo = await loadRepo(req.params.repo_id);
     const q = typeof req.query.q === 'string' ? req.query.q.slice(0, 200) : '';
     const groups = await keycloakAccess.searchGroups(q, 50);
-    const holderNames = new Set();
-    try {
-      (await keycloakAccess.roleMembers(`okf:t:${repo.repo_id}:read`)).groups.forEach((g) => holderNames.add(g.name));
-    } catch (err) {
-      if (err.statusCode !== 404) throw err; // role never created — no group grants yet
-    }
+    // #2192 — the holder names come from the SHARED holders (the memo).
+    const readHolders = await holdersService.holdersAtLevel(repo, 'read');
+    const holderNames = new Set(readHolders.groups.map((g) => g.name));
     res.status(200).json({
       repo_id: repo.repo_id,
       q,
@@ -331,6 +339,7 @@ async function grantAccess(req, res, next) {
         }
       }
       await Promise.all(Array.from({ length: Math.min(5, users.length) }, worker));
+      holdersService.invalidate(repo.repo_id); // the holders changed
       await audit('repo.access.grant', req, repo.repo_id, {
         query: body.query,
         matched: users.length,
@@ -356,6 +365,7 @@ async function grantAccess(req, res, next) {
       await keycloakAccess.setUserScopes(user, nextScopes);
       granted.push(username);
     }
+    holdersService.invalidate(repo.repo_id); // the holders changed
     await audit('repo.access.grant', req, repo.repo_id, { usernames: granted, missing, level, scope });
     res.status(missing.length && !granted.length ? 404 : 200).json({
       ok: granted.length > 0,
@@ -389,6 +399,7 @@ async function revokeAccess(req, res, next) {
       await keycloakAccess.setUserScopes(user, kept);
       revoked.push(username);
     }
+    holdersService.invalidate(repo.repo_id); // the holders changed
     await audit('repo.access.revoke', req, repo.repo_id, { usernames: revoked, missing });
     res.status(missing.length && !revoked.length ? 404 : 200).json({ ok: revoked.length > 0, revoked, missing });
   } catch (err) {
@@ -406,6 +417,7 @@ async function grantGroupAccess(req, res, next) {
     const role = await keycloakAccess.ensureRole(scope);
     const grp = await keycloakAccess.ensureGroup(group);
     await keycloakAccess.setGroupRole(grp, role, true);
+    holdersService.invalidate(repo.repo_id); // the holders changed
     await audit('repo.access.grant_group', req, repo.repo_id, { group, level, scope });
     res.status(200).json({ ok: true, group, level, scope, note: 'effective at each member next login' });
   } catch (err) {
@@ -449,6 +461,7 @@ async function revokeGroupAccess(req, res, next) {
       await keycloakAccess.setGroupRole(grp, role, false);
       removed.push(lv);
     }
+    holdersService.invalidate(repo.repo_id); // the holders changed
     await audit('repo.access.revoke_group', req, repo.repo_id, { group, levels: removed });
     res.status(200).json({ ok: removed.length > 0, group, removed });
   } catch (err) {
@@ -458,6 +471,7 @@ async function revokeGroupAccess(req, res, next) {
 
 module.exports = {
   getAccess,
+  getAccessSummary,
   getAccessUsers,
   getAccessGroups,
   putAccess,

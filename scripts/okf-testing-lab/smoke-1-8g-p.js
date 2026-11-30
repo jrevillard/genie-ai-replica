@@ -27,6 +27,14 @@
  *       born-right channel), not only in the derived links[] column
  *   R8  re-running writes NOTHING new (idempotency, live)
  *   R9  no self-loops and no dangling targets per check-okf-repo.js's rules
+ *   R10 the fail-soft tally rides the job record (batches_failed,
+ *       concepts_unlinked) — a skipped batch is never silent (#2196)
+ *   R11 the completion audit row ('repo.topic_links.complete') exists and
+ *       carries the same tally the job record does (#2196)
+ *
+ * The RESUME (a run interrupted mid-pass) has its own harness — it has to
+ * KILL the service to be a proof at all:
+ *   node scripts/okf-testing-lab/smoke-1-8g-p-resume.js <repo_id>
  *
  * Usage (from the build tree, which holds .env):
  *   node scripts/okf-testing-lab/smoke-1-8g-p.js <repo_id> [--write]
@@ -40,7 +48,12 @@
  */
 
 const fs = require('fs');
-const https = require('http');
+// The module was named `https` but required 'http' — harmless inside the
+// container (the smoke runs over plain HTTP there), and a plain-HTTP request
+// to an HTTPS port when the harness runs from the HOST (the keycloak answers
+// "the plain HTTP request was sent to HTTPS port").
+const http = require('http');
+const https = require('https');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..', '..');
@@ -90,7 +103,7 @@ const check = (id, ok, detail) => {
 function req(method, url, { token, form, json } = {}) {
   return new Promise((res, rej) => {
     const u = new URL(url);
-    const lib = u.protocol === 'https:' ? https : require('http');
+    const lib = u.protocol === 'https:' ? https : http;
     const body = form ? new URLSearchParams(form).toString() : json ? JSON.stringify(json) : null;
     const r = lib.request(
       {
@@ -246,7 +259,7 @@ async function editorGraph(repoId, token) {
   check(
     'R3',
     !!run && run.written > 0,
-    `written=${run && run.written} of proposed=${run && run.proposed} (kept=${run && run.kept}, already_linked=${run && run.already_linked}, failures=${run && run.failures})`
+    `written=${run && run.written} of proposed=${run && run.proposed} (kept=${run && run.kept}, already_linked=${run && run.already_linked}, batches_failed=${run && run.batches_failed}, concepts_unlinked=${run && run.concepts_unlinked})`
   );
   if (run && run.error) console.log(`  run.error: ${run.error}`);
 
@@ -292,6 +305,52 @@ async function editorGraph(repoId, token) {
     sampled > 0 && withFm === sampled,
     `${withFm}/${sampled} sampled sources carry frontmatter.links[] (the born-right channel)`
   );
+
+  // ── #2196 — the fail-soft tally and the completion evidence ───────────────
+  // A batch that failed or came back unparseable is SKIPPED (fail-soft), and
+  // the concepts in it end the run with no link. The run must SAY so — the
+  // job record carries the tally, and the completion audit row is the
+  // evidence. A silent skip is the defect this wave exists to kill.
+  console.log('\nR10/R11 — the fail-soft tally and the completion audit row');
+  check(
+    'R10-tally',
+    !!run && typeof run.batches_failed === 'number' && typeof run.concepts_unlinked === 'number',
+    `job record carries the tally: batches_failed=${run && run.batches_failed}, concepts_unlinked=${run && run.concepts_unlinked}`
+  );
+  check(
+    'R10-consistent',
+    !!run && run.concepts_unlinked === 0 && run.batches_failed === 0,
+    `a clean run reports no skips (batches_failed=${run && run.batches_failed}, concepts_unlinked=${run && run.concepts_unlinked}) — a run that skipped batches MUST report them`
+  );
+  const logsResp = await req('GET', `${API}/api/okf/repos/${REPO}/logs?limit=50`, { token: T });
+  const logsBody = j(logsResp);
+  const logRows = Array.isArray(logsBody && logsBody.logs) ? logsBody.logs : [];
+  const completeRows = logRows.filter((l) => l && l.action === 'repo.topic_links.complete');
+  check(
+    'R11-audit',
+    completeRows.length >= 1,
+    `the completion audit row exists (${completeRows.length} row(s) of action 'repo.topic_links.complete' among ${logRows.length} repo log rows)`
+  );
+  const completion = completeRows[0];
+  if (completion) {
+    const d = completion.details || {};
+    console.log(`  completion row: ${completion.description}`);
+    console.log(
+      `    details: batches_total=${d.batches_total} batches_done=${d.batches_done} batches_failed=${d.batches_failed} concepts_unlinked=${d.concepts_unlinked} batches_skipped=${d.batches_skipped} written=${d.written} concepts_linked=${d.concepts_linked}`
+    );
+    check(
+      'R11-tally',
+      typeof d.batches_failed === 'number' &&
+        typeof d.concepts_unlinked === 'number' &&
+        typeof d.batches_total === 'number',
+      `the audit row carries the tally (batches_failed=${d.batches_failed}, concepts_unlinked=${d.concepts_unlinked})`
+    );
+    check(
+      'R11-written',
+      d.written === (run && run.written),
+      `the audit row and the job record agree on the written count (row=${d.written}, record=${run && run.written})`
+    );
+  }
 
   if (DO_SECOND_PASS) {
     // The real invariant is NOT "a second run writes nothing" — the assistant

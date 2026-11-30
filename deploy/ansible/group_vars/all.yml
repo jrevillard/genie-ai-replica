@@ -89,6 +89,15 @@ grafana_alert_email: ""
 # =============================================================================
 repo_url: https://opensource.unicc.org/un/itu/genie-ai.git
 repo_branch: main
+# Repository CONTENT is fetched through the GitLab REST API, never through the
+# web paths (/-/raw, /-/archive): the Cloudflare WAF challenges those for every
+# non-browser client (403 + challenge page), and ansible.builtin.get_url is
+# such a client. /api/v4/ is not challenged.
+# The project path is URL-encoded — a literal "/" would be read as a route
+# separator, so "un/itu/genie-ai" has to become "un%2Fitu%2Fgenie-ai".
+gitlab_api_host: "{{ repo_url | regex_replace('^(https?://[^/]+).*$', '\\1') }}"
+gitlab_api_project: "{{ repo_url | regex_replace('^https?://[^/]+/', '') | regex_replace('\\.git$', '') | replace('/', '%2F') }}"
+gitlab_api_base: "{{ gitlab_api_host }}/api/v4/projects/{{ gitlab_api_project }}"
 
 # =============================================================================
 # API GATEWAY (defaults)

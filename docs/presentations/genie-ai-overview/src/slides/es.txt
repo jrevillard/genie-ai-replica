@@ -1,8 +1,8 @@
 # El reto de los servicios públicos|00:00–05:00
 @cover|¿Qué conocimiento da forma a una respuesta de IA?|+light
-? Recorrido de GENIE.AI · Sesión informativa para el sector público
-Una plataforma de software de código abierto para los servicios públicos, desde el documento fuente hasta el sistema que responde a la pregunta.
-! GENIE.AI es una plataforma de software de código abierto para los servicios públicos. Este recorrido sigue una pregunta —qué documentos debe presentar una persona para renovar un permiso— desde la respuesta en pantalla hasta el servicio, las fuentes de conocimiento y la infraestructura que la hicieron posible. Explica tanto el valor de la plataforma para los servicios públicos como su funcionamiento. El permiso, la guía y las instrucciones son ficticios: sirven para explicar la plataforma y no constituyen asesoramiento sobre políticas públicas. La última diapositiva deja tiempo para preguntas.
+? Recorrido de GENIE.AI · Presentación para el sector público
+Una plataforma de software libre para servicios públicos, seguida a través de la renovación de un permiso por un ciudadano: la respuesta, la cita y la regla que cambia.
+! GENIE.AI es una plataforma de software libre para servicios públicos, y este recorrido sigue una sola pregunta —qué documentos debe llevar un ciudadano para renovar un permiso— desde la respuesta que aparece en pantalla hasta el servicio, el conocimiento y la infraestructura que la produjeron. La plataforma se dirige a quienes necesitan tanto su valor para los servicios públicos como su funcionamiento. El permiso, su guía, su oficina de renovación y las instrucciones que los acompañan son ficticios: sirven para explicar la plataforma, no para asesorar sobre políticas públicas. La diapositiva final deja tiempo para las preguntas.
 
 @chat|Una pregunta. Una respuesta que se puede verificar.|+light
 ? ESCENARIO ILUSTRATIVO · RENOVACIÓN DE PERMISOS
@@ -13,42 +13,42 @@ La fuente|Guía de renovación del permiso · secciones 2 y 3. Esta guía fictic
 ! La pregunta, la respuesta y la fuente aparecen juntas en la diapositiva; ese es precisamente el propósito. Una respuesta que muestra sus fuentes se puede verificar. Antes de utilizarla en una oficina real, el funcionario comprueba el fragmento citado en la guía vigente, confirma que se aplica a su jurisdicción y verifica si la norma ha cambiado. El permiso, la guía y las instrucciones son ficticios: sirven para explicar la plataforma, no para asesorar sobre políticas públicas.
 
 @spread|El conocimiento local cambia el servicio.|+light
-? EL RETO DE LOS SERVICIOS PÚBLICOS
-Lo que el modelo ya sabe|Un modelo general puede explicar qué suele significar una renovación de permiso y ayudar a redactar una respuesta clara.
-Lo que sabe la institución|La autoridad local sabe qué formulario corresponde, qué justificantes acepta y quién publica los cambios.
-Lo que necesita el usuario|Una respuesta fiable para su jurisdicción, con información suficiente para verificarla o cuestionarla.
-! Una explicación fluida y convincente no garantiza que la respuesta sea válida hoy en una jurisdicción concreta. Un modelo general ayuda a redactarla, pero los requisitos locales deben proceder de las fuentes que mantiene actualizadas la institución. Cuando cambia una norma, los conocimientos y su proceso de publicación deben reflejar ese cambio en el servicio. De ahí surge la primera pregunta de diseño: ¿quién es responsable de la fuente y cómo se comunica el cambio a los usuarios?
+? EL RETO DEL SERVICIO PÚBLICO · LA RENOVACIÓN DEL PERMISOS
+Lo que el modelo ya sabe|Un modelo general dice «su permiso y un justificante de domicilio reciente» — y puede añadir un formulario que esta ventanilla nunca pide, lo que obliga al ciudadano a volver a ella dos veces.
+Lo que la institución sabe|La oficina de renovación sabe qué formulario se pide en ventanilla y qué antigüedad admite para un justificante de domicilio.
+Lo que necesita el usuario|Una respuesta para esta jurisdicción, con el fragmento que permite comprobarla.
+! Una explicación fluida y plausible no es lo mismo que una respuesta que hoy se aplique a una jurisdicción concreta. Un modelo general puede ayudar a formular una respuesta; los requisitos locales deben salir de las fuentes que la institución mantiene al día. Aquí la diferencia es concreta: la respuesta general pide un justificante de domicilio reciente y añade un formulario que la ventanilla nunca pide, y el ciudadano tiene que volver una segunda vez. La oficina de renovación sabe qué formulario se pide y qué antigüedad admite para un justificante, y el fragmento que sostiene la respuesta debe salir de la fuente que la institución mantiene al día. Cuando la política cambia, el conocimiento y su proceso de publicación deben llevar ese cambio hasta el servicio. La primera pregunta de diseño se deriva de esto: ¿quién posee la fuente y cómo llega un cambio a los usuarios?
 
 # El servicio que usa la gente|05:00–13:00
 @spread|Una misma plataforma puede apoyar muchos servicios públicos.|+light
-Para la ciudadanía|Explique un trámite, indique el formulario adecuado o dirija a la persona a la oficina responsable de su solicitud.
-Para el personal de atención al público|Encuentre procedimientos oficiales y sus excepciones entre documentos que, de otro modo, habría que consultar por separado.
-Para los equipos de servicio|Mantengan los conocimientos actualizados en un solo lugar y pónganlos a disposición de varios canales o aplicaciones, según las reglas de acceso correspondientes.
-! El ejemplo de la renovación muestra por qué una misma plataforma puede atender a distintos públicos. Una persona puede necesitar orientación en lenguaje claro; un agente de atención al público, el mismo procedimiento oficial y material adicional al que tenga permiso para acceder. El canal y los permisos determinan la experiencia: el ejemplo no implica que todos los usuarios reciban la misma información.
+Para los ciudadanos|Explicar un trámite, señalar el formulario correcto y —una vez dada la respuesta— abrir el calendario de citas de la oficina de renovación.
+Para el personal de atención al público|Encontrar el procedimiento oficial, las excepciones y las indicaciones internas que la ventanilla necesita, en los documentos que los contienen.
+Para los equipos de servicio|Mantener la guía de renovación una sola vez y servirla al portal, al cliente web y a la aplicación móvil, bajo las reglas de acceso aplicables.
+! El ejemplo de la renovación muestra por qué una misma plataforma puede atender a varios públicos. El ciudadano necesita una guía en lenguaje claro y, después de la respuesta, los horarios de la oficina de renovación. El personal de atención al público necesita el mismo procedimiento público más el material al que tiene acceso autorizado: aquí, las indicaciones internas de la ventanilla. El equipo de servicio mantiene la guía una vez y la sirve en varios canales. El canal y los permisos moldean la experiencia: el ejemplo no significa que todos los usuarios reciban el mismo conocimiento.
 ~ itu|welcome
 
 @surfaces|Los mismos conocimientos están disponibles en la web y en el móvil.
-? VISTAS ILUSTRATIVAS DE LA INTERFAZ
-Web · Vue 3|Consulte las respuestas en tiempo real y los documentos relacionados; envíe comentarios y conserve o exporte la conversación.
-Móvil · Flutter|Consulte las respuestas en tiempo real y los documentos relacionados en Android e iOS. Retome sesiones y comparta conversaciones en PDF.
+? VISTAS ILUSTRATIVAS DE LA INTERFAZ · LA RENOVACIÓN DEL PERMISOS
+Web · Vue 3|El ciudadano pregunta «¿Qué documentos debo llevar?» y lee la respuesta con su fuente; los horarios de la oficina de renovación aparecen en la misma conversación.
+Móvil · Flutter|La misma conversación en un teléfono: la respuesta, los documentos relacionados y la tarjeta de cita para confirmar o rechazar.
 = El idioma, la identidad visual y las acciones disponibles dependen de la configuración del servicio.
-! Los clientes web y móvil dan acceso a los mismos conocimientos y ofrecen acciones conocidas: hacer una pregunta, leer la respuesta, consultar los documentos relacionados y volver a una conversación. Las pantallas ilustran una posible experiencia; no prometen que todos los despliegues tengan el mismo diseño o las mismas funciones. Lo importante es que, según la configuración del servicio, se puedan consultar las fuentes desde distintos canales.
+! Los mismos conocimientos llegan al cliente web y al cliente móvil, con elementos familiares en ambos: hacer una pregunta, leer la respuesta, consultar los documentos relacionados, volver a una conversación. En el ejemplo de la renovación, la conversación tiene tres momentos: la respuesta y su fuente, los dos horarios de la oficina de renovación y la tarjeta donde el ciudadano confirma la cita. Las pantallas ilustran la experiencia en lugar de prometer la misma disposición o las mismas funciones en todos los despliegues. La continuidad útil es que las respuestas pueden exponer la información de la fuente de un canal a otro, según la configuración del servicio.
 ~ web|mobile
 
 @rail|Una institución puede adaptar el asistente a sus servicios.|+light
-Identidad visual e idioma|Personalice la apariencia de la web y seleccione los idiomas activos de la interfaz. La página de inicio de sesión de Keycloak tiene su propio tema.
-Conocimientos|Seleccione documentos, o un repositorio OKF cuyos conocimientos se preparan antes de indexarlos. Restrinja los repositorios sensibles y conceda los permisos de lectura necesarios.
-Modelo y búsqueda|Seleccione modelos compatibles y ajuste el motor de búsqueda, la reordenación de resultados y las instrucciones del modelo. Valide los resultados con preguntas representativas.
-! Algunas decisiones son visibles y otras se toman entre bastidores. La identidad visual y los idiomas activos definen la experiencia de entrada; los documentos, los modelos y la búsqueda determinan qué puede responder el asistente; las reglas de identidad y acceso determinan qué puede consultar cada persona. Reutilizar la aplicación no elimina las decisiones locales: cada servicio debe seleccionar sus contenidos, definir los permisos, preparar preguntas representativas y validar los resultados.
+Identidad visual e idioma|El nombre de la oficina de renovación en la página de inicio de sesión, y los idiomas que atiende la ventanilla, en la interfaz y en el propio tema de Keycloak.
+Conocimiento|La guía de renovación como documento, o como repositorio OKF curado antes de indexarlo; las indicaciones internas en su propio repositorio restringido.
+Modelo y búsqueda|El modelo que redacta la respuesta, y la búsqueda ajustada con la pregunta de referencia «¿Qué documentos debo llevar?».
+! Algunas decisiones se ven y otras no. La identidad visual y los idiomas disponibles de la interfaz determinan cómo se conoce el servicio: aquí, el nombre de la oficina de renovación y los idiomas que atiende su ventanilla. La elección de documentos, modelos y búsqueda determina lo que puede responder: la guía, el modelo y los ajustes de búsqueda se ajustan con la pregunta de referencia de la renovación. Las reglas de identidad y acceso determinan qué puede recuperar cada persona. Reutilizar la aplicación no elimina las decisiones locales: un servicio nuevo siempre necesita su propio contenido, su política de acceso, sus preguntas representativas y su validación.
 ~ branding|locale|models|authz
 
 @flow|Varias formas de integrar GENIE.AI en un ecosistema existente.|+light
-? CUATRO PUNTOS DE INTEGRACIÓN
-Sus aplicaciones|Un portal público o una aplicación para el personal llama a la API del asistente y muestra la respuesta con sus fuentes en sus propias páginas, como hacen las aplicaciones web y móviles.
-Su inicio de sesión|Los usuarios inician sesión con el proveedor de identidad de su institución. La plataforma confía en él, y cada solicitud lleva los roles del usuario.
-Sus documentos|Los documentos existentes llegan a la base de conocimiento a través de las API de documentos o del panel: carga, indexación y búsqueda, en los formatos de oficina habituales.
-Sus modelos|Los servicios de modelo pueden ejecutarse en los hosts GPU de la institución o detrás de una API GPU dedicada.
-! Cuatro formas de entrar en un ecosistema existente, una por tarjeta. Un portal público o una aplicación para el personal llama a la API del asistente y presenta la respuesta por sí misma; los clientes web y móviles son clientes de esa misma API. Los usuarios conservan la identidad que ya tienen: el servicio de inicio de sesión de la plataforma (Keycloak) hace de intermediario del proveedor de la institución y emite el token que presentan las aplicaciones, y los roles de ese token deciden qué puede leer cada solicitud. Los documentos ya publicados llegan a la base de conocimiento a través de las API de documentos o del panel. Los servicios de modelo pueden ejecutarse en los hosts GPU de la institución o detrás de una API GPU que esta controla. El organismo que integra sigue siendo responsable de su lógica de aplicación y de cualquier decisión que tome a partir de una respuesta.
+? CUATRO PUNTOS DE INTEGRACIÓN · LA RENOVACIÓN DEL PERMISOS
+Sus aplicaciones|El portal de renovación llama a la API del asistente y muestra la respuesta con sus fuentes dentro de sus propias páginas, como hacen las aplicaciones web y móvil.
+Su acceso|El ciudadano y el personal de la ventanilla inician sesión con el proveedor de identidad de la institución. La plataforma confía en él, y cada solicitud lleva los roles del usuario.
+Sus documentos|La guía de renovación y las indicaciones internas llegan a la base de conocimiento por las API de documentos o por el panel: carga, indexación y búsqueda, en los formatos habituales de oficina.
+Sus modelos|El modelo que redacta la respuesta de la renovación puede ejecutarse en los servidores GPU de la institución o detrás de una API GPU dedicada.
+! Cuatro entradas en un ecosistema existente, una por tarjeta. El portal de renovación llama a la API del asistente y presenta él mismo la respuesta; los clientes web y móvil son clientes de esa misma API. Los usuarios conservan la identidad que ya tienen: el servicio de inicio de sesión de la plataforma (Keycloak) intermedia con el proveedor de la institución y emite el token que presentan las aplicaciones, y los roles de ese token deciden qué puede leer cada solicitud: la guía pública para el ciudadano, las indicaciones internas para el personal que ha recibido una autorización. Los documentos ya publicados llegan a la base de conocimiento por las API de documentos o por el panel. Los servicios de modelo pueden ejecutarse en los servidores GPU de la institución o detrás de una API GPU que ella controla. El organismo integrador sigue siendo responsable de la lógica de sus aplicaciones y de cualquier decisión que tome a partir de la respuesta.
 ~ api|idp|ingest|gpu
 
 @field|El mismo software puede atender necesidades locales muy distintas.|+light
@@ -69,20 +69,20 @@ Ajustes de despliegue|Límites de carga y análisis antivirus. Tamaño y solapam
 ~ ingest|uploadFormats|ingestPipeline
 
 @flow|Siga una pregunta por el flujo RAG.|+light
-? RETRIEVAL-AUGMENTED GENERATION (RAG)
-Pregunta|El servidor de Node.js acepta la pregunta autenticada. OPEA ChatQnA coordina las llamadas al modelo y al motor de búsqueda.
-Búsqueda|En la pila estándar, TEI calcula la representación vectorial de la pregunta. El motor busca en ArangoDB entre los conocimientos a los que tiene acceso la cuenta.
-Ordenación|El módulo opcional de reordenación de resultados vuelve a puntuar los fragmentos encontrados y puede descartar los menos pertinentes.
-Respuesta|vLLM ejecuta el modelo de lenguaje. La interfaz puede mostrar los documentos fuente incluidos en los metadatos de la respuesta.
-= La búsqueda aporta la información de respaldo. El modelo la convierte en una respuesta.
-! El servidor de aplicaciones recibe la solicitud autenticada y ChatQnA coordina la búsqueda y la generación. La pregunta se convierte en un vector, el motor consulta los conocimientos a los que tiene acceso la cuenta y vLLM genera una respuesta a partir de los fragmentos seleccionados. Los conocimientos publicados ya se indexaron: una pregunta del usuario no inicia una nueva indexación. La línea discontinua indica que la reordenación de resultados es opcional. Los puntos de acceso JSON y Server-Sent Events muestran dos formas de responder; la respuesta transmitida en continuo también incluye metadatos. Si está configurada, la traducción se gestiona al recibir la solicitud y al devolver la respuesta. La idea clave es que el modelo recibe fragmentos seleccionados, no una conexión directa a la base de datos.
+? RETRIEVAL-AUGMENTED GENERATION (RAG) · LA RENOVACIÓN DEL PERMISOS
+Pregunta|La pregunta autenticada del ciudadano entra en el backend de Node.js. OPEA ChatQnA coordina las llamadas al modelo y a la búsqueda.
+Búsqueda|La pregunta se vectoriza, y el recuperador busca en ArangoDB dentro del conocimiento disponible para la cuenta. Vuelve la sección de la guía sobre la renovación.
+Reordenación|La reordenación opcional vuelve a puntuar los fragmentos y coloca el de la renovación por encima de los que tratan de las primeras solicitudes.
+Respuesta|vLLM sirve el modelo de lenguaje. La interfaz puede mostrar la guía como documento fuente de la respuesta.
+= La búsqueda aporta las pruebas. La generación las convierte en una respuesta.
+! El backend acepta la solicitud autenticada, ChatQnA coordina la búsqueda y la generación, la pregunta se vectoriza, el recuperador busca en el conocimiento que la cuenta puede usar, y vLLM genera a partir de los fragmentos seleccionados. En el ejemplo de la renovación, la pregunta es «¿Qué documentos debo llevar para renovar mi permiso?», y el fragmento que la responde viene de la sección de la guía sobre la renovación; la reordenación, cuando está habilitada, lo coloca por encima de los fragmentos que mencionan el mismo permiso pero responden a otra pregunta. El conocimiento publicado ya está indexado: una consulta de un usuario no es una nueva operación de indexación. La línea de puntos muestra que la reordenación es opcional. Los puntos de conexión JSON y Server-Sent Events muestran dos estilos de respuesta, y el que transmite en flujo lleva además los metadatos de la respuesta. La traducción, cuando está configurada, se resuelve en los extremos de la solicitud y de la respuesta. El punto central: el modelo recibe pruebas seleccionadas, no una conexión directa a la base de datos.
 ~ architecture|rag|generation
 
 @rail|La búsqueda híbrida combina el significado con los términos exactos.
-Búsqueda BM25|Ordena las coincidencias léxicas, como el número de un formulario o el nombre exacto de un procedimiento. GENIE.AI combina las clasificaciones vectorial y léxica.
-Búsqueda vectorial|Encuentra fragmentos de significado parecido, aunque cambien las palabras: «renovar mi permiso» y «prorrogar su vigencia», por ejemplo.
-Expansión de grafo|El recorrido opcional del grafo añade fragmentos relacionados. La búsqueda queda limitada a los conocimientos accesibles para la cuenta.
-! Para responder a la pregunta sobre la renovación, conviene combinar dos señales. La búsqueda vectorial encuentra fragmentos con un significado parecido, aunque usen otras palabras; BM25 destaca términos exactos, como el nombre de un formulario o el número de un procedimiento. GENIE.AI combina ambos tipos de clasificación y la expansión opcional del grafo añade información relacionada. Ninguna señal garantiza por sí sola una respuesta correcta: los fragmentos encontrados deben responder a la solicitud y estar dentro de los permisos del usuario.
+Búsqueda BM25|Clasifica las coincidencias léxicas: el número de formulario REN-3 y la expresión exacta «justificante de domicilio» se encuentran palabra por palabra.
+Búsqueda vectorial|Encuentra fragmentos con significados relacionados, como «renovar mi permiso» y «ampliar su vigencia», que no comparten ninguna palabra.
+Expansión por grafo|El recorrido opcional por el grafo añade el fragmento enlazado sobre el procedimiento de renovación. La selección de candidatos sigue sujeta al conocimiento disponible para la cuenta.
+! La pregunta de la renovación reúne dos señales útiles. El número de formulario y la expresión «justificante de domicilio» se encuentran palabra por palabra; la búsqueda vectorial encuentra fragmentos con un significado relacionado aunque las palabras sean distintas, de modo que «renovar mi permiso» llega a «ampliar la vigencia del permiso». GENIE.AI combina la clasificación léxica y la vectorial, y la expansión opcional por grafo añade el material enlazado sobre el procedimiento de renovación. Ninguna señal por sí sola garantiza una respuesta correcta: los fragmentos recuperados deben seguir correspondiendo a la solicitud y a los permisos del usuario.
 ~ retrieval|authz
 
 @rank|La reordenación de resultados opcional cambia el orden de los fragmentos que recibe el modelo.
@@ -94,112 +94,112 @@ Información general sobre el permiso|Explica el servicio y ofrece datos de cont
 ~ rag|rerank
 
 @document|El modelo redacta la respuesta a partir de los fragmentos seleccionados.
-Preparar el contexto|ChatQnA reúne la pregunta, los fragmentos seleccionados y las instrucciones del asistente.
-Generar y transmitir|En la pila de referencia, vLLM ejecuta el modelo de lenguaje. El servidor puede transmitir la respuesta y sus metadatos.
-Verificar las fuentes|La interfaz puede mostrar los documentos fuente devueltos. Compruebe que el fragmento citado respalda la afirmación concreta y sigue vigente.
-! ChatQnA reúne la pregunta, los fragmentos seleccionados y las instrucciones del asistente; el servicio de generación configurado redacta la respuesta. La interfaz puede mostrar los documentos fuente incluidos en los metadatos para que el usuario consulte el fragmento correspondiente. Que aparezca una cita no demuestra por sí solo que la respuesta sea correcta: el texto debe respaldar la afirmación, aplicarse a esa jurisdicción y reflejar la norma vigente. Esa distinción es fundamental en los servicios públicos.
+Preparar el contexto|ChatQnA da al modelo la pregunta del ciudadano, el fragmento sobre la renovación y las instrucciones de este asistente: nada más.
+Generar y transmitir|vLLM redacta las dos frases que lee el ciudadano, y el backend puede transmitir la respuesta con sus metadatos.
+Verificar las referencias|La interfaz puede mostrar la guía como documento fuente devuelto. Compruebe que el fragmento citado respalda la instrucción.
+! ChatQnA reúne la pregunta, los fragmentos seleccionados y las instrucciones de este asistente; el punto de conexión de generación configurado produce la redacción: aquí, las dos frases que indican al ciudadano que lleve un permiso y un justificante de domicilio reciente. La interfaz puede mostrar los documentos fuente devueltos como metadatos, lo que da al usuario una vía para examinar el fragmento subyacente. Una cita visible no es una prueba por sí sola: el texto tiene que respaldar la afirmación, aplicarse a esta jurisdicción y reflejar la política vigente. Esa distinción es la que importa en el uso de un servicio público.
 ~ generation|api|web
 
 @languages|Un proceso central en inglés, respuestas en el idioma del usuario.|+light
-? RENOVACIÓN DE PERMISOS ILUSTRATIVA · KISWAHILI
-Traducir la pregunta|Antes de la búsqueda, ChatQnA traduce al inglés las consultas admitidas que se hacen en otros idiomas.
-Buscar y generar|Prepare en inglés los documentos fuente redactados en otros idiomas antes de indexarlos. El corpus indexado y el procesamiento RAG usan inglés.
-Traducir la respuesta|La respuesta se traduce al presentarla. Compruebe que se conserva el sentido de los requisitos, las fechas y las excepciones.
-= La abstención está activada por defecto cuando el proceso no encuentra fragmentos útiles.
-! Una pregunta en kiswahili se traduce al inglés antes de la búsqueda y la respuesta se ofrece en kiswahili. Las banderas identifican los idiomas del ejemplo; no implican que todos estén habilitados por defecto. En la vía documentada, las consultas admitidas se convierten para un flujo de trabajo centrado en inglés. Los documentos fuente redactados en otros idiomas deben prepararse en inglés antes de la indexación estándar: el proceso habitual no traduce automáticamente el corpus. Cuando la respuesta se transmite en continuo, el servidor la traduce al final del recorrido; ChatQnA gestiona la vía sin transmisión en continuo. Pida a personas que dominen el idioma que revisen nombres, fechas, excepciones y términos jurídicos o administrativos.
+? RENOVACIÓN DE PERMISOS ILUSTRATIVA · KISUAHILI
+Traducir la pregunta|Una pregunta en kisuahili se normaliza al inglés antes de la búsqueda, de modo que vuelven los mismos fragmentos sobre la renovación.
+Buscar y generar|La guía de renovación se prepara en inglés antes de la indexación estándar. El corpus indexado y el proceso RAG usan inglés.
+Traducir la respuesta|La respuesta se traduce en el momento de presentarla. Compruebe si los requisitos, las fechas y las excepciones conservan su sentido.
+= La abstención está habilitada de forma predeterminada cuando el proceso no tiene fragmentos utilizables.
+! Una pregunta en kiswahili se normaliza al inglés antes de la búsqueda, y la respuesta vuelve en kiswahili. Las banderas señalan los idiomas del ejemplo; no implican que todos los idiomas estén habilitados por defecto. En este camino documentado, el texto entrante admitido se normaliza para el proceso centrado en el inglés, mientras que los documentos fuente se preparan en inglés antes de la indexación estándar: el flujo de indexación habitual no traduce un corpus automáticamente. En el ejemplo de la renovación, el fragmento que vuelve es el mismo, se haya hecho la pregunta en inglés o en kiswahili. La traducción en flujo la gestiona el backend en el extremo de la respuesta; ChatQnA gestiona el camino sin flujo. Los nombres, las fechas, las excepciones y los términos legales o administrativos necesitan pruebas con revisores nativos: un justificante de domicilio es un documento en papel, y las palabras que lo designan tienen que sobrevivir a la traducción.
 ~ multilingual|generation
 
 @stack|¿Qué se ejecuta dentro de GENIE.AI?|+light
-? PLATAFORMA DE SOFTWARE INICIADA POR LA ITU · CÓDIGO CON LICENCIA APACHE 2.0
-Web y móvil|Vue 3 impulsa el cliente web. Flutter impulsa las aplicaciones para Android e iOS.
-Aplicación e identidad|El servidor de Node.js y Express canaliza las solicitudes. Keycloak gestiona el inicio de sesión y la identidad.
-Conocimiento|Docling analiza los documentos. ArangoDB almacena el conocimiento indexado, incluidos datos vectoriales y de grafo.
-Servicios de IA|OPEA ChatQnA orquesta RAG. TEI calcula vectores y vuelve a clasificar los resultados. vLLM ejecuta el modelo generativo.
-Observabilidad|OpenTelemetry recopila señales. Los componentes de Victoria las almacenan y Grafana las visualiza cuando está habilitado.
-Despliegue|La aplicación se ejecuta en Docker Compose, Docker Swarm o Kubernetes mediante Helm.
-! Cada capa cumple una función. La interfaz conecta con los usuarios; el servidor de Node.js y Express encamina las solicitudes, y Keycloak gestiona el inicio de sesión; Docling procesa los documentos y ArangoDB almacena los conocimientos indexados, incluidos los datos vectoriales y de grafo; OPEA ChatQnA coordina RAG, TEI calcula representaciones vectoriales y vuelve a clasificar los resultados, y vLLM ejecuta el modelo generativo; por último, OpenTelemetry recopila la telemetría, los componentes de Victoria la almacenan y Grafana la muestra cuando se activa. Esta es la pila de referencia documentada; no es obligatorio activar todos los componentes opcionales en cada despliegue. Compose, Swarm y Kubernetes también difieren en los componentes de entrada y operación. La licencia Apache 2.0 se aplica al código de la plataforma; los pesos de modelos, los conjuntos de datos y los servicios de terceros tienen sus propias condiciones, que la institución debe revisar.
+? UNA PLATAFORMA INICIADA POR LA UIT · CÓDIGO CON LICENCIA APACHE 2.0
+Web y móvil|Vue 3 sirve la pregunta del ciudadano y la tarjeta de cita; Flutter sirve lo mismo en Android y iOS.
+Aplicación e identidad|El backend de Node.js y Express canaliza la solicitud; Keycloak autentica al ciudadano y al personal y transporta sus roles.
+Conocimiento|Docling analizó la guía de renovación; ArangoDB guarda sus fragmentos, sus vectores y sus enlaces.
+Servicios de IA|OPEA ChatQnA ejecutó la búsqueda, TEI sirvió las representaciones vectoriales y la reordenación, vLLM redactó la respuesta.
+Observabilidad|OpenTelemetry sigue una solicitud de renovación; Victoria guarda las señales; Grafana las visualiza cuando está habilitada.
+Despliegue|La pila se ejecuta en Docker Compose, Docker Swarm o Kubernetes mediante Helm.
+! Cada capa tiene una función, y cada una hizo algo por la renovación. Las interfaces de usuario, donde el ciudadano hace la pregunta y confirma la cita; la capa de aplicación e identidad, donde el backend de Node.js y Express canaliza las solicitudes y Keycloak gestiona el inicio de sesión; el tratamiento y el almacenamiento de documentos, con Docling analizando la guía de renovación y ArangoDB guardando el conocimiento indexado, los datos vectoriales y los datos de grafo; la orquestación y los servicios de modelo, donde OPEA ChatQnA orquesta el RAG, TEI sirve las representaciones vectoriales y la reordenación, y vLLM sirve la generación; y la telemetría, recogida por OpenTelemetry, almacenada por los componentes Victoria y mostrada en Grafana cuando está habilitada. Esta es la pila de referencia documentada, no una obligación de activar todos los componentes opcionales en todos los despliegues. Compose, Swarm y Kubernetes también se diferencian en sus componentes de borde y de operación. La licencia Apache 2.0 se aplica al código de la plataforma; los pesos de los modelos, los conjuntos de datos y los servicios de terceros llevan sus propias condiciones, que la institución debe revisar.
 ~ architecture|licence
 
-# From a pipeline to a run|24:00–35:00
-@chat|The same conversation, a longer request.|+light
-? ILLUSTRATIVE SCENARIO · THE PERMIT RENEWAL, CONTINUED
-The answer|Bring your current permit and a recent proof of address. The renewal desk has two openings next week; choose one and the booking is made for you.
-The steps|The assistant searched the renewal guide, asked the appointment service for its openings and stopped before writing anything.
-The decision|The user picks a slot. The booking is made once, in the user’s name, and confirmed by reading it back.
-= A question is answered, then an action is taken with the user’s decision.
-! The conversation from the opening, one turn later. The first question needed one search and one answer. The follow-up needs several steps: the assistant reads the guide again for the requirements, asks the appointment service for its openings, and stops. It books nothing on its own. The user chooses the slot; only then is the booking made, once, and confirmed by reading it back. The renewal desk, its openings and the guide are fictional. The scenario is a thread for explaining the framework, not a demonstration of a deployed service.
+# De un flujo a una ejecución|24:00–35:00
+@chat|La misma conversación, una petición más larga.|+light
+? ESCENARIO ILUSTRATIVO · LA RENOVACIÓN DEL PERMISOS, CONTINUACIÓN
+La respuesta|Presente su permiso vigente y un justificante de domicilio reciente: eso es lo que indica la guía de renovación. La oficina de renovación tiene dos horarios: el martes a las 10:00 y el jueves a las 14:30. ¿Cuál debo reservar?
+Los pasos|Buscó en la guía los documentos requeridos, preguntó al servicio de citas por sus horarios y se detuvo ahí.
+La decisión|El usuario elige el martes a las 10:00. La reserva se hace una sola vez, a nombre del usuario, y se lee de vuelta: reservado, martes 10:00.
+= Una sola conversación: una respuesta con fuentes y, después, una acción realizada con la decisión del usuario.
+! Vuelva a la conversación de apertura, un turno después. Lea la respuesta tal como la da el asistente: primero los documentos, tomados de la guía y citados; después los dos horarios, preguntados al servicio de citas; después la pregunta devuelta al usuario, porque el asistente no reserva por su cuenta. Por debajo ocurrieron tres cosas que la primera pregunta nunca necesitó: una búsqueda en la guía de los documentos requeridos, una llamada al servicio de citas para conocer sus horarios y una parada antes de escribir nada. El usuario elige el martes a las 10:00; solo entonces se hace la reserva, una sola vez, y se confirma leyéndola de vuelta. La oficina de renovación, sus horarios y la guía son ficticios. El escenario sirve para explicar la plataforma, no muestra un servicio desplegado.
 ~ architecture|api
 
-@flow|From a pipeline to a run.
-? THE SAME QUESTION, TWO WAYS OF WORKING
-The pipeline|Today’s path is fixed: embed the question, retrieve, rerank, generate. One pass, written in code. The model chooses its words, not its steps.
-The run|An agent run is a loop. The model decides the next step, calls a tool, reads what came back and decides again.
-What changes|A question may need several searches and several sources. The assistant pursues it instead of fetching one passage.
-What does not change|The institution still decides the tools, the limits and the rights. Every answer still shows its sources.
-= The pipeline flows. The run decides.
-! Put the two paths side by side. The first path is the one the previous chapter followed: the stages are written in code and always run in the same order, and the model writes the answer. The run keeps the retrieval as one tool among others and adds a loop: the model chooses which tool to call next and with what arguments, reads the result, and chooses again until the evidence is enough or a limit is reached. Two things stay in the institution’s hands: the tools a run may call and the limits it runs within, and the access rules — a run searches only what the signed-in user may read. A simple lookup does not need the loop. Whether the run answers multi-step questions better than the pipeline is being measured, not assumed.
+@flow|De un flujo a una ejecución.
+? EL MISMO CIUDADANO, DOS PREGUNTAS
+El flujo|«¿Qué documentos debo llevar?» recorrió el camino fijo: se recuperó el fragmento de la guía y se generó la respuesta. Una sola pasada; el modelo eligió sus palabras.
+La ejecución|«…¿y puede reservarlo?» necesita más. La ejecución decide sus pasos: buscar en la guía, después preguntar al servicio de citas, después detenerse.
+Qué cambia|Cada resultado decide el paso siguiente. La guía da los documentos; el servicio da dos horarios; ninguno de los dos por sí solo responde a la pregunta.
+Qué no cambia|El despliegue declaró la guía y el servicio como herramientas. La ejecución se detiene antes de reservar, y su respuesta sigue citando la guía.
+= El flujo fluye. La ejecución decide.
+! Siga las dos preguntas en el diagrama. La línea superior es la pregunta de apertura, a la que responde el flujo del capítulo anterior: una búsqueda en la guía, una generación, una respuesta con su fuente. La línea inferior es la pregunta de seguimiento. Entra en una ejecución, y la ejecución elige sus pasos: buscar en la guía los documentos, leer lo que volvió, preguntar al servicio de citas por sus horarios, leerlo y detenerse antes de reservar. Nada en el código enumera esos pasos de antemano. Lo que el código contiene es la lista de herramientas —aquí, la búsqueda en el conocimiento y el servicio de citas— y los límites: cuántos pasos, llamadas al modelo, tokens y segundos puede gastar una ejecución. Alcanzar un límite termina la ejecución. Una consulta sencilla como la primera pregunta no necesita el bucle; que la ejecución responda mejor que el flujo a las preguntas de varios pasos se está midiendo, no se da por supuesto.
 ~ architecture|rag
 
-@spread|Three ideas carry the shift.|+light
-? THE CONCEPTS
-A run|The unit of work. A question goes in, several steps follow, and an answer with its sources comes out — or an explicit statement that the evidence is insufficient. Each run is recorded.
-Tools and limits|A run may call only the tools the institution declared, and only as far as the limits allow: steps, model calls, tokens and time. A limit reached ends the run.
-A decision before action|Reading stays within the rights of the user. Writing — booking, sending, filing — waits for the user’s decision.
-= The model chooses the steps. The institution chooses the tools, the limits and the point where a human decides.
-! Three ideas, one per column. A run is the new unit of work: not one retrieval but as many steps as the question needs, ending in a sourced answer or in an explicit statement that the evidence is insufficient — never a guess. Every run is recorded: the tools it called and the limits it consumed. The second column is what keeps a run governable: the catalogue of tools and the limits are written by the deployment, not negotiated with the model; when a limit is reached the run ends. The third column is the boundary between reading and writing: reading is bounded by the user’s rights, and the next chapter shows how those rights are defined; any write waits for the user’s decision.
+@spread|Tres ideas sostienen el cambio.|+light
+? LOS CONCEPTOS, SOBRE LA CITA
+Una ejecución|Una sola ejecución respondió a la pregunta de seguimiento: la guía para los documentos, el servicio para los horarios, la parada antes de reservar. Termina con una respuesta con fuentes o declara que las pruebas son insuficientes. Cada ejecución queda registrada.
+Herramientas y límites|La ejecución pudo llamar a la guía y al servicio de citas porque el despliegue los declaró. Cuántos pasos, llamadas y segundos puede gastar se fija de la misma manera; sin definirlo, el servicio no arranca.
+Una decisión antes de actuar|Buscar y listar ocurrieron por su cuenta. La reserva esperó: la ejecución se detuvo y mostró los dos horarios para que el usuario eligiera.
+= El modelo elige los pasos. El despliegue elige las herramientas y los límites. El usuario elige la acción.
+! Tome las tres columnas sobre la cita. Primero, una sola ejecución cubrió toda la pregunta de seguimiento. Queda registrada: las herramientas que llamó, los límites que consumió, la decisión que esperó. Si la guía no hubiera dicho nada sobre los documentos, la ejecución lo habría dicho en lugar de suponer. Segundo, nada en la ejecución inventó sus herramientas: el despliegue declaró la búsqueda en el conocimiento y el servicio de citas en un catálogo, y los límites —un número de pasos, llamadas al modelo, tokens y segundos— se fijan de la misma manera. Sin definir, el servicio se niega a arrancar antes que funcionar sin un límite. Tercero, leer y escribir no se tratan igual. Buscar en la guía y listar los horarios son lecturas, dentro de los permisos del usuario que ha iniciado sesión; la reserva es una escritura, y esperó al usuario. El capítulo siguiente muestra cómo se definen esos permisos.
 ~ architecture|authz
 
-@flow|A core that knows nothing of the outside.
-? THE ARCHITECTURE · CORE, PORTS, ADAPTERS
-The core|Speaks only of runs, registered tools, limits and events. No HTTP, no database driver, no agent framework. It decides; it does not fetch.
-The ports|The contracts the core speaks: the runtime that runs the loop, the source of the tools, the model.
-The adapters|One implementation per outside system: the knowledge base, the web, the MCP services, the model endpoint. They change at the edge, never in the core.
-= The rules hold by construction: a core module that imports an I/O library fails the test suite, not a review.
-! The agent service is built in three rings. The core speaks of runs, registered tools, limits and events, and of nothing else: no HTTP client, no database driver, no agent framework. It decides; it does not fetch. The ports are the contracts it speaks — the runtime that runs the decision loop, the source of the tools, the model. The adapters are one implementation per outside system, and they change at the edge: the knowledge base, the web, the MCP services, the model endpoint. A host module assembles the adapters and hands them to the core, so nothing in the core knows which implementation it was given; the application backend keeps the state and the event stream the clients read. The layering is enforced by architecture tests: a core module that imports an I/O library fails the suite.
+@flow|Un núcleo que no sabe nada del exterior.
+? LA ARQUITECTURA · SOBRE LA CITA
+El núcleo|Mantuvo unida la ejecución —los presupuestos, el veredicto, la parada antes de la reserva— y no fue a buscar nada por sí mismo. Sin HTTP, sin controlador de base de datos, sin marco de agentes.
+Los puertos|Tres contratos hicieron el trabajo: el motor que ejecutó el bucle, la fuente de herramientas que ofreció la guía y el servicio de citas, y el modelo.
+Los adaptadores|Ellos hicieron las llamadas: la base de conocimiento para la guía, el servicio MCP para los horarios, la API del modelo para la redacción. Se sustituyen en el borde, nunca en el núcleo.
+= Las reglas se sostienen por construcción: un módulo del núcleo que importa una biblioteca de entrada/salida hace fallar la suite de pruebas, no una revisión.
+! Sobre la cita: el orquestador abrió la ejecución, vigiló su presupuesto y la cerró en la pausa; nunca tocó la red. El bucle que eligió «primero la guía, después el servicio» se ejecutó detrás del puerto del motor. Las dos herramientas llegaron por el puerto de la fuente de herramientas, cada una con su adaptador: la base de conocimiento para la guía, el adaptador MCP para el servicio de citas. La redacción de la respuesta llegó por el puerto del modelo, desde la API del modelo. Un módulo anfitrión ensambla los adaptadores y se los entrega al núcleo, de modo que nada en el núcleo sabe qué implementación se le ha dado; el backend de la aplicación guarda el estado y el flujo de eventos que leen los clientes. Por eso un segundo motor, o un servicio de citas real en lugar del simulado, cambia un adaptador y nada más. La estratificación la imponen las pruebas de arquitectura: un módulo del núcleo que importa una biblioteca de entrada/salida hace fallar la suite.
 ~ architecture|api
 
-@rail|The institution declares the tools.
-? ONE CONTRACT, SEVERAL SOURCES
-Knowledge search|The retrieval of the previous chapter, behind the same contract. A run searches only what the signed-in user may read.
-Web search|A metasearch engine inside the deployment. Before a query leaves, the personal-data scan checks it; if the scan fails, the query does not leave. Pages come back as sources.
-Public services through MCP|The administration’s own services, connected through an open protocol — today a simulated appointment scheduler. The model is told what each service can do, and nothing more.
-= A tool the deployment did not declare cannot be called.
-! One contract, three sources. The first source is the retrieval of the previous chapter: the same access rules apply, resolved for the signed-in user before the run starts. The second is new. A metasearch engine hosted in the deployment forwards the query to public search engines, so the query leaves — and before it does, the platform’s personal-data scan checks it; a failed scan blocks the query instead of sending it unchecked. The pages come back as a new kind of source, shown beside the documents. The third source connects the administration’s own services through MCP, the Model Context Protocol, an open standard; the first one is a simulated appointment scheduler. What the model sees of a service is a name, a description and the parameters of each operation. The catalogue is written by the deployment, and a tool outside it cannot be called.
+@rail|La institución declara las herramientas.
+? TRES FUENTES, UN CONTRATO · SOBRE LA CITA
+Búsqueda en el conocimiento|Devolvió el fragmento de la guía sobre los documentos requeridos: la búsqueda del capítulo anterior, con la misma regla: solo lo que este usuario puede leer.
+Servicios públicos mediante MCP|Respondió a list_slots con el martes 10:00 y el jueves 14:30. Su operación book_slot también está declarada, y es la que espera al usuario.
+Búsqueda web|No hacía falta aquí. Si la guía hubiera guardado silencio sobre la dirección de la ventanilla, la ejecución habría podido buscar el aviso oficial: la consulta saldría solo después del análisis de datos personales.
+= Una herramienta que el despliegue no declaró no se puede invocar.
+! Tome las tres fuentes sobre la cita. La búsqueda en el conocimiento es la del capítulo anterior bajo el mismo contrato: devolvió el fragmento de la guía sobre los documentos requeridos, y solo porque el usuario que ha iniciado sesión puede leer esa guía. El servicio de citas es la parte nueva. Se conecta mediante MCP, el Model Context Protocol, un estándar abierto; el despliegue declaró sus operaciones en el catálogo —list_slots para leer los horarios, book_slot para escribir una reserva— y de eso solo se le dijo a la ejecución: un nombre, una descripción, los parámetros. list_slots respondió con el martes 10:00 y el jueves 14:30. book_slot también está declarada, pero es una escritura, así que es la llamada que espera al usuario. No hizo falta la búsqueda web. Si la guía hubiera guardado silencio sobre la dirección de la ventanilla, la ejecución habría podido buscar el aviso oficial, y la consulta solo habría salido después de que el análisis de datos personales de la plataforma la comprobara; un análisis fallido bloquea la consulta.
 ~ architecture|authz|api
 
-@split|Procedures are code above the runtime.
-? FIXED PIPELINES FIRST, DELEGATION LATER
-Extended research|Plan the searches, run them in parallel over the knowledge and the web, then write one synthesis that is verified against its sources. Read-only.
-An errand|Find the options, stop for the user’s decision, carry out the chosen action once, then read it back.
-= The decision loop is a runtime behind a port. A second runtime can be admitted later without touching a procedure.
-! Two procedures are written in code, above the runtime. The model runs inside their steps; it does not invent the workflow. Extended research is read-only: it plans its queries, searches in parallel over the knowledge and the web, and writes one synthesis, which passes the same verification as any answer. The errand is the first procedure that writes: it finds the options, stops for the decision, executes the approved call once and reads the result back. The loop that decides each step — the runtime — sits behind a contract. The lifecycle, the delivered text and the verdict stay in the orchestrator, so another runtime could be admitted later without rewriting a procedure. Letting the model delegate to other agents is a later step, not a feature of this design.
+@split|Dos procedimientos fijos, escritos en código.
+? DOS PROCEDIMIENTOS, DOS PREGUNTAS
+Investigación ampliada|«¿Han cambiado este año las reglas de renovación?»: planear las búsquedas, ejecutarlas en paralelo sobre la guía y los avisos oficiales, redactar una síntesis comprobada contra sus fuentes. Solo lectura.
+Un trámite|«Reserve mi cita.»: listar los horarios, detenerse para que el usuario elija, llamar una vez a book_slot con el horario elegido, leer la reserva de vuelta.
+= El bucle de decisión es un motor detrás de un puerto. Más adelante se puede admitir un segundo motor sin tocar ningún procedimiento.
+! Dos procedimientos escritos en código, por encima del motor; el modelo se ejecuta dentro de sus pasos y no inventa el flujo de trabajo. Tome primero el de solo lectura: «¿Han cambiado este año las reglas de renovación?» no se responde con una sola búsqueda. El procedimiento planifica sus consultas, busca en la guía y en los avisos oficiales en paralelo y redacta una síntesis, que pasa por la misma verificación que cualquier respuesta. El trámite es la cita misma: list_slots para los horarios, una parada para que el usuario elija, book_slot una vez con el horario elegido, get_appointment para leer la reserva de vuelta. El bucle que decide cada paso está detrás del puerto del motor, y el ciclo de vida, el texto entregado y el veredicto permanecen en el orquestador: así, más adelante se podría admitir otro motor sin reescribir ninguno de los dos procedimientos. Delegar desde el modelo en otros agentes es un paso posterior, no una función de este diseño.
 ~ architecture|api
 
-@flow|Nothing is written in the user’s name without a decision.|+light
-? THE PAUSE, STEP BY STEP
-The run stops|Before a write, the run pauses and sends the pending action: what it would do, with which details, at what risk.
-The user decides|A card on web and mobile: approve or decline. The decision belongs to that user and that conversation, expires, and is used once.
-The action runs once|The approved call is carried out exactly once, then read back to confirm it. A declined action is never executed.
-= A pause is an outcome of the run, recorded on the conversation — not a state kept in the model.
-! Walk the loop once. The run finds the options and stops before the write: it sends the pending action, with its details and its risk, instead of executing it. The application records the pause on the conversation and shows a card on web and mobile. The user approves or declines; the decision is bound to that user and that conversation, it expires, and it can be used once. On approval, the run resumes and carries out exactly the call that was shown, once; then it reads the result back, so an unknown outcome is settled by a read rather than by a second write. A declined action is never executed. The pause is an outcome of the run, recorded with the conversation — the model keeps no state of its own.
+@flow|No se escribe nada en nombre del usuario sin una decisión.|+light
+? LA PAUSA, SOBRE LA CITA
+La ejecución se detiene|Antes de book_slot, la ejecución se pausa y envía la acción pendiente: una cita de renovación, el martes 10:00 o el jueves 14:30, a nombre del usuario.
+El usuario decide|La tarjeta ofrece los dos horarios; el usuario elige el martes 10:00. La elección pertenece a ese usuario y a esa conversación, caduca al día por defecto y sirve una sola vez.
+La acción se ejecuta una vez|book_slot se ejecuta una vez con el martes 10:00, después get_appointment lee la reserva de vuelta. Una acción rechazada nunca se ejecuta.
+= Una pausa es un resultado de la ejecución, registrado en la conversación: no es un estado que el modelo conserve.
+! Recorra la cita una vez. La ejecución tenía los dos horarios y se detuvo antes de book_slot: envió la acción pendiente —qué iba a hacer, con qué argumentos y para quién— en lugar de ejecutarla. La aplicación registró la pausa en la conversación y mostró la tarjeta en la web y en el móvil: el martes 10:00 o el jueves 14:30. El usuario eligió el martes 10:00. Esa elección está ligada a ese usuario y a esa conversación, caduca —al día por defecto— y se puede usar una sola vez. La ejecución se reanudó, llamó a book_slot exactamente una vez con el martes 10:00 y después a get_appointment para leer la reserva de vuelta, de modo que un resultado incierto se resuelve con una lectura y no con una segunda escritura. Para una única acción propuesta, la tarjeta ofrece aprobar o rechazar en lugar de una lista; una acción rechazada nunca se ejecuta. La pausa es un resultado de la ejecución, registrado junto a la conversación: el modelo no guarda estado propio.
 ~ api|web
 
-@index|What this opens.|+light
-? AN OPENING, WITH ITS GUARDRAILS
-Questions that need several steps|Research across the knowledge and the web, compared and synthesised, with every source shown.
-The administration’s own services|Connected through one contract. What a service can do becomes something the assistant can offer — under the user’s decision.
-What comes next|On the same rails — declared tools, limits, a decision before action: procedures composed by the institution, delegation between agents, orchestration.
-= The agentic path is enabled per deployment, beside the current pipeline, and switched off the same way.
-! Close the chapter on what the shift makes possible, not on a promise. The pipeline stays the reference for a simple lookup. The run adds the questions that need several steps, and it connects the administration’s own services: a service that exposes what it can do becomes something the assistant can offer, inside the user’s rights and under the user’s decision. What could come next is built on the same rails — tools declared by the deployment, limits, a decision before any action: procedures the institution composes itself, agents delegating to each other, orchestration. Those later steps are a direction, not a delivered feature; the point is that the door stays open without loosening the rules. The agentic path is switched on per deployment, beside the current pipeline, and switched off the same way.
+@index|Lo que esto abre.|+light
+? DESDE LA CITA EN ADELANTE
+Preguntas que necesitan varios pasos|«¿Qué llevo y cuándo puedo venir?» necesitó la guía y el servicio de citas. Una pregunta más larga puede añadir los avisos oficiales, con cada fuente a la vista.
+Los servicios propios de la administración|El servicio de citas se conectó declarando sus operaciones. Una mesa de registro o un servicio de pago se conectan de la misma manera, bajo la decisión del usuario.
+Lo que viene después|En los mismos carriles —herramientas declaradas, límites, una decisión antes de actuar—: procedimientos que la institución compone por sí misma, como renovar, reservar y pagar en una sola conversación.
+= La vía agéntica se activa por despliegue, junto al proceso actual, y se desactiva de la misma manera.
+! Cierre el capítulo en lo que la cita hace visible, no en una promesa. El flujo sigue siendo la referencia para una consulta sencilla. La ejecución añadió una pregunta que necesitaba dos fuentes y conectó un servicio de la administración: el servicio de citas expuso list_slots, book_slot y get_appointment, y eso pasó a ser algo que el asistente puede ofrecer, dentro de los permisos del usuario y bajo su decisión. El mismo contrato conecta otros servicios —una mesa de registro, un servicio de pago— y los mismos carriles se mantienen: herramientas declaradas por el despliegue, límites, una decisión antes de cualquier acción. Los procedimientos que la institución compone por sí misma, como renovar, reservar y pagar en una sola conversación, son el siguiente paso en esos carriles; que los agentes se deleguen entre sí y la orquestación son una dirección más allá. La vía agéntica se enciende por despliegue, junto al proceso actual, y se apaga de la misma manera.
 ~ architecture|licence
 
 # Cómo se gobierna el conocimiento|35:00–44:00
 @graph|OKF permite estructurar y versionar los conocimientos.
 ? OPEN KNOWLEDGE FORMAT · CONCEPTOS, ENLACES Y GRAFOS DE SERVICIO
-Conceptos|Cada concepto es un documento Markdown con encabezado YAML. Describe un tema concreto, como el justificante de domicilio.
-Relaciones|Los enlaces tipados conectan los conceptos de la base de conocimientos. El equipo responsable puede revisar tanto el contenido como sus relaciones.
-Grafo de búsqueda|Active OKF y elija la búsqueda exclusiva de OKF o la híbrida para consultar por separado los repositorios publicados e indexados.
-! OKF organiza los conceptos y sus relaciones tipadas en un repositorio con control de versiones. Conviene distinguir tres pasos: editar un borrador, publicar una versión y, después de indexarla, poner sus conocimientos a disposición de la búsqueda. OKF es configurable y se puede desactivar; el corpus de texto libre existente sigue siendo una vía independiente. Si se activa OKF, el modo de búsqueda determina si las consultas usan solo su grafo o lo combinan con el corpus existente. La ventaja es disponer de una estructura gobernada y un ciclo de vida visible, no obtener exactitud automática.
+Conceptos|Cada concepto es un documento Markdown con una cabecera YAML. «Justificante de domicilio» es uno; el procedimiento de renovación es otro.
+Relaciones|Los enlaces tipados conectan los conceptos: el procedimiento de renovación exige el justificante de domicilio, y las notas de tramitación se aplican a ambos.
+Grafo de servicio|Habilite OKF y elija la búsqueda solo OKF o híbrida para buscar repositorios publicados e indexados como grafos separados.
+! OKF es una forma estructurada de curar conceptos y sus relaciones tipadas, con el contenido guardado en un repositorio versionado. En el ejemplo de la renovación, «justificante de domicilio» es un concepto propio, el procedimiento de renovación enlaza con él y las notas de tramitación para un documento ilegible se aplican a ambos: por eso un cambio en los justificantes aceptados llega a todos los servicios que reutilizan ese concepto. Tres acciones siguen siendo distintas: editar un borrador, publicar una versión y poner el conocimiento disponible para la búsqueda después de la indexación. OKF es configurable y se puede deshabilitar; el corpus libre existente sigue siendo un camino aparte. Con OKF habilitado, el modo de búsqueda elegido decide si las consultas usan solo el grafo de servicio de OKF o lo combinan con el corpus heredado. La ventaja es una estructura gobernada y un ciclo de vida visible, no la corrección automática.
 ~ okf|authz|okfConfig
 
 @graph|Un concepto puede vincularse a varios procedimientos.
@@ -211,21 +211,21 @@ Notas de tramitación|Un concepto ilustrativo puede incluir indicaciones general
 ~ okf
 
 @document|OKF Studio separa la revisión, la publicación y la puesta en servicio.
-? DE UN ARCHIVO FUENTE A UN REPOSITORIO EN SERVICIO
-Iniciar un borrador|Importe un documento, el contenido de un sitio web o un paquete OKF, o cree los conceptos directamente en OKF Studio.
-Organizar y probar|Revise los conceptos, sus relaciones y los datos personales señalados. Use Testing Lab para comprobar cómo responden a las consultas los metadatos de enrutamiento del borrador.
-Publicar y verificar|La publicación crea una versión e inicia la indexación. Compruebe su estado y pruebe la búsqueda en el corpus en servicio.
-! El recorrido va del borrador a la puesta en servicio: cree o importe las fuentes, organice los conceptos y sus relaciones, revise los datos personales señalados y pruebe el enrutamiento en Testing Lab. Esa prueba comprueba qué repositorio debería seleccionar la consulta antes de publicar; no demuestra que el corpus indexado vaya a devolver el fragmento esperado. La publicación crea una versión e inicia la indexación. Después, el equipo de operaciones comprueba su estado y prueba la búsqueda. La aprobación, el historial de versiones, la retirada de una publicación y la revocación son controles para gestionar los cambios.
+? DE UN ARCHIVO FUENTE A UN REPOSITORIO EN SERVICIO · LA GUÍA DE RENOVACIÓN
+Crear un borrador|Se importa la nueva edición de la guía de renovación: la edición que dice que el justificante de domicilio debe haberse emitido en los tres últimos meses.
+Curar y probar|Revise los conceptos, los enlaces y los datos personales señalados. Use el Testing Lab para comprobar cómo responden a las consultas los metadatos de enrutamiento del borrador.
+Publicar y verificar|La publicación crea una versión e inicia la indexación. Verifique el estado de puesta en servicio y sondee la búsqueda real en el corpus tras la indexación.
+! El flujo va del borrador a la puesta en servicio: cree o importe el material de origen, cure los conceptos y sus enlaces, inspeccione los datos personales señalados y después pruebe el enrutamiento de las consultas en el Testing Lab. Esa prueba comprueba la selección del repositorio previsto antes de la publicación; no demuestra que el corpus indexado vaya a devolver el fragmento deseado. La publicación crea una versión y dispara la indexación, tras lo cual los operadores verifican el estado de puesta en servicio y sondean la búsqueda; y la respuesta que vuelve para «¿Qué documentos debo llevar?» debe decir ahora «emitido en los tres últimos meses». Los controles de ciclo de vida que lo respaldan —aprobación, historial de versiones, despublicación y retirada— son las herramientas para un cambio gestionado.
 ~ docsokf|okf|lab
 
 @flow|¿En qué repositorios puede buscar esta cuenta?
-? ACCESO DE LECTURA OKF CONFIGURADO
-Identidad|Keycloak autentica al usuario. GENIE.AI lee los roles y los permisos OKF del token verificado.
-Modo abierto por defecto|Los repositorios disponibles para el servicio que no tengan restricciones quedan accesibles. Los restringidos requieren el permiso correspondiente.
-Modo cerrado|Los usuarios habituales solo pueden buscar en los repositorios incluidos expresamente en sus permisos. Los permisos de administrador y los permisos generales permiten un acceso más amplio.
-Búsqueda|El motor recibe los grafos autorizados antes de seleccionar los fragmentos que respaldarán la respuesta.
+? ACCESO OKF CONFIGURADO · EL SERVICIO DE RENOVACIÓN
+Identidad|Keycloak autentica al ciudadano y al personal. GENIE.AI lee los roles y los permisos OKF del token verificado.
+Modo abierto por defecto|Los repositorios de servicio sin restricciones están disponibles, entre ellos la guía pública de renovación. Los repositorios restringidos necesitan permisos coincidentes.
+Modo cerrado|Los usuarios habituales pueden buscar en repositorios con permisos explícitos. Los permisos de administrador y los comodines dan un acceso más amplio.
+Búsqueda|El recuperador recibe el conjunto de grafos autorizado antes de seleccionar las pruebas de la respuesta.
 = Verifique el acceso efectivo con cuentas representativas.
-! Partimos de dos supuestos: la guía pública no tiene restricciones y el procedimiento interno está en otro repositorio restringido. En el modo abierto por defecto, los repositorios sin restricciones están disponibles; un permiso correspondiente puede añadir el repositorio restringido. En el modo cerrado, los usuarios habituales necesitan permisos de lectura explícitos para cada repositorio que consultan. Estos ajustes controlan el acceso a la búsqueda; los permisos de edición y publicación se gestionan por separado. Cada permiso debe tener un responsable y revisarse periódicamente.
+! Dos supuestos vienen primero: la guía pública de renovación no tiene restricciones y el procedimiento interno que hay tras la ventanilla está en un repositorio restringido aparte. En el modo abierto por defecto, los repositorios sin restricciones están disponibles y un permiso coincidente puede añadir el restringido: el agente autorizado que lo ha recibido ve ambos, el personal de atención al público que no lo ha recibido ve solo la guía. En modo cerrado, los usuarios habituales necesitan permisos de lectura explícitos para los repositorios que pueden buscar. Estos ajustes definen el acceso de la búsqueda; no conceden derechos de edición ni de publicación, que se controlan por separado. Cada permiso necesita un responsable y una revisión.
 ~ authz|okfConfig|okfResolver
 
 @profiles|La misma pregunta puede apoyarse en fuentes distintas.
@@ -237,69 +237,69 @@ Agente autorizado|Puede consultar la guía pública y el procedimiento interno t
 ~ authz
 
 @rail|Los conocimientos publicados necesitan un lugar en las operaciones diarias.|+light
-Responsabilidad del servicio|Asigne responsables para cada fuente oficial y defina qué cambios deben activar una revisión.
-Revisión editorial|Cuando cambie una fuente, revise las fuentes afectadas, publique la versión actualizada y repita las preguntas de referencia.
-Seguimiento operativo|Compruebe la versión en servicio y el historial de indexación. Use el registro de auditoría para revisar cambios, permisos e importaciones.
-! La gestión del conocimiento también forma parte de las operaciones, como muestra cualquier cambio en un requisito. La persona responsable de la política confirma qué ha cambiado y cuál es la fuente oficial; quien edita actualiza las fuentes afectadas y sus versiones publicadas, revisa y publica los cambios; el equipo de operaciones confirma la indexación y comprueba la respuesta esperada. El registro de auditoría y el historial de indexación permiten verificar qué cambió y si ya está disponible la nueva versión. La institución debe definir el relevo entre responsables; el software no lo decide.
+Responsabilidad del negocio|La oficina de renovación es la propietaria de la guía y declara cuándo cambia un requisito: aquí, el justificante de domicilio debe haberse emitido en los tres últimos meses.
+Control editorial|Cuando cambia la fuente, revise las fuentes afectadas, publique la versión actualizada y vuelva a ejecutar la pregunta de referencia.
+Seguimiento operativo|Compruebe la versión en servicio y el registro de indexación. Use el historial de auditoría para revisar cambios, permisos e importaciones.
+! La propiedad del conocimiento es una responsabilidad operativa, y la regla de renovación muestra por qué. La oficina de renovación confirma qué ha cambiado —el justificante de domicilio debe ahora haberse emitido en los tres últimos meses— y cuál es la fuente autorizada; el editor actualiza las fuentes afectadas y sus versiones publicadas, revisa y publica la revisión; el equipo de operaciones o de servicio confirma la indexación y comprueba la respuesta esperada, que debe llevar ya el nuevo requisito. El historial de auditoría y el registro de indexación ayudan a investigar qué ha cambiado y si la nueva versión está en servicio. El relevo tiene que definirlo la institución, no se puede dar por supuesto en el software.
 ~ ingest|admin
 
 # Operar un servicio verificable|44:00–53:00
 @console|El panel de administración reúne el trabajo diario.|+light
-Documentos|Cargue fuentes, supervise su indexación y consulte los resultados del procesamiento según el rol asignado.
-Usuarios y acceso|Revise los usuarios y las responsabilidades dentro del alcance delegado del administrador. Mantenga las autorizaciones de repositorio separadas de los roles del panel.
-Estado del servicio|Compruebe el estado del servicio, los registros operativos y el Query Inspector al investigar una respuesta reportada.
-= Distribución ilustrativa del panel de administración.
-! El panel reúne las tareas diarias según los roles: gestionar los documentos y su indexación, revisar los usuarios y sus permisos, comprobar el estado del servicio e investigar las consultas reportadas. Query Inspector puede mostrar los fragmentos encontrados y otros detalles operativos; su acceso debe limitarse al personal autorizado. La pantalla es ilustrativa: las pestañas y acciones disponibles dependen de los roles y de la configuración. La administración de la plataforma es la otra cara de la distinción entre gestionar el contenido y operar el servicio.
+Documentos|Cargue la nueva edición de la guía de renovación, siga su indexación hasta que alcance «Ingested» e inspeccione el resultado del procesamiento.
+Usuarios y acceso|Revise quién puede leer las indicaciones internas, dentro del alcance delegado del administrador. Mantenga los permisos de repositorio separados de los roles del panel.
+Estado del servicio|Compruebe el estado del servicio, los registros de operación y el Query Inspector cuando un ciudadano informa de una respuesta incorrecta.
+= Distribución ilustrativa del panel.
+! El panel reúne las operaciones rutinarias según el rol: gestionar los documentos y su indexación —aquí, la nueva edición de la guía de renovación, cargada y seguida hasta que queda indexada—, inspeccionar los usuarios autorizados y los accesos, revisar el estado del servicio e investigar una consulta denunciada. La consulta denunciada es la que importa aquí: un ciudadano dice que la respuesta sigue pidiendo un justificante de domicilio «reciente», y el Query Inspector muestra qué se recuperó y por qué. El Query Inspector puede exponer los fragmentos recuperados y otros detalles de operación, así que su acceso corresponde a los operadores pertinentes. La pantalla es ilustrativa: las pestañas exactas y las acciones disponibles dependen de los roles y de la configuración. El trabajo del administrador aquí es el lado de la operación de la plataforma en la distinción entre la custodia del contenido y la operación de la plataforma.
 ~ admin|authz
 
 @split|Keycloak identifica al usuario. GENIE.AI aplica las reglas de acceso.|+light
-Autenticación|Keycloak emite tokens OIDC y puede intermediar el inicio de sesión a través del proveedor de identidad configurado por la institución.
-Autorización|El servidor verifica el token. Los roles de aplicación controlan las funciones y los permisos de lectura por repositorio rigen el acceso a los repositorios de conocimiento.
-= Pruebe el flujo de inicio de sesión y el acceso efectivo a los documentos por separado.
-! Dos perfiles, dos controles. Keycloak verifica la identidad y emite el token OIDC; la aplicación valida ese token y aplica los roles y permisos configurados. Los roles de aplicación determinan las funciones disponibles en GENIE.AI, mientras que los permisos de lectura por repositorio determinan qué repositorios se pueden consultar. Están relacionados, pero no son intercambiables. Compruebe el inicio de sesión y la búsqueda efectiva con cuentas representativas antes de poner el servicio en marcha y después de cada cambio de acceso.
+Autenticación|Keycloak emite los tokens OIDC y puede mediar el inicio de sesión a través del proveedor de identidad configurado por la institución.
+Autorización|El backend verifica el token. Los roles de la aplicación controlan las funciones, y los permisos de lectura de repositorio deciden qué conocimiento pueden buscar el ciudadano y el miembro del personal.
+= Pruebe por separado el flujo de inicio de sesión y el acceso efectivo a los documentos.
+! Dos perfiles, dos controles. Keycloak establece la identidad y emite el token OIDC; la aplicación valida esa identidad y usa los roles y los permisos configurados para decidir el acceso. Los roles de la aplicación rigen las funciones de GENIE.AI, mientras que los permisos de lectura de repositorio deciden qué repositorios de conocimiento se pueden buscar: la guía de renovación para todos, las indicaciones internas para el agente autorizado que tiene el permiso. Los dos están relacionados, pero no son intercambiables. Tanto el inicio de sesión como la búsqueda efectiva necesitan pruebas con cuentas representativas, antes del lanzamiento y después de cada cambio de acceso.
 ~ authz|idp|api
 
 @spread|La protección de datos, nivel por nivel.|+light
-? USUARIOS · OPERACIONES · INFRAESTRUCTURA
-Derechos de las personas|Cada usuario puede eliminar una conversación. La configuración ofrece el restablecimiento de datos y la eliminación de la cuenta; eliminar la cuenta borra los datos personales del perfil.
-Registros y telemetría|Las contraseñas, los tokens, las direcciones de correo electrónico y el texto de las preguntas, las respuestas y los documentos se enmascaran en los registros en el momento de recogerlos. La retención de los registros, las métricas y las trazas se ajusta en el despliegue.
-Ubicación de los datos|Los archivos y los índices permanecen en el despliegue de la institución. Las llamadas al modelo van al GPU o a la API de GPU elegidos, que pueden estar fuera de su red.
-= Conecte estos niveles en el análisis de protección de datos de la institución: la plataforma aporta los mecanismos, la evaluación sigue siendo suya.
-! Tres niveles, junto al control de acceso de la diapositiva anterior. Los usuarios actúan sobre sus propios datos: una conversación se puede eliminar desde las conversaciones guardadas; desaparece para siempre para el usuario, y lo que la plataforma conserva más allá —copias de seguridad, registros— es un punto que confirmar con el equipo de plataforma. La página de configuración ofrece el restablecimiento de datos y la eliminación de la cuenta. La eliminación de la cuenta es el mecanismo que la plataforma ofrece a una solicitud de supresión: elimina el usuario de Keycloak y anula los datos personales del perfil. Las operaciones deciden qué se conserva: los registros de los contenedores pasan por una transformación de anonimización en el recolector antes de almacenarse —la transformación se apoya en una lista fija de claves y patrones, y lo que queda fuera, un nombre o un teléfono en texto libre, se almacena tal cual— y la retención de registros, métricas y trazas se ajusta por despliegue. La infraestructura decide adónde van los datos: los archivos y los índices permanecen en el despliegue, mientras que las llamadas al modelo siguen el GPU o la API de GPU elegidos. No reivindique aquí ninguna conformidad: la plataforma aporta los mecanismos; el registro de tratamientos, los plazos de retención y el límite de una API de GPU remota corresponden a la institución y a su delegado de protección de datos. Si Slim Dataprep usa un Docling remoto, el contenido de los documentos también cruza ese límite.
+? USUARIOS · OPERACIONES · INFRAESTRUCTURA · LA RENOVACIÓN DEL PERMISOS
+Derechos de las personas|El ciudadano puede borrar la conversación sobre el permiso. Los ajustes ofrecen un restablecimiento de datos y la eliminación de la cuenta; eliminar la cuenta borra los datos personales del perfil.
+Registros y telemetría|Las contraseñas, los tokens, las direcciones de correo electrónico y el texto de las preguntas, las respuestas y los documentos se ocultan en los registros tal como se recopilan. La conservación de los registros, las métricas y las trazas es un ajuste del despliegue.
+Dónde viven los datos|La guía, los índices y las conversaciones del ciudadano permanecen en el despliegue de la institución. Las llamadas al modelo van a la GPU o a la API de GPU elegida, que puede quedar fuera de su red.
+= Conecte estos niveles en el análisis de protección de datos de la institución: la plataforma ofrece los mecanismos, la institución hace la evaluación.
+! Tres niveles, junto al control de acceso de la diapositiva anterior. Los usuarios actúan sobre sus propios datos: la conversación sobre el permiso se puede borrar de los chats guardados y desaparece del usuario para siempre; lo que la plataforma conserve más allá —las copias de seguridad y los registros— es un punto que conviene confirmar con el equipo de la plataforma. La página de ajustes ofrece un restablecimiento de datos y la eliminación de la cuenta. La eliminación de la cuenta es el mecanismo que la plataforma ofrece para una solicitud de supresión: borra el usuario de Keycloak y vacía los datos personales del perfil. Las operaciones deciden qué se conserva: los registros de los contenedores pasan por una transformación de redacción en el colector antes de almacenarse —funciona con una lista fija de claves y patrones, y lo que queda fuera, un nombre o un teléfono en texto libre, se guarda tal cual— y la conservación de los registros, las métricas y las trazas se fija por despliegue. La infraestructura decide adónde van los datos: los archivos y los índices permanecen en el despliegue, mientras que las llamadas al modelo siguen a la GPU o a la API de GPU elegida. No haga aquí ninguna afirmación de cumplimiento: la plataforma ofrece los mecanismos; el registro de las actividades de tratamiento, los plazos de conservación y el límite de una API de GPU remota corresponden a la institución y a su responsable de protección de datos. Si el Dataprep slim usa un Docling remoto, el contenido del documento también cruza ese límite.
 ~ account|observe|gpu
 
 @console|Valide el enrutamiento, la búsqueda y la calidad de las respuestas.
-Antes de poner en servicio|Use Testing Lab para comprobar qué repositorio debería incluir o excluir una consulta de referencia.
-Después de indexar|Pruebe el corpus en servicio para confirmar que se puede encontrar el fragmento esperado.
-Calidad de las respuestas|Use los bancos de pruebas RAGAS y revise las citas y la abstención con preguntas representativas.
+Antes de la puesta en servicio|Use el Testing Lab para comprobar que la pregunta de referencia «¿Qué documentos debo llevar?» selecciona la guía pública y no el procedimiento interno.
+Después de la indexación|Sondee el corpus en producción para confirmar que el fragmento con el nuevo requisito se puede recuperar de verdad.
+Calidad de la respuesta|Use los bancos de prueba RAGAS y revise las citas y la abstención con preguntas representativas.
 = Flujo de evaluación ilustrativo.
-! Tres comprobaciones: una fuente que debe aparecer y una pregunta parecida que podría confundir la búsqueda. Antes de poner el servicio en marcha, Testing Lab muestra si los metadatos dirigen la consulta al repositorio previsto. Después de indexar, una prueba del corpus confirma que se puede encontrar el fragmento esperado. La evaluación examina la calidad de las respuestas, sus referencias y la abstención con preguntas representativas; el repositorio también incluye un conjunto de pruebas RAGAS para evaluarlas de forma estructurada. Las puntuaciones son indicios que conviene investigar, no sustitutos de la revisión experta de las respuestas importantes.
+! Tres comprobaciones, una fuente exigida y una pregunta confusa. Antes de la puesta en servicio, el Testing Lab muestra si los metadatos de la consulta dirigen al repositorio previsto: aquí, la pregunta de la renovación debe llegar a la guía pública y no al procedimiento interno que hay tras la ventanilla. Después de la indexación, un sondeo del corpus comprueba que el fragmento esperado se puede recuperar realmente: el que dice que el justificante de domicilio debe haberse emitido en los tres últimos meses. La evaluación de la respuesta examina después la calidad de la respuesta, las referencias y la abstención con preguntas representativas; el repositorio incluye un banco de pruebas RAGAS para una evaluación estructurada. Las puntuaciones son señales que hay que investigar, no un sustituto de la revisión experta de las respuestas que importan.
 ~ lab|generation
 
 @flow|De la telemetría de la aplicación a Grafana.
 ? INSTRUMENTACIÓN · RECOLECCIÓN · ALMACENAMIENTO · VISUALIZACIÓN
-Señales de la aplicación|Los servicios instrumentados emiten registros, métricas y trazas. Un ID de traza correlaciona las etapas de una misma solicitud.
-OpenTelemetry|El Collector recibe la telemetría y la envía a los almacenes configurados.
-Pila Victoria|VictoriaMetrics almacena métricas, VictoriaLogs almacena registros y VictoriaTraces almacena trazas.
-Grafana|Los paneles y las vistas de trazas muestran las fuentes de datos configuradas. La telemetría disponible depende de los ajustes de despliegue.
-= El registro básico está habilitado en las configuraciones de referencia. Las trazas, las métricas y los paneles completos son configurables.
-! El flujo tiene cuatro capas: los servicios instrumentados generan señales; el Collector las envía a los almacenes; los componentes de Victoria guardan los tipos configurados; Grafana muestra las fuentes seleccionadas. Cada plataforma de despliegue tiene sus particularidades. Compose y Swarm incluyen el Collector y VictoriaLogs; la instrumentación completa de OpenTelemetry en la aplicación, los almacenes de trazas y métricas y Grafana requieren opciones adicionales. En el chart de Kubernetes, los registros están habilitados por defecto; las métricas, las trazas y Grafana tienen sus propios ajustes y componentes gestionados por el operador. La observabilidad es configurable: antes de confiar en trazas detalladas, compruebe qué opciones están activas y durante cuánto tiempo se conservan los datos.
+Señales de la aplicación|Los servicios instrumentados emiten registros, métricas y trazas. Un identificador de traza sigue las etapas de la solicitud de renovación.
+OpenTelemetry|El Collector recibe la telemetría y la dirige a los almacenes configurados.
+Pila Victoria|VictoriaMetrics guarda las métricas, VictoriaLogs guarda los registros y VictoriaTraces guarda las trazas.
+Grafana|Los paneles y las vistas de traza visualizan las fuentes de datos configuradas. La telemetría completa depende de los ajustes del despliegue.
+= El registro básico está habilitado en las configuraciones de referencia. El rastreo completo, las métricas y los paneles son configurables.
+! Cuatro capas: los servicios instrumentados emiten las señales, el Collector las dirige, los componentes Victoria guardan los tipos configurados y Grafana presenta las fuentes de datos elegidas. En el ejemplo de la renovación, el identificador de traza es lo que une la búsqueda y la generación de una misma respuesta, y es lo que sigue un operador cuando un ciudadano informa de que la respuesta es incorrecta. Las diferencias entre despliegues importan. Compose y Swarm incluyen el Collector y la base de VictoriaLogs; el OpenTelemetry completo dentro de la aplicación, los almacenes de trazas y métricas y Grafana necesitan sus opciones. El chart de Kubernetes habilita los registros por defecto, mientras que las métricas, las trazas y Grafana tienen opciones de activación propias y componentes gestionados por el operador. La observabilidad es configurable, así que no se pueden prometer trazas detalladas antes de comprobar los ajustes del despliegue y la conservación.
 ~ observe|observeOverview|observeConfig|k8s
 
 @trace|Un requisito ausente es un problema que se puede rastrear.
-Confirmar el síntoma|Verifique el requisito oficial del permiso e identifique la solicitud de chat reportada.
-Inspeccionar la búsqueda|Use el Query Inspector para comparar los grafos efectivos, los fragmentos recuperados y las referencias seleccionadas.
-Seguir la solicitud|Con el rastreo habilitado, siga el ID de traza por la búsqueda y la generación. Compruebe dónde se perdió o no se usó la evidencia.
-= Cronología ilustrativa. La longitud de las barras representa duraciones de ejemplo.
-! Es una ruta de investigación, no un diagnóstico automático. Primero, la persona responsable del servicio confirma el requisito en la fuente oficial vigente e identifica la consulta reportada. Después, un operador autorizado revisa los repositorios utilizados, los fragmentos encontrados y las referencias seleccionadas. Si el rastreo está habilitado, sigue la solicitud entre servicios para localizar dónde se perdió o dejó de usarse la información de respaldo. Las trazas operativas y el contenido sensible deben quedar restringidos a los roles pertinentes.
+Confirmar el síntoma|El ciudadano informa de que la respuesta sigue pidiendo un justificante de domicilio «reciente». Verifique el requisito oficial e identifique la solicitud de chat denunciada.
+Inspeccionar la búsqueda|Use el Query Inspector para comparar los grafos efectivos, los fragmentos recuperados y las referencias seleccionadas. Aquí el fragmento servido viene de la edición anterior de la guía.
+Seguir la solicitud|Con el rastreo habilitado, siga el identificador de traza a lo largo de la búsqueda y la generación. Compruebe dónde se perdió la prueba o no se usó.
+= Cronología ilustrativa de un caso que hay que investigar. La longitud de las barras representa duraciones de ejemplo.
+! Un caso que hay que investigar, no un diagnóstico automático. Primero, el responsable del negocio confirma que el requisito que falta está en la fuente oficial vigente: la oficina de renovación exige ahora un documento emitido en los tres últimos meses, y la guía que publicó sigue diciendo «reciente». Después, un operador autorizado inspecciona el conjunto de repositorios efectivo de la consulta, los fragmentos recuperados y las referencias seleccionadas; con el rastreo habilitado, la solicitud se sigue entre los servicios para encontrar dónde se perdió la prueba o no se usó. Aquí la búsqueda no fue la culpable. La nueva edición sí se publicó — y la indexación que arranca la publicación no llegó a completarse, de modo que el retriever siguió sirviendo el fragmento de la edición anterior. El capítulo sobre el conocimiento muestra el camino completo — publicar, indexar y luego verificar — y la traza dice qué paso no terminó. La corrección es operativa: revisar el registro de indexación, volver a indexar y luego repetir la pregunta de referencia. Las trazas operativas y el contenido sensible siguen restringidos a los roles pertinentes.
 ~ admin|observeOverview|tracing
 
 # Despliegue y operaciones|53:00–62:00
 @split|Elija por separado la plataforma de aplicación y dónde se ejecutan los servicios GPU.|+light
-Plataforma de aplicación|Docker Compose ejecuta la pila en un solo host. Docker Swarm puede orquestarla en varios nodos. Kubernetes usa el chart Helm de GENIE.AI.
-Ubicación de los servicios de modelo|Pueden ejecutarse junto a la aplicación, en hosts con GPU, o detrás de una API GPU externa dedicada. Las tres plataformas admiten esa API.
-= Alojar el servicio en las instalaciones o en la nube es otra decisión.
-! Son dos decisiones que suelen confundirse. La plataforma de aplicación determina cómo se despliegan y operan los servicios principales; la ubicación de los modelos determina dónde se ejecutan los servicios que usan GPU. En la configuración de GPU, «externo» significa fuera del despliegue de la aplicación, no en la internet pública ni necesariamente en un proveedor externo. La API puede seguir dentro de la red institucional. Para elegir, tenga en cuenta las competencias del equipo de plataforma, los límites de los datos y quién gestiona el hardware.
+Plataforma de aplicación|Docker Compose ejecuta la pila de la aplicación en un solo host. Docker Swarm puede orquestarla entre varios nodos. Kubernetes usa el chart Helm de GENIE.AI.
+Ubicación de los servicios de modelo|Los servicios de modelo pueden ejecutarse junto al entorno de la aplicación en hosts GPU adecuados o detrás de una API de GPU externa dedicada. Las tres plataformas pueden usar esa API.
+= Alojar en las instalaciones propias o en la nube es una decisión aparte.
+! Dos decisiones que a menudo se confunden. La plataforma de aplicación determina cómo se empaquetan y se explotan los servicios principales: aquí, la pila que atiende la pregunta de renovación y la cita; la ubicación de los servicios de modelo determina dónde se ejecutan las API respaldadas por GPU, las que redactan las respuestas. «Externo» en el contexto de la GPU significa fuera del despliegue de la aplicación: no internet público ni alojamiento de terceros. El punto de conexión puede quedarse dentro de la red de la propia institución. Las restricciones que moldean cada decisión son las competencias de plataforma existentes, los límites de los datos y quién posee el hardware.
 ~ compose|swarm|k8s|topologies
 
 @matrix|Tres plataformas de aplicación y dos opciones para la GPU.
@@ -311,58 +311,58 @@ Kubernetes y Helm|Chart Helm con Gateway API y Envoy Gateway por defecto.|Selecc
 ~ compose|swarm|k8s
 
 @flow|Una misma API GPU puede atender a las tres plataformas.
-? EJEMPLO · NODO DE GPU DEDICADO
-Lado de la aplicación|Compose, Swarm y Kubernetes pueden conservar la aplicación, la identidad, el conocimiento y el nivel de orquestación de OPEA.
-API GPU|Una API HTTPS accesible dirige las solicitudes a los servicios de modelo configurados. Planifique la autenticación, las reglas de red y los certificados.
-Lado de la GPU|Un nodo GPU de referencia puede alojar los servicios de generación, traducción, vectorización, reordenación de resultados y análisis documental.
-! Las tres plataformas de aplicación pueden llamar a la misma API; detrás de esa interfaz se encuentran los servicios de modelo y de análisis documental. Así, el entorno de la aplicación puede usar servicios compatibles alojados en un host GPU dedicado: vLLM para generar o traducir, TEI para vectorizar o volver a ordenar los resultados y Docling remoto cuando se configure. Hay que proteger la API, vigilar su capacidad y disponibilidad, gestionar las credenciales y probar las rutas de red. El diagrama muestra una opción de despliegue; no exige ejecutar todos los servicios en una sola máquina física.
+? EJEMPLO · NODO GPU DEDICADO
+Lado de la aplicación|Compose, Swarm y Kubernetes pueden conservar la capa de aplicación, identidad, conocimiento y orquestación OPEA que atiende la renovación.
+API de GPU|Un punto de conexión HTTPS accesible dirige las rutas configuradas de los servicios de modelo. Planifique la autenticación, la política de red y los certificados.
+Lado de la GPU|Un nodo GPU de referencia puede alojar servicios de generación, traducción, representaciones vectoriales, reordenación y análisis de documentos.
+! Cada plataforma de aplicación llama a la misma frontera de API, y detrás de ella están las cargas del modelo y del análisis: las que redactan las respuestas de renovación y las que vectorizan los fragmentos. La división permite que el entorno de la aplicación llame a las rutas de servicio compatibles en un host GPU dedicado: vLLM para la generación o la traducción, TEI para las representaciones vectoriales o la reordenación, y un Docling remoto cuando esa opción está configurada. La dependencia operativa es explícita: el punto de conexión debe estar protegido, su capacidad y su disponibilidad vigiladas, sus credenciales gestionadas y sus rutas de red probadas. Los diagramas muestran un patrón de ubicación, no la afirmación de que todos los servicios se ejecuten en un mismo nodo físico.
 ~ compose|swarm|k8s|gpu
 
 @rail|Dimensione la infraestructura de inferencia para el servicio.
-Generación y búsqueda|vLLM ejecuta el modelo de lenguaje. En la pila de referencia, TEI ofrece las API de vectorización y reordenación de resultados.
-Opciones de GPU|vLLM admite generación en GPUs NVIDIA con CUDA y en GPUs AMD con ROCm.
-Capacidad|Pruebe la calidad del modelo en los idiomas del servicio. Dimensione la capacidad de cómputo para la longitud de contexto, las solicitudes concurrentes y los objetivos de latencia.
-! Las opciones de hardware documentadas son claras: vLLM ejecuta modelos en GPU NVIDIA con CUDA y en GPU AMD con ROCm. Son alternativas de hardware y ejecución para el mismo nivel de servicio de modelos, no funciones distintas de GENIE.AI. La institución debe comparar el rendimiento de los modelos en los idiomas del servicio, la calidad de las respuestas, la longitud del contexto, la latencia y la concurrencia prevista con el hardware elegido. Estas mediciones ayudan a dimensionar mejor el servicio que una especificación aislada del acelerador.
+Generación y búsqueda|vLLM sirve el modelo de lenguaje. La pila de referencia usa puntos de conexión TEI para las representaciones vectoriales y la reordenación.
+Opciones de GPU|vLLM admite la generación en GPUs NVIDIA con CUDA y en GPUs AMD con ROCm.
+Capacidad|Pruebe la calidad del modelo en los idiomas del servicio, con las preguntas de renovación. Dimensione el cómputo para la longitud de contexto, las solicitudes concurrentes y los objetivos de latencia.
+! Las rutas de hardware admitidas son claras: vLLM sirve los modelos en GPUs NVIDIA con CUDA y en GPUs AMD con ROCm. Son decisiones de hardware y de entorno de ejecución dentro de la misma capa de servicio de modelos, no funciones separadas de GENIE.AI. La institución compara la adequación del modelo en los idiomas de su servicio, la calidad de la respuesta en sus propias preguntas —incluidas las de renovación—, la longitud de contexto, la latencia y la concurrencia prevista en el hardware de destino. Esas medidas dimensionan la capa de forma más útil que una especificación de acelerador de referencia.
 ~ models|vllm
 
 @spread|¿Qué se puede configurar en GENIE.AI?
-Servicio y acceso|Defina la apariencia de la aplicación y los idiomas disponibles en la interfaz. Gestione los documentos y los permisos OKF con las herramientas de administración; configure el inicio de sesión y la asignación de roles en Keycloak.
-Búsqueda y modelos|Ajuste el tamaño y el solapamiento de los fragmentos, la profundidad de búsqueda y la reordenación de resultados opcional. Seleccione los modelos de generación y vectorización adecuados para el servicio.
-Infraestructura y telemetría|Configure el despliegue con variables de entorno o valores de Helm. Elija dónde se ejecutan las API de modelo y qué servicios de telemetría se activan.
-= Cambie la división de los documentos, vuelva a indexarlos y pruebe una pregunta de referencia.
-! Hay ajustes en toda la plataforma, como muestra la guía de permisos. La persona responsable del contenido modifica la fuente; un administrador inicia la indexación; el equipo de despliegue configura el tamaño y solapamiento de los fragmentos, las API de modelo, la profundidad de búsqueda, los idiomas, la integración de identidad y la telemetría. Los ajustes que modifican el índice almacenado son distintos de los que cambian el comportamiento durante la ejecución. Si cambia la división del texto, hay que volver a indexar y comprobar la búsqueda; activar otro idioma de interfaz o el rastreo tiene un efecto diferente. En la mayoría de los despliegues se adaptan muchos valores: conviene documentar quién los gestiona, validar cada cambio y poder reproducir la configuración final.
+Servicio y acceso|Defina la identidad visual de la aplicación y los idiomas disponibles en la interfaz. Gestione los documentos y los permisos OKF en las herramientas de administración, y configure el inicio de sesión y la asignación de roles en Keycloak.
+Búsqueda y modelos|Ajuste el tamaño y el solapamiento de los fragmentos, la profundidad de la búsqueda y la reordenación opcional. Elija los modelos de generación y de representación vectorial que se ajusten al servicio.
+Infraestructura y telemetría|Configure el despliegue mediante variables de entorno o valores de Helm. Elija dónde se ejecutan las API del modelo y qué servicios de telemetría habilitar.
+= Cambie la forma de fragmentar los documentos, vuelva a indexarlos y pruebe una pregunta de referencia.
+! La configuración recorre la plataforma, y la guía del permiso lo hace concreto. Un responsable de contenido cambia la fuente: aquí, el nuevo requisito de la oficina de renovación; un administrador dispara la indexación; el equipo de despliegue ajusta el tamaño y el solapamiento de los fragmentos, las API del modelo, la profundidad de la búsqueda, los idiomas, la integración de identidad y la telemetría. Los ajustes que cambian el contenido del índice almacenado no son los mismos que los que cambian el comportamiento en ejecución: un cambio en la fragmentación exige una reindexación y una comprobación de la búsqueda, mientras que habilitar un idioma de la interfaz o las trazas tiene otro impacto. La mayoría de los despliegues ajustan muchos valores, así que la tarea práctica es documentar la responsabilidad, validar los cambios y mantener reproducible la configuración resultante.
 ~ branding|locale|authz|ingestPipeline|install|k8s
 
 @spread|Cada capa de un servicio público necesita responsables claros.|+light
-Equipo de servicio|Es responsable de las fuentes oficiales y ayuda a decidir si las respuestas satisfacen las necesidades del servicio.
-Equipo de aplicación|Gestiona la configuración, las actualizaciones, la evaluación y la integración de la plataforma con los canales.
-Equipo de plataforma|Gestiona la identidad, los servicios de ejecución, la observabilidad, las copias de seguridad, la recuperación ante incidentes y la disponibilidad del entorno.
-! El cambio en la norma de renovación muestra cómo se coordinan los equipos. El equipo de servicio vela por la autoridad de los contenidos; el equipo de aplicación configura, integra y evalúa el asistente; el equipo de plataforma mantiene la identidad, los datos y los servicios en funcionamiento, además de las copias de seguridad y la disponibilidad. Hay que asignar estas responsabilidades incluso si, en una institución pequeña, un mismo equipo cubre varias capas. ¿Qué equipos actuales podrían hacerse cargo de cada parte de un despliegue local?
+Equipo de negocio|Es responsable de las fuentes oficiales —la guía de renovación— y ayuda a decidir si las respuestas satisfacen las necesidades del servicio.
+Equipo de aplicación|Es responsable de la configuración, de los cambios de versión, de la evaluación y de la forma en que la plataforma se integra con sus canales.
+Equipo de plataforma|Es responsable de la identidad, de los servicios de ejecución, de la observabilidad, de la copia de seguridad, de la recuperación y de la disponibilidad en el entorno desplegado.
+! La regla de renovación modificada muestra los relevos. El responsable del negocio mantiene la autoridad del contenido: la oficina de renovación y el requisito que enuncia; el equipo de aplicación configura, integra y evalúa el asistente; el equipo de plataforma mantiene en funcionamiento la identidad, los servicios de datos, el entorno de ejecución, la copia de seguridad y la disponibilidad. Estas responsabilidades tienen que asignarse, incluso cuando en una institución más pequeña un solo equipo cubra varias capas. La pregunta que hay que responder es qué equipos existentes podrían asumir cada parte de un despliegue local.
 ~ k8s|observe
 
 @index|El presupuesto sigue al diseño del servicio.|+light
-Preparar|Presupueste la preparación de las fuentes, el diseño de los permisos, la integración y la evaluación con preguntas realistas.
-Alojar|Dimensione por separado los servicios de aplicación, los almacenes de datos y el servicio de modelos. Mida la capacidad GPU según la concurrencia y la longitud de contexto previstas.
-Operar|Presupueste el personal que actualiza los contenidos, administra la plataforma, investiga incidentes y repite las evaluaciones.
-= El código del marco técnico es Apache 2.0. Los modelos, los datos y las operaciones de servicio tienen sus propios términos y costes.
-! El presupuesto depende del diseño del servicio. Incluye la preparación de fuentes, la integración, los permisos, la evaluación, el alojamiento de la plataforma y su operación. El servicio de modelos puede dimensionarse aparte de la aplicación, en especial si la capacidad GPU se comparte o se gestiona de forma centralizada. Incluya también al personal que mantiene los conocimientos y atiende incidentes, no solo el cómputo y el almacenamiento. La plataforma tiene licencia Apache 2.0; los modelos, los datos y los servicios tienen condiciones y costes propios. No existe un precio único.
+Preparar|Presupueste la preparación de las fuentes —la guía y su nueva edición—, el diseño de accesos, la integración y la evaluación con preguntas realistas.
+Alojar|Dimensione los servicios de aplicación y los almacenes de datos por separado del servicio de modelos. Mida la capacidad de GPU con la concurrencia y la longitud de contexto previstas.
+Operar|Presupueste a las personas que actualizan el corpus, explotan la plataforma, investigan incidencias y repiten las evaluaciones.
+= El código de la plataforma tiene licencia Apache 2.0. Los modelos, los datos y las operaciones del servicio tienen sus propias condiciones y costes.
+! El presupuesto sigue al diseño. Cubre la preparación de las fuentes —la guía de la que es responsable la oficina de renovación y la edición que publica cuando cambia el requisito—, la integración, el diseño de accesos, la evaluación, el alojamiento de la plataforma y el modelo operativo. El servicio de modelos se puede dimensionar por separado de la capa de aplicación, sobre todo cuando la capacidad de GPU es compartida o se gestiona de forma centralizada. Las personas que curan el conocimiento y responden a los incidentes pertenecen al presupuesto, no solo el cómputo y el almacenamiento. La licencia de la plataforma es Apache 2.0; los costes y las condiciones de los modelos, los datos y los servicios son aparte, y no existe un precio universal.
 ~ licence|models|topologies
 
 # Lo que la institución puede controlar|62:00–71:00
 @chat|De vuelta a la pregunta de la renovación.|+light
 ? LA MISMA CONVERSACIÓN, AHORA CON EL SISTEMA A LA VISTA
-La respuesta|«Presente su permiso vigente y un justificante de domicilio reciente». En este ejemplo, los fragmentos seleccionados respaldan la indicación.
-La fuente|La referencia apunta a la guía consultada. El funcionario comprueba que el fragmento respalda la indicación y que la guía sigue vigente.
-El servicio|Los operadores pueden verificar los permisos de acceso a los conocimientos y el estado de publicación. Si el rastreo está configurado, pueden seguir los servicios que procesaron la solicitud.
-= Una respuesta verificable conecta conocimiento, acceso e infraestructura.
-! Volvamos a la pregunta inicial, ahora que hemos visto el sistema que hay detrás. Para reconstruir la respuesta, comprobamos tres cosas: qué guía vigente se seleccionó, si el usuario podía acceder al repositorio y qué servicios procesaron la solicitud. El funcionario puede consultar la fuente y compararla con la norma actual; un operador puede investigar la búsqueda o los datos de rastreo, si están habilitados y tiene permiso. En la práctica, una respuesta verificable ofrece un camino visible para revisarla, pero no garantiza que cada frase generada sea correcta.
+La respuesta|«Presente su permiso vigente y un justificante de domicilio emitido en los tres últimos meses.» Los fragmentos seleccionados respaldan la instrucción. Un turno después, cuando el usuario ya ha elegido horario: «Su cita está reservada para el martes a las 10:00.» La ejecución registrada respalda esa frase.
+La fuente|La referencia remite a la versión publicada de la guía de renovación. El funcionario comprueba que el fragmento respalda la instrucción y que la versión está vigente.
+El servicio|Los operadores pueden verificar el alcance del conocimiento y el estado de publicación. Con el rastreo configurado, pueden seguir los servicios que tramitaron la solicitud. También queda registrada la ejecución: las herramientas que llamó, la pausa que esperó la elección del usuario, la única reserva, comprobada leyéndola de vuelta.
+= Una respuesta verificable conecta el conocimiento, el acceso y la infraestructura. Una acción verificable añade la decisión del usuario.
+! La pregunta de apertura, ahora que se ha mostrado el sistema que hay detrás y ahora que la regla ha cambiado. La respuesta se reconstruye a partir de tres comprobaciones: qué versión de la guía se seleccionó, si el usuario podía acceder al repositorio y qué servicios tramitaron la solicitud. El funcionario puede examinar la fuente y compararla con la política vigente; un operador puede investigar la búsqueda o los detalles de la traza donde esté habilitada y autorizada. La conversación dio después un paso más, con la cita. La segunda frase no la respalda un fragmento de la guía sino el registro de la ejecución —las herramientas que llamó, la pausa que esperó la elección del usuario, la única reserva— y el servicio de citas, releído después de la reserva. Las mismas tres comprobaciones se aplican, más una que pertenece a una acción: la decisión del usuario. Esto es lo que significa en la práctica una respuesta verificable: un camino visible para la revisión, no la garantía de que toda frase generada sea correcta.
 ~ authz|api|observeOverview
 
 @finale|Una plataforma. Tres niveles de control institucional.|+light
-El servicio|Elija las audiencias, los idiomas, los canales y las integraciones.
-El conocimiento|Seleccione y actualice las fuentes, gestione las versiones publicadas, defina los permisos de acceso y pruebe las respuestas.
-La infraestructura|Elija los modelos y dónde se ejecutan. Consulte métricas o trazas cuando estén habilitados los servicios correspondientes.
-! Tres niveles, en el orden del recorrido: definir los públicos y los canales; gobernar los conocimientos y sus permisos; elegir los modelos y la infraestructura que los ejecutan. La institución mantiene el control cuando hace explícitas estas decisiones y asigna responsables. La pregunta inicial muestra dónde confluyen el diseño del servicio, la gestión del conocimiento y las operaciones en una sola respuesta.
+El servicio|Elija las audiencias, los idiomas, los canales y las integraciones, y las herramientas que el asistente puede invocar.
+El conocimiento|Cure las fuentes, gestione las versiones publicadas, defina la política de acceso y pruebe las respuestas.
+La infraestructura|Elija los modelos y dónde se ejecutan. Examine las métricas o las trazas cuando los servicios correspondientes estén habilitados.
+! Tres niveles, en el orden del relato. Defina las audiencias y los canales; gobierne el conocimiento y sus accesos; después elija los modelos y la infraestructura que lo atienden. El control de la institución viene de hacer explícitas esas decisiones y asignar un responsable a cada una. La pregunta de apertura muestra dónde el diseño del servicio, la gobernanza del conocimiento y las operaciones se encuentran en una sola respuesta; la cita muestra a la misma institución decidiendo qué puede hacer el asistente en nombre del usuario.
 ~ itu|welcome
 
 @resources|Recursos y debate|+light

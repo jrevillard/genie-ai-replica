@@ -1,8 +1,8 @@
 # 公共服务面临的挑战|00:00–05:00
 @cover|谁的知识决定AI如何作答？|+light
 ? GENIE.AI演示 · 公共部门简报
-面向公共服务的开源软件平台，从源文件延伸到回答问题的系统。
-! GENIE.AI是一款面向公共服务的开源软件平台。本次介绍围绕一个问题展开：续办许可证需要提交哪些材料？我们将从屏幕上的答案一路回溯到背后的服务、知识来源和基础设施，说明平台能带来的价值及其工作方式。许可证、指南和配套说明均为虚构，只用于串联讲解，不构成政策建议。最后一页留出时间供大家提问。
+面向公共服务的开源软件平台，沿着一位市民的许可证续办一路展开：答案、预约，以及随后改变的规定。
+! GENIE.AI是面向公共服务的开源软件平台。本次介绍围绕一个问题展开：续办许可证需要提交哪些材料？我们将从屏幕上的答案一路回溯到背后的服务、知识来源和基础设施，说明平台能带来的价值及其工作方式。许可证、续期指南、续办窗口及配套说明均为虚构，只用于串联讲解，不构成政策建议。最后一页留出时间供大家提问。
 
 @chat|一个问题，一个可核验的回答。|+light
 ? 示意场景 · 许可证续期
@@ -13,42 +13,42 @@
 ! 问题、回答和来源放在同一页，目的就在于此：答案附有来源，就可以核验。在真实办事场景中使用前，工作人员会对照现行指南核实引用内容，确认它适用于本地区，并查看相关规定是否已经变更。许可证、指南和说明均为虚构，只是用来讲解平台的例子。
 
 @spread|本地知识影响公共服务。|+light
-? 公共服务面临的挑战
-模型已有的知识|通用模型可以解释许可证续办通常涉及什么，并帮助组织清晰的答复。
-机构掌握的信息|本地主管部门知道适用哪张表格、接受哪些证明材料，以及由谁发布变更。
-用户需要的答复|针对本地区的可靠答复，并有充分依据供人核查或提出异议。
-! 表达流畅、听起来合理，并不等于答复符合某一地区当前的规定。通用模型可以帮助组织措辞，但本地要求必须以机构维护的最新资料为准。规定发生变化时，机构需要通过知识更新和发布流程，将变更落实到服务中。由此引出第一个设计问题：谁负责维护资料，变更又如何传达到用户？
+? 公共服务面临的挑战 · 许可证续办
+模型已有的知识|通用模型会说“许可证和近期的居住地址证明”，还可能补上一张本窗口根本不要求的表格，让市民白跑一趟。
+机构掌握的信息|续办窗口知道柜台要哪张表格，以及接受多旧的居住地址证明。
+用户需要的答复|针对本辖区的答复，并附上可供核对的原文片段。
+! 表达流畅、听起来合理，并不等于答复符合某一地区当前的规定。通用模型可以帮助组织措辞，但本地要求必须以机构自己维护的资料为准。这里的差别很具体：通用答复要求近期的居住地址证明，还多出一张窗口从不要求的表格，市民只好再跑一趟。窗口知道要哪张表格、接受多旧的证明，回答背后的原文片段也必须来自机构维护的资料。规定发生变化时，知识及其发布流程必须把变更带入服务。由此引出第一个设计问题：谁负责维护资料，变更又如何传达到用户？
 
 # 人们使用的服务|05:00–13:00
 @spread|一个平台可以支持多种公共服务。|+light
-面向公众|说明办事流程、指出应使用的表格，或指引办事人联系负责部门。
-面向一线工作人员|在原本需要逐份查找的文档中，快速找到正式流程及其例外情况。
-面向服务团队|集中维护一套知识，并按照访问规则供多个渠道或应用使用。
-! 许可证续办的例子说明了同一平台为何能服务不同人群。公众需要清楚易懂的指引；一线工作人员可能还需要查阅同一套公开流程之外、经授权访问的内部资料。渠道和访问权限共同决定用户体验；这并不意味着每个人都能看到相同的信息。
+面向公众|说明办事流程、指出应填的表格，并在给出答案后打开续办窗口的预约日历。
+面向一线工作人员|在保存这些内容的文档中，找到正式流程、例外情况以及柜台所需的内部指引。
+面向服务团队|集中维护一份续期指南，在适用的访问规则下供门户、网页客户端和移动应用使用。
+! 续办许可证的例子说明了同一个平台为何能服务不同人群。市民需要清楚易懂的指引，拿到答案后还需要窗口的办公时间。一线工作人员需要同一套公开流程，外加经授权可看的材料——此处是柜台后面的内部指引。服务团队只维护一份指南，供多个渠道使用。渠道和权限共同决定体验；这并不意味着每位用户得到的知识都相同。
 ~ itu|welcome
 
 @surfaces|同一套知识可通过网页和移动应用访问。
-? 界面示意
-网页端 · Vue 3|实时查看回答、查阅相关文档、提交反馈，并保存或导出对话。
-移动端 · Flutter|在Android和iOS上查看回答及相关文档。可回看历史会话，也可将对话导出为PDF并分享。
+? 界面示意 · 许可证续办
+网页端 · Vue 3|市民提问“我该带哪些材料？”，阅读带来源的回答；窗口的办公时间也出现在同一段对话中。
+移动端 · Flutter|手机上同一段对话：回答、相关文档，以及用于确认或拒绝的预约卡片。
 = 语言、品牌和可用操作取决于服务配置。
-! 网页和移动应用使用同一套知识，并提供熟悉的操作：提问、阅读回答、查看相关文档和回到历史对话。这些界面展示的是一种可能的体验，不代表每次部署都采用相同布局或功能。服务配置允许时，用户可以在不同渠道查看答案来源，这是跨渠道体验的连续性所在。
+! 同一套知识同时到达网页客户端和移动客户端，两边的操作都很熟悉：提问、阅读回答、查看相关文档、回到历史对话。在续办这个例子中，对话包含三个时刻：带来源的回答、续办窗口的两个可约时段，以及市民确认时段的卡片。这些界面展示的是一种可能的体验，并不保证每次部署的布局或功能都相同。真正有用的一致性在于：服务配置允许时，回答可以在不同渠道上显示来源信息。
 ~ web|mobile
 
 @rail|机构可以按自身服务需求配置助手。|+light
-品牌与语言|设置网页的品牌样式和启用的界面语言。Keycloak登录页使用独立主题。
-知识|选择文档，或选用在导入前已整理好知识的OKF知识库。限制敏感知识库的访问，并授予必要的读取权限。
-模型与检索|选择兼容的模型，配置检索、重排序和模型指令，并用有代表性的问题验证效果。
-! 有些设置会直接呈现在用户面前，有些则在后台发挥作用。品牌样式和界面语言影响用户如何接触服务；文档、模型和检索设置影响系统能回答什么；身份验证和访问规则决定每个人可以查询哪些信息。复用应用并不意味着无需本地决策：每项服务都要确定内容来源、访问策略、代表性问题和验证方式。
+品牌与语言|登录页上续办窗口的名称，以及柜台使用的语言，体现在界面和Keycloak自己的主题中。
+知识|作为文档的续期指南，或在导入前已整理好知识的OKF知识库；内部指引放在单独的受限知识库中。
+模型与检索|撰写答案的模型，以及针对参考问题“我该带哪些材料？”调优的检索。
+! 有些选择看得见，有些看不见。品牌和启用的界面语言影响人们如何接触服务——此处是续办窗口的名称和柜台使用的语言。文档、模型和检索的选择影响系统能回答什么：指南、模型和检索设置都针对续办的参考问题调优。身份验证和访问规则决定每个人可以检索什么。复用应用并不意味着无需本地决策：每项服务仍需自己的内容、访问策略、代表性问题和验证方式。
 ~ branding|locale|models|authz
 
 @flow|将GENIE.AI融入现有生态系统的多种方式。|+light
-? 四个集成点
-您的应用|政府门户或员工应用调用助手API，并在自己的页面中显示回答及其来源，与网页端和移动端应用一样。
-您的登录|用户使用本机构的身份提供方登录。平台信任该身份提供方，每个请求都携带用户角色。
-您的文档|现有文档通过文档API或管理后台进入知识库：上传、索引和检索，支持常用的办公格式。
-您的模型|模型服务可运行在机构自己的GPU主机上，或位于专用的GPU API之后。
-! 融入现有生态系统的四种方式，每张卡片一种。政府门户或员工应用调用助手API并自行展示回答；网页端和移动端是同一API的客户端。用户保留已有的身份：平台的登录服务（Keycloak）中转机构的身份提供方并签发应用出示的令牌，令牌中的角色决定每个请求可以读取什么。已发布的文档通过文档API或管理后台进入知识库。模型服务可运行在机构自己的GPU主机上，或位于机构控制的GPU API之后。集成方仍对其应用逻辑以及根据回答做出的任何决定负责。
+? 四个集成点 · 许可证续办
+您的应用|续办门户调用助手API，并在自己的页面中显示回答及其来源，与网页端和移动端应用一样。
+您的登录|市民和柜台工作人员使用机构自己的身份提供方登录。平台信任该提供方，每个请求都携带用户角色。
+您的文档|续期指南和内部指引通过文档API或管理后台进入知识库：上传、索引和检索，支持常用的办公格式。
+您的模型|撰写续办答案的模型可以运行在机构自己的GPU主机上，或位于专用GPU API之后。
+! 融入现有生态系统的四种方式，每张卡片一种。续办门户调用助手API并自行展示回答；网页端和移动端是同一API的客户端。用户保留已有的身份：平台的登录服务（Keycloak）中转机构的身份提供方并签发应用出示的令牌，令牌中的角色决定每个请求可以读取什么——市民可读公开指南，获得授权的工作人员可读内部指引。已发布的文档通过文档API或管理后台进入知识库。模型服务可运行在机构自己的GPU主机上，或位于机构控制的GPU API之后。集成方仍对其应用逻辑以及根据回答做出的任何决定负责。
 ~ api|idp|ingest|gpu
 
 @field|同一套软件可以服务差异很大的本地需求。|+light
@@ -69,20 +69,20 @@
 ~ ingest|uploadFormats|ingestPipeline
 
 @flow|沿着RAG流程跟踪一个问题。|+light
-? RETRIEVAL-AUGMENTED GENERATION (RAG)
-提问|Node.js后端接收经过身份验证的问题。OPEA ChatQnA协调模型与检索服务的调用。
-检索|在标准技术栈中，TEI将问题转换为向量表示。检索服务在该账户可访问的知识范围内查询ArangoDB。
-排序|可选的重排序服务会重新评估检索到的片段，并可剔除相关性较弱的结果。
-回答|vLLM运行语言模型。界面可以显示回答元数据中附带的来源文档。
+? RETRIEVAL-AUGMENTED GENERATION (RAG) · 许可证续办
+提问|市民经过身份验证的问题进入Node.js后端。OPEA ChatQnA协调模型调用与检索调用。
+检索|问题被转换为向量，检索服务在该账户可访问的知识范围内查询ArangoDB。指南中关于续办的部分被返回。
+排序|可选的重排序服务重新评估这些片段，把续办的那一条排到首次申请的相关内容之前。
+回答|vLLM运行语言模型。界面可以把指南显示为回答的来源文档。
 = 检索筛选出相关资料，生成环节据此组织回答。
-! 后端接收经过身份验证的请求，ChatQnA协调检索和生成。系统先把问题转换为向量，再从ArangoDB中查询该账户有权访问的知识，最后由vLLM根据选中的片段生成回答。已发布的知识此前已完成索引；用户提问不会重新索引文档。虚线表示重排序为可选步骤。JSON和Server-Sent Events展示了两种响应方式；流式响应还会传递答案元数据。若配置了翻译，会在请求进入和回答返回时处理。关键在于：模型接收的是筛选后的资料，而不是直接连接数据库。
+! 后端接收经过身份验证的请求，ChatQnA协调检索和生成，问题被转换为向量，检索服务在该账户有权使用的知识中检索，最后由vLLM根据选中的片段生成回答。在续办这个例子中，问题是“续办许可证时我该带哪些材料？”，回答它的片段来自指南的续办部分；启用重排序时，它会被排到提到同一种许可证却回答另一个问题的片段之上。已发布的知识此前已完成索引；用户提问不会触发新的索引操作。虚线表示重排序是可选步骤。JSON和Server-Sent Events展示了两种响应方式，流式响应还会携带答案元数据。若配置了翻译，会在请求进入和回答返回时处理。关键在于：模型接收的是筛选后的资料，而不是直接连接数据库。
 ~ architecture|rag|generation
 
 @rail|混合检索兼顾语义相似和精确词语匹配。
-BM25检索|按词语匹配度排列结果，例如表格编号或流程名称。GENIE.AI融合词法检索与向量检索的排序结果。
-向量检索|查找语义相近的片段，即使措辞不同，例如“续办许可证”和“延长许可证有效期”。
-图检索扩展|可选的图遍历会补充相关片段。检索范围仍受该账户的访问权限限制。
-! 续办问题可以利用两种信号。向量检索能找出含义相近、但措辞不同的片段；BM25则突出表格名称或流程编号等精确词语。GENIE.AI融合词法和向量检索的排序结果，可选的图遍历还会补充相关资料。任何一种信号都不能单独保证回答正确：检索结果必须回应用户的问题，且用户有权访问这些资料。
+BM25检索|按字面匹配排序——表单编号REN-3和“居住地址证明”这一准确说法都能逐字找到。
+向量检索|查找含义相近的片段，例如“续办我的许可证”和“延长其有效期”，两者用词完全不同。
+图检索扩展|可选的图遍历会补充续办流程的相关片段。候选片段仍受该账户可访问知识的限制。
+! 续办问题可以利用两种信号。表单编号和“居住地址证明”这一说法可以逐字命中；向量检索能找出含义相近、措辞不同的片段，因此“续办我的许可证”也能找到“延长许可证有效期”。GENIE.AI融合词法和向量检索的排序结果，可选的图遍历还会补充续办流程的相关资料。任何一种信号都不能单独保证回答正确：检索到的片段仍需回应用户的问题，且用户有权访问这些资料。
 ~ retrieval|authz
 
 @rank|可选的重排序会改变发送给模型的片段顺序。
@@ -94,112 +94,112 @@ BM25检索|按词语匹配度排列结果，例如表格编号或流程名称。
 ~ rag|rerank
 
 @document|模型根据选中的片段组织回答。
-准备上下文|ChatQnA汇集问题、选中的片段以及该助手的指令。
-生成与流式传输|在参考技术栈中，vLLM运行语言模型。后端可以流式传输回答及其元数据。
-核查来源|界面可以显示返回的来源文档。请检查所引片段是否支持具体说法、是否仍然适用。
-! ChatQnA将问题、筛选出的片段和助手指令交给已配置的生成服务，由它组织回答。界面可以显示随元数据返回的来源文档，方便用户查看对应原文。出现引用不等于说法属实：原文必须支持具体结论、适用于相关地区并符合现行规定。这一点对公共服务尤为重要。
+准备上下文|ChatQnA交给模型的只有市民的问题、续办片段和该助手的指令，没有别的。
+生成与流式传输|vLLM写出市民读到的两句话，后端可以连同元数据一起流式返回回答。
+核查来源|界面可以把指南显示为返回的来源文档。请检查所引片段是否支持这项指引。
+! ChatQnA汇集问题、选中的片段和该助手的指令；已配置的生成服务负责组织回答——此处是那两句让市民带上许可证和近期居住地址证明的话。界面可以显示随元数据返回的来源文档，方便用户查看对应原文。出现引用不等于说法属实：原文必须支持具体结论、适用于本辖区并符合现行规定。这一点对公共服务尤为重要。
 ~ generation|api|web
 
 @languages|核心处理使用英语，回答使用用户的语言。|+light
 ? 示例 · 许可证续办 · 斯瓦希里语（Kiswahili）
-翻译问题|检索前，ChatQnA会把支持的其他语言问题转换为英语。
-检索与生成|其他语言的源文档需在标准索引前准备为英语。已索引知识库和RAG处理均使用英语。
+翻译问题|斯瓦希里语问题在检索前转换为英语，因此返回的是同样的续办片段。
+检索与生成|续期指南在标准索引前准备为英语。已索引的知识库和RAG处理均使用英语。
 翻译回答|回答在呈现给用户时进行翻译。测试要求、日期和例外情况是否保留原意。
-= 当处理流程没有可用段落时，默认启用拒答。
-! 本例中，斯瓦希里语问题在检索前转换为英语，回答再译回斯瓦希里语。旗帜仅标注示例语言，并不表示系统默认启用了所有语言。在文档所述的处理方式中，支持的输入会转换为英语，以适配以英语为主的流程。其他语言的源文档须在标准索引前准备为英语；常规索引流程不会自动翻译整套资料。流式响应由后端在输出时翻译，非流式响应则由ChatQnA处理翻译。名称、日期、例外情况以及法律和行政术语，应由熟悉相关语言的人员参与审核。
+= 当处理流程没有可用片段时，默认启用拒答。
+! 斯瓦希里语问题在检索前转换为英语，回答再译回斯瓦希里语。旗帜仅标注示例语言，并不表示系统默认启用了所有语言。在文档所述的处理方式中，支持的输入会转换为英语，以适配以英语为主的流程；源文档在标准索引前准备为英语——常规索引流程不会自动翻译整套资料。在续办这个例子中，无论问题用英语还是斯瓦希里语提出，返回的片段都是同一个。流式响应由后端在输出时翻译，非流式响应则由ChatQnA处理翻译。名称、日期、例外情况以及法律和行政术语，应由熟悉相关语言的人员参与审核——居住地址证明就是一张纸，证明它的说法必须经得起翻译。
 ~ multilingual|generation
 
 @stack|GENIE.AI内部运行着什么？|+light
 ? 由ITU发起的软件平台 · 代码采用Apache 2.0许可
-网页与移动端|网页客户端基于Vue 3构建。Android和iOS应用基于Flutter构建。
-应用与身份|Node.js和Express后端负责转发请求。Keycloak负责登录和身份验证。
-知识|Docling解析文档。ArangoDB存储已索引的知识，包括向量数据和图数据。
-AI服务|OPEA ChatQnA编排RAG流程。TEI提供向量化和重排序服务。vLLM提供生成服务。
-可观测性|OpenTelemetry采集监测数据。Victoria组件负责存储，启用后由Grafana展示。
-部署|应用可部署到Docker Compose、Docker Swarm或Kubernetes环境，并由Helm管理Kubernetes部署。
-! 各层各司其职。用户通过网页和移动界面访问服务；Node.js与Express后端转发请求，Keycloak处理登录和身份验证；Docling解析文档，ArangoDB保存已索引知识及向量和图数据；OPEA ChatQnA编排RAG流程，TEI生成向量并重排序，vLLM负责生成；OpenTelemetry采集监测数据，Victoria组件存储，启用后由Grafana展示。这是文档记录的参考技术栈，并不要求每次部署启用全部可选组件。Compose、Swarm和Kubernetes在入口和运维组件上也有所不同。Apache 2.0许可适用于平台代码；模型权重、数据集和第三方服务各有条款，机构应分别审查。
+网页与移动端|Vue 3承载市民的问题和预约卡片；Flutter在Android和iOS上承载同样的内容。
+应用与身份|Node.js和Express后端负责转发请求；Keycloak负责市民和工作人员的登录，并承载其角色。
+知识|Docling解析了续期指南；ArangoDB保存其中的文本片段、向量和链接。
+AI服务|OPEA ChatQnA执行了检索，TEI提供向量化和重排序，vLLM写出答案。
+可观测性|OpenTelemetry跟踪同一次续办请求；Victoria组件存储监测数据；启用后由Grafana展示。
+部署|整个技术栈可运行在Docker Compose、Docker Swarm或Kubernetes上，Kubernetes由Helm管理。
+! 各层各司其职，而且在这次续办中都出了力。用户界面承载市民的提问和时段确认；应用与身份层由Node.js和Express后端转发请求，Keycloak处理登录；文档处理与存储层由Docling解析续期指南，ArangoDB保存已索引知识及向量和图数据；AI编排与模型服务层由OPEA ChatQnA编排RAG流程，TEI提供向量化和重排序，vLLM负责生成；遥测数据由OpenTelemetry采集、Victoria组件存储，启用后由Grafana展示。这是文档记录的参考技术栈，并不要求每次部署启用全部可选组件。Compose、Swarm和Kubernetes在入口和运维组件上也有所不同。Apache 2.0许可适用于平台代码；模型权重、数据集和第三方服务各有条款，机构应分别审查。
 ~ architecture|licence
 
-# From a pipeline to a run|24:00–35:00
-@chat|The same conversation, a longer request.|+light
-? ILLUSTRATIVE SCENARIO · THE PERMIT RENEWAL, CONTINUED
-The answer|Bring your current permit and a recent proof of address. The renewal desk has two openings next week; choose one and the booking is made for you.
-The steps|The assistant searched the renewal guide, asked the appointment service for its openings and stopped before writing anything.
-The decision|The user picks a slot. The booking is made once, in the user’s name, and confirmed by reading it back.
-= A question is answered, then an action is taken with the user’s decision.
-! The conversation from the opening, one turn later. The first question needed one search and one answer. The follow-up needs several steps: the assistant reads the guide again for the requirements, asks the appointment service for its openings, and stops. It books nothing on its own. The user chooses the slot; only then is the booking made, once, and confirmed by reading it back. The renewal desk, its openings and the guide are fictional. The scenario is a thread for explaining the framework, not a demonstration of a deployed service.
+# 从固定流程到执行|24:00–35:00
+@chat|同一段对话，更长的一个请求。|+light
+? 示意场景 · 许可证续办（续）
+回答|带上您现有的许可证和近期的居住地址证明——《许可证续期指南》列的就是这些。续办窗口有两个可约时段：周二10:00和周四14:30。我该预约哪一个？
+步骤|在指南中检索所需材料，向预约服务询问可约时段，然后停在这里。
+决定|用户选择周二10:00。预约只做一次，以用户的名义完成，并回读确认：已预约，周二10:00。
+= 一段对话：一次有来源的回答，随后是在用户决定后执行的动作。
+! 开场的那段对话，再往后一轮。按助手给出的方式读这个回答：先是需要哪些材料，取自指南并附引用；然后是续办窗口的两个可约时段，来自预约服务；最后把问题交回用户，因为助手不会自行预约。这背后发生了第一问从未需要的三件事：在指南中检索所需材料、调用预约服务查询可约时段，以及在写入任何内容前停下。用户选择周二10:00；只有到这一步预约才被执行，且只做一次，并通过回读确认。续办窗口、其可约时段和指南均为虚构。这个场景是用于讲解平台的线索，不是已部署服务的演示。
 ~ architecture|api
 
-@flow|From a pipeline to a run.
-? THE SAME QUESTION, TWO WAYS OF WORKING
-The pipeline|Today’s path is fixed: embed the question, retrieve, rerank, generate. One pass, written in code. The model chooses its words, not its steps.
-The run|An agent run is a loop. The model decides the next step, calls a tool, reads what came back and decides again.
-What changes|A question may need several searches and several sources. The assistant pursues it instead of fetching one passage.
-What does not change|The institution still decides the tools, the limits and the rights. Every answer still shows its sources.
-= The pipeline flows. The run decides.
-! Put the two paths side by side. The first path is the one the previous chapter followed: the stages are written in code and always run in the same order, and the model writes the answer. The run keeps the retrieval as one tool among others and adds a loop: the model chooses which tool to call next and with what arguments, reads the result, and chooses again until the evidence is enough or a limit is reached. Two things stay in the institution’s hands: the tools a run may call and the limits it runs within, and the access rules — a run searches only what the signed-in user may read. A simple lookup does not need the loop. Whether the run answers multi-step questions better than the pipeline is being measured, not assumed.
+@flow|从固定流程到执行。
+? 同一位市民，两个问题
+固定流程|“我该带哪些材料？”走的是固定路径：检索出指南片段，生成回答。一趟走完，用词由模型决定。
+执行|“……能帮我预约吗？”需要更多。执行自行决定步骤：先检索指南，再询问预约服务，然后停下。
+改变的是|每个结果决定下一步。指南给出所需材料，预约服务给出两个可约时段；单靠任何一个都回答不了问题。
+不变的是|部署把指南和预约服务声明为工具。执行在预约前停下，它的回答仍然引用指南。
+= 流程按既定步骤推进，执行自行决定。
+! 顺着图上的两个问题看。上方一条是开场的问题，由上一章的流程回答：一次检索、一次生成、一个带来源的回答。下方一条是后续问题。它进入一次执行，由执行选择步骤：在指南中检索所需材料，读回结果，向预约服务询问可约时段，读回结果，然后在预约前停下。代码里并没有预先列出这些步骤。代码保存的是工具清单——此处是知识检索和预约服务——以及限额：一次执行最多可用多少步骤、模型调用、token和秒数。任何一项限额达到，执行就结束。像第一个问题那样的简单查询不需要这个循环；执行在多步骤问题上是否比流程答得更好，是在测量，而不是在假设。
 ~ architecture|rag
 
-@spread|Three ideas carry the shift.|+light
-? THE CONCEPTS
-A run|The unit of work. A question goes in, several steps follow, and an answer with its sources comes out — or an explicit statement that the evidence is insufficient. Each run is recorded.
-Tools and limits|A run may call only the tools the institution declared, and only as far as the limits allow: steps, model calls, tokens and time. A limit reached ends the run.
-A decision before action|Reading stays within the rights of the user. Writing — booking, sending, filing — waits for the user’s decision.
-= The model chooses the steps. The institution chooses the tools, the limits and the point where a human decides.
-! Three ideas, one per column. A run is the new unit of work: not one retrieval but as many steps as the question needs, ending in a sourced answer or in an explicit statement that the evidence is insufficient — never a guess. Every run is recorded: the tools it called and the limits it consumed. The second column is what keeps a run governable: the catalogue of tools and the limits are written by the deployment, not negotiated with the model; when a limit is reached the run ends. The third column is the boundary between reading and writing: reading is bounded by the user’s rights, and the next chapter shows how those rights are defined; any write waits for the user’s decision.
+@spread|三个概念支撑这次转变。|+light
+? 三个概念 · 体现在预约上
+一次执行|一次执行回答了后续问题：查指南拿所需材料，查预约服务拿可约时段，在预约前停下。它以一个带来源的回答结束，或者说明证据不足。每次执行都有记录。
+工具与限额|执行之所以能调用指南和预约服务，是因为部署声明了它们。可用多少步骤、调用和秒数同样由部署设定；不设定，服务就不会启动。
+行动前的决定|检索和列出时段自行完成。预约则停了下来：执行停住，把两个可约时段交给用户选择。
+= 模型选择步骤。部署选择工具和限额。用户选择行动。
+! 看预约上的三列。第一，一次执行覆盖了整个后续问题。它有记录：调用了哪些工具、消耗了哪些限额、等待了哪个决定。如果指南对所需材料只字未提，执行会照实说明，而不是猜测。第二，执行没有自造工具：部署在工具目录中声明了知识检索和预约服务，限额——步骤数、模型调用、token和秒数——同样由部署设定。不设定的话，服务宁可拒绝启动，也不愿在没有边界的情况下运行。第三，读与写并不对等。检索指南和列出时段属于读取，在登录用户拥有的权限之内；预约属于写入，它要等用户决定。下一章说明这些权限如何界定。
 ~ architecture|authz
 
-@flow|A core that knows nothing of the outside.
-? THE ARCHITECTURE · CORE, PORTS, ADAPTERS
-The core|Speaks only of runs, registered tools, limits and events. No HTTP, no database driver, no agent framework. It decides; it does not fetch.
-The ports|The contracts the core speaks: the runtime that runs the loop, the source of the tools, the model.
-The adapters|One implementation per outside system: the knowledge base, the web, the MCP services, the model endpoint. They change at the edge, never in the core.
-= The rules hold by construction: a core module that imports an I/O library fails the test suite, not a review.
-! The agent service is built in three rings. The core speaks of runs, registered tools, limits and events, and of nothing else: no HTTP client, no database driver, no agent framework. It decides; it does not fetch. The ports are the contracts it speaks — the runtime that runs the decision loop, the source of the tools, the model. The adapters are one implementation per outside system, and they change at the edge: the knowledge base, the web, the MCP services, the model endpoint. A host module assembles the adapters and hands them to the core, so nothing in the core knows which implementation it was given; the application backend keeps the state and the event stream the clients read. The layering is enforced by architecture tests: a core module that imports an I/O library fails the suite.
+@flow|一个对外界一无所知的内核。
+? 架构 · 体现在预约上
+内核|维持整个执行的运转——预算、结论、预约前的停止——自己不取任何东西。没有HTTP，没有数据库驱动，也没有智能体框架。
+端口|三份契约承担了工作：运行循环的运行时、提供指南和预约服务的工具来源，以及模型。
+适配器|由它们发起调用：知识库取指南，MCP服务取可约时段，模型API取措辞。可替换的只是边缘适配器，绝不动内核。
+= 规则由结构本身保证：内核模块一旦引入I/O库，失败的是测试套件，而不是评审。
+! 放在预约上看：编排器开启执行、盯住它的预算，并在暂停处将其关闭；它从不接触网络。决定“先查指南、再问服务”的循环在运行时端口之后运行。两个工具经由工具来源端口进入，各带一个适配器：知识库适配器取指南，MCP适配器取预约服务。回答的措辞经由模型端口从模型API取得。宿主模块组装适配器并交给内核，因此内核不知道自己拿到的是哪种实现；应用后端保存状态以及客户端读取的事件流。这就是为什么换一个运行时，或用真实的预约服务替换模拟服务，只需要改一个适配器。分层由架构测试强制：内核模块一旦引入I/O库，测试套件就会失败。
 ~ architecture|api
 
-@rail|The institution declares the tools.
-? ONE CONTRACT, SEVERAL SOURCES
-Knowledge search|The retrieval of the previous chapter, behind the same contract. A run searches only what the signed-in user may read.
-Web search|A metasearch engine inside the deployment. Before a query leaves, the personal-data scan checks it; if the scan fails, the query does not leave. Pages come back as sources.
-Public services through MCP|The administration’s own services, connected through an open protocol — today a simulated appointment scheduler. The model is told what each service can do, and nothing more.
-= A tool the deployment did not declare cannot be called.
-! One contract, three sources. The first source is the retrieval of the previous chapter: the same access rules apply, resolved for the signed-in user before the run starts. The second is new. A metasearch engine hosted in the deployment forwards the query to public search engines, so the query leaves — and before it does, the platform’s personal-data scan checks it; a failed scan blocks the query instead of sending it unchecked. The pages come back as a new kind of source, shown beside the documents. The third source connects the administration’s own services through MCP, the Model Context Protocol, an open standard; the first one is a simulated appointment scheduler. What the model sees of a service is a name, a description and the parameters of each operation. The catalogue is written by the deployment, and a tool outside it cannot be called.
+@rail|机构声明工具。
+? 三个来源，一份契约 · 体现在预约上
+知识检索|返回了指南中关于所需材料的片段——就是上一章的检索，规则相同：只检索这位用户有权读取的内容。
+通过MCP接入的公共服务|list_slots返回周二10:00和周四14:30。它的book_slot操作同样已声明，而它正是要等待用户的那一个。
+网页检索|本例中并不需要。如果指南没有写明窗口地址，执行本可以检索官方公告——但查询只有在个人数据扫描通过后才会发出。
+= 部署没有声明的工具无法调用。
+! 看预约上的三个来源。知识检索就是上一章的检索，遵循同一份契约：它返回了指南中关于所需材料的片段，而且只是因为登录用户有权读这份指南。预约服务是新增的部分。它通过MCP（Model Context Protocol）接入，MCP是一项开放标准；部署在工具目录中声明了它的操作——list_slots读取可约时段，book_slot写入预约——执行只知道这些：一个名称、一段说明、参数。list_slots返回周二10:00和周四14:30。book_slot同样已声明，但它是写入，因此要等用户决定的那次调用。网页检索没有派上用场。如果指南没有写明窗口地址，执行本可以检索官方公告，而查询只有在平台个人数据扫描检查通过后才会发出；扫描不通过，查询就会被拦下。
 ~ architecture|authz|api
 
-@split|Procedures are code above the runtime.
-? FIXED PIPELINES FIRST, DELEGATION LATER
-Extended research|Plan the searches, run them in parallel over the knowledge and the web, then write one synthesis that is verified against its sources. Read-only.
-An errand|Find the options, stop for the user’s decision, carry out the chosen action once, then read it back.
-= The decision loop is a runtime behind a port. A second runtime can be admitted later without touching a procedure.
-! Two procedures are written in code, above the runtime. The model runs inside their steps; it does not invent the workflow. Extended research is read-only: it plans its queries, searches in parallel over the knowledge and the web, and writes one synthesis, which passes the same verification as any answer. The errand is the first procedure that writes: it finds the options, stops for the decision, executes the approved call once and reads the result back. The loop that decides each step — the runtime — sits behind a contract. The lifecycle, the delivered text and the verdict stay in the orchestrator, so another runtime could be admitted later without rewriting a procedure. Letting the model delegate to other agents is a later step, not a feature of this design.
+@split|两个固定流程，写在代码里。
+? 两个流程，两个问题
+扩展研究|“今年续办规定有变化吗？”——规划检索，在指南和官方公告上并行执行，写出一份对照来源核实过的综述。只读。
+办一件事|“帮我预约。”——列出可约时段，为用户的选择停下，用选中的时段调用book_slot一次，然后回读预约结果。
+= 决策循环是端口之后的运行时。以后可以接入第二个运行时，而不必改动任何流程。
+! 两个流程写在代码里，位于运行时之上；模型在它们的步骤中运行，并不自行发明工作流程。先看只读的那个：“今年续办规定有变化吗？”不可能靠一次检索回答。流程先规划查询，在指南和官方公告上并行检索，再写出一份综述，它与其他任何回答一样要通过同样的核验。办一件事就是预约本身：用list_slots列出可约时段，为用户的选择停下，用选中的时段调用book_slot一次，再用get_appointment回读预约结果。决定每一步的循环位于运行时端口之后，生命周期、交付的文本和结论都留在编排器中——因此以后可以接入另一个运行时，而不必重写任何一个流程。让模型委派给其他智能体是更后面的步骤，不是本设计的特性。
 ~ architecture|api
 
-@flow|Nothing is written in the user’s name without a decision.|+light
-? THE PAUSE, STEP BY STEP
-The run stops|Before a write, the run pauses and sends the pending action: what it would do, with which details, at what risk.
-The user decides|A card on web and mobile: approve or decline. The decision belongs to that user and that conversation, expires, and is used once.
-The action runs once|The approved call is carried out exactly once, then read back to confirm it. A declined action is never executed.
-= A pause is an outcome of the run, recorded on the conversation — not a state kept in the model.
-! Walk the loop once. The run finds the options and stops before the write: it sends the pending action, with its details and its risk, instead of executing it. The application records the pause on the conversation and shows a card on web and mobile. The user approves or declines; the decision is bound to that user and that conversation, it expires, and it can be used once. On approval, the run resumes and carries out exactly the call that was shown, once; then it reads the result back, so an unknown outcome is settled by a read rather than by a second write. A declined action is never executed. The pause is an outcome of the run, recorded with the conversation — the model keeps no state of its own.
+@flow|没有用户的决定，就不会以用户的名义写入任何东西。|+light
+? 暂停 · 体现在预约上
+执行暂停|在book_slot之前，执行暂停并发出待执行的动作：一个续办预约，周二10:00或周四14:30，以用户的名义。
+用户决定|卡片给出两个可约时段；用户选择周二10:00。这个选择属于该用户和该段对话，默认一天后失效，只能使用一次。
+动作只执行一次|book_slot以周二10:00执行一次，然后由get_appointment回读预约结果。被拒绝的动作绝不执行。
+= 暂停是执行的一种结果，记录在对话上，而不是模型保存的状态。
+! 把预约完整走一遍。执行拿到了两个可约时段，在book_slot之前停下：它发出待执行的动作——要做什么、用什么参数、为谁——而不是直接执行。应用把这次暂停记录在对话上，并在网页端和移动端显示卡片：周二10:00或周四14:30。用户选择了周二10:00。这个选择绑定该用户和该段对话，会过期——默认一天——且只能使用一次。执行随后继续，以周二10:00精确调用book_slot一次，再用get_appointment回读预约结果，因此结果不明时靠一次读取而非第二次写入来定论。只有一个待执行动作时，卡片给出批准或拒绝，而不是一个列表；被拒绝的动作绝不执行。暂停是执行的一种结果，与对话一同记录——模型自己不保存任何状态。
 ~ api|web
 
-@index|What this opens.|+light
-? AN OPENING, WITH ITS GUARDRAILS
-Questions that need several steps|Research across the knowledge and the web, compared and synthesised, with every source shown.
-The administration’s own services|Connected through one contract. What a service can do becomes something the assistant can offer — under the user’s decision.
-What comes next|On the same rails — declared tools, limits, a decision before action: procedures composed by the institution, delegation between agents, orchestration.
-= The agentic path is enabled per deployment, beside the current pipeline, and switched off the same way.
-! Close the chapter on what the shift makes possible, not on a promise. The pipeline stays the reference for a simple lookup. The run adds the questions that need several steps, and it connects the administration’s own services: a service that exposes what it can do becomes something the assistant can offer, inside the user’s rights and under the user’s decision. What could come next is built on the same rails — tools declared by the deployment, limits, a decision before any action: procedures the institution composes itself, agents delegating to each other, orchestration. Those later steps are a direction, not a delivered feature; the point is that the door stays open without loosening the rules. The agentic path is switched on per deployment, beside the current pipeline, and switched off the same way.
+@index|它打开了什么。|+light
+? 从预约往后
+需要多个步骤的问题|“我该带什么，什么时候能来？”既需要指南，也需要预约服务。更长的问题可能还要加上官方公告，并显示每一个来源。
+机构自己的服务|预约服务通过声明操作接入。档案服务台或缴费服务同样接入，并且同样在用户的决定之下。
+接下来|在同样的轨道上——已声明的工具、限额、行动前的决定：由机构自行编排的流程，比如在一段对话里完成续办、预约和缴费。
+= 智能体路径按部署启用，与现有流程并存，关闭方式也相同。
+! 本章以预约揭示的内容收尾，而不是以承诺收尾。简单查询仍以流程为准。这次执行增加了一个需要两个来源的问题，并接入了一项机构服务：预约服务提供了list_slots、book_slot和get_appointment，助手因此可以在用户的权限范围内、在用户的决定之下提供这些能力。同一份契约还能接入其他服务——档案服务台、缴费服务——同样的轨道依然成立：由部署声明的工具、限额、任何行动之前的决定。由机构自行编排的流程，比如在一段对话里完成续办、预约和缴费，是这些轨道上的下一步；智能体互相委派和编排则是更远的方向。智能体路径按部署启用，与现有流程并存，关闭方式也相同。
 ~ architecture|licence
 
 # 知识如何治理|35:00–44:00
 @graph|OKF让知识结构可管理、版本可追溯。
 ? OPEN KNOWLEDGE FORMAT · 概念、关系与检索图谱
-概念|每个概念都是带有YAML头信息的Markdown文档，用来描述一个独立主题，例如居住地址证明。
-关系|带类型的链接将知识库中的概念关联起来。治理团队可以审阅内容及其关系。
+概念|每个概念都是带YAML头信息的Markdown文档。“居住地址证明”是一个，续办流程是另一个。
+关系|带类型的链接把概念连起来：续办流程要求居住地址证明，处理说明对两者都适用。
 检索图谱|启用OKF后，可选择仅用OKF或混合检索，分别查询已发布并完成索引的知识库。
-! OKF用结构化方式组织概念及其类型化关系，并将内容存放在受版本控制的仓库中。需要区分三个步骤：编辑草稿、发布版本，以及完成索引后让相关知识可供检索。OKF可以配置，也可以关闭；现有的自由文本资料仍是一条独立路径。启用OKF后，检索模式决定查询仅使用OKF图谱，还是同时使用现有知识库。它带来的好处是知识结构可治理、生命周期可追踪，而不是自动保证内容正确。
+! OKF用结构化方式组织概念及其类型化关系，并将内容存放在受版本控制的仓库中。在续办这个例子中，“居住地址证明”是一个独立概念，续办流程链接到它，而针对无法读取文档的处理说明对两者都适用——这正是可接受的证明材料一有变更，就能传到每一个复用该概念的服务的原因。需要区分三个步骤：编辑草稿、发布版本，以及完成索引后让相关知识可供检索。OKF可以配置，也可以关闭；现有的自由文本资料仍是一条独立路径。启用OKF后，检索模式决定查询仅使用OKF图谱，还是同时使用现有知识库。它带来的好处是知识结构可治理、生命周期可追踪，而不是自动保证内容正确。
 ~ okf|authz|okfConfig
 
 @graph|一个概念可以关联多个流程。
@@ -211,21 +211,21 @@ What comes next|On the same rails — declared tools, limits, a decision before 
 ~ okf
 
 @document|OKF Studio将审阅、发布和供检索使用分为不同步骤。
-? 从源文件到可供检索的知识库
-创建草稿|导入文档、网站内容或OKF数据包，也可以在OKF Studio中手动创建概念。
+? 从源文件到可供检索的知识库 · 续期指南
+创建草稿|导入新版续期指南——那一版写明居住地址证明须在最近三个月内签发。
 梳理与测试|审阅概念、关系和标记出的个人数据。使用Testing Lab检查草稿中的路由元数据会如何处理查询。
 发布与验证|发布会创建一个版本并启动索引。确认版本状态，再测试已发布知识库的检索效果。
-! 流程从草稿到可供检索：创建或导入源资料，梳理概念及其关系，检查标记出的个人数据，再到Testing Lab中测试查询路由。该测试能确认发布前查询预期会选择哪个仓库，但不能证明完成索引后一定能找到所需片段。发布会创建版本并启动索引；之后运维人员应确认状态并测试检索。审批、版本历史、取消发布和撤回等生命周期控制有助于管理变更。
+! 流程从草稿到可供检索：创建或导入源资料，梳理概念及其关系，检查标记出的个人数据，再到Testing Lab中测试查询路由。该测试能确认发布前查询预期会选择哪个仓库，但不能证明完成索引后一定能找到所需片段。发布会创建版本并启动索引；之后运维人员应确认可供检索的状态并测试检索——而此时“我该带哪些材料？”的答案必须写成“最近三个月内签发”。审批、版本历史、取消发布和撤回等生命周期控制有助于管理变更。
 ~ docsokf|okf|lab
 
 @flow|此账户可以搜索哪些知识库？
-? 已配置的OKF读取权限
-身份|Keycloak验证用户身份。GENIE.AI读取已验证令牌中的角色和OKF读取权限。
-默认开放模式|未受限且已发布的知识库可供查询。访问受限的知识库需要匹配的授权。
+? 已配置的OKF读取权限 · 续办服务
+身份|Keycloak验证市民和工作人员的身份。GENIE.AI读取已验证令牌中的角色和OKF读取权限。
+默认开放模式|未受限且可供检索的知识库均可查询，其中包括公开的续期指南。访问受限的知识库需要匹配的授权。
 关闭模式|普通用户只能查询明确授予其权限的知识库。管理员授权和通用授权可提供更广泛的访问范围。
 检索|检索服务先获取获准访问的图谱，再筛选支持回答的片段。
 = 用有代表性的账号验证实际生效的访问权限。
-! 先假设两点：公开指南不受限，内部流程则存放在另一个受限知识库中。默认开放模式下，未受限的知识库可供查询；相应授权还可以增加受限知识库。关闭模式下，普通用户必须拥有每个知识库的明确读取权限。这些设置只决定检索访问权；编辑和发布权限由其他规则单独控制。每项授权都应有责任人并定期复审。
+! 先假设两点：公开的续期指南不受限，柜台后面的内部流程存放在另一个受限知识库中。在默认开放模式下，未受限的知识库可供查询，相应授权还可以增加受限的那个——获得授权的个案工作人员两处都能看到，没有授权的只能看到指南。关闭模式下，普通用户必须拥有每个知识库的明确读取权限。这些设置只决定检索访问权；编辑和发布权限由其他规则单独控制。每项授权都应有责任人并定期复审。
 ~ authz|okfConfig|okfResolver
 
 @profiles|同一个问题可以取用不同的来源。
@@ -237,61 +237,61 @@ What comes next|On the same rails — declared tools, limits, a decision before 
 ~ authz
 
 @rail|已发布的知识需要持续维护。|+light
-内容责任|为每个官方来源指定负责人，并明确哪些事件会触发复审。
-编辑审核|来源变更时，审阅受影响的来源，发布更新版本，并重新运行参考问题。
+业务归属|续办窗口负责这份指南，并说明要求何时变化——此处是居住地址证明须在最近三个月内签发。
+编辑控制|来源变化时，审阅受影响的来源，发布更新版本，并重新运行参考问题。
 运维跟进|核实当前发布版本及索引记录。使用审计日志查看生命周期变更、授权和导入记录。
-! 知识管理也是运维责任，要求变更时尤其如此。政策负责人确认变更内容和权威来源；编辑人员更新受影响的来源及其发布版本，审阅后发布新版本；运维团队确认索引完成并检查预期回答。审计日志和索引记录有助于确认变更内容及新版本是否已可供检索。机构应自行明确团队之间如何交接；软件不会替机构决定。
+! 知识归属是运营责任，续办规定的变化说明了原因。续办窗口确认变更内容——居住地址证明现在必须在最近三个月内签发——并确认哪份来源是权威的；编辑人员更新受影响的来源及其发布版本，审阅后发布修订版；运维或服务团队确认索引完成并检查预期回答，答案现在必须带上新的要求。审计历史和索引记录有助于查明改了什么、新版本是否已在服务。交接必须由机构明确，不能指望软件替你决定。
 ~ ingest|admin
 
 # 运营可靠的服务|44:00–53:00
 @console|管理仪表盘汇集日常工作。|+light
-文档|按分配的角色上传来源资料、查看索引状态并检查处理结果。
-用户与访问|在管理员获授的范围内查看用户和职责。知识库授权与仪表盘角色应分别管理。
-服务状态|检查服务状态和运维日志；调查被报告的回答时，可使用Query Inspector。
+文档|上传新版续期指南，观察索引过程走到“Ingested”，并检查处理结果。
+用户与访问|在管理员获授的范围内查看谁可以阅读内部指引。知识库授权与仪表盘角色应分别管理。
+服务状态|当市民报告答案有误时，检查服务状态、运维日志和Query Inspector。
 = 示意性的仪表盘布局。
-! 仪表盘按角色汇集日常工作：管理文档和索引、检查用户及访问权限、查看服务状态、调查被报告的查询。Query Inspector可能显示检索到的片段和其他运维细节，因此只应向相关运维人员开放。界面仅供示意，具体标签和操作会随角色及配置变化。管理员负责平台运行；内容管理则负责知识资料本身。
+! 仪表盘按角色汇集日常工作：管理文档和索引——此处是上传新版续期指南并跟进到完成索引——检查获授权的用户和访问权限、查看服务状态，以及调查被报告的查询。这里真正关键的是被报告的查询：市民说答案仍在要求“近期”的居住地址证明，Query Inspector会显示检索到了什么、为什么选它。Query Inspector可能显示检索到的片段和其他运维细节，因此只应向相关运维人员开放。界面仅供示意，具体标签和操作会随角色及配置变化。管理员在这里负责平台运行；内容治理则负责知识资料本身。
 ~ admin|authz
 
 @split|Keycloak验证用户身份，GENIE.AI执行访问规则。|+light
 身份验证|Keycloak签发OIDC令牌，也可以通过机构配置的身份提供方处理登录。
-权限控制|后端验证令牌。应用角色决定可用功能，各知识库的读取权限决定可查询的知识库。
+权限控制|后端验证令牌。应用角色决定可用功能，各知识库的读取权限决定市民和工作人员可以检索哪些知识。
 = 分别测试登录流程和实际生效的文档访问权限。
-! 两个用户角色，两种控制机制。Keycloak验证身份并签发OIDC令牌；应用验证令牌，再依据配置的角色和权限决定访问范围。应用角色控制GENIE.AI中的功能，各知识库的读取权限决定哪些知识库可供查询。两者有关联，但不能互相替代。上线前以及每次权限变更后，都应使用有代表性的账号测试登录和实际检索权限。
+! 两种角色，两套控制。Keycloak确立身份并签发OIDC令牌；应用验证该身份，并依据配置的角色和权限决定访问范围。应用角色控制GENIE.AI中的功能，各知识库的读取权限决定哪些知识库可供检索——续期指南人人都能读，内部指引则只有获得授权的个案工作人员能读。两者有关联，但不能互相替代。上线前以及每次权限变更后，都应使用有代表性的账号测试登录和实际检索权限。
 ~ authz|idp|api
 
 @spread|数据保护，逐层展开。|+light
-? 用户 · 运维 · 基础设施
-个人权利|每位用户都可以删除对话。设置页面提供数据重置和账户删除；删除账户会清除个人资料中的个人数据。
+? 用户 · 运维 · 基础设施 · 许可证续办
+个人权利|市民可以删除关于许可证的那段对话。设置页面提供数据重置和账户删除；删除账户会清除个人资料中的个人数据。
 日志与监测数据|密码、令牌、电子邮件地址以及问题、回答和文档的文本在收集时即在日志中脱敏。日志、指标和链路的保留期限由部署配置决定。
-数据位置|文件和索引保留在机构的部署环境中。发往模型的请求走向所选的GPU或GPU API，后者可能位于机构网络之外。
+数据位置|指南、索引和市民的对话都留在机构的部署环境中。发往模型的请求走向所选的GPU或GPU API，后者可能位于机构网络之外。
 = 在机构的数据保护分析中把这几个层面联系起来：平台提供机制，评估仍由机构自行完成。
-! 三个层面，与上一张幻灯片的访问控制并列。用户层面：每个人对自己的数据采取行动——可以在已保存的对话中删除对话；对话对用户永久消失，平台在此之外保留的内容（备份、日志）需要与平台团队确认。设置页面提供数据重置和账户删除。账户删除是平台为删除请求提供的机制：它会删除Keycloak用户并清空个人资料中的个人数据。运维层面决定保留什么：容器日志在存储前先经过收集器中的脱敏转换——转换依据固定的键和模式列表，列表之外的内容（如自由文本中的姓名或电话号码）按原样存储——日志、指标和链路的保留期限按部署配置。基础设施层面决定数据去往何处：文件和索引留在部署环境中，发往模型的请求走向所选的GPU或GPU API。此处不要声称合规：平台提供机制；处理活动记录、保留期限以及远程GPU API的边界由机构及其数据保护负责人评估。如果Slim Dataprep使用远程Docling，文档内容也会跨越这条边界。
+! 三个层面，与上一张幻灯片的访问控制并列。用户可以对自己的数据采取行动：关于许可证的对话可以从已保存的对话中删除——它将从用户那里永久消失；平台在此之外保留的内容（备份、日志）需要与平台团队确认。设置页面提供数据重置和账户删除。账户删除是平台为删除请求提供的机制：它会删除Keycloak用户并清空个人资料中的个人数据。运维层面决定保留什么：容器日志在存储前先经过收集器中的脱敏转换——转换依据固定的键和模式列表，列表之外的内容（如自由文本中的姓名或电话号码）按原样存储——日志、指标和链路的保留期限按部署配置。基础设施层面决定数据去往何处：指南、索引和对话留在部署环境中，发往模型的请求走向所选的GPU或GPU API。此处不要声称合规：平台提供机制；处理活动记录、保留期限以及远程GPU API的边界由机构及其数据保护负责人评估。如果Slim Dataprep使用远程Docling，文档内容也会跨越这条边界。
 ~ account|observe|gpu
 
 @console|验证路由、检索和回答质量。
-上线前|使用Testing Lab检查参考查询应该选择或排除哪些知识库。
-索引后|测试已发布知识库，确认能否检索到预期片段。
+上线前|使用Testing Lab检查参考问题“我该带哪些材料？”选中的是公开指南，而不是内部流程。
+索引后|探测实际运行的知识库，确认带有新要求的片段确实能被检索到。
 回答质量|使用RAGAS测试集，并通过代表性问题审查引用和拒答情况。
 = 示意性的评估流程。
-! 三项检查：一个必须找到的来源，以及一个容易混淆的相似问题。上线前，Testing Lab可显示查询元数据是否把请求路由到预期知识库。完成索引后，再测试能否从知识库中找到目标片段。随后用有代表性的问题评估回答质量、来源引用和拒答情况；仓库还包含用于结构化评估的RAGAS测试工具。分数只是需要进一步调查的信号，不能替代专家对重要回答的审查。
+! 三项检查：一个必须找到的来源，以及一个容易混淆的相似问题。上线前，Testing Lab可显示查询元数据是否把请求路由到预期知识库——此处续办问题必须落在公开指南上，而不是柜台后面的内部流程。完成索引后，再测试能否从知识库中找到目标片段：那条写明居住地址证明须在最近三个月内签发的片段。随后用有代表性的问题评估回答质量、来源引用和拒答情况；仓库还包含用于结构化评估的RAGAS测试工具。分数只是需要进一步调查的信号，不能替代专家对重要回答的审查。
 ~ lab|generation
 
 @flow|从应用监测数据到Grafana。
 ? 数据采集 · 汇聚 · 存储 · 可视化
-应用信号|已接入监测的服务会生成日志、指标和追踪记录。追踪ID用于关联同一请求的各个阶段。
+应用信号|已接入监测的服务会生成日志、指标和追踪记录。同一个追踪ID贯穿续办请求的各个阶段。
 OpenTelemetry|Collector接收监测数据，并将其路由到配置好的存储系统。
 Victoria组件|VictoriaMetrics存储指标，VictoriaLogs存储日志，VictoriaTraces存储追踪记录。
 Grafana|仪表盘和追踪视图展示已配置的数据源。可用的监测数据取决于部署设置。
 = 参考配置启用了基础日志。完整的分布式追踪、指标和仪表盘均可配置。
-! 整个流程分为四层：接入监测的服务生成信号，Collector负责路由，Victoria组件存储相应数据，Grafana展示选定的数据源。不同部署的配置并不相同。Compose和Swarm包含Collector和VictoriaLogs；应用内完整的OpenTelemetry、追踪和指标存储以及Grafana需额外启用。Kubernetes chart默认启用日志，而指标、追踪和Grafana有各自的启用设置及由运维方管理的组件。可观测性可以按需配置；在确认部署设置和数据保留期限前，不应假定存在详细追踪记录。
+! 整个流程分为四层：接入监测的服务生成信号，Collector负责路由，Victoria组件存储相应类型的数据，Grafana展示选定的数据源。在续办这个例子中，追踪ID把一次回答的检索和生成串在一起，也是市民报告答案有误时运维人员要追的东西。不同部署的配置并不相同。Compose和Swarm包含Collector和VictoriaLogs；应用内完整的OpenTelemetry、追踪和指标存储以及Grafana需额外启用。Kubernetes chart默认启用日志，而指标、追踪和Grafana有各自的启用设置及由运维方管理的组件。可观测性可以按需配置；在确认部署设置和数据保留期限前，不应假定存在详细追踪记录。
 ~ observe|observeOverview|observeConfig|k8s
 
 @trace|缺少一项要求时，可以沿请求路径排查原因。
-确认问题|核对许可证要求的现行官方资料，并找到被报告的聊天请求。
-检查检索|使用Query Inspector比较实际参与检索的图谱、找到的片段和选中的来源。
+确认现象|市民报告说回答仍在要求“近期”的居住地址证明。核实现行的权威要求，并找到被报告的那次聊天请求。
+检查检索|使用Query Inspector比较实际参与检索的图谱、找到的片段和选中的来源。此处返回的是上一版指南的片段。
 跟踪请求|启用追踪后，可沿追踪ID查看检索与生成流程，确认资料在哪一步丢失或未被采用。
-= 示意时间线。条形长度表示示例耗时。
-! 这是排查流程，不是自动诊断。首先由业务负责人核实缺失要求是否出自当前有效的官方资料，并定位被报告的请求。随后，由获授权的运维人员检查该请求实际访问的知识库、找到的片段和选中的来源。如果启用了追踪，就沿服务调用路径检查资料在哪一步丢失或未被使用。运维追踪和敏感内容只应向具备相应权限的角色开放。
+= 待排查案例的示意时间线。条形长度表示示例耗时。
+! 这是一个待排查的案例，不是自动诊断。首先由业务负责人核实缺失的要求是否出现在现行权威来源中——续办窗口现在要求最近三个月内签发的证明，而它发布的指南仍写着“近期”。随后由获授权的运维人员检查该请求实际访问的知识库、找到的片段和选中的来源；如果启用了追踪，就沿服务调用路径跟踪请求，找出资料在哪一步丢失或未被使用。此处问题不在检索。新版本已经发布——但发布触发的索引没有完成，因此检索服务仍在返回上一版的片段。知识那一章展示了完整路径——先发布，再索引，再核验——追踪记录会指出是哪一步没有走完。修复是运维动作：查看索引记录，重新执行索引，然后重跑参考问题。运维追踪和敏感内容只应向具备相应权限的角色开放。
 ~ admin|observeOverview|tracing
 
 # 部署与运维|53:00–62:00
@@ -299,7 +299,7 @@ Grafana|仪表盘和追踪视图展示已配置的数据源。可用的监测数
 应用平台|Docker Compose在一台主机上运行应用栈。Docker Swarm可跨多节点编排服务。Kubernetes使用GENIE.AI Helm chart。
 模型服务位置|模型服务可以运行在应用环境附近的GPU主机上，也可以通过专用外部GPU API调用。三种平台均可使用该API。
 = 选择本地机房还是云环境是另一个决定。
-! 这两个选择经常被混为一谈。应用平台决定主要服务如何部署和运维；模型服务的位置决定GPU计算在哪里运行。GPU设置中的“外部”表示GPU服务位于应用部署之外，并不表示它在公网或由第三方托管。GPU API仍可处于机构网络内。选择方案时要考虑平台团队已有的技能、数据边界和硬件由谁负责。
+! 这两个选择经常被混为一谈。应用平台决定主要服务如何打包和运维——此处是承载续办提问和预约的技术栈；模型服务的部署位置决定GPU支撑的端点在哪里运行，也就是写出答案的那些服务。GPU设置中的“外部”是指位于应用部署之外——不是公网，也不是第三方托管。该端点可以留在机构自己的网络内。影响这两项选择的约束条件是：已有的平台技能、数据边界，以及硬件由谁负责。
 ~ compose|swarm|k8s|topologies
 
 @matrix|三种应用平台，两种GPU服务部署方式。
@@ -312,17 +312,17 @@ Kubernetes与Helm|Helm chart默认使用Gateway API和Envoy Gateway。|选择集
 
 @flow|同一个GPU API可以供三种平台使用。
 ? 示例 · 专用GPU节点
-应用侧|Compose、Swarm和Kubernetes可继续运行应用、身份、知识和OPEA编排层。
+应用侧|Compose、Swarm和Kubernetes可以保留为续办提供服务的应用、身份、知识和OPEA编排层。
 GPU API|通过可访问的HTTPS API路由到配置好的模型服务。需规划身份验证、网络策略和证书。
 GPU侧|参考GPU节点可承载生成、翻译、向量化、重排序和文档解析服务。
-! 三种应用平台都可以调用同一个API，API后面连接模型和文档处理服务。应用环境因此可以调用专用GPU主机上的兼容服务：vLLM用于生成或翻译，TEI用于向量化或重排序；如有配置，还可使用远程Docling。运维要求也很明确：保护API，监测容量与可用性，妥善管理凭据，并测试网络路径。这些图示展示一种部署模式，并不要求所有服务运行在同一台物理主机上。
+! 三种应用平台都调用同一个API边界，其后是模型和文档处理负载——也就是写出续办答案和生成片段向量的那些服务。这样的拆分让应用环境可以调用专用GPU主机上的兼容服务路径：生成或翻译用vLLM，向量化或重排序用TEI，配置了远程Docling时还可以用它。运维依赖是明确的——端点必须加固，其容量和可用性必须监测，凭据必须管理，网络路径必须测试。图示展示的是一种部署模式，并不要求所有服务运行在同一台物理主机上。
 ~ compose|swarm|k8s|gpu
 
 @rail|按服务需求规划推理资源。
 生成与检索|vLLM运行语言模型。参考技术栈通过TEI提供向量化和重排序API。
 GPU选项|vLLM支持使用CUDA的NVIDIA GPU和使用ROCm的AMD GPU进行生成。
-容量|测试模型在服务所用语言中的表现。根据上下文长度、并发请求数和延迟目标规划算力。
-! vLLM支持两种硬件路径：使用CUDA的NVIDIA GPU和使用ROCm的AMD GPU。它们是同一模型服务层的硬件与运行环境选项，并非GENIE.AI的两种不同产品功能。机构应在目标硬件上比较模型对服务语言的适用性、回答质量、上下文长度、延迟及预期并发量。通过这些实测结果规划容量，比只看加速器规格更可靠。
+容量|用续办问题在服务所用语言中测试模型质量。根据上下文长度、并发请求数和延迟目标规划算力。
+! vLLM支持两种硬件路径：使用CUDA的NVIDIA GPU和使用ROCm的AMD GPU。它们是同一模型服务层的硬件与运行环境选项，并非GENIE.AI的两种不同产品功能。机构应在目标硬件上比较模型对服务语言的适用性、在自己问题上的回答质量（续办问题也在内）、上下文长度、延迟及预期并发量。通过这些实测结果规划容量，比只看加速器规格更可靠。
 ~ models|vllm
 
 @spread|GENIE.AI中有哪些设置可以配置？
@@ -330,39 +330,39 @@ GPU选项|vLLM支持使用CUDA的NVIDIA GPU和使用ROCm的AMD GPU进行生成�
 检索与模型|配置片段大小、重叠范围、检索深度和可选的重排序。选择适合服务需求的生成模型和向量模型。
 基础设施与监测|通过环境变量或Helm值配置部署。选择模型API的部署位置和要启用的监测服务。
 = 修改文档切分方式后，重新索引相关文档并测试一个参考问题。
-! 平台各个层面都有可配置项，许可证指南就是一个具体例子。内容负责人更新来源，管理员启动索引，部署团队设置片段大小和重叠范围、模型API、检索深度、界面语言、身份集成和监测服务。修改已存索引内容的设置，与调整运行时行为的设置不同：改变切分方式需要重新索引并检查检索效果；启用界面语言或追踪则有不同影响。多数部署都需要调整许多参数，因此应记录负责人、验证每次变更，并保存可复现的最终配置。
+! 平台各个层面都有可配置项，许可证指南就是一个具体例子。内容负责人更新来源——此处是续办窗口的新要求——管理员启动索引；部署团队设置片段大小和重叠范围、模型API、检索深度、界面语言、身份集成和遥测数据。修改已存索引内容的设置，与调整运行时行为的设置不同：改变切分方式需要重新索引并检查检索效果；启用界面语言或追踪则有不同影响。多数部署都需要调整许多参数，因此应记录负责人、验证每次变更，并保存可复现的最终配置。
 ~ branding|locale|authz|ingestPipeline|install|k8s
 
 @spread|公共服务的每个层面都需要明确负责人。|+light
-业务团队|维护官方资料，并协助判断回答是否符合服务需求。
+业务团队|负责官方资料——续期指南——并协助判断回答是否符合服务需求。
 应用团队|负责配置、版本更新、评估以及平台与各服务渠道的集成。
 平台团队|负责已部署环境的身份服务、运行服务、可观测性、备份、恢复和可用性。
-! 续办规定变更的例子展示了团队之间如何交接。业务团队确保内容来源可靠；应用团队配置、集成并评估助手；平台团队维护身份、数据、运行服务、备份和可用性。即使较小机构由同一团队负责多个层面，也应明确分工。现有的哪些团队可以承担本地部署中的各项工作？
+! 续办规定变更的例子展示了团队之间如何交接。业务负责人维护内容的权威性——续办窗口及其提出的要求；应用团队配置、集成并评估助手；平台团队维护身份、数据服务、运行时、备份和可用性。即使较小机构由同一团队负责多个层面，也应明确分工。现有的哪些团队可以承担本地部署中的各项工作？
 ~ k8s|observe
 
 @index|预算应与服务设计相匹配。|+light
-准备|为资料准备、访问设计、系统集成及基于实际问题的评估编列预算。
+准备|为资料准备（指南及其新版本）、访问设计、系统集成以及基于真实问题的评估编列预算。
 托管|分别规划应用服务、数据存储和模型服务的容量。按预期并发量和上下文长度实测GPU容量。
 运维|为更新知识库、运行平台、调查故障和重复评估的人员安排预算。
 = 平台代码采用Apache 2.0许可。模型、数据和服务运营各有其条款与成本。
-! 预算取决于服务设计，涵盖资料准备、集成、访问设计、评估、平台托管和运营方式。模型服务可以与应用层分开规划，特别是在GPU资源共享或集中管理时。更新知识和处理故障的人力同样要纳入预算，不能只计算算力和存储。平台采用Apache 2.0许可；模型、数据和服务有各自的成本和条款，没有统一报价。
+! 预算取决于服务设计。它涵盖资料准备——续办窗口负责的指南，以及要求变化时它发布的版本——集成、访问设计、评估、平台托管和运营方式。模型服务可以与应用层分开规划，特别是在GPU资源共享或集中管理时。更新知识和处理故障的人力同样要纳入预算，不能只计算算力和存储。平台采用Apache 2.0许可；模型、数据和服务有各自的成本和条款，没有统一报价。
 ~ licence|models|topologies
 
 # 机构能掌控什么|62:00–71:00
 @chat|回到续期问题。|+light
 ? 同一段对话，现在把系统也纳入视野
-回答|“请提供仍在有效期内的许可证和近期的居住地址证明。”在本例中，选中的片段为这项指引提供了依据。
-来源|引用指向检索到的指南。工作人员需确认该片段支持上述指引，并检查指南是否仍然有效。
+回答|“请带上您现有的许可证和最近三个月内签发的居住地址证明。”选中的片段为这项指引提供了依据。一轮之后，用户选定时段：“您的预约已定在周二10:00。”这次执行的记录支持那句话。
+来源|引用指向已发布的续期指南版本。工作人员需确认该片段支持上述指引，并检查版本是否为现行版本。
 服务|运维人员可以核实知识访问权限和发布状态。配置了追踪后，还可以查看哪些服务处理了请求。
 = 可核查的答案把知识、访问和基础设施连接起来。
-! 现在我们回到开场的问题，并已了解答案背后的系统。核验答案需要检查三点：选用的是哪一份现行指南，用户是否有权访问相应知识库，以及哪些服务处理了请求。工作人员可以查看资料并对照现行规定；获授权的运维人员可以调查检索或追踪信息，前提是这些功能已启用。可核验的实际意义在于有迹可循、能够复查，并不代表生成的每句话都一定正确。
+! 现在我们回到开场的问题，并已了解答案背后的系统，而且规定已经变了。这个回答可以从三项检查还原出来：选用了哪一版指南，用户是否有权访问相应知识库，以及哪些服务处理了请求。工作人员可以查看来源并对照现行规定；获授权的运维人员可以调查检索或追踪信息，前提是这些功能已启用并获得授权。对话随后又往前走了一步，走到了预约。第二句话的依据不是指南中的某段原文，而是这次执行的记录——它调用了哪些工具、等待用户选择的暂停、仅此一次的预约——以及预约之后重新读回的预约服务。同样三项检查依然适用，外加一项属于行动本身的检查：用户的决定。可核验的实际意义在于有迹可循、能够复查，并不代表生成的每句话都一定正确。
 ~ authz|api|observeOverview
 
 @finale|一个平台，三层机构治理。|+light
 服务|确定服务对象、语言、渠道和集成方式。
 知识|维护资料、管理已发布版本、制定访问规则并测试回答。
 基础设施|选择模型及其运行位置。相关监测服务启用后，查看指标和追踪数据。
-! 三层内容与介绍顺序一致：确定服务对象和渠道；治理知识及其访问权限；再选择运行模型所需的基础设施。机构要通过明确每项选择并指定负责人来保持掌控。开场的问题正好展示了服务设计、知识治理和运维如何汇聚到一个回答中。
+! 三层内容与介绍顺序一致：确定服务对象和渠道；治理知识及其访问权限；再选择服务它们的模型和基础设施。机构要通过明确每项选择并指定负责人来保持掌控。开场的问题正好展示了服务设计、知识治理和运维如何汇聚到一个回答中；预约则展示了同一个机构决定助手可以代表用户做什么。
 ~ itu|welcome
 
 @resources|参考资料与讨论|+light

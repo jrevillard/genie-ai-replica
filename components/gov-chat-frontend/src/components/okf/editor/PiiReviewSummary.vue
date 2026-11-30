@@ -166,6 +166,19 @@ export default {
       handler() {
         this.load();
       }
+    },
+    // A scan that COMPLETES while this banner is open must re-read: the scan
+    // flips per-concept pii_state server-side, but the only repo-row watcher
+    // above fires without one. The Belarus-demo publish dialog rendered
+    // "Not scanned (107 pages)" for a repository whose scan had finished
+    // seconds earlier — the banner had read the pre-scan concepts and nothing
+    // re-triggered the read. Re-load when the scan marker or its timestamp
+    // moves; the concept read itself is epoch-guarded against overlap.
+    'repo.pii_scan_status'() {
+      this.load();
+    },
+    'repo.pii_scanned_at'() {
+      this.load();
     }
   },
   beforeUnmount() {

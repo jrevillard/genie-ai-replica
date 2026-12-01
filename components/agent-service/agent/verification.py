@@ -169,6 +169,7 @@ class RetrievalLedger:
         self._seen: set[tuple] = set()
         self._successful_retrievals = 0
         self._degradation_count = 0
+        self._settled_facts = 0
         self._findings: list[dict] = []
 
     @property
@@ -181,6 +182,11 @@ class RetrievalLedger:
     def successful_retrievals(self) -> int:
         """How many dispatches actually grew the citable entries."""
         return self._successful_retrievals
+
+    @property
+    def settled_facts(self) -> int:
+        """How many non-retrieval dispatches settled a tool fact."""
+        return self._settled_facts
 
     @property
     def degradation_count(self) -> int:
@@ -216,6 +222,16 @@ class RetrievalLedger:
             self._degradation_count += 1
         if len(self._entries) > before:
             self._successful_retrievals += 1
+        elif _is_settled_fact(name, payload):
+            # A non-retrieval tool (the resumed segment's executed write —
+            # book_slot) succeeded: its result is a SETTLED FACT the run's
+            # answer can state. It cites nothing (no provenance exists), but
+            # it discharges the no_successful_retrieval reason — the gate
+            # must not replace a drafted answer about a settled fact with
+            # the standard message behind an honestly-empty RETRIEVAL
+            # ledger. An error envelope settles nothing (a refusal is not a
+            # fact); a degraded outcome is counted above and still fires.
+            self._settled_facts += 1
 
     def record_finding(self, finding: dict) -> None:
         """Record one injection attempt (the taint scan's structured finding)."""
@@ -247,6 +263,23 @@ def _hit_triples(result: dict) -> list[tuple[str, dict, float | None]]:
         if isinstance(provenance, dict) and isinstance(text, str):
             triples.append((text, provenance, readable_score(hit.get("score"))))
     return triples
+
+
+_RETRIEVAL_TOOLS = frozenset({"search_knowledge", "web_search", "read_source"})
+
+
+def _is_settled_fact(name: str, payload: dict) -> bool:
+    """Whether one dispatched result is a SETTLED TOOL FACT: a non-retrieval
+    tool (the executor tools — the resumed segment's approved write) whose
+    result envelope is a success and not a degradation. A retrieval tool's
+    dispatch is the ledger's own currency (its emptiness is exactly what the
+    no_successful_retrieval reason reads), an error envelope is a refusal —
+    a refusal settles nothing — and a degraded outcome is the degradation
+    counter's, which still fires."""
+    if name in _RETRIEVAL_TOOLS:
+        return False
+    result = payload.get("result")
+    return isinstance(result, dict) and "error" not in payload and result.get("outcome") != "degraded_availability"
 
 
 def retrieved_texts(name: str, payload: dict) -> list[tuple[str, dict, float | None]]:
@@ -595,7 +628,7 @@ class VerificationPipeline:
         reasons: list[str] = []
         if self.ledger.degradation_count:
             reasons.append(REASON_DEGRADED_RETRIEVAL)
-        if self.ledger.successful_retrievals == 0:
+        if self.ledger.successful_retrievals == 0 and self.ledger.settled_facts == 0:
             reasons.append(REASON_NO_SUCCESSFUL_RETRIEVAL)
         return {"required": bool(reasons), "reasons": reasons}
 
@@ -670,7 +703,10 @@ class VerificationPipeline:
             # (a degraded search may have surfaced valid passages), and the
             # mechanical validity check still classifies them — but the
             # verdict is unverified and the loop replaces the drafted text
-            # with the standard insufficiency response.
+            # with the standard insufficiency response. (The settled-fact
+            # exception: an empty ledger can also hold a settled tool fact,
+            # which discharges the required flag — that case lands BELOW,
+            # unverified.)
             validity = check_reference_validity(self.ledger.entries, self._authorized_repos)
             return self._verdict(
                 VERDICT_UNVERIFIED,
@@ -686,8 +722,13 @@ class VerificationPipeline:
             # Citable evidence existed but none of it survived the mechanical
             # check (or entries were dropped as unauthorized): an unsupported
             # assertion — not grounded, mechanically, before any judge runs.
+            # A fact-backed draft over a citation-empty ledger (the settled
+            # tool fact discharged the gate above) is NOT this: nothing
+            # citable was served, so there is nothing the draft could have
+            # failed to support — the honest verdict is unverified, the
+            # judge skipped, grounding never fabricated.
             return self._verdict(
-                VERDICT_UNGROUNDED,
+                VERDICT_UNGROUNDED if self.ledger.entries else VERDICT_UNVERIFIED,
                 {"ran": False, "outcome": JUDGE_OUTCOME_SKIPPED, "verdict": None},
                 delivered=delivered,
                 invalid=[dict(entry) for entry in validity.invalid],

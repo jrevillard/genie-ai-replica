@@ -121,6 +121,66 @@ def test_a_success_that_contributed_no_citable_entry_is_not_a_successful_retriev
     assert verdict.insufficient_evidence["reasons"] == ["no_successful_retrieval"]
 
 
+def test_an_executed_write_tool_is_a_settled_fact_that_discharges_no_retrieval():
+    """The resumed simple segment's executed dispatch — the approved write
+    the decision settled (book_slot) — is NOT a retrieval, but it IS a
+    settled fact the run's answer states: the mechanical
+    ``no_successful_retrieval`` reason must not fire on it, or the gate
+    replaces the drafted answer about the booking with the standard message
+    behind an honestly-empty RETRIEVAL ledger (the venue-class swallow on
+    the simple-resume axis). The draft still verifies honestly: no citable
+    entries were served, so the verdict stays ``unverified`` — the fact
+    discharges the REPLACEMENT, never the grounding."""
+    ledger = RetrievalLedger()
+    ledger.record("book_slot", {"result": {"outcome": "success", "appointment_id": "apt-1"}})
+    assert ledger.entries == []
+    assert ledger.successful_retrievals == 0
+
+    pipeline, _ = _pipeline(judge_turns=(ModelTurn(content="never asked"),))
+    pipeline.record_tool_result("book_slot", {"result": {"outcome": "success", "appointment_id": "apt-1"}})
+    verdict = asyncio.run(pipeline.finalize("Your appointment is booked and confirmed."))
+
+    assert verdict.insufficient_required is False
+    assert verdict.insufficient_evidence["reasons"] == []
+    assert verdict.status == VERDICT_UNVERIFIED
+
+
+def test_a_degraded_retrieval_still_fires_beside_a_settled_fact():
+    """A degraded run never delivers a confident answer — the settled tool
+    fact discharges only the no-retrieval reason, never the degradation
+    one (degraded beats grounded, and degraded beats settled)."""
+    ledger = RetrievalLedger()
+    ledger.record("book_slot", {"result": {"outcome": "success", "appointment_id": "apt-1"}})
+    ledger.record("search_knowledge", {"result": {"outcome": "degraded_availability", "hits": [LEGACY_HIT]}})
+
+    pipeline, _ = _pipeline(judge_turns=(ModelTurn(content="never asked"),))
+    pipeline.record_tool_result("book_slot", {"result": {"outcome": "success", "appointment_id": "apt-1"}})
+    pipeline.record_tool_result(
+        "search_knowledge", {"result": {"outcome": "degraded_availability", "hits": [LEGACY_HIT]}}
+    )
+    verdict = asyncio.run(pipeline.finalize("a drafted answer"))
+
+    assert verdict.insufficient_required is True
+    assert verdict.insufficient_evidence["reasons"] == ["degraded_availability"]
+
+
+def test_a_refused_write_settles_nothing():
+    """An error envelope is a refusal, not a fact: the dispatch executed
+    nothing, the call's outcome is unsettled, and the gate keeps owning
+    the drafted answer (the settled-fact discharge is for EXECUTED
+    dispatches)."""
+    ledger = RetrievalLedger()
+    ledger.record("book_slot", SEARCH_ERROR)
+    assert ledger.successful_retrievals == 0
+
+    pipeline, _ = _pipeline(judge_turns=(ModelTurn(content="never asked"),))
+    pipeline.record_tool_result("book_slot", SEARCH_ERROR)
+    verdict = asyncio.run(pipeline.finalize("a drafted confident answer"))
+
+    assert verdict.insufficient_required is True
+    assert verdict.insufficient_evidence["reasons"] == ["no_successful_retrieval"]
+
+
 def test_all_duplicate_hits_do_not_count_as_a_successful_retrieval():
     ledger = RetrievalLedger()
     ledger.record("search_knowledge", _search_payload([LEGACY_HIT]))

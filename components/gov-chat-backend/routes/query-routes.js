@@ -22,6 +22,7 @@ const {
 } = require('../services/translation/language-request');
 const { writeSSEFrame } = require('../services/sse-frame');
 const { parsePositiveInt } = require('../shared-lib');
+const { AppError } = require('../middleware/errors');
 
 /**
  * @description The language the caller asked for, normalized.
@@ -562,6 +563,17 @@ module.exports = (queryService) => {
           } else if (parsed.type === 'done') {
             doHandleStreamDone();
           } else if (parsed.type === 'error') {
+            // V05 §9 item 3, DISPOSITION (accept-with-owner, 2026-12-01):
+            // an upstream error LINE is swallowed on purpose — the client
+            // sees no error frame, and when a done follows, the query
+            // finalizes with whatever accumulated (pinned by the SSE
+            // swallow test in query-routes.test.js). When the swallowed
+            // line was the stream's ONLY content and no done follows, the
+            // end handler below answers its own 502 contract and does NOT
+            // finalize — the empty answer is nothing to finalize.
+            // Forwarding the line as an error frame is a separate decision
+            // (operator): it would change the legacy chat path's wire
+            // behaviour mid-campaign.
             logger.warn('QueryService.sse_parse_error', { raw: parsed.raw });
           }
         }
@@ -1296,6 +1308,14 @@ module.exports = (queryService) => {
       const query = await queryService.getQuery(req.params.queryId);
       res.json(query);
     } catch (error) {
+      // A typed error (the service's own NotFoundError for a genuine
+      // miss) renders its own statusCode and message — the same mapping
+      // the POST route applies; anything else stays the 500
+      // unexpected-fault class.
+      if (error instanceof AppError) {
+        logger.warn(`QueryService.query_get_typed_error ${error.statusCode}`, { queryId: req.params.queryId });
+        return res.status(error.statusCode).json({ message: error.message });
+      }
       logger.error(`Error getting query ${req.params.queryId}: ${error.message}`, { stack: error.stack });
       res.status(500).json({ message: error.message });
     }

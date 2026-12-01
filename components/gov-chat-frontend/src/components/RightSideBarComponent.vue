@@ -3,7 +3,7 @@
     class="sidebar"
     data-testid="sidebar-right"
     :data-collapsed="sidebarCollapsed ? 'true' : 'false'"
-    :class="{ collapsed: sidebarCollapsed }"
+    :class="{ collapsed: sidebarCollapsed, visible: !sidebarCollapsed }"
     :style="{ '--sidebar-width': `${width}px` }"
   >
     <!-- The handle comes FIRST in the flex row. On the right panel

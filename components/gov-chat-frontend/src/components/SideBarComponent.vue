@@ -623,6 +623,17 @@ export default {
     box-shadow: var(--shadow-lg);
   }
 
+  /* #2233 — the CLOSED drawer peeks: the collapsed strip (24px, the
+     handle) stays at the viewport's left edge. It is the opener — the
+     off-canvas base rule used to translate it off-screen with the
+     sheet, which left the panel with no reachable control at all.
+     Mirrors the right panel's .sidebar.collapsed peek rule. */
+  .side-bar.side-bar-collapsed-state {
+    transform: translateX(0);
+    width: var(--side-bar-collapsed-width, var(--sidebar-handle-width));
+    box-shadow: none;
+  }
+
   .mobile-sidebar-overlay {
     display: block;
   }

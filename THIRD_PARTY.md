@@ -277,7 +277,7 @@ OPEA provides microservices for:
 
 ### Kong
 **Component Type:** API Gateway & Management
-**Version:** latest (Docker image: kong:latest)
+**Version:** 3.9.3, pinned (Docker image: kong:3.9.3)
 **Repository:** https://konghq.com/kong/
 **License:** Apache 2.0
 **License URL:** https://github.com/Kong/kong/blob/master/LICENSE

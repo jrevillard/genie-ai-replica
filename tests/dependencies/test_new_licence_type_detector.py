@@ -4,14 +4,17 @@
 
 The detector is the "review any new licence type" check a deny-list policy
 cannot express: it diffs the licence types carried by the merge request's
-dependency-scanning reports against the target branch's and fails when a
-licence type appears for the first time. The fetch layer is thin (GitLab
-API + job token) and is stubbed; the load-bearing logic — report parsing,
-licence-type normalisation and the diff — is tested for real.
+scanner artifacts against the target branch's and fails when a licence
+type is INTRODUCED for the first time. The fetch layer is thin (GitLab
+API + token) and is stubbed; the load-bearing logic — artifact parsing,
+licence-type normalisation, the introduced-vs-newly-visible classification
+and the vacuous-pass guards — is tested for real.
 """
 
 import importlib.util
+import json
 import sys
+import zipfile
 from pathlib import Path
 from typing import ClassVar
 
@@ -36,12 +39,47 @@ def _load_module():
 mod = _load_module()
 
 
-# --- report shapes ------------------------------------------------------------
+# --- artifact shapes ------------------------------------------------------------
+# The transport verified live on pipeline 19993/19990: the gl-dependency-
+# scanning-report.json is a TYPED artifact that neither needs: delivery nor
+# the single-file artifact API puts anywhere readable (404 on successful
+# jobs). What IS delivered — through needs: AND the per-job artifacts zip —
+# is the CycloneDX SBOM (**/gl-sbom-*.cdx.json, in paths:). Both sides of
+# the diff therefore read CycloneDX SBOMs; the DS-report shapes stay
+# supported so a future analyzer that re-emits them keeps working.
+
+CDX_SBOM = {
+    "bomFormat": "CycloneDX",
+    "specVersion": "1.4",
+    "components": [
+        {"bom-ref": "1", "name": "left-pad", "version": "1.3.0", "type": "library"},
+        {
+            "bom-ref": "2",
+            "name": "some-agpl-lib",
+            "version": "2.0.0",
+            "type": "library",
+            "licenses": [
+                {
+                    "license": {
+                        "id": "AGPL-3.0",
+                        "name": "GNU Affero General Public License v3.0",
+                    }
+                }
+            ],
+        },
+        {
+            "bom-ref": "3",
+            "name": "dual-licensed",
+            "version": "0.5",
+            "type": "library",
+            "licenses": [{"expression": "MIT OR Apache-2.0"}],
+        },
+    ],
+}
 
 # The v15 dependency-scanning shape: licence entries as {name, id} dicts.
 REPORT_V15 = {
     "version": "15.0.1",
-    "vulnerabilities": [],
     "dependency_files": [
         {
             "path": "package-lock.json",
@@ -51,39 +89,6 @@ REPORT_V15 = {
                     "version": "1.3.0",
                     "licenses": [{"name": "MIT License", "id": "MIT"}],
                 },
-                {
-                    "package": {"name": "some-agpl-lib"},
-                    "version": "2.0.0",
-                    "licenses": [
-                        {
-                            "name": "GNU Affero General Public License v3.0",
-                            "id": "AGPL-3.0",
-                        }
-                    ],
-                },
-            ],
-        }
-    ],
-}
-
-# The same report with an unidentified component (no licences array) and a
-# licence that carries a name only (no SPDX id).
-REPORT_PARTIAL = {
-    "version": "15.0.1",
-    "dependency_files": [
-        {
-            "path": "requirements.txt",
-            "dependencies": [
-                {
-                    "package": {"name": "unknown-licence-pkg"},
-                    "version": "0.1",
-                    "licenses": [],
-                },
-                {
-                    "package": {"name": "named-only"},
-                    "version": "0.2",
-                    "licenses": ["BlueOak-1.0.0"],
-                },
             ],
         }
     ],
@@ -91,46 +96,37 @@ REPORT_PARTIAL = {
 
 
 class TestExtractLicenceTypes:
-    def test_collects_id_and_carrier_map(self):
-        carriers = mod.extract_licence_types(REPORT_V15)
+    def test_cyclonedx_shape_id_wins_over_name(self):
+        carriers = mod.extract_licence_types(CDX_SBOM)
         assert carriers == {
-            "MIT": {"left-pad@1.3.0"},
             "AGPL-3.0": {"some-agpl-lib@2.0.0"},
+            "MIT OR Apache-2.0": {"dual-licensed@0.5"},
         }
 
-    def test_handles_name_only_and_empty_licences(self):
-        carriers = mod.extract_licence_types(REPORT_PARTIAL)
-        assert carriers == {"BlueOak-1.0.0": {"named-only@0.2"}}
-
-    def test_id_wins_over_name(self):
-        report = {
-            "dependency_files": [
-                {
-                    "path": "p",
-                    "dependencies": [
-                        {
-                            "package": {"name": "x"},
-                            "version": "1",
-                            "licenses": [{"name": "MIT License", "id": "MIT"}],
-                        }
-                    ],
-                }
-            ]
-        }
-        assert list(mod.extract_licence_types(report)) == ["MIT"]
-
-    def test_flat_components_shape(self):
-        """Older/alternate emitter: a top-level components array."""
+    def test_cyclonedx_name_only_licence(self):
         report = {
             "components": [
                 {
-                    "name": "y",
-                    "version": "2",
-                    "licenses": [{"id": "Apache-2.0", "name": "Apache License 2.0"}],
+                    "name": "x",
+                    "version": "1",
+                    "licenses": [{"license": {"name": "Blue Oak Model License 1.0.0"}}],
                 }
             ]
         }
-        assert mod.extract_licence_types(report) == {"Apache-2.0": {"y@2"}}
+        assert mod.extract_licence_types(report) == {
+            "Blue Oak Model License 1.0.0": {"x@1"}
+        }
+
+    def test_collects_id_and_carrier_map_from_ds_report(self):
+        carriers = mod.extract_licence_types(REPORT_V15)
+        assert carriers == {"MIT": {"left-pad@1.3.0"}}
+
+    def test_components_without_licences_are_invisible(self):
+        """Every SBOM on this instance carries zero licences today (verified on
+        pipeline 19990: 894 npm components, none licensed) — the gate stays
+        INERT until the analyzers attach them, and must not invent types."""
+        report = {"components": [{"name": "bare", "version": "9"}]}
+        assert mod.extract_licence_types(report) == {}
 
     def test_malformed_report_raises_a_clear_error(self):
         with pytest.raises(mod.ReportFormatError):
@@ -157,26 +153,43 @@ class TestFilterGemnasiumJobs:
 class TestClassifyNewLicences:
     """Introduced (exit 1) vs newly-visible (coverage growth, exit 0).
 
-    The MR that adds the per-lock scanner jobs makes every fat-lock licence
-    (GPL-3.0 html2text, NVIDIA proprietary) look 'new' against a target that
-    never scanned those roots — a coverage artefact, not an introduction.
-    A type is 'newly visible' only when EVERY source job carrying it is
-    absent from the target's job set.
+    The classification keys on the target pipeline's JOB LIST, not on its
+    parsed reports: a target twin whose report is missing (expired artifact,
+    failed upload, or the typed-artifact 404) is NOT coverage growth — the
+    job exists on the target, so a source-only type it carries is an
+    introduction and must fail the gate.
     """
 
     def test_new_type_from_a_shared_job_is_introduced(self):
         source = {"gemnasium-python-dataprep-slim": {"AGPL-3.0": {"lib@1"}}}
         target = {"gemnasium-python-dataprep-slim": {"MIT": {"a@1"}}}
-        introduced, visible = mod.classify_new_licences(source, target)
+        introduced, visible, known = mod.classify_new_licences(
+            source, target, set(target)
+        )
         assert introduced == {"AGPL-3.0": {"lib@1"}}
         assert visible == {}
+        assert known == {"MIT": {"a@1"}}
 
-    def test_type_only_from_new_jobs_is_newly_visible(self):
+    def test_type_only_from_jobs_absent_from_target_is_newly_visible(self):
         source = {"gemnasium-python-dataprep-cpu": {"GPL-3.0": {"html2text@2025"}}}
         target = {"gemnasium-python-dependency_scanning": {"MIT": {"a@1"}}}
-        introduced, visible = mod.classify_new_licences(source, target)
+        introduced, visible, _ = mod.classify_new_licences(source, target, set(target))
         assert introduced == {}
         assert visible == {"GPL-3.0": {"html2text@2025"}}
+
+    def test_missing_target_report_is_not_coverage_growth(self):
+        """The target pipeline HAS the job but its report was unreadable —
+        a source-only licence it carries must be introduced, not waved
+        through as 'newly visible'."""
+        source = {"gemnasium-python-dataprep-slim": {"AGPL-3.0": {"lib@1"}}}
+        target = {}  # parsed reports empty — but the job list still carries it
+        introduced, visible, _ = mod.classify_new_licences(
+            source,
+            target,
+            {"gemnasium-python-dataprep-slim", "gemnasium-dependency_scanning"},
+        )
+        assert introduced == {"AGPL-3.0": {"lib@1"}}
+        assert visible == {}
 
     def test_mixed_jobs_fall_to_introduced(self):
         """A type carried by one known job and one new job is an introduction —
@@ -186,7 +199,7 @@ class TestClassifyNewLicences:
             "gemnasium-python-dataprep-cpu": {"AGPL-3.0": {"y@2"}},
         }
         target = {"gemnasium-python-dataprep-slim": {"MIT": {"a@1"}}}
-        introduced, visible = mod.classify_new_licences(source, target)
+        introduced, visible, _ = mod.classify_new_licences(source, target, set(target))
         assert introduced == {"AGPL-3.0": {"x@1", "y@2"}}
         assert visible == {}
 
@@ -222,6 +235,55 @@ class TestSummarize:
         )
         assert exit_code == 0
         assert "gemnasium-python-dataprep-cpu" in capsys.readouterr().out
+
+
+class TestReadSourceReports:
+    def test_reads_sboms_from_the_needs_workspace(self, tmp_path):
+        (tmp_path / "gemnasium-python-dataprep-slim").mkdir()
+        path = tmp_path / "gemnasium-python-dataprep-slim" / "gl-sbom-pypi-pip.cdx.json"
+        path.write_text(json.dumps(CDX_SBOM), encoding="utf-8")
+
+        per_job, skipped, names = mod.read_source_reports(str(tmp_path))
+        assert names == {str(path.relative_to(tmp_path))}
+        assert per_job[str(path.relative_to(tmp_path))]["AGPL-3.0"] == {
+            "some-agpl-lib@2.0.0"
+        }
+        assert skipped == []
+
+    def test_unparseable_report_is_named_not_fatal(self, tmp_path):
+        (tmp_path / "broken.gl-dependency-scanning-report.json").write_text(
+            "{not json", encoding="utf-8"
+        )
+        per_job, skipped, names = mod.read_source_reports(str(tmp_path))
+        assert names == set()
+        assert per_job == {}
+        assert skipped == ["broken.gl-dependency-scanning-report.json"]
+
+    def test_empty_workspace_yields_nothing(self, tmp_path):
+        per_job, skipped, names = mod.read_source_reports(str(tmp_path))
+        assert (per_job, skipped, names) == ({}, [], set())
+
+
+class TestMainNoSourceIsFatal:
+    def test_no_reports_at_all_exits_one(self, tmp_path, capsys):
+        """The check must be able to run: a pipeline that produced no scanner
+        artifact cannot be waved through as a pass."""
+        rc = mod.main(
+            [
+                "--report-dir",
+                str(tmp_path),
+                "--project-id",
+                "90",
+                "--target-ref",
+                "main",
+                "--api-url",
+                "https://api.example/v4",
+                "--token",
+                "t",
+            ]
+        )
+        assert rc == 1
+        assert "FAIL" in capsys.readouterr().out
 
 
 class TestPagination:
@@ -270,3 +332,55 @@ class TestAuthFailureIsALoudSkip:
             mod.fetch_pipeline_jobs(
                 "https://api/v4", 90, 1, "job-token", fetch_pair=fake_fetch
             )
+
+
+class TestTargetArchiveExtraction:
+    def test_sboms_are_pulled_from_the_job_archive_zip(self, tmp_path):
+        """The target side reads each gemnasium job's artifacts ARCHIVE zip and
+        extracts its gl-sbom members — the transport verified live (the DS
+        report is typed-only and 404s through the single-file route)."""
+        zip_path = tmp_path / "410379.zip"
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr(
+                "components/pii-service/gl-sbom-pypi-pip.cdx.json", json.dumps(CDX_SBOM)
+            )
+            zf.writestr("reports/gl-dependency-scanning-report.json", "{}")
+        payload = zip_path.read_bytes()
+
+        carriers = mod.extract_sboms_from_zip(payload)
+        assert carriers["AGPL-3.0"] == {"some-agpl-lib@2.0.0"}
+        assert carriers["MIT OR Apache-2.0"] == {"dual-licensed@0.5"}
+
+    def test_zip_without_sboms_is_an_empty_read(self):
+        buf_io = __import__("io").BytesIO()
+        with zipfile.ZipFile(buf_io, "w") as zf:
+            zf.writestr("other.txt", "nothing")
+        assert mod.extract_sboms_from_zip(buf_io.getvalue()) == {}
+
+
+class TestNeedsContract:
+    """The needs: list of licence:new-type-detector is the source-side
+    transport contract (fix review I3): a future gemnasium* job added to
+    .gitlab-ci.yml without extending the needs list drops its licences from
+    the diff with zero signal. Pinned by a config test — stdlib-only
+    (text, not yaml), so the bare pytest job can run it."""
+
+    CI_FILE = Path(__file__).resolve().parents[2] / ".gitlab-ci.yml"
+
+    def test_detector_needs_covers_every_gemnasium_job(self):
+        import re
+
+        text = self.CI_FILE.read_text(encoding="utf-8")
+        defined = set(re.findall(r"^(gemnasium[\w-]*):\s*$", text, re.MULTILINE))
+        assert defined, "no gemnasium jobs found — the contract test is blind"
+
+        block = re.search(
+            r"^licence:new-type-detector:.*?(?=^\S)", text, re.MULTILINE | re.DOTALL
+        )
+        assert block, "licence:new-type-detector job not found"
+        needed = set(re.findall(r"- job: (gemnasium[\w-]*)", block.group(0)))
+        missing = defined - needed
+        assert not missing, (
+            f"gemnasium jobs {sorted(missing)} are defined but not in the detector's "
+            f"needs: list — their SBOMs never reach the diff (silent false pass)"
+        )

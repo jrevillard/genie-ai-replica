@@ -330,6 +330,22 @@ describe('QueryService', () => {
     it('should throw on non-number responseTime', async () => {
       await expect(queryService.updateQueryResponseTime('query-1', 'fast')).rejects.toThrow('Invalid response time');
     });
+
+    it('writes responseTime and NEVER isAnswered — the answered endpoint owns that flip', async () => {
+      // V05 §9 item 4: the two PATCH write paths overlap on responseTime;
+      // this pin is the one assertion that keeps them from drifting into
+      // duplicates — updateQueryResponseTime's payload is EXACT (no
+      // isAnswered key), while markQueryAsAnswered's owns the flip.
+      mockQueriesCollection.update.mockResolvedValueOnce({
+        new: { _key: 'query-1', responseTime: 1200 }
+      });
+      await queryService.updateQueryResponseTime('query-1', 1200);
+      expect(mockQueriesCollection.update).toHaveBeenCalledWith(
+        'query-1',
+        { responseTime: 1200, updatedAt: expect.any(String) }, // EXACT — no isAnswered key
+        { returnNew: true }
+      );
+    });
   });
 
   describe('searchQueries', () => {

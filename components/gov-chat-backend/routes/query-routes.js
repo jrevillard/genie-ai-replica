@@ -562,6 +562,13 @@ module.exports = (queryService) => {
           } else if (parsed.type === 'done') {
             doHandleStreamDone();
           } else if (parsed.type === 'error') {
+            // V05 §9 item 3, DISPOSITION (accept-with-owner, 2026-12-01):
+            // an upstream error LINE is swallowed on purpose — the client
+            // sees the stream end normally and the query finalizes with
+            // whatever accumulated (pinned by the V05 §9 test in
+            // query-routes.test.js). Forwarding it as an error frame is a
+            // separate decision (operator): it would change the legacy
+            // chat path's wire behaviour mid-campaign.
             logger.warn('QueryService.sse_parse_error', { raw: parsed.raw });
           }
         }
@@ -1296,6 +1303,17 @@ module.exports = (queryService) => {
       const query = await queryService.getQuery(req.params.queryId);
       res.json(query);
     } catch (error) {
+      // The driver's own not-found (ARANGO_DOCUMENT_NOT_FOUND, errorNum
+      // 1202) is the ONLY read failure that is a genuine miss: it shares
+      // the 404 the swagger block declares, existence never revealed.
+      // Anything else is a transport-class failure (an ArangoDB outage):
+      // it stays the 500 unexpected-fault class — an outage is not a
+      // not-found (the same rule the agent-pause read applies in
+      // query-service.js).
+      if (error.name === 'ArangoError' && error.errorNum === 1202) {
+        logger.warn('QueryService.query_get_not_found', { queryId: req.params.queryId });
+        return res.status(404).json({ message: 'Query not found' });
+      }
       logger.error(`Error getting query ${req.params.queryId}: ${error.message}`, { stack: error.stack });
       res.status(500).json({ message: error.message });
     }

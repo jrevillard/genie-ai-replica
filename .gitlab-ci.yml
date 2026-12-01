@@ -1281,17 +1281,30 @@ gemnasium-python-dependency_scanning:
 # fat-lock entries disclosed in THIRD_PARTY.md) were invisible to the
 # licence report and therefore to the licence approval rule.
 #
-# One job per published lock, each pointing the analyzer at exactly that
-# file with PIP_REQUIREMENTS_FILE (a project-root-relative path — the
-# analyzer replaces its discovered root list with this single file). The
-# locks are pip-format requirements with --require-hashes, which the
-# analyzer parses natively. The default gemnasium-python job above is kept:
-# it continues to cover the pii-service root it has always analysed.
+# One job per published lock. PIP_REQUIREMENTS_FILE selects the file; the
+# analyzer (with the filename-only caveat it prints itself: "should not
+# have a directory component") locates the directory carrying it and scans
+# that root — verified live on pipeline 19993: the dataprep-slim job
+# reported 'Detected supported dependency files in genie-ai-overlay/dataprep'
+# and produced a pypi-pip SBOM with 154 components from the slim lock. The
+# default gemnasium-python job above is kept: it continues to cover the
+# pii-service root it has always analysed.
+#
+# KNOWN FAILURE, cpu jobs: the analyzer inventories a requirements file by
+# pip-installing it into a scratch environment, and the fat locks are not
+# installable there (mariadb needs libmariadb-dev the analyzer image does
+# not carry; the torch CUDA tree pulls the whole nvidia wheel set). The
+# three cpu jobs therefore run red on every pipeline — deliberately kept
+# advisory (allow_failure, inherited from the template), red as the visible
+# signal of the gap, because deleting them would hide that the fat locks
+# are unscanned by tooling. Their licence visibility today is the manual
+# disclosure in THIRD_PARTY.md. Follow-up: analyzer-side env-install
+# support for uninstallable locks (filed on the issue).
 #
 # Same advisory posture as the template jobs: the reports are advisory
 # inputs to the licence rule (fallback_behavior: fail: open), so a job
 # failing to parse a lock degrades coverage — it does not fail the
-# pipeline. The failure badge is the signal, same as the default job.
+# pipeline.
 gemnasium-python-dataprep-cpu:
   extends: gemnasium-python-dependency_scanning
   variables:
@@ -1335,11 +1348,20 @@ kics-iac-sast:
 # (issue #2241, Option B constraint 3). The policy project's licence rule is
 # a DENY-list (match_on_inclusion_license: true) matching exact catalogue
 # names only — a licence invented in the future, or one the package DB
-# cannot resolve, escapes it. This job collects the licence types carried
-# by the gemnasium* reports of THIS pipeline and of the last successful
-# pipeline on the merge target, and FAILS when a type appears for the first
-# time — whatever its terms. The job runs in the scan stage, after the
-# dependency-scanning reports of the test stage exist.
+# cannot resolve, escapes it. This job reads the licence types carried by
+# the gemnasium* reports of THIS pipeline (delivered through needs:, no
+# API) and of the last successful pipeline on the merge target (API), and
+# FAILS when a type is INTRODUCED for the first time — whatever its terms.
+# A type that only appears because the MR grew scan coverage (its jobs are
+# absent from the target pipeline) is printed loudly as "newly visible"
+# and does not fail: the MR that adds the per-lock jobs is exactly that
+# case.
+#
+# AUTH: a CI job token cannot read the pipelines/jobs endpoints here — the
+# target-side read wants a project access token in the GITLAB_API_TOKEN CI
+# variable (api scope). Without it the job SKIPs loudly naming the remedy;
+# it never reads a skip as a pass. Source-side coverage itself is enforced:
+# no dependency-scanning report in this pipeline's workspace is exit 1.
 #
 # This inverts #2182 (which plans to retire the custom licence gate as
 # redundant with the policy rule): with the deny-list the custom check
@@ -1350,15 +1372,66 @@ licence:new-type-detector:
   image: python:3.11-slim
   stage: scan
   interruptible: true
+  needs:
+    - job: gemnasium-dependency_scanning
+      optional: true
+    - job: gemnasium-python-dependency_scanning
+      optional: true
+    - job: gemnasium-python-dataprep-cpu
+      optional: true
+    - job: gemnasium-python-dataprep-slim
+      optional: true
+    - job: gemnasium-python-retriever-cpu
+      optional: true
+    - job: gemnasium-python-retriever-slim
+      optional: true
+    - job: gemnasium-python-reranker-cpu
+      optional: true
+    - job: gemnasium-python-reranker-slim
+      optional: true
   script:
     - python3 scripts/dependencies/new_licence_type_detector.py
+      --report-dir "$CI_PROJECT_DIR"
       --project-id "$CI_PROJECT_ID"
-      --source-pipeline "$CI_PIPELINE_ID"
       --target-ref "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
       --api-url "$CI_API_V4_URL"
-      --job-token "$CI_JOB_TOKEN"
+      --token "${GITLAB_API_TOKEN:-$CI_JOB_TOKEN}"
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+
+# Unit tests of the new-licence-type detector (issue #2241): parsing,
+# normalisation, the introduced-vs-newly-visible classification, pagination
+# and the auth-failure contract. Without this job the detector ships its
+# logic unprotected — the lint lane only ruff-checks it.
+test:dependencies-scripts:
+  image: python:3.11-slim
+  stage: test
+  interruptible: true
+  before_script:
+    - pip install --cache-dir .cache/pip pytest
+  cache:
+    - key: test-dependencies-scripts
+      paths:
+        - .cache/pip/
+      fallback_keys:
+        - "test-dependencies-scripts-$CI_DEFAULT_BRANCH"
+  script:
+    - mkdir -p reports
+    - pytest tests/dependencies/ -v --junitxml=reports/pytest-dependencies-scripts.xml
+  artifacts:
+    when: always
+    expire_in: *retention_short
+    reports:
+      junit: reports/pytest-dependencies-scripts.xml
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - "scripts/dependencies/**/*"
+        - "tests/dependencies/**/*"
+        - ".gitlab-ci.yml"
+      when: on_success
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
+      when: on_success
 # Container scanning: override the template's default `test` stage and
 # `allow_failure: true` so scans block promotion (the promote:IMAGE job
 # `needs:` the scan:IMAGE job and fails if it didn't produce a valid

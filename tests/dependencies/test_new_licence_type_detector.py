@@ -137,21 +137,6 @@ class TestExtractLicenceTypes:
             mod.extract_licence_types({"unexpected": True})
 
 
-class TestDiffLicenceSets:
-    def test_reports_new_types_with_carriers(self):
-        source = {"MIT": {"a@1"}, "AGPL-3.0": {"b@2"}}
-        target = {"MIT": {"a@1"}}
-        new = mod.diff_licence_sets(source, target)
-        assert new == {"AGPL-3.0": {"b@2"}}
-
-    def test_no_new_licence_when_identical_or_grown_target(self):
-        assert (
-            mod.diff_licence_sets({"MIT": {"a@1"}}, {"MIT": {"a@1"}, "ISC": {"c@3"}})
-            == {}
-        )
-        assert mod.diff_licence_sets({}, {"MIT": {"a@1"}}) == {}
-
-
 class TestFilterGemnasiumJobs:
     JOBS: ClassVar = [
         {"name": "gemnasium-dependency_scanning", "id": 1, "status": "success"},
@@ -169,10 +154,47 @@ class TestFilterGemnasiumJobs:
         assert mod.filter_gemnasium_jobs(None) == []
 
 
+class TestClassifyNewLicences:
+    """Introduced (exit 1) vs newly-visible (coverage growth, exit 0).
+
+    The MR that adds the per-lock scanner jobs makes every fat-lock licence
+    (GPL-3.0 html2text, NVIDIA proprietary) look 'new' against a target that
+    never scanned those roots — a coverage artefact, not an introduction.
+    A type is 'newly visible' only when EVERY source job carrying it is
+    absent from the target's job set.
+    """
+
+    def test_new_type_from_a_shared_job_is_introduced(self):
+        source = {"gemnasium-python-dataprep-slim": {"AGPL-3.0": {"lib@1"}}}
+        target = {"gemnasium-python-dataprep-slim": {"MIT": {"a@1"}}}
+        introduced, visible = mod.classify_new_licences(source, target)
+        assert introduced == {"AGPL-3.0": {"lib@1"}}
+        assert visible == {}
+
+    def test_type_only_from_new_jobs_is_newly_visible(self):
+        source = {"gemnasium-python-dataprep-cpu": {"GPL-3.0": {"html2text@2025"}}}
+        target = {"gemnasium-python-dependency_scanning": {"MIT": {"a@1"}}}
+        introduced, visible = mod.classify_new_licences(source, target)
+        assert introduced == {}
+        assert visible == {"GPL-3.0": {"html2text@2025"}}
+
+    def test_mixed_jobs_fall_to_introduced(self):
+        """A type carried by one known job and one new job is an introduction —
+        the known job proves the type is newly present, not newly exposed."""
+        source = {
+            "gemnasium-python-dataprep-slim": {"AGPL-3.0": {"x@1"}},
+            "gemnasium-python-dataprep-cpu": {"AGPL-3.0": {"y@2"}},
+        }
+        target = {"gemnasium-python-dataprep-slim": {"MIT": {"a@1"}}}
+        introduced, visible = mod.classify_new_licences(source, target)
+        assert introduced == {"AGPL-3.0": {"x@1", "y@2"}}
+        assert visible == {}
+
+
 class TestSummarize:
     def test_render_includes_type_and_carriers(self, capsys):
         exit_code = mod.summarize(
-            {"AGPL-3.0": {"b@2"}}, {"MIT": {"a@1"}}, skipped_jobs=[]
+            {"AGPL-3.0": {"b@2"}}, {}, {"MIT": {"a@1"}}, skipped_jobs=[]
         )
         out = capsys.readouterr().out
         assert exit_code == 1
@@ -181,13 +203,70 @@ class TestSummarize:
         assert "MIT" in out
 
     def test_clean_diff_exits_zero(self, capsys):
-        exit_code = mod.summarize({}, {"MIT": {"a@1"}}, skipped_jobs=[])
+        exit_code = mod.summarize({}, {}, {"MIT": {"a@1"}}, skipped_jobs=[])
         assert exit_code == 0
         assert "No new licence type" in capsys.readouterr().out
 
+    def test_newly_visible_is_loud_but_not_failing(self, capsys):
+        exit_code = mod.summarize(
+            {}, {"GPL-3.0": {"html2text@2025"}}, {"MIT": {}}, skipped_jobs=[]
+        )
+        out = capsys.readouterr().out
+        assert exit_code == 0
+        assert "GPL-3.0" in out
+        assert "coverage" in out.lower()
+
     def test_skipped_jobs_are_named(self, capsys):
         exit_code = mod.summarize(
-            {}, {}, skipped_jobs=["gemnasium-python-dataprep-cpu"]
+            {}, {}, {}, skipped_jobs=["gemnasium-python-dataprep-cpu"]
         )
         assert exit_code == 0
         assert "gemnasium-python-dataprep-cpu" in capsys.readouterr().out
+
+
+class TestPagination:
+    def test_follows_next_page_header(self):
+        pages = [
+            (
+                b'[{"name": "gemnasium-dependency_scanning", "id": 1}]',
+                '<pipelines/1/jobs?per_page=100&page=2>; rel="next"',
+            ),
+            (b'[{"name": "gemnasium-python-dataprep-slim", "id": 2}]', None),
+        ]
+        calls = []
+
+        def fake_fetch(url, token):
+            calls.append(url)
+            return pages[len(calls) - 1]
+
+        jobs = mod.fetch_pipeline_jobs(
+            "https://api/v4", 90, 1, "tok", fetch_pair=fake_fetch
+        )
+        assert [j["id"] for j in jobs] == [1, 2]
+        assert "page=2" in calls[1]
+
+    def test_single_page_has_no_second_call(self):
+        calls = []
+
+        def fake_fetch(url, token):
+            calls.append(url)
+            return (b'[{"name": "gemnasium-dependency_scanning", "id": 1}]', None)
+
+        jobs = mod.fetch_pipeline_jobs(
+            "https://api/v4", 90, 1, "tok", fetch_pair=fake_fetch
+        )
+        assert [j["id"] for j in jobs] == [1]
+        assert len(calls) == 1
+
+
+class TestAuthFailureIsALoudSkip:
+    def test_403_raises_auth_error_naming_the_remedy(self):
+        import urllib.error
+
+        def fake_fetch(url, token):
+            raise urllib.error.HTTPError(url, 403, "403 Forbidden", None, None)
+
+        with pytest.raises(mod.AuthError, match="GITLAB_API_TOKEN"):
+            mod.fetch_pipeline_jobs(
+                "https://api/v4", 90, 1, "job-token", fetch_pair=fake_fetch
+            )

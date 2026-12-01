@@ -273,6 +273,19 @@
           </div>
         </div>
       </div>
+      <!-- #2242 (David): the markdown viewer/editor is ABOVE the PII
+           (flagged-entities) panel in ALL contexts — the curator reads the
+           document first, the remediation panel sits below it. -->
+      <DsOkfMarkdownEditor
+        ref="mdEditor"
+        :value="markdown"
+        :mode="view === 'rendered' ? 'preview' : view"
+        :readonly="view === 'rendered' || readOnly"
+        :enable-frontmatter="false"
+        :aria-label="conceptTitle"
+        @update:mode="view = $event"
+        @update:value="onEdit"
+      />
       <OkfPiiOccurrences
         v-if="piiVisible"
         ref="piiPanel"
@@ -286,16 +299,6 @@
         @applied="onPiiApplied"
         @scanned="onPiiScanned"
         @locate="onPiiLocate"
-      />
-      <DsOkfMarkdownEditor
-        ref="mdEditor"
-        :value="markdown"
-        :mode="view === 'rendered' ? 'preview' : view"
-        :readonly="view === 'rendered' || readOnly"
-        :enable-frontmatter="false"
-        :aria-label="conceptTitle"
-        @update:mode="view = $event"
-        @update:value="onEdit"
       />
       <!-- THE CONCEPT-DOCUMENT CEILING — the live advisory (the plan's §8:
            "the UI tells the user what happened"). The rule is visible while

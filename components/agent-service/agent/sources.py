@@ -89,6 +89,7 @@ SEARCH_KNOWLEDGE_DEFINITION = ToolDefinition(
         "or an explicit insufficient-evidence outcome."
     ),
     parameters=_QUERY_PARAMETERS,
+    kind="retrieval",
 )
 
 READ_SOURCE_DEFINITION = ToolDefinition(
@@ -108,6 +109,7 @@ READ_SOURCE_DEFINITION = ToolDefinition(
         },
         "required": ["target"],
     },
+    kind="retrieval",
 )
 
 # The read target, validated the same way on every request: the adapter is
@@ -122,6 +124,7 @@ WEB_SEARCH_DEFINITION = ToolDefinition(
         "web results (title, URL, snippet) as reference material."
     ),
     parameters=_QUERY_PARAMETERS,
+    kind="retrieval",
 )
 
 

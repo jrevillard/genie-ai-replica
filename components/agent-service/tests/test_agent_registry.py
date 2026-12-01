@@ -18,11 +18,12 @@ import pytest
 from agent.registry import ApprovalRequired, ToolDefinition, ToolRegistry, UnregisteredToolError, build_registry
 
 
-def _definition(name="search_knowledge"):
+def _definition(name="search_knowledge", *, kind=None):
     return ToolDefinition(
         name=name,
         description="Search the authorized corpus.",
         parameters={"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]},
+        kind=kind,
     )
 
 
@@ -163,3 +164,34 @@ def test_definitions_carry_the_openai_function_tool_shape():
             },
         },
     )
+
+
+# ---------------------------------------------------------------------
+# The declared kind: the registration carries it, the registry reads it
+# ---------------------------------------------------------------------
+
+
+def test_the_registry_reads_back_the_declared_kind():
+    registry = ToolRegistry()
+    registry.register(_definition(kind="fact"), _executor)
+    assert registry.kind_of("search_knowledge") == "fact"
+
+
+def test_a_registered_tool_without_a_declared_kind_declares_none():
+    registry = ToolRegistry()
+    registry.register(_definition(), _executor)
+    assert registry.kind_of("search_knowledge") is None
+
+
+def test_a_name_the_registry_does_not_carry_declares_no_kind():
+    registry = ToolRegistry()
+    assert registry.kind_of("never_registered") is None
+
+
+def test_the_scoped_view_carries_the_declared_kind_mechanically():
+    registry = ToolRegistry()
+    registry.register(_definition("book_slot", kind="fact"), _executor)
+    registry.register(_definition("list_slots", kind="fact"), _executor)
+    scoped = registry.scoped(("book_slot",))
+    assert scoped.kind_of("book_slot") == "fact"
+    assert scoped.kind_of("list_slots") is None

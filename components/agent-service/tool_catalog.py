@@ -14,7 +14,9 @@ The rules (the design's §4.4):
   carries it;
 * a duplicate exposed name is a startup error;
 * a catalogued tool a source does not serve is a startup warning and an
-  absent tool.
+  absent tool;
+* a server-scoped entry that declares no kind, and a static entry that
+  declares one, are per-entry refusals (the kind rules below).
 
 Everything the catalog declares that this deployment cannot HONOUR is
 refused at startup rather than ignored: a required scope (the
@@ -40,7 +42,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from agent.registry import ToolDefinition, ToolExecutor
+from agent.registry import ToolDefinition, ToolExecutor, ToolKind
 from agent.sources import ToolSource, ToolSourceContext
 from capabilities.contract import OperationBudget
 
@@ -88,7 +90,18 @@ the loader instead, where the loud ERROR names the constraint."""
 
 
 class CatalogEntry(BaseModel):
-    """One entry: the shape the deployment file carries."""
+    """One entry: the shape the deployment file carries.
+
+    ``kind`` is the tool's DECLARED kind — ``retrieval`` or ``fact`` —
+    and it is the DEPLOYMENT's declaration for a DISCOVERED tool: only the
+    deployment knows what an MCP tool means (a scheduler's
+    ``get_appointment`` settles a fact; a knowledge server's
+    ``search_documents`` retrieves). A static tool's kind is intrinsic to
+    its source (the definition constant declares it) and is NOT restated
+    here — a second declaration is a copy that can drift. A server-scoped
+    entry that declares no kind is refused (the loader's rule below): the
+    tool is absent rather than served with a kind nobody said.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -102,6 +115,7 @@ class CatalogEntry(BaseModel):
     egress: Literal["internal", "open_web"] = EGRESS_INTERNAL
     scopes: tuple[str, ...] = ()
     budget: OperationBudget | None = None
+    kind: ToolKind | None = None
 
 
 class CatalogDocument(BaseModel):
@@ -216,10 +230,12 @@ def load_catalog(
     EVERY per-entry defect costs the ENTRY, not the catalog: an
     undeclared source, a server-scoped tool on a source that declares no
     discovery, a server-scoped tool startup discovery did not serve, a
-    required scope, a write without an approval, an approval entry on a
-    source that carries no approval fact, an open-web egress whose
-    source declares no PII egress path, and a budget that would WIDEN the
-    ceiling — a loud startup ERROR names each and the tool is absent.
+    server-scoped entry that declares no kind, a static entry that
+    declares one, a required scope, a write without an approval, an
+    approval entry on a source that carries no approval fact, an open-web
+    egress whose source declares no PII egress path, and a budget that
+    would WIDEN the ceiling — a loud startup ERROR names each and the
+    tool is absent.
     The catalog still loads, and the deployment's other tools keep
     working.
 
@@ -298,11 +314,14 @@ def _refusal(
     discovery, a server-scoped tool the startup discovery did not serve,
     a required scope (the enforcement lands with the identity slice), a
     write without an approval (the approval pause is the only write
-    path — ADR agentic-006 §3), an approval entry on a source that
-    declares no approval fact (the route exists only on the sources that
-    declare it — elsewhere the entry would register UNMARKED), and an
-    open-web egress whose source does
-    not DECLARE the PII egress path. The tool is ABSENT
+    path — ADR agentic-006 §3), a server-scoped entry that declares no
+    kind (a discovered tool's kind is the deployment's declaration — an
+    unclassified tool settles no fact), a static entry that declares one
+    (a static tool's kind is its definition's declaration — a second
+    declaration is a copy that can drift), an approval entry on a source
+    that declares no approval fact (the route exists only on the sources
+    that declare it — elsewhere the entry would register UNMARKED), and
+    an open-web egress whose source does not DECLARE the PII egress path. The tool is ABSENT
     rather than served unenforced. A server-scoped entry is honoured only
     on a source that declares the discovery AND only for a tool that
     discovery SERVED; an open_web entry is honoured only when its source
@@ -328,6 +347,16 @@ def _refusal(
                 f"it names server {entry.server!r} / tool {entry.tool!r}, which the source's startup "
                 "discovery did not serve"
             )
+    if entry.server is not None and entry.kind is None:
+        return (
+            "it declares no kind: a discovered tool's kind is the deployment's declaration "
+            "('retrieval' or 'fact'), and a tool nobody classified settles no fact"
+        )
+    if entry.server is None and entry.kind is not None:
+        return (
+            "it declares a kind: a static tool's kind is its definition's declaration, and a "
+            "second declaration is a copy that can drift"
+        )
     if entry.scopes:
         return (
             f"it requires scopes ({', '.join(entry.scopes)}): the identity slice that enforces them "

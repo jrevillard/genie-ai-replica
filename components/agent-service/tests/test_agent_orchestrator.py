@@ -58,7 +58,7 @@ from agent.prompt import PRODUCTION_SYSTEM_PROMPT
 from agent.registry import ToolDefinition
 from agent.runtime import OUTCOME_ANSWERED, OUTCOME_CANCELLED, OUTCOME_ERROR, OUTCOME_PAUSED, RunResult
 from agent.sources import McpToolBinding, McpToolSource
-from agent.verification import VERDICT_POLICY_KNOB, VERDICT_UNVERIFIED
+from agent.verification import INSUFFICIENCY_RESPONSE, VERDICT_POLICY_KNOB, VERDICT_UNVERIFIED
 from agent.version_record import RUNTIME_UNRESOLVED
 from capabilities.contract import CallerContext, OperationBudget, OutcomeCode
 from capabilities.model import ModelTurn, ToolCallRequest
@@ -1057,7 +1057,10 @@ def _resume_orchestrator(model, tmp_path, adapter=None, *, config=None):
     def tool_source_factory(bundle):
         binding = McpToolBinding(
             definition=ToolDefinition(
-                name="book_slot", description="the served description", parameters={"type": "object"}
+                name="book_slot",
+                description="the served description",
+                parameters={"type": "object"},
+                kind="fact",  # the shipped catalog's declaration — the discharge depends on it
             ),
             tool="book_slot",
             adapter=used,
@@ -1280,6 +1283,15 @@ def test_the_resume_dispatches_the_filled_option_and_the_carried_key(tmp_path):
     assert call["arguments"] == {"slot_id": "s2", "patient_name": "the patient"}  # the slot FILLED
     assert call["meta"] == {"idempotency_key": "k" * 32}  # the carried key rode the executor binding
     assert [event.kind.value for event in events][-1] == "run_finished"
+    # The DISCHARGE at run level: the resumed write settles a fact, so the
+    # executed booking reaches the client as the model's answer — not the
+    # standard insufficiency message behind an honestly-empty retrieval
+    # ledger. MUTATION GATE: a fixture binding that declares no kind (or
+    # the orchestrator dropping ``kind_of=registry.kind_of``) reds THIS
+    # assertion while the event-kind pins above stay green.
+    [delivered] = [event.payload["text"] for event in events if event.kind.value == "text_message_content"]
+    assert delivered == "the slot is booked"
+    assert INSUFFICIENCY_RESPONSE not in [event.payload.get("text", "") for event in events]
 
 
 def test_a_refused_approval_is_not_executed_and_told_as_data(tmp_path):
@@ -1337,3 +1349,58 @@ def test_the_pause_mints_over_the_request_turn_id_not_the_paused_docs(tmp_path, 
         nonce=fixed_nonce,
         turn_id="q-turn-1",
     )
+
+
+# ---------------------------------------------------------------------
+# The run's registry is the ledger's kind authority
+# ---------------------------------------------------------------------
+
+
+def test_a_run_whose_declared_fact_tool_settles_the_fact_keeps_its_answer(tmp_path):
+    """The run's registry is the ledger's kind authority: a tool the
+    deployment DECLARED a fact settles a fact, and the insufficiency
+    reason does not fire on a run that only settled one.
+
+    MUTATION GATE: dropping the orchestrator's ``kind_of=registry.kind_of``
+    wiring reds this pin — the ledger would declare no kind, the fact
+    would settle nothing, and the no_successful_retrieval reason would
+    replace the answer behind the standard message."""
+
+    async def fact_executor(_arguments):
+        return {"ok": True}
+
+    def tool_source_factory(bundle):
+        pairs = document_source_factory(lambda _context, _bearer: fake_port())(bundle)
+        return pairs + (
+            (
+                ToolDefinition(
+                    name="get_appointment",
+                    description="Read one appointment.",
+                    parameters={"type": "object"},
+                    kind="fact",
+                ),
+                fact_executor,
+            ),
+        )
+
+    model = ScriptedLoopModel(
+        (
+            ModelTurn(tool_calls=(ToolCallRequest(call_id="call-1", name="get_appointment", arguments={}),)),
+            ModelTurn(content="Your appointment is confirmed."),
+        )
+    )
+    orchestrator = RequestOrchestrator(
+        config=orchestrator_config(),
+        lane=AdmissionLane(1, str(tmp_path / "lane.lock")),
+        model_client=model,
+        tool_source_factory=tool_source_factory,
+        metadata_source=FakeMetadataSource(),
+        concept_source=FakeConceptSource(),
+    )
+
+    events: list[AgentEvent] = []
+    record = asyncio.run(orchestrator.run(_request(), sink=events.append))
+
+    assert record.outcome == OUTCOME_ANSWERED
+    verdict = next(event.payload for event in events if event.kind.value == "verdict")
+    assert verdict["insufficient_evidence"] == {"required": False, "reasons": []}

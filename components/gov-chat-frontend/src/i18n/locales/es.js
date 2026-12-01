@@ -2058,7 +2058,15 @@ export default {
         scanning: 'Escaneando…',
         title: 'Autocorrección (solo frontmatter)'
       },
+      conceptRename: {
+        title: 'Renombrar archivo',
+        body: 'Renombra el archivo del concepto y su identificador — cada enlace, cada clave del grafo y cada registro lo siguen. Solo antes de publicar.',
+        newName: 'Nuevo nombre de archivo (sin .md)',
+        preview: 'Nuevo identificador del concepto',
+        confirm: 'Renombrar'
+      },
       concepts: {
+        rename: 'Renombrar archivo',
         originTip: 'Cómo se curó este concepto',
         add: 'Añadir concepto',
         addLabel: 'Establecer etiqueta',

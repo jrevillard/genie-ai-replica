@@ -2019,7 +2019,15 @@ export default {
         scanning: 'Scan…',
         title: 'Make-kōjim̦we (frontmatter wōt)'
       },
+      conceptRename: {
+        title: 'Fila wulonnoo',
+        body: 'A wulonna konsepti fila nin dumaa id — kunnʼa jina, graafi sugandi nda labo woo. Kaŋ bara zaman ga.',
+        newName: 'Fila maate izni (.md ši)',
+        preview: 'Konsepti izni jaato',
+        confirm: 'Wulon'
+      },
       concepts: {
+        rename: 'Fila wulonnoo',
         originTip: 'Ewi wāween kar kōm̦m̦an kōm̦m̦an in',
         add: 'Miroo kuta',
         addLabel: 'Toh kuta',

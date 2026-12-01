@@ -2083,6 +2083,24 @@ export default {
         scanning: 'Verificando…',
         title: 'Autocorreção (apenas frontmatter)'
       },
+      dedup: {
+        button: 'Procurar duplicados',
+        title: 'Procurar conceitos duplicados',
+        scanning: 'A percorrer o repositório à procura de duplicados…',
+        empty: 'Nenhum grupo de duplicados encontrado.',
+        partial: 'A análise de semelhança atingiu o limite de comparações — estes grupos podem ser parciais.',
+        exact: 'Duplicado exato',
+        near: 'Duplicado próximo',
+        keeper: 'Mantido',
+        skip: 'Ignorar este grupo',
+        skipped: 'Ignorado — clique para incluir',
+        expand: 'Comparar textos',
+        collapse: 'Recolher',
+        loadingBody: 'A carregar…',
+        willPrune: 'conceito(s) selecionados para remoção',
+        prune: 'Remover seleção',
+        failed: 'A operação falhou — tente novamente.'
+      },
       conceptRename: {
         title: 'Renomear ficheiro',
         body: 'Renomeia o ficheiro do conceito e o seu id — toda a ligação, chave do grafo e registo segue. Apenas antes de publicar.',
@@ -3670,7 +3688,9 @@ export default {
         reposList: 'A carregar repositórios',
         links: 'A carregar ligações',
         ragas: 'A gerar o benchmark',
-        topicLinkStart: 'A iniciar a ligação de tópicos'
+        topicLinkStart: 'A iniciar a ligação de tópicos',
+        dedupAnalyze: 'A procurar conceitos duplicados',
+        dedupPrune: 'A remover conceitos duplicados'
       }
     },
     ragas: {

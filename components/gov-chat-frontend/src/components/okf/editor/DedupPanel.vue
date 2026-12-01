@@ -1,0 +1,313 @@
+<!--
+  OkfDedupPanel.vue — #2232 bulk concept deduplication.
+
+  Scans on open (the store action runs the server job to completion),
+  renders the duplicate GROUPS with the suggested keeper pre-marked and
+  every non-keeper member PRE-CHECKED (the prune defaults), per-group
+  skip, lazy side-by-side body preview on expand, and the total prune
+  count stated before anything is committed. The prune dispatches ONE
+  store action per group (one audit row per group server-side).
+-->
+<template>
+  <DsDialog
+    class="genie-living-intelligence"
+    :visible="visible"
+    :title="translate('okf.editor.dedup.title', 'Find duplicate concepts')"
+    size="lg"
+    :actions="actions"
+    @close="onClose"
+    @action="onAction"
+  >
+    <div data-test-id="okf-dedup-panel">
+      <div v-if="loading" class="okf-dedup__working">
+        <DsSpinner size="sm" />
+        {{ translate('okf.editor.dedup.scanning', 'Scanning the repository for duplicates…') }}
+      </div>
+
+      <template v-else>
+        <p v-if="!nearDupComplete" data-test-id="okf-dedup-partial" class="okf-dedup__partial">
+          {{
+            translate(
+              'okf.editor.dedup.partial',
+              'The near-duplicate scan hit its comparison cap — these groups may be partial.'
+            )
+          }}
+        </p>
+        <p v-if="!groups.length" data-test-id="okf-dedup-empty" class="okf-dedup__empty">
+          {{ translate('okf.editor.dedup.empty', 'No duplicate groups found.') }}
+        </p>
+
+        <div v-for="(g, gi) in groups" :key="g.keeper" class="okf-dedup__group" :data-test-id="'okf-dedup-group-' + gi">
+          <div class="okf-dedup__group-head">
+            <DsPill :variant="g.signal === 'exact' ? 'danger' : 'warning'">
+              {{
+                g.signal === 'exact'
+                  ? translate('okf.editor.dedup.exact', 'Exact duplicate')
+                  : translate('okf.editor.dedup.near', 'Near duplicate')
+              }}
+            </DsPill>
+            <span class="okf-dedup__members">{{ g.members.length }}</span>
+            <button type="button" class="okf-dedup__skip" @click="toggleSkip(gi)">
+              {{
+                skipped[gi]
+                  ? translate('okf.editor.dedup.skipped', 'Skipped — click to include')
+                  : translate('okf.editor.dedup.skip', 'Skip this group')
+              }}
+            </button>
+            <button type="button" class="okf-dedup__expand" @click="toggleExpand(gi)">
+              {{
+                expanded[gi]
+                  ? translate('okf.editor.dedup.collapse', 'Collapse')
+                  : translate('okf.editor.dedup.expand', 'Compare bodies')
+              }}
+            </button>
+          </div>
+
+          <label v-for="m in g.members" :key="m.concept_id" class="okf-dedup__member">
+            <input
+              v-model="selected[gi]"
+              type="checkbox"
+              :value="m.concept_id"
+              :disabled="m.concept_id === g.keeper || skipped[gi]"
+              :data-test-id="'okf-dedup-check-' + gi + '-' + m.concept_id"
+            />
+            <strong v-if="m.concept_id === g.keeper">{{ m.title || m.concept_id }}</strong>
+            <span v-else>{{ m.title || m.concept_id }}</span>
+            <small class="okf-dedup__len">{{ m.body_len }}</small>
+            <DsPill v-if="m.concept_id === g.keeper" variant="success">
+              {{ translate('okf.editor.dedup.keeper', 'Keeper') }}
+            </DsPill>
+          </label>
+
+          <div v-if="expanded[gi]" class="okf-dedup__bodies" :data-test-id="'okf-dedup-bodies-' + gi">
+            <pre v-for="m in g.members" :key="m.concept_id" class="okf-dedup__body">{{
+              bodies[m.concept_id] || translate('okf.editor.dedup.loadingBody', 'Loading…')
+            }}</pre>
+          </div>
+        </div>
+
+        <p class="okf-dedup__total">
+          {{ totalPrune }} {{ translate('okf.editor.dedup.willPrune', 'concept(s) selected for removal') }}
+        </p>
+        <p v-if="error" class="okf-dedup__error">{{ error }}</p>
+      </template>
+    </div>
+  </DsDialog>
+</template>
+
+<script>
+import translateMixin from '../../../mixins/translateMixin';
+import DsDialog from '../../ds/Dialog.vue';
+import DsPill from '../../ds/Pill.vue';
+import DsSpinner from '../../ds/Spinner.vue';
+
+export default {
+  name: 'OkfDedupPanel',
+  components: { DsDialog, DsPill, DsSpinner },
+  mixins: [translateMixin],
+  props: {
+    visible: { type: Boolean, default: false },
+    repoId: { type: String, default: null }
+  },
+  emits: ['close', 'done'],
+  data() {
+    return {
+      loading: false,
+      pruning: false,
+      groups: [],
+      nearDupComplete: true,
+      skipped: [],
+      selected: [],
+      expanded: [],
+      bodies: {},
+      error: ''
+    };
+  },
+  computed: {
+    totalPrune() {
+      let n = 0;
+      for (let gi = 0; gi < this.groups.length; gi += 1) {
+        if (!this.skipped[gi]) n += (this.selected[gi] || []).length;
+      }
+      return n;
+    },
+    actions() {
+      return [
+        {
+          key: 'cancel',
+          label: this.translate('common.cancel', 'Cancel'),
+          variant: 'secondary',
+          disabled: this.pruning
+        },
+        {
+          key: 'confirm',
+          label: this.translate('okf.editor.dedup.prune', 'Prune selected'),
+          variant: 'primary',
+          disabled: this.loading || this.pruning || this.totalPrune === 0
+        }
+      ];
+    }
+  },
+  watch: {
+    visible(v) {
+      if (v) this.start();
+    }
+  },
+  mounted() {
+    // a panel mounted ALREADY VISIBLE (keep-alive remount, tests) never
+    // sees the watch fire
+    if (this.visible) this.start();
+  },
+  methods: {
+    onClose() {
+      if (!this.pruning) this.$emit('close');
+    },
+    onAction(key) {
+      if (key === 'cancel') {
+        this.onClose();
+        return;
+      }
+      if (key === 'confirm') this.doPrune();
+    },
+    async start() {
+      this.loading = true;
+      this.error = '';
+      this.groups = [];
+      this.nearDupComplete = true;
+      const res = await this.$store.dispatch('okf/dedupAnalyze', { repoId: this.repoId });
+      this.loading = false;
+      if (!res.ok) {
+        this.error = res.message || this.translate('okf.editor.dedup.failed', 'The scan failed — try again.');
+        return;
+      }
+      this.groups = res.groups || [];
+      this.nearDupComplete = res.near_dup_complete !== false;
+      this.skipped = this.groups.map(() => false);
+      this.expanded = this.groups.map(() => false);
+      // every non-keeper member arrives PRE-CHECKED — the prune default
+      this.selected = this.groups.map((g) =>
+        g.members.filter((m) => m.concept_id !== g.keeper).map((m) => m.concept_id)
+      );
+    },
+    toggleSkip(gi) {
+      this.skipped.splice(gi, 1, !this.skipped[gi]);
+    },
+    async toggleExpand(gi) {
+      const next = !this.expanded[gi];
+      this.expanded.splice(gi, 1, next);
+      if (!next) return;
+      const g = this.groups[gi];
+      for (const m of g.members) {
+        if (this.bodies[m.concept_id]) continue;
+        const res = await this.$store.dispatch('okf/getConcept', { repoId: this.repoId, conceptId: m.concept_id });
+        if (res && res.ok && res.concept) {
+          const md = res.concept.markdown || res.concept.body || '';
+          this.bodies = { ...this.bodies, [m.concept_id]: md.slice(0, 4000) };
+        } else {
+          this.bodies = { ...this.bodies, [m.concept_id]: '—' };
+        }
+      }
+    },
+    async doPrune() {
+      if (this.pruning || this.totalPrune === 0) return;
+      this.pruning = true;
+      this.error = '';
+      for (let gi = 0; gi < this.groups.length; gi += 1) {
+        if (this.skipped[gi] || !(this.selected[gi] || []).length) continue;
+        const g = this.groups[gi];
+        const res = await this.$store.dispatch('okf/dedupPrune', {
+          repoId: this.repoId,
+          group: g.members.map((m) => m.concept_id),
+          keeper: g.keeper,
+          prune: this.selected[gi]
+        });
+        if (!res || !res.ok) {
+          this.pruning = false;
+          this.error =
+            (res && res.message) || this.translate('okf.editor.dedup.failed', 'The prune failed — try again.');
+          return;
+        }
+      }
+      this.pruning = false;
+      this.$emit('done');
+      this.$emit('close');
+    }
+  }
+};
+</script>
+
+<style scoped>
+.okf-dedup__working,
+.okf-dedup__empty {
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: var(--space-md) 0;
+}
+.okf-dedup__partial {
+  background: var(--warning-bg);
+  color: var(--fg);
+  border-radius: var(--radius-sm);
+  padding: var(--space-sm) var(--space-md);
+  margin-bottom: var(--space-md);
+}
+.okf-dedup__group {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-sm) var(--space-md);
+  margin-bottom: var(--space-sm);
+}
+.okf-dedup__group-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-xs);
+}
+.okf-dedup__skip,
+.okf-dedup__expand {
+  background: none;
+  border: none;
+  color: var(--accent);
+  cursor: pointer;
+  font-size: var(--text-sm);
+  padding: 0;
+}
+.okf-dedup__skip:hover,
+.okf-dedup__expand:hover {
+  text-decoration: underline;
+}
+.okf-dedup__member {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: var(--space-xs) 0;
+}
+.okf-dedup__len {
+  color: var(--muted);
+}
+.okf-dedup__bodies {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: var(--space-sm);
+  margin-top: var(--space-sm);
+}
+.okf-dedup__body {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  max-height: 16rem;
+  overflow: auto;
+  padding: var(--space-sm);
+  white-space: pre-wrap;
+}
+.okf-dedup__total {
+  color: var(--muted);
+  margin-top: var(--space-md);
+}
+.okf-dedup__error {
+  color: var(--danger);
+}
+</style>

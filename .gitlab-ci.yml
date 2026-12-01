@@ -228,28 +228,6 @@ workflow:
 # `expire_in` here: `default:artifacts:expire_in` has no effect
 # (gitlab-org/gitlab#404563), so a job without one keeps its files for the
 # instance default (30 days). The project keeps the artifacts of the latest
-# successful pipeline on every ref whatever the expiry ("Keep artifacts from
-# most recent successful jobs"), so an expiry only decides how long a
-# superseded pipeline keeps its files.
-.artifact_retention:
-  # Everything read only around the pipeline that produced it: handed to a
-  # later stage (scan:IMAGE to promote:IMAGE), consumed by GitLab at upload
-  # (test tab, coverage, Pages), or opened to debug a failed run. A day, not
-  # less: a later stage that starts after the expiry — or a retry of one
-  # after the hourly cleanup — fails with "could not retrieve the needed
-  # artifacts", and a day of these artifacts is a negligible volume.
-  short: &retention_short 1 day
-  # Security and SBOM reports. GitLab ingests them at pipeline completion,
-  # but the merge request approval policies compare a merge request's scan
-  # artifacts with the target branch's, and re-read them when a manual job
-  # of the pipeline runs — so they outlive the short tier.
-  reports: &retention_reports 7 days
-  # The `artifacts:` block of the GitLab security templates' jobs, which
-  # this file overrides one job at a time (a template job extends nothing).
-  security_report: &security_report_artifacts
-    expire_in: *retention_reports
-
-# npm's download cache (#1671): the one reuse channel npm ci genuinely has
 # (node_modules itself is deleted by npm ci before installing — see
 # .test_node). npm_config_cache points the store inside the project dir
 # (a cache must live under it to be cacheable). One store shared by every

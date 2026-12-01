@@ -403,6 +403,25 @@
       "quickHelp": {
         "buttons": [
           {
+            "id": "just-chat",
+            "title": {
+              "en": "Just Ask",
+              "ru": "Просто спросить",
+              "be": "Проста спытаць"
+            },
+            "icon": {
+              "type": "file",
+              "value": "/config/quickhelp/just-chat.svg"
+            },
+            "category": null,
+            "styles": {
+              "backgroundColor": "#f0fdf4",
+              "hoverColor": "#dcfce7",
+              "outlineColor": "#4ade80"
+            },
+            "placement": "composer"
+          },
+          {
             "id": "entry-visas",
             "title": {
               "en": "Entry & Visas",

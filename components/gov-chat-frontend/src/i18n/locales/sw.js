@@ -2041,7 +2041,15 @@ export default {
         scanning: 'Inatambaza…',
         title: 'Sahihisha kiotomatiki (frontmatter pekee)'
       },
+      conceptRename: {
+        title: 'Badilisha jina la faili',
+        body: 'Hubadilisha jina la faili la dhana na kitambulisho chake — kila kiungo, ufunguo wa grafu na kumbu zinafuata. Kabla ya kuchapisha tu.',
+        newName: 'Jina jipya la faili (bila .md)',
+        preview: 'Kitambulisho kipya cha dhana',
+        confirm: 'Badilisha'
+      },
       concepts: {
+        rename: 'Badilisha jina la faili',
         originTip: 'Jinsi dhana hii ilivyoundwa na kuratibiwa',
         add: 'Ongeza dhana',
         addLabel: 'Weka lebo',

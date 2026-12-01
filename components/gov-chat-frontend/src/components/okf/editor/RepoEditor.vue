@@ -28,6 +28,7 @@
         @add-source="sourceOpen = true"
         @resplit="resplitOpen = true"
         @delete="onDeleteAsk"
+        @rename="onRenameAsk"
         @label="onTreeLabel"
         @pii-bulk="onPiiBulkAsk"
         @reingest="onReingestConcept"
@@ -351,6 +352,45 @@
     />
     <p v-if="sourceNote" class="okf-re__source-note" role="status">{{ sourceNote }}</p>
 
+    <!-- #2231 — the rename dialog: the slug input, the live derived-id
+         preview, confirm-first. -->
+    <DsDialog
+      class="genie-living-intelligence"
+      :visible="renameAsk !== null"
+      :title="translate('okf.editor.conceptRename.title', 'Rename file')"
+      size="sm"
+      :actions="renameActions"
+      @close="renameAsk = null"
+      @action="onRenameAction"
+    >
+      <p>
+        {{
+          translate(
+            'okf.editor.conceptRename.body',
+            'Renames the concept file and its id — every link, graph key and log row follows. Pre-publish only.'
+          )
+        }}
+      </p>
+      <p>
+        <strong>{{ renameAsk && (renameAsk.title || renameAsk.concept_id) }}</strong>
+      </p>
+      <label class="okf-re__rename-label" for="okf-rename-input">
+        {{ translate('okf.editor.conceptRename.newName', 'New file name (without .md)') }}
+      </label>
+      <input
+        id="okf-rename-input"
+        v-model="renameNewName"
+        type="text"
+        class="ds-input"
+        autocomplete="off"
+        :disabled="renaming"
+      />
+      <p class="okf-re__rename-preview">
+        {{ translate('okf.editor.conceptRename.preview', 'New concept id') + ': ' + (renameDerivedId || '—') }}
+      </p>
+      <p v-if="renameError" class="okf-re__rename-error" role="alert">{{ renameError }}</p>
+    </DsDialog>
+
     <DsDialog
       class="genie-living-intelligence"
       :visible="deleteAsk !== null"
@@ -516,6 +556,10 @@ export default {
       splitTarget: null,
       addOpen: false,
       deleteAsk: null,
+      renameAsk: null,
+      renameNewName: '',
+      renaming: false,
+      renameError: '',
       // REPO BULK PII (David, 2026-09-12): 'redact'|'remove'|'accept' while
       // the confirm dialog is open; null when closed.
       piiBulkAsk: null,
@@ -624,6 +668,30 @@ export default {
     },
     hasIndex() {
       return this.concepts.some((c) => c.is_index);
+    },
+    // #2231 — the rename dialog's actions + the live derived-id preview
+    // (the slug grammar mirrors the server's slugify SSOT: lowercase,
+    // non-[a-z0-9] runs collapse to ONE dash, trims).
+    renameActions() {
+      return [
+        {
+          key: 'cancel',
+          label: this.translate('common.cancel', 'Cancel'),
+          variant: 'secondary',
+          disabled: this.renaming
+        },
+        {
+          key: 'confirm',
+          label: this.translate('okf.editor.conceptRename.confirm', 'Rename'),
+          variant: 'primary',
+          disabled: this.renaming || !this.renameDerivedId
+        }
+      ];
+    },
+    renameDerivedId() {
+      const raw = typeof this.renameNewName === 'string' ? this.renameNewName.trim().toLowerCase() : '';
+      const slug = raw.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+      return slug || null;
     },
     deleteActions() {
       return [
@@ -1137,6 +1205,46 @@ export default {
     },
     onDeleteAsk(node) {
       this.deleteAsk = node;
+    },
+    // ── #2231: the rename flow (confirm-first, live id preview) ──
+    onRenameAsk(node) {
+      this.renameAsk = node;
+      this.renameNewName = (node && node.concept_id) || '';
+      this.renameError = '';
+    },
+    onRenameAction(key) {
+      if (key !== 'confirm') {
+        this.renameAsk = null;
+        return;
+      }
+      this.doRename();
+    },
+    async doRename() {
+      if (!this.renameAsk || !this.renameNewName) return;
+      this.renaming = true;
+      this.renameError = '';
+      this.beginLongAction();
+      try {
+        const result = await this.$store.dispatch('okf/renameConcept', {
+          repoId: this.repoId,
+          conceptId: this.renameAsk.concept_id,
+          newName: this.renameNewName
+        });
+        if (result && result.ok) {
+          this.renameAsk = null;
+        } else if (result && result.message) {
+          this.renameError = result.message;
+        }
+      } catch (err) {
+        const msg =
+          (err && err.response && err.response.data && err.response.data.message) ||
+          (err && err.message) ||
+          'rename failed';
+        this.renameError = msg;
+      } finally {
+        this.renaming = false;
+        this.endLongAction();
+      }
     },
     onPiiBulkAsk(action) {
       this.piiBulkAsk = action;

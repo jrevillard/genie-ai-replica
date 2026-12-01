@@ -2,7 +2,7 @@
 title: 'Story 1.8 — Implement the input-preparation module'
 type: 'feature'
 created: '2026-11-20'
-status: 'in-review'
+status: 'done'
 route: 'dispatch'
 review_loop_iteration: 0
 baseline_commit: 'a1f5589a45636b51d370f601e4836f8f6d1e2354'

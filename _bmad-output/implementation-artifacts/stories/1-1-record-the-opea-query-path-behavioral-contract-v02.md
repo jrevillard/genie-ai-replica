@@ -2,7 +2,7 @@
 title: 'Record the OPEA query-path behavioral contract (V02)'
 type: 'feature'
 created: '2026-11-18'
-status: 'in-review'
+status: 'done'
 route: 'dispatch'
 review_loop_iteration: 0
 context:

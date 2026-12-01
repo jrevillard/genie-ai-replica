@@ -2,7 +2,7 @@
 title: 'Story 1.4 — Enforce OPEA-free with a CI gate'
 type: 'feature'
 created: '2026-11-19'
-status: 'in-review'
+status: 'done'
 route: 'dispatch'
 review_loop_iteration: 18
 baseline_commit: '6c72cd95cccf5ded8b51ba94793dd620f60409a3'

@@ -2,7 +2,7 @@
 title: 'Story 4.4 — Thresholds and counter-metrics'
 type: 'feature'
 created: '2026-11-23'
-status: 'in-review'
+status: 'done'
 route: 'dispatch'
 review_loop_iteration: 0
 baseline_commit: '820fc9d75b605f0a831f866089450f895cc6647d'

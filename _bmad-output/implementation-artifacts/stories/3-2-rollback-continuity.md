@@ -2,7 +2,7 @@
 title: 'Story 3.2 — Rollback continuity'
 type: 'feature'
 created: '2026-11-22'
-status: 'in-review'
+status: 'done'
 route: 'dispatch'
 review_loop_iteration: 0
 baseline_commit: '96cea8779d0aae71e1d6a34166fb827878c3a9f3'

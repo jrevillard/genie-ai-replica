@@ -2,7 +2,7 @@
 title: 'Story 2.4 — BFF frame writer and disconnect detection'
 type: 'feature'
 created: '2026-11-21'
-status: 'in-review'
+status: 'done'
 route: 'dispatch'
 review_loop_iteration: 0
 baseline_commit: '0a0d2a9b96487afec6874011033327bd57f69d71'

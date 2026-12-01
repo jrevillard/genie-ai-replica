@@ -5,10 +5,11 @@ shutdown_timeout = 0
 [session_server]
   session_timeout = 1800
 
+{% for inst in gitlab_runner_instances %}
 [[runners]]
-  name = "{{ gitlab_runner_description }}"
-  url = "{{ gitlab_url }}"
-  token = "{{ gitlab_runner_tokens[inventory_hostname] }}"
+  name = "{{ inst.name }}"
+  url = "{{ inst.url }}"
+  token = "{{ gitlab_runner_tokens[inst.token_key] }}"
   executor = "{{ gitlab_runner_executor }}"
   limit = {{ gitlab_runner_limit }}
   {% if gitlab_runner_use_socket_proxy %}
@@ -40,3 +41,4 @@ shutdown_timeout = 0
 {% if gitlab_runner_docker_runtime | default('') %}
     runtime = "{{ gitlab_runner_docker_runtime }}"
 {% endif %}
+{% endfor %}

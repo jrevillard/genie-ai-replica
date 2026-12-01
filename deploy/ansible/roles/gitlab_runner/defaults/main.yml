@@ -3,6 +3,15 @@ gitlab_runner_description: "genie-ai-runner"
 gitlab_runner_executor: docker
 gitlab_runner_docker_image: "docker:28"
 
+# Runner entries rendered into config.toml, one [[runners]] section each.
+# Empty = legacy single-instance behavior: the tasks build one entry from
+# gitlab_url + gitlab_runner_tokens[inventory_hostname] (pre-migration shape).
+# The migration shape lives in group_vars/gitlab_runners/vars.yml as
+# gitlab_runner_instances_by_host (keyed by inventory_hostname, same pattern
+# as the gitlab_runner_tokens vault dict) plus the derived
+# gitlab_runner_instances lookup.
+gitlab_runner_instances: []
+
 # gitlab-runner package version.
 # - "*" (default): install/upgrade to whatever the apt repo ships. Matches
 #   the previous behavior, but re-runs WILL upgrade the runner.

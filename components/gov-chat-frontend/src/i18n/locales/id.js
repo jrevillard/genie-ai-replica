@@ -2048,7 +2048,15 @@ export default {
         scanning: 'Memindai…',
         title: 'Koreksi otomatis (khusus frontmatter)'
       },
+      conceptRename: {
+        title: 'Ganti nama berkas',
+        body: 'Mengganti nama berkas konsep dan id-nya — setiap tautan, kunci graf, dan log mengikuti. Hanya sebelum publikasi.',
+        newName: 'Nama berkas baru (tanpa .md)',
+        preview: 'Id konsep baru',
+        confirm: 'Ganti nama'
+      },
       concepts: {
+        rename: 'Ganti nama berkas',
         originTip: 'Bagaimana konsep ini dikurasi',
         add: 'Tambah konsep',
         addLabel: 'Tetapkan label',

@@ -1993,7 +1993,15 @@ export default {
         scanning: '扫描中…',
         title: '自动更正（仅限 frontmatter）'
       },
+      conceptRename: {
+        title: '重命名文件',
+        body: '重命名概念文件及其 ID —— 每个链接、图键和日志都会随之更新。仅限发布之前。',
+        newName: '新文件名（不含 .md）',
+        preview: '新概念 ID',
+        confirm: '重命名'
+      },
       concepts: {
+        rename: '重命名文件',
         originTip: '该概念的策展途径',
         add: '添加概念',
         addLabel: '设置标签',

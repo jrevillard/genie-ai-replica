@@ -2062,7 +2062,15 @@ export default {
         scanning: 'Scannen…',
         title: 'Autokorrektur (nur Frontmatter)'
       },
+      conceptRename: {
+        title: 'Datei umbenennen',
+        body: 'Benennt die Konzeptdatei und ihre ID um — jeder Link, jeder Graphschlüssel und jedes Protokoll folgt. Nur vor der Veröffentlichung.',
+        newName: 'Neuer Dateiname (ohne .md)',
+        preview: 'Neue Konzept-ID',
+        confirm: 'Umbenennen'
+      },
       concepts: {
+        rename: 'Datei umbenennen',
         originTip: 'Wie dieses Konzept kuratiert wurde',
         add: 'Konzept hinzufügen',
         addLabel: 'Label festlegen',

@@ -13,6 +13,7 @@ const ingestService = require('../services/ingest-service');
 const splitOperation = require('../services/concept-split-operation');
 const versionService = require('../services/version-service');
 const auditService = require('../services/audit-service');
+const conceptRenameService = require('../services/concept-rename-service');
 const parserService = require('../services/parser-service');
 const scopeAuthzService = require('../services/scope-authz-service');
 const { getMeter } = require('../shared-lib/metrics');
@@ -1827,6 +1828,37 @@ async function deleteConcept(req, res, next) {
 }
 
 /**
+ * #2231 — PUT /api/okf/repos/:repo_id/concepts/:concept_id/rename
+ * Body: { new_name }. Renames the concept file/id pre-publish, with every
+ * id-reference following (reverse links, graph keys, log rows). The
+ * lifecycle gate is assertWritable (pre-publish only); a collision is a
+ * 409 up front; an unknown concept is a 404.
+ */
+async function renameConcept(req, res, next) {
+  try {
+    const { repo_id, concept_id } = req.params;
+    const newName = (req.body && req.body.new_name) || '';
+    const repoDoc = await repoService.getById(repo_id, { authz: authzForService(req) });
+    assertWritable(repoDoc);
+    const removed = await conceptRenameService.renameConcept(repo_id, concept_id, newName, {
+      actor: actorFrom(req)
+    });
+    if (!removed) {
+      return res.status(404).json({
+        error: 'CONCEPT_NOT_FOUND',
+        message: `Concept '${concept_id}' not found in repo '${repo_id}'`
+      });
+    }
+    res.status(200).json(removed);
+  } catch (err) {
+    if (err && err.code === 'CONCEPT_ID_COLLISION') {
+      return res.status(409).json({ error: err.code, message: err.message });
+    }
+    next(err);
+  }
+}
+
+/**
  * Story #978 — POST /api/okf/repos/:repo_id/resplit.
  * Body: { mode: 'A'|'B'|'C' }.
  * Deletes all concepts for this repo + clears the per-repo graph collections,
@@ -2902,6 +2934,7 @@ module.exports = {
   getRepoBulkPiiJob,
   redactWholeFilePii,
   deleteConcept,
+  renameConcept,
   mintRepoVersion,
   listRepoVersions,
   getRepoVersion,

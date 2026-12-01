@@ -2054,7 +2054,15 @@ export default {
         scanning: 'Scanning…',
         title: 'Tokiso e iketsang (frontmatter feela)'
       },
+      conceptRename: {
+        title: 'Fetosa faele',
+        body: 'E fetosa faele ya konsep le ID ya eona — lengwe-tengwe wo obe a latela lenane, senotlolo sa grafe le direkoto. Pele ya ho phatlalatla feela.',
+        newName: 'Lebitso le letjha la faele (ntle le .md)',
+        preview: 'ID e ncha ya konsep',
+        confirm: 'Fetosa'
+      },
       concepts: {
+        rename: 'Fetosa faele',
         originTip: 'Kamoo mohopolo ona o hlophisitsoeng kateng',
         add: 'Kenya maikutlo',
         addLabel: 'Beha label',

@@ -2064,7 +2064,15 @@ export default {
         scanning: 'Analyse…',
         title: 'Correction automatique (frontmatter uniquement)'
       },
+      conceptRename: {
+        title: 'Renommer le fichier',
+        body: 'Renomme le fichier du concept et son identifiant — chaque lien, chaque clé du graphe et chaque journal suivent. Avant publication uniquement.',
+        newName: 'Nouveau nom de fichier (sans .md)',
+        preview: 'Nouvel identifiant du concept',
+        confirm: 'Renommer'
+      },
       concepts: {
+        rename: 'Renommer le fichier',
         originTip: "Comment ce concept a fait l'objet d'une curation",
         add: 'Ajouter un concept',
         addLabel: "Définir l'étiquette",

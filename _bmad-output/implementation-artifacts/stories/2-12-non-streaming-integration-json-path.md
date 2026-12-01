@@ -2,7 +2,7 @@
 title: 'Story 2.4b — Non-streaming integration (JSON path)'
 type: 'feature'
 created: '2026-11-22'
-status: 'in-review'
+status: 'done'
 route: 'dispatch'
 review_loop_iteration: 0
 baseline_commit: '46763133ee55e94d02b4401bc654f3eea96b4ea4'

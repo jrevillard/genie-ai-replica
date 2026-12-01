@@ -2,7 +2,7 @@
 title: 'Story 3.1 — One flag, both paths, provably'
 type: 'feature'
 created: '2026-11-22'
-status: 'in-review'
+status: 'done'
 route: 'dispatch'
 review_loop_iteration: 0
 baseline_commit: '19462a511bcd780f2845816ecfda94f845df90cc'

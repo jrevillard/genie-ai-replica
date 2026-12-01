@@ -3,6 +3,7 @@
 - **Artifact:** `s4-exit-checklist`
 - **Gate:** stage S4 exit (PRD agentic-foundations) — evidence check, not a status report: every check below names the artifact that evidences it, and walking the checklist never leaves the epic's artifacts.
 - **Rule (epic):** "S4 exit needs E01 + E02 + bounded execution + rollback demo + coexistence criterion" (issue #1981 AC 4). A check without its evidence recorded is an OPEN check — the stage does not exit.
+- **Companion plan:** `_bmad-output/implementation-artifacts/agentic-completion-plan.md` — the roadmap from here to 100% (the two operator signatures, the work items, the follow-ups).
 - **Form:** the sibling of the S3 exit checklist (`docs/baselines/s3-exit-checklist.md`) — the same evidence table (check → evidence artifact → state). Every state below is read off a committed artifact, never asserted.
 
 ## The measured order (PRD §8) — what is still blocking
@@ -41,7 +42,7 @@ So the two gated legs (config B for E01, config B + config C for E02) and the jo
 | The E02 join | `_bmad-output/implementation-artifacts/e02-attempt-2026-11-24/e02.refusal.txt` | **OPEN** — refused (`missing_artifact`: the B leg's gated manifest does not exist) |
 | The E02 report (`e02.report.json`) | — | **OPEN** — unreachable before the gated legs run |
 | The multi-hop / ambiguous gains | the vocabulary carries the classes (`tests/rag-benchmarks/protocol/evalset.py`), and a CANDIDATE assessment set extends the signed reference by addition only (`_bmad-output/implementation-artifacts/assessment-set-candidate-2026-11-25/`) | **OPEN** — the agentic benefit the PRD §4.1 note describes stays a HYPOTHESIS: the candidate set is a proposal, and the path to measured evidence is the operator's — agree the set, re-sign the thresholds onto its digest, then re-run the legs |
-| The gold annotations the C verdict needs | 10 of the assessment set's cases carry no gold annotation (empty gold), 7 of them answerable-class — issue #2145 | **OPEN** — a C verdict must not be composed before #2145 is handled: the agent's answers on the unannotable cases are not judgeable, and scoring them as if they were would massage the result |
+| The gold annotations the C verdict needs | 10 of the assessment set's cases carry no gold annotation (empty gold), 7 of them answerable-class — issue #2145 (closed 2026-11-24, MR !1065) | **OPEN on the annotations; the refusal is Recorded** — #2145 installed the *refusal*: the harness refuses to compose a verdict on a gold-less anchor (`tests/rag-benchmarks/protocol/evalset.py`, commit `1045302ad`), so the unannotable cases are never scored as if they were. The 10 cases remain unannotated — that is the open half, tracked as W4 in the completion plan |
 
 ## Check 3 — Bounded execution (V06)
 
@@ -72,7 +73,7 @@ S4 exits when checks 1–5 are green with their evidence recorded. Today:
 
 - check 3 (V06) and check 4 (V08) are recorded;
 - check 1 (E01) is OPEN on one predecessor — the signed thresholds artifact, which needs M-2..M-5 agreed (the operator's decision);
-- check 2 (E02) is OPEN on THREE distinct predecessors: the same signed thresholds artifact, the multi-hop/ambiguous assessment set (the gains the PRD §4.1 note describes are otherwise not measurable), and the #2145 gold annotations (a C verdict must not be composed while 10 of the set's cases carry no gold, 7 of them answerable-class);
+- check 2 (E02) is OPEN on THREE distinct predecessors: the same signed thresholds artifact, the multi-hop/ambiguous assessment set (the gains the PRD §4.1 note describes are otherwise not measurable), and the gold annotations of the 10 gold-less cases (#2145 closed by installing the refusal that keeps them unscored; the annotations themselves remain open — W4);
 - check 5 (coexistence) is OPEN on the live comparison and on the operator's AGREED limits artifact — the draft (`_bmad-output/implementation-artifacts/coexistence-limits-draft-2026-11-25/`) proposes both halves (the absolute legacy limits AND the regression tolerance between the two phases) and the harness applies nothing until the operator agrees it.
 
 The S4 exit is therefore **blocked on operator decisions, not on missing machinery**: the machinery (the E01 layer, the E02 layer, the coexistence criterion, the threshold registry) is delivered and green, and every gate that is still closed says which artifact is missing and who owns it. Nothing here is absorbed silently.

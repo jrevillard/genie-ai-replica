@@ -2,7 +2,7 @@
 title: 'Story 1.5 — Define the document capability contract (with V04 acceptance)'
 type: 'feature'
 created: '2026-11-19'
-status: 'in-review'
+status: 'done'
 route: 'dispatch'
 review_loop_iteration: 2
 baseline_commit: '5139149593247650c625754feae64a15e20660b6'

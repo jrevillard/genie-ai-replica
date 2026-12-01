@@ -2,7 +2,7 @@
 title: 'Story 2.9 — SSE contract regression coverage'
 type: 'feature'
 created: '2026-11-22'
-status: 'in-review'
+status: 'done'
 route: 'dispatch'
 review_loop_iteration: 0
 baseline_commit: '8fa525b4e751199f49b445478bc22b7ffca5c1c4'

@@ -2,7 +2,7 @@
 title: 'Story 2.1 — Runtime seam and bounded decision probe'
 type: 'feature'
 created: '2026-11-21'
-status: 'in-review'
+status: 'done'
 route: 'dispatch'
 review_loop_iteration: 0
 baseline_commit: '88a9e8add0cd64df59d22b8ea9fd484a285c9208'

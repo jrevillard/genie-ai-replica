@@ -2,7 +2,7 @@
 title: 'Story 2.10 — Answer translation on the agentic path'
 type: 'feature'
 created: '2026-11-21'
-status: 'in-review'
+status: 'done'
 route: 'dispatch'
 review_loop_iteration: 0
 baseline_commit: 'd1fc99714284305bb49adb695b5b2e4e72801c81'

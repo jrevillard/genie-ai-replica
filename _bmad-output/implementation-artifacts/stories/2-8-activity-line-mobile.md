@@ -2,7 +2,7 @@
 title: 'Story 2.8 — Activity line: mobile'
 type: 'feature'
 created: '2026-11-22'
-status: 'in-review'
+status: 'done'
 route: 'dispatch'
 review_loop_iteration: 0
 baseline_commit: 'd79133253dee709960b4b7e9e57fba5be14323d7'

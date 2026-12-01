@@ -2,7 +2,7 @@
 title: 'Story 2.11 — Execution attribution and observability'
 type: 'feature'
 created: '2026-11-22'
-status: 'in-review'
+status: 'done'
 route: 'dispatch'
 review_loop_iteration: 0
 baseline_commit: '7e59deae7dd90413edb5a347175532db13656204'

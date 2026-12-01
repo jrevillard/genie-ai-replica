@@ -2,7 +2,7 @@
 title: 'Story 2.2 — V06 runtime verification and D03 closure'
 type: 'feature'
 created: '2026-11-21'
-status: 'in-review'
+status: 'done'
 route: 'dispatch'
 review_loop_iteration: 0
 baseline_commit: '88215907e5709ddbac1c4f8a97696f7732fce644'

@@ -2,7 +2,7 @@
 title: 'Story 1.10 — Attest the chart identity of the deployed baseline'
 type: 'feature'
 created: '2026-11-19'
-status: 'review'
+status: 'done'
 route: 'dispatch'
 review_loop_iteration: 0
 baseline_commit: '017e9f2a0'

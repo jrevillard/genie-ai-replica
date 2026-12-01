@@ -138,9 +138,18 @@ async def governed_run(
             # judge) — its verdict owns the delivered text, so when the ledger's
             # state requires the insufficiency response (no retrieval that grew
             # the citations, or a degraded one), the drafted text is discarded
-            # and the standard explicit message is what streams.
+            # and the standard explicit message is what streams. The gate is
+            # the SIMPLE run's rule: a runtime that delivers its pipeline's
+            # declared output (the errand's confirm verdict — a TOOL fact the
+            # steps produced, not a drafted RAG answer) is not rewritten by it;
+            # a resumed segment's ledger is honestly empty and the gate must
+            # not swallow the settled fact behind the standard message.
             # Time-to-first-chunk never absorbs the judge latency.
-            if verifier is not None and verifier.insufficiency_decision()["required"]:
+            if (
+                verifier is not None
+                and not runtime.delivers_declared_output
+                and verifier.insufficiency_decision()["required"]
+            ):
                 text = INSUFFICIENCY_RESPONSE
             inputs.emitter.emit(EventKind.TEXT_MESSAGE_STARTED, {"role": "assistant"})
             inputs.emitter.emit(EventKind.TEXT_MESSAGE_CONTENT, {"text": text})

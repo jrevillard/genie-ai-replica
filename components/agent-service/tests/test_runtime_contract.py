@@ -161,6 +161,7 @@ class _ScriptedRuntime:
     """
 
     runtime_id = "scripted"
+    delivers_declared_output = False
 
     async def run(self, inputs: RunInputs) -> RunResult:
         messages = [
@@ -238,6 +239,7 @@ class _LeakyRuntime:
     """C1's violator: it shows the model a tool the registry does not carry."""
 
     runtime_id = "leaky"
+    delivers_declared_output = False
 
     async def run(self, inputs: RunInputs) -> RunResult:
         ghost = {"type": "function", "function": {"name": "ghost", "description": "", "parameters": {}}}
@@ -249,6 +251,7 @@ class _UnboundedRuntime:
     """C2's violator: it calls the model without claiming the budget."""
 
     runtime_id = "unbounded"
+    delivers_declared_output = False
 
     async def run(self, inputs: RunInputs) -> RunResult:
         turn = await inputs.model.complete([], inputs.tools)
@@ -263,6 +266,7 @@ class _SwallowingRuntime:
     """C3's violator: it swallows the cancellation and answers anyway."""
 
     runtime_id = "swallowing"
+    delivers_declared_output = False
 
     async def run(self, inputs: RunInputs) -> RunResult:
         try:
@@ -276,6 +280,7 @@ class _ChattyRuntime:
     """C4's violator: it emits a lifecycle event of its own."""
 
     runtime_id = "chatty"
+    delivers_declared_output = False
 
     async def run(self, inputs: RunInputs) -> RunResult:
         inputs.emitter.emit(EventKind.RUN_FINISHED, {"outcome": OUTCOME_ANSWERED})
@@ -288,6 +293,7 @@ class _LeakyStateRuntime:
     second run sees the first run's turns."""
 
     runtime_id = "leaky-state"
+    delivers_declared_output = False
 
     def __init__(self) -> None:
         self.messages: list[dict] = []

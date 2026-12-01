@@ -259,11 +259,22 @@ class RuntimeDriver(Protocol):
     ``runtime_id`` names the implementation — it rides the execution
     version record, so a run is attributable to the runtime that served it.
 
+    ``delivers_declared_output`` states the runtime's answer's RELATION to
+    the evidence ledger: ``True`` for a runtime whose answer is its own
+    declared product (a pipeline's final step's output — a TOOL fact, not a
+    drafted RAG answer), ``False`` for one whose answer is a model draft the
+    evidence must support. Its one consumer is the insufficiency gate in
+    :func:`agent.governance.governed_run` — the gate never rewrites a
+    declared-output runtime's text (the verdict still marks it honestly).
+    Every implementer states its answer explicitly; none inherits it by
+    omission.
+
     Runtime-checkable, so the core can ASK whether a runtime satisfies the
     port before it drives it (a runtime that does not is refused with the
     honest terminal, not an ``AttributeError`` from the middle of a run).
     """
 
     runtime_id: str
+    delivers_declared_output: bool
 
     async def run(self, inputs: RunInputs) -> RunResult: ...

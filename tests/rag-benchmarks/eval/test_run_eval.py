@@ -425,7 +425,8 @@ def test_resume_skips_already_done_entries(tmp_path, monkeypatch):
     def fake_drive(entry):
         drive_calls.append(entry["query"])
         return 0.0, '{"text":"x"}', 200
-    monkeypatch.setattr(run_eval, "build_key_to_content_hash", dict)
+    monkeypatch.setattr(run_eval, "build_key_to_content_hash",
+                        lambda: {"k1": "h1", "k2": "h2"})  # intersects the fixture gold
     monkeypatch.setattr(run_eval, "drive_query", fake_drive)
     monkeypatch.setattr(run_eval, "fetch_selection", lambda s: ([], [], []))
     monkeypatch.setattr(run_eval.time, "sleep", lambda s: None)
@@ -922,7 +923,8 @@ def test_w7_eval_fresh_overwrites_existing(tmp_path, monkeypatch):
         "skipped_entries": [],
     }))
     (tmp_path / "o.json.done.jsonl").write_text("q1\n")
-    monkeypatch.setattr(run_eval, "build_key_to_content_hash", dict)
+    monkeypatch.setattr(run_eval, "build_key_to_content_hash",
+                        lambda: {"k1": "h1", "k2": "h2"})  # intersects the fixture gold
 
     drive_calls = []
     def fake_drive(entry):
@@ -978,7 +980,8 @@ def test_w9_pre_loop_refresh_when_no_static_token(tmp_path, monkeypatch):
     gold = _write_gold(tmp_path, [{"id": "q1", "query": "a", "expected_chunks": [
         {"chunk_key": "k1", "content_hash": "h1"}
     ]}])
-    monkeypatch.setattr(run_eval, "build_key_to_content_hash", dict)
+    monkeypatch.setattr(run_eval, "build_key_to_content_hash",
+                        lambda: {"k1": "h1", "k2": "h2"})  # intersects the fixture gold
     monkeypatch.setattr(run_eval, "fetch_selection", lambda s: (["k1"], ["k1"], []))
 
     fetch_calls = []
@@ -1014,7 +1017,8 @@ def test_w9_pre_loop_refresh_skipped_when_static_token_present(tmp_path, monkeyp
     gold = _write_gold(tmp_path, [{"id": "q1", "query": "a", "expected_chunks": [
         {"chunk_key": "k1", "content_hash": "h1"}
     ]}])
-    monkeypatch.setattr(run_eval, "build_key_to_content_hash", dict)
+    monkeypatch.setattr(run_eval, "build_key_to_content_hash",
+                        lambda: {"k1": "h1", "k2": "h2"})  # intersects the fixture gold
     monkeypatch.setattr(run_eval, "fetch_selection", lambda s: (["k1"], ["k1"], []))
 
     fetch_calls = []

@@ -59,7 +59,7 @@ import urllib.error
 
 import metrics
 from arango import cursor, source_chunks
-from chunk_identity import content_hash
+from chunk_identity import TEXT_FIELD, content_hash
 from harness import HarnessError, exec_backend, exec_in_container, write_json
 from keycloak import KeycloakError, fetch_realm_token
 
@@ -104,7 +104,8 @@ VICTORIATRACES_SVC = os.getenv("VICTORIATRACES_SVC", "victoriatraces")
 CHATQNA_URL = os.getenv("CHATQNA_URL", "http://localhost:8888/v1/chatqna")
 CHATQNA_SERVICE_NAME = os.getenv("CHATQNA_SERVICE_NAME", "genieai-chatqna")
 GRAPH_SOURCE = os.getenv("GRAPH_SOURCE", "GRAPH_TEST_SOURCE")
-TEXT_FIELD = os.getenv("ARANGO_TEXT_FIELD", "text")
+# TEXT_FIELD — the identity layer — lives in chunk_identity (the one home
+# every identity consumer imports).
 TRACE_FLUSH_WAIT = float(os.getenv("TRACE_FLUSH_WAIT", "5"))
 TRACE_FETCH_TIMEOUT = float(os.getenv("TRACE_FETCH_TIMEOUT", "120"))
 
@@ -431,8 +432,21 @@ def build_hash_to_text() -> dict[str, str]:
     The reranker_selection span emits ``_key`` (NOT content_hash), so the
     semantic-path context lookup must key on ``_key``. The older content_hash
     keying produced empty contexts once the span switched to ``_key``.
+
+    This map is SERVING, not identity: the RAGAS contexts must byte-match
+    what the LLM actually saw, so it reads the served ``text`` column
+    explicitly — the identity default (``TEXT_FIELD``) must not leak here.
+    A chunk without served text refuses the build (the silent drop would
+    surface as empty contexts with no error anywhere).
     """
-    return {r["key"]: r["text"] for r in source_chunks(GRAPH_SOURCE, TEXT_FIELD) if r.get("text")}
+    rows = source_chunks(GRAPH_SOURCE, "text")
+    missing = [r["key"] for r in rows if not r.get("text")]
+    if missing:
+        raise SystemExit(
+            f"{len(missing)} chunk(s) carry no served 'text' value (e.g. {missing[0]!r}) — "
+            "the semantic contexts would silently come back empty for them."
+        )
+    return {r["key"]: r["text"] for r in rows}
 
 
 def build_key_to_content_hash() -> dict[str, str]:
@@ -442,17 +456,54 @@ def build_key_to_content_hash() -> dict[str, str]:
     content-hash-keyed (content-based identity survives re-ingest). Map each
     span ``_key`` to its content fingerprint so matching stays content-based.
     ``content_hash`` is computed Python-side (sha256 of normalized text) — it is
-    NOT stored in ArangoDB — so fetch the text and hash it here. The text
-    comes from the SERVED column (``text`` — the retrieval contract's own
-    field; ``metadata.chunk_text`` is display-only, #2153): the gold hashes
-    the text the pipeline serves, and hashing the display column scored a
-    silent all-zero anchor on a contextualized corpus.
+    NOT stored in ArangoDB — so fetch the raw-layer text (``TEXT_FIELD``, the
+    one identity home) and hash it here; gold matching hashes the SAME layer.
+
+    A chunk without the identity layer refuses the build (a silently-dropped
+    chunk zeroes every gold match against it); so does an empty corpus.
+    Legacy corpora predating the chunk_text write: pin
+    ARANGO_TEXT_FIELD=text for this run.
     """
-    return {
-        r["key"]: content_hash(r["text"])
-        for r in source_chunks(GRAPH_SOURCE, TEXT_FIELD)
-        if r.get("text")
+    rows = source_chunks(GRAPH_SOURCE, TEXT_FIELD)
+    if not rows:
+        raise SystemExit(
+            f"the source collection {GRAPH_SOURCE!r} is empty — an empty map silently "
+            "scores recall 0.0 on every gold entry. Check GRAPH_SOURCE and the corpus."
+        )
+    missing = [r["key"] for r in rows if not r.get("text")]
+    if missing:
+        raise SystemExit(
+            f"{len(missing)} chunk(s) carry no {TEXT_FIELD!r} value (e.g. {missing[0]!r}) — "
+            "the identity layer is missing on this corpus, and a silently-empty map would "
+            "zero every gold match against it. Legacy corpora predating the chunk_text "
+            "write: pin ARANGO_TEXT_FIELD=text for this run."
+        )
+    return {r["key"]: content_hash(r["text"]) for r in rows}
+
+
+def ensure_gold_matches_corpus(entries, key_to_hash: dict[str, str]) -> None:
+    """Refuse the anchor run when NO gold hash intersects the corpus map.
+
+    Gold matched on one identity layer and scored against a corpus hashed on
+    another produces recall 0.0 / noise 1.0 on every entry with no error
+    anywhere. Defaults aligned is not enough — stale gold DATA mixes the
+    layers the same way. Any intersection passes; a total miss names the
+    remedy (re-match the gold, Phase 2).
+    """
+    corpus_hashes = set(key_to_hash.values())
+    gold_hashes = {
+        chunk.get("content_hash")
+        for entry in entries
+        for chunk in entry.get("expected_chunks", [])
+        if chunk.get("content_hash")
     }
+    if gold_hashes and not (gold_hashes & corpus_hashes):
+        raise SystemExit(
+            f"none of the gold set's {len(gold_hashes)} content hashes appear in the "
+            f"corpus ({len(corpus_hashes)} chunks hashed) — the gold was matched on a "
+            "different identity layer or corpus epoch. Re-match it (Phase 2: "
+            "match_gold_chunks.py) or pin ARANGO_TEXT_FIELD to the gold's layer."
+        )
 
 
 def score_anchor(
@@ -794,6 +845,7 @@ def main(mode: str, gold_path: str, out_path: str) -> int:
             hash_to_text = build_hash_to_text()
         else:
             key_to_hash = build_key_to_content_hash()
+            ensure_gold_matches_corpus(entries, key_to_hash)
 
     # Open sidecar for the lifetime of the loop. When _load_done rebuilt done
     # from out but the sidecar is empty/missing, seed it with the prefilled ids

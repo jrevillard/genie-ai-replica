@@ -1290,18 +1290,17 @@ gemnasium-python-dependency_scanning:
 # default gemnasium-python job above is kept: it continues to cover the
 # pii-service root it has always analysed.
 #
-# CPU LOCKS NOT SCANNED, DELIBERATELY NO JOBS (was 3 permanently-red jobs,
-# removed 2026-12): the v1 analyzer pip-installs the lock into a scratch
-# environment, and the fat locks are not installable in the analyzer image
-# (mariadb needs libmariadb-dev it does not carry; torch CUDA pulls the
-# whole nvidia wheel set). The image-level CVE net for the fat images is
-# the existing per-image Trivy scans (scan:dataprep-arango,
-# scan:retriever-arango, scan:reranker), which inventory installed pip
-# packages; the fat-lock licence visibility is the THIRD_PARTY.md
-# disclosure. The proper lock-level fix is the Dependency-Scanning.v2
-# template (lockfile-based, parses pip-compile requirements WITHOUT
-# installing) — available from GitLab 18.5, enabled by default in 18.10,
-# GA in 19.0; this instance runs 18.2.8-ee. Track the migration in #2244.
+# CPU LOCKS (fat): the v1 analyzer pip-installs the lock into a scratch
+# environment, and the analyzer image lacks the build deps the fat locks
+# need (mariadb sdist -> libmariadb-dev + gcc; torch CUDA -> ~3 GB of
+# nvidia wheels). The documented remedy is a before_script installing the
+# system build deps into the job container (GitLab issue 321998, DS docs).
+# The three jobs below carry that before_script as the LIVE EXPERIMENT:
+# green means lock-level coverage of the fat locks for real; red means the
+# experiment failed and the jobs must come out again (evidence recorded on
+# #2244 either way). The proper structural fix remains
+# Dependency-Scanning.v2 (lockfile-based, no install) at GitLab >= 18.10 —
+# this instance runs 18.2.8-ee; tracked in #2244.
 #
 # Same advisory posture as the template jobs: the reports are advisory
 # inputs to the licence rule (fallback_behavior: fail: open), so a job
@@ -1313,6 +1312,12 @@ gemnasium-python-dependency_scanning:
   extends: gemnasium-python-dependency_scanning
   rules: *security_run_rules
   artifacts: *security_report_artifacts
+# Build deps for the analyzer's env-install step: the fat locks compile
+# mariadb from sdist (needs libmariadb-dev + a C toolchain). Distro-agnostic
+# — the analyzer image family ships both Debian- and Alpine-based variants
+# across versions, and the install must survive an image bump.
+  before_script:
+    - if command -v apt-get >/dev/null; then apt-get update -qq && apt-get install -y -qq libmariadb-dev gcc pkg-config; elif command -v apk >/dev/null; then apk add --no-cache mariadb-dev gcc musl-dev pkgconfig; fi
 gemnasium-python-dataprep-slim:
   extends: .gemnasium-per-lock-base
   variables:
@@ -1325,6 +1330,18 @@ gemnasium-python-reranker-slim:
   extends: .gemnasium-per-lock-base
   variables:
     PIP_REQUIREMENTS_FILE: "genie-ai-overlay/reranker/requirements-slim.txt"
+gemnasium-python-dataprep-cpu:
+  extends: .gemnasium-per-lock-base
+  variables:
+    PIP_REQUIREMENTS_FILE: "genie-ai-overlay/dataprep/requirements-cpu.txt"
+gemnasium-python-retriever-cpu:
+  extends: .gemnasium-per-lock-base
+  variables:
+    PIP_REQUIREMENTS_FILE: "genie-ai-overlay/retriever/requirements-cpu.txt"
+gemnasium-python-reranker-cpu:
+  extends: .gemnasium-per-lock-base
+  variables:
+    PIP_REQUIREMENTS_FILE: "genie-ai-overlay/reranker/requirements-cpu.txt"
 kics-iac-sast:
   rules: *security_run_rules
   artifacts: *security_report_artifacts

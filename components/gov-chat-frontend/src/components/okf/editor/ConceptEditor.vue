@@ -286,6 +286,7 @@
         @applied="onPiiApplied"
         @scanned="onPiiScanned"
         @locate="onPiiLocate"
+        @repo-rescanned="onRepoPiiRescanned"
       />
       <DsOkfMarkdownEditor
         ref="mdEditor"
@@ -862,6 +863,14 @@ export default {
       const state = e.state === 'error' ? 'error' : e.total > 0 ? 'hit' : 'clean';
       this.updatePiiCache(id, { pii_state: state, occurrences: e.occurrences || [], resolutions: e.resolutions || [] });
       if (Array.isArray(e.resolutions) && e.resolutions.length) this.piiResolutions = e.resolutions;
+    },
+    // REPO-WIDE RE-SCAN finished server-side (the panel-header control,
+    // #2246). The rows carry fresh verdicts; the repository's scan marker and
+    // acknowledgement may have moved with them — refresh so the publish
+    // banner and any repo-fed surface stop showing the pre-scan truth.
+    // (Formerly the right-rail control's handler in RepoEditor.)
+    onRepoPiiRescanned() {
+      this.$store.dispatch('okf/fetchRepos');
     },
     // ── PII REMEDIATION (David, 2026-09-09) ─────────────────────────────────
     // The panel applies fixes server-side; before each action we flush a

@@ -65,20 +65,33 @@ def _clean_hundred(value: float) -> int:
 def _assessment_set_sha256() -> str:
     """The APPLICATION lineage: the coexistence verdict's lineage check
     compares this pin against the v2 candidate set's digest (sha256 of
-    assessment-set-v2.json, computed at build time — never restated)."""
-    import hashlib
+    assessment-set-v2.json, computed at build time — never restated).
+    The digest spelling is the protocol's ONE home (protocol.manifest)."""
+    import sys
 
-    v2 = HERE / "../assessment-set-v2-2026-12-01/assessment-set-v2.json"
-    return hashlib.sha256(v2.resolve().read_bytes()).hexdigest()
+    sys.path.insert(0, str(REPO / "tests/rag-benchmarks"))
+    from protocol.manifest import sha256_file
+
+    return sha256_file(HERE / "../assessment-set-v2-2026-12-01/assessment-set-v2.json")
 
 
 def _m4_ceiling_from_registry() -> float:
+    """The ceiling is read through the protocol's bound grammar (the one
+    home for bound spellings) — a registry re-spelling cannot break this
+    derivation while every protocol consumer keeps reading it."""
+    import sys
+
+    sys.path.insert(0, str(REPO / "tests/rag-benchmarks"))
+    from protocol.thresholds import bound_fields
+
     import yaml
 
     registry = yaml.safe_load(REGISTRY.read_text(encoding="utf-8"))
-    bound = registry["dimensions"]["M-4"]["value"]["metrics"]["wall_ms"]
-    assert bound["operator"] == "<=", bound
-    return float(bound["threshold"])
+    operator, threshold = bound_fields(
+        registry["dimensions"]["M-4"]["value"]["metrics"]["wall_ms"]
+    )
+    assert operator == "<=", operator
+    return float(threshold)
 
 
 def _reference_max() -> float:

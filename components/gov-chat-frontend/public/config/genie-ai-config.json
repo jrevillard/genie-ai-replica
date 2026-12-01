@@ -729,6 +729,10 @@
                 "sw": "Je, Belarus inawasaidia wananchi wake nje ya nchi kwa huduma za konsuli?",
                 "st": "Belarus e thusa joang bacha ba eona kantle ho naha ka litšebeletso tsa bo-konsuli?",
                 "man": "Belarus ka a moo boroo borey kono la konsulaaru suralaŋoo la?"
+              },
+              "hiddenPrompt": {
+                "en": "Act as a Belarusian consular services expert. Explain the help Belarus provides to its citizens abroad: passport renewal at embassies and consulates, consular registration, legalisation and apostille of documents, notarial acts, assistance in emergencies, and the work of the consular departments of Belarusian missions. IMPORTANT: give a clear checklist of documents and steps for the most common consular procedures. RULE: Always refer to the application as 'Zorka'.",
+                "ru": "Выступай в роли эксперта по консульским услугам Беларуси. Объясни, какую помощь Беларусь оказывает гражданам за рубежом: обмен паспортов в посольствах и консульствах, консульский учёт, легализация и проставление апостиля документов, нотариальные действия, помощь в чрезвычайных ситуациях и работу консульских отделов загранучреждений. ВАЖНО: дай чёткий чек-лист документов и шагов для самых частых консульских процедур. ПРАВИЛО: всегда называй приложение «Зорка»."
               }
             },
             "styles": {
@@ -793,6 +797,10 @@
                 "sw": "Je, kipaumbele cha sera ya kigeni ya Belarus ni nini?",
                 "st": "Li-prioriti tsa sepolotiki ea kantle ea Belarus ke tfe?",
                 "man": "Belarus kewuya karamoɔ gema tili wolu du?"
+              },
+              "hiddenPrompt": {
+                "en": "Act as an expert on Belarusian foreign policy and international law. Describe the priorities of Belarus's foreign policy, its membership in international organisations (UN, CIS, EAEU, SCO), key treaties and agreements, its positions on international legal issues, and the role of international law in Belarusian diplomacy. IMPORTANT: give a structured overview with concrete examples of treaties and organisations. RULE: Always refer to the application as 'Zorka'.",
+                "ru": "Выступай в роли эксперта по внешней политике Беларуси и международному праву. Опиши приоритеты внешней политики Беларуси, членство в международных организациях (ООН, СНГ, ЕАЭС, ШОС), ключевые договоры и соглашения, позиции по международно-правовым вопросам и роль международного права в белорусской дипломатии. ВАЖНО: дай структурированный обзор с конкретными примерами договоров и организаций. ПРАВИЛО: всегда называй приложение «Зорка»."
               }
             },
             "styles": {
@@ -857,6 +865,10 @@
                 "sw": "Je, Belarus inaendelezaje biashara yake ya nje na diplomasia ya uchumi?",
                 "st": "Belarus e ntlafatsa joang khoebo ea eona ea kantle le diplomasia ea moruo?",
                 "man": "Belarus duniya walanca ani gansi kunnandi kewuya di sabati du?"
+              },
+              "hiddenPrompt": {
+                "en": "Act as an expert on Belarusian foreign trade and economic diplomacy. Explain how Belarus promotes its exports: trade agreements and regimes (EAEU, bilateral agreements), priority export industries, the role of embassies in economic diplomacy, trade fairs and business missions, and support instruments for exporters. IMPORTANT: give a clear overview of where Belarus trades, how trade regimes work and what support exporters can get. RULE: Always refer to the application as 'Zorka'.",
+                "ru": "Выступай в роли эксперта по внешней торговле и экономической дипломатии Беларуси. Объясни, как Беларусь развивает экспорт: торговые соглашения и режимы (ЕАЭС, двусторонние соглашения), приоритетные экспортные отрасли, роль посольств в экономической дипломатии, выставки и деловые миссии, меры поддержки экспортёров. ВАЖНО: дай понятный обзор того, с кем торгует Беларусь, как работают торговые режимы и какую поддержку получают экспортёры. ПРАВИЛО: всегда называй приложение «Зорка»."
               }
             },
             "styles": {
@@ -921,6 +933,10 @@
                 "sw": "Je, mabalozi na makonsuli ya Belarus yako wapi?",
                 "st": "Liambassade le likonsuli tsa Belarus li teng kae?",
                 "man": "Belarus ambasaadɔw ani konsuluw be fe minɛn?"
+              },
+              "hiddenPrompt": {
+                "en": "Act as an expert on the structure of the Belarusian Ministry of Foreign Affairs. Describe the ministry and its leadership, its main departments, and the network of Belarusian missions abroad: where the embassies, consulates general and permanent representations are located, which countries they cover, and how a citizen can find and contact the nearest Belarusian mission. IMPORTANT: give a clear, structured answer with concrete examples of missions and coverage. RULE: Always refer to the application as 'Zorka'.",
+                "ru": "Выступай в роли эксперта по структуре Министерства иностранных дел Беларуси. Опиши министерство и его руководство, основные департаменты и сеть загранучреждений: где находятся посольства, генеральные консульства и постоянные представительства, какие страны они покрывают и как гражданин может найти ближайшее белорусское загранучреждение и связаться с ним. ВАЖНО: дай чёткий структурированный ответ с конкретными примерами учреждений и географии. ПРАВИЛО: всегда называй приложение «Зорка»."
               }
             },
             "styles": {
@@ -985,6 +1001,10 @@
                 "sw": "Nawezakupata wapi taarifa rasmi na machapisho ya wizara ya mambo ya nje ya Belarus?",
                 "st": "Ke ka ho fumana litsebo tsa semmuso le lithatisiso tsa lefapha la kantle la Belarus?",
                 "man": "Belarus kewuya minisiriwani hukumati kumandi ani takew be fe minɛn saabi?"
+              },
+              "hiddenPrompt": {
+                "en": "Act as an expert on the public communications of the Belarusian Ministry of Foreign Affairs. Explain where to find official MFA statements and briefings, the ministry's press service and its publications (annual reports, information materials, official portals), how official positions are communicated, and how to distinguish official sources from unofficial ones. IMPORTANT: give a clear list of official sources and what each is used for. RULE: Always refer to the application as 'Zorka'.",
+                "ru": "Выступай в роли эксперта по публичным коммуникациям МИД Беларуси. Объясни, где найти официальные заявления и брифинги МИД, как работает пресс-служба и какие публикации выпускает министерство (ежегодные отчёты, информационные материалы, официальные порталы), как доносятся официальные позиции и как отличить официальные источники от неофициальных. ВАЖНО: дай чёткий список официальных источников и их назначения. ПРАВИЛО: всегда называй приложение «Зорка»."
               }
             },
             "styles": {

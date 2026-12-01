@@ -258,7 +258,9 @@ def test_a_discovered_tool_carries_the_deployment_s_declared_kind(scheduler_serv
 
     MUTATION GATE: dropping ``kind=entry.kind`` in the binding builder
     reds this pin."""
-    _assembled(monkeypatch, tmp_path, [_entry("list_slots"), _entry("get_appointment", kind="fact")])
+    # HETEROGENEOUS declarations on purpose: a pin whose fixtures agree
+    # cannot tell a dropped kind from a hardcoded constant.
+    _assembled(monkeypatch, tmp_path, [_entry("list_slots", kind="retrieval"), _entry("get_appointment", kind="fact")])
     monkeypatch.setenv("AGENT_MCP_SERVER_SCHEDULER_URL", scheduler_server)
     with TestClient(app_module.app):
         discovery = app_module._MCP_DISCOVERY
@@ -274,7 +276,7 @@ def test_a_discovered_tool_carries_the_deployment_s_declared_kind(scheduler_serv
         bindings = app_module._mcp_bindings(os.environ, discovery, catalog)
 
     kinds = {binding.definition.name: binding.definition.kind for binding in bindings}
-    assert kinds == {"list_slots": "fact", "get_appointment": "fact"}
+    assert kinds == {"list_slots": "retrieval", "get_appointment": "fact"}
 
 
 def test_the_dispatch_chain_of_the_production_factory(scheduler_server, monkeypatch, tmp_path):

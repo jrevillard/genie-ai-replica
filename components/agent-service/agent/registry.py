@@ -28,8 +28,8 @@ off the run's registry.
 """
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
-from typing import Any, Protocol
+from dataclasses import dataclass, field, replace
+from typing import Any, Literal, Protocol
 
 
 class UnregisteredToolError(RuntimeError):
@@ -85,6 +85,24 @@ class ApprovalRequired(BaseException):
         self.label = label
 
 
+ToolKind = Literal["retrieval", "fact"]
+"""The declared kind's vocabulary — ONE home. ``retrieval``: the tool's
+dispatch is the verification ledger's own currency (its result is citable
+content shaped like the native hits/read contracts). ``fact``: the tool's
+clean success settles a fact and discharges the ``no_successful_retrieval``
+insufficiency reason. ``None`` (no declaration): the tool settles nothing —
+the classifier fails closed. The catalog's entry model imports this, so a
+deployment's declaration and the registry's reading cannot drift.
+
+Honest scope note (2026-12-01): the kind currently has ONE reader — the
+settled-fact classifier. ``retrieval`` therefore means "settles nothing"
+today; the CITATION extraction still dispatches on the native tools' NAMES
+(their payload shapes: the hits triple, the read's provenance+content), so
+a discovered tool declared ``retrieval`` settles nothing and contributes no
+citations until the extraction learns the discovered tools' result shapes —
+a separate contract, not this slice's."""
+
+
 @dataclass(frozen=True)
 class ToolDefinition:
     """One tool's model-facing contract: name, description, parameters.
@@ -107,7 +125,7 @@ class ToolDefinition:
     name: str
     description: str
     parameters: dict[str, Any]
-    kind: str | None = None
+    kind: ToolKind | None = None
 
 
 class ToolExecutor(Protocol):
@@ -122,7 +140,6 @@ class _RegisteredTool:
     executor: ToolExecutor
     approval: bool = False
     risk: str | None = None  # the name's DECLARED risk; None = none declared
-    kind: str | None = None  # the name's DECLARED kind; None = none declared
 
 
 @dataclass
@@ -160,7 +177,7 @@ class ToolRegistry:
         if definition.name in self._tools:
             raise ValueError(f"tool {definition.name!r} is already registered")
         self._tools[definition.name] = _RegisteredTool(
-            definition=definition, executor=executor, approval=approval, risk=risk, kind=definition.kind
+            definition=definition, executor=executor, approval=approval, risk=risk
         )
 
     def names(self) -> tuple[str, ...]:
@@ -203,7 +220,10 @@ class ToolRegistry:
         too — the dispatch refusal already speaks for those names.
         """
         tool = self._tools.get(name)
-        return tool.kind if tool is not None else None
+        # The kind is read off the DEFINITION — the one carrier. A scoped
+        # view shares the same _RegisteredTool objects, so it carries the
+        # declaration mechanically.
+        return tool.definition.kind if tool is not None else None
 
     def definitions(self) -> tuple[dict, ...]:
         """The model-facing definitions, in the OpenAI function-tool shape.
@@ -286,12 +306,7 @@ def build_registry(
     marked = approval if approval is not None else {}
     registry = ToolRegistry()
     for definition, executor in pairs:
-        copied = ToolDefinition(
-            name=definition.name,
-            description=definition.description,
-            parameters=copy.deepcopy(definition.parameters),
-            kind=definition.kind,
-        )
+        copied = replace(definition, parameters=copy.deepcopy(definition.parameters))
         registry.register(
             copied,
             executor,

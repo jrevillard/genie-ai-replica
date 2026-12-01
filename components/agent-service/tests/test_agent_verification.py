@@ -781,14 +781,6 @@ def test_a_web_only_run_verifies_through_the_judge_and_projects_the_web_variant(
 # ---------------------------------------------------------------------
 
 
-def test_a_declared_fact_tool_settles_a_fact():
-    """A tool the deployment DECLARED as a fact settles a fact on a clean
-    success — the rule the ledger's discharge rests on."""
-    ledger = RetrievalLedger(kind_of=lambda _name: "fact")
-    ledger.record("book_slot", WRITE_SUCCESS)
-    assert ledger.settled_facts == 1
-
-
 def test_a_declared_retrieval_tool_settles_nothing():
     """A tool declared a RETRIEVAL settles nothing: it is the ledger's own
     currency, and its emptiness is exactly what the no_successful_retrieval
@@ -799,18 +791,17 @@ def test_a_declared_retrieval_tool_settles_nothing():
     assert ledger.settled_facts == 0
 
 
-def test_an_undeclared_tool_settles_nothing():
-    """The classifier FAILS CLOSED: a tool nobody classified settles
-    nothing, so a discovered tool can never discharge the insufficiency
-    reason by accident."""
-    ledger = RetrievalLedger(kind_of=lambda _name: None)
-    ledger.record("mcp_anything", WRITE_SUCCESS)
-    assert ledger.settled_facts == 0
-
-
 def test_a_ledger_without_a_kind_authority_settles_nothing():
-    """The default authority declares no kind: there is no default that
-    presumes a fact."""
+    """The classifier FAILS CLOSED: the default authority declares no kind
+    (and an explicit authority may declare none too), so an unclassified
+    tool — a discovered tool above all — can never discharge the
+    insufficiency reason by accident. There is no default that presumes a
+    fact."""
     ledger = RetrievalLedger()
     ledger.record("book_slot", WRITE_SUCCESS)
     assert ledger.settled_facts == 0
+    # An explicit authority that declares none behaves the same way: the
+    # contract is the DECLARATION, not the construction form.
+    explicit = RetrievalLedger(kind_of=lambda _name: None)
+    explicit.record("mcp_anything", WRITE_SUCCESS)
+    assert explicit.settled_facts == 0

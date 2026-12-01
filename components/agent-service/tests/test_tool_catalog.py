@@ -76,6 +76,14 @@ def test_the_shipped_catalog_carries_the_document_and_scheduler_reads():
         assert entry["allow"] is True
         assert entry["egress"] == "internal"
         assert entry["scopes"] == []
+        # The DECLARATION values are the production fact the discharge
+        # rests on: the three scheduler tools settle facts (book_slot's
+        # executed write discharges the no_successful_retrieval reason),
+        # the document tools declare nothing (their kind is intrinsic).
+        if entry["source"] == "mcp":
+            assert entry["kind"] == "fact", entry["name"]
+        else:
+            assert entry.get("kind") is None, entry["name"]
     for entry in shipped["tools"]:
         if entry["name"] == "book_slot":
             # The errand's write: the ONE shipped approval entry — a write
@@ -523,10 +531,6 @@ def test_a_catalogued_budget_is_the_one_the_executor_runs_under(tmp_path):
 # ---------------------------------------------------------------------
 
 
-def _mcp_catalog(tmp_path, tools):
-    return _write(tmp_path, tools)
-
-
 def test_a_server_scoped_entry_without_a_kind_is_refused(tmp_path, caplog):
     """A discovered tool's kind is the deployment's declaration: only the
     deployment knows what an MCP tool MEANS. An entry that declares none
@@ -534,7 +538,7 @@ def test_a_server_scoped_entry_without_a_kind_is_refused(tmp_path, caplog):
     nobody said (the classifier would read the absence as "not a fact",
     which is the safe side, but a deployment that cannot say what its own
     tool means has not declared its catalog)."""
-    path = _mcp_catalog(
+    path = _write(
         tmp_path,
         [_entry(name="list_slots", source="mcp", server="scheduler", tool="list_slots")],
     )
@@ -551,7 +555,7 @@ def test_a_server_scoped_entry_without_a_kind_is_refused(tmp_path, caplog):
 
 
 def test_a_server_scoped_entry_declares_its_kind(tmp_path):
-    path = _mcp_catalog(
+    path = _write(
         tmp_path,
         [_entry(name="list_slots", source="mcp", server="scheduler", tool="list_slots", kind="fact")],
     )
@@ -578,3 +582,21 @@ def test_a_static_entry_declares_no_kind_of_its_own(tmp_path):
         approval_capable_sources=frozenset(),
     )
     assert catalog.entries[0].kind is None
+
+
+def test_a_static_entry_that_declares_a_kind_is_refused(tmp_path, caplog):
+    """The mirror of the discovered-tool rule: a STATIC tool's kind is its
+    definition's declaration — the catalog does not restate it (a second
+    declaration is a copy that can drift, and an unhonoured declaration
+    would be a lie the deployment believes)."""
+    path = _write(tmp_path, [_entry(name="search_knowledge", kind="fact")])
+    with caplog.at_level(logging.ERROR, logger="tool_catalog"):
+        catalog = load_catalog(
+            path,
+            served_names={"document": SERVED["document"]},
+            ceiling=CEILING,
+            server_scoped_sources=frozenset(),
+            approval_capable_sources=frozenset(),
+        )
+    assert catalog.entries == ()
+    assert "kind" in caplog.text

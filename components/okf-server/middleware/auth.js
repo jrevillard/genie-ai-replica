@@ -86,16 +86,20 @@ async function authenticate(req, res, next) {
     if (err && err.code === 'AUTH_SERVICE_UNAVAILABLE') {
       // An infrastructure outage must not flood the error stream with
       // per-request entries and bury genuine 401 root causes (the doc-repo
-      // middleware makes the same choice): warn-level, the detail in the
-      // message kept whole. Keycloak being unreachable for the verifier —
-      // the INIT path (discovery/JWKS bootstrap, or the retry cooldown
-      // after it) and, since the verifier's mid-life classification
-      // (#1723), a key-set fetch failure after a successful init too — is
-      // NOT a bad token. 503, the doc-repo contract the frontend
-      // httpService handles: a 401 here would tell the client its session
-      // had died and send it to the login page during an infrastructure
-      // outage.
-      logger.warn('OKF auth service unavailable', { error: err.message, path: req.path });
+      // middleware makes the same choice): warn-level. Keycloak being
+      // unreachable for the verifier — the INIT path (discovery/JWKS
+      // bootstrap, or the retry cooldown after it) and, since the
+      // verifier's mid-life classification (#1723), a key-set fetch failure
+      // after a successful init too — is NOT a bad token. 503, the doc-repo
+      // contract the frontend httpService handles: a 401 here would tell
+      // the client its session had died and send it to the login page
+      // during an infrastructure outage.
+      // The detail rides IN the message string, not as structured meta:
+      // the shared log format drops the meta object (live 2026-12-01: a
+      // real outage's warn reached VictoriaLogs carrying ONLY the message —
+      // the {error, path} object never survived the fluentd→collector hop),
+      // so a message without the detail names no hostname and no cause.
+      logger.warn('OKF auth service unavailable: ' + err.message + ' (path ' + req.path + ')');
       return res.status(503).json({
         error: 'AUTH_SERVICE_UNAVAILABLE',
         message: 'Authentication service unavailable',

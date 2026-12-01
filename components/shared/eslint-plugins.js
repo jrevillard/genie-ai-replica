@@ -7,9 +7,11 @@
 'use strict';
 
 const noRuntimeUnresolvableSharedPath = require('./eslint-rules/no-runtime-unresolvable-shared-path');
+const noEventBusShimImport = require('./eslint-rules/no-event-bus-shim-import');
 
 module.exports = {
   rules: {
-    'no-runtime-unresolvable-shared-path': noRuntimeUnresolvableSharedPath
+    'no-runtime-unresolvable-shared-path': noRuntimeUnresolvableSharedPath,
+    'no-event-bus-shim-import': noEventBusShimImport
   }
 };

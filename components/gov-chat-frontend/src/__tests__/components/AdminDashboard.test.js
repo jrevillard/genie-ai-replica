@@ -164,7 +164,7 @@ const mockEventBusOn = jest.fn();
 const mockEventBusOff = jest.fn();
 const mockEventBusEmit = jest.fn();
 
-jest.mock('../../eventBus', () => ({
+jest.mock('@/eventBus', () => ({
   eventBus: {
     $on: mockEventBusOn,
     $off: mockEventBusOff,

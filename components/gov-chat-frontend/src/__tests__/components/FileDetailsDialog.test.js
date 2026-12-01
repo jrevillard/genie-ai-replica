@@ -77,7 +77,7 @@ jest.mock('../../services/notificationService', () => ({
 
 const mockEventBusEmit = jest.fn();
 
-jest.mock('../../eventBus', () => ({
+jest.mock('@/eventBus', () => ({
   eventBus: {
     $emit: mockEventBusEmit,
     $on: jest.fn(),

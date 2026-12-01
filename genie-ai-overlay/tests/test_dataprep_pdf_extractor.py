@@ -126,3 +126,57 @@ class TestGenieaiProcessPage:
 
         # The OCR sentence is appended after the page text, padded the same way.
         assert result == "body." + "OCRD."
+
+    def test_undecodable_image_bytes_are_skipped_with_warning(self, utils_module, monkeypatch):
+        """pypdf hands back raw XObject bytes (CCITT/JBIG2 scans); PyMuPDF used to
+        re-encode every image to PNG. One image cv2 cannot decode must skip with a
+        warning, not kill the page future and the whole ingest. The module logger is
+        a comps CustomLogger with propagate=False, so the warning is captured by
+        stubbing the logger, not through caplog."""
+        warnings = []
+        monkeypatch.setattr(
+            utils_module, "logger", SimpleNamespace(warning=lambda msg, *a, **k: warnings.append(str(msg)))
+        )
+        fake_reader = SimpleNamespace(readtext=lambda *a, **k: ["never reached"])
+        monkeypatch.setattr(utils_module, "reader", fake_reader)
+        monkeypatch.setattr(utils_module, "cv2", SimpleNamespace(IMREAD_COLOR=1, imdecode=lambda *a, **k: None))
+        page = SimpleNamespace(images=[SimpleNamespace(data=b"ccitt-raw-not-a-container")], extract_text=lambda: "body")
+        doc = SimpleNamespace(pages=[page])
+
+        result = utils_module.genieai_process_page(doc, 0)
+
+        assert result == "body."
+        assert any("undecodable" in warning.lower() for warning in warnings)
+
+    def test_ocr_failure_on_one_image_skips_that_image(self, utils_module, monkeypatch):
+        """An OCR blow-up on one embedded image must not fail the whole page."""
+        calls = {"n": 0}
+
+        def flaky_readtext(*a, **k):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise ValueError("easyocr blew up")
+            return ["ok"]
+
+        monkeypatch.setattr(utils_module, "reader", SimpleNamespace(readtext=flaky_readtext))
+        page = SimpleNamespace(
+            images=[SimpleNamespace(data=b"img-one"), SimpleNamespace(data=b"img-two")],
+            extract_text=lambda: "body",
+        )
+        doc = SimpleNamespace(pages=[page])
+
+        result = utils_module.genieai_process_page(doc, 0)
+
+        assert result == "body." + "ok."
+        assert calls["n"] == 2
+
+    def test_uninitialised_reader_raises_a_config_error(self, utils_module, monkeypatch):
+        """The easyocr reader is only built when the local docling pipeline is
+        (DOCLING_ENDPOINT unset). Hitting the OCR branch without it must name the
+        configuration, not NameError on a global."""
+        monkeypatch.setattr(utils_module, "reader", None)
+        page = SimpleNamespace(images=[SimpleNamespace(data=b"img")], extract_text=lambda: "body")
+        doc = SimpleNamespace(pages=[page])
+
+        with pytest.raises(RuntimeError, match="DOCLING_ENDPOINT"):
+            utils_module.genieai_process_page(doc, 0)

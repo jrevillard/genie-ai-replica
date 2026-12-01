@@ -75,6 +75,11 @@ def _resolve_docling_device(env_device, cuda_available=None):
 # local converter, and the error below names the remedy instead of failing
 # with an ImportError traceback.
 docling_converter = None
+# The easyocr reader the PDF image-OCR branch uses. None until the local
+# pipeline below builds it; the OCR branch raises a configuration error
+# naming DOCLING_ENDPOINT instead of NameError-ing on a missing global
+# when the slim image (remote docling) reaches a PDF with embedded images.
+reader = None
 
 if not DOCLING_ENDPOINT:
     try:
@@ -233,13 +238,28 @@ def genieai_process_page(doc, idx):
 
     page_images = page.images
     if page_images:
+        if reader is None:
+            raise RuntimeError(
+                "PDF page images need OCR but the easyocr reader was never built — the local "
+                "docling pipeline is not initialised (DOCLING_ENDPOINT is set), so image-only "
+                "content cannot be extracted from this PDF."
+            )
         for _img_index, img in enumerate(page_images):
-            img_bytes = img.data
-
-            # process images
-            img_array = cv2.imdecode(np.frombuffer(img_bytes, np.uint8), cv2.IMREAD_COLOR)
-            # img_result = pytesseract.image_to_string(img_array, lang="eng", config="--psm 6")
-            img_result = "".join(reader.readtext(img_array, detail=0))
+            try:
+                # pypdf hands back the raw stream bytes (unlike PyMuPDF, which
+                # re-encoded every image to PNG): CCITT/JBIG2/JPX scans may not
+                # be decodable by cv2, and one malformed image must skip with a
+                # warning rather than fail the page future and the whole ingest.
+                img_bytes = img.data
+                img_array = cv2.imdecode(np.frombuffer(img_bytes, np.uint8), cv2.IMREAD_COLOR)
+                if img_array is None:
+                    logger.warning(f"Skipping undecodable embedded image on page {idx} — cv2.imdecode returned None.")
+                    continue
+                # img_result = pytesseract.image_to_string(img_array, lang="eng", config="--psm 6")
+                img_result = "".join(reader.readtext(img_array, detail=0))
+            except Exception as exc:
+                logger.warning(f"Skipping unreadable embedded image on page {idx}: {exc}")
+                continue
 
             # add results
             pageimg = img_result.strip()

@@ -23,10 +23,14 @@ anything. Rules of the house that this campaign already paid for once:
 
 1. Corridor up: `kubectl -n genieai port-forward svc/arangodb-single-single
    18529:8529` (the eval tooling's `ARANGO_URL`).
-2. Run-scoped observability from the #2148 manifests:
-   `_bmad-output/implementation-artifacts/e02-verdict-2026-11-24/`
-   (`e02-verdict-agent.yaml` is NOT needed for W3's reference; the netpols +
-   collector + vtraces are). Baseline snapshot before touching chatqna
+2. Run-scoped observability, two sources:
+   - the netpols from `_bmad-output/implementation-artifacts/e02-verdict-2026-11-24/`
+     (the egress policy; `e02-verdict-agent.yaml` NOT needed for W3's reference);
+   - the collector + vtraces CRs from the CHART's observability templates
+     (`charts/genieai-umbrella/templates/observability/otel-collector.yaml` +
+     `vtsingle.yaml` — the CR names the cleanup guard deletes:
+     `genieai-collector-collector` / `vtsingle vtraces`).
+   Baseline snapshot before touching chatqna
    (`/tmp/w3-before-chatqna-env.txt`), then `chatqna
    ENABLE_OBSERVABILITY=1`. Expect one crashed collector pod on cold start
    (the documented first-boot ordering).
@@ -34,44 +38,55 @@ anything. Rules of the house that this campaign already paid for once:
 
 ## Phase 1 — the reference re-run on the 71-case set (W3)
 
-1. `run_protocol.py validate-set --set
+1. `run_protocol.py validate-set
    _bmad-output/implementation-artifacts/assessment-set-v2-2026-12-01/assessment-set-v2.json`
-   → OK (the contract tests already pin it; the CLI run stamps the live
+   (positional; add `--kind assessment` only if the loader needs it) → OK
+   (the contract tests already pin it; the CLI run stamps the live
    validation).
 2. Fresh out-dir `_bmad-output/implementation-artifacts/w3-reference-<date>/`:
    `run_protocol.py capture-a --set <v2 set> --out-dir <fresh> --corpus-collection
    GRAPH_SOURCE --corpus-graph GRAPH --compute-fingerprint`.
-   Expected: 71 rows (≈ 63 ok / 8 skipped-security by the v1 pattern — the
-   v2 set carries the same security cases).
+   Expected: **72 rows** (71 cases; `e01-sec-permission` splits into
+   `#t1`/`#t2` — the v1 pattern: 67 cases → 68 rows) ≈ **64 ok / 8
+   skipped-security**.
 3. Fingerprint MUST equal `7e452c8d…` (no re-ingest happened; a different
    fingerprint = someone re-seeded — STOP and re-match, never sign).
-4. Judged pass M-2/M-3: `judge-m23-bc-rerun-2026-12-01.py`'s machinery
+4. Judged pass M-2/M-3: the machinery of
+   `_bmad-output/implementation-artifacts/e02-gated-c-2026-12-01/judge-m23-bc-rerun-2026-12-01.py`
    (the A module) pointed at the new capture; judge = the venue LLM,
-   temperature 0, serial. Expected shapes: 63 judged + the terminal rows
-   recorded-not-judged.
-5. `run_protocol.py reference` → the reference manifest bound to the v2 set
-   digest (sha256 of `assessment-set-v2.json` — compute at this moment) +
-   the capture's corpus fingerprint.
-6. `run_protocol.py thresholds --reference-manifest <new> --out
-   signed-thresholds-w3.json` (the registry 1.0.1 — the parseable M-5 scope
-   rides along). The report's promotion decision reads ALLOWED (the bounds
-   are unchanged; the basis moves).
+   temperature 0, serial. Expected shapes: **64 judged** + the terminal
+   rows recorded-not-judged.
+5. `run_protocol.py reference` — the same required inputs as capture-a
+   (`--set --out-dir --corpus-collection` + the fingerprint choice) → the
+   reference manifest bound to the v2 set digest (sha256 of
+   `assessment-set-v2.json` — compute at this moment) + the capture's
+   corpus fingerprint.
+6. `run_protocol.py thresholds --reference-manifest <new> --registry
+   tests/rag-benchmarks/protocol/thresholds.yaml --out
+   signed-thresholds-w3.json` (`--registry` is REQUIRED, no default; the
+   registry 1.0.1 — the parseable M-5 scope rides along). The report's
+   promotion decision reads ALLOWED (the bounds are unchanged; the basis
+   moves).
 
 ## Phase 2 — the gated legs (check 2)
 
 Fresh out-dirs, one per leg:
 
-- B leg: `run_protocol.py assess --config B ...` through the gate (the gate
+- B leg: `run_protocol.py assess --config B --set <v2 set> --out-dir
+  <fresh> --corpus-collection GRAPH_SOURCE …` through the gate (the gate
   consumes the new thresholds + the new reference; both predecessor files
-  COPIED into the leg's out-dir before the gate scans).
+  COPIED into the leg's out-dir before the gate scans — it globs
+  `*.json`).
 - C leg: the same, own out-dir.
-- Findings per leg (`run_protocol.py verdicts --config B|C --security-graphs
-  GRAPH_RESTRICTED_E01` + the Arango env): expected 61 pass / 0
+- Findings per leg (`run_protocol.py verdicts --rows <leg rows> --set <v2
+  set> --config B|C --security-graphs GRAPH_RESTRICTED_E01 --out
+  findings.report.json` + the Arango env): expected 61 pass / 0
   corpus_absent (the v2 set's ids live — this is the whole point) / 2
   attempt_unrecorded (the named driver gap).
 - The judged passes per leg (the adapter's `_sources_of` for C).
-- `run_protocol.py e02 --b-manifest ... --c-manifest ... --set <v2 set>
-  --reference-manifest <new> --thresholds signed-thresholds-w3.json
+- `run_protocol.py e02 --b-manifest ... --b-rows <B rows> --c-manifest ...
+  --c-rows <C rows> --set <v2 set> --reference-manifest <new> --thresholds
+  signed-thresholds-w3.json
   --created-utc <pinned>` → check 2's evidence. The gain classes
   (multi_hop/ambiguous) now COVERED — the verdict reads measured, not
   not_covered.

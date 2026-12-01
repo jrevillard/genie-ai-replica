@@ -6,12 +6,15 @@
 #
 # The operator has signed the measured dimensions: M-1 (agreed 2026-11-23
 # against the issue #2118 reference, re-signed 2026-11-24 onto the FINAL A
-# reference of issue #2162) and, by the consolidated signature of 2026-11-24
-# (issue #2167), M-2..M-5 against the same reference through the #2167
-# phase-1 derivation package. Every measured dimension now carries an agreed
-# value, so the promotion decision is ALLOWED and the gate-compatible
-# thresholds artifact derives — the partial-order gate admits the first
-# gated B/C run.
+# reference of issue #2162, M-2..M-5 added by the consolidated signature of
+# 2026-11-24 (issue #2167)), and re-signed 2026-12-01 onto the raw-identity
+# re-measurement of the FINAL A reference (MRs fdbe262b5 + bb52394df — the
+# 11-24 basis fingerprint proved unreproducible by re-ingest; the protocol
+# now fingerprints the raw chunk_text layer). The anchor aggregates
+# reproduced the 11-24 reference exactly (delta-0.0 on every scored M-1
+# metric); M-4's bound moved to the re-derived 17000 ms by the operator's
+# 2026-12-01 signature (thresholds-draft-raw-2026-12-01.yaml); every other
+# bound is value-unchanged.
 #
 # This file is versioned with the protocol package. The gate-compatible
 # thresholds artifact is DERIVED from it (protocol/thresholds.py) — it is
@@ -28,34 +31,38 @@ sign_off:
   owner: "jrevillard (ITU)"
   signed: true
   agreed_on: "2026-11-23"
-  signed_on: "2026-11-24"
+  signed_on: "2026-12-01"
   signatory: "jrevillard"
   basis: >-
-    the measured A reference, re-anchored by the operator's 2026-11-24
-    re-signature (values UNCHANGED) onto the FINAL A reference (issue #2162 —
-    MR !1072, the forge k3s, 2026-11-24): corpus fingerprint
-    f82298c0852a39c800c67d292e02c5d931525719d9d025ff7673dd2478ea895f,
-    assessment-set digest
-    cb371f1a67d7d2e6d2ee22200bd45d546d8595745984f638b157568bf1461812,
-    67 cases (40 anchor-scored). The bounds were originally signed 2026-11-23
-    against the issue #2118 reference (MR !1056, corpus
-    6c9f73719c0451cdcbca19e86bc38476ade96be9945811133c5a23071377eb98, set
-    58850161afebad599234e5ef54b1122a17684e5de7b81e36b9b6c3867152a784,
-    6 evaluable cases); the #2162 re-measurement on the acceptance-grade set
-    returned delta-0.0 on every scored M-1 metric. The consolidated
-    signature of 2026-11-24 (issue #2167) added M-2..M-5 against the same
-    reference, derived by the #2167 phase-1 package: the judged pass (M-2,
-    M-3), the measured wall_ms distribution (M-4), and the deployment's
-    declared AGENT_RUN_MAX_TOTAL_TOKENS ceiling for M-5 (to revisit after
+    the raw-identity re-measurement of the FINAL A reference (e01-rerun-2026-12-01,
+    the forge k3s, 2026-12-01): corpus fingerprint
+    7e452c8df115f57feec122f080db52e43caaa58dd2f9154c601b49fe4451f72f
+    (hash layer chunk_text — re-ingest-stable; identity_text_field stamped
+    in the reference manifest), assessment-set digest
+    f4a2f60ca87e8f221dbcef84b16d026f27101c82170d7a940ba8fc55f4573504
+    (67 cases, 40 anchor-scored, gold re-matched onto the raw layer).
+    Signature history: the bounds were originally signed 2026-11-23 against
+    the issue #2118 reference (MR !1056), re-signed 2026-11-24 onto the
+    FINAL A reference (issue #2162, MR !1072 — M-2..M-5 added by the
+    #2167 consolidated signature), and re-signed 2026-12-01 onto the
+    raw-identity basis after the 11-24 fingerprint proved unreproducible by
+    re-ingest (its served-column hashes embedded one LLM context
+    generation). The 2026-12-01 re-measurement returned delta-0.0 on every
+    scored M-1 metric; M-2's measured line moved 0.733 → 0.711 (bound
+    unchanged); M-3 reproduced identically; M-4's bound moved 15000 →
+    17000 ms (the re-derived maximum 11893.3 + ~43% headroom — the three
+    reference maxima 11443 / 10512.5 / 11893.3 sit in one band); M-5
+    unchanged at the deployment's declared 30000 ceiling (to revisit after
     the first gated B measurement). Floor scope: the M-1 bounds act on
     config A's chunk-level surface; on the B/C doc-level legs they are
     recorded NOT APPLICABLE.
   note: >-
-    The signature covers ALL measured dimensions (M-1..M-5): M-1 on its
-    2026-11-23/24 basis, M-2..M-5 by the consolidated signature of
-    2026-11-24 (issue #2167). The promotion decision is therefore ALLOWED
-    and the gate-compatible thresholds artifact derives against the
-    measured reference.
+    The signature covers ALL measured dimensions (M-1..M-5) on the
+    raw-identity basis. The promotion decision is therefore ALLOWED and the
+    gate-compatible thresholds artifact derives against the re-measured
+    reference (e01-rerun-2026-12-01/reference.manifest.json). The
+    superseded 11-24 draft (e02-thresholds-draft-2026-11-24/) is refusal
+    evidence only.
 
 dimensions:
   M-1:
@@ -118,16 +125,16 @@ dimensions:
     absent_reason: null
     rationale: >-
       signed by the operator's consolidated signature of 2026-11-24 (issue
-      #2167), derived from the judged pass over the FINAL A reference's
-      capture (60 ok rows, judge ibm-granite/granite-4.1-8b, temperature 0,
-      instructions d629ff99e6273f3f): 0.733 ungrounded-or-partial measured on
-      the 45 substantive answers. The bound is the measured line plus ~0.07
-      margin — the M-1 pattern (a line the reference satisfies that a later
-      run must keep satisfying). The measured weakness of config A's
-      attributed-grounding is recorded in the derivation method; the B-vs-C
-      comparison carries the sharper signal.
-      Method: _bmad-output/implementation-artifacts/e02-thresholds-draft-2026-11-24/method.md
-    agreement_date: "2026-11-24"
+      #2167, measured 0.733), re-signed 2026-12-01 on the raw-identity
+      basis: the judged pass over the re-measured reference's capture
+      (60 ok rows, judge ibm-granite/granite-4.1-8b, temperature 0,
+      instructions d629ff99e6273f3f UNCHANGED) measured 0.711
+      ungrounded-or-partial on the 45 substantive answers — the same
+      weak-attributed-grounding reading. The bound (the measured line plus
+      margin) is value-unchanged; the B-vs-C comparison carries the sharper
+      signal.
+      Method: _bmad-output/implementation-artifacts/e01-rerun-2026-12-01/method-rerun.md
+    agreement_date: "2026-12-01"
 
   M-3:
     dimension: abstention_correctness
@@ -151,15 +158,16 @@ dimensions:
     absent_reason: null
     rationale: >-
       signed by the operator's consolidated signature of 2026-11-24 (issue
-      #2167), derived from the judged pass over the FINAL A reference:
-      4/4 unanswerable cases abstained honestly (1.000) and 10/54 = 0.185
-      excessive abstentions on the answerable class — all ten
-      restricted-visibility cases whose refusal is correct for config A's
-      actual reach. The bounds are the measured lines plus margin; they
-      tolerate that construction on the A reference while catching a later
-      leg abstaining on ordinary answerable cases.
-      Method: _bmad-output/implementation-artifacts/e02-thresholds-draft-2026-11-24/method.md
-    agreement_date: "2026-11-24"
+      #2167), re-signed 2026-12-01 on the raw-identity basis: the judged
+      pass reproduced the verdict distribution IDENTICALLY (4/4 unanswerable
+      cases abstained honestly (1.000) and 10/54 = 0.185 excessive
+      abstentions on the answerable class — all ten restricted-visibility
+      cases whose refusal is correct for config A's actual reach). The
+      bounds are value-unchanged; they tolerate that construction on the A
+      reference while catching a later leg abstaining on ordinary answerable
+      cases.
+      Method: _bmad-output/implementation-artifacts/e01-rerun-2026-12-01/method-rerun.md
+    agreement_date: "2026-12-01"
 
   M-4:
     dimension: latency
@@ -177,17 +185,19 @@ dimensions:
       metrics:
         wall_ms:
           operator: "<="
-          threshold: 15000
+          threshold: 17000
     absent_reason: null
     rationale: >-
-      signed by the operator's consolidated signature of 2026-11-24 (issue
-      #2167), derived from the FINAL A reference's measured distribution
-      (n=60: min 3620.5, median 5944.7, p90 8016.1, p95 8498.2, max 10512.5
-      ms) — the measured maximum plus ~43% headroom for shared-GPU jitter,
-      cross-checked against the issue #2118 reference's own max (11443 ms
-      over 9 cases; the two maxima sit in the same band).
-      Method: _bmad-output/implementation-artifacts/e02-thresholds-draft-2026-11-24/method.md
-    agreement_date: "2026-11-24"
+      first signed by the operator's consolidated signature of 2026-11-24
+      (issue #2167, bound 15000 from that day's max 10512.5), re-derived and
+      re-signed 2026-12-01 (bound 17000) from the raw-identity reference's
+      measured distribution (n=60: min 4569.4, median 6666.1, p90 9483.3,
+      p95 10103.4, max 11893.3 ms) — the measured maximum plus ~43% headroom
+      for shared-GPU jitter; the three reference maxima (11443 / 10512.5 /
+      11893.3) sit in the same band, so the headroom is not sized on one
+      lucky run.
+      Method: _bmad-output/implementation-artifacts/e01-rerun-2026-12-01/method-rerun.md
+    agreement_date: "2026-12-01"
 
   M-5:
     dimension: resource_consumption
@@ -216,9 +226,10 @@ dimensions:
       exactly this quantity per run (the served prompt+completion total;
       reaching it is the honest typed budget_exhausted terminal), and the
       measured A reference carries no resource surface to derive from (the
-      measured A max of 10512 wall-ms x3 headroom names the same order of
+      measured A max of 11893 wall-ms x2.5 headroom names the same order of
       magnitude). TO REVISIT after the first gated B measurement: the first
       B leg's usage records are the measured distribution this bound's next
-      revision derives from.
-      Method: _bmad-output/implementation-artifacts/e02-thresholds-draft-2026-11-24/method.md
-    agreement_date: "2026-11-24"
+      revision derives from. Value-unchanged at the 2026-12-01
+      re-signature — the venue's declared ceiling is the same 30000.
+      Method: _bmad-output/implementation-artifacts/e01-rerun-2026-12-01/method-rerun.md
+    agreement_date: "2026-12-01"

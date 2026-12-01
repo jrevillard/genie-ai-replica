@@ -448,6 +448,16 @@ def _validate_case(index: int, case: dict, errors: list[str]) -> None:
     label = case.get("id") or f"<entry {index}>"
     if not case.get("id") or not isinstance(case.get("id"), str):
         errors.append(f"entry {index} carries no string id")
+    elif "#" in case["id"]:
+        # `#` is the turn-index grammar's marker (turn_entries writes
+        # `<case_id>#t<n>` and base_case_id splits on the FIRST `#`): an
+        # authored id carrying it would collapse onto another case's class
+        # on every base-case-id-keyed surface. Turn-derived ids are
+        # produced by the grammar, never authored.
+        errors.append(
+            f"case {label}: the id carries '#' — the turn-index marker; "
+            "the grammar would read it as a turn of another case"
+        )
     turns = case.get("turns")
     if turns is not None:
         if not isinstance(turns, list) or not turns:

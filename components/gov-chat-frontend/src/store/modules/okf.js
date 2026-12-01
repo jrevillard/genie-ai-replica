@@ -51,6 +51,15 @@ const initialState = () => ({
     okfRepoButton: { visible: false, reasonKey: null, reasonParams: {} }
   },
   versionsByRepo: {},
+  // #2240 — the routing tags have ONE state per repo in the store: every
+  // FrontmatterPanel mount (wizard Curate top, editor sidebar, the Lab)
+  // renders THIS entry. The old per-instance local shapes let a stale
+  // panel's save REPLACE a fresh save in the repo doc (the server write is
+  // a full replace, not a merge) — the tags vanished. Shape:
+  // { repoId, shape: {topic,entity,scope,forbidden,summary,keyword},
+  //   dirty, savedAt } — dirty=true whenever the chips differ from the
+  // last loaded/saved server state.
+  frontmatterByRepo: {},
   // Story #978 — Studio editor state: which sub-tab (Wizard | Editor), which
   // repo is open, per-repo concept lists (left rail), the selected concept.
   editor: {
@@ -257,6 +266,9 @@ const getters = {
   selectedConceptId: (state) => state.editor.selectedConceptId,
   editorLoadProgress: (state) => state.editor.loadProgress,
   versionsByRepo: (state) => (repoId) => state.versionsByRepo[repoId] || [],
+  // #2240 — the shared routing-tags entry for a repo (or null when the
+  // repo has not been loaded into the shared state yet).
+  frontmatterState: (state) => (repoId) => state.frontmatterByRepo[repoId] || null,
   editorLoading: (state) => state.editor.loading,
   // W9 — the citizen concept-tree browser's whole state slice.
   browser: (state) => state.browser,
@@ -272,6 +284,16 @@ const getters = {
 };
 
 const mutations = {
+  // #2240 — set/replace the shared frontmatter entry for one repo.
+  // Always a fresh object: consumers (the panels' computed) read it
+  // reactively, so an in-place mutation would not retrigger.
+  setFrontmatterEntry(state, { repoId, entry }) {
+    if (!repoId || !entry) return;
+    state.frontmatterByRepo = {
+      ...state.frontmatterByRepo,
+      [repoId]: { repoId, ...entry }
+    };
+  },
   setDraft(state, { repoId, draft }) {
     state.drafts = { ...state.drafts, [repoId]: draft };
   },
@@ -454,7 +476,62 @@ const mutations = {
   }
 };
 
+// #2240 — the doc field's per-row shape ({field, value}) flattened into
+// the chip shape the panels render. Moved here from FrontmatterPanel so
+// every loader produces the IDENTICAL shape object.
+function flattenFrontmatterRows(rows) {
+  const shape = { topic: [], entity: [], scope: '', forbidden: [], summary: '', keyword: [] };
+  for (const r of Array.isArray(rows) ? rows : []) {
+    if (!r || !r.field) continue;
+    if (r.field === 'scope' || r.field === 'summary') {
+      shape[r.field] = r.value || '';
+    } else if (Array.isArray(shape[r.field])) {
+      shape[r.field].push(r.value);
+    }
+  }
+  return shape;
+}
+
 const actions = {
+  // #2240 — load a repo's routing tags into the shared state (the doc
+  // field rows flattened into the chip shape). The canonical read: the
+  // repo doc's frontmatter field via getFrontmatter.
+  async loadFrontmatterShape({ commit, state }, { repoId } = {}) {
+    if (!repoId) return { ok: false, code: 'VALIDATION_ERROR' };
+    // #2240 — a load that resolves AFTER the curator started editing must
+    // not revert their chips (the mount-time watcher's read can land
+    // seconds later on a slow doc read). A dirty entry wins; the caller
+    // gets the curator's shape back and nothing is written.
+    const cur = state.frontmatterByRepo[repoId];
+    if (cur && cur.dirty) {
+      return { ok: true, shape: cur.shape, skipped: 'dirty' };
+    }
+    const frontmatterService = await import('../../services/frontmatterService');
+    const rows = await frontmatterService.getFrontmatter(repoId);
+    const shape = flattenFrontmatterRows((rows && rows.frontmatter) || []);
+    const afterFetch = state.frontmatterByRepo[repoId];
+    if (afterFetch && afterFetch.dirty) {
+      return { ok: true, shape: afterFetch.shape, skipped: 'dirty' };
+    }
+    // The reload after a save shows the server's shape of WHAT WAS SAVED —
+    // the savedAt stamp survives it (the old local-state code nulled the
+    // stamp on every load, so the panel's "Saved HH:MM:SS" never showed).
+    commit('setFrontmatterEntry', {
+      repoId,
+      entry: { shape, dirty: false, savedAt: afterFetch ? afterFetch.savedAt : null }
+    });
+    return { ok: true, shape };
+  },
+
+  // #2240 — the curator moved the chips (edit, add, remove, accept
+  // suggestions). Any mounted surface dispatching this moves the chips
+  // for EVERY surface — the one-state contract.
+  async updateFrontmatterShape({ commit }, { repoId, shape } = {}) {
+    if (!repoId || !shape) return { ok: false, code: 'VALIDATION_ERROR' };
+    commit('setFrontmatterEntry', { repoId, entry: { shape, dirty: true, savedAt: null } });
+    return { ok: true };
+  },
+
   /** In-memory-only draft write (round 17, #80359): the pre-create wizard
    *  has no server repo to attach a draft to. Going through saveDraft with a
    *  'pending' alias PUT a route that 404s on every keystroke and armed
@@ -1356,10 +1433,32 @@ const actions = {
       // 4. PATCH the repo doc (writes okf_repositories.frontmatter —
       //    the canonical store the publish gate reads at
       //    lifecycle-service.js:618).
-      const docResult = await frontmatterService.patchFrontmatter(repoId, shape);
-      // patchFrontmatter returns the doc field's summary (or 4xx on
-      // validation failure). Treat any 2xx as success.
+      // #2240 — the doc-field write is now VALIDATED. The old code
+      // returned ok:true unconditionally after this line: the server's
+      // write is a FULL REPLACE of the frontmatter shape, so a silent
+      // failure here meant the canonical store (the publish gate's
+      // source) kept stale tags while the UI claimed Saved.
+      let docResult = null;
+      try {
+        docResult = await frontmatterService.patchFrontmatter(repoId, shape);
+      } catch (docErr) {
+        // #2240 — a rejected doc PATCH is a step:"doc" failure (the YAML
+        // write landed; the canonical store did not). The old catch-all
+        // reported step:"unknown", hiding which write died.
+        return {
+          ok: false,
+          code: docErr && docErr.code ? docErr.code : 'DOC_PATCH_FAILED',
+          step: 'doc',
+          message: docErr && docErr.message
+        };
+      }
+      if (!docResult) {
+        return { ok: false, code: 'DOC_PATCH_FAILED', step: 'doc' };
+      }
 
+      // The saved shape IS the shared shape from now on: every mounted
+      // surface (panels, Lab) reads dirty:false + savedAt off this entry.
+      commit('setFrontmatterEntry', { repoId, entry: { shape, dirty: false, savedAt: new Date() } });
       return { ok: true, step: 'done', yaml: yamlResult, doc: docResult };
     } catch (err) {
       commit('setError', err.message || 'saveFrontmatter failed');

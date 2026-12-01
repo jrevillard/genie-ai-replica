@@ -22,20 +22,68 @@ jest.mock('@/services/frontmatterService', () => ({
   suggestFrontmatter: jest.fn()
 }));
 
+jest.mock('@/services/studioService', () => ({
+  __esModule: true,
+  default: {
+    saveDraft: jest.fn().mockRejectedValue({ status: 404 }),
+    getDraft: jest.fn().mockRejectedValue({ status: 404 })
+  }
+}));
+jest.mock('@/services/repoOkfService', () => ({
+  __esModule: true,
+  default: new Proxy({}, { get: () => jest.fn().mockResolvedValue({ ok: true }) })
+}));
+jest.mock('@/services/crawlerToOkfService', () => ({
+  __esModule: true,
+  default: { convertCrawlToOkf: jest.fn() }
+}));
+jest.mock('@/services/conceptService', () => ({
+  __esModule: true,
+  default: {
+    listForRepo: jest.fn().mockResolvedValue([]),
+    get: jest.fn().mockResolvedValue({ frontmatter: {}, body: '' }),
+    update: jest.fn()
+  }
+}));
+jest.mock('@/services/okfRepoOps', () => ({
+  __esModule: true,
+  // the REAL isLabelsStale — the #932 test pins the pill's render condition
+  ...jest.requireActual('@/services/okfRepoOps'),
+  default: new Proxy({}, { get: () => jest.fn().mockResolvedValue({}) })
+}));
+jest.mock('@/services/headTestService', () => ({
+  __esModule: true,
+  default: new Proxy({}, { get: () => jest.fn().mockResolvedValue({}) })
+}));
+jest.mock('@/services/ragasService', () => ({
+  __esModule: true,
+  default: new Proxy({}, { get: () => jest.fn().mockResolvedValue({}) })
+}));
+jest.mock('@/services/modelConfigService', () => ({
+  __esModule: true,
+  default: new Proxy({}, { get: () => jest.fn().mockResolvedValue({}) })
+}));
+
+const Vuex = require('vuex');
+const okfModule = require('@/store/modules/okf').default;
 const { mount } = require('@vue/test-utils');
 const frontmatterService = require('@/services/frontmatterService');
 const OkfFrontmatterPanel = require('@/components/okf/FrontmatterPanel.vue').default;
 
 const REPO = { repo_id: 'r-1', name: 'Indonesia History - LLM' };
 
-function fakeStore(getters = {}) {
-  return { getters, commit() {}, dispatch: jest.fn() };
+// #2240 — the panel's chips now live in the okf store's shared
+// frontmatter state, so every mount gets a REAL store.
+function buildStore() {
+  return new Vuex.Store({
+    modules: { okf: { ...okfModule, state: () => JSON.parse(JSON.stringify(okfModule.state())) } }
+  });
 }
 
 function mountPanel(props = {}, store) {
   return mount(OkfFrontmatterPanel, {
     global: {
-      mocks: { $store: store || fakeStore() },
+      plugins: [store || buildStore()],
       stubs: {
         DsButton: { template: '<button><slot /></button>' },
         DsInput: true,
@@ -95,13 +143,16 @@ describe('FrontmatterPanel — Suggest tags (1-8g-m)', () => {
       ingested_version: 1,
       rag_ingestion: { status: 'completed', requested_at: '2026-11-05T00:00:00Z' }
     };
-    let w = mountPanel({}, fakeStore({ 'okf/repoById': () => stale }));
+    const staleStore = buildStore();
+    staleStore.state.okf.reposById[REPO.repo_id] = stale;
+    let w = mountPanel({}, staleStore);
     expect(w.text()).toContain('Labels stale — re-ingest to apply');
     w.unmount();
-    w = mountPanel({}, fakeStore({ 'okf/repoById': () => fresh }));
+    const freshStore = buildStore();
+    freshStore.state.okf.reposById[REPO.repo_id] = fresh;
+    w = mountPanel({}, freshStore);
     expect(w.text()).not.toContain('Labels stale — re-ingest to apply');
     w.unmount();
-    // a store without the okf module (bare harness) keeps the marker off
     w = mountPanel();
     expect(w.text()).not.toContain('Labels stale — re-ingest to apply');
   });
@@ -209,6 +260,12 @@ describe('FrontmatterPanel — pre-save flush (round 18, #80479)', () => {
     });
     const flusher = jest.fn(() => flushGate);
     const store = buildStore();
+    // #2240 — seed the chips through the shared state BEFORE the dispatch
+    // replacement below (a replaced dispatch would swallow the action).
+    await store.dispatch('okf/updateFrontmatterShape', {
+      repoId: REPO.repo_id,
+      shape: { topic: ['indonesian-history'], entity: [], scope: '', forbidden: [], summary: '', keyword: [] }
+    });
     const dispatch = jest.fn(() => Promise.resolve({ ok: true }));
     store.dispatch = dispatch;
     const w = mount(OkfFrontmatterPanel, {
@@ -225,11 +282,12 @@ describe('FrontmatterPanel — pre-save flush (round 18, #80479)', () => {
       },
       props: { repoId: REPO.repo_id, flusher }
     });
-    w.vm.shape.topic = ['indonesian-history']; // canSave needs content
     const saving = w.vm.onSave();
     await Promise.resolve(); // a microtask: the flush call itself runs
     expect(flusher).toHaveBeenCalledTimes(1);
-    expect(dispatch).not.toHaveBeenCalled(); // still gated on the flush
+    // still gated on the flush: no SAVE dispatch yet (the seeding dispatch
+    // above happened before onSave and does not count)
+    expect(dispatch).not.toHaveBeenCalledWith('okf/saveFrontmatter', expect.anything());
     releaseFlush();
     await saving;
     expect(dispatch).toHaveBeenCalledWith('okf/saveFrontmatter', expect.objectContaining({ repoId: REPO.repo_id }));
@@ -240,6 +298,10 @@ describe('FrontmatterPanel — pre-save flush (round 18, #80479)', () => {
   // without a concept editor keep the old best-effort contract).
   test('without a flusher the flush-before-save notification still emits', async () => {
     const store = buildStore();
+    await store.dispatch('okf/updateFrontmatterShape', {
+      repoId: REPO.repo_id,
+      shape: { topic: ['indonesian-history'], entity: [], scope: '', forbidden: [], summary: '', keyword: [] }
+    });
     const dispatch = jest.fn(() => Promise.resolve({ ok: true }));
     store.dispatch = dispatch;
     const w = mount(OkfFrontmatterPanel, {
@@ -256,7 +318,6 @@ describe('FrontmatterPanel — pre-save flush (round 18, #80479)', () => {
       },
       props: { repoId: REPO.repo_id }
     });
-    w.vm.shape.topic = ['indonesian-history'];
     await w.vm.onSave();
     expect(w.emitted('flush-before-save')).toHaveLength(1);
     expect(dispatch).toHaveBeenCalledWith('okf/saveFrontmatter', expect.anything());

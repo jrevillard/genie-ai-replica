@@ -1270,10 +1270,12 @@ describe('saveFrontmatter (Story 1.7 two-write)', () => {
     conceptService.get.mockResolvedValueOnce({ concept_id: 'index', body: 'B' });
     repoOkfService.patchConcept.mockResolvedValueOnce({ ok: true });
     require('@/services/frontmatterService').patchFrontmatter.mockRejectedValueOnce(new Error('doc write'));
+    // #2240 — the doc write is VALIDATED: the rejection names the step that
+    // died (step:"doc") instead of the old catch-all step:"unknown".
     expect(await store.dispatch('okf/saveFrontmatter', { repoId: 'r1', shape: {} })).toMatchObject({
       ok: false,
-      code: 'SAVE_FAILED',
-      step: 'unknown'
+      code: 'DOC_PATCH_FAILED',
+      step: 'doc'
     });
   });
 });

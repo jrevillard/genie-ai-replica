@@ -171,7 +171,7 @@ import DsButton from '../ds/Button.vue';
 import DsPill from '../ds/Pill.vue';
 import DsProgress from '../ds/Progress.vue';
 import { isLabelsStale } from '../../services/okfRepoOps';
-import { getFrontmatter, suggestFrontmatter } from '../../services/frontmatterService';
+import { suggestFrontmatter } from '../../services/frontmatterService';
 
 // Frontmatter shape keys, in display order. The server's
 // writeFrontmatterToRepoDoc + lifecycle-service gate read this exact
@@ -214,10 +214,10 @@ export default {
   data() {
     return {
       fields: FIELDS,
-      // Per-field string arrays (topic/entity/forbidden/keyword) and
-      // single-value fields (scope/summary). The shape mirrors what
-      // gets persisted to the YAML + the doc field.
-      shape: emptyShape(),
+      // #2240 — `shape` and `savedAt` moved to the STORE (the shared
+      // per-repo frontmatter state): this component is one of several
+      // mounts rendering the same chips. addDrafts stays local (input
+      // drafts only).
       addDrafts: { topic: '', entity: '', scope: '', forbidden: '', summary: '', keyword: '' },
       suggesting: false,
       // UX-4 (#1514): elapsed seconds while the suggest job runs — the honest
@@ -234,11 +234,26 @@ export default {
       // click ×. Cleared on load (persisted values are curator-owned).
       suggestedForbidden: [],
       saving: false,
-      error: null,
-      savedAt: null
+      error: null
     };
   },
   computed: {
+    // #2240 — the SHARED state entry (one per repo). A bare test harness
+    // without the okf module yields null and the panel falls back to an
+    // empty shape — the same guard the labelsStale marker uses.
+    fmState() {
+      const g = this.$store && this.$store.getters && this.$store.getters['okf/frontmatterState'];
+      return typeof g === 'function' ? g(this.repoId) : null;
+    },
+    // The chip shape — a read-only view of the store entry. Every edit
+    // dispatches okf/updateFrontmatterShape; no panel-local copy exists,
+    // so two mounts can never disagree about the chips again.
+    shape() {
+      return (this.fmState && this.fmState.shape) || emptyShape();
+    },
+    savedAt() {
+      return (this.fmState && this.fmState.savedAt) || null;
+    },
     // #932 step-1: the edit-to-drain window, made visible. The repo doc
     // comes from the store (upsertRepo keeps it current after lifecycle
     // transitions); a repoId the store has not seen yet — or a mount whose
@@ -287,7 +302,7 @@ export default {
     }
   },
   methods: {
-    ...mapActions('okf', ['saveFrontmatter']),
+    ...mapActions('okf', ['saveFrontmatter', 'loadFrontmatterShape', 'updateFrontmatterShape']),
     fieldLabel(field) {
       return this.translate(`okf.frontmatter.field.${field}`, field);
     },
@@ -300,30 +315,17 @@ export default {
     isSuggestedForbidden(value) {
       return this.suggestedForbidden.indexOf(value) !== -1;
     },
+    // #2240 — the load goes through the store: the shape it produces is
+    // the SHARED entry every mount renders. The row flattening moved into
+    // okf/loadFrontmatterShape so no two loaders can diverge.
     async loadFrontmatter() {
       this.error = null;
       try {
-        const res = await getFrontmatter(this.repoId);
-        // getFrontmatter returns { frontmatter: [ {field, value} ... ] }.
-        // Flatten into the shape. Approved-agnostic — the value is in
-        // the frontmatter, that's all we need.
-        const next = emptyShape();
-        const rows = (res && res.frontmatter) || [];
-        for (const r of rows) {
-          if (!r || !r.field) continue;
-          if (r.field === 'scope' || r.field === 'summary') {
-            next[r.field] = r.value || '';
-          } else if (Array.isArray(next[r.field])) {
-            next[r.field].push(r.value);
-          }
-        }
-        this.shape = next;
+        await this.loadFrontmatterShape({ repoId: this.repoId });
         // Persisted values are curator-owned — nothing is a pending
         // suggestion after a load.
         this.suggestedForbidden = [];
-        this.savedAt = null;
       } catch (e) {
-        this.shape = emptyShape();
         this.error = (e && e.message) || 'Failed to load frontmatter.';
         this.$emit('error', { phase: 'load', error: e });
       }
@@ -331,21 +333,26 @@ export default {
     addValue(field) {
       const raw = (this.addDrafts[field] || '').trim();
       if (!raw) return;
+      const cur = this.shape;
+      let next;
       if (field === 'scope' || field === 'summary') {
-        this.shape[field] = raw;
+        next = { ...cur, [field]: raw };
       } else {
-        if (this.shape[field].some((v) => v.toLowerCase() === raw.toLowerCase())) return;
-        this.shape[field] = [...this.shape[field], raw];
+        if (cur[field].some((v) => v.toLowerCase() === raw.toLowerCase())) return;
+        next = { ...cur, [field]: [...cur[field], raw] };
       }
+      // #2240 — the edit lands in the SHARED state, not panel-local.
+      this.updateFrontmatterShape({ repoId: this.repoId, shape: next });
       this.addDrafts[field] = '';
-      this.savedAt = null;
     },
     removeValue(field, idx) {
+      const cur = this.shape;
+      let next;
       if (field === 'scope' || field === 'summary') {
-        this.shape[field] = '';
+        next = { ...cur, [field]: '' };
       } else {
-        const removed = this.shape[field][idx];
-        this.shape[field] = this.shape[field].filter((_, i) => i !== idx);
+        const removed = cur[field][idx];
+        next = { ...cur, [field]: cur[field].filter((_, i) => i !== idx) };
         // Dismissing a suggested forbidden chip clears its suggestion
         // state — re-adding the same value by hand renders it as a
         // curator-owned chip, not an LLM proposal.
@@ -353,7 +360,7 @@ export default {
           this.suggestedForbidden = this.suggestedForbidden.filter((v) => v !== removed);
         }
       }
-      this.savedAt = null;
+      this.updateFrontmatterShape({ repoId: this.repoId, shape: next });
     },
     // UX-4 (#1514): the suggest job is ONE sampled LLM call server-side
     // (202 + poll inside the service) — there is no fractional progress to
@@ -388,16 +395,20 @@ export default {
           );
           return;
         }
-        // REPLACE the local view with the LLM-suggested set (per
+        // REPLACE the shared view with the LLM-suggested set (per
         // 2026-10-08 directive — the curator can re-add or remove).
-        this.shape = {
-          topic: Array.isArray(suggested.topic) ? suggested.topic.slice() : [],
-          entity: Array.isArray(suggested.entity) ? suggested.entity.slice() : [],
-          scope: typeof suggested.scope === 'string' ? suggested.scope : '',
-          forbidden: Array.isArray(suggested.forbidden) ? suggested.forbidden.slice() : [],
-          summary: typeof suggested.summary === 'string' ? suggested.summary : '',
-          keyword: Array.isArray(suggested.keyword) ? suggested.keyword.slice() : []
-        };
+        // #2240: dispatched into the store so every mount sees it.
+        this.updateFrontmatterShape({
+          repoId: this.repoId,
+          shape: {
+            topic: Array.isArray(suggested.topic) ? suggested.topic.slice() : [],
+            entity: Array.isArray(suggested.entity) ? suggested.entity.slice() : [],
+            scope: typeof suggested.scope === 'string' ? suggested.scope : '',
+            forbidden: Array.isArray(suggested.forbidden) ? suggested.forbidden.slice() : [],
+            summary: typeof suggested.summary === 'string' ? suggested.summary : '',
+            keyword: Array.isArray(suggested.keyword) ? suggested.keyword.slice() : []
+          }
+        });
         // Routing-gate contract (2026-10-09): the suggested forbidden set
         // arrives flagged ({value, suggested: true}) — track which chips
         // are LLM proposals so they render as accept (keep + Save) /
@@ -415,7 +426,6 @@ export default {
         // the server's corpus guard removed, so nothing disappears silently.
         this.suggestionCoverage = suggested.coverage || null;
         this.suggestionRejected = Array.isArray(suggested.forbidden_rejected) ? suggested.forbidden_rejected : [];
-        this.savedAt = null;
       } catch (e) {
         this.suggestionError =
           (e && e.response && e.response.data && e.response.data.message) || (e && e.message) || 'Suggest failed.';
@@ -448,9 +458,11 @@ export default {
           this.$emit('error', { phase: 'patch', error: res });
           return;
         }
-        this.savedAt = new Date();
         this.$emit('saved', res);
-        await this.loadFrontmatter();
+        // #2240 — the store already stamped savedAt + dirty:false on the
+        // shared entry; this reload adopts the server's normalized shape
+        // (the write-boundary dedup) into it.
+        await this.loadFrontmatterShape({ repoId: this.repoId });
       } catch (e) {
         const r = e && e.response && e.response.data;
         const msg = (r && (r.message || r.error || (r.error && r.error.message))) || (e && e.message) || 'Save failed.';

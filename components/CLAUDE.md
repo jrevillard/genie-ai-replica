@@ -93,6 +93,15 @@ rule reads ESM `import` declarations only — the repo is CommonJS
 throughout, so every form of it stays silent on `require()`. See Pitfall
 3.
 
+A second rule in the same plugin, `local/no-event-bus-shim-import`, is
+enabled only by `gov-chat-frontend`: it rejects event-bus imports through
+that component's `src/eventBus.js` shim from `src/services`,
+`src/store`, `src/utils` and `src/composables`, which must import
+`src/core/eventBus` instead. It covers `import` declarations,
+re-exports, dynamic `import()` and `require()` calls, and is inert
+outside the frontend — its self-scoping matches no directory other
+components ship, so enabling it elsewhere installs a silent no-op.
+
 ### Process: when changing the import path contract
 
 Any change to:

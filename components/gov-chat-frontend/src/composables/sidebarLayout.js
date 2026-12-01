@@ -13,6 +13,14 @@
 // stored width. localStorage is the bus; there is exactly one writer
 // per key, so a read is always current.
 
+// The key names live in utils/sidebarKeys.js, not here: the display-
+// preference contract (utils/displayPrefKeys.js) has to name the same keys
+// without depending on this composable. They are re-exported here so that
+// `@/composables/sidebarLayout` keeps publishing them.
+import { KEY_OPEN_LEFT, KEY_OPEN_RIGHT, KEY_WIDTH_LEFT, KEY_WIDTH_RIGHT } from '../utils/sidebarKeys';
+
+export { KEY_OPEN_LEFT, KEY_OPEN_RIGHT, KEY_WIDTH_LEFT, KEY_WIDTH_RIGHT };
+
 // --- The numbers -----------------------------------------------------
 //
 // Defaults are the widths the panels shipped with before the resize
@@ -95,15 +103,9 @@ export const SIDEBAR_INFLOW_MIN_WIDTH = 1400;
 
 // --- Persistence -----------------------------------------------------
 //
-// One key per concern, reusing the mechanism the collapsed state
-// already used (localStorage) rather than inventing a second store.
-// `sidebarOpen` is the app's existing key for the left panel's open
-// state and is read verbatim, so an upgrade does not reset anyone's
-// preference. Both open keys store "open".
-export const KEY_WIDTH_LEFT = 'sidebarWidthLeft';
-export const KEY_WIDTH_RIGHT = 'sidebarWidthRight';
-export const KEY_OPEN_LEFT = 'sidebarOpen';
-export const KEY_OPEN_RIGHT = 'sidebarOpenRight';
+// One key per concern, reusing the mechanism the collapsed state already
+// used (localStorage) rather than inventing a second store. The key names
+// themselves live in utils/sidebarKeys.js.
 
 export function readStoredWidth(side) {
   const key = side === 'left' ? KEY_WIDTH_LEFT : KEY_WIDTH_RIGHT;

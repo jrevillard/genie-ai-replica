@@ -1,5 +1,5 @@
 // src/services/notificationService.js
-import { eventBus } from '../eventBus.js';
+import { eventBus } from '../core/eventBus';
 
 export default {
   /**

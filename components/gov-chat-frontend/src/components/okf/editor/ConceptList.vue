@@ -445,7 +445,19 @@ export default {
     // hides the glyph instead of rendering a button that emits into the void.
     showSplit: { type: Boolean, default: true }
   },
-  emits: ['select', 'resplit', 'add', 'delete', 'rename', 'label', 'pii-bulk', 'open-source', 'add-source', 'reingest', 'split'],
+  emits: [
+    'select',
+    'resplit',
+    'add',
+    'delete',
+    'rename',
+    'label',
+    'pii-bulk',
+    'open-source',
+    'add-source',
+    'reingest',
+    'split'
+  ],
   data() {
     return {
       filter: '',

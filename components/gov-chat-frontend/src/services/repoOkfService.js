@@ -640,6 +640,46 @@ const repoOkfService = {
   },
 
   /**
+   * #2232 — start the dedup analysis (202 → { job_id, repo_id, status }).
+   */
+  async dedupAnalyze(repoId, actor = {}) {
+    const res = await httpService.post(
+      `/okf/repos/${encodeURIComponent(repoId)}/concepts/dedup/analyze`,
+      {},
+      {
+        headers: actor && actor.sub ? { 'x-actor-sub': actor.sub } : {},
+        silent: true
+      }
+    );
+    return res && res.data ? res.data : { ok: true };
+  },
+
+  /** #2232 — poll the analysis job. */
+  async dedupPoll(repoId, jobId) {
+    const res = await httpService.get(
+      `/okf/repos/${encodeURIComponent(repoId)}/concepts/dedup/analyze/${encodeURIComponent(jobId)}`,
+      { silent: true }
+    );
+    return res && res.data ? res.data : null;
+  },
+
+  /**
+   * #2232 — prune ONE group's selection (the server applies the
+   * single-concept cascade per prunee and writes one audit row per group).
+   */
+  async dedupPrune(repoId, { group, keeper, prune } = {}, actor = {}) {
+    const res = await httpService.post(
+      `/okf/repos/${encodeURIComponent(repoId)}/concepts/dedup/prune`,
+      { group, keeper, prune },
+      {
+        headers: actor && actor.sub ? { 'x-actor-sub': actor.sub } : {},
+        silent: true
+      }
+    );
+    return res && res.data ? res.data : { ok: true };
+  },
+
+  /**
    * #2231 — rename ONE concept pre-publish (the id follows the filename,
    * every reference follows the id).
    */

@@ -357,3 +357,24 @@ describe('W9 sidebar browse affordance', () => {
     wrapper.unmount();
   });
 });
+
+describe('#2233 — the off-canvas drawer classes', () => {
+  // Below 1400 CSS px the panel's own CSS turns the root into a fixed,
+  // off-canvas sheet: translateX(100%) — and back into view ONLY under a
+  // `visible` class no code ever applied (the string existed only in the
+  // CSS). The drawer contract: EXPANDED carries `visible`; COLLAPSED does
+  // not (the collapsed panel peeks 50px by its own rule).
+  it('applies the visible class when expanded — the class the off-canvas CSS waits for', () => {
+    const wrapper = mountSidebar({ collapsed: false, relatedDocuments: [], showHandle: true });
+    expect(wrapper.find('[data-testid="sidebar-right"]').classes()).toContain('visible');
+    expect(wrapper.find('[data-testid="sidebar-right"]').classes()).not.toContain('collapsed');
+    wrapper.unmount();
+  });
+
+  it('keeps collapsed without visible — the 50px peek state, not the open sheet', () => {
+    const wrapper = mountSidebar({ collapsed: true, relatedDocuments: [], showHandle: true });
+    expect(wrapper.find('[data-testid="sidebar-right"]').classes()).toContain('collapsed');
+    expect(wrapper.find('[data-testid="sidebar-right"]').classes()).not.toContain('visible');
+    wrapper.unmount();
+  });
+});

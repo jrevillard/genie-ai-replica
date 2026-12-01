@@ -119,17 +119,10 @@ observability:
     retentionPeriod: "30d"
     storageSize: 20Gi
     storageClassName: ""      # "" = inherit pluggable.storageClassName ("" itself = cluster default)
-    # Extra command-line flags for the {kind} container, as a map
-    # (the flag name without the leading dash). Empty = the operator's
-    # defaults.
-    #
-    # The one flag a venue may need: `fs.disableMmap`. A StorageClass
-    # backed by a HOST PATH (local-path and its kin) does not support
-    # the memory-mapped index files VictoriaMetrics/VictoriaTraces
-    # write: the process panics in the storage layer at startup and
-    # crash-loops, and the tier is then a broken release rather than a
-    # working one. A venue whose storage class is a host path sets it
-    # here.
+    # Extra command-line arguments for the VictoriaLogs binary, rendered
+    # onto the VLSingle CR as spec.extraArgs. The operator renders each
+    # key as "-<key>=<value>", so the key carries the flag name WITHOUT
+    # its leading dash (e.g. fs.disableMmap → "-fs.disableMmap=true").
     extraArgs: {}
   metrics:
     enabled: false
@@ -137,10 +130,7 @@ observability:
     retentionPeriod: "30d"
     storageSize: 20Gi
     storageClassName: ""      # "" = inherit pluggable.storageClassName ("" itself = cluster default)
-    # Extra command-line flags for the VMSingle container, as a map
-    # (the flag name without the leading dash). Empty = the operator's
-    # defaults. See the logs tier's note on `fs.disableMmap` — a host-path
-    # StorageClass needs it, or the tier crash-loops in the storage layer.
+    # Same contract as logs.extraArgs above (rendered onto the VMSingle CR).
     extraArgs: {}
   traces:
     enabled: false
@@ -148,11 +138,21 @@ observability:
     retentionPeriod: "30d"
     storageSize: 20Gi
     storageClassName: ""      # "" = inherit pluggable.storageClassName ("" itself = cluster default)
-    # Extra command-line flags for the VTSingle container, as a map
-    # (the flag name without the leading dash). Empty = the operator's
-    # defaults. See the logs tier's note on `fs.disableMmap` — a host-path
-    # StorageClass needs it, or the tier crash-loops in the storage layer.
-    extraArgs: {}
+    # Same contract as logs.extraArgs above (rendered onto the VTSingle CR).
+    #
+    # The traces tier DEFAULTS to the binary's own mmap remedy
+    # (fs.disableMmap → "-fs.disableMmap=true"): on a node whose
+    # filesystems cannot back the mmap of the trace index files
+    # (live-verified on a venue where BOTH the tmpfs-backed and the
+    # disk-backed StorageClasses failed with "cannot mmap ... no such
+    # device", with max_map_count nowhere near its limit), VictoriaTraces
+    # crashloops in a restart loop that no StorageClass choice fixes, and
+    # the flag is the remedy the binary itself names in that panic. The
+    # trade-off is a read-path one (pread() instead of mmap()), never a
+    # correctness one — a venue whose storage CAN mmap and measures the
+    # difference may flip it back with fs.disableMmap: "false".
+    extraArgs:
+      fs.disableMmap: "true"
   grafana:
     enabled: false
     # Pin the Grafana image version on the CR. Without it the operator
@@ -238,7 +238,7 @@ pluggable:
   # creates: the data-tier PVCs (ArangoDB, CNPG, document-repository
   # uploads, redis appendonly, clamav signatures, model cache, ragas
   # judge cache) AND the observability CRs (VLSingle/VMSingle/VTSingle
-  # `storage.className`). "" (the default) = each volume lands on the
+  # `storage.storageClassName`). "" (the default) = each volume lands on the
   # cluster's default StorageClass; set it per venue — a dev cluster
   # can point it at a tmpfs-backed StorageClass to pull the cache-class
   # volumes into RAM (#1522), a prod venue at its SSD class. Applied at
@@ -1558,17 +1558,6 @@ opea:
     # in-cluster mode only.
     llm:
       modelId: ibm-granite/granite-4.1-8b
-      # Tool-calling pin (parity with the Compose surfaces, whose
-      # lever is VLLM_TOOL_CALL_PARSER): empty/unset derives granite4 for
-      # Granite 4.x model ids and NO pin for anything else (a Granite 3.x
-      # id needs the `granite` parser PLUS a chat template the chart
-      # surface cannot reference — leave it unpinned there). Set a parser
-      # name (e.g. granite, hermes) to pin the flags explicitly; on a
-      # Granite 3.x id that combination also needs the chat template the
-      # chart cannot reference — it boots an unusable tool-calling setup.
-      # No value disables the pin on a Granite 4.x id; the flags are
-      # inert for requests that carry no tools.
-      toolCallParser: ""
       # The vLLM tuning args of the in-cluster chat model. Compose
       # exposes the same four knobs as VLLM_* (the GPU profiles
       # env.t4 / env.rtx6000 exist to set them); the chart's values
@@ -1579,6 +1568,12 @@ opea:
       maxModelLen: "65536"
       maxNumSeqs: "64"
       dtype: "half"
+      # The tool-call parser pin for the served model. Compose's launcher
+      # derives the same pin from the model — the chart cannot reference
+      # it (it boots an unusable tool-calling setup on a Granite 4.x id
+      # when unset; the flags are inert for requests that carry no
+      # tools). Empty = the Compose-derived behavior.
+      toolCallParser: ""
     reranker:
       # TEI reranker model. The embedding model reads from
       # opea.embedding.modelId; the LLM from opea.models.llm.modelId;

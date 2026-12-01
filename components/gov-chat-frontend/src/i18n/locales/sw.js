@@ -2067,7 +2067,15 @@ export default {
         scanning: 'Inatambaza…',
         title: 'Sahihisha kiotomatiki (frontmatter pekee)'
       },
+      conceptRename: {
+        title: 'Badilisha jina la faili',
+        body: 'Hubadilisha jina la faili la dhana na kitambulisho chake — kila kiungo, ufunguo wa grafu na kumbu zinafuata. Kabla ya kuchapisha tu.',
+        newName: 'Jina jipya la faili (bila .md)',
+        preview: 'Kitambulisho kipya cha dhana',
+        confirm: 'Badilisha'
+      },
       concepts: {
+        rename: 'Badilisha jina la faili',
         originTip: 'Jinsi dhana hii ilivyoundwa na kuratibiwa',
         add: 'Ongeza dhana',
         addLabel: 'Weka lebo',
@@ -3094,7 +3102,10 @@ export default {
         progress: 'Inaunganisha… {done} kati ya {total} makundi',
         progressIdle: 'Inaunganisha… inasoma hazina',
         done: 'Viungo {n} vimeongezwa katika kurasa {c}.',
-        failed: 'Uunganishaji umeshindwa: {msg}'
+        failed: 'Uunganishaji umeshindwa: {msg}',
+        tally: 'Makundi {f} yameshakika — dhana {u} hazina kiungani kutoka katika kifu hiki.',
+        resumed: 'Imeendeshwa upya — {done} kati ya {total} makundi yalikuwa yamekamilika.',
+        reasked: 'Pakundi {n} zilizoaluli tena — repozitori ilibadilika wakati wa kukimbia.'
       },
       action: {
         suggestLinks: 'Suggest links',
@@ -3117,6 +3128,8 @@ export default {
         keepHint: 'Weka nakala moja — futa zilizobaki.'
       },
       wireDone: 'Kurasa {n} zimeunganishwa na "{hub}".',
+      wireAlias: 'Ukurasa uliopo "{hub}" unatumika kama ukurasa wa Vyanzo — kurasa {n} zaidi zimeunganishwa.',
+      wireNothing: 'Hakuna cha kuunganisha — kila ukurasa unao cite tayari unaunganisha "{hub}".',
       wireCreated: 'Ukurasa wa Vyanzo umeundwa na kurasa {n} zimeunganishwa.',
       mergedPages: '{n} pages',
       preview: {
@@ -3315,7 +3328,51 @@ export default {
         head: 'Head',
         test: 'Test',
         suites: 'Suites & analytics',
-        ragas: 'Vipimo vya kulinganisha vya RAGAS'
+        ragas: 'Vipimo vya kulinganisha vya RAGAS',
+        contexts: 'Evaluation contexts'
+      },
+      contexts: {
+        catalogue: 'Evaluation contexts',
+        catalogueHint:
+          'Muktadha ni mkuu aliyeitwa: mkusanyiko wa uanachama wa kikundi, unaotatuliwa mara moja kisha kugandishwa. Suite iliyounganishwa kwa muktadha hupimwa katika muktadha huo — kamwe katika upelekaji mzima.',
+        empty:
+          'Hakuna muktadha wa tathmini bado. Tengeneza mmoja hapa chini — ndio wigo ambao tathmini ya wigo hupimwa.',
+        version: 'v{n}',
+        open: 'open context',
+        memberships: '{n} membership(s)',
+        repos: '{n} repository(ies)',
+        hash: 'set {h}',
+        refresh: 'Refresh',
+        compose: 'Compose a context',
+        name: 'Name',
+        namePlaceholder: 'e.g. ministry-a readers',
+        addMembership: 'Ongeza uanachama (kikundi)',
+        groupPlaceholder: 'Search the realm groups…',
+        groupSearch: 'Search groups…',
+        noGroups: 'No group matches',
+        remove: 'Remove {n}',
+        grants: '{n} grant(s)',
+        members: '{n} member(s)',
+        membersTruncated: '{n}+ wanachama — usomaji umekomezwa',
+        noMemberships:
+          'Hakuna uanachama bado — bila wowote, muktadha unatatuliwa kuwa upelekaji mzima (muktadha wazi).',
+        preview: 'Onyesha awali inachofikia',
+        previewRepos: 'Reaches',
+        unreadable: 'Uanachama huu haukuweza kusomwa: {list}',
+        create: 'Create the context',
+        created: 'Muktadha imeundwa na kugandishwa.',
+        refreshed: 'Muktadha imetatuliwa upya.',
+        pickerLabel: 'Evaluation context',
+        pickerNone: 'Hakuna muktadha — upelekaji mzima',
+        reposShort: 'repos',
+        edit: 'Edit',
+        delete: 'Delete',
+        save: 'Save the changes',
+        cancelEdit: 'Cancel',
+        editing: 'Inahariri {name} — kuhifadhi kunatatua muunganisho upya na kuongeza toleo.',
+        updated: 'Muktadha imesasishwa na kutatuliwa upya.',
+        deleted: 'Muktadha imefutwa.',
+        grantsUnknown: 'grants unknown'
       },
       head: {
         dim: 'Dimensions',
@@ -3500,7 +3557,14 @@ export default {
         deleteConfirmBody: 'Hiki kinaondoa kabisa vipima na historia yake ya upimaji. Hakiwezi kurejeshwa.',
         deleteConfirm: 'Futa vipima',
         deleteCancel: 'Ghairi',
-        unnamedFallback: 'vipima isiyo na jina'
+        unnamedFallback: 'vipima isiyo na jina',
+        bindingOpen: 'Imeunganishwa kwa upelekaji — hakuna muktadha wa tathmini',
+        binding: 'Inapimwa katika “{name}” (v{version} · hifadhi {repos})',
+        boundary: 'Scope boundary',
+        boundaryHeld: '{held} held',
+        boundaryBreached: '{n} breached',
+        boundaryPartial: '(kupimwa {measured} kati ya {total})',
+        boundaryNotMeasured: 'Mipaka ya wigo: haijapimwa'
       },
       error: {
         explain: 'Uelelezo umeshindikana',
@@ -3576,7 +3640,39 @@ export default {
         colContent: 'Maudhui ya kipande'
       }
     },
+    opwait: {
+      title: 'Inafanya kazi…',
+      cancel: 'Ghairi',
+      ops: {
+        conceptList: 'Inapakia dhana',
+        reposList: 'Inapakia hazina',
+        links: 'Inapakia viungo',
+        ragas: 'Inatengeneza benchmark',
+        topicLinkStart: 'Inaanza kuunganisha mada'
+      }
+    },
     ragas: {
+      repos: {
+        reason: {
+          not_ingested: 'Haijumingezwi — chapisha na acha mchakato wa kuingizaji ukamilike',
+          not_in_carrier: 'Si katika carrier ya muktadha huu'
+        },
+        note: {
+          no_head: 'Hakuna kichwa cha vector',
+          serving: 'Inahudumia — iondoe kwanza ili kupima thabiti'
+        },
+        currentUnavailable: 'Hakiki hazina hawezi kupimwa',
+        carrierDerived: 'Uteuzi hofuata carrier ya muktadha huu ({n} hazina). Kubadilisha muktadha hubadilisha upya.',
+        currentOutOfCarrier:
+          'Hazina hii haiko katika carrier ya muktadha uliochaguliwa — kupima kwingine kujenga mkusanyiko ambao muktadha hauatai.',
+        carrierUnmeasurable:
+          'Carrier ya muktadha huu inataa hazina isiyopimika — chapisha na acha kuingizaji ukamilike, au chagua muktadha ambaye carrier yake inaweza kupimwa.',
+        carrierEmpty:
+          'Carrier ya muktadha huu hana hazina inayopimika — chapisha na acha kuingizaji ukamilike, au kipea muktadha ruhusa ya kufikia hazina inayohudumia.'
+      },
+      grounding: {
+        note: 'maswali {kept} kati ya {requested} yamegundwa — {discarded} hayakuweza kuhusishwa na mkusanyiko uliopimwa (kombora tena: {rounds})'
+      },
       dropped: {
         note: '{kept} kati {requested} swali — {dropped} haweziwezi kutengenezwa',
         reason: {
@@ -3933,6 +4029,9 @@ export default {
       },
       results: {
         title: 'Matokeo ya kipimo',
+        attributionBy: 'Imejibu',
+        attributionOutside: 'Imethibitishwa nje ya carrier: {pct}%',
+        attributionNoCarrier: 'Uthibitisho nje ya carrier: hauwezi kupimwa bila muktadha wa tathmini',
         failing: '{n} zimeshindwa',
         advisorHint:
           'Maswali {n} yako chini ya vikwazo vyao vya kipimo. Endesha mshauri ili kuhusisha kila kushindwa na hatua ya pipeline na kupata vitendo maalum.',

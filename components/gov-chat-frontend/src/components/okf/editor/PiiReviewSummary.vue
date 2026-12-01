@@ -84,13 +84,31 @@ export default {
     };
   },
   computed: {
-    ...mapGetters('okf', ['conceptsByRepo']),
+    ...mapGetters('okf', ['conceptsByRepo', 'repoById']),
     concepts() {
       return this.repoId ? this.conceptsByRepo(this.repoId) : [];
     },
+    // The FRESH row (#2227). The `repo` PROP can be a snapshot: the
+    // dashboard's publish-ask holds the row as it was when the dialog
+    // opened, so a verdict computed from the prop alone goes stale the
+    // moment the scan completes. The store's row is the live one; the prop
+    // is the fallback for a repository the store does not know (and for
+    // the parent that owns a read of its own).
+    liveRepo() {
+      return (this.repoId && this.repoById(this.repoId)) || this.repo || null;
+    },
+    // The scan's identity for the repository on screen: the fields that
+    // change when a scan completes. The repository id rides in the key so a
+    // repository SWITCH is recognisable (the read for a switch belongs to
+    // the repoId watcher).
+    scanKey() {
+      const r = this.liveRepo;
+      if (!r) return '||';
+      return `${r.repo_id || ''}|${r.pii_scan_status || ''}|${r.pii_scanned_at || ''}`;
+    },
     review() {
       return computePiiReview({
-        repo: this.repo,
+        repo: this.liveRepo,
         concepts: this.concepts,
         // `loaded` gates the whole verdict: a verdict computed from a list
         // still in flight would see zero rows and call a scanned repository
@@ -166,6 +184,23 @@ export default {
       handler() {
         this.load();
       }
+    },
+    // #2227 — a PII scan that COMPLETES while this verdict is on screen
+    // changes its inputs: the concept list is re-read, because the cached
+    // rows carry the pre-scan states. Without this the banner keeps
+    // rendering the pre-scan verdict — a false UNKNOWN on a repository
+    // the server has already scanned clean (the incident).
+    //
+    // ONE watcher over the scan's identity, not one per field: a
+    // completion changes BOTH the status and the timestamp, so two
+    // watchers would read the concept list TWICE — two full crawls, the
+    // second superseding the first.
+    scanKey(next, prev) {
+      // A repository SWITCH is the repoId watcher's business (it fires the
+      // read for the new repository). This watcher is about the SCAN of the
+      // repository on screen.
+      if (String(next).split('|')[0] !== String(prev).split('|')[0]) return;
+      this.load();
     }
   },
   beforeUnmount() {

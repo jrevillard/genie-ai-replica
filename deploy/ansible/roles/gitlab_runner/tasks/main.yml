@@ -10,7 +10,19 @@
 #   Configure tags, then copy the glrt-xxx token into the gitlab_runner_tokens
 #   dict in group_vars/gitlab_runners/vault.yml under that host's alias.
 
-- name: Validate required variables
+# === Variable validation and instance resolution ===
+#
+# Two shapes are supported:
+#   legacy  — gitlab_runner_instances empty: one entry is built from
+#             gitlab_url + gitlab_runner_tokens[inventory_hostname]
+#             (the pre-migration single-instance shape).
+#   multi   — gitlab_runner_instances non-empty (derived from
+#             gitlab_runner_instances_by_host in
+#             group_vars/gitlab_runners/vars.yml): one [[runners]] section
+#             per entry. Each entry needs name, url and a token_key that
+#             resolves in the gitlab_runner_tokens vault dict.
+
+- name: Validate required variables (legacy shape)
   ansible.builtin.assert:
     that:
       - gitlab_url is defined and gitlab_url | length > 0
@@ -22,6 +34,56 @@
       Missing required variables: gitlab_url or gitlab_runner_tokens[inventory_hostname].
       Set gitlab_url in group_vars/all.yml; set each host's glrt- token in the
       gitlab_runner_tokens dict in group_vars/gitlab_runners/vault.yml.
+      gitlab_runner_version must be "*" (latest from repo), an exact package
+      version (e.g. "19.0.0"), or a glob pattern (e.g. "19.*"). Pinned versions
+      are recommended for production.
+    quiet: true
+  when: gitlab_runner_instances | default([]) | length == 0
+
+- name: Fail if this host has no entry in gitlab_runner_instances_by_host
+  ansible.builtin.fail:
+    msg: >-
+      gitlab_runner_instances_by_host (group_vars/gitlab_runners/vars.yml)
+      has no entry for '{{ inventory_hostname }}'. Add one, or leave
+      gitlab_runner_instances empty for the legacy single-instance shape.
+  when:
+    - gitlab_runner_instances | default([]) | length == 0
+    - gitlab_runner_instances_by_host is defined
+    - gitlab_runner_instances_by_host[inventory_hostname] is not defined
+
+- name: Build the single legacy instance entry (backward compat)
+  ansible.builtin.set_fact:
+    gitlab_runner_instances:
+      - name: "{{ gitlab_runner_description }}"
+        url: "{{ gitlab_url }}"
+        token_key: "{{ inventory_hostname }}"
+  when: gitlab_runner_instances | default([]) | length == 0
+
+- name: Validate runner instances (multi shape)
+  ansible.builtin.assert:
+    that:
+      - inst.name is defined and inst.name | length > 0
+      - inst.url is defined and inst.url | length > 0
+      - inst.token_key is defined and inst.token_key | length > 0
+      - inst.token_key is defined
+        and gitlab_runner_tokens is defined
+        and gitlab_runner_tokens[inst.token_key] is defined
+        and gitlab_runner_tokens[inst.token_key] | length > 0
+    fail_msg: >-
+      Runner instance '{{ inst.name | default(inst.url | default('unnamed')) }}':
+      needs name, url and token_key, and token_key must resolve to a non-empty
+      glrt- token in gitlab_runner_tokens (group_vars/gitlab_runners/vault.yml).
+    quiet: true
+  loop: "{{ gitlab_runner_instances }}"
+  loop_control:
+    loop_var: inst
+    label: "{{ inst.name | default(inst.url | default('unnamed')) }}"
+
+- name: Validate gitlab_runner_version (both shapes)
+  ansible.builtin.assert:
+    that:
+      - gitlab_runner_version is defined and gitlab_runner_version | length > 0
+    fail_msg: >-
       gitlab_runner_version must be "*" (latest from repo), an exact package
       version (e.g. "19.0.0"), or a glob pattern (e.g. "19.*"). Pinned versions
       are recommended for production.

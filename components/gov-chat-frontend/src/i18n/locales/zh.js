@@ -2019,7 +2019,15 @@ export default {
         scanning: '扫描中…',
         title: '自动更正（仅限 frontmatter）'
       },
+      conceptRename: {
+        title: '重命名文件',
+        body: '重命名概念文件及其 ID —— 每个链接、图键和日志都会随之更新。仅限发布之前。',
+        newName: '新文件名（不含 .md）',
+        preview: '新概念 ID',
+        confirm: '重命名'
+      },
       concepts: {
+        rename: '重命名文件',
         originTip: '该概念的策展途径',
         add: '添加概念',
         addLabel: '设置标签',
@@ -3006,7 +3014,10 @@ export default {
         progress: '正在交叉链接…第 {done} 批，共 {total} 批',
         progressIdle: '正在交叉链接…正在读取仓库',
         done: '已在 {c} 个页面中添加 {n} 条链接。',
-        failed: '交叉链接失败：{msg}'
+        failed: '交叉链接失败：{msg}',
+        tally: '{f} 个批次失败 — 本次运行中有 {u} 个概念没有链接。',
+        resumed: '已续跑 — {total} 个批次中已有 {done} 个完成。',
+        reasked: '{n} 个批次被重新询问 — 运行期间仓库发生了变化。'
       },
       action: {
         suggestLinks: '建议链接',
@@ -3029,6 +3040,8 @@ export default {
         keepHint: '保留一份——删除其余。'
       },
       wireDone: '已将 {n} 个页面链接到“{hub}”。',
+      wireAlias: '使用现有页面“{hub}”作为来源页 — 已链接另外 {n} 个页面。',
+      wireNothing: '无需链接 — 每个引用页都已链接到“{hub}”。',
       wireCreated: '已创建 Sources 页面并链接 {n} 个页面。',
       mergedPages: '{n} 个页面',
       preview: {
@@ -3220,7 +3233,49 @@ export default {
         head: '头向量',
         test: '测试',
         suites: '测试集与分析',
-        ragas: 'RAGAS 基准测试'
+        ragas: 'RAGAS 基准测试',
+        contexts: '评估上下文'
+      },
+      contexts: {
+        catalogue: '评估上下文',
+        catalogueHint:
+          '上下文是一个有名称的主体：一组组成员关系，解析一次后即冻结。为某个上下文生成的测试套件，只在该上下文范围内度量，绝不度量整个部署。',
+        empty: '还没有评估上下文。在下方创建一个——它就是范围化评估所度量的范围。',
+        version: 'v{n}',
+        open: '开放上下文',
+        memberships: '{n} 个成员关系',
+        repos: '{n} 个仓库',
+        hash: '集合 {h}',
+        refresh: '刷新',
+        compose: '创建上下文',
+        name: '名称',
+        namePlaceholder: '例如：部委 A 的读者',
+        addMembership: '添加成员关系（一个组）',
+        groupPlaceholder: '搜索域中的组…',
+        groupSearch: '搜索组…',
+        noGroups: '没有匹配的组',
+        remove: '移除 {n}',
+        grants: '{n} 项授权',
+        members: '{n} 名成员',
+        membersTruncated: '{n}+ 位成员 — 读取已封顶',
+        noMemberships: '尚无成员关系——没有成员关系时，上下文解析为整个部署（开放上下文）。',
+        preview: '预览其覆盖范围',
+        previewRepos: '覆盖',
+        unreadable: '无法读取以下成员关系：{list}',
+        create: '创建上下文',
+        created: '上下文已创建并冻结。',
+        refreshed: '上下文已重新解析。',
+        pickerLabel: '评估上下文',
+        pickerNone: '无上下文——整个部署',
+        reposShort: '个仓库',
+        edit: 'Edit',
+        delete: 'Delete',
+        save: 'Save the changes',
+        cancelEdit: 'Cancel',
+        editing: '正在编辑 {name} — 保存时会重新解析并集并提升版本号。',
+        updated: '上下文已更新并重新解析。',
+        deleted: '上下文已删除。',
+        grantsUnknown: 'grants unknown'
       },
       head: {
         dim: '维度',
@@ -3394,7 +3449,14 @@ export default {
         deleteConfirmBody: '此操作将永久删除该测试集及其运行历史，无法撤销。',
         deleteConfirm: '删除测试集',
         deleteCancel: '取消',
-        unnamedFallback: '未命名测试集'
+        unnamedFallback: '未命名测试集',
+        bindingOpen: '为整个部署生成——没有评估上下文',
+        binding: '在“{name}”（v{version} · {repos} 个仓库）范围内度量',
+        boundary: '范围边界',
+        boundaryHeld: '{held} 项守住',
+        boundaryBreached: '{n} 项被突破',
+        boundaryPartial: '（已测量 {measured}/{total}）',
+        boundaryNotMeasured: '范围边界：未度量'
       },
       error: {
         explain: '解释失败',
@@ -3465,7 +3527,36 @@ export default {
         colContent: '块内容'
       }
     },
+    opwait: {
+      title: '处理中…',
+      cancel: '取消',
+      ops: {
+        conceptList: '正在加载概念',
+        reposList: '正在加载仓库',
+        links: '正在加载链接',
+        ragas: '正在生成基准测试',
+        topicLinkStart: '正在启动主题关联'
+      }
+    },
     ragas: {
+      repos: {
+        reason: {
+          not_ingested: '尚未摄取 — 请发布并等待索引完成',
+          not_in_carrier: '不在此上下文的载体中'
+        },
+        note: {
+          no_head: '尚未构建向量头',
+          serving: '正在提供服务 — 请先撤回以获得稳定测量'
+        },
+        currentUnavailable: '当前仓库无法测量',
+        carrierDerived: '选择项跟随此上下文的载体（{n} 个仓库）。更改上下文会重新推导。',
+        currentOutOfCarrier: '此仓库不在所选上下文的载体中——测量将覆盖上下文未指明的语料库。',
+        carrierUnmeasurable: '此上下文的载体指明了一个无法测量的仓库——请发布它并让排空完成，或选择载体可测量的上下文。',
+        carrierEmpty: '此上下文的载体没有可测量的仓库——请发布它并让排空完成，或授予该上下文对服务中仓库的访问权限。'
+      },
+      grounding: {
+        note: '{kept}/{requested} 个问题已锚定语料 — {discarded} 个无法关联到被评测语料（重问 {rounds} 轮）'
+      },
       dropped: {
         note: '{requested} 个问题中生成了 {kept} 个 — 有 {dropped} 个无法生成',
         reason: {
@@ -3813,6 +3904,9 @@ export default {
       },
       results: {
         title: '基准测试结果',
+        attributionBy: '回答来源',
+        attributionOutside: '载体外接地：{pct}%',
+        attributionNoCarrier: '载体外接地：无评估上下文时不可测量',
         failing: '{n} 项失败',
         advisorHint: '{n} 个问题低于其指标阈值。运行顾问，将每个失败归因于某个流水线阶段并获取具体操作。',
         copy: '复制完整答案',

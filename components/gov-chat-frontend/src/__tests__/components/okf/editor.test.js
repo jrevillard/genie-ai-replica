@@ -372,6 +372,33 @@ describe('OkfConceptList — the tree-row split affordance', () => {
   });
 });
 
+describe('OkfConceptList — the tree-row rename affordance (#2231)', () => {
+  const rows = [
+    { concept_id: 'c-1', title: 'Page one', index_status: 'indexed' },
+    { concept_id: 'c-2', title: 'Page two', index_status: 'failed', is_index: true }
+  ];
+
+  it('offers the rename glyph on both root and child rows and emits the NODE', async () => {
+    // The NODE (not the split contract's bare id): the dialog displays
+    // title || concept_id while the curator types the new name.
+    const wrapper = mountWith(OkfConceptList, fakeStore(), { concepts: rows });
+    const renameButtons = wrapper.findAll('[data-test-id="okf-concept-rename"]');
+    expect(renameButtons).toHaveLength(2);
+    await renameButtons[0].trigger('click');
+    await renameButtons[1].trigger('click');
+    const emitted = wrapper.emitted('rename');
+    expect(emitted).toHaveLength(2);
+    expect(emitted[0][0]).toMatchObject({ concept_id: 'c-2', title: 'Page two' }); // the index ROOT
+    expect(emitted[1][0]).toMatchObject({ concept_id: 'c-1', title: 'Page one' }); // the child
+  });
+
+  it('hides the rename affordance on a read-only (serving) repo — the same gating as delete', () => {
+    const wrapper = mountWith(OkfConceptList, fakeStore(), { concepts: rows, readOnly: true });
+    expect(wrapper.findAll('[data-test-id="okf-concept-rename"]')).toHaveLength(0);
+    expect(wrapper.findAll('.okf-cl__action--danger')).toHaveLength(0); // the gate it shares
+  });
+});
+
 const OkfSplitPreviewModal = require('@/components/okf/editor/SplitPreviewModal.vue').default;
 const mockSplitPreviewSvc = require('@/services/repoOkfService').default.splitPreview;
 const mockSplitConceptSvc = require('@/services/repoOkfService').default.splitConcept;
@@ -565,6 +592,10 @@ jest.mock('@/services/repoOkfService', () => ({
   __esModule: true,
   default: {
     list: jest.fn().mockResolvedValue([]),
+    // #2193 — the dashboard poll's path: the CONDITIONAL list. It
+    // revalidates (a 304 commits nothing) instead of fetching the whole
+    // list every tick.
+    listConditional: jest.fn().mockResolvedValue({ notModified: true, items: [], validator: 'W/"v1"' }),
     get: jest.fn(),
     getMetrics: jest.fn(),
     // #1577 story 2 — the split dialog's client. Defaults answer a preview
@@ -620,7 +651,7 @@ describe('OkfStudioDashboard — building poll (the 11-hour ghost fix, 2026-09-0
     });
   }
 
-  it('polls the repo list UNCONDITIONALLY while mounted (P0-UX: no gates — cards project the fresh doc each tick)', async () => {
+  it('polls the repo list while mounted (P0-UX: no gates — cards project the fresh doc each tick)', async () => {
     const store = buildStore();
     store.commit('okf/upsertRepo', {
       repo_id: 'r-b',
@@ -631,22 +662,26 @@ describe('OkfStudioDashboard — building poll (the 11-hour ghost fix, 2026-09-0
     const wrapper = mount(OkfStudioDashboard, { global: { plugins: [store] } });
     await jest.advanceTimersByTimeAsync(0); // mounted() fetchRepos
     const repoOkfService = require('@/services/repoOkfService').default;
-    const afterMount = repoOkfService.list.mock.calls.length;
-    expect(afterMount).toBeGreaterThan(0);
-    await jest.advanceTimersByTimeAsync(5000); // tick 1
-    expect(repoOkfService.list.mock.calls.length).toBe(afterMount + 1);
-    await jest.advanceTimersByTimeAsync(5000); // tick 2
-    expect(repoOkfService.list.mock.calls.length).toBe(afterMount + 2);
-    // NO idle state: the poll never gates (David, 2026-09-08) — every
-    // tick fetches, so a transition to done/draining arrives on its own.
+    const afterMount = repoOkfService.listConditional.mock.calls.length;
+    expect(afterMount).toBe(0); // the mount loads; the POLL revalidates
+    // #2193 — the poll REVALIDATES every 20 s (the conditional list), so a
+    // quiet deployment costs a 304 and no commit — and a transition still
+    // arrives on its own.
+    await jest.advanceTimersByTimeAsync(20000); // tick 1
+    expect(repoOkfService.listConditional.mock.calls.length).toBe(afterMount + 1);
+    await jest.advanceTimersByTimeAsync(20000); // tick 2
+    expect(repoOkfService.listConditional.mock.calls.length).toBe(afterMount + 2);
+    // NO idle state: the poll never gates on the store's own freshness
+    // (David, 2026-09-08) — every tick revalidates, so a transition to
+    // done/draining arrives on its own.
     store.commit('okf/upsertRepo', {
       repo_id: 'r-b',
       name: 'Building Repo',
       lifecycle_state: 'register',
       conversion: { status: 'done', stage: 'done' }
     });
-    await jest.advanceTimersByTimeAsync(10000); // two more ticks
-    expect(repoOkfService.list.mock.calls.length).toBe(afterMount + 4);
+    await jest.advanceTimersByTimeAsync(40000); // two more ticks
+    expect(repoOkfService.listConditional.mock.calls.length).toBe(afterMount + 4);
     wrapper.unmount();
   });
 });

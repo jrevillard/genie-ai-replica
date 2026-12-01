@@ -530,6 +530,106 @@ describe('repository-service', () => {
       expect(db.query).toHaveBeenCalled();
     });
 
+    // #2193 + #2200 — the catalogue's VERSION.
+    //
+    // The dashboard's poll asks ONE question — "did the catalogue
+    // change?" — and the server answers it for the WHOLE authorised set:
+    // a marker over the (repo_id, _rev) pairs AND the per-repo concept
+    // counts, computed IN the database so nothing but the hash crosses
+    // the wire. The marker is the poll's VALIDATOR.
+    //
+    // The LIST never computes it: the wizard, the editor and the picker
+    // read the list too, and none of them reads a set-wide marker — they
+    // would pay a scan for a signal nobody asked for.
+    describe('the catalogue version (#2193 + #2200)', () => {
+      beforeEach(() => {
+        db.query.mockImplementation((q) => {
+          const text = q && q.query ? String(q.query) : '';
+          if (text.includes('SHA512')) return { all: async () => ['marker-hash'] };
+          return { all: async () => [] };
+        });
+      });
+
+      test('the marker is ONE query, computed in the database', async () => {
+        const result = await repoService.catalogueVersion({});
+        expect(result.catalogue_version).toBe('marker-hash');
+        expect(db.query).toHaveBeenCalledTimes(1);
+      });
+
+      test('the marker is the hash over the (repo_id, _rev) pairs', async () => {
+        await repoService.catalogueVersion({});
+        const text = String(db.query.mock.calls[0][0].query);
+        expect(text).toContain('SHA512');
+        expect(text).toContain('d.repo_id');
+        // The REVISION is what makes the marker move on a write: the scope
+        // carries it, and the hash is over IT. A marker over anything else
+        // (a timestamp, a name) would not move when a repository changes
+        // in place.
+        expect(text).toContain('rev: d._rev');
+        expect(text).toMatch(/CONCAT\(s\.repo_id, ':', s\.rev\)/);
+      });
+
+      test('the marker is DETERMINISTIC — the pairs are sorted, and the scope is the live set', async () => {
+        // Without the sort the hash depends on the order the database
+        // hands the rows back in: the same catalogue would hash
+        // differently on two consecutive reads, and the poll would never
+        // get its 304.
+        await repoService.catalogueVersion({});
+        const text = String(db.query.mock.calls[0][0].query);
+        expect(text).toContain('SORT d.repo_id');
+        expect(text).toContain('d.deleted_at == null');
+      });
+
+      test('the marker covers the COUNTS the body carries — the concept meta rows ride it', async () => {
+        // The list's body is a function of TWO collections: the repository
+        // documents AND the per-repo concept counts (concept_count,
+        // failed_count, indexing_pending). A concept's index_status
+        // flips when the drain indexes it, and NOTHING writes a
+        // repository document then — so a marker over the documents alone
+        // would certify a body whose counts had changed, and the card's
+        // counts would freeze for the whole drain.
+        await repoService.catalogueVersion({});
+        const arg = db.query.mock.calls[0][0];
+        const text = String(arg.query);
+        expect(text).toContain('index_status');
+        expect(text).toContain('COLLECT');
+        // The meta collection rides as a BIND VAR (arangojs renders a
+        // collection name as a parameter), so the assertion reads the
+        // collection the query asked for, not the query text.
+        expect(db.collection).toHaveBeenCalledWith('okf_concepts_meta');
+      });
+
+      test('the authorised set rides the marker query — the poll answers for the set it may read', async () => {
+        await repoService.catalogueVersion({ authz: new Set(['repoA', 'repoB']) });
+        const arg = db.query.mock.calls[0][0];
+        expect(String(arg.query)).toContain('IN @');
+        expect(JSON.stringify(arg.bindVars || {})).toContain('repoA');
+      });
+
+      test('an EMPTY authorised set certifies nothing — no marker and no query', async () => {
+        const result = await repoService.catalogueVersion({ authz: new Set() });
+        expect(result.catalogue_version).toBeNull();
+        expect(db.query).not.toHaveBeenCalled();
+      });
+
+      test("a wrong-typed authz is refused — the marker's scope is never open", async () => {
+        // The marker's scope IS the caller's reach: a wrong-typed authz
+        // must fail closed, never widen to the unrestricted catalogue
+        // (Story 6.1, G3). The rule is one shared definition (list,
+        // getById and the catalogue's version all take it) — the marker
+        // is the read that would leak, so it is pinned here.
+        await expect(repoService.catalogueVersion({ authz: ['repoA'] })).rejects.toMatchObject({
+          code: 'AUTHZ_TYPE_ERROR'
+        });
+      });
+
+      test('the LIST never computes the marker', async () => {
+        db.query.mockResolvedValue({ all: async () => [] });
+        await repoService.list({});
+        expect(String(db.query.mock.calls[0][0].query)).not.toContain('SHA512');
+      });
+    });
+
     test('400 on a malformed cursor', async () => {
       await expect(repoService.list({ cursor: '!!!not-base64!!!' })).rejects.toMatchObject({
         code: 'VALIDATION_ERROR',
@@ -943,6 +1043,149 @@ describe('list concept_count attach (David 2026-09-30 "0 topics")', () => {
   });
 });
 
+describe('list summary projection (#2191 — 5.2 MB → KB)', () => {
+  beforeEach(() => db._reset());
+
+  // The heavy inline payload a real repo doc carries (document rows, crawl
+  // seeds, artifacts) — the bytes that made 33 repos ship 5.2 MB on
+  // GET /okf/repos (measured 2026-11-26). frontmatter/head are CARD fields
+  // (KB-scale, store-fed editor surfaces read them); these three are not.
+  const HEAVY = {
+    documents: [{ file_id: 'f1', bytes: 999999 }],
+    crawl_seeds: ['a', 'b'],
+    artifacts: [{ name: 'a' }]
+  };
+  const seedRow = (id) => ({
+    repo_id: id,
+    name: `N-${id}`,
+    domain: 'social',
+    version: 'v3',
+    lifecycle_state: 'published',
+    created_at: '2026-11-01T00:00:00Z',
+    updated_at: '2026-11-02T00:00:00Z',
+    ingested_at: '2026-11-03T00:00:00Z',
+    ingested_version: 'v3',
+    ingested_graph_name: 'OKF_x_v1',
+    studio_step: null,
+    conversion: null,
+    rag_ingestion: { status: 'draining' },
+    rag_drain_active: false,
+    source_document: { url: 'https://x' },
+    source_documents: [{ url: 'https://x' }],
+    metrics: { a: 1 },
+    trust: null,
+    cloned_from: null,
+    frontmatter: { tags: ['x'] },
+    head: { version: 'v3', computed_at: 't' },
+    ...HEAVY,
+    _key: id
+  });
+
+  test('projection:summary ships the STORE-FED consumer contract — and never the heavy payload', async () => {
+    // Distinct answers per attach query (code review !1095: one shared
+    // COLLECT mock made concept_count pass incidentally — each attach now
+    // proves its own supply).
+    db.query.mockImplementation(async (query, bind) => {
+      const q = String(query || '');
+      // attachFailedCounts is the SAME query as attachIndexingPending modulo
+      // its bound status — disambiguate on the BIND PARAM, not the text.
+      if (q.includes('index_status') && bind && bind.st === 'failed') {
+        return { all: async () => [{ repo_id: 'r1', n: 1 }] };
+      }
+      if (q.includes('index_status')) return { all: async () => [{ repo_id: 'r1', n: 2 }] }; // indexing pending
+      if (q.includes('COLLECT repo_id')) return { all: async () => [{ repo_id: 'r1', n: 5 }] }; // concept count
+      return { all: async () => [seedRow('r1'), seedRow('r2')] };
+    });
+    const result = await repoService.list({ projection: 'summary' });
+    expect(result.items).toHaveLength(2);
+    const item = result.items[0];
+    // The consumer contract, pinned from the STORE-FED surfaces (dashboard
+    // r.* reads + okfRepoOps.isLabelsStale/isRedraining + wizard/editor
+    // provenance + the editor shell's frontmatter/head):
+    for (const k of [
+      'repo_id',
+      'name',
+      'domain',
+      'version',
+      'lifecycle_state',
+      'created_at',
+      'updated_at',
+      'ingested_at',
+      'ingested_version',
+      'ingested_graph_name',
+      'studio_step',
+      'conversion',
+      'rag_ingestion',
+      'rag_drain_active',
+      'source_document',
+      'source_documents',
+      'metrics',
+      'trust',
+      'cloned_from',
+      'frontmatter',
+      'head'
+    ]) {
+      expect(item).toHaveProperty(k);
+    }
+    // The heavy payload stays behind GET /:id:
+    expect(item).not.toHaveProperty('documents');
+    expect(item).not.toHaveProperty('crawl_seeds');
+    expect(item).not.toHaveProperty('artifacts');
+    // Each enrichment attaches from ITS OWN query:
+    expect(item.concept_count).toBe(5);
+    expect(item.indexing_pending).toBe(2);
+    expect(item.failed_count).toBe(1);
+  });
+
+  test('the summary projection runs IN THE QUERY — ArangoDB never ships the heavy docs (code review !1095)', async () => {
+    db.query.mockResolvedValue({ all: async () => [seedRow('r1')] });
+    await repoService.list({ projection: 'summary' });
+    const sent = String(db.query.mock.calls[0][0].query);
+    expect(sent).toContain('KEEP(d,');
+    expect(sent).not.toContain('RETURN d');
+  });
+
+  test('an unknown projection fails fast — it must not silently mean full doc', async () => {
+    await expect(repoService.list({ projection: 'summaries' })).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      status: 400
+    });
+  });
+
+  test('default (no projection) keeps the full doc — internal callers unchanged', async () => {
+    db.query.mockResolvedValue({ all: async () => [seedRow('r1')] });
+    const result = await repoService.list({});
+    expect(result.items[0]).toHaveProperty('documents');
+    expect(result.items[0]).toHaveProperty('frontmatter');
+  });
+
+  // #2202 — the AVAILABILITY verdict on the card. The panel MUST NOT
+  // re-derive it: the server is the authority (it is the one that refuses
+  // an unavailable pick), so the verdict travels with the row.
+  test('the summary card carries the availability verdict (#2202)', async () => {
+    db.query.mockResolvedValue({ all: async () => [seedRow('r1')] });
+    const result = await repoService.list({ projection: 'summary' });
+    const item = result.items[0];
+    expect(item.availability).toBeTruthy();
+    expect(item.availability.repo_id).toBe('r1');
+    // The seeded row carries a head WITHOUT a vector — the head was never
+    // built, so the repository is still MEASURABLE (the corpus build never
+    // reads the head) but the operator is told.
+    expect(item.availability.available).toBe(true);
+    expect(item.availability.reason).toBeNull();
+    expect(item.availability.note).toBe('no_head');
+  });
+
+  test('a drained repository with a BUILT head is available on the card (#2202)', async () => {
+    const row = seedRow('r1');
+    row.head = { version: 'v3', computed_at: 't', vector: [0.1, 0.2] };
+    db.query.mockResolvedValue({ all: async () => [row] });
+    const result = await repoService.list({ projection: 'summary' });
+    expect(result.items[0].availability.available).toBe(true);
+    expect(result.items[0].availability.reason).toBeNull();
+  });
+});
+
 describe('cloneRepository response concept_count (David 2026-09-30)', () => {
   beforeEach(() => {
     db._reset();
@@ -982,5 +1225,51 @@ describe('cloneRepository response concept_count (David 2026-09-30)', () => {
     const clone = await repoService.cloneRepository(src.repo_id, {}, ACTOR);
     expect(clone.copied_concepts).toBe(2);
     expect(clone.concept_count).toBe(2);
+  });
+});
+
+describe('summary head sub-projection + explicit conditional GET (#2191 live round)', () => {
+  beforeEach(() => db._reset());
+
+  test('summary head carries scalars + vector LENGTH — per_field and the raw vector never ship', async () => {
+    db.query.mockImplementation(async (query) => {
+      if (String(query || '').includes('COLLECT repo_id')) return { all: async () => [{ repo_id: 'r1', n: 3 }] };
+      return {
+        all: async () => [
+          {
+            repo_id: 'r1',
+            name: 'N',
+            domain: 'd',
+            created_at: 't',
+            head: {
+              version: 'v2',
+              computed_at: 'ct',
+              dim: 768,
+              vector: [0.1, 0.2, 0.3],
+              per_field: { title: [0.1, 0.2] }
+            },
+            _key: 'r1'
+          }
+        ]
+      };
+    });
+    const result = await repoService.list({ projection: 'summary' });
+    const h = result.items[0].head;
+    expect(h.version).toBe('v2');
+    expect(h.computed_at).toBe('ct');
+    expect(h.dim).toBe(768);
+    expect(h.vector).toBe(3); // length — truthy ⟺ a vector exists
+    expect(h).not.toHaveProperty('per_field');
+    expect(JSON.stringify(result.items[0]).length).toBeLessThan(2000);
+  });
+
+  test('a head without a vector reads falsy through the summary', async () => {
+    db.query.mockResolvedValue({
+      all: async () => [{ repo_id: 'r2', name: 'N', domain: 'd', created_at: 't', head: { version: 'v1' }, _key: 'r2' }]
+    });
+    const result = await repoService.list({ projection: 'summary' });
+    const h = result.items[0].head;
+    expect(h.version).toBe('v1');
+    expect(!h.vector).toBe(true); // the 'missing' gate stays honest
   });
 });

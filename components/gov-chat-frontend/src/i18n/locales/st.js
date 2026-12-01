@@ -2080,7 +2080,15 @@ export default {
         scanning: 'Scanning…',
         title: 'Tokiso e iketsang (frontmatter feela)'
       },
+      conceptRename: {
+        title: 'Fetosa faele',
+        body: 'E fetosa faele ya konsep le ID ya eona — lengwe-tengwe wo obe a latela lenane, senotlolo sa grafe le direkoto. Pele ya ho phatlalatla feela.',
+        newName: 'Lebitso le letjha la faele (ntle le .md)',
+        preview: 'ID e ncha ya konsep',
+        confirm: 'Fetosa'
+      },
       concepts: {
+        rename: 'Fetosa faele',
         originTip: 'Kamoo mohopolo ona o hlophisitsoeng kateng',
         add: 'Kenya maikutlo',
         addLabel: 'Beha label',
@@ -3110,7 +3118,10 @@ export default {
         progress: "Ho hokahanya ka har'a… dilihlopha {done} ho tse {total}",
         progressIdle: "Ho hokahanya ka har'a… ho bala repo",
         done: 'Dilink {n} tse kentsoeng ho maqephe {c}.',
-        failed: "Ho hokahanya ka har'a ho hlolehile: {msg}"
+        failed: "Ho hokahanya ka har'a ho hlolehile: {msg}",
+        tally: 'Dilihlopha {f} li hokotseha — melaeo {u} ha na lekane ho tsoha ena.',
+        resumed: 'E qapehela — {done} ho tse {total} dilihlopha li bile li qetile.',
+        reasked: '{n} sehlopha li ile qoqa ka mor’a — poloketo e fetohlehlehologa nako ea tshebetsa.'
       },
       action: {
         suggestLinks: 'Suggest links',
@@ -3133,6 +3144,10 @@ export default {
         keepHint: 'Boloka khopi e le nngwe — hlakola tse ling.'
       },
       wireDone: 'Maqephe {n} a hokahanntsoe ho "{hub}".',
+      wireAlias:
+        'Leqephe le seng le teng "{hub}" le sebelisoa e le leqephe la Mehlodi — maqephe a {n} a ile a hokahanngwa.',
+      wireNothing:
+        'Ha ho na le hokahanya — leqephe le leng le le leng le etsang litšoanepe le se le hokahantse le "{hub}".',
       wireCreated: 'Leqephe la Mehlodi le thehilwe mme maqephe {n} a hokahanntsoe.',
       mergedPages: '{n} pages',
       preview: {
@@ -3332,7 +3347,51 @@ export default {
         head: 'Head',
         test: 'Test',
         suites: 'Suites & analytics',
-        ragas: 'Ditekanyo tsa RAGAS'
+        ragas: 'Ditekanyo tsa RAGAS',
+        contexts: 'Evaluation contexts'
+      },
+      contexts: {
+        catalogue: 'Evaluation contexts',
+        catalogueHint:
+          'Tikollo ke moemeli ea nang le lebitso: sehlopha sa bomamelistene ba sehlopha, se rarollwang hang ebe se a tsoka. Suite e entsoeng bakeng sa tikollo e lekanya holim’a tikollo eo — eseng holim’a tsamaiso eohle.',
+        empty:
+          'Ha ho ea tikollo ea tlhatlhobo hajoale. Etsa e le nngoe ka tlase — ke eona moeli eo tlhatlhobo ea moeli e lekang ho eona.',
+        version: 'v{n}',
+        open: 'open context',
+        memberships: '{n} membership(s)',
+        repos: '{n} repository(ies)',
+        hash: 'set {h}',
+        refresh: 'Refresh',
+        compose: 'Compose a context',
+        name: 'Name',
+        namePlaceholder: 'e.g. ministry-a readers',
+        addMembership: 'Eketsa bomamelistene (sehlopha)',
+        groupPlaceholder: 'Search the realm groups…',
+        groupSearch: 'Search groups…',
+        noGroups: 'No group matches',
+        remove: 'Remove {n}',
+        grants: '{n} grant(s)',
+        members: '{n} member(s)',
+        membersTruncated: '{n}+ litho — ho koaletsoa ho bala',
+        noMemberships:
+          'Ha ho bomamelistene hajoale — ntle le eona, tikollo e rarolla ho tsamaiso eohle (tikollo ea buloang).',
+        preview: 'Bonahatsa pele hore e fihla kae',
+        previewRepos: 'Reaches',
+        unreadable: 'Bomamelistene tsena ha boa ka ho baloa: {list}',
+        create: 'Create the context',
+        created: 'Tikollo e entsoe e be e tsokile.',
+        refreshed: 'Tikollo e rarollotsoe hape.',
+        pickerLabel: 'Evaluation context',
+        pickerNone: 'Ha ho tikollo — tsamaiso eohle',
+        reposShort: 'repos',
+        edit: 'Edit',
+        delete: 'Delete',
+        save: 'Save the changes',
+        cancelEdit: 'Cancel',
+        editing: 'E ntse e lokisa {name} — ho boloka ho rarolla kopano hape le ho eketsa version.',
+        updated: 'Tikollo e ntjhafaditswe e rarollotsoe hape.',
+        deleted: 'Tikollo e tlositsoe.',
+        grantsUnknown: 'grants unknown'
       },
       head: {
         dim: 'Dimensions',
@@ -3519,7 +3578,14 @@ export default {
         deleteConfirmBody: 'Sena se tlosa suite le histori ea eona ea litšamaiso ka ho sa feleng. Ha se ka etsolloa.',
         deleteConfirm: 'Tlosa li-suite',
         deleteCancel: 'Khutlisa',
-        unnamedFallback: 'li-suite tse se nang bitso'
+        unnamedFallback: 'li-suite tse se nang bitso',
+        bindingOpen: 'E entsoe bakeng sa tsamaiso — ntle le tikollo ea tlhatlhobo',
+        binding: 'E lekantsoe holim’a “{name}” (v{version} · lipolokelo {repos})',
+        boundary: 'Scope boundary',
+        boundaryHeld: '{held} held',
+        boundaryBreached: '{n} breached',
+        boundaryPartial: '(e lekantsoe {measured} ea {total})',
+        boundaryNotMeasured: 'Moeli oa wigo: o sa lekantsoa'
       },
       error: {
         explain: 'Tlhaloso e hlolehile',
@@ -3596,7 +3662,40 @@ export default {
         colContent: 'Tsa kahare tsa phisege'
       }
     },
+    opwait: {
+      title: 'Ho sebetsa…',
+      cancel: 'Khansela',
+      ops: {
+        conceptList: 'Ho kenya maikutlo',
+        reposList: 'Ho kenya li-repositories',
+        links: 'Ho kenya lihokelo',
+        ragas: 'Ho etsa benchmark',
+        topicLinkStart: 'Ho qala ho hokahanya lihlooho'
+      }
+    },
     ragas: {
+      repos: {
+        reason: {
+          not_ingested: 'Ha ho ingest — phatlalisa mme o lumise hore ho qeta',
+          not_in_carrier: 'Ha letho la carrier la context ena'
+        },
+        note: {
+          no_head: 'Ha ho vector head',
+          serving: 'E sebetsa — ehlula esemepe bakeng sa tekamiso e tshebang'
+        },
+        currentUnavailable: 'Se khabane ea pele ha e sa lekoloa',
+        carrierDerived:
+          'Khetang le boela bo batho ba mokheh ea pele ({n} lisebelisoa). Ho fetola mokheh ho boetla bo qala bocha.',
+        currentOutOfCarrier:
+          'Lisebelisoa sena ha se letho la carrier la mokheh ea khahlisitseng — ho lekola ho sheba bokaholimo bo mokheh ea sa bue.',
+        carrierUnmeasurable:
+          'Carrier ya mokheh ea pele e bile lisebelisoa tse ntle le ho lekoloa — phatlalisa mme o lumise hore ho qeta, kapa kgetha mokheh o nang le carrier e ka sebetsang.',
+        carrierEmpty:
+          'Carrier ya mokheh ea pele ha ho na le lisebelisoa tse khahlisoang — phatlalisa mme o lumise hore ho qeta, kapa fana mokheh ea pele monyetla o fihlela lisebelisoa se sebetsang.'
+      },
+      grounding: {
+        note: 'dipotseko {kept} ho tse {requested} li kwalehile — {discarded} ea ka ke ea hokahana le corpus eo e neng e hlajoa ({rounds} dikou tsa kopo hape)'
+      },
       dropped: {
         note: '{kept} ho {requested} — {dropped} ha ka etsohleha ho hlaha',
         reason: {
@@ -3953,6 +4052,9 @@ export default {
       },
       results: {
         title: 'Litseo tsa tekanyo',
+        attributionBy: 'E arabetsoe ke',
+        attributionOutside: 'E thehiloeng ka ntle ea carrier: {pct}%',
+        attributionNoCarrier: 'Thehiso ea ka ntle ea carrier: e sa lekane ho ea nyolla ntle le tikollo ea tlhatlhobo',
         failing: '{n} li hlolehile',
         advisorHint:
           'Lipotso {n} li ka tlase ho meelo ea tsona ea metriki. Matha moeletsi ho beha ho hloleha ho mohala oa pipeline le ho fumana liketso tse sebetsang.',

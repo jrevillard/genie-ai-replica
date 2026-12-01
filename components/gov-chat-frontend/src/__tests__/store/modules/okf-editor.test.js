@@ -21,6 +21,7 @@ const mockPatchBody = jest.fn();
 const mockResplit = jest.fn();
 const mockAutocorrect = jest.fn();
 const mockSplitConcept = jest.fn();
+const mockRenameConcept = jest.fn();
 const mockSplitPreview = jest.fn();
 
 jest.mock('@/services/conceptService', () => ({
@@ -39,6 +40,7 @@ jest.mock('@/services/repoOkfService', () => ({
     patchConceptBody: (...a) => mockPatchBody(...a),
     resplit: (...a) => mockResplit(...a),
     splitConcept: (...a) => mockSplitConcept(...a),
+    renameConcept: (...a) => mockRenameConcept(...a),
     splitPreview: (...a) => mockSplitPreview(...a),
     autocorrect: (...a) => mockAutocorrect(...a),
     list: (...a) => mockList(...a),
@@ -101,8 +103,9 @@ describe('okf store — editor actions (Story #978)', () => {
       expect(store.state.okf.editor.selectedConceptId).toBeNull();
       expect(store.getters['okf/conceptsByRepo']('r-1')).toHaveLength(2);
       // NON-BLOCKING LOAD: the fetch pages the server (legacy array response
-      // is still accepted and committed in one piece).
-      expect(mockListForRepo).toHaveBeenCalledWith('r-1', { limit: 200, offset: 0 });
+      // is still accepted and committed in one piece). #2188: every page rides
+      // the crawl's AbortSignal.
+      expect(mockListForRepo).toHaveBeenCalledWith('r-1', { limit: 200, offset: 0, signal: expect.any(AbortSignal) });
     });
 
     it('stores an empty list on fetch failure (never throws)', async () => {
@@ -171,7 +174,11 @@ describe('okf store — editor actions (Story #978)', () => {
       const result = await store.dispatch('okf/fetchConcepts', 'r-1');
       expect(result.ok).toBe(true);
       expect(mockListForRepo).toHaveBeenCalledTimes(2); // offsets 0 and 200
-      expect(mockListForRepo).toHaveBeenNthCalledWith(2, 'r-1', { limit: 200, offset: 200 });
+      expect(mockListForRepo).toHaveBeenNthCalledWith(2, 'r-1', {
+        limit: 200,
+        offset: 200,
+        signal: expect.any(AbortSignal)
+      });
       expect(store.getters['okf/conceptsByRepo']('r-1')).toHaveLength(350);
       // Mid-flight the bar carried REAL counts (done=200 of 350 after page 1).
       expect(midProgress).toEqual({ repoId: 'r-1', done: 200, total: 350 });
@@ -398,6 +405,52 @@ describe('okf store — editor actions (Story #978)', () => {
       const result = await store.dispatch('okf/splitConcept', { repoId: 'r-1' });
       expect(result).toMatchObject({ ok: false, code: 'VALIDATION_ERROR' });
       expect(mockSplitConcept).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('renameConcept (#2231)', () => {
+    it('renames and refreshes the concept list — the ids are row identity', async () => {
+      mockRenameConcept.mockResolvedValue({ ok: true });
+      mockListForRepo.mockResolvedValueOnce(CONCEPTS);
+      const store = buildStore();
+      const result = await store.dispatch('okf/renameConcept', {
+        repoId: 'r-1',
+        conceptId: 'c-1',
+        newName: 'Renamed'
+      });
+      expect(result).toMatchObject({ ok: true });
+      expect(mockRenameConcept).toHaveBeenCalledWith('r-1', 'c-1', 'Renamed');
+      // the refresh rides the REAL fetch path (string repoId — the paging
+      // crawl and its staleness guard key on it)
+      expect(mockListForRepo).toHaveBeenCalled();
+      expect(mockListForRepo.mock.calls[0][0]).toBe('r-1');
+    });
+
+    it('surfaces a collision refusal without throwing, with the server code and message', async () => {
+      mockRenameConcept.mockRejectedValue({
+        status: 409,
+        data: { error: 'CONCEPT_ID_COLLISION', message: 'another concept already uses this id' },
+        message: 'another concept already uses this id'
+      });
+      const store = buildStore();
+      const result = await store.dispatch('okf/renameConcept', {
+        repoId: 'r-1',
+        conceptId: 'c-1',
+        newName: 'Renamed'
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        code: 'CONCEPT_ID_COLLISION',
+        message: 'another concept already uses this id'
+      });
+      expect(mockListForRepo).not.toHaveBeenCalled(); // a refusal refetches nothing
+    });
+
+    it('validation guards a missing newName', async () => {
+      const store = buildStore();
+      const result = await store.dispatch('okf/renameConcept', { repoId: 'r-1', conceptId: 'c-1' });
+      expect(result).toMatchObject({ ok: false, code: 'VALIDATION_ERROR' });
+      expect(mockRenameConcept).not.toHaveBeenCalled();
     });
   });
 

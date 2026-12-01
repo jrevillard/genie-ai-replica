@@ -1,0 +1,9 @@
+flowchart LR
+ U["User<br/>…and book it"]:::channel --> B["Application<br/>backend"]:::core --> R["Agent run<br/>list_slots"]:::core
+ R --> P["Pause"]:::option
+ P --> C["Card<br/>Tue 10:00 · Thu 14:30"]:::channel --> U
+ U -.-> D["Resume<br/>Tuesday 10:00"]:::core
+ D --> X["book_slot<br/>once"]:::core --> V["get_appointment<br/>read back"]:::data --> U
+ class U,B,R step0
+ class P,C step1
+ class D,X,V step2

@@ -2074,7 +2074,15 @@ export default {
         scanning: 'Memindai…',
         title: 'Koreksi otomatis (khusus frontmatter)'
       },
+      conceptRename: {
+        title: 'Ganti nama berkas',
+        body: 'Mengganti nama berkas konsep dan id-nya — setiap tautan, kunci graf, dan log mengikuti. Hanya sebelum publikasi.',
+        newName: 'Nama berkas baru (tanpa .md)',
+        preview: 'Id konsep baru',
+        confirm: 'Ganti nama'
+      },
       concepts: {
+        rename: 'Ganti nama berkas',
         originTip: 'Bagaimana konsep ini dikurasi',
         add: 'Tambah konsep',
         addLabel: 'Tetapkan label',
@@ -3097,7 +3105,10 @@ export default {
         progress: 'Menaut silang… {done} dari {total} batch',
         progressIdle: 'Menaut silang… membaca repositori',
         done: '{n} tautan ditambahkan di {c} halaman.',
-        failed: 'Penautan silang gagal: {msg}'
+        failed: 'Penautan silang gagal: {msg}',
+        tally: '{f} batch gagal — {u} konsep tidak punya tautan dari proses ini.',
+        resumed: 'Dilanjutkan — {done} dari {total} batch sudah selesai.',
+        reasked: '{n} batch ditanyakan lagi — repositori berubah selama proses berjalan.'
       },
       action: {
         suggestLinks: 'Suggest links',
@@ -3120,6 +3131,8 @@ export default {
         keepHint: 'Simpan satu salinan — hapus sisanya.'
       },
       wireDone: '{n} halaman ditautkan ke "{hub}".',
+      wireAlias: 'Halaman yang ada "{hub}" digunakan sebagai halaman Sumber — {n} halaman lain ditautkan.',
+      wireNothing: 'Tidak ada yang perlu ditautkan — setiap halaman berkutip sudah menaut ke "{hub}".',
       wireCreated: 'Halaman Sumber dibuat dan {n} halaman ditautkan.',
       mergedPages: '{n} pages',
       preview: {
@@ -3319,7 +3332,50 @@ export default {
         head: 'Head',
         test: 'Test',
         suites: 'Suites & analytics',
-        ragas: 'Tolok ukur RAGAS'
+        ragas: 'Tolok ukur RAGAS',
+        contexts: 'Evaluation contexts'
+      },
+      contexts: {
+        catalogue: 'Evaluation contexts',
+        catalogueHint:
+          'Konteks adalah prinsipal bernama: sekumpulan keanggotaan grup, diselesaikan sekali lalu dibekukan. Suite yang dibuat untuk sebuah konteks diukur atas konteks itu — bukan atas seluruh deployment.',
+        empty: 'Belum ada konteks evaluasi. Susun satu di bawah — itulah cakupan pengukuran evaluasi terlingkup.',
+        version: 'v{n}',
+        open: 'open context',
+        memberships: '{n} membership(s)',
+        repos: '{n} repository(ies)',
+        hash: 'set {h}',
+        refresh: 'Refresh',
+        compose: 'Compose a context',
+        name: 'Name',
+        namePlaceholder: 'e.g. ministry-a readers',
+        addMembership: 'Tambahkan keanggotaan (sebuah grup)',
+        groupPlaceholder: 'Search the realm groups…',
+        groupSearch: 'Search groups…',
+        noGroups: 'No group matches',
+        remove: 'Remove {n}',
+        grants: '{n} grant(s)',
+        members: '{n} member(s)',
+        membersTruncated: '{n}+ anggota — pembacaan dibatasi',
+        noMemberships:
+          'Belum ada keanggotaan — tanpa keanggotaan apa pun, konteks menyelesaikan ke seluruh deployment (konteks terbuka).',
+        preview: 'Pratinjau jangkauannya',
+        previewRepos: 'Reaches',
+        unreadable: 'Keanggotaan berikut tidak dapat dibaca: {list}',
+        create: 'Create the context',
+        created: 'Konteks telah dibuat dan dibekukan.',
+        refreshed: 'Konteks telah diselesaikan ulang.',
+        pickerLabel: 'Evaluation context',
+        pickerNone: 'Tanpa konteks — seluruh deployment',
+        reposShort: 'repos',
+        edit: 'Edit',
+        delete: 'Delete',
+        save: 'Save the changes',
+        cancelEdit: 'Cancel',
+        editing: 'Menyunting {name} — menyimpan me-resolve ulang gabungan dan menaikkan versi.',
+        updated: 'Konteks diperbarui dan di-resolve ulang.',
+        deleted: 'Konteks dihapus.',
+        grantsUnknown: 'grants unknown'
       },
       head: {
         dim: 'Dimensions',
@@ -3504,7 +3560,14 @@ export default {
         deleteConfirmBody: 'Ini menghapus suite beserta riwayat eksekusinya secara permanen. Tidak dapat dibatalkan.',
         deleteConfirm: 'Hapus suite',
         deleteCancel: 'Batal',
-        unnamedFallback: 'suite tanpa nama'
+        unnamedFallback: 'suite tanpa nama',
+        bindingOpen: 'Dibuat untuk deployment — tanpa konteks evaluasi',
+        binding: 'Diukur atas “{name}” (v{version} · {repos} repositori)',
+        boundary: 'Scope boundary',
+        boundaryHeld: '{held} held',
+        boundaryBreached: '{n} breached',
+        boundaryPartial: '({measured} dari {total} terukur)',
+        boundaryNotMeasured: 'Batas cakupan: tidak diukur'
       },
       error: {
         explain: 'Penjelasan gagal',
@@ -3578,7 +3641,40 @@ export default {
         colContent: 'Isi potongan'
       }
     },
+    opwait: {
+      title: 'Sedang bekerja…',
+      cancel: 'Batal',
+      ops: {
+        conceptList: 'Memuat konsep',
+        reposList: 'Memuat repositori',
+        links: 'Memuat tautan',
+        ragas: 'Menghasilkan benchmark',
+        topicLinkStart: 'Memulai penautan topik'
+      }
+    },
     ragas: {
+      repos: {
+        reason: {
+          not_ingested: 'Belum diindeks — terbitkan dan biarkan prosesnya selesai',
+          not_in_carrier: 'Bukan bagian dari carrier konteks ini'
+        },
+        note: {
+          no_head: 'Belum ada head vektor',
+          serving: 'Sedang melayani — tarik dulu untuk pengukuran yang stabil'
+        },
+        currentUnavailable: 'Repositori saat ini tidak dapat diukur',
+        carrierDerived:
+          'Pilihan mengikuti pembawa konteks ini ({n} repositori). Mengubah konteks akan menghitung ulang.',
+        currentOutOfCarrier:
+          'Repositori ini tidak ada dalam pembawa konteks yang dipilih — pengukuran akan mencakup korpus yang tidak disebut konteks tersebut.',
+        carrierUnmeasurable:
+          'Pembawa konteks ini menamai repositori yang tidak dapat diukur — terbitkan dan biarkan drain selesai, atau pilih konteks dengan pembawa yang dapat diukur.',
+        carrierEmpty:
+          'Pembawa konteks ini tidak memiliki repositori yang dapat diukur — terbitkan dan biarkan drain selesai, atau beri konteks akses ke repositori yang melayani.'
+      },
+      grounding: {
+        note: '{kept} dari {requested} pertanyaan ditanamkan — {discarded} tidak dapat dikaitkan ke korpus yang dievaluasi (minta ulang {rounds} putaran)'
+      },
       dropped: {
         note: '{kept} dari {requested} pertanyaan — {dropped} tidak dapat dibuat',
         reason: {
@@ -3937,6 +4033,9 @@ export default {
       },
       results: {
         title: 'Hasil tolok ukur',
+        attributionBy: 'Dijawab oleh',
+        attributionOutside: 'Diattributkan di luar carrier: {pct}%',
+        attributionNoCarrier: 'Atribusi di luar carrier: tidak terukur tanpa konteks evaluasi',
         failing: '{n} gagal',
         advisorHint:
           '{n} pertanyaan berada di bawah ambang metriknya. Jalankan penasihat untuk mengatribusikan setiap kegagalan ke tahap pipeline dan mendapatkan tindakan konkret.',

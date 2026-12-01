@@ -95,7 +95,11 @@ beforeEach(() => {
     repo_id: rid,
     name: rid === 'me' ? 'Agri' : 'Legal',
     version: 3,
-    head: { version: 42 }
+    // #2202 — a corpus member is a DRAINED repository with a BUILT head: the
+    // availability gate refuses the others (not_ingested / no_head).
+    ingested_version: 3,
+    ingested_at: '2026-11-01T00:00:00.000Z',
+    head: { version: 42, vector: [0.1, 0.2] }
   }));
   frontmatterService.teiEmbed.mockResolvedValue([[0.1, 0.2, 0.3]]);
   frontmatterService.vllmChatCompletions.mockResolvedValue(
@@ -308,6 +312,69 @@ describe('beginSuiteGeneration / getSuite', () => {
     // deployment default) plus the resolved judge that generated it.
     expect(doc.payload.judge_pick).toEqual({ config_key: null, model: null });
     expect(doc.payload.judge).toMatchObject({ source: expect.stringMatching(/^(env|builtin-default)$/), config: null });
+  });
+
+  // #2202 — the AVAILABILITY gate. The corpus build SKIPS a repository with
+  // no chunks (`if (!total) continue;`), so a pick that was never drained used
+  // to vanish from the measurement SILENTLY: the suite was minted over a
+  // smaller corpus than the operator named, and the shortfall surfaced later
+  // as a coverage number nobody asked for. The refusal names the repository
+  // and the reason, and it happens BEFORE any suite doc exists.
+  describe('#2202 — the availability gate', () => {
+    it('refuses a pick that was never drained (409, before any suite doc)', async () => {
+      repositoryService.getById.mockImplementation(async (rid) => ({
+        _key: rid,
+        repo_id: rid,
+        name: 'Never drained',
+        version: 3
+        // no ingested_version / ingested_at → not_ingested
+      }));
+      await expect(svc.beginSuiteGeneration('me', { repo_ids: ['me'] }, {})).rejects.toMatchObject({
+        code: 'RAGAS_REPO_UNAVAILABLE',
+        status: 409
+      });
+      expect(global.fetch).not.toHaveBeenCalled();
+      expect(Object.keys(__mockDb._stores.okf_head_test_runs || {})).toHaveLength(0);
+    });
+
+    it('does NOT refuse a pick whose vectorized head was never built — it is a note', async () => {
+      // The head is built BEST-EFFORT at publish (a TEI outage must not
+      // block the publish) and the corpus build never reads it, so a
+      // headless repository still has a buildable corpus. Refusing here
+      // would block a generation the system CAN do; the operator is told
+      // instead (the retriever cannot route what it cannot head).
+      repositoryService.getById.mockImplementation(async (rid) => ({
+        _key: rid,
+        repo_id: rid,
+        name: 'No head',
+        version: 3,
+        ingested_version: 3,
+        ingested_at: '2026-11-01T00:00:00.000Z',
+        head: { version: 42 } // no vector → a no_head NOTE
+      }));
+      const begun = await svc.beginSuiteGeneration('me', { repo_ids: ['me'], testset_size: 1 }, {});
+      await begun.done;
+      expect(begun.suite_key).toBeTruthy();
+    });
+
+    it('the refusal NAMES the repository and its reason', async () => {
+      repositoryService.getById.mockImplementation(async (rid) => ({
+        _key: rid,
+        repo_id: rid,
+        name: 'Never drained',
+        version: 3
+      }));
+      await expect(svc.beginSuiteGeneration('me', { repo_ids: ['me'] }, {})).rejects.toThrow(/Never drained/);
+      await expect(svc.beginSuiteGeneration('me', { repo_ids: ['me'] }, {})).rejects.toThrow(/not_ingested/);
+    });
+
+    it('a SERVING pick is NOT refused — it is a note (measuring the live corpus is the point)', async () => {
+      // The default fixture is a serving repo (drained + a built head +
+      // published): the gate must let it through.
+      const begun = await svc.beginSuiteGeneration('me', { repo_ids: ['me'], testset_size: 1 }, {});
+      await begun.done;
+      expect(begun.suite_key).toBeTruthy();
+    });
   });
 
   it('the IN-FLIGHT generation names the judge it is using (2026-10-21)', async () => {
@@ -1245,6 +1312,98 @@ describe('explain', () => {
     } finally {
       frontmatterService.vllmChatCompletions.mockImplementation(baseLlm);
     }
+  });
+
+  // Live 2026-11-25 (David's explain click): the panel held a run from the
+  // OLD suite after a regenerate, the POST accepted the impossible pairing,
+  // the async job died writing NOTHING, and the poll then hammered
+  // "no explain found" for minutes. Two contracts pin the cure.
+  it('refuses an explain whose run belongs to ANOTHER suite — synchronously, at the POST', async () => {
+    const a = await makeSuiteWithRun();
+    const b = await svc.beginSuiteGeneration('me', { testset_size: 1 }, {});
+    await b.done;
+    await expect(svc.beginExplainFailures('me', b.suite_key, { run_key: a.run_key }, {})).rejects.toMatchObject({
+      code: 'RUN_NOT_FOUND',
+      status: 404
+    });
+  });
+
+  it('a failed explain leaves a TERMINAL failed doc — the poll answers, it never hangs on nothing', async () => {
+    const { suite_key, run_key } = await makeSuiteWithRun();
+    // Fail the job at its LAST step (the finished doc's write): the advisor
+    // degrading is a HANDLED outcome, so the failure must come from
+    // somewhere the flow does not catch. The poisoned replace is that
+    // place — and the placeholder written by the begin is what the poll
+    // then reads as terminal.
+    const col = __mockDb.collection('okf_head_test_runs');
+    col.replace.mockRejectedValueOnce(new Error('db exploded mid-explain'));
+    const begun = await svc.beginExplainFailures('me', suite_key, { run_key }, {});
+    await begun.done.catch(() => {}); // the job fails
+    const doc = await svc.getExplainFailures('me', suite_key, run_key);
+    expect(doc.status).toBe('failed');
+    expect(doc.error && doc.error.code).toBe('EXPLAIN_FAILED');
+    expect(doc.error.message).toContain('db exploded mid-explain');
+  });
+
+  it('a TRANSIENT fault reading the run surfaces as the fault it is — not a 404 RUN_NOT_FOUND', async () => {
+    const { suite_key, run_key } = await makeSuiteWithRun();
+    // The run read faults at the transport layer (not absence): the pairing
+    // validation must NOT translate that into "run not found", which would
+    // send the operator re-running a long suite for the wrong reason.
+    const stores = __mockDb._stores['okf_head_test_runs'];
+    __mockDb.collection('okf_head_test_runs').document.mockImplementation(async (k) => {
+      if (k === run_key) throw new Error('gateway flap mid-read');
+      const d = stores[k];
+      if (!d) {
+        const e = new Error('not found');
+        e.code = 404;
+        e.errorNum = 1204;
+        throw e;
+      }
+      return { ...d };
+    });
+    const err = await svc.beginExplainFailures('me', suite_key, { run_key }, {}).catch((e) => e);
+    expect(err.message).toBe('gateway flap mid-read');
+    expect(err.code).not.toBe('RUN_NOT_FOUND');
+    expect(err.status).not.toBe(404);
+  });
+
+  it('a RUNNING explain doc older than the horizon reads as FAILED — a crash mid-explain never polls forever', async () => {
+    const { suite_key, run_key } = await makeSuiteWithRun();
+    __mockDb._stores['okf_head_test_runs']['rx-stale-1'] = {
+      _key: 'rx-stale-1',
+      repo_id: 'me',
+      suite_key,
+      kind: 'ragas_explain',
+      status: 'running',
+      created_at: new Date(Date.now() - 20 * 60 * 1000).toISOString(),
+      payload: { run_key }
+    };
+    const doc = await svc.getExplainFailures('me', suite_key, run_key);
+    expect(doc.status).toBe('failed');
+    expect(doc.error && doc.error.code).toBe('EXPLAIN_INTERRUPTED');
+  });
+
+  it('the boot SWEEP repairs an orphaned running explain doc — storage heals once at restart', async () => {
+    const { suite_key, run_key } = await makeSuiteWithRun();
+    __mockDb._stores['okf_head_test_runs']['rx-orphan-1'] = {
+      _key: 'rx-orphan-1',
+      repo_id: 'me',
+      suite_key,
+      kind: 'ragas_explain',
+      status: 'running',
+      created_at: new Date().toISOString(),
+      payload: { run_key }
+    };
+    // The sweep asks two queries (ragas_run orphans, then ragas_explain
+    // orphans); the mock answers filtered queries with [] by default, so
+    // both are programmed: no run orphans, one explain orphan.
+    __mockDb.query.mockResolvedValueOnce({ all: async () => [] });
+    __mockDb.query.mockResolvedValueOnce({ all: async () => [{ _key: 'rx-orphan-1', suite_key }] });
+    await svc.sweepInterruptedRuns();
+    const healed = await __mockDb.collection('okf_head_test_runs').document('rx-orphan-1');
+    expect(healed.status).toBe('failed');
+    expect(healed.error && healed.error.code).toBe('EXPLAIN_INTERRUPTED');
   });
 
   // Live 2026-10-19 (verification run rr1792392548082): the reference chunk

@@ -372,6 +372,49 @@ beforeEach(() => {
   jest.useRealTimers();
 });
 
+// ─── #2227 — a scan completion invalidates the cached concept list ──────────
+//
+// A PII scan changes every concept's pii_state SERVER-side. The client
+// caches the rows, so after a scan completes the cached rows carry the
+// PRE-scan states — every consumer of conceptsByRepo (the publish banner,
+// the editor's concept list, the flagged-pages count) reads them.
+//
+// The invalidation fires on the TRANSITION, not on the state: a repository
+// seen already-scanned for the FIRST time must not throw away a list the
+// editor has just read.
+describe('the PII scan completion invalidates the cached concept list (#2227)', () => {
+  it("drops the repository's cached concepts when a scan completes", () => {
+    const store = buildStore(EDITOR_SEED());
+    expect(store.getters['okf/conceptsByRepo']('r1')).toHaveLength(1);
+
+    store.commit('okf/upsertRepo', { repo_id: 'r1', pii_scan_status: 'pending' });
+    expect(store.getters['okf/conceptsByRepo']('r1')).toHaveLength(1);
+
+    store.commit('okf/upsertRepo', {
+      repo_id: 'r1',
+      pii_scan_status: 'complete',
+      pii_scanned_at: '2026-11-30T00:00:00.000Z'
+    });
+    expect(store.getters['okf/conceptsByRepo']('r1')).toHaveLength(0);
+  });
+
+  it('an ORDINARY row update keeps the cached concepts (the poll runs every 20 s)', () => {
+    const store = buildStore(EDITOR_SEED());
+    store.commit('okf/upsertRepo', { repo_id: 'r1', pii_scan_status: 'complete', name: 'before' });
+    store.commit('okf/upsertRepo', { repo_id: 'r1', pii_scan_status: 'complete', name: 'after' });
+    expect(store.getters['okf/conceptsByRepo']('r1')).toHaveLength(1);
+  });
+
+  it('a repository seen already-scanned for the FIRST time keeps the cached concepts', () => {
+    // The editor reads the concepts, then the repos list arrives with the
+    // repository already scanned. That is not a completion — it is the first
+    // sighting — and it must not empty the list the editor is showing.
+    const store = buildStore(EDITOR_SEED());
+    store.commit('okf/upsertRepo', { repo_id: 'r1', pii_scan_status: 'complete' });
+    expect(store.getters['okf/conceptsByRepo']('r1')).toHaveLength(1);
+  });
+});
+
 // ─── wizard / dashboard actions ────────────────────────────────────────────
 describe('createFromCrawl + pollCrawlConversions', () => {
   it('upserts the repo, seeds the draft lane, registers the conversion and emits', async () => {

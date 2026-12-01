@@ -141,7 +141,12 @@ export default {
     // off-canvas and there is nothing to resize against; the
     // collapse gesture there is the mobile overlay's own tap.
     showLeftHandle() {
-      return this.viewportWidth >= SIDEBAR_INFLOW_MIN_WIDTH;
+      // #2233 — the handle renders at EVERY width: below the in-flow
+      // breakpoint the panel lives off-canvas and the handle is its ONLY
+      // opener (the drawer's own CSS turns it into the sheet's edge).
+      // Suppressing it below 1400 px made both sidebars unreachable —
+      // zooming the browser in hid them with nothing to bring them back.
+      return true;
     }
   },
   watch: {
@@ -363,7 +368,12 @@ export default {
 
     onLeftCollapsedChange(collapsed) {
       this.isSidebarOpen = !collapsed;
-      persistOpen('left', !collapsed);
+      // #2233 — below the in-flow breakpoint the open state is a VIEW
+      // state: persisting it here let a zoomed-in session rewrite the
+      // user's wide-viewport preference.
+      if (window.innerWidth >= SIDEBAR_INFLOW_MIN_WIDTH) {
+        persistOpen('left', !collapsed);
+      }
     },
 
     onLeftWidthChange(value) {
@@ -469,9 +479,15 @@ export default {
       // The threshold must match the CSS breakpoint in
       // SideBarComponent — if the two diverge, a resize leaves the
       // app in a state its CSS does not describe.
+      //
+      // #2233 — this close stays a VIEW default (the drawer must not
+      // cover the chat on a narrow first view) but it no longer
+      // PERSISTS: writing the stored preference here made zooming the
+      // browser in permanently flip the user's open/collapsed choice,
+      // and the handle (now rendered at every width) is the opener
+      // that makes the closed drawer reachable again.
       if (window.innerWidth < SIDEBAR_INFLOW_MIN_WIDTH && this.isSidebarOpen) {
         this.isSidebarOpen = false;
-        persistOpen('left', false);
       }
     }
   }

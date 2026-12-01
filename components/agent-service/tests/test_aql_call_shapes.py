@@ -51,8 +51,7 @@ def _modules_with_aql_doubles_without_self_assert(tests_dir: Path):
         # comment, or a docstring mention) without an actual call leaves the
         # module's doubles unguarded. Read the AST.
         calls_assert = any(
-            isinstance(node, ast.Call)
-            and getattr(node.func, "id", "") == "assert_module_aql_fakes_faithful"
+            isinstance(node, ast.Call) and getattr(node.func, "id", "") == "assert_module_aql_fakes_faithful"
             for node in ast.walk(tree)
         )
         if not calls_assert:
@@ -72,9 +71,7 @@ def test_every_suite_with_aql_doubles_self_asserts_faithfulness(tmp_path):
     # double and skips the assert is FLAGGED (the sweep works, not vacuous).
     synthetic = tmp_path / "test_unguarded.py"
     synthetic.write_text(
-        "class FakeDb:\n"
-        "    def execute(self, query, count=None, bind_vars=None):\n"
-        "        return []\n",
+        "class FakeDb:\n    def execute(self, query, count=None, bind_vars=None):\n        return []\n",
         encoding="utf-8",
     )
     flagged = _modules_with_aql_doubles_without_self_assert(synthetic.parent)

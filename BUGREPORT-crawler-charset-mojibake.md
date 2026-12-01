@@ -89,3 +89,29 @@ end at the same code; the running image now carries the fix and
 (the permanently damaged first mfa.gov.by crawl, the egress outage to
 .by sites) remain the standing TODO: re-crawl mfa.gov.by when the
 network path allows it.
+
+## Resolution completed (2026-12-01, ~05:15 UTC)
+
+Egress to mfa.gov.by recovered; the standing TODO is DONE. Re-crawl +
+repair executed against the live system:
+
+- Re-fetched all 105 crawl-page concepts from mfa.gov.by **inside the
+  document-repository container with the fixed decoder**
+  (`decodeHtmlBody` — server charset, here `windows-1251`), converting
+  with the exact `pageProcessor` pipeline (cheerio clean → main-content
+  → turndown, identical settings). 105/105 OK, 0 errors, 0 mojibake
+  markers, clean Cyrillic verified per body.
+- Rewrote the 105 concept **bodies** in `okf_concepts_meta` (repo
+  `mfa-gov-by-full-crawl` = `c738b39d-8b36-4120-a766-834b69b0487d`);
+  frontmatter/links/sources/titles untouched. Rows reset to
+  `index_status='parsed'`, repo drain armed (`rag_drain_active=true`).
+  One okf-server restart was needed to wake the claim lanes (worker
+  healthy after restart).
+- The ingest worker drained all 107 concepts (always-retract path
+  cleared the stale mojibake chunks, then re-embedded the corrected
+  markdown): final state `parsed=0, indexed=107, fails=0`. Graph now:
+  1131 SOURCE nodes, 3962 ENTITY nodes, 3855 embeddings — **0 mojibake
+  markers across ENTITY + SOURCE**. Drain disarmed afterwards.
+
+No code change involved in this step — pure data repair through the
+normal ingest pipeline.

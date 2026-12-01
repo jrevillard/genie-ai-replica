@@ -1298,6 +1298,15 @@ export default {
   min-width: 0;
   min-height: 0;
 }
+/* #2242 follow-up — inside a BOUNDED center pane (.okf-re__center scrolls
+   in the wizard embeds) flex children SHRINK to fit before the container
+   scrolls. The markdown editor's box shrank and its own overflow:hidden
+   clipped the preview pane: the toolbar stayed visible, the markdown
+   vanished, and the PII panel appeared right below the toolbar. Every
+   stacked block refuses to shrink — the container scrolls instead. */
+.okf-ce > * {
+  flex-shrink: 0;
+}
 .okf-ce__toolbar {
   display: flex;
   align-items: center;

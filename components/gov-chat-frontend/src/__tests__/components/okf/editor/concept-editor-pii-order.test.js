@@ -113,3 +113,16 @@ describe('ConceptEditor — the markdown sits ABOVE the PII panel (#2242)', () =
     w.unmount();
   });
 });
+
+// #2242 follow-up — the shrink guard jsdom cannot exercise: the stacked
+// blocks must refuse to shrink inside a bounded scroll container, or the
+// markdown editor's overflow:hidden clips its own preview pane (the
+// toolbar-only + PII-below screenshot regression). jsdom computes no
+// flex-shrink geometry, so this source contract is the only guard.
+describe('ConceptEditor — the shrink guard (#2242 follow-up)', () => {
+  test('every stacked block refuses to shrink in a bounded center pane', () => {
+    const src = require('fs').readFileSync(require.resolve('@/components/okf/editor/ConceptEditor.vue'), 'utf8');
+    expect(src).toContain('flex-shrink: 0');
+    expect(src).toMatch(/\.okf-ce > \*[\s\S]{0,80}flex-shrink: 0/);
+  });
+});

@@ -2896,6 +2896,7 @@ export default {
         embedHint:
           'Revise y mejore cada tema: corrija el texto, fije su tipo y su etiqueta de la Jerarquía de Conocimiento, añada o elimine temas. Todo lo que corrija aquí es lo que el asistente citará después.',
         noRepo: 'Aún no hay repositorio — vuelva a Entry y cree o elija uno primero.',
+        unsavedTags: 'Cambios de etiquetas sin guardar: haga clic en «Guardar etiquetas» antes de continuar.',
         title: 'Revisar los temas',
         hint: 'Cada tema es una pequeña unidad citable de conocimiento. Edite el título y la descripción.',
         placeholder: 'El árbol del curador y el editor estarán disponibles en la historia 3-8.'

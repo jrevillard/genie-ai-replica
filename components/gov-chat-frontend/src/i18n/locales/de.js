@@ -2910,6 +2910,7 @@ export default {
         embedHint:
           'Prüfen und verbessern Sie jedes Thema: korrigieren Sie den Text, setzen Sie Typ und Label der Wissenshierarchie, fügen Sie Themen hinzu oder entfernen Sie sie. Alles, was Sie hier korrigieren, wird der Assistent später zitieren.',
         noRepo: 'Noch kein Repository — gehen Sie zurück zu Entry und erstellen oder wählen Sie zuerst eines.',
+        unsavedTags: 'Ungespeicherte Tag-Änderungen — klicken Sie vor dem Weitergehen auf „Tags speichern“.',
         title: 'Themen überprüfen',
         hint: 'Jedes Thema ist eine kleine, zitierfähige Wissenseinheit. Titel und Beschreibung bearbeiten.',
         placeholder: 'Kuratierungs-Baumstruktur + Editor folgen in Story 3-8.'

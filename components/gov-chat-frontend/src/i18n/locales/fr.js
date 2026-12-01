@@ -2905,6 +2905,8 @@ export default {
         embedHint:
           "Vérifiez et améliorez chaque sujet : corrigez le texte, définissez son type et son libellé de Hiérarchie de connaissances, ajoutez ou supprimez des sujets. Tout ce que vous corrigez ici est ce que l'assistant citera plus tard.",
         noRepo: "Aucun dépôt pour le moment — revenez à l'étape Entrée pour en créer ou en choisir un.",
+        unsavedTags:
+          "Modifications d'étiquettes non enregistrées — cliquez sur « Enregistrer les étiquettes » avant de continuer.",
         title: 'Examiner les sujets',
         hint: 'Chaque sujet est une petite unité de connaissance citable. Modifiez le titre et la description.',
         placeholder: "L'arborescence de curation et l'éditeur arrivent dans la Story 3-8."

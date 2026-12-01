@@ -2875,6 +2875,7 @@ export default {
         embedHint:
           'Kagua na boresha kila mada: rekebisha maandishi, weka aina yake na lebo ya Muundo wa Maarifa, ongeza au ondoa mada. Kila unachorekebisha hapa ndicho msaidizi atakachotaja baadaye.',
         noRepo: 'Bado hakuna hazina — rudi kwenye Entry uunde au uchague kwanza.',
+        unsavedTags: 'Mabadiliko ya lebo hayajahifadhiwa — bofya «Hifadhi lebo» kabla ya kuendelea.',
         title: 'Kagua mada',
         hint: 'Kila mada ni kipande kidogo cha maarifa kinachoweza kutajwa. Hariri kichwa na maelezo.',
         placeholder: 'Mti wa uratibu + kihariri vitatolewa katika Kisa cha 3-8.'

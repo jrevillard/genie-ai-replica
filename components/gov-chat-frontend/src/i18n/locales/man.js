@@ -2838,6 +2838,7 @@ export default {
         embedHint:
           'Topic kiling etale ani a improvement: kumaa fix, a type ani Knowledge-Hierarchy label set, topic kafu wala fiti. I fixu ninyu bee, assistantoo na u cite koto.',
         noRepo: 'Repository ti je saaying — Entry murung ka kura dada wala kili ceng folo.',
+        unsavedTags: 'I tagow ma sauwali — fo «Tagow sau» ka taa binkanni je.',
         title: 'Etale un ko',
         hint: 'Kajojo un ej juon m̦ōttan dik in jel̦āl̦o̦kjen̦ me kwomaron̦ kōjerbale. Jeje āt im melele eo.',
         placeholder: 'Wōjke in ri-karōk + ri-jeje enaj itok ilo Bwebwenato 3-8.'

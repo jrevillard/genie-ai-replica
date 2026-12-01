@@ -2893,6 +2893,7 @@ export default {
         embedHint:
           'Revise e melhore cada tópico: corrija o texto, defina seu tipo e rótulo da Hierarquia de Conhecimento, adicione ou remova tópicos. Tudo o que você corrigir aqui é o que o assistente citará depois.',
         noRepo: 'Nenhum repositório ainda — volte a Entry e crie ou escolha um primeiro.',
+        unsavedTags: 'Alterações de etiquetas não guardadas — clique em «Guardar etiquetas» antes de continuar.',
         title: 'Revisar os tópicos',
         hint: 'Cada tópico é uma unidade pequena e citável de conhecimento. Edite o título e a descrição.',
         placeholder: 'A árvore do curador e o editor virão na História 3-8.'

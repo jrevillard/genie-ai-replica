@@ -3800,6 +3800,7 @@ export default {
         embedHint:
           'Review and improve each topic: fix the text, set its type and Knowledge-Hierarchy label, add or remove topics. Everything you fix here is what the assistant will cite later.',
         noRepo: 'No repository yet — go back to Entry and create or choose one first.',
+        unsavedTags: 'Unsaved tag changes — click Save tags before continuing.',
         title: 'Review the topics',
         hint: 'Each topic is a small, citable unit of knowledge. Edit the title and description.',
         placeholder: 'Curator tree + editor ship in Story 3-8.'

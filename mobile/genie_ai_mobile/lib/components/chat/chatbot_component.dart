@@ -95,6 +95,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   int _sendSeq = 0;
   bool _isLoading = false;
   bool _isStreaming = false;
+  // A pause decision POST is in flight: between the tap and the resumed
+  // stream's opening the turn is still on screen and `_isStreaming` is
+  // still false, so this flag is what closes the double-decision window
+  // (the web `agentPauseDeciding` getter's twin).
+  bool _agentPauseDeciding = false;
 
   // The agent activity line's per-turn state. `active` flips on the first
   // agent_activity frame of the turn — which is the ONLY turn phase the
@@ -1736,27 +1741,46 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// option. On a refusal (foreign turn, already decided, expired) the
   /// error names itself and the card stays for another attempt where one
   /// is possible.
+  /// The ONE definition of the pause decision window — the build site's
+  /// `enabled:` binding and the `_sendPauseDecision` guard both read it,
+  /// so the rendered controls and the handler cannot drift (the web twin
+  /// is the store's `agentPauseDecidable` getter). The transport terms
+  /// (`_canStream`, the base URL) stay handler-only: they are the POST's
+  /// own readiness, not a state the controls can render.
+  bool _pauseDecidable(Map<String, dynamic> msg) {
+    final pause = msg['agentPause'];
+    final pauseId = pause is Map<String, dynamic> ? pause['pauseId'] : null;
+    final queryId = msg['queryId'];
+    return !_agentPauseDeciding &&
+        !_isStreaming &&
+        !_isLoading &&
+        pauseId is String &&
+        pauseId.isNotEmpty &&
+        queryId is String &&
+        queryId.isNotEmpty;
+  }
+
   void _sendPauseDecision(
     Map<String, dynamic> message,
     Map<String, dynamic> decision,
   ) async {
     final base = streamBaseUrl;
-    final pause = message['agentPause'];
-    final queryId = message['queryId'];
-    final pauseId = pause is Map<String, dynamic> ? pause['pauseId'] : null;
-    if (!_canStream ||
-        base == null ||
-        pauseId is! String ||
-        pauseId.isEmpty ||
-        queryId is! String ||
-        queryId.isEmpty ||
-        _isStreaming ||
-        _isLoading) {
+    if (!_canStream || base == null || !_pauseDecidable(message)) {
       return;
     }
 
+    setState(() {
+      _agentPauseDeciding = true;
+    });
+
     _streamSubscription?.cancel();
     _streamSubscription = null;
+
+    final pause = message['agentPause'];
+    final queryId = message['queryId'] as String;
+    final pauseId = pause is Map<String, dynamic>
+        ? pause['pauseId'] as String
+        : null;
 
     // The decision endpoint is served at /api/queries (the query router's
     // mount) — the SAME mount the turn's own stream call below uses, never
@@ -1790,6 +1814,14 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       debugPrint('[SSE] Decision error: $e');
       if (!mounted) return;
       NotificationService.error(tr('chatbot.agentPause.decisionFailed'));
+    } finally {
+      // Every exit path — refusal, error, resumed stream handed off —
+      // re-arms the controls. The deciding window spans exactly the POST.
+      if (mounted) {
+        setState(() {
+          _agentPauseDeciding = false;
+        });
+      }
     }
   }
 
@@ -3042,6 +3074,12 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                             if (pauseState != null)
                               AgentPauseCard(
                                 pause: pauseState,
+                                // The web binding's twin: the decision
+                                // controls live only in the settled,
+                                // well-formed window — never mid-stream,
+                                // mid-decision, or on a terminal frame
+                                // that names no pause/turn id.
+                                enabled: _pauseDecidable(msg),
                                 onDecide: (decision) =>
                                     _sendPauseDecision(msg, decision),
                               )

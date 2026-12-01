@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -78,6 +79,17 @@ class _PauseMockClient extends QuickHelpTreeMockClient {
     headers: {'content-type': 'text/event-stream'},
   );
 
+  /// The decision's ANSWER — the resumed run's SSE stream. The override
+  /// point for mocks that hold the answer back (the in-flight-window
+  /// mock); the capture below stays single-sourced.
+  http.StreamedResponse decisionResponse() => _sse(
+    _frames([
+      {'type': 'chunk', 'content': 'Booked. '},
+      {'type': 'chunk', 'content': 'Confirmed.'},
+      {'type': 'done', 'queryId': 'q-resume-1'},
+    ]),
+  );
+
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     final path = request.url.path;
@@ -104,13 +116,7 @@ class _PauseMockClient extends QuickHelpTreeMockClient {
                 as Map<String, dynamic>)['decision']
             as Map<String, dynamic>,
       );
-      return _sse(
-        _frames([
-          {'type': 'chunk', 'content': 'Booked. '},
-          {'type': 'chunk', 'content': 'Confirmed.'},
-          {'type': 'done', 'queryId': 'q-resume-1'},
-        ]),
-      );
+      return decisionResponse();
     }
     return super.send(request);
   }
@@ -165,6 +171,75 @@ class _SavingPauseMockClient extends _PauseMockClient {
     return super.send(request);
   }
 }
+
+/// The mock whose decision POST hangs until the test releases it: the
+/// in-flight window between the tap and the endpoint's answer, the window
+/// the controls must close.
+class _HangingDecisionMockClient extends _PauseMockClient {
+  _HangingDecisionMockClient(super.tree);
+
+  Completer<http.StreamedResponse>? _gate;
+
+  void releaseDecision() {
+    _gate?.complete(
+      _sse(
+        _frames([
+          {'type': 'chunk', 'content': 'Booked. '},
+          {'type': 'chunk', 'content': 'Confirmed.'},
+          {'type': 'done', 'queryId': 'q-resume-1'},
+        ]),
+      ),
+    );
+  }
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (RegExp(
+          r'^/api/queries/[^/]+/agent-pause/[^/]+/decision$',
+        ).firstMatch(request.url.path) !=
+        null) {
+      decisionPaths.add(request.url.path);
+      decisionBodies.add(
+        (jsonDecode((request as http.Request).body)
+                as Map<String, dynamic>)['decision']
+            as Map<String, dynamic>,
+      );
+      _gate = Completer<http.StreamedResponse>();
+      return _gate!.future;
+    }
+    return super.send(request);
+  }
+}
+
+/// The mock whose done frame carries NO queryId — the malformed-terminal
+/// defense: the card still renders (the pause frame arrived) but no
+/// decision can name its turn.
+class _NoQueryIdPauseMockClient extends _PauseMockClient {
+  _NoQueryIdPauseMockClient(super.tree);
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.url.path.endsWith('/api/queries/stream')) {
+      return _sse(
+        _frames([
+          approvalPauseFrame,
+          const {'type': 'done'},
+        ]),
+      );
+    }
+    return super.send(request);
+  }
+}
+
+/// The ElevatedButton a DsButton renders, read through the declared
+/// handles: the card's button handle wraps the DS handle.
+ElevatedButton pauseButtonOf(WidgetTester tester, String handle) =>
+    tester.widget<ElevatedButton>(
+      find.descendant(
+        of: find.byKey(ValueKey(handle)),
+        matching: find.byKey(const ValueKey('ds-button')),
+      ),
+    );
 
 void main() {
   final tree = quickHelpTreeFixture();
@@ -295,6 +370,48 @@ void main() {
       'chosen_option': 'Wed 14:00',
     });
   });
+
+  testWidgets(
+    'the decision controls disable while the decision POST is in flight — one POST, no second decision',
+    (tester) async {
+      final mock = _HangingDecisionMockClient(tree);
+      await mountPaused(tester, mock);
+
+      await tester.tap(find.byKey(const ValueKey('agent_pause_approve')));
+      await tester.pump();
+
+      // The in-flight window: the pair is disabled on the rendered frame.
+      expect(pauseButtonOf(tester, 'agent_pause_approve').onPressed, isNull);
+      expect(pauseButtonOf(tester, 'agent_pause_decline').onPressed, isNull);
+
+      // A second tap cannot re-enter: the disabled pair absorbs it.
+      await tester.tap(find.byKey(const ValueKey('agent_pause_approve')));
+      await tester.pump();
+
+      mock.releaseDecision();
+      await tester.pumpAndSettle();
+
+      expect(mock.decisionPaths, hasLength(1));
+      expect(find.byKey(const ValueKey('agent_pause_card')), findsNothing);
+      expect(find.textContaining('Booked. Confirmed.'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'a malformed pause turn (no queryId on done) renders the pair disabled — no decision POST',
+    (tester) async {
+      final mock = _NoQueryIdPauseMockClient(tree);
+      await mountPaused(tester, mock);
+
+      expect(find.byKey(const ValueKey('agent_pause_card')), findsOneWidget);
+      expect(pauseButtonOf(tester, 'agent_pause_approve').onPressed, isNull);
+      expect(pauseButtonOf(tester, 'agent_pause_decline').onPressed, isNull);
+
+      await tester.tap(find.byKey(const ValueKey('agent_pause_approve')));
+      await tester.pumpAndSettle();
+      expect(mock.decisionPaths, isEmpty);
+    },
+  );
 
   testWidgets(
     'a turn that paused carries nothing of the pause onto a saved conversation',

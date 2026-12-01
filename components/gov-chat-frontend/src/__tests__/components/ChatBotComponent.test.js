@@ -6899,8 +6899,16 @@ describe('W9 browse affordance (answer cards)', () => {
         translationFailed: false
       });
       wrapper.vm.$store.commit('conversation/agentPauseFrame', pause);
-      wrapper.vm.$store.commit('conversation/finishStream', null);
-      if (queryId) wrapper.vm.$store.commit('conversation/setLastBotProperty', ['queryId', queryId]);
+      // Production-shape: `done` ALWAYS carries the minted id
+      // (query-routes' single doneFrame write) — a done without one is a
+      // window production never builds. The live swallow window is the
+      // stream still OPEN (isStreaming true, no id yet); `queryId: null`
+      // models exactly that by skipping the finalize pair, and the armed
+      // state arrives through onDone's exact two commits.
+      if (queryId) {
+        wrapper.vm.$store.commit('conversation/finishStream', queryId);
+        wrapper.vm.$store.commit('conversation/setLastBotProperty', ['queryId', queryId]);
+      }
       await wrapper.vm.$nextTick();
       return wrapper;
     }
@@ -6974,13 +6982,96 @@ describe('W9 browse affordance (answer cards)', () => {
       wrapper.unmount();
     });
 
-    it('no decision POST without the turn’s queryId', async () => {
-      // Production mutation flipped red: dropping the msg.queryId guard
-      // posts to a URL with an undefined turn id — an endpoint 404 the
-      // card should never have invited.
-      const wrapper = await mountWithPause(INPUT_PAUSE, { queryId: null });
-      await wrapper.find('[data-testid="agent-pause-option-0"]').trigger('click');
+    it('no decision POST for a frame without a pauseId (the handler’s malformed-frame defense)', async () => {
+      // The binding disables on the same shape; this pin drives the handler
+      // DIRECTLY because the disabled UI can no longer reach it — a frame
+      // whose upstream carried no pause id stores pauseId: null, and only a
+      // programmatic call can present that shape to decidePause.
+      const wrapper = await mountWithPause(INPUT_PAUSE);
+      const last = wrapper.vm.$store.state.conversation.conversations.open.messages.at(-1);
+      last.agentPause.pauseId = null;
+      wrapper.vm.decidePause(last, { chosen_option: INPUT_PAUSE.options[0] });
       expect(mockSubmitDecisionStream).not.toHaveBeenCalled();
+      wrapper.unmount();
+    });
+
+    it('a settled turn whose done carried no queryId renders the controls DISABLED and posts nothing (the malformed-done defense)', async () => {
+      // The twin of the streaming window: the stream CLOSED (the mobile
+      // terminal writes isStreaming=false and a null queryId in one batch)
+      // but the done frame named no turn — a responsive-looking control
+      // whose decision would be swallowed by the store action's silent
+      // return. The mobile card closes this shape in its binding and
+      // handler; the web pair must too (parity — the backend's single
+      // done-write carries the id today, the defense costs one term).
+      const wrapper = await mountWithPause(INPUT_PAUSE);
+      const last = wrapper.vm.$store.state.conversation.conversations.open.messages.at(-1);
+      last.queryId = undefined;
+      await wrapper.vm.$nextTick();
+      expect(wrapper.find('[data-testid="agent-pause-option-0"]').attributes('disabled')).toBeDefined();
+      wrapper.vm.decidePause(last, { chosen_option: INPUT_PAUSE.options[0] });
+      expect(mockSubmitDecisionStream).not.toHaveBeenCalled();
+      wrapper.unmount();
+    });
+
+    it('the decision buttons are DISABLED while the turn streams (the swallow window)', async () => {
+      // The venue proof's live finding: the card renders on the pause frame
+      // while the stream is still open, and a click in that window hit
+      // decidePause's silent early-return — the user's decision swallowed
+      // with no POST, no error, no retry. The window's signal is the
+      // message's streaming flag, not the query id: a CHAINED pause
+      // re-pauses with the PREVIOUS turn's id already on the message, and a
+      // queryId guard ALONE would arm the buttons on a stale id (the endpoint
+      // 404s PAUSE_NOT_FOUND, the retry only works after the resumed done).
+      // Streaming-open = disabled; a human sees a grey control, Playwright's
+      // actionability waits it out.
+      const wrapper = await mountWithPause(INPUT_PAUSE, { queryId: null });
+      expect(wrapper.find('[data-testid="agent-pause-option-0"]').attributes('disabled')).toBeDefined();
+      expect(wrapper.find('[data-testid="agent-pause-option-1"]').attributes('disabled')).toBeDefined();
+      wrapper.unmount();
+
+      const approval = await mountWithPause(APPROVAL_PAUSE, { queryId: null });
+      expect(approval.find('[data-testid="agent-pause-approve"]').attributes('disabled')).toBeDefined();
+      expect(approval.find('[data-testid="agent-pause-decline"]').attributes('disabled')).toBeDefined();
+      approval.unmount();
+    });
+
+    it('a chained pause stays DISABLED on the stale id and arms on the resumed done', async () => {
+      // The chain: the first pause decided → the resumed stream re-pauses →
+      // the message still carries the FIRST turn's queryId — armed-on-id
+      // would invite the 404. The buttons arm only when the RESUMED turn's
+      // done lands (its own id replaces the stale one through onDone's pair).
+      const wrapper = await mountWithPause(APPROVAL_PAUSE);
+      const store = wrapper.vm.$store;
+      // the first decision accepted: the card clears, the resumed stream opens
+      store.commit('conversation/beginAgentResume');
+      // the core pauses again on the resumed run — a new pause frame lands
+      store.commit('conversation/agentPauseFrame', {
+        ...APPROVAL_PAUSE,
+        pauseId: 'pause-2'
+      });
+      await wrapper.vm.$nextTick();
+      expect(wrapper.find('[data-testid="agent-pause-approve"]').attributes('disabled')).toBeDefined();
+      // the resumed done lands: the id pair arrives, the buttons arm
+      store.commit('conversation/finishStream', 'q-turn-2');
+      store.commit('conversation/setLastBotProperty', ['queryId', 'q-turn-2']);
+      await wrapper.vm.$nextTick();
+      expect(wrapper.find('[data-testid="agent-pause-approve"]').attributes('disabled')).toBeUndefined();
+      await wrapper.find('[data-testid="agent-pause-approve"]').trigger('click');
+      expect(mockSubmitDecisionStream).toHaveBeenCalledTimes(1);
+      expect(mockSubmitDecisionStream.mock.calls.at(-1)[0]).toBe('q-turn-2');
+      wrapper.unmount();
+    });
+
+    it('the decision buttons ARM when the stream closes (the done frame settles the turn)', async () => {
+      const wrapper = await mountWithPause(INPUT_PAUSE, { queryId: null });
+      expect(wrapper.find('[data-testid="agent-pause-option-0"]').attributes('disabled')).toBeDefined();
+      wrapper.vm.$store.commit('conversation/finishStream', 'q-turn-1');
+      wrapper.vm.$store.commit('conversation/setLastBotProperty', ['queryId', 'q-turn-1']);
+      await wrapper.vm.$nextTick();
+      expect(wrapper.find('[data-testid="agent-pause-option-0"]').attributes('disabled')).toBeUndefined();
+      await wrapper.find('[data-testid="agent-pause-option-0"]').trigger('click');
+      expect(mockSubmitDecisionStream).toHaveBeenCalledTimes(1);
+      expect(mockSubmitDecisionStream.mock.calls.at(-1)[0]).toBe('q-turn-1');
       wrapper.unmount();
     });
 

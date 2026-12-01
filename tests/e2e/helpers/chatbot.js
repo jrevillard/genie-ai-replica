@@ -218,15 +218,25 @@ async function waitForAgentPause(page, options = {}) {
 
 /**
  * Click one of the pause card's option buttons — the decision for an input
- * kind (the errand's slot choice). The POST goes out and the resumed run's
- * stream replaces the turn's streaming state; the resumed answer is read
- * with `waitForBotResponse` + `getLastBotMessage` like any turn's.
+ * kind (the errand's slot choice). The card mounts the moment the
+ * agent_pause frame lands, while the turn still streams — the decision
+ * controls are disabled until the turn settles, and a click on a disabled
+ * control is a Playwright timeout, not a swallowed decision. So the
+ * enabled state is waited for here (wait-for-condition, hard bound)
+ * before the click. The POST goes out and the resumed run's stream
+ * replaces the turn's streaming state; the resumed answer is read with
+ * `waitForBotResponse` + `getLastBotMessage` like any turn's.
  *
  * @param {import('@playwright/test').Page} page
  * @param {number} index - the option's index in the card's option set
+ * @param {object} [options]
+ * @param {number} [options.timeout] - the enabled-state hard bound in ms
  */
-async function clickAgentPauseOption(page, index) {
-  await page.locator(`[data-testid="agent-pause-option-${index}"]`).click();
+async function clickAgentPauseOption(page, index, options = {}) {
+  const timeout = options.timeout || 15000;
+  const option = page.locator(`[data-testid="agent-pause-option-${index}"]`);
+  await expect(option).toBeEnabled({ timeout });
+  await option.click();
 }
 
 /**

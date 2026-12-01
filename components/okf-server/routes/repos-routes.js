@@ -396,6 +396,10 @@ router.patch('/:repo_id/concepts/:concept_id', requireRepoScope('repo_id', 'admi
 // Story #978 — delete ONE concept (meta row + indexed chunks + graph edges).
 // Admin-scope mutation; 404 when the concept isn't in this repo.
 router.delete('/:repo_id/concepts/:concept_id', requireRepoScope('repo_id', 'admin'), ctrl.deleteConcept);
+// #2232 — bulk concept deduplication (detect → poll → prune), admin scope.
+router.post('/:repo_id/concepts/dedup/analyze', requireRepoScope('repo_id', 'admin'), ctrl.dedupAnalyze);
+router.get('/:repo_id/concepts/dedup/analyze/:job_id', requireRepoScope('repo_id', 'admin'), ctrl.dedupPoll);
+router.post('/:repo_id/concepts/dedup/prune', requireRepoScope('repo_id', 'admin'), ctrl.dedupPrune);
 
 // LINK SUGGESTIONS (#1036 Class A): the LLM proposes which existing concepts
 // an orphaned page references. Read-only (nothing written until the steward

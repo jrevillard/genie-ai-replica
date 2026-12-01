@@ -10,6 +10,7 @@ const accessControlService = require('../services/access-control-service');
 const conceptMetaService = require('../services/concept-meta-service');
 const piiService = require('../services/pii-service');
 const ingestService = require('../services/ingest-service');
+const dedupService = require('../services/concept-dedup-service');
 const splitOperation = require('../services/concept-split-operation');
 const versionService = require('../services/version-service');
 const auditService = require('../services/audit-service');
@@ -1827,6 +1828,56 @@ async function deleteConcept(req, res, next) {
 }
 
 /**
+ * #2232 — POST /api/okf/repos/:repo_id/concepts/dedup/analyze. Starts the
+ * detection job (exact-hash + near-dup groups, keeper suggestions) and
+ * answers 202 with its id; the poll reports progress and the cached result.
+ */
+async function dedupAnalyze(req, res, next) {
+  try {
+    const { repo_id } = req.params;
+    const job = dedupService.startAnalysis(repo_id);
+    res.status(202).json({ job_id: job.job_id, repo_id, status: job.status });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** #2232 — GET .../dedup/analyze/:job_id — the poll (404 for a foreign id). */
+function dedupPoll(req, res) {
+  const job = dedupService.getAnalysisJob(req.params.job_id);
+  if (!job || job.repo_id !== req.params.repo_id) {
+    return res.status(404).json({
+      error: 'DEDUP_JOB_NOT_FOUND',
+      message: 'No dedup analysis job ' + req.params.job_id + ' for repo ' + req.params.repo_id
+    });
+  }
+  res.status(200).json(job);
+}
+
+/**
+ * #2232 — POST .../dedup/prune. The SAME pre-publish gate as single
+ * deletion (assertWritable); the service applies the selection through the
+ * single-concept cascade and writes one audit row per group.
+ */
+async function dedupPrune(req, res, next) {
+  try {
+    const { repo_id } = req.params;
+    const repoDoc = await repoService.getById(repo_id, { authz: authzForService(req) });
+    assertWritable(repoDoc);
+    const { group, keeper, prune } = req.body || {};
+    const out = await dedupService.pruneDuplicates(repo_id, {
+      group,
+      keeper,
+      prune,
+      actor: actorFrom(req)
+    });
+    res.status(200).json(out);
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
  * Story #978 — POST /api/okf/repos/:repo_id/resplit.
  * Body: { mode: 'A'|'B'|'C' }.
  * Deletes all concepts for this repo + clears the per-repo graph collections,
@@ -2902,6 +2953,9 @@ module.exports = {
   getRepoBulkPiiJob,
   redactWholeFilePii,
   deleteConcept,
+  dedupAnalyze,
+  dedupPoll,
+  dedupPrune,
   mintRepoVersion,
   listRepoVersions,
   getRepoVersion,

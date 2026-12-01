@@ -91,11 +91,12 @@ const DUP_SIM = 0.85; // measured (David, 2026-10-02): the NCD template sets sit
 const DUP_MAX_COMPARISONS = 20000; // runaway guard for pathological repos
 
 /**
- * Pure near-duplicate grouping: bodies within a 5% length window (sorted
- * slide, break when the window exits) with shingle Jaccard ≥ 0.9 union-find
- * into groups. Returns [[id, id, ...], ...] with only multi-member groups.
+ * #2232 — the SAME scan, reporting its stats: whether the comparison cap
+ * was hit (a silent partial result is the failure this exists to prevent)
+ * and how many comparisons ran. The legacy findNearDuplicateGroups keeps
+ * its exact shape and delegates here.
  */
-function findNearDuplicateGroups(rows) {
+function findNearDuplicateGroupsDetailed(rows, { cap = DUP_MAX_COMPARISONS } = {}) {
   const cand = rows
     .filter((r) => (r.body_len || 0) >= DUP_MIN_BODY)
     .map((r) => ({ id: norm(r.concept_id), len: r.body_len, sh: shingles(r.body_head) }))
@@ -109,10 +110,12 @@ function findNearDuplicateGroups(rows) {
     return x;
   };
   let comparisons = 0;
+  let capped = false;
   for (let i = 0; i < cand.length; i += 1) {
     for (let j = i + 1; j < cand.length; j += 1) {
       if (cand[j].len - cand[i].len > Math.max(cand[i].len, cand[j].len) * 0.05) break;
-      if (comparisons >= DUP_MAX_COMPARISONS) {
+      if (comparisons >= cap) {
+        capped = true;
         logger.warn('validation near-dup scan hit the comparison cap — results may be partial', {
           comparisons
         });
@@ -132,7 +135,17 @@ function findNearDuplicateGroups(rows) {
     if (!groups.has(root)) groups.set(root, []);
     groups.get(root).push(c.id);
   }
-  return [...groups.values()].filter((g) => g.length > 1);
+  return {
+    groups: [...groups.values()].filter((g) => g.length > 1),
+    complete: !capped,
+    comparisons,
+    cap
+  };
+}
+
+/** Legacy shape — [[id, id, ...], ...], multi-member groups only. */
+function findNearDuplicateGroups(rows) {
+  return findNearDuplicateGroupsDetailed(rows).groups;
 }
 
 /**
@@ -430,5 +443,6 @@ module.exports = {
   computeReport,
   findOrphans,
   findNearDuplicateGroups,
+  findNearDuplicateGroupsDetailed,
   citationState
 };

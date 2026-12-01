@@ -2067,6 +2067,25 @@ export default {
         scanning: 'Inatambaza…',
         title: 'Sahihisha kiotomatiki (frontmatter pekee)'
       },
+      dedup: {
+        button: 'Tafuta nakala',
+        title: 'Tafuta dhana zinazofanana',
+        scanning: 'Inatafuta nakala katika hazina…',
+        empty: 'Hakuna makundi ya nakala yaliyopatikana.',
+        partial:
+          'Uchambuzi wa ufanano umefikia kikomo cha magingizo — makundi haya yanaweza kuwa yamekamilika kwa sehemu.',
+        exact: 'Nakala kamili',
+        near: 'Nakala inayofanana',
+        keeper: 'Iliyohifadhiwa',
+        skip: 'Ruka kundi hili',
+        skipped: 'Limerukwa — bofya ili lijumuishe',
+        expand: 'Linganisha maandishi',
+        collapse: 'Kunja',
+        loadingBody: 'Inapakia…',
+        willPrune: 'dhana imechaguliwa kuondolewa',
+        prune: 'Ondoa zilizochaguliwa',
+        failed: 'Operesheni imeshindikana — jaribu tena.'
+      },
       conceptRename: {
         title: 'Badilisha jina la faili',
         body: 'Hubadilisha jina la faili la dhana na kitambulisho chake — kila kiungo, ufunguo wa grafu na kumbu zinafuata. Kabla ya kuchapisha tu.',
@@ -3648,7 +3667,9 @@ export default {
         reposList: 'Inapakia hazina',
         links: 'Inapakia viungo',
         ragas: 'Inatengeneza benchmark',
-        topicLinkStart: 'Inaanza kuunganisha mada'
+        topicLinkStart: 'Inaanza kuunganisha mada',
+        dedupAnalyze: 'Inatafuta dhana zinazofanana',
+        dedupPrune: 'Inaondoa dhana zinazofanana'
       }
     },
     ragas: {

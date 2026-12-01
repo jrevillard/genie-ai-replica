@@ -903,6 +903,77 @@ const actions = {
   },
 
   /** Delete ONE concept (meta + chunks + graph) and refresh the rail. */
+  /**
+   * #2232 — run the dedup analysis to COMPLETION: start the server job and
+   * poll until it answers done (the panel renders off the result envelope).
+   * Never throws — the envelope carries the failure code. The whole scan
+   * registers as ONE operation-wait entry.
+   */
+  async dedupAnalyze({ commit }, { repoId } = {}) {
+    if (!repoId) return { ok: false, code: 'VALIDATION_ERROR' };
+    const wait = require('@/services/operationWaitService').default.begin('dedup-analyze', {
+      label: 'Scanning for duplicate concepts',
+      labelKey: 'okf.opwait.ops.dedupAnalyze'
+    });
+    try {
+      const start = await repoOkfService.dedupAnalyze(repoId);
+      if (!start || !start.job_id) return { ok: false, code: 'DEDUP_FAILED', message: 'no job id' };
+      let job = start;
+      for (let i = 0; i < 150; i += 1) {
+        if (job.status === 'done') {
+          wait.complete();
+          return { ok: true, ...(job.result || {}), cached: !!job.cached };
+        }
+        if (job.status === 'error') {
+          wait.fail(job.error || 'dedup analysis failed');
+          return { ok: false, code: 'DEDUP_FAILED', message: job.error };
+        }
+        await new Promise((r) => setTimeout(r, 400));
+        job = await repoOkfService.dedupPoll(repoId, start.job_id);
+        if (!job) {
+          wait.fail('dedup job vanished');
+          return { ok: false, code: 'DEDUP_FAILED', message: 'job vanished' };
+        }
+      }
+      wait.fail('dedup analysis timed out');
+      return { ok: false, code: 'DEDUP_TIMEOUT', message: 'the analysis is still running' };
+    } catch (err) {
+      commit('setError', err.message || 'dedupAnalyze failed');
+      wait.fail(err.message || 'dedupAnalyze failed');
+      return { ok: false, code: 'DEDUP_FAILED', message: err && err.message };
+    }
+  },
+
+  /**
+   * #2232 — prune ONE group. Refreshes the rail on success (ids are row
+   * identity); the refusal envelope carries the server code for the panel.
+   */
+  async dedupPrune({ commit, dispatch }, { repoId, group, keeper, prune } = {}) {
+    if (!repoId || !keeper) return { ok: false, code: 'VALIDATION_ERROR' };
+    const wait = require('@/services/operationWaitService').default.begin('dedup-prune', {
+      label: 'Removing duplicate concepts',
+      labelKey: 'okf.opwait.ops.dedupPrune'
+    });
+    try {
+      const out = await repoOkfService.dedupPrune(repoId, { group, keeper, prune });
+      if (out && out.ok) {
+        await dispatch('fetchConcepts', repoId);
+        wait.complete();
+      } else {
+        wait.fail((out && out.message) || 'dedup prune failed');
+      }
+      return out;
+    } catch (err) {
+      commit('setError', err.message || 'dedupPrune failed');
+      wait.fail(err.message || 'dedupPrune failed');
+      return {
+        ok: false,
+        code: (err && ((err.data && err.data.error) || err.code)) || 'DEDUP_PRUNE_FAILED',
+        message: err && err.message
+      };
+    }
+  },
+
   // #2231 — rename pre-publish: the id follows the filename; the fresh
   // concept list re-fetches because ids are row identity. Never throws —
   // the refusal envelope carries the server's code (CONCEPT_ID_COLLISION)

@@ -48,16 +48,16 @@ def test_row_level_fallback_fires_when_all_texts_null(capsys, tmp_path, monkeypa
     fake = _FakeCursor([primary_rows, fallback_rows])
     monkeypatch.setattr(dump_chunks, "cursor", fake)
     # Pin the primary field to something other than the fallback one so the
-    # fallback path is eligible to run (the default primary is the served
-    # `text` column, #2153).
-    monkeypatch.setattr(dump_chunks, "TEXT_FIELD", "text")
+    # fallback path is eligible to run (the default primary is the raw
+    # `chunk_text` layer; the fallback is the served `text` column).
+    monkeypatch.setattr(dump_chunks, "TEXT_FIELD", "chunk_text")
     out = tmp_path / "reg.json"
     rc = dump_chunks.main(str(out))
     assert rc is None  # main() returns None on success
     assert fake.calls == 2, "fallback should have fired exactly once"
     err = capsys.readouterr().err
     assert "WARNING" in err
-    assert "chunk_text" in err  # the fallback field is named
+    assert "fallback field 'text'" in err  # the fallback field is named
     # The registry now carries real hashes from the fallback field
     reg = json.loads(out.read_text())
     assert len(reg) == 2

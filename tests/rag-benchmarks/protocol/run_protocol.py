@@ -280,10 +280,17 @@ def _print_findings_summary(report: dict) -> None:
 
 def _corpus_record(args: argparse.Namespace, fingerprint: str) -> dict:
     """The corpus record both commands stamp into their manifests."""
+    # The identity layer travels with the fingerprint: two runs whose
+    # ARANGO_TEXT_FIELD differs hash different layers, and cross-run
+    # comparability is only checkable when the record says which produced it.
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "eval"))
+    import run_eval  # local import: the live-stack collector
+
     return {
         "source_collection": args.corpus_collection,
         "arango_graph_name": args.corpus_graph,
         "fingerprint": fingerprint,
+        "identity_text_field": run_eval.TEXT_FIELD,
     }
 
 

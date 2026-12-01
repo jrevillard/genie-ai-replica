@@ -743,6 +743,7 @@ ssh <user>@<host> '
 | Wrapper exit | Meaning | Action |
 |---|---|---|
 | 0 | clean run | proceed |
+| 1 | corpus identity refusal (`run_eval` SystemExit, unclassified) | stderr names the cause: an empty source collection, chunks missing the identity layer (`chunk_text` — legacy corpora: pin `ARANGO_TEXT_FIELD=text`), or gold hashes intersecting the corpus nowhere (re-match the gold, Phase 2 `match_gold_chunks.py`) |
 | 2 | usage OR gold-mismatch | wrapper usage (bad args / EVAL_MODE): fix CLI. `run_eval.py` gold-mismatch: stderr is `EXIT 2: N prefilled ids not in current gold (gold changed mid-run?)` → either pass `EVAL_FRESH=1` (fresh run) or restore the prior gold file |
 | 3 | degraded | anchor: `skipped_entries` non-empty without `EVAL_ALLOW_PARTIAL`, OR `missed > EVAL_MAX_MISSED_TRACES`, OR `unmapped > 0` without `EVAL_ALLOW_UNMAPPED`. dump-tuples: `len(tuples) < len(entries)` without `EVAL_ALLOW_PARTIAL`, OR `missed > EVAL_MAX_MISSED_TRACES`. See "When things go wrong" |
 | 4 | zero scored rows | check Phase 0 (auth, warm-up, GRAPH_SOURCE) |

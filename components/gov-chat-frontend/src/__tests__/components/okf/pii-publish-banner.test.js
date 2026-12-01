@@ -255,6 +255,106 @@ describe('OkfPiiReviewSummary — reads, and never renders a stale answer', () =
     expect(w.find('.okf-pii-review__banner').exists()).toBe(true);
   });
 
+  // ─── #2227 — the verdict must not go stale when a scan completes ─────────────
+  //
+  // The incident (2026-11-30, a REAL publish): the personal-data banner in the
+  // publish dialog rendered the verdict from a concept list read ONCE, at
+  // dialog-open. A scan that finished while the dialog was open left the banner
+  // on the PRE-scan verdict — a false UNKNOWN on a scanned-clean repository.
+  //
+  // Two things have to hold, and the tests name both:
+  //   1. the verdict's INPUTS are refreshed when the scan completes (the
+  //      component re-reads the concept list), and
+  //   2. in the window between the scan completing and the fresh read landing,
+  //      the banner says it is CHECKING — it never says "nothing found" from
+  //      an EMPTY list (a false all-clear is the dangerous direction).
+  describe('OkfPiiReviewSummary — a scan that completes while the verdict is on screen', () => {
+    // A host that takes the repository row FROM THE STORE, the way the editor
+    // shell does. The dashboard's publish-ask holds a SNAPSHOT of the row
+    // (the object as it was when the dialog opened), so a component that
+    // trusts the prop alone never sees the completion.
+    const HOST = {
+      components: { PiiReviewSummary },
+      template: '<PiiReviewSummary :repo="repo" repo-id="r1" />',
+      computed: {
+        repo() {
+          return this.$store.getters['okf/repoById']('r1');
+        }
+      }
+    };
+
+    function mountInStore({ rows = [], fetchImpl } = {}) {
+      const store = buildStore(rows, fetchImpl);
+      store.commit('okf/upsertRepo', { repo_id: 'r1', pii_scan_status: 'pending' });
+      const w = mount(HOST, { global: { plugins: [store] } });
+      return { w, store, fetchConcepts: store.__fetchConcepts };
+    }
+
+    it('re-reads the concept list when the scan completes, and renders the truth', async () => {
+      const { w, store, fetchConcepts } = mountSummary({
+        repo: { repo_id: 'r1', pii_scan_status: 'pending' },
+        rows: [{ concept_id: 'c1', pii_state: 'unscanned' }]
+      });
+      await settle(w);
+      // The pre-scan verdict: UNKNOWN. This is the false verdict the steward saw.
+      expect(w.vm.review.verdict).toBe(PII_UNSCANNED);
+      expect(fetchConcepts).toHaveBeenCalledTimes(1);
+
+      // THE SCAN COMPLETES while the dialog is open.
+      w.setProps({
+        repo: { repo_id: 'r1', pii_scan_status: 'complete', pii_scanned_at: '2026-11-30T00:00:00.000Z' }
+      });
+      await settle(w);
+      // The verdict's inputs were re-read — not carried over.
+      expect(fetchConcepts).toHaveBeenCalledTimes(2);
+
+      // The fresh rows land (the real action commits them; the mock does not).
+      store.commit('okf/setConcepts', { repoId: 'r1', concepts: [{ concept_id: 'c1', pii_state: 'clean' }] });
+      await settle(w);
+      expect(w.vm.review.verdict).toBe(PII_CLEAN);
+    });
+
+    it('never renders an all-clear in the window between the scan completing and the re-read landing', async () => {
+      let release;
+      const gate = new Promise((res) => (release = res));
+      let calls = 0;
+      const { w, store } = mountInStore({
+        rows: [{ concept_id: 'c1', pii_state: 'unscanned' }],
+        // The first read answers; the re-read the completion triggers waits.
+        fetchImpl: () => {
+          calls += 1;
+          return calls === 1 ? Promise.resolve({ ok: true, concepts: [] }) : gate;
+        }
+      });
+      await settle(w);
+      // The host WRAPS the summary — the verdict lives on the child's vm.
+      const summary = w.findComponent(PiiReviewSummary);
+      expect(summary.vm.review.verdict).toBe(PII_UNSCANNED);
+
+      // THE SCAN COMPLETES: the store's row changes AND the cached concepts
+      // are invalidated (their pii_state changed server-side).
+      store.commit('okf/upsertRepo', {
+        repo_id: 'r1',
+        pii_scan_status: 'complete',
+        pii_scanned_at: '2026-11-30T00:00:00.000Z'
+      });
+      await settle(w);
+
+      // The shape that computes as "clean" from an EMPTY list: a scanned
+      // repository with no rows. The banner must say it is CHECKING.
+      expect(store.getters['okf/conceptsByRepo']('r1')).toHaveLength(0);
+      expect(summary.vm.review.verdict).not.toBe(PII_CLEAN);
+      expect(w.find('.okf-pii-review--clean').exists()).toBe(false);
+      expect(w.find('.okf-pii-review--checking').exists()).toBe(true);
+
+      // The fresh rows land: the truth.
+      store.commit('okf/setConcepts', { repoId: 'r1', concepts: [{ concept_id: 'c1', pii_state: 'clean' }] });
+      release({ ok: true, concepts: [{ concept_id: 'c1', pii_state: 'clean' }] });
+      await settle(w);
+      expect(summary.vm.review.verdict).toBe(PII_CLEAN);
+    });
+  });
+
   it('exposes the verdict values the dialog assertions rely on', () => {
     // Guards against a rename silently making the assertions above vacuous.
     expect([PII_CHECKING, PII_UNREVIEWED, PII_UNSCANNED, PII_CLEAN]).toEqual([

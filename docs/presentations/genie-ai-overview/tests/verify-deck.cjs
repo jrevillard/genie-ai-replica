@@ -11,15 +11,15 @@ const { once } = require("node:events");
 const VARIANTS = {
   full: {
     path: "../../../../site/static/presentations/genie-ai/index.html",
-    slides: 43,
-    diagrams: 12,
+    slides: 52,
+    diagrams: 15,
     brands: 33,
     positions: {10: 12, 15: 17},
   },
   light: {
     path: "../../../../site/static/presentations/genie-ai-30/index.html",
-    slides: 27,
-    diagrams: 5,
+    slides: 32,
+    diagrams: 6,
     brands: 20,
     positions: {10: 11, 15: 13},
   },
@@ -83,8 +83,8 @@ async function check() {
       }
     }
     if (variant === "light") {
-      assert.equal(await page.locator("#slide-16").count(), 0);
-      assert.equal(await page.locator("#slide-21").count(), 1);
+      assert.equal(await page.locator("#slide-24").count(), 0);
+      assert.equal(await page.locator("#slide-29").count(), 1);
       await assertFormatMentions("en");
     }
     assert.equal(await page.title(), "GENIE.AI walkthrough");
@@ -222,7 +222,7 @@ async function check() {
     assert.equal(await previous.evaluate(section => section.classList.contains("is-entering")), false);
 
     if (variant === "full") {
-      current = await slide(20);
+      current = await slide(28);
       assert.equal(await current.locator(".profile:visible").count(), 2);
       await page.keyboard.press("ArrowRight");
       await current.locator(".profile.is-target h2").filter({hasText:"Frontline officer"}).waitFor();
@@ -230,18 +230,18 @@ async function check() {
       await current.locator(".profile.is-target h2").filter({hasText:"Authorised caseworker"}).waitFor();
     }
 
-    current = await slide(24);
+    current = await slide(32);
     const institutionLines = await current.locator('svg g.node[id^="flowchart-L-"] text > tspan').allTextContents();
     assert.deepEqual(institutionLines.map(line => line.replaceAll("\u200b", "")), ["Institution-managed", "model endpoint"]);
 
     if (variant === "full") {
-      current = await slide(29);
+      current = await slide(37);
       const matrix = current.locator(".deployment-matrix");
       assert.equal(await matrix.locator("tbody tr").count(), 3);
       for (const title of ["Docker Compose","Docker Swarm","Kubernetes & Helm"]) {
         assert.equal(await matrix.locator("tbody th").filter({hasText:title}).count(),1);
       }
-      current = await slide(30);
+      current = await slide(38);
       await page.keyboard.press("ArrowRight");
       assert.equal(await current.locator("g.node.is-target").count(), 3);
       await current.locator("g.node.is-target").filter({hasText:"Docker Swarm"}).waitFor();
@@ -252,17 +252,17 @@ async function check() {
       await current.locator("g.node.is-target").filter({hasText:"vLLM"}).waitFor();
       await page.keyboard.press("ArrowLeft");
       await current.locator("g.node.is-target").filter({hasText:/Dedicated.*GPU API/}).waitFor();
-      current = await slide(31);
+      current = await slide(39);
       assert.match(await current.locator(".slide-content").textContent(), /NVIDIA GPUs with CUDA and AMD GPUs with ROCm/);
       assert.doesNotMatch(await current.textContent(), /exercised|still in review|open merge request/i);
-      current = await slide(32);
+      current = await slide(40);
       await current.getByRole("heading",{name:"What can you configure in GENIE.AI?",exact:true}).waitFor();
       assert.match(await current.locator(".slide-takeaway").textContent(), /re-ingest/);
     }
     // The integration slide names its four integration points, one per card.
     assert.deepEqual(await page.locator("#slide-07 .diagram-notes h2").allTextContents(),
       ["Your applications", "Your sign-in", "Your documents", "Your models"]);
-    current = await slide(37);
+    current = await slide(45);
     assert.equal(await current.locator(".eyebrow").textContent(), "QUESTIONS");
     assert.equal(await page.locator(".brand-strip img").count(), spec.brands);
     assert.deepEqual(await page.locator(".brand-strip img").evaluateAll(imgs =>
@@ -278,9 +278,9 @@ async function check() {
     const reference = readFileSync(resolve(__dirname, "../src/slides/en.txt"), "utf8").split("\n")
       .filter((line) => line.startsWith("# ")).pop().split("|")[1];
     assert.equal(await page.locator(".slides > section.deck-slide").last().getAttribute("data-timing"),
-      ((published[variant] || {}).timings || {})["7"] || reference,
+      ((published[variant] || {}).timings || {})["8"] || reference,
       "the chapter timings are those of the " + variant + " deck");
-    assert.equal(ids.filter(id => id.startsWith("chapter-")).length, 6);
+    assert.equal(ids.filter(id => id.startsWith("chapter-")).length, 7);
     for (const id of ids) {
       await page.evaluate((hash) => { location.hash = hash; }, "/" + id);
       const s = page.locator("section#" + id + ".present.is-entering");
@@ -404,7 +404,7 @@ async function check() {
         assert.deepEqual(await islands("#slide-10 .eyebrow"), ["RETRIEVAL-AUGMENTED GENERATION (RAG)"]);
         assert.deepEqual(await islands('#slide-04 [data-i18n="src.itu"]'), ["GENIE.AI · ITU"]);
         assert.deepEqual(await islands('#slide-10 [data-i18n="s10.items.0.f1"]'), ["Node.js", "OPEA ChatQnA"]);
-        assert.deepEqual(await islands('#slide-37 [data-i18n="src.k8s"]'), ["Kubernetes", "Helm"]);
+        assert.deepEqual(await islands('#slide-45 [data-i18n="src.k8s"]'), ["Kubernetes", "Helm"]);
         // The diagrams stay English on the right-to-left page. A label that
         // starts with a slash would read from the end if the page direction
         // reached it, so the first character is checked to be the leftmost.

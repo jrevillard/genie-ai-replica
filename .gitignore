@@ -1,6 +1,7 @@
-# playwright-cli working directory (test snapshots)
+# Playwright tooling working directories (test snapshots)
 .playwright-cli/
 .playwright/
+.playwright-mcp/
 
 # Playwright test results
 test-results/

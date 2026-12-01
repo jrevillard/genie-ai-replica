@@ -2045,7 +2045,15 @@ export default {
         scanning: 'Scan…',
         title: 'Make-kōjim̦we (frontmatter wōt)'
       },
+      conceptRename: {
+        title: 'Fila wulonnoo',
+        body: 'A wulonna konsepti fila nin dumaa id — kunnʼa jina, graafi sugandi nda labo woo. Kaŋ bara zaman ga.',
+        newName: 'Fila maate izni (.md ši)',
+        preview: 'Konsepti izni jaato',
+        confirm: 'Wulon'
+      },
       concepts: {
+        rename: 'Fila wulonnoo',
         originTip: 'Ewi wāween kar kōm̦m̦an kōm̦m̦an in',
         add: 'Miroo kuta',
         addLabel: 'Toh kuta',
@@ -3054,7 +3062,10 @@ export default {
         progress: 'Cross-link… batchu {done} to {total}',
         progressIdle: 'Cross-link… repository a looti',
         done: 'Linku {n} page {c} kono kafuta.',
-        failed: 'Cross-link filita: {msg}'
+        failed: 'Cross-link filita: {msg}',
+        tally: 'Batchu {f} di tigã — {u} hakɛ ɓe diɲɛ naas fɔlɔ linku.',
+        resumed: 'A seliɲi — batchu {done} to {total} a fura.',
+        reasked: 'Batchu {n} bɛ kɔnɔ kɛmɛ — ɲuɲɛ ɲɔgɔma bɛ fɔlɔ.'
       },
       action: {
         suggestLinks: 'Suggest links',
@@ -3077,6 +3088,8 @@ export default {
         keepHint: 'Kopi kiling mara — foro bee fiti.'
       },
       wireDone: 'Page {n} «{hub}» la link benta.',
+      wireAlias: 'A ka linkoo "{hub}" le a ka Sources ye — {n} linkoo daa...',
+      wireNothing: 'linkoo bula — bota bota linkoo "{hub}" le...',
       wireCreated: 'Sources page dadata ani page {n} link benta.',
       mergedPages: '{n} pages',
       preview: {
@@ -3273,7 +3286,50 @@ export default {
         head: 'Head',
         test: 'Test',
         suites: 'Suites & analytics',
-        ragas: 'RAGAS Benchmarks'
+        ragas: 'RAGAS Benchmarks',
+        contexts: 'Evaluation contexts'
+      },
+      contexts: {
+        catalogue: 'Evaluation contexts',
+        catalogueHint:
+          'Kontext ye moodo min nye dina: gulu uwanama kɔlɔ, a tarandi kilin ko saaying, a be kɛ kanden ye. Kontextoo la suite minted, a test kontextoo la — wili deploymentoo ti bɛɛ.',
+        empty: 'Kontext si tɔɔ na sai. I kan a da a gbii — a de ye a ye min na testoo be test kontextoo la.',
+        version: 'v{n}',
+        open: 'open context',
+        memberships: '{n} membership(s)',
+        repos: '{n} repository(ies)',
+        hash: 'set {h}',
+        refresh: 'Refresh',
+        compose: 'Compose a context',
+        name: 'Name',
+        namePlaceholder: 'e.g. ministry-a readers',
+        addMembership: 'Uwanama ti a kofu (gulu kilin)',
+        groupPlaceholder: 'Search the realm groups…',
+        groupSearch: 'Search groups…',
+        noGroups: 'No group matches',
+        remove: 'Remove {n}',
+        grants: '{n} grant(s)',
+        members: '{n} member(s)',
+        membersTruncated: '{n}+ memberolu — kanko dong gbe',
+        noMemberships:
+          'Uwanama si men na — a ti bɛɛ a ma, kontextoo be a tarandi deploymentoo bɛɛ la (kontext a buka).',
+        preview: 'A ye fin ye min be se',
+        previewRepos: 'Reaches',
+        unreadable: 'Uwanama ninnu ma se k’a da kanko: {list}',
+        create: 'Create the context',
+        created: 'Kontextoo da, a be kɛ kanden ye.',
+        refreshed: 'Kontextoo tarandi kura.',
+        pickerLabel: 'Evaluation context',
+        pickerNone: 'Kontext si — deploymentoo bɛɛ',
+        reposShort: 'repos',
+        edit: 'Edit',
+        delete: 'Delete',
+        save: 'Save the changes',
+        cancelEdit: 'Cancel',
+        editing: 'I be kontextoo labɛm {name} — a mara a be gulu uwanamaw tarandi kura.',
+        updated: 'Kontextoo labɛnna, a tarandi kura.',
+        deleted: 'Kontextoo bɔra.',
+        grantsUnknown: 'grants unknown'
       },
       head: {
         dim: 'Dimensions',
@@ -3455,7 +3511,14 @@ export default {
         deleteConfirmBody: 'Nying bɛ suiteoo ani a run tariiku murung fiti. Nying kwoo mang si murung.',
         deleteConfirm: 'Delete suite',
         deleteCancel: 'Cancel',
-        unnamedFallback: 'unnamed suite'
+        unnamedFallback: 'unnamed suite',
+        bindingOpen: 'A minted deploymentoo la — kontext si',
+        binding: 'A test “{name}” la (v{version} · repo {repos})',
+        boundary: 'Scope boundary',
+        boundaryHeld: '{held} held',
+        boundaryBreached: '{n} breached',
+        boundaryPartial: '(a test {measured} fo {total})',
+        boundaryNotMeasured: 'Kontextoo ji so: a ma test'
       },
       error: {
         explain: 'Explain failed',
@@ -3528,7 +3591,38 @@ export default {
         colContent: 'Chunk content'
       }
     },
+    opwait: {
+      title: 'A ka kɛ…',
+      cancel: 'A bula',
+      ops: {
+        conceptList: 'A ka conceptoolu looti...',
+        reposList: 'A ka repositoriw looti...',
+        links: 'A ka linkolu looti...',
+        ragas: 'A ka benchmark daa...',
+        topicLinkStart: 'A ka maw linkoo daa...'
+      }
+    },
     ragas: {
+      repos: {
+        reason: {
+          not_ingested: 'ingest ndone — a publish ka, drain bɛɛ na',
+          not_in_carrier: 'carrier ena kɔnɔ nɔ ye'
+        },
+        note: {
+          no_head: 'head ndone',
+          serving: 'e serving — tekamiso laata nɔ ye, a retract ka'
+        },
+        currentUnavailable: 'repo tani tehi kene kelen',
+        carrierDerived: 'Kaɲi ka bɛɛ carrier ena mokheh ({n} repo). Kaɲi ka ɲi mokheh, ka bɛɛ ka recalcule ye.',
+        currentOutOfCarrier: 'Repo sina tɛ ye carrier ena mokheh — measurement bɛɛ corpus la mokheh ma fɛn.',
+        carrierUnmeasurable:
+          'Carrier ena mokheh ye bɛɛ repo ma kan ye measurable — publish ka, drain bɛɛ na, walla bɛɛ mokheh o ye carrier ye measurable.',
+        carrierEmpty:
+          'Carrier ena mokheh ma repo measurable tɛ ye — publish ka, drain bɛɛ na, walla mokheh access ka repo serving ye.'
+      },
+      grounding: {
+        note: 'jumee {kept} ka {requested} la khaka di taba — {discarded} ma se ka ke ji bo corpus min be ti taba ({rounds} roundw kura)'
+      },
       dropped: {
         note: '{kept} of {requested} — {dropped} no fandegew',
         reason: {
@@ -3884,6 +3978,9 @@ export default {
       },
       results: {
         title: 'Benchmark results',
+        attributionBy: 'A ye answere',
+        attributionOutside: 'A dulaka carrieroo ti: {pct}%',
+        attributionNoCarrier: 'A dulaka carrieroo ti: i ma se k’a test kontext si de',
         failing: '{n} failing',
         advisorHint:
           'Ñiningolu {n} bɛ u metric threshold koto. Advisor run ka failu kiling pipeline stage la attribute ani kewu concrete soto.',

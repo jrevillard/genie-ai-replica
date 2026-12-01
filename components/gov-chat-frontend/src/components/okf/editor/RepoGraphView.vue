@@ -248,11 +248,15 @@ export default {
           // the index's Contents list links every concept, so drawing them
           // forces a radial star that hides the real concept→concept graph.
           // Excluded by default; the toolbar toggle brings the hub back.
+          // #2189 (measured 2026-11-27): the target check was a
+          // `concepts.find` PER LINK — O(links x concepts) through reactive
+          // proxies — and this computed re-runs on every crawl commit EVEN
+          // while the pane is hidden (the template renders edges.length),
+          // which alone held the repo-open main thread for 43.8 s on the
+          // 6,352-concept repo. The byId map is the O(1) same answer.
           if (
             !this.showHub &&
-            (n.is_index ||
-              to === (this.byId.get('index') || {}).id ||
-              (this.concepts.find((c) => c.concept_id === to) || {}).is_index)
+            (n.is_index || to === (this.byId.get('index') || {}).id || (this.byId.get(to) || {}).is_index)
           ) {
             continue;
           }
@@ -369,6 +373,14 @@ export default {
       this.links = {};
       if (!this.repoId) return;
       const norm = (id) => String(id || '').replace(/^concepts\//, '');
+      // #2195 — the 1.6 MB links fetch (pre-slimming, see #2190) registers
+      // with the operation-wait overlay: this mount used to lock the tab
+      // with no app-level affordance.
+      const opWait = require('@/services/operationWaitService').default;
+      const wait = opWait.begin('links-fetch', {
+        label: 'Loading links',
+        labelKey: 'okf.opwait.ops.links'
+      });
       // PRIMARY — the LIVE meta projection (GET /:repo_id/links): available
       // from the first import and current through every edit (David's rule:
       // the editor graph is the markdown-link projection, never the ArangoDB
@@ -385,6 +397,7 @@ export default {
             (map[from] = map[from] || []).push({ to_concept_id: to, label: e.label || '' });
           }
           this.links = map;
+          wait.complete();
           return;
         }
       } catch {
@@ -400,9 +413,11 @@ export default {
           (map[from] = map[from] || []).push({ to_concept_id: to, label: l.label || '' });
         }
         this.links = map;
+        wait.complete();
       } catch {
         // not settled yet: nodes render, edges arrive at settle.
         this.links = {};
+        wait.complete();
       }
     },
     // ---- cytoscape browser -------------------------------------------------

@@ -38,3 +38,7 @@ you already have the observability stack on and are watching it.
 - [Security Hardening]({{< relref "security-hardening" >}}) — Helmet
   defaults, CORS, CSP, and rate-limiting configuration; per-service
   transport security knobs.
+- [Sizing for large OKF repositories]({{< relref "okf-large-repositories" >}}) —
+  the measured waits on a large corpus and the deployment knobs that remove
+  them: the whole-corpus topic-link pass, the gateway proxy buffers, and the
+  recall knobs the pass reads.

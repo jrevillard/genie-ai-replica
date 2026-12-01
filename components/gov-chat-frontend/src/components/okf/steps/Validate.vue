@@ -761,15 +761,30 @@ export default {
       this.wireBusy = false;
       if (res && res.ok && res.result) {
         const r = res.result;
-        this.wireNote = this.translate('okf.validation.wireDone', 'Linked {n} page(s) to "{hub}".')
-          .replace('{n}', String(r.wired != null ? r.wired : 0))
-          .replace('{hub}', r.hub_concept_id || 'sources');
-        if (r.hub_created) {
-          this.wireNote =
-            this.translate('okf.validation.wireCreated', 'Created the Sources page and linked {n} page(s).').replace(
-              '{n}',
-              String(r.wired != null ? r.wired : 0)
-            ) + ' ';
+        const n = String(r.wired != null ? r.wired : 0);
+        // #2198 — the outcome is HONEST: {generated} / {using existing 'X'}
+        // / {wired N} / {nothing to do} — never a success-shaped no-op.
+        if (r.outcome === 'using_existing') {
+          this.wireNote = this.translate(
+            'okf.validation.wireAlias',
+            'Using the existing page "{hub}" as the Sources page — linked {n} more page(s).'
+          )
+            .replace('{hub}', r.hub_title || r.hub_concept_id || 'Sources')
+            .replace('{n}', n);
+        } else if (r.hub_created) {
+          this.wireNote = this.translate(
+            'okf.validation.wireCreated',
+            'Created the Sources page and linked {n} page(s).'
+          ).replace('{n}', n);
+        } else if (r.outcome === 'nothing_to_do') {
+          this.wireNote = this.translate(
+            'okf.validation.wireNothing',
+            'Nothing to wire — every citing page already links to "{hub}".'
+          ).replace('{hub}', r.hub_concept_id || 'sources');
+        } else {
+          this.wireNote = this.translate('okf.validation.wireDone', 'Linked {n} page(s) to "{hub}".')
+            .replace('{n}', n)
+            .replace('{hub}', r.hub_concept_id || 'sources');
         }
       } else {
         this.wireNote = (res && res.error) || '';
@@ -998,11 +1013,27 @@ export default {
         const total = Number(run.batches_total || 0);
         this.topicLinksDone = done;
         this.topicLinksTotal = total;
-        this.topicLinksNote = total
+        // #2196 — a RESUMED run says so: the batches that were already asked
+        // are not asked again, and the operator must see that the counter
+        // starts from the interrupted run's position.
+        const progress = total
           ? this.translate('okf.validation.topicLinks.progress', 'Cross-linking… {done} of {total} batches')
               .replace('{done}', String(done))
               .replace('{total}', String(total))
           : this.translate('okf.validation.topicLinks.progressIdle', 'Cross-linking… reading the repository');
+        this.topicLinksNote = run.resumed
+          ? progress +
+            ' ' +
+            this.translate(
+              'okf.validation.topicLinks.resumed',
+              'Resumed — {done} of {total} batches were already done.'
+            )
+              // The ALREADY-DONE count, not the live counter: the live counter
+              // walks the skipped prefix again, so it would claim the current
+              // attempt's progress was "already done".
+              .replace('{done}', String(Number(run.batches_already_done || 0)))
+              .replace('{total}', String(total))
+          : progress;
         this._topicLinkTimer = setTimeout(() => this._pollTopicLinks(), 3000);
         return;
       }
@@ -1016,9 +1047,36 @@ export default {
         );
         return;
       }
-      this.topicLinksNote = this.translate('okf.validation.topicLinks.done', 'Added {n} link(s) across {c} page(s).')
+      let note = this.translate('okf.validation.topicLinks.done', 'Added {n} link(s) across {c} page(s).')
         .replace('{n}', String(run.written != null ? run.written : 0))
         .replace('{c}', String(run.concepts_linked != null ? run.concepts_linked : 0));
+      // #2196 — the fail-soft TALLY. A batch that failed or came back
+      // unparseable is skipped, and the concepts in it end the run with no
+      // link: the completion must say so, not look like a clean success.
+      const failed = Number(run.batches_failed || 0);
+      if (failed > 0) {
+        note +=
+          ' ' +
+          this.translate(
+            'okf.validation.topicLinks.tally',
+            '{f} batch(es) failed — {u} concept(s) carry no link from this run.'
+          )
+            .replace('{f}', String(failed))
+            .replace('{u}', String(Number(run.concepts_unlinked || 0)));
+      }
+      // #2196 — the corpus moved under the run: the affected batches were
+      // asked again. The operator learns why the pass asked more than the
+      // batch count says — otherwise a slow run has no explanation.
+      const reasked = Number(run.batches_reasked || 0);
+      if (reasked > 0) {
+        note +=
+          ' ' +
+          this.translate(
+            'okf.validation.topicLinks.reasked',
+            '{n} batch(es) were asked again — the repository changed while the pass ran.'
+          ).replace('{n}', String(reasked));
+      }
+      this.topicLinksNote = note;
       this.refresh();
     }
   }

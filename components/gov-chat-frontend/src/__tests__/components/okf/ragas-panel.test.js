@@ -1720,3 +1720,529 @@ describe('metric selection survives background loads (2026-10-28)', () => {
     expect(w.vm.selectedMetrics).toContain('noise_sensitivity');
   });
 });
+
+// #2061 phase 4 (E-5, #2103): the scoped benchmark must STATE its evidence —
+// the binding (which principal the suite was minted for) and the attribution
+// the carrier enables (which repository answered, how often an answer was
+// grounded outside the carrier). The engine has persisted both since E-4/E-7;
+// these pin the SURFACE.
+describe('#2061 E-5: the scoped benchmark states its binding and its attribution', () => {
+  it('the binding badge names the context the suite was minted for — or says the open context', async () => {
+    const w = mountPanel();
+    await new Promise((r) => setTimeout(r, 0));
+
+    const scoped = suiteFixture();
+    scoped.payload.context = {
+      id: 'ec-9',
+      name: 'extension readers',
+      version: 3,
+      hash: 'abc123',
+      repos: [{ repo_id: 'me' }, { repo_id: 'other' }]
+    };
+    w.vm.suite = scoped;
+    await w.vm.$nextTick();
+    expect(w.text()).toContain('extension readers');
+    expect(w.text()).toContain('v3');
+    expect(w.text()).toContain('2');
+
+    const open = suiteFixture();
+    delete open.payload.context;
+    w.vm.suite = open;
+    await w.vm.$nextTick();
+    expect(w.text()).toContain('no evaluation context');
+  });
+
+  it('the attribution readout names which repository answered and the outside-carrier rate', async () => {
+    const w = mountPanel();
+    await new Promise((r) => setTimeout(r, 0));
+    w.vm.suite = suiteFixture();
+    const run = runFixture();
+    run.payload.source_attribution = {
+      repo_histogram: { me: 6, other: 2 },
+      wrong_source_rate: 0.25,
+      sources: 8,
+      attributable: 8
+    };
+    w.vm.runDoc = run;
+    await w.vm.$nextTick();
+    expect(w.text()).toContain('25%');
+    expect(w.text()).toContain('me ×6');
+    expect(w.text()).toContain('other ×2');
+  });
+
+  it('a null wrong-source rate reads as not measurable, never as zero', async () => {
+    const w = mountPanel();
+    await new Promise((r) => setTimeout(r, 0));
+    w.vm.suite = suiteFixture();
+    const run = runFixture();
+    run.payload.source_attribution = {
+      repo_histogram: { me: 8 },
+      wrong_source_rate: null,
+      sources: 8,
+      attributable: 8
+    };
+    w.vm.runDoc = run;
+    await w.vm.$nextTick();
+    expect(w.text()).toContain('not measurable');
+    expect(w.text()).not.toContain('0%');
+  });
+
+  // Live 2026-11-25: a regenerate created a NEW suite while the OLD suite's
+  // run stayed on screen; Explain then fired old-run/new-suite and the
+  // server rightly refused — after two minutes of dead polling. A run
+  // belongs to ONE suite: when the loaded suite's key changes, the previous
+  // suite's run and advisor travel off.
+  it('changing the loaded suite clears the stale run and its advisor', async () => {
+    const w = mountPanel();
+    await new Promise((r) => setTimeout(r, 0));
+    const before = suiteFixture();
+    w.vm.suite = before;
+    w.vm.runDoc = Object.assign(runFixture(), { suite_key: before.suite_key });
+    w.vm.explainDoc = { payload: { advice: {} } };
+    await w.vm.$nextTick();
+
+    const regenerated = suiteFixture();
+    regenerated.suite_key = 'rs-new-suite';
+    w.vm.suite = regenerated;
+    await w.vm.$nextTick();
+    expect(w.vm.runDoc).toBeNull();
+    expect(w.vm.explainDoc).toBeNull();
+  });
+
+  // Live 2026-11-25 (David's 20-question benchmark that kept 10): a
+  // generation that keeps less than was asked owes the operator the
+  // difference — the grounding tally rides the suite record and the panel
+  // renders it beside the entries, never only in a server log.
+  it('renders the GROUNDING tally when the request was not fully met', async () => {
+    const w = mountPanel();
+    await new Promise((r) => setTimeout(r, 0));
+    const s = suiteFixture();
+    s.payload.dimensions = {
+      testset_size: 18,
+      requested_size: 20,
+      grounding: { requested: 20, kept: 18, discarded_unattributed: 2, discarded_duplicate: 0, rounds: 2 }
+    };
+    w.vm.suite = s;
+    await w.vm.$nextTick();
+    expect(w.text()).toContain('18 of 20');
+    expect(w.text()).toContain('2 could not be tied');
+
+    // Fully met: the tally line stays silent — nothing to report.
+    const clean = suiteFixture();
+    clean.payload.dimensions = {
+      testset_size: 20,
+      requested_size: 20,
+      grounding: { requested: 20, kept: 20, discarded_unattributed: 0, discarded_duplicate: 0, rounds: 1 }
+    };
+    w.vm.suite = clean;
+    await w.vm.$nextTick();
+    expect(w.text()).not.toContain('could not be tied');
+  });
+});
+
+// #2200 — the RAGAS repo picker renders the WHOLE catalogue: no 25 cap, the
+// current repo always present + selected after the load resolves
+// (reconciled after the load, not seeded before it), nothing dropped
+// silently. The venue runs 33+ repositories; the store's list may omit the
+// open repo entirely once the catalogue pages.
+describe('RagasPanel repo picker (#2200)', () => {
+  function manyRepos(n, withCurrent) {
+    const rows = Array.from({ length: n }, (_, i) => ({ repo_id: `r${i}`, name: `Repo ${i}`, head: {} }));
+    if (withCurrent) rows.push({ repo_id: 'me', name: 'Agri', head: {} });
+    return { ok: true, repos: rows };
+  }
+
+  it('renders every fetched repo as a checkbox (no 25 cap)', async () => {
+    dispatch.mockImplementation(async (action) =>
+      action === 'okf/fetchRepos' ? manyRepos(30, true) : { ok: true, runs: [] }
+    );
+    const w = mountPanel();
+    await new Promise((r) => setTimeout(r, 0));
+    // 30 head rows + the current repo — all rendered, none sliced away
+    expect(w.findAll('.okf-ragas__repo-row')).toHaveLength(31);
+  });
+
+  it('injects the current repo at the top when the store list omits it', async () => {
+    dispatch.mockImplementation(async (action) =>
+      action === 'okf/fetchRepos' ? manyRepos(30, false) : { ok: true, runs: [] }
+    );
+    const w = mountPanel();
+    await new Promise((r) => setTimeout(r, 0));
+    const first = w.findAll('.okf-ragas__repo-row').at(0);
+    expect(first.text()).toContain('Agri');
+    expect(first.text()).toContain('current');
+    expect(w.vm.selectedRepoIds).toContain('me');
+  });
+
+  it('re-asserts the current repo selection after the load resolves', async () => {
+    dispatch.mockImplementation(async (action) =>
+      action === 'okf/fetchRepos' ? manyRepos(3, true) : { ok: true, runs: [] }
+    );
+    const w = mountPanel();
+    // simulate a clear between the mounted() seed and the load's resolution
+    w.vm.selectedRepoIds = [];
+    await new Promise((r) => setTimeout(r, 0));
+    expect(w.vm.selectedRepoIds).toContain('me');
+  });
+});
+
+// #2202 — the AVAILABILITY of a corpus member is shown, not inferred. The
+// old filter dropped the headless repositories SILENTLY: the operator could
+// not tell "not offered" from "not measurable", and the shortfall surfaced
+// LATER, as a pairing skip. Every repository renders; an unavailable one is
+// disabled and says why; the verdict is the SERVER's (it is the one that
+// refuses the pick).
+describe('RagasPanel repo availability (#2202)', () => {
+  function reposWithVerdicts() {
+    return {
+      ok: true,
+      repos: [
+        {
+          repo_id: 'me',
+          name: 'Agri',
+          head: {},
+          availability: {
+            repo_id: 'me',
+            name: 'Agri',
+            available: true,
+            reason: null,
+            note: null,
+            serving: true
+          }
+        },
+        {
+          repo_id: 'fresh',
+          name: 'Fresh',
+          head: {},
+          availability: {
+            repo_id: 'fresh',
+            name: 'Fresh',
+            available: false,
+            reason: 'not_ingested',
+            note: null,
+            serving: false
+          }
+        },
+        {
+          repo_id: 'nohead',
+          name: 'No head',
+          head: {},
+          availability: {
+            repo_id: 'nohead',
+            name: 'No head',
+            available: true,
+            reason: null,
+            note: 'no_head',
+            serving: false
+          }
+        }
+      ]
+    };
+  }
+
+  function dispatchVerdicts() {
+    dispatch.mockImplementation(async (action) =>
+      action === 'okf/fetchRepos' ? reposWithVerdicts() : { ok: true, runs: [] }
+    );
+  }
+
+  it('renders EVERY repository — an unavailable one is shown, not hidden', async () => {
+    dispatchVerdicts();
+    const w = mountPanel();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(w.findAll('.okf-ragas__repo-row')).toHaveLength(3);
+    expect(w.find('[data-test-id="ragas-repo-row-fresh"]').exists()).toBe(true);
+    expect(w.find('[data-test-id="ragas-repo-row-nohead"]').exists()).toBe(true);
+  });
+
+  it('an unavailable repository is DISABLED and names its reason', async () => {
+    dispatchVerdicts();
+    const w = mountPanel();
+    await new Promise((r) => setTimeout(r, 0));
+    const row = w.find('[data-test-id="ragas-repo-row-fresh"]');
+    expect(row.find('input[type="checkbox"]').attributes('disabled')).toBeDefined();
+    // the reason travels to the row (no i18n in this harness → the code itself)
+    expect(row.text()).toContain('not_ingested');
+    expect(w.find('[data-test-id="ragas-repo-unavailable-fresh"]').exists()).toBe(true);
+  });
+
+  it('a headless repository is OFFERED (its corpus is buildable) and carries the note', async () => {
+    // The head is built best-effort and the corpus build never reads it, so
+    // a headless repository is measurable — the operator is told, not
+    // stopped.
+    dispatchVerdicts();
+    const w = mountPanel();
+    await new Promise((r) => setTimeout(r, 0));
+    const row = w.find('[data-test-id="ragas-repo-row-nohead"]');
+    expect(row.find('input[type="checkbox"]').attributes('disabled')).toBeUndefined();
+    expect(row.text()).toContain('no_head');
+  });
+
+  it('the SERVING advice rides the repository UNDER TEST only', async () => {
+    // Measuring the LIVE corpus is what a benchmark of the live system is
+    // for — the advice ("retract it first for a stable measurement") is
+    // actionable where the operator can act on it, and would be noise on
+    // every other row.
+    dispatchVerdicts();
+    const w = mountPanel();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(w.find('[data-test-id="ragas-repo-note-me"]').exists()).toBe(true);
+    expect(w.find('[data-test-id="ragas-repo-note-fresh"]').exists()).toBe(false);
+  });
+
+  it('a selection that is no longer measurable is DROPPED — never a stuck 409', async () => {
+    // The row's checkbox is disabled, so the operator could never clear a
+    // stale pick: it would ride into the generation as a 409 nobody can
+    // act on.
+    dispatch.mockImplementation(async (action) =>
+      action === 'okf/fetchRepos'
+        ? {
+            ok: true,
+            repos: [
+              { repo_id: 'me', name: 'Agri', head: {}, availability: { available: true, reason: null } },
+              {
+                repo_id: 'fresh',
+                name: 'Fresh',
+                head: {},
+                availability: { available: false, reason: 'not_ingested', note: null }
+              }
+            ]
+          }
+        : { ok: true, runs: [] }
+    );
+    const w = mountPanel();
+    await new Promise((r) => setTimeout(r, 0));
+    // the fresh repo was selected before the load resolved
+    w.vm.selectedRepoIds = ['me', 'fresh'];
+    await w.vm.loadRepoChoices();
+    expect(w.vm.selectedRepoIds).toContain('me');
+    expect(w.vm.selectedRepoIds).not.toContain('fresh');
+  });
+
+  it('the CURRENT repository cannot be measured → Generate is disabled with the reason', async () => {
+    // The current repo's checkbox is disabled by contract, so a disabled
+    // Generate is the only honest answer — the alternative is a 409 the
+    // operator cannot act on.
+    dispatch.mockImplementation(async (action) =>
+      action === 'okf/fetchRepos'
+        ? {
+            ok: true,
+            repos: [
+              {
+                repo_id: 'me',
+                name: 'Agri',
+                head: {},
+                availability: { available: false, reason: 'not_ingested', note: null, serving: false }
+              }
+            ]
+          }
+        : { ok: true, runs: [] }
+    );
+    const w = mountPanel();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(w.vm.currentRepoUnavailable).toBe('not_ingested');
+    expect(w.find('[data-test-id="ragas-current-unavailable"]').exists()).toBe(true);
+  });
+
+  it('a repository OUTSIDE the bound context carrier is disabled with the reason', async () => {
+    // The server REPLACES the caller's picks with the carrier's, so a pick
+    // outside the carrier is not measured at all — the operator has to be
+    // told, or their extra picks vanish silently.
+    dispatchVerdicts();
+    const w = mountPanel();
+    await new Promise((r) => setTimeout(r, 0));
+    await w.setData({ carrierRepoIds: ['me', 'nohead'] });
+    const outside = w.find('[data-test-id="ragas-repo-row-fresh"]');
+    expect(outside.find('input[type="checkbox"]').attributes('disabled')).toBeDefined();
+    expect(outside.text()).toContain('not_in_carrier');
+  });
+
+  it('a card with NO verdict is offered (the server refused nothing)', async () => {
+    // An older server ships no verdict: the panel must not disable rows it
+    // knows nothing about — the server refuses with a reason if it cannot
+    // measure them.
+    dispatch.mockImplementation(async (action) =>
+      action === 'okf/fetchRepos'
+        ? {
+            ok: true,
+            repos: [
+              { repo_id: 'me', name: 'Agri', head: {} },
+              { repo_id: 'x', name: 'X', head: {} }
+            ]
+          }
+        : { ok: true, runs: [] }
+    );
+    const w = mountPanel();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(w.findAll('.okf-ragas__repo-row')).toHaveLength(2);
+    expect(
+      w.find('[data-test-id="ragas-repo-row-x"]').find('input[type="checkbox"]').attributes('disabled')
+    ).toBeUndefined();
+  });
+});
+
+// #2201 — the DEFAULT selection follows the bound context's CARRIER.
+//
+// The Lab's Evaluation Context selector bound the suite to a context, but
+// choosing one did NOT change which repositories were pre-selected: the
+// operator hand-picked, and could easily mint a suite whose repo_ids
+// disagree with the context's carrier — the exact mismatch the
+// context-native machinery exists to prevent. With a context bound the
+// server MEASURES the carrier (the caller's list never widens it), so the
+// panel's selection must show the carrier, or the operator is looking at a
+// selection that is not what will be measured.
+describe('RagasPanel context carrier selection (#2201)', () => {
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  function carrierRepos(over = {}) {
+    return {
+      ok: true,
+      repos: [
+        { repo_id: 'me', name: 'Agri', head: {}, availability: { available: true, reason: null } },
+        { repo_id: 'other', name: 'Legal', head: {}, availability: { available: true, reason: null } },
+        {
+          repo_id: 'third',
+          name: 'Third',
+          head: {},
+          availability: { available: true, reason: null },
+          ...(over.third || {})
+        }
+      ]
+    };
+  }
+
+  function mountWithCarrierRepos(over) {
+    dispatch.mockImplementation(async (action) =>
+      action === 'okf/fetchRepos' ? carrierRepos(over) : { ok: true, runs: [] }
+    );
+    return mountPanel();
+  }
+
+  it('selecting a context selects EXACTLY its carrier repositories, plus the current one', async () => {
+    const w = mountWithCarrierRepos();
+    await flush();
+    await w.setData({ carrierRepoIds: ['me', 'other'] });
+    await w.setData({ contextId: 'ec-1' });
+    await w.vm.$nextTick();
+    expect(w.vm.selectedRepoIds).toEqual(['me', 'other']);
+  });
+
+  it('the carrier selection is INTERSECTED with availability', async () => {
+    // 'third' is in the carrier, but the server says it cannot be measured
+    // — selecting it would ride into the generation as a 409.
+    const w = mountWithCarrierRepos({ third: { availability: { available: false, reason: 'not_ingested' } } });
+    await flush();
+    await w.setData({ carrierRepoIds: ['me', 'other', 'third'] });
+    await w.setData({ contextId: 'ec-1' });
+    await w.vm.$nextTick();
+    expect(w.vm.selectedRepoIds).toEqual(['me', 'other']);
+  });
+
+  it('a MANUAL override survives a background load — and dies at the next context change', async () => {
+    const w = mountWithCarrierRepos();
+    await flush();
+    await w.setData({ carrierRepoIds: ['me', 'other'] });
+    await w.setData({ contextId: 'ec-1' });
+    await w.vm.$nextTick();
+    expect(w.vm.selectedRepoIds).toEqual(['me', 'other']);
+
+    // The operator unticks 'other' by hand — a REAL checkbox change, not a
+    // direct call: the DOM event is what marks the selection as the
+    // operator's own.
+    const box = w.find('[data-test-id="ragas-repo-row-other"] input[type="checkbox"]');
+    await box.setValue(false);
+    expect(w.vm.selectionTouched).toBe(true);
+    expect(w.vm.selectedRepoIds).toEqual(['me']);
+
+    // A background load (the choices reload) must NOT undo the operator's
+    // choice — the same discipline the metric selection follows.
+    await w.vm.loadRepoChoices();
+    expect(w.vm.selectedRepoIds).toEqual(['me']);
+
+    // An EXPLICIT context change re-derives: the override is gone, and the
+    // new carrier is what is selected.
+    await w.setData({ carrierRepoIds: ['other'] });
+    await w.setData({ contextId: 'ec-2' });
+    await w.vm.$nextTick();
+    expect(w.vm.selectionTouched).toBe(false);
+    expect(w.vm.selectedRepoIds).toEqual(['me', 'other']);
+  });
+
+  it('a context whose carrier yields NO measurable repository disables Generate with a reason', async () => {
+    const w = mountWithCarrierRepos({ third: { availability: { available: false, reason: 'not_ingested' } } });
+    await flush();
+    // The carrier names one repository, and that one cannot be measured.
+    await w.setData({ carrierRepoIds: ['third'] });
+    await w.setData({ contextId: 'ec-1' });
+    await w.vm.$nextTick();
+    expect(w.vm.generationBlockedReasons).toContain('carrier_empty');
+    expect(w.vm.generationBlockedReason).not.toBeNull();
+    await w.vm.$nextTick();
+    expect(w.find('[data-test-id="ragas-carrier-empty"]').exists()).toBe(true);
+  });
+
+  it('a carrier repository that cannot be measured refuses the whole generation', async () => {
+    // With a context bound the corpus IS the carrier — so a carrier
+    // repository that cannot be measured refuses the generation, even
+    // though the operator's own pick is measurable. The panel says so
+    // before the click (the server would answer 409).
+    const w = mountWithCarrierRepos({ third: { availability: { available: false, reason: 'not_ingested' } } });
+    await flush();
+    await w.setData({ carrierRepoIds: ['me', 'third'] });
+    await w.setData({ contextId: 'ec-1' });
+    await w.vm.$nextTick();
+    expect(w.vm.generationBlockedReasons).toContain('carrier_unmeasurable');
+    expect(w.vm.generationBlockedReasons).not.toContain('carrier_empty'); // 'me' is measurable
+    await w.vm.$nextTick();
+    expect(w.find('[data-test-id="ragas-carrier-unmeasurable"]').exists()).toBe(true);
+  });
+
+  it('the current repository OUTSIDE the carrier disables Generate — the server refuses that run', async () => {
+    // The server refuses the whole generation with 409
+    // UNDER_TEST_OUT_OF_CARRIER when the repository under test is not in
+    // the context's carrier. The panel must say so before the click.
+    const w = mountWithCarrierRepos();
+    await flush();
+    await w.setData({ carrierRepoIds: ['other'] });
+    await w.setData({ contextId: 'ec-1' });
+    await w.vm.$nextTick();
+    expect(w.vm.generationBlockedReasons).toContain('current_out_of_carrier');
+    expect(w.vm.generationBlockedReason).toBe('current_out_of_carrier');
+    await w.vm.$nextTick();
+    expect(w.find('[data-test-id="ragas-current-out-of-carrier"]').exists()).toBe(true);
+  });
+
+  it('no context bound → no carrier gate (the open deployment posture)', async () => {
+    const w = mountWithCarrierRepos();
+    await flush();
+    expect(w.vm.contextId).toBe('');
+    expect(w.vm.generationBlockedReason).toBeNull();
+    expect(w.vm.selectedRepoIds).toEqual(['me']);
+  });
+
+  it('the panel takes the carrier the picker reports', async () => {
+    // The picker's `carrier` event IS the panel's entry point for the
+    // carrier — the handler must land it, and a carrier that is not a
+    // list must never land as one.
+    const w = mountWithCarrierRepos();
+    await flush();
+    w.vm.onCarrier(['me', 'other']);
+    await w.vm.$nextTick();
+    expect(w.vm.carrierRepoIds).toEqual(['me', 'other']);
+    w.vm.onCarrier(undefined);
+    expect(w.vm.carrierRepoIds).toEqual([]);
+  });
+
+  it('the panel TELLS the operator that the selection follows the carrier', async () => {
+    // "documented, not silent" (the issue): the operator must know the
+    // selection is derived, and that changing the context re-derives it.
+    const w = mountWithCarrierRepos();
+    await flush();
+    await w.setData({ carrierRepoIds: ['me', 'other'] });
+    await w.setData({ contextId: 'ec-1' });
+    await w.vm.$nextTick();
+    const hint = w.find('[data-test-id="ragas-carrier-hint"]');
+    expect(hint.exists()).toBe(true);
+    expect(hint.text()).toContain('2');
+  });
+});

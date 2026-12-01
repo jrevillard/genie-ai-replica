@@ -8,6 +8,66 @@ change requires manual action from deployers.
 
 ## Unreleased
 
+## v3.1.1 → v3.1.2
+
+v3.1.2 fixes two deployment-blocking defects found live on 2026-11-26. No breaking change, no manual step.
+
+### Non-Breaking Changes Worth Noting
+
+- The okf-scopes migration no longer wipes the profile of the accounts it grants. The `grant_scope()` step re-runs at
+  every deploy and PUT the user with an attributes-only payload — and a Keycloak admin PUT replaces the payload, so
+  the profile fields it omits (`email`, `firstName`, `lastName`) were cleared. The realm's user profile marks those
+  fields `required` for the role `user`, so a wiped profile forced an "Update Account Information" form on every
+  login. The step now PUTs the full user representation with the scope merged into its attributes.
+- The chat no longer 503s on a deployment that does not set `KEYCLOAK_INTERNAL_URL`. The compose file passes the
+  variable as empty when the deployment leaves it undefined, and the validator read it with a default-argument
+  `getenv`, which keeps the empty string — the JWKS URI was then built without a protocol. An empty value now
+  behaves like an unset one, and a trailing slash no longer doubles in the JWKS path.
+
+---
+
+## v3.1.0 → v3.1.1
+
+v3.1.1 is a deployment-path patch: the `config_bootstrap` role no longer aborts on a controller without the
+`community.general` collection, and the SSL directory check no longer dies on the second run. No breaking change.
+
+### Manual Steps Required
+
+#### Install the newly declared Ansible collection on the controller
+
+The `config_bootstrap` role pairs each Keycloak theme with each realm entrypoint through the `cartesian`
+lookup. `ansible.builtin.cartesian` is only a REDIRECT to `community.general.cartesian` in ansible-core's runtime
+table, so the collection has to be installed on the controller — and the requirements declared `community.docker`
+alone until v3.1.1. A controller that deployed before this release does not have it, and the role fails mid-run with
+"The lookup plugin 'ansible.builtin.cartesian' was not found".
+
+**Migration**: re-run the collection install on the controller, from a checkout of the release you deploy:
+
+```bash
+cd deploy/ansible
+ansible-galaxy collection install -r requirements.yml
+```
+
+A controller that already installed the collections after v3.1.1 needs nothing.
+
+### Non-Breaking Changes Worth Noting
+
+- The SSL directory check (`secrets/ssl`) now runs as root, like the directory normalization that already does. The
+  play stat'ed it as `ansible_user` in a directory it had just chowned to `root:root` 0750, so the unprivileged stat
+  died EACCES and, under `failed_when: false`, registered a result without a `stat` key — the next task raised
+  "object of type 'dict' has no attribute 'stat'". The directory's mode is set at the END of the play (`root:101`
+  0750), so the first run found it still 0755 and passed: the failure was a second-run failure on every host.
+- The CI validation (`docs:validate`) now resolves the Ansible lookups the playbooks CALL, instead of only parsing
+  them: `--syntax-check` never evaluates a lookup, which is why a lookup whose collection was missing from the
+  requirements survived CI and died on the deploy host.
+
+---
+
+## v3.0.0 → v3.1.0
+
+v3.1.0 carries breaking changes across deployment, configuration and
+API. Read this section in full before upgrading.
+
 ### Breaking Changes
 
 #### Keycloak moves to 26.8.2 — the runtime fix for CVE-2026-114938 ("Java4Shell")
@@ -235,6 +295,18 @@ service module — most deployments need no change). A file left in the old
 flat shape is refused: the chatqna service logs an error and answers every
 request in English.
 
+#### The OKF model listing follows the chat path's URL rule
+
+The OKF admin panel lists the models of a saved configuration at
+`{base}/models` when the base carries no version segment; it now lists at
+`{base}/v1/models` — the one rule the chat call uses, so the listing and
+the chat can never disagree about where `/v1` goes.
+
+**Migration**: a saved configuration whose base serves the model list at the
+root (`http://my-proxy:8080/models`) must carry its version segment
+(`http://my-proxy:8080/v1`). The chat call already resolved that base with
+the `/v1` prefix, so only the listing path changes.
+
 ---
 
 ## v2.1.0 → v3.0.0
@@ -315,18 +387,6 @@ Knowledge Hierarchy tab of the Admin Dashboard (or
 `services` and `categoryServices` before running the script, and back on
 afterwards); read `GET /api/analytics/dashboard` instead of the removed
 route.
-
-#### The OKF model listing follows the chat path's URL rule
-
-The OKF admin panel lists the models of a saved configuration at
-`{base}/models` when the base carries no version segment; it now lists at
-`{base}/v1/models` — the one rule the chat call uses, so the listing and
-the chat can never disagree about where `/v1` goes.
-
-**Migration**: a saved configuration whose base serves the model list at the
-root (`http://my-proxy:8080/models`) must carry its version segment
-(`http://my-proxy:8080/v1`). The chat call already resolved that base with
-the `/v1` prefix, so only the listing path changes.
 
 #### The deployment vLLM bearer no longer reaches foreign endpoints
 

@@ -4,6 +4,7 @@
 // snake_case response → next(err) on failure. No business logic.
 
 const repoService = require('../services/repository-service');
+const sendConditional = require('../lib/conditional-get'); // #2191 — explicit 304 on matched If-None-Match
 const { RepoError } = repoService;
 const accessControlService = require('../services/access-control-service');
 const conceptMetaService = require('../services/concept-meta-service');
@@ -12,6 +13,7 @@ const ingestService = require('../services/ingest-service');
 const splitOperation = require('../services/concept-split-operation');
 const versionService = require('../services/version-service');
 const auditService = require('../services/audit-service');
+const conceptRenameService = require('../services/concept-rename-service');
 const parserService = require('../services/parser-service');
 const scopeAuthzService = require('../services/scope-authz-service');
 const { getMeter } = require('../shared-lib/metrics');
@@ -395,12 +397,69 @@ async function convertFromDocuments(req, res, next) {
 async function listRepos(req, res, next) {
   try {
     const { cursor, limit } = req.query;
-    const result = await repoService.list({
-      authz: authzForService(req),
-      cursor,
-      limit: parseInt(limit, 10)
+    // #2193 + #2200 — the catalogue's VERSION.
+    //
+    // The dashboard's poll asks ONE question: "did the catalogue change?".
+    // A validator over ONE page cannot answer it — that page's body says
+    // nothing about the repositories on the other pages, so a repository
+    // whose state changed on page 3 would leave every card frozen.
+    //
+    // So the poll asks for the catalogue's marker: a hash over the
+    // (repo_id, _rev) pairs of the WHOLE authorised set AND over the
+    // per-repo concept counts the list's body carries (a drain flips a
+    // concept's index_status and writes no repository document, so a
+    // marker over the documents alone would certify a body whose counts
+    // had moved). The marker is stamped as the response's ETag, and a
+    // revalidation carrying it is answered 304 — the answer "no
+    // repository changed", for the whole catalogue.
+    //
+    // It is OPT-IN ON THE SERVER: a caller that does not ask pays
+    // nothing. The CLIENT asks on every FIRST-PAGE read — one URL
+    // builder serves the poll and the wizard/editor/picker alike (#2200
+    // deliberately unified them), and the poll's validator must be the
+    // MARKER's, so the first page always asks for it. The walk's later
+    // pages do not.
+    const wantVersion = req.query.catalogue_version === '1' && !cursor;
+    const authz = authzForService(req);
+    let catalogueVersion = null;
+    if (wantVersion) {
+      const version = await repoService.catalogueVersion({ authz });
+      catalogueVersion = version.catalogue_version;
+    }
+    // The catalogue's marker as the response's validator. The FORMAT and
+    // the COMPARISON both live in lib/conditional-get: the route that
+    // answers 304 before it fetches the page and the helper that stamps
+    // the ETag can never disagree about what "the same validator" means.
+    const validator = sendConditional.entityTag(catalogueVersion);
+    // The body is a THUNK, and the lib owns the order: the marker alone
+    // answers "did the catalogue change?", so an unchanged catalogue never
+    // pays for the page it will not read. The validator is an ARGUMENT, so
+    // the comparison happens before the body exists.
+    //
+    // Explicit conditional GET (#2191): express's built-in freshness check
+    // does not fire in this service (measured: matched If-None-Match
+    // answered 200 on every route), and the dashboard's poll MUST 304 —
+    // the whole point of the ETag.
+    await sendConditional.sendConditionalLazy(req, res, validator, async () => {
+      const result = await repoService.list({
+        authz,
+        cursor,
+        limit: parseInt(limit, 10),
+        // #2191 (2026-11-26, measured): the list shipped the FULL document per
+        // repo — 5.2 MB for 33 repos, a Kong temp-file spool per call, and a
+        // main-thread JSON.parse on the dashboard. The dashboard needs the
+        // card, not the corpus; the full document stays behind GET /:id.
+        projection: 'summary'
+      });
+      if (catalogueVersion) {
+        // The validator is the MARKER, not a hash of this body: the marker
+        // covers every page of the catalogue, so the 304 it buys is the
+        // answer about the WHOLE catalogue. It was computed BEFORE this
+        // page was fetched, so it is never newer than the body it certifies.
+        result.catalogue_version = catalogueVersion;
+      }
+      return result;
     });
-    res.status(200).json(result);
   } catch (err) {
     next(err);
   }
@@ -598,7 +657,11 @@ async function startTopicLinks(req, res, next) {
     assertWritable(repoDoc);
     const run = await topicLinks.startTopicLinkRun(repoDoc, {
       dryRun: (req.body || {}).dry_run === true,
-      actor: actorFrom(req).sub || 'system'
+      actor: actorFrom(req).sub || 'system',
+      // #2196 — the completion audit row is written by the SERVICE (the run
+      // outlives this request), so it needs the actor's name and IP here.
+      actorName: actorFrom(req).name || null,
+      sourceIp: actorFrom(req).source_ip || null
     });
     await auditService.writeAudit({
       actor: actorFrom(req).sub || 'system',
@@ -1003,11 +1066,27 @@ async function getRepoManifest(req, res, next) {
 async function getRepoLinks(req, res, next) {
   try {
     const { repo_id } = req.params;
+    const { summary, limit, offset } = req.query;
     // getById pre-gate + CAP-2 restricted fence (404 foreign AND fenced —
     // the graph projection exposes the repo's structure).
     const repoDoc = await repoService.getById(repo_id, { authz: authzForService(req) });
     await assertRepoReadableByCaller(req, repoDoc);
-    res.status(200).json(await conceptMetaService.getRepoLinks(repo_id));
+    // #2190 (2026-11-26, measured): the full edge list was 1,655,486 bytes —
+    // a Kong temp-file spool per graph mount. summary=1 asks for counts
+    // only; limit/offset paginate the edges. Default = the full graph
+    // (RepoGraphView behavior unchanged).
+    // Explicit conditional GET (#2190, shared helper from #2191): express's
+    // built-in freshness check never fires in this service (measured), and
+    // a repeat graph mount MUST 304 — that is the acceptance.
+    sendConditional(
+      req,
+      res,
+      await conceptMetaService.getRepoLinks(repo_id, {
+        summary: summary === '1' || summary === 'true',
+        limit: limit === undefined ? undefined : parseInt(limit, 10),
+        offset: offset === undefined ? undefined : parseInt(offset, 10)
+      })
+    );
   } catch (err) {
     next(err);
   }
@@ -1744,6 +1823,37 @@ async function deleteConcept(req, res, next) {
     }
     res.status(200).json({ ok: true, concept_id, ...removed });
   } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * #2231 — PUT /api/okf/repos/:repo_id/concepts/:concept_id/rename
+ * Body: { new_name }. Renames the concept file/id pre-publish, with every
+ * id-reference following (reverse links, graph keys, log rows). The
+ * lifecycle gate is assertWritable (pre-publish only); a collision is a
+ * 409 up front; an unknown concept is a 404.
+ */
+async function renameConcept(req, res, next) {
+  try {
+    const { repo_id, concept_id } = req.params;
+    const newName = (req.body && req.body.new_name) || '';
+    const repoDoc = await repoService.getById(repo_id, { authz: authzForService(req) });
+    assertWritable(repoDoc);
+    const removed = await conceptRenameService.renameConcept(repo_id, concept_id, newName, {
+      actor: actorFrom(req)
+    });
+    if (!removed) {
+      return res.status(404).json({
+        error: 'CONCEPT_NOT_FOUND',
+        message: `Concept '${concept_id}' not found in repo '${repo_id}'`
+      });
+    }
+    res.status(200).json(removed);
+  } catch (err) {
+    if (err && err.code === 'CONCEPT_ID_COLLISION') {
+      return res.status(409).json({ error: err.code, message: err.message });
+    }
     next(err);
   }
 }
@@ -2824,6 +2934,7 @@ module.exports = {
   getRepoBulkPiiJob,
   redactWholeFilePii,
   deleteConcept,
+  renameConcept,
   mintRepoVersion,
   listRepoVersions,
   getRepoVersion,

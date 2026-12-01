@@ -1,7 +1,7 @@
 {
   "artifact": "coexistence-legacy-limits",
   "version": "2.0.0",
-  "status": "agreed",
+  "status": "draft",
   "criterion": "legacy non-regression under concurrent agentic load (NFR-3)",
   "derived_utc": "2026-12-01",
   "derived_by": "the 2026-12-01 party consensus (the 11-25 method re-run on the raw-identity basis)",
@@ -84,10 +84,5 @@
     "n_ok": 60,
     "error_rate": 0.0,
     "availability": 1.0
-  },
-  "agreement": {
-    "agreed_on": "2026-12-01",
-    "how": "the operator delegated the act: \"obtient un consensus, tu es autonome\" — the party roundtable reached the consensus recorded in _bmad/output/.memlog.md and this flip records it",
-    "method": "_bmad-output/implementation-artifacts/coexistence-limits-v2-2026-12-01/method-v2.md"
   }
 }

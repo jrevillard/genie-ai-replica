@@ -12,6 +12,7 @@ and the vacuous-pass guards — is tested for real.
 """
 
 import importlib.util
+import io
 import json
 import sys
 import zipfile
@@ -128,6 +129,33 @@ class TestExtractLicenceTypes:
         report = {"components": [{"name": "bare", "version": "9"}]}
         assert mod.extract_licence_types(report) == {}
 
+    def test_ds_report_string_and_name_only_licence_shapes(self):
+        """The DS-report branches the docstring promises: bare-string entries
+        and {name}-only dicts (no SPDX id)."""
+        report = {
+            "dependency_files": [
+                {
+                    "path": "requirements.txt",
+                    "dependencies": [
+                        {
+                            "package": {"name": "p1"},
+                            "version": "1",
+                            "licenses": ["BlueOak-1.0.0"],
+                        },
+                        {
+                            "package": {"name": "p2"},
+                            "version": "2",
+                            "licenses": [{"name": "MIT License"}],
+                        },
+                    ],
+                }
+            ]
+        }
+        assert mod.extract_licence_types(report) == {
+            "BlueOak-1.0.0": {"p1@1"},
+            "MIT License": {"p2@2"},
+        }
+
     def test_malformed_report_raises_a_clear_error(self):
         with pytest.raises(mod.ReportFormatError):
             mod.extract_licence_types({"unexpected": True})
@@ -237,41 +265,149 @@ class TestSummarize:
         assert "gemnasium-python-dataprep-cpu" in capsys.readouterr().out
 
 
-class TestReadSourceReports:
-    def test_reads_sboms_from_the_needs_workspace(self, tmp_path):
-        (tmp_path / "gemnasium-python-dataprep-slim").mkdir()
-        path = tmp_path / "gemnasium-python-dataprep-slim" / "gl-sbom-pypi-pip.cdx.json"
-        path.write_text(json.dumps(CDX_SBOM), encoding="utf-8")
+class TestCollectLicences:
+    """Both sides collect through the SAME API shape — per-JOB identity.
 
-        per_job, skipped, names = mod.read_source_reports(str(tmp_path))
-        assert names == {str(path.relative_to(tmp_path))}
-        assert per_job[str(path.relative_to(tmp_path))]["AGPL-3.0"] == {
+    Fix review round 2, live-proven: needs: delivery extracts every job's
+    SBOM onto ONE colliding workspace path (the six per-lock jobs carry the
+    identical member path genie-ai-overlay/dataprep/gl-sbom-pypi-pip.cdx.json
+    with distinct bytes — five of six lost silently), and path keys never
+    match the target's job names, so the introduced branch was unreachable.
+    Both pipelines are therefore fetched through the same per-job artifacts
+    zip the target side already used.
+    """
+
+    @staticmethod
+    def _zip_with(sbom_json):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr(
+                "genie-ai-overlay/dataprep/gl-sbom-pypi-pip.cdx.json",
+                json.dumps(sbom_json),
+            )
+        return buf.getvalue()
+
+    @staticmethod
+    def _stub_fetch(pipelines, zips):
+        """pipelines: {pipeline_id: [job dicts]}; zips: {job_id: bytes}."""
+
+        def fetch(url, token):
+            if "/pipelines?" in url:
+                ref = url.split("ref=")[1].split("&")[0]
+                pid = 100 if ref in ("fix%2Fsome-branch", "some-branch") else 200
+                return json.dumps([{"id": pid}]).encode(), None
+            if "/pipelines/" in url and "/jobs" in url:
+                pid = int(url.split("/pipelines/")[1].split("/")[0])
+                return json.dumps(pipelines[pid]).encode(), None
+            if url.endswith("/artifacts"):
+                job_id = int(url.split("/jobs/")[1].split("/")[0])
+                return zips[job_id], None
+            raise AssertionError(f"unexpected url: {url}")
+
+        return fetch
+
+    def test_source_and_target_collect_through_the_same_shape(self):
+        pipelines = {
+            100: [
+                {"name": "gemnasium-python-dataprep-slim", "id": 1},
+                {"name": "gemnasium-python-dataprep-cpu", "id": 2},
+            ],
+            200: [
+                {"name": "gemnasium-python-dataprep-slim", "id": 3},
+                {"name": "gemnasium-python-dataprep-cpu", "id": 4},
+            ],
+        }
+        zips = {
+            1: self._zip_with(CDX_SBOM),
+            2: self._zip_with({"components": []}),
+            3: self._zip_with(
+                {
+                    "components": [
+                        {
+                            "name": "a",
+                            "version": "1",
+                            "licenses": [{"license": {"id": "MIT"}}],
+                        }
+                    ]
+                }
+            ),
+            4: self._zip_with({"components": []}),
+        }
+        fetch = self._stub_fetch(pipelines, zips)
+
+        source, source_skipped, source_jobs = mod.collect_licences(
+            "https://api/v4", 90, 100, "tok", fetch_pair=fetch
+        )
+        assert source_jobs == {
+            "gemnasium-python-dataprep-slim",
+            "gemnasium-python-dataprep-cpu",
+        }
+        assert source["gemnasium-python-dataprep-slim"]["AGPL-3.0"] == {
             "some-agpl-lib@2.0.0"
         }
-        assert skipped == []
+        # The cpu job's SBOM member carries an empty components list — ReportFormatError
+        # quarantines the member, the job yields nothing healthy, it is skipped AND named.
+        assert source_skipped == ["gemnasium-python-dataprep-cpu"]
 
-    def test_unparseable_report_is_named_not_fatal(self, tmp_path):
-        (tmp_path / "broken.gl-dependency-scanning-report.json").write_text(
-            "{not json", encoding="utf-8"
+        target, _, target_jobs = mod.collect_licences(
+            "https://api/v4", 90, 200, "tok", fetch_pair=fetch
         )
-        per_job, skipped, names = mod.read_source_reports(str(tmp_path))
-        assert names == set()
+        assert target_jobs == {
+            "gemnasium-python-dataprep-slim",
+            "gemnasium-python-dataprep-cpu",
+        }
+
+        introduced, visible, known = mod.classify_new_licences(
+            source, target, target_jobs
+        )
+        # Both source-only types ride a job the target pipeline HAS —
+        # introductions, exit 1 territory.
+        assert introduced == {
+            "AGPL-3.0": {"some-agpl-lib@2.0.0"},
+            "MIT OR Apache-2.0": {"dual-licensed@0.5"},
+        }
+        assert visible == {}
+        assert known == {"MIT": {"a@1"}}
+
+    def test_zip_without_sbom_member_is_skipped_and_named(self):
+        """The cpu-job shape: the zip fetch succeeds but carries no gl-sbom
+        member (the job failed before its SBOM, or wrote none) — an unhealthy
+        artifact, named in the skip list, not conflated with licence-free."""
+        pipelines = {100: [{"name": "gemnasium-python-dataprep-cpu", "id": 2}]}
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("other.txt", "nothing")
+        zips = {2: buf.getvalue()}
+        fetch = self._stub_fetch(pipelines, zips)
+
+        per_job, skipped, _ = mod.collect_licences(
+            "https://api/v4", 90, 100, "tok", fetch_pair=fetch
+        )
         assert per_job == {}
-        assert skipped == ["broken.gl-dependency-scanning-report.json"]
+        assert skipped == ["gemnasium-python-dataprep-cpu"]
 
-    def test_empty_workspace_yields_nothing(self, tmp_path):
-        per_job, skipped, names = mod.read_source_reports(str(tmp_path))
-        assert (per_job, skipped, names) == ({}, [], set())
+    def test_per_member_quarantine_keeps_sibling_carriers(self):
+        """One corrupt zip member must not discard the other members' carriers."""
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("m/gl-sbom-pypi-pip.cdx.json", json.dumps(CDX_SBOM))
+            zf.writestr("m/gl-sbom-npm-npm.cdx.json", b"{ corrupt json")
+        carriers, healthy = mod.extract_sboms_from_zip(buf.getvalue())
+        assert healthy
+        assert carriers["AGPL-3.0"] == {"some-agpl-lib@2.0.0"}
 
 
-class TestMainNoSourceIsFatal:
-    def test_no_reports_at_all_exits_one(self, tmp_path, capsys):
-        """The check must be able to run: a pipeline that produced no scanner
-        artifact cannot be waved through as a pass."""
-        rc = mod.main(
+class TestMainEndToEnd:
+    """The production shape end to end — the suite whose fixtures fed job
+    names on the source side is exactly how round 2's Critical survived green."""
+
+    def _run(self, fetch, tmp_path, capsys):
+        return mod.main(
             [
                 "--report-dir",
                 str(tmp_path),
+                "--source-pipeline",
+                "100",
                 "--project-id",
                 "90",
                 "--target-ref",
@@ -280,10 +416,75 @@ class TestMainNoSourceIsFatal:
                 "https://api.example/v4",
                 "--token",
                 "t",
-            ]
+            ],
+            fetch_pair=fetch,
         )
+
+    def test_no_source_artifacts_at_all_exits_one(self, tmp_path, capsys):
+        """The check must be able to run: a source pipeline whose gemnasium jobs
+        all produced nothing cannot be waved through."""
+        pipelines = {100: [{"name": "gemnasium-python-dataprep-cpu", "id": 2}]}
+
+        def fetch(url, token):
+            if "ref=" in url:
+                return json.dumps([{"id": 200}]).encode(), None
+            if "/pipelines/100/jobs" in url:
+                return json.dumps(pipelines[100]).encode(), None
+            import urllib.error
+
+            raise urllib.error.HTTPError(url, 404, "not found", None, None)
+
+        rc = self._run(fetch, tmp_path, capsys)
         assert rc == 1
         assert "FAIL" in capsys.readouterr().out
+
+    def test_introduced_licence_from_real_pipeline_shape_exits_one(
+        self, tmp_path, capsys
+    ):
+        """AGPL carried by a source job the target pipeline also has must exit 1
+        — the exact downgrade fix review round 2 proved live."""
+        pipelines = {
+            100: [{"name": "gemnasium-python-dataprep-slim", "id": 1}],
+            200: [{"name": "gemnasium-python-dataprep-slim", "id": 3}],
+        }
+        zips = {
+            1: TestCollectLicences._zip_with(CDX_SBOM),
+            3: self._zip_with_mit(),
+        }
+
+        def fetch(url, token):
+            if "ref=main" in url:
+                return json.dumps([{"id": 200}]).encode(), None
+            if "/pipelines/100/jobs" in url:
+                return json.dumps(pipelines[100]).encode(), None
+            if "/pipelines/200/jobs" in url:
+                return json.dumps(pipelines[200]).encode(), None
+            job_id = int(url.split("/jobs/")[1].split("/")[0])
+            return zips[job_id], None
+
+        rc = self._run(fetch, tmp_path, capsys)
+        assert rc == 1
+        assert "AGPL-3.0" in capsys.readouterr().out
+
+    @staticmethod
+    def _zip_with_mit():
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr(
+                "x/gl-sbom-pypi-pip.cdx.json",
+                json.dumps(
+                    {
+                        "components": [
+                            {
+                                "name": "a",
+                                "version": "1",
+                                "licenses": [{"license": {"id": "MIT"}}],
+                            }
+                        ]
+                    }
+                ),
+            )
+        return buf.getvalue()
 
 
 class TestPagination:
@@ -347,7 +548,8 @@ class TestTargetArchiveExtraction:
             zf.writestr("reports/gl-dependency-scanning-report.json", "{}")
         payload = zip_path.read_bytes()
 
-        carriers = mod.extract_sboms_from_zip(payload)
+        carriers, healthy = mod.extract_sboms_from_zip(payload)
+        assert healthy
         assert carriers["AGPL-3.0"] == {"some-agpl-lib@2.0.0"}
         assert carriers["MIT OR Apache-2.0"] == {"dual-licensed@0.5"}
 
@@ -355,32 +557,4 @@ class TestTargetArchiveExtraction:
         buf_io = __import__("io").BytesIO()
         with zipfile.ZipFile(buf_io, "w") as zf:
             zf.writestr("other.txt", "nothing")
-        assert mod.extract_sboms_from_zip(buf_io.getvalue()) == {}
-
-
-class TestNeedsContract:
-    """The needs: list of licence:new-type-detector is the source-side
-    transport contract (fix review I3): a future gemnasium* job added to
-    .gitlab-ci.yml without extending the needs list drops its licences from
-    the diff with zero signal. Pinned by a config test — stdlib-only
-    (text, not yaml), so the bare pytest job can run it."""
-
-    CI_FILE = Path(__file__).resolve().parents[2] / ".gitlab-ci.yml"
-
-    def test_detector_needs_covers_every_gemnasium_job(self):
-        import re
-
-        text = self.CI_FILE.read_text(encoding="utf-8")
-        defined = set(re.findall(r"^(gemnasium[\w-]*):\s*$", text, re.MULTILINE))
-        assert defined, "no gemnasium jobs found — the contract test is blind"
-
-        block = re.search(
-            r"^licence:new-type-detector:.*?(?=^\S)", text, re.MULTILINE | re.DOTALL
-        )
-        assert block, "licence:new-type-detector job not found"
-        needed = set(re.findall(r"- job: (gemnasium[\w-]*)", block.group(0)))
-        missing = defined - needed
-        assert not missing, (
-            f"gemnasium jobs {sorted(missing)} are defined but not in the detector's "
-            f"needs: list — their SBOMs never reach the diff (silent false pass)"
-        )
+        assert mod.extract_sboms_from_zip(buf_io.getvalue()) == ({}, False)

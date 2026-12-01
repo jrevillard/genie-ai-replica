@@ -6,7 +6,7 @@
 Usage (the CI job wires these):
 
     new_licence_type_detector.py \
-        --report-dir "$CI_PROJECT_DIR" \
+        --source-pipeline "$CI_PIPELINE_ID" \
         --project-id "$CI_PROJECT_ID" \
         --target-ref "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" \
         --api-url "$CI_API_V4_URL" \
@@ -31,23 +31,27 @@ the new disposition.
 
 DATA TRANSPORT (verified live on pipelines 19993/19990)
 -------------------------------------------------------
-The `gl-dependency-scanning-report.json` is a TYPED artifact: it is NOT in
-the `paths:` set, so `needs:` delivery does not carry it, and the
-single-file artifact route 404s on successful jobs. What IS delivered both
-by `needs:` and through the per-job artifacts ZIP is the CycloneDX SBOM
-(`**/gl-sbom-*.cdx.json`). Both sides of the diff therefore read SBOMs:
+Both sides collect through the SAME per-job API shape: every gemnasium*
+job of the pipeline is listed, and its artifacts ZIP is fetched and
+mined for `gl-sbom-*.cdx.json` members. Needs-delivered workspace files
+were REJECTED by fix review round 2, live-proven: every per-lock job's
+SBOM carries the IDENTICAL member path
+(`genie-ai-overlay/dataprep/gl-sbom-pypi-pip.cdx.json`) with distinct
+bytes, so `needs:` extraction collides them onto one path (five of six
+lost silently), and path keys never match the target's job names — the
+introduced/exit-1 branch was unreachable. Per-job zips carry per-job
+identity; a corrupt member is quarantined per member so its siblings'
+carriers survive.
 
-- Source side: the SBOM files the CI job receives through `needs:` on every
-  gemnasium* job of THIS pipeline — read from --report-dir, no API.
-- Target side: each gemnasium job's artifacts ZIP of the last successful
-  pipeline on the target ref, its `gl-sbom-*` members parsed.
+The `gl-dependency-scanning-report.json` stays a TYPED artifact that the
+single-file route 404s on (proven); the DS-report parse shapes are kept
+for a future analyzer that re-emits it as a path artifact.
 
 SBOMs on this instance carry ZERO licences today (verified: 894 npm
-components, none licensed) — GitLab resolves licences into its own licence
-report, not into the analyzer SBOM. The gate is therefore INERT until the
-analyzers start attaching licences, and it says so loudly instead of
-reading as a pass. The DS-report shapes stay supported so a future
-analyzer that re-emits licensed reports keeps working.
+components, none licensed) — GitLab resolves licences into its own
+licence report, not into the analyzer SBOM. The gate is therefore INERT
+until the analyzers start attaching licences, and it says so loudly
+instead of reading as a pass.
 
 AUTH
 ----
@@ -75,10 +79,8 @@ in the output, so a vanished artifact cannot read as clean.
 """
 
 import argparse
-import glob
 import io
 import json
-import os
 import sys
 import urllib.error
 import urllib.parse
@@ -246,46 +248,6 @@ def summarize(introduced, newly_visible, known_types, skipped_jobs):
     return 1
 
 
-# --- source side: needs-delivered artifacts -------------------------------------
-
-
-def read_source_reports(report_dir):
-    """Licence carriers per SBOM file, from the needs-delivered workspace.
-
-    Every `**/gl-sbom-*.cdx.json` (and any `*gl-dependency-scanning-report.json`
-    a future analyzer re-emits as a path artifact) under --report-dir is
-    read. Returns ({relative_path: licence map}, skipped_paths, names).
-    """
-    per_job = {}
-    skipped = []
-    names = set()
-    patterns = [
-        os.path.join(report_dir, "**", SBOM_GLOB),
-        os.path.join(report_dir, "**", f"*{REPORT_NAME}"),
-    ]
-    seen = set()
-    for pattern in patterns:
-        for path in sorted(glob.glob(pattern, recursive=True)):
-            if path in seen or path in names:
-                continue
-            seen.add(path)
-            try:
-                with open(path, encoding="utf-8") as handle:
-                    report = json.load(handle)
-                per_job[os.path.relpath(path, report_dir)] = extract_licence_types(
-                    report
-                )
-                names.add(os.path.relpath(path, report_dir))
-            except (
-                ReportFormatError,
-                json.JSONDecodeError,
-                UnicodeDecodeError,
-                OSError,
-            ):
-                skipped.append(os.path.relpath(path, report_dir))
-    return per_job, skipped, names
-
-
 # --- target side: GitLab API ----------------------------------------------------
 
 
@@ -337,16 +299,26 @@ def fetch_pipeline_jobs(
     return jobs
 
 
-def _latest_successful_pipeline(api_url, project_id, ref, token):
+def _latest_successful_pipeline(
+    api_url, project_id, ref, token, fetch_pair=_fetch_pair
+):
     url = f"{api_url}/projects/{project_id}/pipelines?ref={urllib.parse.quote(ref, safe='')}&status=success&per_page=1"
-    body, _ = _fetch_pair(url, token)
+    body, _ = fetch_pair(url, token)
     pipelines = json.loads(body)
     return pipelines[0]["id"] if pipelines else None
 
 
 def extract_sboms_from_zip(payload):
-    """Licence carriers from a job's artifacts ZIP (its gl-sbom members)."""
+    """(licence carriers, healthy) from a job's artifacts ZIP.
+
+    healthy = at least one gl-sbom member parsed, whatever it carried — a
+    licence-free SBOM is a READ artifact (every SBOM on this instance today),
+    not a broken one, and must not sit in the same skip list as a 404 or an
+    empty zip. A corrupt member is quarantined per member: its siblings'
+    carriers survive.
+    """
     carriers = {}
+    healthy = False
     try:
         with zipfile.ZipFile(io.BytesIO(payload)) as archive:
             for member in archive.namelist():
@@ -355,25 +327,39 @@ def extract_sboms_from_zip(payload):
                     continue
                 try:
                     report = json.loads(archive.read(member))
-                except (json.JSONDecodeError, UnicodeDecodeError, zipfile.BadZipFile):
+                    member_carriers = extract_licence_types(report)
+                except (
+                    ReportFormatError,
+                    json.JSONDecodeError,
+                    UnicodeDecodeError,
+                    zipfile.BadZipFile,
+                ):
                     continue
-                for licence, job_carriers in extract_licence_types(report).items():
+                healthy = True
+                for licence, job_carriers in member_carriers.items():
                     carriers.setdefault(licence, set()).update(job_carriers)
     except zipfile.BadZipFile:
-        return {}
-    return carriers
+        return {}, False
+    return carriers, healthy
 
 
-def collect_target_licences(api_url, project_id, pipeline_id, token):
-    """Licence carriers per gemnasium job name of the TARGET pipeline.
+def collect_licences(api_url, project_id, pipeline_id, token, fetch_pair=_fetch_pair):
+    """Licence carriers per gemnasium job name of ANY pipeline.
+
+    BOTH sides collect through this one shape — the fix review round 2
+    proved needs: delivery collides every per-lock job's SBOM onto one
+    workspace path (five of six lost silently) and path keys never match
+    the target's job names, so per-JOB identity requires the per-job
+    artifacts zip on both sides.
 
     Returns ({job_name: {licence: {carriers}}}, skipped_jobs, job_names):
     job_names is the pipeline's FULL gemnasium job list — the classification
-    authority that keeps a missing target artifact from reading as coverage
-    growth.
+    authority that keeps a missing artifact from reading as coverage growth.
     """
     jobs = filter_gemnasium_jobs(
-        fetch_pipeline_jobs(api_url, project_id, pipeline_id, token)
+        fetch_pipeline_jobs(
+            api_url, project_id, pipeline_id, token, fetch_pair=fetch_pair
+        )
     )
     job_names = {job["name"] for job in jobs}
     per_job = {}
@@ -381,7 +367,7 @@ def collect_target_licences(api_url, project_id, pipeline_id, token):
     for job in jobs:
         url = f"{api_url}/projects/{project_id}/jobs/{job['id']}/artifacts"
         try:
-            payload, _ = _fetch_pair(url, token)
+            payload, _ = fetch_pair(url, token)
         except urllib.error.HTTPError as exc:
             if exc.code in (401, 403):
                 raise AuthError(
@@ -391,24 +377,31 @@ def collect_target_licences(api_url, project_id, pipeline_id, token):
                 ) from exc
             skipped.append(job["name"])
             continue
-        job_carriers = extract_sboms_from_zip(payload)
-        if job_carriers:
-            per_job[job["name"]] = job_carriers
-        else:
+        job_carriers, healthy = extract_sboms_from_zip(payload)
+        if not healthy:
             skipped.append(job["name"])
+            continue
+        per_job[job["name"]] = job_carriers
     return per_job, skipped, job_names
 
 
-def main(argv=None):
+def main(argv=None, fetch_pair=_fetch_pair):
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument(
         "--report-dir",
-        required=True,
-        help="directory holding this pipeline's needs-delivered gl-sbom-*.cdx.json files",
+        required=False,
+        default=".",
+        help="kept for CLI compatibility; the symmetric transport reads no workspace files",
     )
     parser.add_argument("--project-id", type=int, required=True)
+    parser.add_argument(
+        "--source-pipeline",
+        type=int,
+        required=True,
+        help="this pipeline's id — its gemnasium jobs are fetched through the same API as the target's",
+    )
     parser.add_argument(
         "--target-ref", required=True, help="the merge target branch (e.g. main)"
     )
@@ -420,18 +413,32 @@ def main(argv=None):
     )
     args = parser.parse_args(argv)
 
-    source_per_job, source_skipped, source_files = read_source_reports(args.report_dir)
-    if not source_files:
+    try:
+        source_per_job, source_skipped, _ = collect_licences(
+            args.api_url,
+            args.project_id,
+            args.source_pipeline,
+            args.token,
+            fetch_pair=fetch_pair,
+        )
+    except AuthError as exc:
+        print(f"SKIP: {exc}")
+        return 0
+    if not source_per_job and source_skipped:
         print(
-            f"FAIL: no scanner artifact ({SBOM_GLOB}) found under {args.report_dir} — this pipeline "
-            f"delivered no dependency-scanning artifact at all, so there is nothing to diff. Check "
-            f"the gemnasium* jobs of this pipeline before trusting anything about licences."
+            f"FAIL: none of this pipeline's {len(source_skipped)} gemnasium job(s) produced a readable "
+            f"scanner artifact ({SBOM_GLOB}) — there is nothing to diff. Check the gemnasium* jobs of "
+            f"this pipeline before trusting anything about licences."
         )
         return 1
 
     try:
         target_pipeline = _latest_successful_pipeline(
-            args.api_url, args.project_id, args.target_ref, args.token
+            args.api_url,
+            args.project_id,
+            args.target_ref,
+            args.token,
+            fetch_pair=fetch_pair,
         )
     except AuthError as exc:
         print(f"SKIP: {exc}")
@@ -444,8 +451,12 @@ def main(argv=None):
         return 0
 
     try:
-        target_per_job, target_skipped, target_job_names = collect_target_licences(
-            args.api_url, args.project_id, target_pipeline, args.token
+        target_per_job, target_skipped, target_job_names = collect_licences(
+            args.api_url,
+            args.project_id,
+            target_pipeline,
+            args.token,
+            fetch_pair=fetch_pair,
         )
     except AuthError as exc:
         print(f"SKIP: {exc}")

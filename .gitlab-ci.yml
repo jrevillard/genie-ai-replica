@@ -1349,19 +1349,33 @@ kics-iac-sast:
 # a DENY-list (match_on_inclusion_license: true) matching exact catalogue
 # names only — a licence invented in the future, or one the package DB
 # cannot resolve, escapes it. This job reads the licence types carried by
-# the gemnasium* reports of THIS pipeline (delivered through needs:, no
-# API) and of the last successful pipeline on the merge target (API), and
-# FAILS when a type is INTRODUCED for the first time — whatever its terms.
-# A type that only appears because the MR grew scan coverage (its jobs are
-# absent from the target pipeline) is printed loudly as "newly visible"
-# and does not fail: the MR that adds the per-lock jobs is exactly that
-# case.
+# the scanner artifacts of THIS pipeline and of the last successful
+# pipeline on the merge target, and FAILS when a type is INTRODUCED for the
+# first time — whatever its terms. A type that only appears because the MR
+# grew scan coverage (its jobs are absent from the target pipeline) is
+# printed loudly as "newly visible" and does not fail.
 #
-# AUTH: a CI job token cannot read the pipelines/jobs endpoints here — the
-# target-side read wants a project access token in the GITLAB_API_TOKEN CI
+# TRANSPORT (fix review round 2, live-proven on pipeline 19993): BOTH sides
+# fetch each gemnasium job's artifacts ZIP through the API and mine its
+# gl-sbom-*.cdx.json members — per-JOB identity end to end. The needs:
+# workspace was rejected: every per-lock job's SBOM carries the IDENTICAL
+# member path (genie-ai-overlay/dataprep/gl-sbom-pypi-pip.cdx.json) with
+# distinct bytes, so needs: extraction collides them onto one path (five of
+# six lost silently) and path keys never match the target's job names, so
+# the introduced/exit-1 branch was unreachable. The gl-dependency-scanning-
+# report.json is a TYPED artifact the single-file route 404s on — another
+# reason the zip/SBOM route is the transport.
+#
+# AUTH: a CI job token cannot read the pipelines/jobs endpoints here — both
+# side reads want a project access token in the GITLAB_API_TOKEN CI
 # variable (api scope). Without it the job SKIPs loudly naming the remedy;
-# it never reads a skip as a pass. Source-side coverage itself is enforced:
-# no dependency-scanning report in this pipeline's workspace is exit 1.
+# it never reads a skip as a pass. Source-side coverage is still enforced:
+# no readable scanner artifact from THIS pipeline's gemnasium jobs is
+# exit 1.
+#
+# The gate is INERT today (SBOMs carry zero licences on this instance —
+# GitLab resolves licences into its own report, not the analyzer SBOM); it
+# says so loudly and activates the day licences start flowing.
 #
 # This inverts #2182 (which plans to retire the custom licence gate as
 # redundant with the policy rule): with the deny-list the custom check
@@ -1372,26 +1386,9 @@ licence:new-type-detector:
   image: python:3.11-slim
   stage: scan
   interruptible: true
-  needs:
-    - job: gemnasium-dependency_scanning
-      optional: true
-    - job: gemnasium-python-dependency_scanning
-      optional: true
-    - job: gemnasium-python-dataprep-cpu
-      optional: true
-    - job: gemnasium-python-dataprep-slim
-      optional: true
-    - job: gemnasium-python-retriever-cpu
-      optional: true
-    - job: gemnasium-python-retriever-slim
-      optional: true
-    - job: gemnasium-python-reranker-cpu
-      optional: true
-    - job: gemnasium-python-reranker-slim
-      optional: true
   script:
     - python3 scripts/dependencies/new_licence_type_detector.py
-      --report-dir "$CI_PROJECT_DIR"
+      --source-pipeline "$CI_PIPELINE_ID"
       --project-id "$CI_PROJECT_ID"
       --target-ref "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
       --api-url "$CI_API_V4_URL"

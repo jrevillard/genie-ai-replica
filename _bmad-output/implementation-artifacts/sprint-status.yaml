@@ -28,13 +28,14 @@
 # - Developer typically creates the next story after the previous one is 'done' to incorporate learnings
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
-last_updated: 11-24-2026 19:50
+last_updated: 12-01-2026 10:20
 
 project: genie-ai
 project_key: agentic-foundations
 branch: feat/agentic-foundations/prd
 tracking_system: file-system
 story_location: _bmad-output/implementation-artifacts/stories
+plan: _bmad-output/implementation-artifacts/agentic-completion-plan.md
 epics:
 - id: epic-1
   title: OPEA-free document capability layer (S3)
@@ -145,7 +146,8 @@ action_items:
     action: "Disposition V05 section-9 items 2-5 (fix or accept-with-owner) before
       the S3 exit is signed"
     owner: "S3 exit owner (Epic 2 planning)"
-    status: open
+    status: in-progress
+    plan_ref: "agentic-completion-plan W5"
     ref: "_bmad-output/implementation-artifacts/retrospectives/epic-1-retro-2026-11-21.md"
   - id: "epic-1-retro-item-2-convention-every-aql-test-double-mirrors"
     epic: 1
@@ -153,19 +155,85 @@ action_items:
       (conftest.assert_module_aql_fakes_faithful + tests/test_aql_call_shapes.py are
       the guards)"
     owner: "next agent-service story"
-    status: open
+    status: in-progress
+    plan_ref: "agentic-completion-plan W6"
     ref: "_bmad-output/implementation-artifacts/retrospectives/epic-1-retro-2026-11-21.md"
   - id: "epic-1-retro-item-3-flip-the-10-story-files-frontmatter-stat"
     epic: 1
     action: "Flip the 10 story files frontmatter status to done, or declare sprint-status.yaml
       the only status record"
     owner: "operator (BMAD flow decision)"
-    status: open
+    status: closed
+    closed_on: "12-01-2026"
+    closure: "the operator's instruction to update the whole work plan (2026-12-01)
+      authorized the flip; all 31 story files now carry status 'done', and
+      sprint-status.yaml remains the development map"
+
     ref: "_bmad-output/implementation-artifacts/retrospectives/epic-1-retro-2026-11-21.md"
   - id: "epic-1-retro-item-4-refresh-the-umbrella-branch-at-each-stor"
     epic: 1
     action: "Refresh the umbrella branch at each story boundary so a vehicle never
       carries a whole-cycle merge"
     owner: "BMAD orchestration flow"
-    status: open
+    status: closed
+    closed_on: "12-01-2026"
+    closure: "the campaign refreshed the umbrella branch twice (!1142, !1143) and
+      restored the fast-forward ancestry with a real merge commit; the per-boundary
+      discipline is what the two refreshes retro-apply"
+
     ref: "_bmad-output/implementation-artifacts/retrospectives/epic-1-retro-2026-11-21.md"
+  - id: "s4-exit-w1-revalidate-the-thresholds-draft-basis"
+    epic: 4
+    action: "Re-validate the M-1..M-5 thresholds draft against the current venue
+      (the basis is the FINAL A reference of 2026-11-24; the venue moved), then
+      present the artifact for the operator's single signature (D-A)"
+    owner: "agentic campaign (maintainer) + operator (signature)"
+    status: open
+    plan_ref: "agentic-completion-plan W1 / D-A"
+    ref: "_bmad-output/implementation-artifacts/e02-thresholds-draft-2026-11-24/thresholds-draft.yaml"
+  - id: "s4-exit-w2-live-coexistence-comparison-on-the-venue"
+    epic: 4
+    action: "Deploy the agentic path on the venue (forge k3s) and run the live
+      coexistence comparison (legacy-only vs legacy-under-agent-load) with the
+      AGREED limits artifact"
+    owner: "agentic campaign (maintainer)"
+    status: open
+    plan_ref: "agentic-completion-plan W2 / D-B"
+    ref: "docs/baselines/s4-exit-checklist.md#check-5--coexistence-criterion-nfr-3"
+  - id: "s4-exit-w3-multi-hop-assessment-set-agreement"
+    epic: 4
+    action: "Agree the multi-hop / ambiguous assessment set and re-sign the
+      thresholds onto ITS digest (the candidate set is a proposal)"
+    owner: "operator (agreement) + agentic campaign (re-signing)"
+    status: open
+    plan_ref: "agentic-completion-plan W3"
+    ref: "_bmad-output/implementation-artifacts/assessment-set-candidate-2026-11-25/"
+  - id: "s4-exit-w4-gold-less-cases-of-the-c-set"
+    epic: 4
+    action: "The 10 gold-less cases of the assessment set (7 answerable-class):
+      annotate them, or accept-with-owner that the set stays refused (#2145
+      installed the refusal, not the annotations)"
+    owner: "agentic campaign (maintainer)"
+    status: open
+    plan_ref: "agentic-completion-plan W4"
+    ref: "docs/baselines/s4-exit-checklist.md#check-2--e02-the-agents-case-b-vs-c"
+  - id: "s4-exit-w7-named-follow-ups"
+    epic: 4
+    action: "The named follow-ups: the registry-declared tool kind (the open-world
+      negation on an MCP tool), the spine updates (#603 superseded, #1729 closes
+      with the exit), the agentic walkthrough chapter (plan-first), the P4 token
+      exchange (parked, rationale written), the mobile pause card (no mobile E2E
+      for now - the operator's 2026-12-01 decision, recorded as a gap)"
+    owner: "agentic campaign (maintainer)"
+    status: open
+    plan_ref: "agentic-completion-plan W7"
+    ref: "_bmad-output/implementation-artifacts/agentic-completion-plan.md"
+  - id: "s4-exit-w8-bookkeeping"
+    epic: 4
+    action: "Keep the bookkeeping truthful: the sprint status, the story files'
+      frontmatter, epic-4's status and its retrospective, #1934's status, and the
+      stale rows of the exit checklist"
+    owner: "agentic campaign (maintainer)"
+    status: in-progress
+    plan_ref: "agentic-completion-plan W8"
+    ref: "_bmad-output/implementation-artifacts/agentic-completion-plan.md"

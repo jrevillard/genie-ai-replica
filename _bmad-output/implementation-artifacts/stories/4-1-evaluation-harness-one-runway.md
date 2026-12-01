@@ -2,7 +2,7 @@
 title: 'Story 4.1 — Evaluation harness (one runway)'
 type: 'feature'
 created: '2026-11-22'
-status: 'in-review'
+status: 'done'
 route: 'dispatch'
 review_loop_iteration: 0
 baseline_commit: '95dcd8d9aa200c03af98fcb412505e8289c1db7a'

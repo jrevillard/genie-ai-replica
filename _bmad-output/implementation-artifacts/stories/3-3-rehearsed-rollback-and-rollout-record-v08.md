@@ -2,7 +2,7 @@
 title: 'Story 3.3 — Rehearsed rollback and rollout record (V08)'
 type: 'feature'
 created: '2026-11-22'
-status: 'in-review'
+status: 'done'
 route: 'dispatch'
 review_loop_iteration: 0
 baseline_commit: 'c411b5f085f0aaba779da00fa404a6f2f4c54448'

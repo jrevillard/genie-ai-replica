@@ -2,7 +2,7 @@
 title: 'Story 1.3 — Stand up components/agent-service, deployable and switchable'
 type: 'feature'
 created: '2026-11-19'
-status: 'in-review'
+status: 'done'
 route: 'dispatch'
 review_loop_iteration: 0
 baseline_commit: '017e9f2a02ab03eed660e4f1f09c46fc883c0529'

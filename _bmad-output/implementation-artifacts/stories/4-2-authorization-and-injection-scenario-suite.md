@@ -2,7 +2,7 @@
 title: 'Story 4.2 — Authorization and injection scenario suite'
 type: 'feature'
 created: '2026-11-22'
-status: 'in-review'
+status: 'done'
 route: 'dispatch'
 review_loop_iteration: 0
 baseline_commit: 'b609177c9aec8ab2e09fde663606bfd6e7658ccc'

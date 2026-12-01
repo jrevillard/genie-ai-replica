@@ -2,7 +2,7 @@
 title: 'Story 1.7 — Implement `read_source` and the authorization executor'
 type: 'feature'
 created: '2026-11-20'
-status: 'in-review'
+status: 'done'
 route: 'dispatch'
 review_loop_iteration: 2
 baseline_commit: '2cedec978dc0a9c918f0c6b147206d81757e5900'

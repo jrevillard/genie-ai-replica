@@ -2,7 +2,7 @@
 title: 'Story 1.9 — Behavioral equivalence suite (E01 runway) and V05 inventory'
 type: 'feature'
 created: '2026-11-20'
-status: 'in-review'
+status: 'done'
 route: 'dispatch'
 review_loop_iteration: 0
 baseline_commit: '8e26b87236a7b45c4a9059a380166ed6027fe556'

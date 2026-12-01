@@ -2,7 +2,7 @@
 title: 'Story 4.3 — E01: behavior preservation (A vs B)'
 type: 'feature'
 created: '2026-11-22'
-status: 'in-review'
+status: 'done'
 route: 'dispatch'
 review_loop_iteration: 0
 baseline_commit: '3916dd46c4533ce530818f7e774c7093c11711de'

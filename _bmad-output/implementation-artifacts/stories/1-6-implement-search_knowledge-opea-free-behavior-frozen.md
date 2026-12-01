@@ -2,7 +2,7 @@
 title: 'Story 1.6 — Implement `search_knowledge` (OPEA-free, behavior frozen)'
 type: 'feature'
 created: '2026-11-20'
-status: 'in-review'
+status: 'done'
 route: 'dispatch'
 baseline_commit: '1301b16c72e78aa396c850325dc0f759b2caac94'
 context:

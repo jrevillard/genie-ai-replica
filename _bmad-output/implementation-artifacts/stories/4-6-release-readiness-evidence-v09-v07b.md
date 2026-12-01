@@ -2,7 +2,7 @@
 title: 'Story 4.6 — Release-readiness evidence (V09 + V07b)'
 type: 'feature'
 created: '2026-11-24'
-status: 'in-review'
+status: 'done'
 route: 'dispatch'
 review_loop_iteration: 0
 baseline_commit: '3c27caf970443c990f6a7610fbfd6fe22240ac44'

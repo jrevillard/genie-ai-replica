@@ -2,7 +2,7 @@
 title: 'Story 4.5 — E02: the agent''s case (B vs C)'
 type: 'feature'
 created: '2026-11-24'
-status: 'in-review'
+status: 'done'
 route: 'dispatch'
 review_loop_iteration: 0
 baseline_commit: '4b14b4e06950c884cb683de0d6893e4889f10213'

@@ -2,7 +2,7 @@
 title: 'Story 1.2 — Baseline the deployed stack (V03)'
 type: 'feature'
 created: '2026-11-17'
-status: 'in-review'
+status: 'done'
 route: 'dispatch'
 review_loop_iteration: 4
 baseline_commit: '30aac4753'

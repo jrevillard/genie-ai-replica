@@ -2,7 +2,7 @@
 title: 'Story 2.5 — The governed answer path (integration slice)'
 type: 'feature'
 created: '2026-11-21'
-status: 'in-review'
+status: 'done'
 route: 'dispatch'
 review_loop_iteration: 0
 baseline_commit: '268243f7718fbb2e8115059e4ea57e97ed10a994'

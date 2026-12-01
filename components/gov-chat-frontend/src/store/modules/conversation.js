@@ -81,7 +81,20 @@ const getters = {
   // the conversations map — never inside a conversation entry, which is
   // what persistence serializes.
   agentActivity: (st) => st.agentActivity,
-  agentPauseDeciding: (st) => st.agentPauseDeciding
+  agentPauseDeciding: (st) => st.agentPauseDeciding,
+  // The ONE definition of the pause decision window — the template's three
+  // `:disabled` bindings and decidePause's own guard all read it, so the
+  // binding and the handler cannot drift (the drift shipped once: buttons
+  // clickable inside a window the handler closed). A getter factory — the
+  // window is per-message (the turn's streaming flag, the terminal frame's
+  // ids), while `agentPauseDeciding` is the module-level POST-in-flight
+  // flag. The store action's argument validation stays: it is the API
+  // defense, this is the UI contract.
+  agentPauseDecidable: (st) => (msg) =>
+    !st.agentPauseDeciding &&
+    !msg.isStreaming &&
+    Boolean(msg.queryId) &&
+    Boolean(msg.agentPause && msg.agentPause.pauseId)
 };
 
 const mutations = {

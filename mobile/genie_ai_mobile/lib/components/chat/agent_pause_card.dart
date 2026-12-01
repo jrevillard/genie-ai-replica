@@ -37,10 +37,18 @@ class AgentPauseCard extends StatelessWidget {
   /// option. The one-pending-call pause of today decides at index 0.
   final void Function(Map<String, dynamic> decision) onDecide;
 
+  /// Whether the decision controls accept taps. The chat surface passes
+  /// the turn's own state (the web binding's twin): false while the turn
+  /// streams, while a decision POST is in flight, or when the terminal
+  /// frame carries no pause/query id — a decision outside those windows
+  /// would be swallowed or doubled, never answered.
+  final bool enabled;
+
   const AgentPauseCard({
     super.key,
     required this.pause,
     required this.onDecide,
+    this.enabled = true,
   });
 
   @override
@@ -127,6 +135,7 @@ class AgentPauseCard extends StatelessWidget {
             label: options[i] as String,
             variant: DsButtonVariant.secondary,
             small: true,
+            disabled: !enabled,
             onPressed: () => onDecide({
               'call_index': 0,
               'chosen_option': options[i] as String,
@@ -144,6 +153,7 @@ class AgentPauseCard extends StatelessWidget {
         label: tr('chatbot.agentPause.approve'),
         variant: DsButtonVariant.primary,
         small: true,
+        disabled: !enabled,
         onPressed: () => onDecide({'call_index': 0, 'approve': true}),
       ),
       DsButton(
@@ -151,6 +161,7 @@ class AgentPauseCard extends StatelessWidget {
         label: tr('chatbot.agentPause.decline'),
         variant: DsButtonVariant.secondary,
         small: true,
+        disabled: !enabled,
         onPressed: () => onDecide({'call_index': 0, 'approve': false}),
       ),
     ];

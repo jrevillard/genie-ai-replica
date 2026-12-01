@@ -204,7 +204,7 @@
                       type="button"
                       class="agent-pause__btn agent-pause__btn--approve"
                       data-testid="agent-pause-approve"
-                      :disabled="agentPauseDeciding"
+                      :disabled="!agentPauseDecidable(msg)"
                       @click="decidePause(msg, { approve: true })"
                     >
                       {{ translate('chatbot.agentPause.approve', 'Approve') }}
@@ -213,7 +213,7 @@
                       type="button"
                       class="agent-pause__btn"
                       data-testid="agent-pause-decline"
-                      :disabled="agentPauseDeciding"
+                      :disabled="!agentPauseDecidable(msg)"
                       @click="decidePause(msg, { approve: false })"
                     >
                       {{ translate('chatbot.agentPause.decline', 'Decline') }}
@@ -226,7 +226,7 @@
                       type="button"
                       class="agent-pause__btn"
                       :data-testid="'agent-pause-option-' + oi"
-                      :disabled="agentPauseDeciding"
+                      :disabled="!agentPauseDecidable(msg)"
                       @click="decidePause(msg, { chosen_option: option })"
                     >
                       {{ option }}
@@ -1040,7 +1040,7 @@ export default {
   },
 
   computed: {
-    ...mapGetters('conversation', ['openConversation', 'agentActivity', 'agentPauseDeciding']),
+    ...mapGetters('conversation', ['openConversation', 'agentActivity', 'agentPauseDeciding', 'agentPauseDecidable']),
     openMessages() {
       return this.openConversation.messages;
     },
@@ -2973,7 +2973,14 @@ export default {
     // exactly as a new answer would (the store action drives it).
     decidePause(msg, decisionFields) {
       const pause = msg.agentPause;
-      if (!pause?.pauseId || !msg.queryId) return;
+      // The ONE window definition lives in the store getter
+      // (agentPauseDecidable) — the bindings and this guard read the same
+      // predicate, so a programmatic call (the malformed-frame defense
+      // drive) sees exactly what the buttons show. The in-flight refusal
+      // above names itself with an error; this one stays silent — the
+      // window shapes (streaming open, ids absent) have no user-facing
+      // message to give.
+      if (!this.agentPauseDecidable(msg)) return;
       this.$store.dispatch('conversation/decideAgentPause', {
         queryId: msg.queryId,
         pauseId: pause.pauseId,

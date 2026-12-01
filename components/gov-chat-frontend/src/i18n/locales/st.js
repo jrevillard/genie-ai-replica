@@ -2890,6 +2890,7 @@ export default {
         embedHint:
           'Hlahloba mme u ntlafatse sehlooho se seng le se seng: lokisa mongolo, beha mofuta wa wona le tag ea Knowledge-Hierarchy, eketsa kapa tlosa lihlooho. Tsohle tseo u li lokisang mona ke tseo mothusi a tlang ho li qotsa.',
         noRepo: 'Ha ho repo ho fihlela jwale — khutlela ho Entry o thehe kapa o khethhe e le nngwe pele.',
+        unsavedTags: 'Litokolo tsa li-tag tsa sa bolokoa — tobetsa «Boloka li-tag» pele o tsoela pele.',
         title: 'Hlahloba lihlooho',
         hint: 'Sehlooho ka seng ke karolo e nyane ea tsebo e ka qotsoang. Hlophisa sehlooho le tlhaloso.',
         placeholder: 'Sefate sa mohlophisi + morulaganyi li tla fihla ho Pale ea 3-8.'

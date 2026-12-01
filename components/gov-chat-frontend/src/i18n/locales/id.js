@@ -2878,6 +2878,7 @@ export default {
         embedHint:
           'Tinjau dan tingkatkan setiap topik: perbaiki teksnya, tetapkan tipe dan label Hierarki Pengetahuan, tambah atau hapus topik. Semua yang Anda perbaiki di sinilah yang akan dikutip asisten nanti.',
         noRepo: 'Belum ada repositori — kembali ke langkah awal dan buat atau pilih satu dulu.',
+        unsavedTags: 'Perubahan tag belum disimpan — klik «Simpan tag» sebelum melanjutkan.',
         title: 'Tinjau topik',
         hint: 'Setiap topik adalah unit pengetahuan kecil yang dapat dikutip. Edit judul dan deskripsi.',
         placeholder: 'Pohon kurator + editor hadir di Story 3-8.'

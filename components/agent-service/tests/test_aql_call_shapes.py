@@ -89,3 +89,23 @@ def test_every_suite_with_aql_doubles_self_asserts_faithfulness(tmp_path):
         encoding="utf-8",
     )
     assert not _modules_with_aql_doubles_without_self_assert(synthetic.parent)
+
+
+def test_the_net_kills_a_substring_detector(tmp_path):
+    """The mutation-history control: the detector that reads the NAME's
+    presence (substring) passed a module whose only call was replaced by
+    `pass` — the import kept the string alive. The AST detector must flag
+    exactly that shape: import present, double defined, call gone."""
+    synthetic = tmp_path / "test_import_only.py"
+    synthetic.write_text(
+        "from pathlib import Path\n"
+        "from conftest import assert_module_aql_fakes_faithful\n"
+        "class FakeDb:\n"
+        "    def execute(self, query, count=None, bind_vars=None):\n"
+        "        return []\n"
+        "def test_x():\n"
+        "    pass  # MUTATION: the self-assert call removed, the import stays\n",
+        encoding="utf-8",
+    )
+    flagged = _modules_with_aql_doubles_without_self_assert(synthetic.parent)
+    assert "test_import_only.py" in flagged

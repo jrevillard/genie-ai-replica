@@ -13,7 +13,7 @@ The partial-order gate refuses a gated B/C run until a **signed** thresholds art
 | Dimension | Agreed? | Consequence for the S4 exit |
 |---|---|---|
 | M-1 retrieval quality | **YES** (re-signed 2026-12-01 onto the raw-identity basis) | the bounds are scoped to config A's chunk-level anchor metrics, and the scope is ACTED ON: a bound scoped to another configuration is recorded as not applicable, so the E02 legs (doc-level surface) are never measured against them |
-| M-2 answer grounding | **YES — D-A 2026-12-01** (measured 0.711 on the re-measured reference; bound ≤ 0.80) | applied per leg where the surface carries the rate — mechanically not measurable on the B/C attribution surfaces (the judged pass is the composition read beside the report); the campaign's judged figures: B 0.652 / C 0.477 |
+| M-2 answer grounding | **YES — D-A 2026-12-01** (measured 0.711 on the re-measured reference; bound ≤ 0.80) | no campaign leg carried the signed surface — the bound reads not_measurable on both B/C attribution surfaces, and the judged composition is the read beside the report; the campaign's judged figures: B 0.652 / C 0.477 |
 | M-3 abstention correctness | **YES — D-A 2026-12-01** | applied: the B leg's mechanical honest rate measured 0.0 against ≥ 0.95 — a recorded FAIL on the fixed pipeline's own state (the driver flags no refusal prose) |
 | M-4 latency | **YES — D-A 2026-12-01** (bound re-derived to 17000 ms) | applied to both gated legs: B 8376.8 / C 12497.3 ms — PASS |
 | M-5 resource consumption | **YES — D-A 2026-12-01** (the deployment's declared 30000 ceiling) | the campaign's C leg measured 5805 tokens worst case; the bound itself stayed formally unapplied (the pre-repair scope spelling) with the measured figure recorded beside it |

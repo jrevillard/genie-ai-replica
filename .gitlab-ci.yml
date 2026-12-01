@@ -1632,11 +1632,24 @@ container_scanning:
       else
         echo "WARN: gl-sbom-*.cdx.json not found — SBOM tab will not be populated for ${IMAGE_NAME}"
       fi
+      # release:create archives one SBOM and one scan report per released image.
+      # Every promote:IMAGE job writes the same two file names, so each copy
+      # goes under its image's name (the slim variant keeps its suffix).
+      mkdir -p sbom
+      cp gl-container-scanning-report.json "sbom/${IMAGE_NAME}${TAG_SUFFIX:-}.container-scanning.json"
+      if [ -n "$SBOM_FILE" ] && [ -f "$SBOM_FILE" ]; then
+        cp "$SBOM_FILE" "sbom/${IMAGE_NAME}${TAG_SUFFIX:-}.cdx.json"
+      else
+        # The scan produced no SBOM (its own WARN above). The gap travels
+        # with the bundle: an auditor sees the .MISSING marker in the archive.
+        echo "no gl-sbom-*.cdx.json was produced for this image" > "sbom/${IMAGE_NAME}${TAG_SUFFIX:-}.MISSING"
+      fi
   artifacts:
     expire_in: *retention_reports
     paths:
-      - gl-container-scanning-report.json
-      - gl-sbom-*.cdx.json
+      # One copy per image, under its name; the typed reports below read the
+      # files in the workspace, not the archive.
+      - sbom/
     reports:
       container_scanning: gl-container-scanning-report.json
       cyclonedx: gl-sbom-*.cdx.json
@@ -3680,6 +3693,8 @@ release:create:
   stage: release
   image: registry.gitlab.com/gitlab-org/release-cli:v0.24.0
   script:
+    # The pinned release-cli image is Alpine; curl is added for the package upload.
+    - apk add --no-cache curl
     - |
       VERSION="${CI_COMMIT_TAG#v}"
       VERSION_ESC=$(echo "${VERSION}" | sed 's/\./\\./g')
@@ -3689,10 +3704,64 @@ release:create:
         echo "WARNING: No changelog content found for ${VERSION}, creating release with tag only."
         echo "Release ${CI_COMMIT_TAG}" > release-notes.md
       fi
+    # SBOM bundle: the CycloneDX SBOM and the container-scanning report of
+    # every image promote:IMAGE released under this tag, each copied into
+    # sbom/ under its image's name. Published as a generic package, which
+    # does not expire, and linked from the release — the release stays
+    # self-contained after the pipeline artifacts are gone.
+    #
+    # No needs: is declared, so the job downloads every earlier stage's
+    # artifacts and the promote archives' sbom/ files merge into one
+    # directory here. A pipeline that skipped build/scan/promote (Run
+    # Pipeline on a tag, a schedule) has no sbom/: the release is still
+    # created, without the bundle and with an asset link that does not
+    # resolve — the WARN below names it.
+    - |
+      BUNDLE="genie-ai-sbom-${CI_COMMIT_TAG}.tar.gz"
+      URL="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/genie-ai-sbom/${CI_COMMIT_TAG}/${BUNDLE}"
+      if ! ls sbom/*.json > /dev/null 2>&1; then
+        echo "WARN: no sbom/ artifacts — build/scan/promote did not run; creating the release without the SBOM bundle (its asset link will not resolve)"
+      else
+        # SHA256SUMS covers every per-image file, gap markers included.
+        (cd sbom && ls genie-ai-* | sort | xargs sha256sum > SHA256SUMS)
+        # The archive unpacks into its own top-level directory (an auditor
+        # extracting it in a busy cwd does not get 40 loose files).
+        STAGE="genie-ai-sbom-${CI_COMMIT_TAG}"
+        mkdir "$STAGE" && cp sbom/* "$STAGE"/
+        tar -czf "$BUNDLE" "$STAGE"
+        sha256sum "$BUNDLE" > "${BUNDLE}.sha256"
+        # Generic packages accept duplicate uploads by default (HTTP 201): a
+        # retried job re-publishes the same archive, and a re-pushed tag
+        # re-publishes the new bundle at the same URL — the copy of record
+        # follows the tag. A 409 only fires when an Owner disables
+        # duplicates: the URL would then keep serving the previous archive,
+        # which is a wrong-SBOM release — fail loud, not publish.
+        put() {
+          STATUS=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            --retry 3 --retry-delay 5 --connect-timeout 15 --max-time 600 \
+            --request PUT --user "gitlab-ci-token:${CI_JOB_TOKEN}" \
+            --upload-file "$1" "$2") || STATUS=000
+          case "$STATUS" in
+            200|201) echo "published $1 (HTTP ${STATUS})" ;;
+            409) echo "SBOM upload failed for $1 (HTTP 409 — duplicates disabled, the existing file at the URL was kept); delete the stale package file or re-enable duplicates, then retry"; exit 1 ;;
+            *) echo "SBOM upload failed for $1 (HTTP ${STATUS})"; exit 1 ;;
+          esac
+        }
+        put "$BUNDLE" "$URL"
+        put "${BUNDLE}.sha256" "${URL}.sha256"
+      fi
     - echo "GitLab Release created for ${CI_COMMIT_TAG}."
   release:
     tag_name: $CI_COMMIT_TAG
     description: release-notes.md
+    assets:
+      links:
+        # Keep in sync with BUNDLE/URL in the script above — the keyword only
+        # expands CI variables and cannot see the script's own variables.
+        - name: SBOM bundle (CycloneDX SBOM and container-scanning report per image)
+          url: '${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/genie-ai-sbom/${CI_COMMIT_TAG}/genie-ai-sbom-${CI_COMMIT_TAG}.tar.gz'
+        - name: SBOM bundle checksum (sha256)
+          url: '${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/genie-ai-sbom/${CI_COMMIT_TAG}/genie-ai-sbom-${CI_COMMIT_TAG}.tar.gz.sha256'
   rules:
     - if: '$CI_COMMIT_TAG =~ /^v/'
 

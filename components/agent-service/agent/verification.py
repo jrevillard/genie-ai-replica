@@ -26,8 +26,10 @@ Two checks, one pipeline, in a fixed order:
   The ledger also records what kind of retrieval actually ran: a SUCCESS
   outcome (successful retrieval), a ``degraded_availability`` outcome (the
   capability ran degraded — partial availability, a fallback strategy), a
-  SETTLED FACT (a non-retrieval tool's executed dispatch — the resumed
-  segment's approved write), an insufficiency outcome, an error envelope, or
+  SETTLED FACT (a tool the deployment DECLARED a fact — its executed
+  dispatch, the resumed segment's approved write; a tool declared a
+  retrieval, or one nobody classified, settles nothing), an insufficiency
+  outcome, an error envelope, or
   an unprepared-query answer. When NO successful retrieval is recorded AND no
   settled fact was served, or ANY retrieval ran degraded, the response is an
   insufficiency response: the loop replaces the
@@ -79,6 +81,7 @@ wiring is the integration slice's.
 import asyncio
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import tracing
@@ -162,21 +165,29 @@ class RetrievalLedger:
       ``degraded_availability`` (partial availability, a fallback
       strategy): any one of them makes the response an insufficiency
       response, never a confident answer, citations notwithstanding;
-    * ``settled_facts`` — the non-retrieval dispatches that succeeded (the
-      resumed segment's executed write): each discharges the
-      ``no_successful_retrieval`` reason — the answer can state the fact —
-      but cites nothing and never satisfies the grounding judge;
+    * ``settled_facts`` — the dispatches of tools the deployment DECLARED
+      as facts that succeeded (the resumed segment's executed write): each
+      discharges the ``no_successful_retrieval`` reason — the answer can
+      state the fact — but cites nothing and never satisfies the grounding
+      judge. The DECLARATION decides, not the tool's name: a tool declared
+      a retrieval settles nothing, and a tool nobody classified settles
+      nothing (the classifier fails closed);
     * ``findings`` — the taint scan's injection attempts
       (:mod:`agent.taint`), recorded, content untouched.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, kind_of: Callable[[str], str | None] | None = None) -> None:
         self._entries: list[dict] = []
         self._seen: set[tuple] = set()
         self._successful_retrievals = 0
         self._degradation_count = 0
         self._settled_facts = 0
         self._findings: list[dict] = []
+        # The kind authority: the run's registry, which carries the
+        # deployment's declaration per tool. The default declares NO kind:
+        # there is no default that presumes a fact (the classifier fails
+        # closed — an unclassified tool settles nothing).
+        self._kind_of = kind_of if kind_of is not None else (lambda _name: None)
 
     @property
     def entries(self) -> list[dict]:
@@ -191,7 +202,7 @@ class RetrievalLedger:
 
     @property
     def settled_facts(self) -> int:
-        """How many non-retrieval dispatches settled a tool fact."""
+        """How many dispatches of a tool declared a FACT settled one."""
         return self._settled_facts
 
     @property
@@ -228,7 +239,7 @@ class RetrievalLedger:
             self._degradation_count += 1
         if len(self._entries) > before:
             self._successful_retrievals += 1
-        elif _is_settled_fact(name, payload):
+        elif _is_settled_fact(name, payload, self._kind_of):
             # A success here is a settled fact — the contract (what counts,
             # what it discharges, what it never satisfies) lives on
             # _is_settled_fact.
@@ -267,18 +278,25 @@ def _hit_triples(result: dict) -> list[tuple[str, dict, float | None]]:
 
 
 _HIT_TOOLS = frozenset({"search_knowledge", "web_search"})
-_RETRIEVAL_TOOLS = _HIT_TOOLS | {"read_source"}
 
 
-def _is_settled_fact(name: str, payload: dict) -> bool:
-    """Whether one dispatched result is a SETTLED TOOL FACT: a non-retrieval
-    tool (the executor tools — the resumed segment's approved write) whose
-    result envelope is a success that is not the degradation outcome. A
-    retrieval tool's dispatch is the ledger's own currency (its emptiness is
-    exactly what the no_successful_retrieval reason reads), an error
-    envelope is a refusal — a refusal settles nothing — and a degraded
-    outcome is the degradation counter's, which still fires."""
-    if name in _RETRIEVAL_TOOLS:
+def _is_settled_fact(name: str, payload: dict, kind_of: Callable[[str], str | None]) -> bool:
+    """Whether one dispatched result is a SETTLED TOOL FACT: a tool the
+    deployment DECLARED as a fact whose result envelope is a success that
+    is not the degradation outcome.
+
+    The DECLARATION decides, not the tool's name. A tool declared a
+    retrieval is the ledger's own currency (its emptiness is exactly what
+    the no_successful_retrieval reason reads); a tool that declares NO
+    kind settles nothing either — the classifier fails closed, so a
+    discovered tool nobody classified can never discharge the reason by
+    accident; an error envelope is a refusal (a refusal settles nothing);
+    and a degraded outcome is the degradation counter's, which still fires.
+
+    The kind rides the run's registry: the deployment declares what each
+    tool MEANS (ADR agentic-005 — a static tool's kind is intrinsic to its
+    source, a discovered tool's kind is the catalog entry's)."""
+    if kind_of(name) != "fact":
         return False
     result = payload.get("result")
     return isinstance(result, dict) and "error" not in payload and result.get("outcome") != "degraded_availability"
@@ -555,9 +573,14 @@ class VerificationPipeline:
         metadata_source,
         concept_source,
         bearer: str | None = None,
+        kind_of: Callable[[str], str | None] | None = None,
     ) -> None:
         self.policy = policy
-        self.ledger = RetrievalLedger()
+        # The ledger's kind authority: the run's registry carries the
+        # deployment's declaration per tool, and the registry is the only
+        # authority on what a tool IS (the classifier fails closed without
+        # it — see RetrievalLedger).
+        self.ledger = RetrievalLedger(kind_of=kind_of)
         self._authorized_repos = frozenset(repo.repo_id for repo in authorized_repos)
         # The document repository and the OKF server, through their OWN
         # ports, and the caller's token: the citation cards carry each

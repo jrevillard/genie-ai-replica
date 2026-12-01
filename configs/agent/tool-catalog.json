@@ -32,7 +32,8 @@
       "risk": "read",
       "requires_approval": false,
       "egress": "internal",
-      "scopes": []
+      "scopes": [],
+      "kind": "fact"
     },
     {
       "name": "get_appointment",
@@ -43,7 +44,8 @@
       "risk": "read",
       "requires_approval": false,
       "egress": "internal",
-      "scopes": []
+      "scopes": [],
+      "kind": "fact"
     },
     {
       "name": "book_slot",
@@ -54,7 +56,8 @@
       "risk": "write",
       "requires_approval": true,
       "egress": "internal",
-      "scopes": []
+      "scopes": [],
+      "kind": "fact"
     }
   ]
 }

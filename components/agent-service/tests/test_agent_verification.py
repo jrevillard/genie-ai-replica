@@ -135,12 +135,13 @@ def test_an_executed_write_tool_is_a_settled_fact_that_discharges_no_retrieval()
     the simple-resume axis). The draft still verifies honestly: no citable
     entries were served, so the verdict stays ``unverified`` — the fact
     discharges the REPLACEMENT, never the grounding."""
-    ledger = RetrievalLedger()
+    ledger = RetrievalLedger(kind_of=_kind_authority(book_slot="fact"))
     ledger.record("book_slot", WRITE_SUCCESS)
     assert ledger.entries == []
     assert ledger.successful_retrievals == 0
+    assert ledger.settled_facts == 1
 
-    pipeline, _ = _pipeline(judge_turns=(ModelTurn(content="never asked"),))
+    pipeline, _ = _pipeline(judge_turns=(ModelTurn(content="never asked"),), kind_of=_kind_authority(book_slot="fact"))
     pipeline.record_tool_result("book_slot", WRITE_SUCCESS)
     verdict = asyncio.run(pipeline.finalize("Your appointment is booked and confirmed."))
 
@@ -153,11 +154,11 @@ def test_a_degraded_retrieval_still_fires_beside_a_settled_fact():
     """A degraded run never delivers a confident answer — the settled tool
     fact discharges only the no-retrieval reason, never the degradation
     one (degraded beats grounded, and degraded beats settled)."""
-    ledger = RetrievalLedger()
+    ledger = RetrievalLedger(kind_of=_kind_authority(book_slot="fact"))
     ledger.record("book_slot", WRITE_SUCCESS)
     ledger.record("search_knowledge", {"result": {"outcome": "degraded_availability", "hits": [LEGACY_HIT]}})
 
-    pipeline, _ = _pipeline(judge_turns=(ModelTurn(content="never asked"),))
+    pipeline, _ = _pipeline(judge_turns=(ModelTurn(content="never asked"),), kind_of=_kind_authority(book_slot="fact"))
     pipeline.record_tool_result("book_slot", WRITE_SUCCESS)
     pipeline.record_tool_result(
         "search_knowledge", {"result": {"outcome": "degraded_availability", "hits": [LEGACY_HIT]}}
@@ -173,11 +174,12 @@ def test_a_refused_write_settles_nothing():
     nothing, the call's outcome is unsettled, and the gate keeps owning
     the drafted answer (the settled-fact discharge is for EXECUTED
     dispatches)."""
-    ledger = RetrievalLedger()
+    ledger = RetrievalLedger(kind_of=_kind_authority(book_slot="fact"))
     ledger.record("book_slot", SEARCH_ERROR)
     assert ledger.successful_retrievals == 0
+    assert ledger.settled_facts == 0
 
-    pipeline, _ = _pipeline(judge_turns=(ModelTurn(content="never asked"),))
+    pipeline, _ = _pipeline(judge_turns=(ModelTurn(content="never asked"),), kind_of=_kind_authority(book_slot="fact"))
     pipeline.record_tool_result("book_slot", SEARCH_ERROR)
     verdict = asyncio.run(pipeline.finalize("a drafted confident answer"))
 
@@ -334,7 +336,14 @@ def test_a_judge_error_still_records_the_served_usage():
 # ---------------------------------------------------------------------
 
 
-def _pipeline(monitor=None, judge_turns=(), authorized_repos=(), metadata_source=None, concept_source=None):
+def _pipeline(
+    monitor=None,
+    judge_turns=(),
+    authorized_repos=(),
+    metadata_source=None,
+    concept_source=None,
+    kind_of=None,
+):
     monitor = monitor if monitor is not None else RunBudgetMonitor(run_budget())
     pipeline = VerificationPipeline(
         policy=POLICY_VERDICT_MARKED,
@@ -344,8 +353,15 @@ def _pipeline(monitor=None, judge_turns=(), authorized_repos=(), metadata_source
         authorized_repos=authorized_repos,
         metadata_source=metadata_source if metadata_source is not None else FakeMetadataSource(),
         concept_source=concept_source if concept_source is not None else FakeConceptSource(),
+        kind_of=kind_of,
     )
     return pipeline, monitor
+
+
+def _kind_authority(**kinds):
+    """The deployment's declaration: the named tools declare the given
+    kind, every other name declares none (the classifier fails closed)."""
+    return lambda name: kinds.get(name)
 
 
 def test_a_source_whose_metadata_did_not_resolve_is_not_surfaced():
@@ -758,3 +774,34 @@ def test_a_web_only_run_verifies_through_the_judge_and_projects_the_web_variant(
     assert len(source_documents) == 1
     assert source_documents[0]["url"] == "https://example.invalid/a"
     assert source_documents[0]["document_id"] == "https://example.invalid/a"
+
+
+# ---------------------------------------------------------------------
+# The DECLARED kind: the classifier reads the declaration, not a name
+# ---------------------------------------------------------------------
+
+
+def test_a_declared_retrieval_tool_settles_nothing():
+    """A tool declared a RETRIEVAL settles nothing: it is the ledger's own
+    currency, and its emptiness is exactly what the no_successful_retrieval
+    reason reads. This is the case the name list could not express: a
+    DISCOVERED tool whose name nobody knows."""
+    ledger = RetrievalLedger(kind_of=lambda _name: "retrieval")
+    ledger.record("mcp_search_documents", {"result": {"outcome": "success", "hits": []}})
+    assert ledger.settled_facts == 0
+
+
+def test_a_ledger_without_a_kind_authority_settles_nothing():
+    """The classifier FAILS CLOSED: the default authority declares no kind
+    (and an explicit authority may declare none too), so an unclassified
+    tool — a discovered tool above all — can never discharge the
+    insufficiency reason by accident. There is no default that presumes a
+    fact."""
+    ledger = RetrievalLedger()
+    ledger.record("book_slot", WRITE_SUCCESS)
+    assert ledger.settled_facts == 0
+    # An explicit authority that declares none behaves the same way: the
+    # contract is the DECLARATION, not the construction form.
+    explicit = RetrievalLedger(kind_of=lambda _name: None)
+    explicit.record("mcp_anything", WRITE_SUCCESS)
+    assert explicit.settled_facts == 0

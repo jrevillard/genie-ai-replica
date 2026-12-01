@@ -269,6 +269,8 @@ def _catalog_entry(name, source="mcp", server="scheduler", tool=None):
         "requires_approval": False,
         "egress": "internal",
         "scopes": [],
+        # A DISCOVERED tool's kind is the deployment's declaration.
+        "kind": "fact",
     }
 
 

@@ -790,7 +790,10 @@ def _mcp_runtime(model, tmp_path, adapter):
     def tool_source_factory(bundle):
         binding = McpToolBinding(
             definition=ToolDefinition(
-                name="book_slot", description="the served description", parameters={"type": "object"}
+                name="book_slot",
+                description="the served description",
+                parameters={"type": "object"},
+                kind="fact",  # the shipped catalog's declaration — the discharge depends on it
             ),
             tool="book_slot",
             adapter=adapter,

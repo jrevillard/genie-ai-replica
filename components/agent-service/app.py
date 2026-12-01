@@ -483,6 +483,12 @@ def _mcp_bindings(env, discovery: dict[str, dict[str, dict]], catalog) -> tuple[
                     name=entry.name,
                     description=resolved["description"],
                     parameters=resolved["parameters"],
+                    # The DISCOVERED tool's kind is the deployment's
+                    # declaration: only the deployment knows what a
+                    # scheduler's read means (a fact) and what a knowledge
+                    # server's search means (a retrieval). The loader
+                    # refused an entry that declares none.
+                    kind=entry.kind,
                 ),
                 tool=entry.tool,
                 adapter=adapter,

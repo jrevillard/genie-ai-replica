@@ -1331,6 +1331,34 @@ gemnasium-python-reranker-slim:
 kics-iac-sast:
   rules: *security_run_rules
   artifacts: *security_report_artifacts
+# The "review any new licence type" check the deny-list rule cannot express
+# (issue #2241, Option B constraint 3). The policy project's licence rule is
+# a DENY-list (match_on_inclusion_license: true) matching exact catalogue
+# names only — a licence invented in the future, or one the package DB
+# cannot resolve, escapes it. This job collects the licence types carried
+# by the gemnasium* reports of THIS pipeline and of the last successful
+# pipeline on the merge target, and FAILS when a type appears for the first
+# time — whatever its terms. The job runs in the scan stage, after the
+# dependency-scanning reports of the test stage exist.
+#
+# This inverts #2182 (which plans to retire the custom licence gate as
+# redundant with the policy rule): with the deny-list the custom check
+# becomes the guarantee the rule cannot carry. #2182 stays open with that
+# new disposition. MR pipelines only — there is no target branch to diff
+# against on main or release/*.
+licence:new-type-detector:
+  image: python:3.11-slim
+  stage: scan
+  interruptible: true
+  script:
+    - python3 scripts/dependencies/new_licence_type_detector.py
+      --project-id "$CI_PROJECT_ID"
+      --source-pipeline "$CI_PIPELINE_ID"
+      --target-ref "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+      --api-url "$CI_API_V4_URL"
+      --job-token "$CI_JOB_TOKEN"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
 # Container scanning: override the template's default `test` stage and
 # `allow_failure: true` so scans block promotion (the promote:IMAGE job
 # `needs:` the scan:IMAGE job and fails if it didn't produce a valid
@@ -4068,15 +4096,20 @@ lint:python:
     - ruff check genie-ai-overlay/
     - ruff format --check genie-ai-overlay/
     # The provisioning harness ships Python too — outside every gate before
-    # this line existed, so style debt accumulated invisibly.
+    # this line existed, so style debt accumulated invisibly. Same for the
+    # dependency scripts and their tests (#2241).
     - ruff check tests/ci-provisioning/
     - ruff format --check tests/ci-provisioning/
+    - ruff check scripts/dependencies/ tests/dependencies/
+    - ruff format --check scripts/dependencies/ tests/dependencies/
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
         - "genie-ai-overlay/**/*.py"
         - "genie-ai-overlay/pyproject.toml"
         - "tests/ci-provisioning/**/*.py"
+        - "scripts/dependencies/**/*.py"
+        - "tests/dependencies/**/*.py"
         - ".gitlab-ci.yml"
       when: on_success
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'

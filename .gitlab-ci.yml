@@ -1290,16 +1290,18 @@ gemnasium-python-dependency_scanning:
 # default gemnasium-python job above is kept: it continues to cover the
 # pii-service root it has always analysed.
 #
-# KNOWN FAILURE, cpu jobs: the analyzer inventories a requirements file by
-# pip-installing it into a scratch environment, and the fat locks are not
-# installable there (mariadb needs libmariadb-dev the analyzer image does
-# not carry; the torch CUDA tree pulls the whole nvidia wheel set). The
-# three cpu jobs therefore run red on every pipeline — deliberately kept
-# advisory (allow_failure, inherited from the template), red as the visible
-# signal of the gap, because deleting them would hide that the fat locks
-# are unscanned by tooling. Their licence visibility today is the manual
-# disclosure in THIRD_PARTY.md. Follow-up: analyzer-side env-install
-# support for uninstallable locks (filed on the issue).
+# CPU LOCKS NOT SCANNED, DELIBERATELY NO JOBS (was 3 permanently-red jobs,
+# removed 2026-12): the v1 analyzer pip-installs the lock into a scratch
+# environment, and the fat locks are not installable in the analyzer image
+# (mariadb needs libmariadb-dev it does not carry; torch CUDA pulls the
+# whole nvidia wheel set). The image-level CVE net for the fat images is
+# the existing per-image Trivy scans (scan:dataprep-arango,
+# scan:retriever-arango, scan:reranker), which inventory installed pip
+# packages; the fat-lock licence visibility is the THIRD_PARTY.md
+# disclosure. The proper lock-level fix is the Dependency-Scanning.v2
+# template (lockfile-based, parses pip-compile requirements WITHOUT
+# installing) — available from GitLab 18.5, enabled by default in 18.10,
+# GA in 19.0; this instance runs 18.2.8-ee. Track the migration in #2244.
 #
 # Same advisory posture as the template jobs: the reports are advisory
 # inputs to the licence rule (fallback_behavior: fail: open), so a job
@@ -1311,26 +1313,14 @@ gemnasium-python-dependency_scanning:
   extends: gemnasium-python-dependency_scanning
   rules: *security_run_rules
   artifacts: *security_report_artifacts
-gemnasium-python-dataprep-cpu:
-  extends: .gemnasium-per-lock-base
-  variables:
-    PIP_REQUIREMENTS_FILE: "genie-ai-overlay/dataprep/requirements-cpu.txt"
 gemnasium-python-dataprep-slim:
   extends: .gemnasium-per-lock-base
   variables:
     PIP_REQUIREMENTS_FILE: "genie-ai-overlay/dataprep/requirements-slim.txt"
-gemnasium-python-retriever-cpu:
-  extends: .gemnasium-per-lock-base
-  variables:
-    PIP_REQUIREMENTS_FILE: "genie-ai-overlay/retriever/requirements-cpu.txt"
 gemnasium-python-retriever-slim:
   extends: .gemnasium-per-lock-base
   variables:
     PIP_REQUIREMENTS_FILE: "genie-ai-overlay/retriever/requirements-slim.txt"
-gemnasium-python-reranker-cpu:
-  extends: .gemnasium-per-lock-base
-  variables:
-    PIP_REQUIREMENTS_FILE: "genie-ai-overlay/reranker/requirements-cpu.txt"
 gemnasium-python-reranker-slim:
   extends: .gemnasium-per-lock-base
   variables:

@@ -88,7 +88,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-SBOM_GLOB = "*gl-sbom-*.cdx.json"
+SBOM_GLOB = "gl-sbom-*.cdx.json"
 REPORT_NAME = "gl-dependency-scanning-report.json"
 JOB_NAME_PREFIX = "gemnasium"
 
@@ -404,46 +404,39 @@ def main(argv=None):
         source_per_job, source_skipped, _ = collect_licences(
             args.api_url, args.project_id, args.source_pipeline, args.token
         )
-    except AuthError as exc:
-        print(f"SKIP: {exc}")
-        return 0
-    if not source_per_job and source_skipped:
-        print(
-            f"FAIL: none of this pipeline's {len(source_skipped)} gemnasium job(s) produced a readable "
-            f"scanner artifact ({SBOM_GLOB}) — there is nothing to diff. Check the gemnasium* jobs of "
-            f"this pipeline before trusting anything about licences."
-        )
-        return 1
-    if not source_per_job and not source_skipped:
-        # Zero gemnasium jobs at all: dependency scanning is disabled or the
-        # template was removed — the config regression this gate exists to
-        # watch. Cannot-verify, not a vacuous pass.
-        print(
-            "FAIL: this pipeline defines no gemnasium* job at all — dependency scanning is "
-            "disabled or the template was removed. There is nothing to diff and nothing to "
-            "trust about licences. Restore the dependency-scanning jobs."
-        )
-        return 1
+        if not source_per_job and source_skipped:
+            print(
+                f"FAIL: none of this pipeline's {len(source_skipped)} gemnasium job(s) produced a readable "
+                f"scanner artifact ({SBOM_GLOB}) — there is nothing to diff. Check the gemnasium* jobs of "
+                f"this pipeline before trusting anything about licences."
+            )
+            return 1
+        if not source_per_job and not source_skipped:
+            # Zero gemnasium jobs at all: dependency scanning is disabled or the
+            # template was removed — the config regression this gate exists to
+            # watch. Cannot-verify, not a vacuous pass.
+            print(
+                "FAIL: this pipeline defines no gemnasium* job at all — dependency scanning is "
+                "disabled or the template was removed. There is nothing to diff and nothing to "
+                "trust about licences. Restore the dependency-scanning jobs."
+            )
+            return 1
 
-    try:
         target_pipeline = _latest_successful_pipeline(
             args.api_url, args.project_id, args.target_ref, args.token
         )
-    except AuthError as exc:
-        print(f"SKIP: {exc}")
-        return 0
-    if target_pipeline is None:
-        print(
-            f"SKIP: no successful pipeline on '{args.target_ref}' — nothing to diff against. "
-            f"The check is meaningful only once the target carries scanner artifacts."
-        )
-        return 0
+        if target_pipeline is None:
+            print(
+                f"SKIP: no successful pipeline on '{args.target_ref}' — nothing to diff against. "
+                f"The check is meaningful only once the target carries scanner artifacts."
+            )
+            return 0
 
-    try:
         target_per_job, target_skipped, target_job_names = collect_licences(
             args.api_url, args.project_id, target_pipeline, args.token
         )
     except AuthError as exc:
+        # One skip contract: the prefix, the remedy, exit 0 — never silence it.
         print(f"SKIP: {exc}")
         return 0
 
@@ -452,10 +445,7 @@ def main(argv=None):
         # Even under INERT, every skipped artifact is NAMED: a vanished report
         # cannot read as clean, and the skipped jobs are exactly where the
         # licences would have been once the analyzers start attaching them.
-        for job in source_skipped + target_skipped:
-            print(
-                f"NOTE: no usable scanner artifact from {job} (job failed before it, wrote none, or carried an unknown shape)"
-            )
+        _print_skipped_notes(source_skipped + target_skipped)
         print(
             "SKIP: INERT — no artifact on either side carries licence data yet (the analyzers attach "
             "licences only once GitLab's package-metadata DB resolves them). The gate activates when "

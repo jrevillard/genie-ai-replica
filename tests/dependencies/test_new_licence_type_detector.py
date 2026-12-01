@@ -458,26 +458,6 @@ class TestMainEndToEnd:
         assert rc == 1
         assert "AGPL-3.0" in capsys.readouterr().out
 
-    @staticmethod
-    def _zip_with_mit():
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w") as zf:
-            zf.writestr(
-                "x/gl-sbom-pypi-pip.cdx.json",
-                json.dumps(
-                    {
-                        "components": [
-                            {
-                                "name": "a",
-                                "version": "1",
-                                "licenses": [{"license": {"id": "MIT"}}],
-                            }
-                        ]
-                    }
-                ),
-            )
-        return buf.getvalue()
-
 
 class TestPagination:
     def test_follows_next_page_header(self, monkeypatch):

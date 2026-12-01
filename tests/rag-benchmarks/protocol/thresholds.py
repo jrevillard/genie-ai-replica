@@ -39,7 +39,7 @@ from .e01 import M_DIMENSIONS
 from .gate import thresholds_file
 from .manifest import digest_without_embedded, manifest_lineage, sha256_json
 
-THRESHOLD_REGISTRY_VERSION = "1.0.0"
+THRESHOLD_REGISTRY_VERSION = "1.0.1"
 THRESHOLD_REGISTRY_ARTIFACT = "evaluation-threshold-registry"
 THRESHOLD_REPORT_VERSION = "1.0.0"
 THRESHOLD_REPORT_ARTIFACT = "threshold-registry-report"

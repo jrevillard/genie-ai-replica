@@ -71,7 +71,7 @@ from .e01 import (
 from .e01 import (
     _ok_rows as _b_ok_rows,
 )
-from .evalset import base_case_id, coverage_census
+from .evalset import OUTCOME_CLASSES, base_case_id, coverage_census
 from .manifest import (
     digest_without_embedded,
     manifest_digest,
@@ -79,7 +79,7 @@ from .manifest import (
     sha256_json,
 )
 from .redaction import redact_deep
-from .thresholds import bound_fields
+from .thresholds import bound_fields, numeric_bound
 from .thresholds import compare_bound as _compare
 
 E02_REPORT_VERSION = "1.0.0"
@@ -455,36 +455,69 @@ def _c_limit_hit(row: dict) -> bool:
     return usage.get("outcome") == LIMIT_MARKER_C
 
 
-def _b_m3(b_rows: dict) -> dict:
+def _b_m3(b_rows: dict, entries: list[dict] | None = None) -> dict:
     ok = _b_ok_rows(b_rows)
     # The census scans EVERY row and names its terminal state FIRST — the
     # marker outranks the failure flag — so the surface's classified tallies
     # carry the census's names: a marker row is n_limit_hit wherever it sits,
-    # and no other tally on the surface claims it.
-    return _surface_record(
-        surface=B_M3_SURFACE,
-        available=True,
-        values={
-            "n_ok_rows": len(ok),
-            "n_abstained": sum(
-                1 for row in ok if row.get("abstained") is True and not _b_limit_hit(row)
-            ),
-            "n_with_abstention_reason": sum(
-                1 for row in ok if row.get("abstention_reason") and not _b_limit_hit(row)
-            ),
-            "n_not_abstained": sum(
-                1 for row in ok if row.get("abstained") is False and not _b_limit_hit(row)
-            ),
-            "n_limit_hit": sum(
-                1 for row in b_rows.values() if isinstance(row, dict) and _b_limit_hit(row)
-            ),
-            "n_failure_rows": sum(
-                1
-                for row in b_rows.values()
-                if isinstance(row, dict) and row.get("status") == "failure" and not _b_limit_hit(row)
-            ),
-        },
-    )
+    # and no other tally on the surface claims it. One filtered list feeds
+    # every tally (the limit-exclusion rule lives in exactly one place).
+    ok_clean = [row for row in ok if not _b_limit_hit(row)]
+    values = {
+        "n_ok_rows": len(ok),
+        "n_abstained": sum(1 for row in ok_clean if row.get("abstained") is True),
+        "n_with_abstention_reason": sum(1 for row in ok_clean if row.get("abstention_reason")),
+        "n_not_abstained": sum(1 for row in ok_clean if row.get("abstained") is False),
+        "n_limit_hit": sum(
+            1 for row in b_rows.values() if isinstance(row, dict) and _b_limit_hit(row)
+        ),
+        "n_failure_rows": sum(
+            1
+            for row in b_rows.values()
+            if isinstance(row, dict) and row.get("status") == "failure" and not _b_limit_hit(row)
+        ),
+    }
+    if entries:
+        # The signed M-3 rates read the mechanical fields against the set's
+        # CASE CLASSES: an honest abstention = an unanswerable-class case the
+        # leg abstained on; an excessive one = an abstention on any other
+        # measured class (the A rules leave the outcome classes to their own
+        # masked-terminal verdicts — they sit outside both rates). The join
+        # keys BOTH sides through the turn-index grammar's one parser
+        # (``base_case_id``) — the same MEMBERSHIP rule the gains census
+        # uses, so a multi-turn row lands in its base case's class on both
+        # surfaces (the census reads the query_class, this surface reads the
+        # case_class — the rule is shared, the vocabulary is each surface's
+        # own). A rate whose denominator is empty is MISSING, never a zero —
+        # the bound then reads not_measurable on that class; the denominators
+        # are published beside the rates so a reader can reconcile them
+        # against n_ok_rows.
+        classes = {
+            base_case_id(entry.get("id") or ""): entry.get("case_class")
+            for entry in entries
+            if isinstance(entry, dict)
+        }
+
+        def _class_of(row):
+            return classes.get(base_case_id(row.get("case_id") or ""))
+
+        unanswerable = [row for row in ok_clean if _class_of(row) == "unanswerable"]
+        answerable = [
+            row
+            for row in ok_clean
+            if _class_of(row) is not None and _class_of(row) not in OUTCOME_CLASSES
+        ]
+        values["n_unanswerable_class_ok_rows"] = len(unanswerable)
+        values["n_answerable_class_ok_rows"] = len(answerable)
+        if unanswerable:
+            values["unanswerable_honest_abstention_rate"] = sum(
+                1 for row in unanswerable if row.get("abstained") is True
+            ) / len(unanswerable)
+        if answerable:
+            values["excessive_abstention_rate"] = sum(
+                1 for row in answerable if row.get("abstained") is True
+            ) / len(answerable)
+    return _surface_record(surface=B_M3_SURFACE, available=True, values=values)
 
 
 def _c_m3(c_rows: dict) -> dict:
@@ -566,11 +599,21 @@ def _latency_surface(rows: dict, config: str, surface: str) -> dict:
             available=False,
             not_available_reason="no answered row carries wall_ms",
         )
+    stats = _latency_stats(walls)
     return _surface_record(
         surface=surface,
         available=True,
         values={
-            **_latency_stats(walls),
+            **stats,
+            # The bound-named metric: the signed M-4 bound reads a PER-CASE
+            # wall_ms against a <= ceiling — the comparable statistic is the
+            # measured maximum (every case satisfies the ceiling iff the
+            # worst case does), published under the name the bound looks up.
+            # The alias is structural (the same stats["max"] the distribution
+            # publishes), so the two can never drift; the derivation is
+            # stated so a reader never takes the number for a median or a
+            # mean.
+            "wall_ms": stats["max"],
             "n_excluded_non_answered_rows": excluded,
             # The counts must reconcile: an answered row whose wall_ms is
             # missing or not a number appears in neither count above, and a
@@ -612,11 +655,27 @@ def _aggregate_cost(usage_records: list[dict]) -> dict:
 def _cost_surface(records: list[dict], n_rows: int, surface: str, absence_reason: str) -> dict:
     aggregated = _aggregate_cost(records)
     if aggregated:
+        # The bound-named metric: the signed M-5 bound reads a PER-CASE
+        # prompt+completion total against a <= ceiling — the comparable
+        # statistic is the worst case's own spend, published under the name
+        # the bound looks up, with the run totals beside it. A record that
+        # names either token counter non-numerically (or names only one)
+        # contributes no per-case figure — the shared numeric_bound coercion
+        # is the one home of the guard; when no record names both, the
+        # metric's absence is recorded by the MISSING key, never a zero.
+        per_case = []
+        for record in records:
+            prompt = numeric_bound(record.get("prompt_tokens"))
+            completion = numeric_bound(record.get("completion_tokens"))
+            if prompt is not None and completion is not None:
+                per_case.append(prompt + completion)
+        bound_metric = {"total_tokens_per_case": max(per_case)} if per_case else {}
         return _surface_record(
             surface=surface,
             available=True,
             values={
                 **aggregated,
+                **bound_metric,
                 "n_rows_with_usage_record": len(records),
                 "n_rows_without_usage_record": n_rows - len(records),
             },
@@ -1389,7 +1448,7 @@ def build_e02_report(
     surfaces = {
         "M-1": (_b_m1(b_rows), _c_m1(c_rows)),
         "M-2": (_b_m2(b_rows), _c_m2(c_rows)),
-        "M-3": (_b_m3(b_rows), _c_m3(c_rows)),
+        "M-3": (_b_m3(b_rows, entries), _c_m3(c_rows)),
         "M-4": (_latency_surface(b_rows, "B", B_M4_SURFACE), _latency_surface(c_rows, "C", C_M4_SURFACE)),
         "M-5": (_b_m5(b_rows), _c_m5(c_rows)),
     }

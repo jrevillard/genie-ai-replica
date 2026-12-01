@@ -109,10 +109,12 @@ describe('pii repo bulk action', () => {
       { where: 'body', type: 'EMAIL_ADDRESS', start: 10, end: 30, score: 1 }
     ];
 
-    test('a whole-concept accept suppresses EVERY finding on the next scan', () => {
-      // Direct unit on the suppression rule — the durability contract.
-      const accepted = [{ action: 'accept_all_findings', type: null, where: null, before: null }];
-      expect(piiService.subtractAccepted(OCC, accepted)).toEqual([]);
+    test('a whole-concept accept suppresses EVERY finding on the next scan of the SAME content', () => {
+      // Direct unit on the suppression rule — the durability contract. The
+      // entry pins accepted_sig (written by repoBulkAction since #2245) and
+      // suppresses while the scanned content still carries that signature.
+      const accepted = [{ action: 'accept_all_findings', type: null, where: null, before: null, accepted_sig: 'SIG' }];
+      expect(piiService.subtractAccepted(OCC, accepted, 'SIG')).toEqual([]);
     });
 
     test('per-item accept still suppresses ONLY the matching finding', () => {
@@ -187,10 +189,30 @@ describe('pii repo bulk action', () => {
       });
     }
 
-    test('a whole-concept marker leaves ZERO outstanding findings', async () => {
-      await seedWithLedger([{ action: 'accept_all_findings', type: null, where: null, before: null }]);
+    test('a whole-concept marker leaves ZERO outstanding findings on the SAME content', async () => {
+      // repoBulkAction pins accepted_sig since #2245 — the fixture mirrors the
+      // written shape, pinned to THIS content.
+      await seedWithLedger([
+        {
+          action: 'accept_all_findings',
+          type: null,
+          where: null,
+          before: null,
+          accepted_sig: piiService.findingsSignature(Object.values(FRONTMATTER).join('\n'), BODY)
+        }
+      ]);
       const out = await piiService.inspectConcept('repoA', 'c1', FRONTMATTER, BODY);
       expect(out.occurrences).toEqual([]);
+    });
+
+    test('a marker whose signature names DIFFERENT content leaves everything outstanding (#2245)', async () => {
+      // The live defect on the real call path: the accept covered yesterday's
+      // content; today's body carries an unreviewed personal-data finding.
+      await seedWithLedger([
+        { action: 'accept_all_findings', type: null, where: null, before: null, accepted_sig: 'stale' }
+      ]);
+      const out = await piiService.inspectConcept('repoA', 'c1', FRONTMATTER, BODY);
+      expect(out.occurrences).toHaveLength(2);
     });
 
     test('the legacy accept_repo marker still leaves every finding outstanding', async () => {

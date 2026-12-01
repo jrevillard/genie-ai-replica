@@ -170,13 +170,16 @@ describe('auth middleware (authenticate)', () => {
     // assertion pins THAT detail, not the shared verifier's fixed prefix:
     // a log that carried only "auth is temporarily unavailable" would leave
     // the operator without a hostname.
-    expect(logger.warn).toHaveBeenCalledWith(
-      'OKF auth service unavailable',
-      expect.objectContaining({
-        path: '/api/okf',
-        error: expect.stringContaining('ENOTFOUND keycloak')
-      })
-    );
+    // The detail rides IN the message string. The shared log format drops
+    // the meta object (live 2026-12-01: a real outage's warn reached
+    // VictoriaLogs carrying ONLY the message — the structured {error, path}
+    // never survived the fluentd→collector hop), so a message without the
+    // detail is a warn that says nothing a human can act on.
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    const warnMsg = logger.warn.mock.calls[0][0];
+    expect(warnMsg).toContain('OKF auth service unavailable');
+    expect(warnMsg).toContain('ENOTFOUND keycloak');
+    expect(warnMsg).toContain('/api/okf');
     expect(logger.error).not.toHaveBeenCalled();
   });
 });

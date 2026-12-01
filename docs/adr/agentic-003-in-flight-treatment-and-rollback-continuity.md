@@ -1,6 +1,6 @@
 # ADR agentic-003: In-flight treatment at flag switch and rollback continuity
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-01 — worked through the design sessions and slice reviews; proven on the venue: the pause round-trip E2E green on the k3s stack)
 - **Date**: 2026-11-22
 - **Decision owners**: GENIE.AI engineering (operator accepts at merge)
 - **Binds**: FR-16 (rollback continuity), spine AD-9 (one flag, both paths), AD-11 (versioned execution records), AD-12 (no new persistence)

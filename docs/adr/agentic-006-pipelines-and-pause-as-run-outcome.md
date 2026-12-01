@@ -1,6 +1,6 @@
 # ADR agentic-006: Pipelines as core code, and the pause as a run outcome
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-01 — worked through the design sessions and slice reviews; proven on the venue: the pause round-trip E2E green on the k3s stack)
 - **Date**: 2026-11-25
 - **Decision owners**: GENIE.AI engineering (operator accepts at merge)
 - **Binds**: spine AD-6 (two-level budget ownership), AD-8 (additive, versioned client

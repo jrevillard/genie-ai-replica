@@ -1,6 +1,6 @@
 # ADR agentic-005: Tool sources — one registry, external tools through MCP
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-01 — worked through the design sessions and slice reviews; proven on the venue: the pause round-trip E2E green on the k3s stack)
 - **Date**: 2026-11-25
 - **Decision owners**: GENIE.AI engineering (operator accepts at merge)
 - **Binds**: spine AD-4 (the registry is the authorization surface), AD-6 (budgets),

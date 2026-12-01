@@ -93,9 +93,11 @@ dialog renders "Scanned — nothing found".
 ## Resolution (2026-12-01, updated)
 
 **Fixed upstream as #2227** — `4012a801 fix(frontend): the publish
-verdict does not go stale when a scan completes (#2227)`, merged into
-`release/belarus` in `fce0356`. Same watcher design as our local
-`46642cab` (single watcher over a scan identity key of repo_id + status
-+ timestamp), plus a store-level refresh in `okf.js` and 100 lines of
-tests (`pii-publish-banner.test.js`). Theirs preferred; our commit
-stays in history only.
+verdict does not go stale when a scan completes (#2227)`, inherited from
+`main`. Same watcher design as our local `46642cab` (single watcher over
+a scan identity key of repo_id + status + timestamp), plus a store-level
+refresh in `okf.js` and 100 lines of tests
+(`pii-publish-banner.test.js`). Theirs preferred: our duplicate commit
+`46642cab` was **dropped in the 2026-12-01 rebase of `release/belarus`
+onto `upstream/main`** (gitflow: fixes land on main, release branches
+inherit them; branch-specific work stays).

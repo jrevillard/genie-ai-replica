@@ -2,7 +2,9 @@
 
 **Component:** document-repository (`src/utils/crawler.js` fetch path) · **Severity:** high
 (content corruption at the point of capture — **unrecoverable downstream**) ·
-**Status:** fixed locally + deployed (patch below) · Found 2026-11-30 (Belarus demo)
+**Status:** fixed upstream as #2228 (`024f934f`), local duplicate
+`63be50bc` dropped in the 2026-12-01 rebase (crawler.js byte-identical;
+ours carried only a local babel dep placement, not kept) · Found 2026-11-30 (Belarus demo)
 
 ## Summary
 

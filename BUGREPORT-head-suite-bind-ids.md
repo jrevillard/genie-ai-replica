@@ -123,10 +123,12 @@ Diff (unified, 5 changed lines):
 ## Resolution (2026-11-30, updated)
 
 **Fixed upstream as #2225** — `f3ca866f fix(okf-server): the unscoped
-head-suite generation binds what its query declares (#2225)`, merged into
-`release/belarus` in `f6d7a1b1`. The fix logic is byte-identical to our
-local `d8c82f9b` (`if (scoped) bindVars.ids = scoped;`); upstream's
-version was preferred for the file (their comment wording, plus their
-new test `head-suite-sibling-bind.test.js` covers the unscoped branch —
-the exact follow-up this report suggested). Our local commit stays in
-history but the file carries upstream's.
+head-suite generation binds what its query declares (#2225)`, inherited
+from `main`. The fix logic is byte-identical to our local `d8c82f9b`
+(`if (scoped) bindVars.ids = scoped;`); upstream's version carries the
+file (their comment wording, plus their new test
+`head-suite-sibling-bind.test.js` covers the unscoped branch — the
+exact follow-up this report suggested). Our duplicate commit `d8c82f9b`
+was **dropped in the 2026-12-01 rebase of `release/belarus` onto
+`upstream/main`** (gitflow: fixes land on main, release branches
+inherit them; branch-specific work stays).

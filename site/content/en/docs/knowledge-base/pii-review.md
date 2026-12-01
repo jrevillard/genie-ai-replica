@@ -4,7 +4,23 @@ description: "How OKF repositories are screened for personal data — the detect
 weight: 7
 ---
 
-Every OKF repository passes a personal-data screen before it can publish. A
+Every OKF repository passes a personal-data screen before it can publish.
+
+The screen exists because of one sentence. GDPR **Article 4(1)**, verbatim:
+
+> 'personal data' means any information relating to an identified or
+> identifiable natural person ('data subject'); an identifiable natural person
+> is one who can be identified, directly or indirectly, in particular by
+> reference to an identifier such as a name, an identification number,
+> location data, an online identifier or to one or more factors specific to
+> the physical, physiological, genetic, mental, economic, cultural or social
+> identity of that natural person;
+
+"Relates to" is broader than "names": a profile URL that only makes sense
+together with a site's user directory, a crawl-job number that follows one
+household's applications, a handle — all personal data if a person can be
+picked out of them. The definition drives both the detector set below and the
+steward review that covers what no regex can. A
 **PII sidecar** (Presidio + spaCy, air-gapped, no runtime egress) scans every
 concept's frontmatter and body; flagged occurrences surface in the OKF Studio's
 **PII panel**, categorized and located; and the publish gate refuses a version
@@ -70,6 +86,30 @@ repo-wide marker inert): a record that cannot prove what it reviewed must not
 mask findings forever. See issue
 [#2245](https://opensource.unicc.org/un/itu/genie-ai/-/issues/2245).
 
+## What no regex can adjudicate
+
+Article 4(1) also names personal data by the **factors specific to a person's
+physical, physiological, genetic, mental, economic, cultural or social
+identity** — a height, a diagnosis, a salary band, a congregation, an
+application history. These are properties of CONTEXT, not of character
+patterns: no detector set can flag them without reading the sentence. They are
+deliberately the **steward review's** responsibility — the scanner flags the
+detectable shapes around them (names, dates, the document's structure), and
+the steward, who can read, decides. Recording that split is the coverage
+policy: every Article 4(1) identifier class is either a detector in the table
+above or an explicit duty of the review layer, never silently assumed.
+
+## Pseudonymisation is not anonymisation
+
+The panel's redaction replaces a finding with a typed placeholder
+(`[PII:EMAIL_ADDRESS]`), which is **pseudonymisation** in the Article 4(5)
+sense — the data can no longer be attributed to a person *without additional
+information*. It is NOT anonymisation (Recital 26): the redacted concept still
+relates to its subject, and the additional information — the resolution
+ledger's before-values — is kept deliberately, as the accountability record,
+under repository access control. Treat redacted repositories as personal data
+that is protected, not as data that stopped being personal.
+
 ## Special categories (Article 9)
 
 Health, biometric and genetic data, religion, political opinions, and sexual
@@ -86,5 +126,16 @@ asks for.
   from the panel header (or the wizard's Validate step).
 - Every scan error carries `pii_scan_error` on the concept — the admin
   ingestion log and the panel both surface why a scan failed.
+- **Jurisdiction identification numbers are config, not code**: the shipped
+  `*_NATIONAL_ID` patterns cover three placeholder jurisdictions (LS, BD, GM).
+  A deployment serving another country's corpus MUST add its national ID
+  formats via `OKF_PII_NATIONAL_ID_PATTERNS` — an unconfigured jurisdiction is
+  a coverage hole the scanner cannot warn about. Track the follow-up in the
+  issue tracker (activation checklist per deployment).
+- **Pseudonymous handles** (screen names, @handles, user IDs in free text) are
+  personal data under Article 4(1) when they pick out a person, and the current
+  detector set has no dedicated recognizer for them — they surface today only
+  when they ride a URL (now scanned) or a name-like string. Evaluating a
+  low-score handle recognizer is a tracked follow-up.
 - `PII_WEB_CONCURRENCY` sizes the sidecar's scan lanes; see
   [Ingestion](/docs/knowledge-base/ingestion/) for the pairing rule.

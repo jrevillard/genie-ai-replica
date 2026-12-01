@@ -875,6 +875,11 @@ services:
       # VictoriaLogs tenancy and query budget for the admin log views.
       VICTORIALOGS_TENANT_ID: "0:0"
       VL_QUERY_TIMEOUT_MS: "30000"
+      # Multi-turn context budget (S4). Empty = the code defaults, the
+      # same values Compose leaves unset — the parity gate compares
+      # these two rows with the Compose backend's entries.
+      AGENT_TURNS_MAX_MESSAGES: ""
+      AGENT_TURNS_MAX_CHARS: ""
     secrets:
       # KEYCLOAK_PROXY_CLIENT_SECRET for the genie-proxy-client service
       # account (the realm's admin-API proxy). The value reaches the
@@ -1563,6 +1568,12 @@ opea:
       maxModelLen: "65536"
       maxNumSeqs: "64"
       dtype: "half"
+      # The tool-call parser pin for the served model. Compose's launcher
+      # derives the same pin from the model — the chart cannot reference
+      # it (it boots an unusable tool-calling setup on a Granite 4.x id
+      # when unset; the flags are inert for requests that carry no
+      # tools). Empty = the Compose-derived behavior.
+      toolCallParser: ""
     reranker:
       # TEI reranker model. The embedding model reads from
       # opea.embedding.modelId; the LLM from opea.models.llm.modelId;

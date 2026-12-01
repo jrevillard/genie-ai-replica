@@ -224,7 +224,10 @@ workflow:
   security_report: &security_report_artifacts
     expire_in: *retention_reports
 
-# npm's download cache (#1671): the one reuse channel npm ci genuinely has
+# Artifact retention tiers. Every job that uploads an artifact spells its
+# `expire_in` here: `default:artifacts:expire_in` has no effect
+# (gitlab-org/gitlab#404563), so a job without one keeps its files for the
+# instance default (30 days). The project keeps the artifacts of the latest
 # (node_modules itself is deleted by npm ci before installing — see
 # .test_node). npm_config_cache points the store inside the project dir
 # (a cache must live under it to be cacheable). One store shared by every

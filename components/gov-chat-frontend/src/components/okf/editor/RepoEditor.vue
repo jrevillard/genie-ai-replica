@@ -611,9 +611,15 @@ export default {
     gridStyle() {
       // R1: the metadata tracks vanish when the pane is collapsed — the
       // center column then stretches across the full remaining width.
+      // #2243 — the widths persist per browser: a size dragged on a wide
+      // viewport must not blow the layout in a narrow embed (the wizard's
+      // Review step). minmax(0, Npx) lets the CONTAINER shrink every fixed
+      // track; the drag experience is unchanged at normal widths.
       return this.metaCollapsed
-        ? { gridTemplateColumns: `${this.railWidth}px 6px minmax(0, 1fr)` }
-        : { gridTemplateColumns: `${this.railWidth}px 6px minmax(0, 1fr) 6px ${this.metaWidth}px` };
+        ? { gridTemplateColumns: `minmax(0, ${this.railWidth}px) 6px minmax(0, 1fr)` }
+        : {
+            gridTemplateColumns: `minmax(0, ${this.railWidth}px) 6px minmax(0, 1fr) 6px minmax(0, ${this.metaWidth}px)`
+          };
     },
     concepts() {
       return this.conceptsByRepo(this.repoId);
@@ -1425,6 +1431,14 @@ export default {
   display: grid;
   gap: 0;
   min-height: 560px;
+  /* #2243 — the bounded embeds (the wizard's Review step caps this box at
+     640px) must NEVER spill: the row tracks the container and the box
+     clips, so a tall pane scrolls INSIDE instead of painting over the
+     content that follows the editor. In unbounded contexts (the
+     standalone editor) 1fr of an auto-height grid is content-sized —
+     unchanged behaviour. */
+  grid-auto-rows: minmax(0, 1fr);
+  overflow: hidden;
 }
 /* FLEXIBLE COLUMNS (David, 2026-09-09): the vertical drag handle between the
    file rail and the editor, and between the editor and the metadata rail. */
@@ -1446,6 +1460,10 @@ export default {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  /* #2243 — files + Access panel exceed the bounded height in the wizard
+     embeds; the column scrolls instead of spilling (the screenshot bug). */
+  overflow-y: auto;
+  min-width: 0;
 }
 .okf-re__rail {
   max-height: 640px;
@@ -1454,6 +1472,10 @@ export default {
   margin-top: 8px;
   max-height: 340px;
   overflow-y: auto;
+  /* #2243 — the rail's text must flow with its controls: long tokens wrap
+     instead of pushing the pane wide. */
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .okf-re__view-toggle {
   display: inline-flex;
@@ -1464,6 +1486,10 @@ export default {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  /* #2243 — in a bounded embed the center scrolls inside its row (the
+     toolbar + frontmatter + markdown + PII stack exceeds 640px). */
+  min-height: 0;
+  overflow-y: auto;
 }
 /* LONG-ACTION STRIP: slim non-blocking indicator with live elapsed seconds. */
 .okf-re__long {
@@ -1506,6 +1532,9 @@ export default {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: var(--space-md);
+  /* #2243 — bounded embeds: the metadata rail scrolls internally. */
+  min-width: 0;
+  overflow-y: auto;
 }
 .okf-re__meta-title {
   margin: 0;

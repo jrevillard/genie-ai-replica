@@ -273,6 +273,19 @@
           </div>
         </div>
       </div>
+      <!-- #2242 (David): the markdown viewer/editor is ABOVE the PII
+           (flagged-entities) panel in ALL contexts — the curator reads the
+           document first, the remediation panel sits below it. -->
+      <DsOkfMarkdownEditor
+        ref="mdEditor"
+        :value="markdown"
+        :mode="view === 'rendered' ? 'preview' : view"
+        :readonly="view === 'rendered' || readOnly"
+        :enable-frontmatter="false"
+        :aria-label="conceptTitle"
+        @update:mode="view = $event"
+        @update:value="onEdit"
+      />
       <OkfPiiOccurrences
         v-if="piiVisible"
         ref="piiPanel"
@@ -286,16 +299,6 @@
         @applied="onPiiApplied"
         @scanned="onPiiScanned"
         @locate="onPiiLocate"
-      />
-      <DsOkfMarkdownEditor
-        ref="mdEditor"
-        :value="markdown"
-        :mode="view === 'rendered' ? 'preview' : view"
-        :readonly="view === 'rendered' || readOnly"
-        :enable-frontmatter="false"
-        :aria-label="conceptTitle"
-        @update:mode="view = $event"
-        @update:value="onEdit"
       />
       <!-- THE CONCEPT-DOCUMENT CEILING — the live advisory (the plan's §8:
            "the UI tells the user what happened"). The rule is visible while
@@ -1294,6 +1297,15 @@ export default {
   gap: var(--space-sm);
   min-width: 0;
   min-height: 0;
+}
+/* #2242 follow-up — inside a BOUNDED center pane (.okf-re__center scrolls
+   in the wizard embeds) flex children SHRINK to fit before the container
+   scrolls. The markdown editor's box shrank and its own overflow:hidden
+   clipped the preview pane: the toolbar stayed visible, the markdown
+   vanished, and the PII panel appeared right below the toolbar. Every
+   stacked block refuses to shrink — the container scrolls instead. */
+.okf-ce > * {
+  flex-shrink: 0;
 }
 .okf-ce__toolbar {
   display: flex;

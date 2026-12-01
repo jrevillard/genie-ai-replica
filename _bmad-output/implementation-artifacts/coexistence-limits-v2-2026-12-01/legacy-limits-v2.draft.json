@@ -8,7 +8,7 @@
   "method": "_bmad-output/implementation-artifacts/coexistence-limits-v2-2026-12-01/method-v2.md",
   "supersedes": "_bmad-output/implementation-artifacts/coexistence-limits-draft-2026-11-25/legacy-limits.draft.json (its basis f82298c0… and its inherited M-4 15000 are superseded — refusal evidence)",
   "corpus_fingerprint": "7e452c8df115f57feec122f080db52e43caaa58dd2f9154c601b49fe4451f72f",
-  "assessment_set_sha256": "f4a2f60ca87e8f221dbcef84b16d026f27101c82170d7a940ba8fc55f4573504",
+  "assessment_set_sha256": "c37d2f2dba4477adef240b848aa20d28baad36a5acdee3445e17a7d88d45be5b",
   "limits": {
     "latency_median_ms": {
       "operator": "<=",
@@ -88,6 +88,7 @@
   "agreement": {
     "agreed_on": "2026-12-01",
     "how": "the operator delegated the act: \"obtient un consensus, tu es autonome\" — the party roundtable reached the consensus recorded in _bmad/output/.memlog.md and this flip records it",
-    "method": "_bmad-output/implementation-artifacts/coexistence-limits-v2-2026-12-01/method-v2.md"
+    "method": "_bmad-output/implementation-artifacts/coexistence-limits-v2-2026-12-01/method-v2.md",
+    "revised": "2026-12-01: the assessment_set_sha256 pin corrected to the APPLICATION lineage (the v2 candidate set's digest, computed at build time) — the 67-case reference pin would have mismatched the coexistence verdict's lineage check and refused the verdict the limits exist for (the builders review, finding 1). The limits and tolerances are UNCHANGED."
   }
 }

@@ -558,3 +558,68 @@ class TestTargetArchiveExtraction:
         with zipfile.ZipFile(buf_io, "w") as zf:
             zf.writestr("other.txt", "nothing")
         assert mod.extract_sboms_from_zip(buf_io.getvalue()) == ({}, False)
+
+
+class TestOutputHonesty:
+    """The two fix-review-round-3 Important findings, with the reviewer's
+    prescribed fixes: the INERT verdict must still NAME skipped jobs, and a
+    source pipeline with no gemnasium jobs at all is cannot-verify (exit 1),
+    not INERT."""
+
+    def test_inert_verdict_still_names_skipped_jobs(self, tmp_path, capsys):
+        pipelines = {
+            100: [
+                {"name": "gemnasium-python-dataprep-cpu", "id": 1},
+                {"name": "gemnasium-python-dataprep-slim", "id": 2},
+            ],
+            200: [{"name": "gemnasium-python-dataprep-slim", "id": 3}],
+        }
+        licence_free = {"components": [{"name": "a", "version": "1"}]}
+        zips = {
+            1: None,  # artifact 404: skipped, and the INERT verdict must say so
+            2: TestCollectLicences._zip_with(licence_free),
+            3: TestCollectLicences._zip_with(licence_free),
+        }
+
+        def fetch(url, token):
+            if "ref=main" in url:
+                return json.dumps([{"id": 200}]).encode(), None
+            if "/pipelines/100/jobs" in url:
+                return json.dumps(pipelines[100]).encode(), None
+            if "/pipelines/200/jobs" in url:
+                return json.dumps(pipelines[200]).encode(), None
+            job_id = int(url.split("/jobs/")[1].split("/")[0])
+            if zips[job_id] is None:
+                import urllib.error
+
+                raise urllib.error.HTTPError(url, 404, "not found", None, None)
+            return zips[job_id], None
+
+        rc = TestMainEndToEnd()._run(fetch, tmp_path, capsys)
+        out = capsys.readouterr().out
+        assert rc == 0
+        assert "INERT" in out
+        assert "gemnasium-python-dataprep-cpu" in out, (
+            "a skipped job must be NAMED even under INERT"
+        )
+
+    def test_zero_gemnasium_jobs_is_fail_not_inert(self, tmp_path, capsys):
+        """A source pipeline listing zero gemnasium* jobs (DS disabled or the
+        template removed) is cannot-verify, not a vacuous pass — the config
+        regression is exactly what this gate watches."""
+        pipelines = {100: [{"name": "semgrep-sast", "id": 1}]}
+
+        def fetch(url, token):
+            if "ref=main" in url:
+                return json.dumps([{"id": 200}]).encode(), None
+            if "/pipelines/100/jobs" in url:
+                return json.dumps(pipelines[100]).encode(), None
+            raise AssertionError(
+                f"no gemnasium jobs exist; unexpected artifact fetch {url}"
+            )
+
+        rc = TestMainEndToEnd()._run(fetch, tmp_path, capsys)
+        out = capsys.readouterr().out
+        assert rc == 1
+        assert "FAIL" in out
+        assert "no gemnasium" in out.lower()

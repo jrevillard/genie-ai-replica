@@ -431,6 +431,16 @@ def main(argv=None, fetch_pair=_fetch_pair):
             f"this pipeline before trusting anything about licences."
         )
         return 1
+    if not source_per_job and not source_skipped:
+        # Zero gemnasium jobs at all: dependency scanning is disabled or the
+        # template was removed — the config regression this gate exists to
+        # watch. Cannot-verify, not a vacuous pass.
+        print(
+            "FAIL: this pipeline defines no gemnasium* job at all — dependency scanning is "
+            "disabled or the template was removed. There is nothing to diff and nothing to "
+            "trust about licences. Restore the dependency-scanning jobs."
+        )
+        return 1
 
     try:
         target_pipeline = _latest_successful_pipeline(
@@ -466,6 +476,13 @@ def main(argv=None, fetch_pair=_fetch_pair):
         len(carriers) for carriers in target_per_job.values()
     )
     if total_licences == 0:
+        # Even under INERT, every skipped artifact is NAMED: a vanished report
+        # cannot read as clean, and the skipped jobs are exactly where the
+        # licences would have been once the analyzers start attaching them.
+        for job in source_skipped + target_skipped:
+            print(
+                f"NOTE: no usable scanner artifact from {job} (job failed before it, wrote none, or carried an unknown shape)"
+            )
         print(
             "SKIP: INERT — no artifact on either side carries licence data yet (the analyzers attach "
             "licences only once GitLab's package-metadata DB resolves them). The gate activates when "

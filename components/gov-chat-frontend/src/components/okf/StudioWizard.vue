@@ -495,6 +495,12 @@ export default {
      so neither overflows past the footer. */
   overflow-y: auto;
   min-height: 0;
+  /* #2243 — horizontal bleed guard: a long token (a URL, a hash, an
+     untitled-repo slug) must wrap INSIDE the 240px/280px rail, never
+     paint across the center panel. overflow-wrap only fires on tokens
+     that cannot fit, so normal copy is untouched. */
+  overflow-x: hidden;
+  overflow-wrap: anywhere;
 }
 .okf-wizard__center {
   display: flex;

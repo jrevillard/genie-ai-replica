@@ -26,7 +26,7 @@ autonome").
 
 | tolerance | v2 derivation | result |
 |---|---|---|
-| median max_delta | the inter-reference median spread: 8931.7 − 5944.7 = 2987.0, rounded up | **3000** (unchanged — it also covers the new spread, 2265.6) |
+| median max_delta | the inter-reference median spread: 8931.7 − 5944.7 = 2987.0, rounded up | **3000** (unchanged — it also covers the new spread, 2279.4) |
 | p95 max_delta | the inter-reference p95 spread: 11443.2 − 8491.7 = 2951.5, rounded up | **3000** (unchanged) |
 | max max_delta | the signed ceiling minus the NEW measured max: 17000 − 11893.3 = 5106.7, rounded up | **5200** (was 4500 — the one number the consensus moved) |
 | error/availability max_delta | the absolute bound's own width | **0.05** (unchanged) |
@@ -36,9 +36,18 @@ computed by `build-limits-v2.py` — never restated by hand here):
 
 | role | artifact | n_ok | median | p95 | max |
 |---|---|---:|---:|---:|---:|
-| final_a_raw_identity | `e01-rerun-2026-12-01/config-a.captured.json` | 60 | 6666.1 | 10103.4 | 11893.3 |
+| final_a_raw_identity | `e01-rerun-2026-12-01/config-a.captured.json` | 60 | 6652.3 | 9917.7 | 11893.3 |
 | final_a_2026_11_24 | `e01-final-reference-2026-11-24/config-a.captured.json` | 60 | 5944.7 | 8491.7 | 10512.5 |
 | reference_2118 | `e01-run-2026-11-23-forge/config-a.captured.json` | 9 | 8931.7 | 11443.2 | 11443.2 |
+
+The #2118 population: 9 answered of 17 attempted — the remainder failed
+into the venue-outage condition documented in that run's report, a venue
+property rather than a legacy-path one; the v1 method took the worse
+median (8931.7) deliberately with that population stated, and the v2
+carries the reasoning forward unchanged. The table's numbers are
+`statistics.median` and nearest-rank p95 (the harness's own rules) — the
+builder computes them; nothing here restates them by hand for the
+derivation.
 
 The contract test (`tests/rag-benchmarks/test_coexistence_limits_v2.py`)
 pins the derivation — the limits, the tolerances, the basis identity, and

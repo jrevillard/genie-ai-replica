@@ -133,12 +133,12 @@
 
     # Same endpoint shape the Grafana provisioning download uses in deploy.yml:
     # a whole-directory archive at the pinned branch, with --strip-components=1
-    # to drop the archive's top-level <branch>-<sha>-<short>/ prefix. The
-    # archive preserves the full repo-relative path, so item.src is still
-    # present as a subdirectory of the extraction root.
+    # to drop the archive's top-level prefix. The archive preserves the full
+    # repo-relative path, so item.src is still present as a subdirectory of the
+    # extraction root.
     - name: Download theme config archive at {{ repo_branch }}
       ansible.builtin.get_url:
-        url: "{{ repo_url | regex_replace('\\.git$', '') }}/-/archive/{{ repo_branch }}/genieai-config.tar.gz?path={{ item.src }}"
+        url: "{{ gitlab_api_base }}/repository/archive.tar.gz?sha={{ repo_branch }}&path={{ item.src }}"
         dest: "{{ config_bootstrap_tmp.path }}/{{ item.dest_subdir | replace('/', '-') }}.tar.gz"
         force: true
         mode: '0644'

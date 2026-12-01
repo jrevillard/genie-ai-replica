@@ -2049,7 +2049,15 @@ export default {
         scanning: 'يفحص…',
         title: 'تصحيح تلقائي (frontmatter فقط)'
       },
+      conceptRename: {
+        title: 'إعادة تسمية الملف',
+        body: 'يعيد تسمية ملف المفهوم ومعرّفه — يتبع كل رابط ومفتاح رسمن وسجل. النشر فقط قبله.',
+        newName: 'اسم الملف الجديد (بدون .md)',
+        preview: 'معرّف المفهوم الجديد',
+        confirm: 'إعادة التسمية'
+      },
       concepts: {
+        rename: 'إعادة تسمية الملف',
         originTip: 'كيف تم تنظيم هذا المفهوم',
         add: 'إضافة مفهوم',
         addLabel: 'تعيين تصنيف',
@@ -3052,7 +3060,10 @@ export default {
         progress: 'ربط متقاطع… {done} من {total} دفعة',
         progressIdle: 'ربط متقاطع… جارٍ قراءة المستودع',
         done: 'أُضيف {n} رابطًا عبر {c} صفحة.',
-        failed: 'فشل الربط المتقاطع: {msg}'
+        failed: 'فشل الربط المتقاطع: {msg}',
+        tally: 'فشلت {f} دفعة — {u} مفهومًا بلا رابط من هذا التشغيل.',
+        resumed: 'استئناف — اكتمل {done} من {total} دفعة مسبقًا.',
+        reasked: 'أُعيد سؤال {n} من الدُفعات — تغيّر المستودع أثناء التشغيل.'
       },
       action: {
         suggestLinks: 'اقتراح الروابط',
@@ -3075,6 +3086,8 @@ export default {
         keepHint: 'أبقِ نسخة واحدة — واحذف الباقي.'
       },
       wireDone: 'تم ربط {n} صفحة بـ «{hub}».',
+      wireAlias: 'تُستخدم الصفحة الحالية "{hub}" كصفحة المصادر — تم ربط {n} صفحة إضافية.',
+      wireNothing: 'لا شيء لربطه — كل صفحة تستشهد ترتبط بالفعل بـ "{hub}".',
       wireCreated: 'تم إنشاء صفحة المصادر وربط {n} صفحة.',
       mergedPages: '{n} صفحة',
       preview: {
@@ -3271,7 +3284,49 @@ export default {
         head: 'الرأس',
         test: 'اختبار',
         suites: 'المجموعات والتحليلات',
-        ragas: 'اختبارات RAGAS المرجعية'
+        ragas: 'اختبارات RAGAS المرجعية',
+        contexts: 'سياقات التقييم'
+      },
+      contexts: {
+        catalogue: 'سياقات التقييم',
+        catalogueHint:
+          'السياق هو فاعل مُسمّى: مجموعة من عضويات المجموعات، تُحل مرة واحدة ثم تُثبَّت. المجموعة المُولَّدة لسياق ما تُقاس على ذلك السياق، لا على كامل النشر.',
+        empty: 'لا يوجد سياق تقييم بعد. أنشئ واحدًا أدناه — إنه النطاق الذي يُقاس عليه التقييم النطاقي.',
+        version: 'v{n}',
+        open: 'سياق مفتوح',
+        memberships: '{n} عضوية',
+        repos: '{n} مستودع',
+        hash: 'المجموعة {h}',
+        refresh: 'تحديث',
+        compose: 'أنشئ سياقًا',
+        name: 'الاسم',
+        namePlaceholder: 'مثال: قراء الوزارة أ',
+        addMembership: 'أضف عضوية (مجموعة)',
+        groupPlaceholder: 'ابحث في مجموعات النطاق…',
+        groupSearch: 'ابحث في المجموعات…',
+        noGroups: 'لا توجد مجموعة مطابقة',
+        remove: 'إزالة {n}',
+        grants: '{n} صلاحية',
+        members: '{n} عضو',
+        membersTruncated: '{n}+ عضوًا — القراءة محدودة',
+        noMemberships: 'لا عضوية بعد — بدون عضويات يُحلّ السياق إلى كامل النشر (السياق المفتوح).',
+        preview: 'اعرض ما يصل إليه',
+        previewRepos: 'يصل إلى',
+        unreadable: 'تعذّرت قراءة العضويات التالية: {list}',
+        create: 'أنشئ السياق',
+        created: 'أُنشئ السياق وثُبِّت.',
+        refreshed: 'أُعيد حلّ السياق.',
+        pickerLabel: 'سياق التقييم',
+        pickerNone: 'بدون سياق — كامل النشر',
+        reposShort: 'مستودع',
+        edit: 'Edit',
+        delete: 'Delete',
+        save: 'Save the changes',
+        cancelEdit: 'Cancel',
+        editing: 'تعديل {name} — الحفظ يعيد حل الاتحاد ويرفع الإصدار.',
+        updated: 'تم تحديث السياق وإعادة حله.',
+        deleted: 'تمت إزالة السياق.',
+        grantsUnknown: 'grants unknown'
       },
       head: {
         dim: 'الأبعاد',
@@ -3453,7 +3508,14 @@ export default {
         deleteConfirmBody: 'يؤدي هذا إلى حذف المجموعة وسجل تشغيلها نهائيًا. لا يمكن التراجع.',
         deleteConfirm: 'حذف المجموعة',
         deleteCancel: 'إلغاء',
-        unnamedFallback: 'مجموعة بدون اسم'
+        unnamedFallback: 'مجموعة بدون اسم',
+        bindingOpen: 'مُولَّد لكامل النشر — لا يوجد سياق تقييم',
+        binding: 'يُقاس على «{name}» (v{version} · {repos} مستودع)',
+        boundary: 'حدود النطاق',
+        boundaryHeld: '{held} محفوظة',
+        boundaryBreached: '{n} مخترقة',
+        boundaryPartial: '({measured} من {total} تم قياسها)',
+        boundaryNotMeasured: 'حدود النطاق: لم تُقَس'
       },
       error: {
         explain: 'فشل الشرح',
@@ -3526,7 +3588,38 @@ export default {
         colContent: 'محتوى المقطع'
       }
     },
+    opwait: {
+      title: 'جارٍ العمل…',
+      cancel: 'إلغاء',
+      ops: {
+        conceptList: 'جارٍ تحميل المفاهيم',
+        reposList: 'جارٍ تحميل المستودعات',
+        links: 'جارٍ تحميل الروابط',
+        ragas: 'جارٍ إنشاء المعيار',
+        topicLinkStart: 'جارٍ بدء ربط المواضيع'
+      }
+    },
     ragas: {
+      repos: {
+        reason: {
+          not_ingested: 'لم يتم الاستيعاب — انشره ودع الاستخراج يكمل',
+          not_in_carrier: 'ليس ضمن حامل هذا السياق'
+        },
+        note: {
+          no_head: 'لا يوجد رأس متجهي بعد',
+          serving: 'في الخدمة — اسحبه أولاً لقياس مستقر'
+        },
+        currentUnavailable: 'لا يمكن قياس المستودع الحالي',
+        carrierDerived: 'يتبع الاختيار حامل هذا السياق ({n} مستودعات). تغيير السياق يعيد حسابه.',
+        currentOutOfCarrier: 'هذا المستودع ليس ضمن حامل السياق المحدد — سيقيس القياس مجموعة بيانات لا يذكرها السياق.',
+        carrierUnmeasurable:
+          'يذكر حامل هذا السياق مستودعًا لا يمكن قياسه — انشره ودع الاستنزاف ينتهي، أو اختر سياقًا يحمل مستودعًا قابلًا للقياس.',
+        carrierEmpty:
+          'حامل هذا السياق لا يملك مستودعًا قابلًا للقياس — انشره ودع الاستنزاف ينتهي، أو امنح السياق حق الوصول إلى مستودع قيد الخدمة.'
+      },
+      grounding: {
+        note: 'تم تثبيت {kept} من {requested} أسئلة — تعذّر ربط {discarded} بالمتن المُقيَّم (إعادة طلب: {rounds})'
+      },
       dropped: {
         note: '{kept} من {requested} سؤال — تعذّر توليد {dropped}',
         reason: {
@@ -3876,6 +3969,9 @@ export default {
       },
       results: {
         title: 'نتائج الاختبار المرجعي',
+        attributionBy: 'أجاب',
+        attributionOutside: 'استناد خارج الناقل: {pct}%',
+        attributionNoCarrier: 'الاستناد خارج الناقل: غير قابل للقياس دون سياق تقييم',
         failing: '{n} فاشلة',
         advisorHint:
           '{n} أسئلة تقل عن حدود مقاييسها. شغّل المرشد لإسناد كل إخفاق إلى مرحلة في خط المعالجة والحصول على إجراءات ملموسة.',

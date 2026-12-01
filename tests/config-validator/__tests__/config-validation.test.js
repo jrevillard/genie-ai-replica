@@ -841,6 +841,73 @@ describe('Configuration Validation Suite', () => {
     });
   });
 
+  // --- #2197: the OKF SIZING knobs — the topic-link pass and the gateway
+  // proxy buffers. The sizing guide (site/content/en/docs/operate/
+  // okf-large-repositories.md) publishes these to operators, so a drift
+  // between the guide, the env template, the compose pipes and the CODE
+  // would publish a number the deployment does not honour — the exact
+  // "documented knob that does nothing" class the unwired-documented gate
+  // exists for. These pins read the CODE's own literals (the sibling
+  // routing-head pins do not — their comment says so), so the guide cannot
+  // drift from the code without this test failing.
+  describe('#2197: OKF sizing knob plumbing', () => {
+    // The topic-link knobs: the code reads them with these defaults.
+    const TOPIC_LINK_KNOBS = {
+      OKF_TOPIC_LINK_MAX_TOKENS: '2000',
+      OKF_TOPIC_LINK_SNIPPET_CHARS: '700',
+      OKF_TOPIC_LINK_NEIGHBORS: '12',
+      OKF_TOPIC_LINK_CATALOG_CAP: '60'
+    };
+    // The proxy buffers: nginx owns their defaults, so the env template and
+    // the guide carry the RECOMMENDED value instead of a code default.
+    const PROXY_KNOBS = {
+      KONG_NGINX_HTTP_PROXY_BUFFER_SIZE: '1m',
+      KONG_NGINX_HTTP_PROXY_BUFFERS: '8 1m',
+      KONG_NGINX_HTTP_PROXY_MAX_TEMP_FILE_SIZE: '0'
+    };
+
+    test('the code reads every topic-link sizing knob with the documented default', () => {
+      const service = fs.readFileSync(
+        path.resolve(__dirname, '../../../components/okf-server/services/topic-link-authoring-service.js'),
+        'utf8'
+      );
+      for (const [name, def] of Object.entries(TOPIC_LINK_KNOBS)) {
+        expect(service).toMatch(new RegExp(`process\\.env\\.${name}[^\\n]*\\|\\|\\s*${def}\\b`));
+      }
+    });
+
+    test('the topic-link sizing knobs are piped in the okf-server compose block with an empty default', () => {
+      const full = fs.readFileSync(COMPOSE_FILE, 'utf8');
+      const okfBlock = full.slice(full.indexOf('  okf-server:'), full.indexOf('  pii-service:'));
+      for (const name of Object.keys(TOPIC_LINK_KNOBS)) {
+        expect(okfBlock).toMatch(new RegExp(`- ${name}=\\$\\{${name}:-\\}`));
+      }
+    });
+
+    test('the proxy buffers are piped in the kong compose block with an empty default', () => {
+      const full = fs.readFileSync(COMPOSE_FILE, 'utf8');
+      const kongBlock = full.slice(full.indexOf('  kong:'), full.indexOf('  nginx:'));
+      for (const name of Object.keys(PROXY_KNOBS)) {
+        expect(kongBlock).toMatch(new RegExp(`- ${name}=\\$\\{${name}:-\\}`));
+      }
+    });
+
+    test('every sizing knob is documented in the env template with its recommended value', () => {
+      const envText = fs.readFileSync(ENV_FILE, 'utf8');
+      for (const [name, def] of Object.entries({ ...TOPIC_LINK_KNOBS, ...PROXY_KNOBS })) {
+        expect(envText).toMatch(new RegExp(`^#\\s*${name}=${def.replace(/\./g, '\\.')}\\s*(#.*)?$`, 'm'));
+      }
+    });
+
+    test('every sizing knob is emitted by ansible env.j2', () => {
+      const vars = parseAnsibleEnvVars(
+        fs.readFileSync(path.resolve(__dirname, '../../../deploy/ansible/templates/env.j2'), 'utf8')
+      );
+      const missing = Object.keys({ ...TOPIC_LINK_KNOBS, ...PROXY_KNOBS }).filter((v) => !vars[v]);
+      expect(missing).toEqual([]);
+    });
+  });
+
   // --- DEFAULT-OPEN OKF read authorization (product decision 2026-10-16).
   // The mode flag is load-bearing in the OPPOSITE direction of the guard
   // knobs: its default ('open') is what makes serving repos reachable by

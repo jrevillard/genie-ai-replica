@@ -199,6 +199,31 @@ workflow:
 
 # --- Hidden job templates (DRY, reusable by the test stage) ---
 
+# Artifact retention tiers. Every job that uploads an artifact spells its
+# `expire_in` here: `default:artifacts:expire_in` has no effect
+# (gitlab-org/gitlab#404563), so a job without one keeps its files for the
+# instance default (30 days). The project keeps the artifacts of the latest
+# successful pipeline on every ref whatever the expiry ("Keep artifacts from
+# most recent successful jobs"), so an expiry only decides how long a
+# superseded pipeline keeps its files.
+.artifact_retention:
+  # Everything read only around the pipeline that produced it: handed to a
+  # later stage (scan:IMAGE to promote:IMAGE), consumed by GitLab at upload
+  # (test tab, coverage, Pages), or opened to debug a failed run. A day, not
+  # less: a later stage that starts after the expiry — or a retry of one
+  # after the hourly cleanup — fails with "could not retrieve the needed
+  # artifacts", and a day of these artifacts is a negligible volume.
+  short: &retention_short 1 day
+  # Security and SBOM reports. GitLab ingests them at pipeline completion,
+  # but the merge request approval policies compare a merge request's scan
+  # artifacts with the target branch's, and re-read them when a manual job
+  # of the pipeline runs — so they outlive the short tier.
+  reports: &retention_reports 7 days
+  # The `artifacts:` block of the GitLab security templates' jobs, which
+  # this file overrides one job at a time (a template job extends nothing).
+  security_report: &security_report_artifacts
+    expire_in: *retention_reports
+
 # npm's download cache (#1671): the one reuse channel npm ci genuinely has
 # (node_modules itself is deleted by npm ci before installing — see
 # .test_node). npm_config_cache points the store inside the project dir
@@ -269,7 +294,7 @@ workflow:
     NODE_ENV: test
   artifacts:
     when: always
-    expire_in: 7 days
+    expire_in: *retention_short
 
 # The worker-memory cap (#1404, measured in #1412): a jest worker's heap
 # grows unboundedly over a run, and on the runner's 4 GB job cgroup a bare
@@ -459,7 +484,7 @@ workflow:
     - bash tests/compose-non-root/check-runtime.sh "ci-${CI_PIPELINE_ID}"
   artifacts:
     when: always
-    expire_in: 7 days
+    expire_in: *retention_short
     paths:
       - docker-compose-logs.txt
 
@@ -1215,8 +1240,10 @@ include:
 
 secret_detection:
   rules: *security_run_rules
+  artifacts: *security_report_artifacts
 semgrep-sast:
   rules: *security_run_rules
+  artifacts: *security_report_artifacts
   # SAST_EXCLUDED_PATHS (set in global variables) is the single source of truth
   # for the scan surface; the list below is a summary of it, not a second copy
   # to maintain. It hides:
@@ -1255,10 +1282,13 @@ spotbugs-sast:
     - when: never
 gemnasium-dependency_scanning:
   rules: *security_run_rules
+  artifacts: *security_report_artifacts
 gemnasium-python-dependency_scanning:
   rules: *security_run_rules
+  artifacts: *security_report_artifacts
 kics-iac-sast:
   rules: *security_run_rules
+  artifacts: *security_report_artifacts
 # Container scanning: override the template's default `test` stage and
 # `allow_failure: true` so scans block promotion (the promote:IMAGE job
 # `needs:` the scan:IMAGE job and fails if it didn't produce a valid
@@ -1556,6 +1586,7 @@ container_scanning:
   # sed rewrite from `tmp/<IMAGE>:cand` → `<IMAGE>:primary_tag`. Paths
   # are preserved (natif) so promote can still fetch via `artifacts: true`.
   artifacts:
+    expire_in: *retention_short
     reports:
       container_scanning: ""
       cyclonedx: ""
@@ -1649,6 +1680,7 @@ container_scanning:
         echo "WARN: gl-sbom-*.cdx.json not found — SBOM tab will not be populated for ${IMAGE_NAME}"
       fi
   artifacts:
+    expire_in: *retention_reports
     paths:
       - gl-container-scanning-report.json
       - gl-sbom-*.cdx.json
@@ -1699,7 +1731,7 @@ container_scanning:
       exit $EXIT
   artifacts:
     when: always
-    expire_in: 30 days
+    expire_in: *retention_short
     reports:
       junit: reports/contract-report.xml
     paths:
@@ -1948,7 +1980,7 @@ contract:unit:
     - python -m pytest test_contract_harness.py test_contract_telemetry.py test_contract_http_budget.py test_contract_e2e_pipeline.py::test_streaming_metadata_event_shape test_contract_e2e_pipeline.py::test_label_filter_contract_roundtrip test_contract_e2e_pipeline.py::test_label_filter_contract_empty_is_noop -p no:cacheprovider --junitxml=../../reports/contract-report.xml
   artifacts:
     when: always
-    expire_in: 30 days
+    expire_in: *retention_short
     reports:
       junit: reports/contract-report.xml
     paths:
@@ -2290,6 +2322,7 @@ test:pii-service:
     - python -m pytest tests/ -q --junitxml=reports/pytest-report.xml
   artifacts:
     when: always
+    expire_in: *retention_short
     reports:
       junit: components/pii-service/reports/pytest-report.xml
     paths:
@@ -2664,6 +2697,7 @@ test:ragas-service:
     - python -m pytest tests/ -q --junitxml=reports/pytest-report.xml
   artifacts:
     when: always
+    expire_in: *retention_short
     reports:
       junit: components/ragas-service/reports/pytest-report.xml
     paths:
@@ -4370,6 +4404,15 @@ docs:validate:
   script:
     - ansible-playbook --syntax-check deploy/ansible/deploy.yml
     - ansible-playbook --syntax-check deploy/ansible/deploy-gpu.yml
+    # The lookups the playbooks CALL, resolved for real. --syntax-check
+    # never evaluates a lookup (it only parses the YAML — proven: it
+    # passes with an empty collection path), so a lookup whose collection
+    # is missing from requirements.yml survived CI and died on the deploy
+    # host mid-run ("The lookup plugin 'ansible.builtin.cartesian' was
+    # not found" — it is only a REDIRECT to community.general.cartesian).
+    # The job's before_script installs requirements.yml, so running the
+    # lookup here proves that install actually delivered the plugin.
+    - ansible localhost -c local -m ansible.builtin.debug -a "msg={{ lookup('ansible.builtin.cartesian', ['a'], ['b']) }}"
     # The collapsed deploy-gpu.yml carries both vendors' plays. Render the
     # GPU-node compose template in BOTH shapes to prove the Jinja
     # conditionals resolve: two template-module runs (gpu_vendor set /
@@ -4516,7 +4559,7 @@ test:backend-arango:
     - node -e "const r = require('./reports/jest-integration-arango.json'); if (!r.numPassedTests) { console.error('no ArangoDB-backed test ran (' + r.numPassedTests + ' passed) — the suites were skipped'); process.exit(1); }"
   artifacts:
     when: always
-    expire_in: 7 days
+    expire_in: *retention_short
     reports:
       junit: components/gov-chat-backend/reports/jest-integration-arango.xml
   rules:
@@ -4641,7 +4684,7 @@ test:python:
         - "test-python-"
   artifacts:
     when: always
-    expire_in: 7 days
+    expire_in: *retention_short
     reports:
       junit: genie-ai-overlay/reports/pytest-report.xml
       coverage_report:
@@ -4677,7 +4720,7 @@ test:sitecustomize:
   coverage: '/^TOTAL\s+\S+\s+\S+\s+(\d+)%/'
   artifacts:
     when: always
-    expire_in: 7 days
+    expire_in: *retention_short
     reports:
       junit: reports/pytest-sitecustomize.xml
       coverage_report:
@@ -4728,7 +4771,7 @@ test:rag-benchmarks:
     - pytest test_protocol_evalset.py test_protocol_manifest.py test_protocol_gate.py test_protocol_reuse.py test_protocol_drivers.py test_protocol_security.py test_protocol_e01.py test_protocol_thresholds.py test_protocol_counter_metrics.py test_protocol_e02.py test_protocol_coexistence.py test_assessment_grade_set.py test_assessment_candidate_set.py -q --junitxml=../../reports/rag-benchmarks-protocol-report.xml
   artifacts:
     when: always
-    expire_in: 7 days
+    expire_in: *retention_short
     reports:
       junit:
         - reports/rag-benchmarks-report.xml
@@ -4880,7 +4923,7 @@ test:flutter:
     paths:
       - mobile/genie_ai_mobile/coverage/
     when: always
-    expire_in: 7 days
+    expire_in: *retention_short
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
@@ -5712,7 +5755,16 @@ chart:crd-validate:
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags) \
         $(cat charts/ci/render-full-flags) \
         --set opea.gpu.mode=in-cluster \
+        --set pluggable.storageClassName=ci-render \
         > /tmp/crd-validate.yaml
+    # pluggable.storageClassName is SET in this job on purpose: the VM
+    # CRs render their storage-class field ONLY when a class is named,
+    # so with the values default ("") the webhook never sees the field
+    # and a wrong spelling (className vs storageClassName — the field is
+    # a PVC spec and the operator's strict decoder refuses any other)
+    # would pass this job green forever. Naming a class here (existence
+    # is not checked at create) makes the field render and the CRD dry
+    # run validate it.
     # The second render exists because the first one is not the deployment
     # that ships: clusterProfile=prod multiplies the replicas and puts the
     # Keycloak database at 3 CNPG instances, and ingress.tls.enabled adds
@@ -5730,6 +5782,7 @@ chart:crd-validate:
         --set ingress.tls.enabled=true \
         --set ingress.tls.issuerName=selfsigned \
         --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+        --set pluggable.storageClassName=ci-render \
         > /tmp/crd-validate-prod.yaml
       ./scripts/ci/validate-crds.sh /tmp/crd-validate.yaml /tmp/crd-validate-prod.yaml
   rules:
@@ -5934,7 +5987,7 @@ chart:install:
       done
   artifacts:
     when: always
-    expire_in: 7 days
+    expire_in: *retention_short
     paths:
       - chart-test-logs/
   # Manual-only (2026-10-19): a cold full-stack install on the shared
@@ -6318,7 +6371,7 @@ config:validate:
     - *npm_download_cache
   artifacts:
     when: always
-    expire_in: 7 days
+    expire_in: *retention_short
     reports:
       junit:
         - tests/config-validator/reports/jest-config.xml
@@ -6735,7 +6788,10 @@ pages:
     - cd site
     - hugo mod tidy
     - hugo --gc --minify --baseURL "$CI_PAGES_URL/" --destination "$CI_PROJECT_DIR/public"
+  # The Pages deployment keeps its own copy: artifacts:expire_in does not
+  # govern it (pages.expire_in does).
   artifacts:
+    expire_in: *retention_short
     paths:
       - public
   rules:

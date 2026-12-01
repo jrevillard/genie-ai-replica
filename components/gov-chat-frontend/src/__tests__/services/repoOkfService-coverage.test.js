@@ -39,7 +39,11 @@ describe('repoOkfService — reads', () => {
   it('list unwraps {items}, the legacy array, and degrades to []', async () => {
     httpService.get.mockResolvedValueOnce(ok({ items: [{ id: 1 }], next_cursor: null }));
     expect(await repoOkfService.list({ stage: 'draft' })).toEqual([{ id: 1 }]);
-    expect(httpService.get).toHaveBeenCalledWith('/okf/repos?lifecycle=draft');
+    // The FIRST page asks for the catalogue's version (#2193 + #2200): the
+    // server stamps the marker over the WHOLE authorised set as the
+    // response's validator, so the poll's revalidation of this ONE url
+    // answers for every page of the catalogue.
+    expect(httpService.get).toHaveBeenCalledWith('/okf/repos?lifecycle=draft&limit=100&catalogue_version=1');
     httpService.get.mockResolvedValueOnce(ok([{ id: 2 }]));
     expect(await repoOkfService.list()).toEqual([{ id: 2 }]);
     httpService.get.mockResolvedValueOnce(ok({ unrelated: true }));

@@ -945,6 +945,71 @@ describe('AdminDashboard', () => {
       });
     });
 
+    // --- #2226: the delete intent is EXPLICIT ---
+    // The form records the language codes its load returned; the save
+    // compares them against the submission. A save that keeps every loaded
+    // language must NOT ask the backend to replace (the 2026-11-30 loss: a
+    // rename re-saved two languages and the backend deleted the other
+    // twelve).
+
+    it('a save that keeps every loaded language merges — no replace flag', async () => {
+      const { wrapper, treeMock } = mountEditingService([{ lang: 'fr', text: 'Nom' }]);
+      wrapper.vm.hierarchyLoadedLangCodes = ['FR'];
+
+      await wrapper.vm.saveHierarchyItem();
+
+      expect(treeMock.updateService).toHaveBeenCalledWith('svc-1', {
+        nameEN: 'Tax Filing',
+        translations: [{ lang: 'fr', text: 'Nom' }]
+      });
+    });
+
+    it('a save that drops a loaded language replaces — the curator deleted the row', async () => {
+      const { wrapper, treeMock } = mountEditingService([{ lang: 'fr', text: 'Nom' }]);
+      wrapper.vm.hierarchyLoadedLangCodes = ['FR', 'ES'];
+
+      await wrapper.vm.saveHierarchyItem();
+
+      expect(treeMock.updateService).toHaveBeenCalledWith('svc-1', {
+        nameEN: 'Tax Filing',
+        translations: [{ lang: 'fr', text: 'Nom' }],
+        replaceTranslations: true
+      });
+    });
+
+    it('the loaded/submitted comparison is case-insensitive', async () => {
+      const { wrapper, treeMock } = mountEditingService([{ lang: 'FR', text: 'Nom' }]);
+      wrapper.vm.hierarchyLoadedLangCodes = ['fr'];
+
+      await wrapper.vm.saveHierarchyItem();
+
+      expect(treeMock.updateService.mock.calls[0][1].replaceTranslations).toBeUndefined();
+    });
+
+    it('an edit-category save that drops a loaded language replaces too', async () => {
+      const { wrapper, treeMock } = mountEditingService([{ lang: 'fr', text: 'Nom' }]);
+      treeMock.updateCategory.mockClear();
+      wrapper.vm.hierarchyForm.mode = 'editCategory';
+      wrapper.vm.hierarchyLoadedLangCodes = ['FR', 'ES'];
+
+      await wrapper.vm.saveHierarchyItem();
+
+      expect(treeMock.updateCategory).toHaveBeenCalledWith(
+        'svc-1',
+        expect.objectContaining({ replaceTranslations: true })
+      );
+    });
+
+    it('a form that loaded nothing never asks for a replace', async () => {
+      const { wrapper, treeMock } = mountEditingService([{ lang: 'fr', text: 'Nom' }]);
+      // hierarchyLoadedLangCodes stays [] — e.g. the owner had no rows when
+      // the form loaded and the curator typed a fresh one. Nothing was
+      // loaded, so nothing can have been dropped: the save merges.
+      await wrapper.vm.saveHierarchyItem();
+
+      expect(treeMock.updateService.mock.calls[0][1].replaceTranslations).toBeUndefined();
+    });
+
     it('shows an error and saves nothing on an unknown form mode', async () => {
       const { wrapper, treeMock } = mountEditingService([{ lang: 'fr', text: 'Nom' }]);
       wrapper.vm.hierarchyForm.mode = 'teleportCategory';

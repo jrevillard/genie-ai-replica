@@ -2089,7 +2089,15 @@ export default {
         scanning: 'Scannen…',
         title: 'Autokorrektur (nur Frontmatter)'
       },
+      conceptRename: {
+        title: 'Datei umbenennen',
+        body: 'Benennt die Konzeptdatei und ihre ID um — jeder Link, jeder Graphschlüssel und jedes Protokoll folgt. Nur vor der Veröffentlichung.',
+        newName: 'Neuer Dateiname (ohne .md)',
+        preview: 'Neue Konzept-ID',
+        confirm: 'Umbenennen'
+      },
       concepts: {
+        rename: 'Datei umbenennen',
         originTip: 'Wie dieses Konzept kuratiert wurde',
         add: 'Konzept hinzufügen',
         addLabel: 'Label festlegen',
@@ -3130,7 +3138,10 @@ export default {
         progress: 'Querverlinkung… {done} von {total} Stapeln',
         progressIdle: 'Querverlinkung… Repository wird gelesen',
         done: '{n} Link(s) über {c} Seite(n) hinzugefügt.',
-        failed: 'Querverlinkung fehlgeschlagen: {msg}'
+        failed: 'Querverlinkung fehlgeschlagen: {msg}',
+        tally: '{f} Stapel(s) fehlgeschlagen — {u} Konzept(e) haben aus diesem Lauf keinen Link.',
+        resumed: 'Fortgesetzt — {done} von {total} Stapeln waren bereits fertig.',
+        reasked: '{n} Stapel wurden erneut abgefragt — das Repository hat sich während des Laufs geändert.'
       },
       action: {
         suggestLinks: 'Suggest links',
@@ -3153,6 +3164,8 @@ export default {
         keepHint: 'Eine Kopie behalten — den Rest löschen.'
       },
       wireDone: '{n} Seite(n) mit „{hub}“ verlinkt.',
+      wireAlias: 'Die vorhandene Seite "{hub}" wird als Quellen-Seite verwendet — {n} weitere Seite(n) verlinkt.',
+      wireNothing: 'Nichts zu verlinken — jede zitierende Seite verlinkt bereits "{hub}".',
       wireCreated: 'Quellen-Seite erstellt und {n} Seite(n) verlinkt.',
       mergedPages: '{n} pages',
       preview: {
@@ -3357,7 +3370,51 @@ export default {
         head: 'Head',
         test: 'Test',
         suites: 'Suites & analytics',
-        ragas: 'RAGAS-Vergleichstests'
+        ragas: 'RAGAS-Vergleichstests',
+        contexts: 'Evaluation contexts'
+      },
+      contexts: {
+        catalogue: 'Evaluation contexts',
+        catalogueHint:
+          'Ein Kontext ist ein benannter Principal: eine Menge von Gruppenmitgliedschaften, einmal aufgelöst und eingefroren. Eine für einen Kontext erzeugte Suite wird über diesem Kontext gemessen — nie über die gesamte Bereitstellung.',
+        empty:
+          'Noch kein Evaluationskontext. Erstellen Sie unten einen — er ist der Bereich, über den eine bereichsbezogene Evaluation gemessen wird.',
+        version: 'v{n}',
+        open: 'open context',
+        memberships: '{n} membership(s)',
+        repos: '{n} repository(ies)',
+        hash: 'set {h}',
+        refresh: 'Refresh',
+        compose: 'Compose a context',
+        name: 'Name',
+        namePlaceholder: 'e.g. ministry-a readers',
+        addMembership: 'Mitgliedschaft hinzufügen (eine Gruppe)',
+        groupPlaceholder: 'Search the realm groups…',
+        groupSearch: 'Search groups…',
+        noGroups: 'No group matches',
+        remove: 'Remove {n}',
+        grants: '{n} grant(s)',
+        members: '{n} member(s)',
+        membersTruncated: '{n}+ Mitglied(er) — der Lesevorgang ist gedeckelt',
+        noMemberships:
+          'Noch keine Mitgliedschaft — ohne welche löst sich der Kontext zur gesamten Bereitstellung auf (der offene Kontext).',
+        preview: 'Vorschau, was dies erreicht',
+        previewRepos: 'Reaches',
+        unreadable: 'Diese Mitgliedschaften konnten nicht gelesen werden: {list}',
+        create: 'Create the context',
+        created: 'Der Kontext wurde erstellt und eingefroren.',
+        refreshed: 'Der Kontext wurde neu aufgelöst.',
+        pickerLabel: 'Evaluation context',
+        pickerNone: 'Kein Kontext — die gesamte Bereitstellung',
+        reposShort: 'repos',
+        edit: 'Edit',
+        delete: 'Delete',
+        save: 'Save the changes',
+        cancelEdit: 'Cancel',
+        editing: '{name} wird bearbeitet — beim Speichern wird die Vereinigung neu aufgelöst und die Version erhöht.',
+        updated: 'Der Kontext wurde aktualisiert und neu aufgelöst.',
+        deleted: 'Der Kontext wurde entfernt.',
+        grantsUnknown: 'grants unknown'
       },
       head: {
         dim: 'Dimensions',
@@ -3549,7 +3606,14 @@ export default {
           'Dies entfernt die Suite und ihren Laufverlauf endgültig. Dies kann nicht rückgängig gemacht werden.',
         deleteConfirm: 'Suite löschen',
         deleteCancel: 'Abbrechen',
-        unnamedFallback: 'unbenannte Suite'
+        unnamedFallback: 'unbenannte Suite',
+        bindingOpen: 'Für die Bereitstellung erzeugt — kein Evaluationskontext',
+        binding: 'Gemessen über „{name}“ (v{version} · {repos} Repositorys)',
+        boundary: 'Scope boundary',
+        boundaryHeld: '{held} held',
+        boundaryBreached: '{n} breached',
+        boundaryPartial: '({measured} von {total} gemessen)',
+        boundaryNotMeasured: 'Bereichsgrenze: nicht gemessen'
       },
       error: {
         explain: 'Erklärung fehlgeschlagen',
@@ -3627,7 +3691,40 @@ export default {
         colContent: 'Chunk-Inhalt'
       }
     },
+    opwait: {
+      title: 'Arbeit läuft…',
+      cancel: 'Abbrechen',
+      ops: {
+        conceptList: 'Konzepte werden geladen',
+        reposList: 'Repositorien werden geladen',
+        links: 'Links werden geladen',
+        ragas: 'Benchmark wird erzeugt',
+        topicLinkStart: 'Themenverknüpfung wird gestartet'
+      }
+    },
     ragas: {
+      repos: {
+        reason: {
+          not_ingested: 'Nicht ingestiert — veröffentliche ihn und lass die Aufnahme abschließen',
+          not_in_carrier: 'Nicht im Träger dieses Kontexts'
+        },
+        note: {
+          no_head: 'Noch kein vektorisierter Head',
+          serving: 'In Betrieb — zieh ihn zuerst zurück für eine stabile Messung'
+        },
+        currentUnavailable: 'Das aktuelle Repository kann nicht gemessen werden',
+        carrierDerived:
+          'Die Auswahl folgt dem Träger dieses Kontexts ({n} Repositories). Ein Kontextwechsel leitet sie neu ab.',
+        currentOutOfCarrier:
+          'Dieses Repository gehört nicht zum Träger des ausgewählten Kontexts — die Messung würde einen Korpus abdecken, den der Kontext nicht benennt.',
+        carrierUnmeasurable:
+          'Der Träger dieses Kontexts nennt ein Repository, das nicht messbar ist — veröffentlichen Sie es und lassen Sie den Drain abschließen, oder wählen Sie einen Kontext mit messbarem Träger.',
+        carrierEmpty:
+          'Der Träger dieses Kontexts hat kein messbares Repository — veröffentlichen Sie es und lassen Sie den Drain abschließen, oder geben Sie dem Kontext Zugriff auf ein laufendes Repository.'
+      },
+      grounding: {
+        note: '{kept} von {requested} Fragen verankert — {discarded} ließen sich nicht dem evaluierten Korpus zuordnen ({rounds} Nachfrage-Runde(n))'
+      },
       dropped: {
         note: '{kept} von {requested} Fragen — {dropped} konnten nicht erzeugt werden',
         reason: {
@@ -3987,6 +4084,9 @@ export default {
       },
       results: {
         title: 'Ergebnisse des Vergleichstests',
+        attributionBy: 'Beantwortet von',
+        attributionOutside: 'Außerhalb des Carriers begründet: {pct}%',
+        attributionNoCarrier: 'Begründung außerhalb des Carriers: ohne Evaluationskontext nicht messbar',
         failing: '{n} fehlgeschlagen',
         advisorHint:
           '{n} Fragen liegen unter ihren Metrik-Schwellenwerten. Starten Sie den Advisor, um jeden Fehlschlag einer Pipeline-Stufe zuzuordnen und konkrete Maßnahmen zu erhalten.',

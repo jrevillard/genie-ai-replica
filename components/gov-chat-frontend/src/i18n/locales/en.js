@@ -1862,7 +1862,49 @@ export default {
         head: 'Head',
         test: 'Test',
         suites: 'Suites & analytics',
-        ragas: 'RAGAS Benchmarks'
+        ragas: 'RAGAS Benchmarks',
+        contexts: 'Evaluation contexts'
+      },
+      contexts: {
+        catalogue: 'Evaluation contexts',
+        catalogueHint:
+          'A context is a named principal: a set of group memberships, resolved once and frozen. A suite minted for a context is measured over that context — never over the whole deployment.',
+        empty: 'No evaluation context yet. Compose one below — it is the scope a scoped evaluation is measured over.',
+        version: 'v{n}',
+        open: 'open context',
+        memberships: '{n} membership(s)',
+        repos: '{n} repository(ies)',
+        hash: 'set {h}',
+        refresh: 'Refresh',
+        compose: 'Compose a context',
+        name: 'Name',
+        namePlaceholder: 'e.g. ministry-a readers',
+        addMembership: 'Add a membership (a group)',
+        groupPlaceholder: 'Search the realm groups…',
+        groupSearch: 'Search groups…',
+        noGroups: 'No group matches',
+        remove: 'Remove {n}',
+        grants: '{n} grant(s)',
+        members: '{n} member(s)',
+        membersTruncated: '{n}+ member(s) — the read is capped',
+        noMemberships: 'No membership yet — with none, the context resolves to the deployment (the open context).',
+        preview: 'Preview what this reaches',
+        previewRepos: 'Reaches',
+        unreadable: 'These memberships could not be read: {list}',
+        create: 'Create the context',
+        created: 'The context was created and frozen.',
+        refreshed: 'The context was re-resolved.',
+        pickerLabel: 'Evaluation context',
+        pickerNone: 'No context — the whole deployment',
+        reposShort: 'repos',
+        edit: 'Edit',
+        delete: 'Delete',
+        save: 'Save the changes',
+        cancelEdit: 'Cancel',
+        editing: 'Editing {name} — saving re-resolves the union and bumps the version.',
+        updated: 'The context was updated and re-resolved.',
+        deleted: 'The context was removed.',
+        grantsUnknown: 'grants unknown'
       },
       head: {
         dim: 'Dimensions',
@@ -2045,7 +2087,14 @@ export default {
         deleteConfirmBody: 'This permanently removes the suite and its run history. This cannot be undone.',
         deleteConfirm: 'Delete suite',
         deleteCancel: 'Cancel',
-        unnamedFallback: 'unnamed suite'
+        unnamedFallback: 'unnamed suite',
+        bindingOpen: 'Minted for the deployment — no evaluation context',
+        binding: 'Measured over “{name}” (v{version} · {repos} repositories)',
+        boundary: 'Scope boundary',
+        boundaryHeld: '{held} held',
+        boundaryBreached: '{n} breached',
+        boundaryPartial: '({measured} of {total} measured)',
+        boundaryNotMeasured: 'Scope boundary: not measured'
       },
       error: {
         explain: 'Explain failed',
@@ -2120,7 +2169,40 @@ export default {
         colContent: 'Chunk content'
       }
     },
+    opwait: {
+      title: 'Working…',
+      cancel: 'Cancel',
+      ops: {
+        conceptList: 'Loading concepts',
+        reposList: 'Loading repositories',
+        links: 'Loading links',
+        ragas: 'Generating benchmark',
+        topicLinkStart: 'Starting topic linking'
+      }
+    },
     ragas: {
+      repos: {
+        reason: {
+          not_ingested: 'Not ingested — publish it and let the drain finish',
+          not_in_carrier: 'Not in this context’s carrier'
+        },
+        note: {
+          no_head: 'No vectorized head yet',
+          serving: 'Serving — retract it first for a stable measurement'
+        },
+        currentUnavailable: 'The current repository cannot be measured',
+        carrierDerived:
+          'The selection follows this context’s carrier ({n} repositories). Changing the context re-derives it.',
+        currentOutOfCarrier:
+          'This repository is not in the selected context’s carrier — the measurement would cover a corpus the context does not name.',
+        carrierUnmeasurable:
+          'This context’s carrier names a repository that cannot be measured — publish it and let the drain finish, or pick a context whose carrier is measurable.',
+        carrierEmpty:
+          'This context’s carrier has no measurable repository — publish it and let the drain finish, or grant the context access to a serving repository.'
+      },
+      grounding: {
+        note: '{kept} of {requested} questions grounded — {discarded} could not be tied to the evaluated corpus (re-asked {rounds} round(s))'
+      },
       dropped: {
         note: '{kept} of {requested} questions — {dropped} could not be generated',
         reason: {
@@ -2482,6 +2564,9 @@ export default {
       },
       results: {
         title: 'Benchmark results',
+        attributionBy: 'Answered by',
+        attributionOutside: 'Grounded outside the carrier: {pct}%',
+        attributionNoCarrier: 'Grounding outside the carrier: not measurable without an evaluation context',
         failing: '{n} failing',
         advisorHint:
           '{n} questions are below their metric thresholds. Run the advisor to attribute each failure to a pipeline stage and get concrete actions.',
@@ -2916,7 +3001,15 @@ export default {
         failed: 'A conversion failed — check the logs; the rest may still have queued.',
         landed: 'Conversions complete — {t} topics now in the tree.'
       },
+      conceptRename: {
+        title: 'Rename file',
+        body: 'Renames the concept file and its id — every link, graph key and log row follows. Pre-publish only.',
+        newName: 'New file name (without .md)',
+        preview: 'New concept id',
+        confirm: 'Rename'
+      },
       concepts: {
+        rename: 'Rename file',
         originTip: 'How this concept was curated',
         addSource: '+ From documents',
         add: 'Add concept',
@@ -3929,7 +4022,10 @@ export default {
         progress: 'Cross-linking… {done} of {total} batches',
         progressIdle: 'Cross-linking… reading the repository',
         done: 'Added {n} link(s) across {c} page(s).',
-        failed: 'Cross-linking failed: {msg}'
+        failed: 'Cross-linking failed: {msg}',
+        tally: '{f} batch(es) failed — {u} concept(s) carry no link from this run.',
+        resumed: 'Resumed — {done} of {total} batches were already done.',
+        reasked: '{n} batch(es) were asked again — the repository changed while the pass ran.'
       },
       action: {
         suggestLinks: 'Suggest links',
@@ -3952,6 +4048,8 @@ export default {
         keepHint: 'Keep one copy — delete the rest.'
       },
       wireDone: 'Linked {n} page(s) to "{hub}".',
+      wireAlias: 'Using the existing page "{hub}" as the Sources page — linked {n} more page(s).',
+      wireNothing: 'Nothing to wire — every citing page already links to "{hub}".',
       wireCreated: 'Created the Sources page and linked {n} page(s).',
       mergedPages: '{n} pages',
       preview: {

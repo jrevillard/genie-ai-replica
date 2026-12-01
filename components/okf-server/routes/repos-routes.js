@@ -62,6 +62,10 @@ router.delete('/:repo_id', requireRepoScope('repo_id', 'admin'), ctrl.deleteRepo
 // ACCESS_CONTROL_UNCONFIGURED until KC_OKF_ACCESS_CLIENT_SECRET is set on
 // okf-server); the toggle and the read-path ENFORCEMENT need no Keycloak.
 router.get('/:repo_id/access', requireRepoScope('repo_id', 'read'), accessCtrl.getAccess);
+// #2192 — the panel's ONE read: the holders, the restriction and the role
+// state in a single answer, so its mount stops asking Keycloak the same
+// question through three different doors.
+router.get('/:repo_id/access/summary', requireRepoScope('repo_id', 'read'), accessCtrl.getAccessSummary);
 router.get('/:repo_id/access/users', requireRepoScope('repo_id', 'admin'), accessCtrl.getAccessUsers);
 router.get('/:repo_id/access/groups', requireRepoScope('repo_id', 'admin'), accessCtrl.getAccessGroups);
 router.put('/:repo_id/access', requireRepoScope('repo_id', 'admin'), accessCtrl.putAccess);
@@ -392,6 +396,10 @@ router.patch('/:repo_id/concepts/:concept_id', requireRepoScope('repo_id', 'admi
 // Story #978 — delete ONE concept (meta row + indexed chunks + graph edges).
 // Admin-scope mutation; 404 when the concept isn't in this repo.
 router.delete('/:repo_id/concepts/:concept_id', requireRepoScope('repo_id', 'admin'), ctrl.deleteConcept);
+// #2231 — rename pre-publish: the id follows the filename, references
+// follow the id. Admin scope; the controller's assertWritable gate makes
+// it pre-publish-only with the serving-refusal reason.
+router.put('/:repo_id/concepts/:concept_id/rename', requireRepoScope('repo_id', 'admin'), ctrl.renameConcept);
 
 // LINK SUGGESTIONS (#1036 Class A): the LLM proposes which existing concepts
 // an orphaned page references. Read-only (nothing written until the steward

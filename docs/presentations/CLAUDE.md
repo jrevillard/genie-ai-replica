@@ -42,7 +42,7 @@ in one HTML file: English, French, Spanish, Russian, Arabic and Chinese.
 ## The two lengths of the walkthrough
 
 The walkthrough is built in two lengths from one set of sources: the full
-60 minute deck and a 30 minute one. A slide names the variants that show it
+71 minute deck and a 30 minute one. A slide names the variants that show it
 — `@layout|Title|+light` is in both — so a slide keeps its place in the file
 whichever length is built.
 

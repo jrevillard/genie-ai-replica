@@ -2091,7 +2091,15 @@ export default {
         scanning: 'Analyse…',
         title: 'Correction automatique (frontmatter uniquement)'
       },
+      conceptRename: {
+        title: 'Renommer le fichier',
+        body: 'Renomme le fichier du concept et son identifiant — chaque lien, chaque clé du graphe et chaque journal suivent. Avant publication uniquement.',
+        newName: 'Nouveau nom de fichier (sans .md)',
+        preview: 'Nouvel identifiant du concept',
+        confirm: 'Renommer'
+      },
       concepts: {
+        rename: 'Renommer le fichier',
         originTip: "Comment ce concept a fait l'objet d'une curation",
         add: 'Ajouter un concept',
         addLabel: "Définir l'étiquette",
@@ -3126,7 +3134,10 @@ export default {
         progress: 'Interliage… {done} sur {total} lots',
         progressIdle: 'Interliage… lecture du dépôt',
         done: '{n} lien(s) ajouté(s) sur {c} page(s).',
-        failed: "Échec de l'interliage : {msg}"
+        failed: "Échec de l'interliage : {msg}",
+        tally: '{f} lot(s) en échec — {u} concept(s) sans lien de cette exécution.',
+        resumed: 'Reprise — {done} lot(s) sur {total} déjà traités.',
+        reasked: '{n} lot(s) ont été reposés — le dépôt a changé pendant la passe.'
       },
       action: {
         suggestLinks: 'Suggest links',
@@ -3149,6 +3160,8 @@ export default {
         keepHint: 'Conservez une seule copie — supprimez les autres.'
       },
       wireDone: '{n} page(s) liée(s) à « {hub} ».',
+      wireAlias: 'La page existante « {hub} » est utilisée comme page Sources — {n} page(s) supplémentaire(s) liée(s).',
+      wireNothing: 'Rien à lier — chaque page citante pointe déjà vers « {hub} ».',
       wireCreated: 'Page Sources créée et {n} page(s) liée(s).',
       mergedPages: '{n} pages',
       preview: {
@@ -3350,7 +3363,51 @@ export default {
         head: 'Head',
         test: 'Test',
         suites: 'Suites & analytics',
-        ragas: 'Bancs d’essai RAGAS'
+        ragas: 'Bancs d’essai RAGAS',
+        contexts: 'Evaluation contexts'
+      },
+      contexts: {
+        catalogue: 'Evaluation contexts',
+        catalogueHint:
+          'Un contexte est un principal nommé : un ensemble d’appartenances de groupe, résolu une fois puis figé. Une suite créée pour un contexte est mesurée sur ce contexte — jamais sur tout le déploiement.',
+        empty:
+          'Aucun contexte d’évaluation pour l’instant. Composez-en un ci-dessous — c’est la portée sur laquelle une évaluation à portée est mesurée.',
+        version: 'v{n}',
+        open: 'open context',
+        memberships: '{n} membership(s)',
+        repos: '{n} repository(ies)',
+        hash: 'set {h}',
+        refresh: 'Refresh',
+        compose: 'Compose a context',
+        name: 'Name',
+        namePlaceholder: 'e.g. ministry-a readers',
+        addMembership: 'Ajouter une appartenance (un groupe)',
+        groupPlaceholder: 'Search the realm groups…',
+        groupSearch: 'Search groups…',
+        noGroups: 'No group matches',
+        remove: 'Remove {n}',
+        grants: '{n} grant(s)',
+        members: '{n} member(s)',
+        membersTruncated: '{n}+ membre(s) — la lecture est plafonnée',
+        noMemberships:
+          'Aucune appartenance pour l’instant — sans aucune, le contexte se résout au déploiement entier (le contexte ouvert).',
+        preview: 'Prévisualiser ce que cela atteint',
+        previewRepos: 'Reaches',
+        unreadable: 'Ces appartenances n’ont pas pu être lues : {list}',
+        create: 'Create the context',
+        created: 'Le contexte a été créé et figé.',
+        refreshed: 'Le contexte a été résolu à nouveau.',
+        pickerLabel: 'Evaluation context',
+        pickerNone: 'Aucun contexte — tout le déploiement',
+        reposShort: 'repos',
+        edit: 'Edit',
+        delete: 'Delete',
+        save: 'Save the changes',
+        cancelEdit: 'Cancel',
+        editing: 'Modification de {name} — l’enregistrement résout à nouveau l’union et incrémente la version.',
+        updated: 'Le contexte a été mis à jour et résolu à nouveau.',
+        deleted: 'Le contexte a été supprimé.',
+        grantsUnknown: 'grants unknown'
       },
       head: {
         dim: 'Dimensions',
@@ -3538,7 +3595,14 @@ export default {
         deleteConfirmBody: "Cela supprime définitivement la suite et son historique d'exécution. Irréversible.",
         deleteConfirm: 'Supprimer la suite',
         deleteCancel: 'Annuler',
-        unnamedFallback: 'suite sans nom'
+        unnamedFallback: 'suite sans nom',
+        bindingOpen: 'Créée pour le déploiement — aucun contexte d’évaluation',
+        binding: 'Mesurée sur « {name} » (v{version} · {repos} dépôts)',
+        boundary: 'Scope boundary',
+        boundaryHeld: '{held} held',
+        boundaryBreached: '{n} breached',
+        boundaryPartial: '({measured} sur {total} mesurées)',
+        boundaryNotMeasured: 'Limite de portée : non mesurée'
       },
       error: {
         explain: "Échec de l'explication",
@@ -3614,7 +3678,39 @@ export default {
         colContent: 'Contenu du segment'
       }
     },
+    opwait: {
+      title: 'Traitement en cours…',
+      cancel: 'Annuler',
+      ops: {
+        conceptList: 'Chargement des concepts',
+        reposList: 'Chargement des dépôts',
+        links: 'Chargement des liens',
+        ragas: 'Génération du benchmark',
+        topicLinkStart: 'Démarrage de la liaison des sujets'
+      }
+    },
     ragas: {
+      repos: {
+        reason: {
+          not_ingested: 'Non ingéré — publiez-le et laissez l’ingestion se terminer',
+          not_in_carrier: 'Hors du porteur de ce contexte'
+        },
+        note: {
+          no_head: 'Pas encore de tête vectorisée',
+          serving: 'En service — retirez-le d’abord pour une mesure stable'
+        },
+        currentUnavailable: 'Le dépôt courant ne peut pas être mesuré',
+        carrierDerived: 'La sélection suit le porteur de ce contexte ({n} dépôts). Changer de contexte la recalcule.',
+        currentOutOfCarrier:
+          'Ce dépôt n’est pas dans le porteur du contexte sélectionné — la mesure porterait sur un corpus que le contexte ne nomme pas.',
+        carrierUnmeasurable:
+          'Le porteur de ce contexte nomme un dépôt qui ne peut pas être mesuré — publiez-le et laissez le drainage se terminer, ou choisissez un contexte dont le porteur est mesurable.',
+        carrierEmpty:
+          'Le porteur de ce contexte n’a aucun dépôt mesurable — publiez-le et laissez le drainage se terminer, ou accordez au contexte l’accès à un dépôt en service.'
+      },
+      grounding: {
+        note: '{kept} questions sur {requested} ancrées — {discarded} n’ont pas pu être rattachées au corpus évalué (relance : {rounds} tour(s))'
+      },
       dropped: {
         note: '{kept} questions sur {requested} — {dropped} n’ont pas pu être générées',
         reason: {
@@ -3973,6 +4069,9 @@ export default {
       },
       results: {
         title: 'Résultats du banc d’essai',
+        attributionBy: 'Répondu par',
+        attributionOutside: 'Ancré hors du porteur : {pct}%',
+        attributionNoCarrier: 'Ancrage hors du porteur : non mesurable sans contexte d’évaluation',
         failing: '{n} en échec',
         advisorHint:
           '{n} questions sont sous leurs seuils de métriques. Lancez le conseiller pour attribuer chaque échec à une étape du pipeline et obtenir des actions concrètes.',

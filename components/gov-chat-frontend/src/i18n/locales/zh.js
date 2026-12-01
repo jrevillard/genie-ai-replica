@@ -1993,6 +1993,24 @@ export default {
         scanning: '扫描中…',
         title: '自动更正（仅限 frontmatter）'
       },
+      dedup: {
+        button: '查找重复',
+        title: '查找重复概念',
+        scanning: '正在扫描知识库中的重复项…',
+        empty: '未发现重复组。',
+        partial: '相似度扫描已达到比较上限 —— 这些组可能不完整。',
+        exact: '完全重复',
+        near: '近似重复',
+        keeper: '保留',
+        skip: '跳过该组',
+        skipped: '已跳过 —— 点击以纳入',
+        expand: '对比正文',
+        collapse: '收起',
+        loadingBody: '加载中…',
+        willPrune: '个概念被选中删除',
+        prune: '删除所选',
+        failed: '操作失败 —— 请重试。'
+      },
       conceptRename: {
         title: '重命名文件',
         body: '重命名概念文件及其 ID —— 每个链接、图键和日志都会随之更新。仅限发布之前。',
@@ -3509,7 +3527,9 @@ export default {
         reposList: '正在加载仓库',
         links: '正在加载链接',
         ragas: '正在生成基准测试',
-        topicLinkStart: '正在启动主题关联'
+        topicLinkStart: '正在启动主题关联',
+        dedupAnalyze: '正在查找重复概念',
+        dedupPrune: '正在删除重复概念'
       }
     },
     ragas: {

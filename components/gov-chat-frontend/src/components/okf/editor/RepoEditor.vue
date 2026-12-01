@@ -329,6 +329,9 @@
         <DsButton variant="secondary" small :disabled="readOnly" @click="autocorrectOpen = true">
           {{ translate('okf.editor.autocorrect.button', 'Autocorrect') }}
         </DsButton>
+        <DsButton variant="secondary" small :disabled="readOnly" @click="dedupOpen = true">
+          {{ translate('okf.editor.dedup.button', 'Find duplicates') }}
+        </DsButton>
       </footer>
     </aside>
 
@@ -425,6 +428,7 @@
       <p>{{ piiBulkBody }}</p>
     </DsDialog>
 
+    <OkfDedupPanel :visible="dedupOpen" :repo-id="repoId" @close="dedupOpen = false" @done="onDedupDone" />
     <OkfResplitModal
       :visible="resplitOpen"
       :repo-id="repoId"
@@ -470,6 +474,7 @@ import DsInfoTip from '../../ds/InfoTip.vue';
 import OkfConceptList from './ConceptList.vue';
 import OkfConceptEditor from './ConceptEditor.vue';
 import OkfResplitModal from './ResplitModal.vue';
+import OkfDedupPanel from './DedupPanel.vue';
 import OkfSplitPreviewModal from './SplitPreviewModal.vue';
 import OkfAddConceptModal from './AddConceptModal.vue';
 import OkfSourceDialog from '../wizard/OkfSourceDialog.vue';
@@ -504,6 +509,7 @@ export default {
     OkfConceptList,
     OkfConceptEditor,
     OkfResplitModal,
+    OkfDedupPanel,
     OkfSplitPreviewModal,
     OkfAddConceptModal,
     OkfSourceDialog,
@@ -567,6 +573,7 @@ export default {
       reingestBusyId: null, // concept_id currently retrying (David, 2026-10-14)
       deleting: false,
       autocorrectOpen: false,
+      dedupOpen: false,
       // LONG-ACTION STRIP (David, 2026-09-12): { label, startedAt } while a
       // potentially-slow editor action runs; the strip is non-blocking and
       // shows live elapsed seconds (longTick drives the re-render).
@@ -1352,6 +1359,12 @@ export default {
     },
     onResplitDone() {
       this.$emit('resplit-done');
+      this.onSelect(null);
+      this.$store.commit('okf/setSelectedConcept', null);
+    },
+    onDedupDone() {
+      // #2232 — the rail refreshed itself (the prune action refetches);
+      // a selected concept that was pruned must not stay selected.
       this.onSelect(null);
       this.$store.commit('okf/setSelectedConcept', null);
     },

@@ -29,6 +29,10 @@ jest.mock('../services/pii-service');
 // test is an HTTP-layer concern (scope chain + pass-through shape); the
 // operation itself is unit-tested in concept-split-operation.test.js.
 jest.mock('../services/concept-split-operation');
+// #2232 — the dedup analysis/prune service is auto-mocked: the route tests
+// are HTTP-layer concerns (scope chain + pass-through shape); the grouping
+// itself is unit-tested in concept-dedup.test.js.
+jest.mock('../services/concept-dedup-service');
 // ingest-service is mocked further down (line 296) — that factory is the
 // authoritative one and already includes `resplitRepo` for Story #978.
 
@@ -36,6 +40,7 @@ const request = require('supertest');
 const { createApp } = require('../index');
 const keycloakAuthService = require('../shared-lib/keycloak-auth-service');
 const repoService = require('../services/repository-service');
+const dedupService = require('../services/concept-dedup-service');
 
 const TOKEN = 'Bearer test-token';
 
@@ -2555,5 +2560,116 @@ describe('GET /api/okf/repos/conformance-debt (#948 route-order contract)', () =
     expect(res.body.truncated).toBe(false);
     expect(repoService.list).toHaveBeenCalled();
     expect(repoService.getById).not.toHaveBeenCalledWith('conformance-debt', expect.anything());
+  });
+});
+
+// ─── #2232 — bulk concept deduplication: detect → poll → prune ───────────────
+
+describe('POST /api/okf/repos/:repo_id/concepts/dedup/analyze (#2232)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    authzAwareServiceMock();
+  });
+
+  test('202 admin scope — starts an analysis job', async () => {
+    authScoped(['okf:t1:repoA:admin']);
+    dedupService.startAnalysis.mockReturnValue({ job_id: 'dd1', status: 'running', repo_id: 'repoA' });
+    const res = await request(createApp())
+      .post('/api/okf/repos/repoA/concepts/dedup/analyze')
+      .set('Authorization', TOKEN);
+    expect(res.status).toBe(202);
+    expect(res.body).toMatchObject({ job_id: 'dd1', repo_id: 'repoA', status: 'running' });
+    expect(dedupService.startAnalysis).toHaveBeenCalledWith('repoA');
+  });
+
+  test('403 read-only scope — the job never starts', async () => {
+    authScoped(['okf:t1:repoA:read']);
+    const res = await request(createApp())
+      .post('/api/okf/repos/repoA/concepts/dedup/analyze')
+      .set('Authorization', TOKEN);
+    expect(res.status).toBe(403);
+    expect(dedupService.startAnalysis).not.toHaveBeenCalled();
+  });
+});
+
+describe('GET /api/okf/repos/:repo_id/concepts/dedup/analyze/:job_id (#2232)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    authzAwareServiceMock();
+  });
+
+  test('200 returns the job snapshot', async () => {
+    authScoped(['okf:t1:repoA:admin']);
+    dedupService.getAnalysisJob.mockReturnValue({
+      job_id: 'dd1',
+      repo_id: 'repoA',
+      status: 'done',
+      result: { groups: [] }
+    });
+    const res = await request(createApp())
+      .get('/api/okf/repos/repoA/concepts/dedup/analyze/dd1')
+      .set('Authorization', TOKEN);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ job_id: 'dd1', status: 'done' });
+  });
+
+  test('404 for a job id this repo does not own', async () => {
+    authScoped(['okf:t1:repoA:admin']);
+    dedupService.getAnalysisJob.mockReturnValue({ job_id: 'ddX', repo_id: 'OTHER' });
+    const res = await request(createApp())
+      .get('/api/okf/repos/repoA/concepts/dedup/analyze/ddX')
+      .set('Authorization', TOKEN);
+    expect(res.status).toBe(404);
+    expect(res.body.error).toBe('DEDUP_JOB_NOT_FOUND');
+  });
+});
+
+describe('POST /api/okf/repos/:repo_id/concepts/dedup/prune (#2232)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    authzAwareServiceMock();
+  });
+
+  test('200 admin scope — the selection passes through with the actor', async () => {
+    authScoped(['okf:t1:repoA:admin']);
+    dedupService.pruneDuplicates.mockResolvedValue({ ok: true, keeper: 'k', pruned: ['d1'] });
+    const res = await request(createApp())
+      .post('/api/okf/repos/repoA/concepts/dedup/prune')
+      .set('Authorization', TOKEN)
+      .send({ group: ['k', 'd1'], keeper: 'k', prune: ['d1'] });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ ok: true, keeper: 'k' });
+    expect(dedupService.pruneDuplicates).toHaveBeenCalledWith(
+      'repoA',
+      expect.objectContaining({
+        group: ['k', 'd1'],
+        keeper: 'k',
+        prune: ['d1'],
+        actor: expect.any(Object)
+      })
+    );
+  });
+
+  test('400 — the VALIDATION_ERROR surfaces with its code', async () => {
+    authScoped(['okf:t1:repoA:admin']);
+    dedupService.pruneDuplicates.mockRejectedValue(
+      Object.assign(new Error('bad selection'), { code: 'VALIDATION_ERROR', status: 400 })
+    );
+    const res = await request(createApp())
+      .post('/api/okf/repos/repoA/concepts/dedup/prune')
+      .set('Authorization', TOKEN)
+      .send({ group: ['k', 'd1'], keeper: 'k', prune: ['d1'] });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('VALIDATION_ERROR');
+  });
+
+  test('403 read-only scope — nothing prunes', async () => {
+    authScoped(['okf:t1:repoA:read']);
+    const res = await request(createApp())
+      .post('/api/okf/repos/repoA/concepts/dedup/prune')
+      .set('Authorization', TOKEN)
+      .send({ group: ['k', 'd1'], keeper: 'k', prune: ['d1'] });
+    expect(res.status).toBe(403);
+    expect(dedupService.pruneDuplicates).not.toHaveBeenCalled();
   });
 });

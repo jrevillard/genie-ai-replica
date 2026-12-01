@@ -164,7 +164,7 @@
            the whole point of the Testing Lab loop. readOnly is false
            unconditionally; content (concepts) below keeps the lock. -->
       <FrontmatterPanel
-        v-if="repoId"
+        v-if="repoId && showFrontmatterPanel"
         :repo-id="repoId"
         :read-only="false"
         :show-title="true"
@@ -534,7 +534,13 @@ export default {
     // don't truncate and the PII panel has room. The curator can
     // still toggle the metadata rail open if they want to inspect a
     // concept's labels.
-    compact: { type: Boolean, default: false }
+    compact: { type: Boolean, default: false },
+    // #2240 — one frontmatter surface per context. The standalone editor
+    // keeps its sidebar panel; the wizard's Curate step embeds THIS
+    // component with showFrontmatterPanel:false so the step's own top
+    // panel is the ONLY chip surface (the tags can no longer be edited
+    // in two places at once inside the wizard).
+    showFrontmatterPanel: { type: Boolean, default: true }
   },
   emits: ['resplit-done'],
   data() {

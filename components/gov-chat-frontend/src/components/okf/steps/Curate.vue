@@ -45,6 +45,11 @@
       :flusher="flushEmbeddedEditorSave"
       @saved="onPanelSaved"
     />
+    <p v-if="fmDirty" class="okf-step-curate2__unsaved" data-test-id="okf-curate-unsaved-tags">
+      <DsPill variant="warning">{{
+        translate('okf.steps.curate.unsavedTags', 'Unsaved tag changes — click Save tags before continuing.')
+      }}</DsPill>
+    </p>
     <OkfRepoEditor
       v-if="repoId"
       ref="repoEditor"
@@ -53,6 +58,7 @@
       :repo-id="repoId"
       :source-file-id="sourceFileId"
       :read-only="readOnly"
+      :show-frontmatter-panel="false"
     />
     <p v-else class="okf-step-curate2__empty">
       {{ translate('okf.steps.curate.noRepo', 'No repository yet — go back to Entry and create or choose one first.') }}
@@ -64,11 +70,12 @@
 import { mapGetters } from 'vuex';
 import OkfRepoEditor from '../editor/RepoEditor.vue';
 import FrontmatterPanel from '../FrontmatterPanel.vue';
+import DsPill from '../../ds/Pill.vue';
 import translateMixin from '../../../mixins/translateMixin';
 
 export default {
   name: 'OkfStepCurate',
-  components: { OkfRepoEditor, FrontmatterPanel },
+  components: { OkfRepoEditor, FrontmatterPanel, DsPill },
   mixins: [translateMixin],
   props: { draft: { type: Object, default: null }, expert: { type: Boolean, default: false } },
   emits: ['gate'],
@@ -92,12 +99,32 @@ export default {
     readOnly() {
       const repo = this.repoId && this.repoById(this.repoId);
       return !!(repo && repo.ingested_at);
+    },
+    // #2240 — the shared frontmatter entry's dirty flag. The banner and
+    // the gate read the SAME state the panels edit.
+    fmDirty() {
+      const g = this.$store && this.$store.getters && this.$store.getters['okf/frontmatterState'];
+      const entry = typeof g === 'function' ? g(this.repoId) : null;
+      return !!(entry && entry.dirty);
+    }
+  },
+  watch: {
+    // #2240 — the gate IS the unsaved-changes guard: dirty chips CLOSE
+    // the Continue (A2 — the active step owns the gate) so the wizard
+    // can never advance past unsaved tag edits; a save re-opens it.
+    // immediate: the mount emits once (clean -> open), preserving the
+    // A2 "a gate-emitting step re-emits on mount" contract.
+    fmDirty: {
+      immediate: true,
+      handler(dirty) {
+        this.$emit('gate', !dirty);
+      }
     }
   },
   mounted() {
-    // A2 gate: Curate never blocks the flow — validation reports whatever is
-    // still wrong (dead-end-free UX); the editor carries the real work.
-    this.$emit('gate', true);
+    // A2 gate: Curate stays dead-end-free — the dirty watch drives the
+    // gate from here on (open on a clean mount).
+    if (!this.fmDirty) this.$emit('gate', true);
   },
   methods: {
     onPanelSaved() {
@@ -134,6 +161,9 @@ export default {
 }
 .okf-step-curate2__editor {
   flex: 1 1 auto;
+}
+.okf-step-curate2__unsaved {
+  margin: 0;
 }
 .okf-step-curate2__empty {
   color: var(--muted);

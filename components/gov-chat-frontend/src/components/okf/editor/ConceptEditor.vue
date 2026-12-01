@@ -1232,6 +1232,13 @@ export default {
               (repoErr && repoErr.message) ||
               this.translate('okf.fm.perRepoRepoErr', 'Saved locally; the repo doc field write failed — retry.');
           }
+          // #2240 — this dialog bypasses the two-write action (it saves the
+          // concept YAML + the doc field in its own order), so it MUST
+          // refresh the shared frontmatter state afterwards: the mounted
+          // chip panels re-read the doc field and stop showing stale tags.
+          if (this.$store && this.$store.state && this.$store.state.okf) {
+            this.$store.dispatch('okf/loadFrontmatterShape', { repoId: this.repoId });
+          }
         }
         // Mirror the merge locally so the source pane never diverges (null
         // keys drop out of the mirror too).

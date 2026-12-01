@@ -51,7 +51,9 @@ UPSTREAM_FITZ_LINES = [
     "            img_data = doc.extract_image(xref)",
     '            img_bytes = img_data["image"]',
     "    doc = fitz.open(pdf_path)",
-    "    futures = [executor.submit(process_page, doc, i) for i in range(doc.page_count)]",
+    # 8 spaces: the comprehension sits inside the `with ThreadPoolExecutor`
+    # block, one level below the function body (verbatim v1.5 shape).
+    "        futures = [executor.submit(process_page, doc, i) for i in range(doc.page_count)]",
 ]
 
 # The expected pypdf rewrites (the overlay's own extractor made the same swap).
@@ -62,7 +64,7 @@ EXPECTED_PYPDF_LINES = [
     "    page_images = page.images",
     "            img_bytes = img.data",
     "    doc = pypdf.PdfReader(pdf_path)",
-    "    futures = [executor.submit(process_page, doc, i) for i in range(len(doc.pages))]",
+    "        futures = [executor.submit(process_page, doc, i) for i in range(len(doc.pages))]",
 ]
 
 
@@ -96,8 +98,11 @@ def _fixture_module() -> str:
         "\n"
         "def load_pdf(pdf_path):\n"
         "    doc = fitz.open(pdf_path)\n"
-        "    futures = [executor.submit(process_page, doc, i) for i in range(doc.page_count)]\n"
-        "    return futures\n"
+        "    results = {}\n"
+        "\n"
+        "    with ThreadPoolExecutor(max_workers=4) as executor:\n"
+        "        futures = [executor.submit(process_page, doc, i) for i in range(doc.page_count)]\n"
+        "        return futures\n"
     )
 
 

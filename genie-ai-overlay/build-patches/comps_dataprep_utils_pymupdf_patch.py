@@ -70,8 +70,10 @@ SITES = [
     # load_pdf: open + page count.
     (r"^    doc = fitz\.open\(pdf_path\)$", "    doc = pypdf.PdfReader(pdf_path)"),
     (
-        r"^    futures = \[executor\.submit\(process_page, doc, i\) for i in range\(doc\.page_count\)\]$",
-        "    futures = [executor.submit(process_page, doc, i) for i in range(len(doc.pages))]",
+        # 8-space indent: the comprehension sits inside the `with
+        # ThreadPoolExecutor` block, one level below the function body.
+        r"^        futures = \[executor\.submit\(process_page, doc, i\) for i in range\(doc\.page_count\)\]$",
+        "        futures = [executor.submit(process_page, doc, i) for i in range(len(doc.pages))]",
     ),
     # process_page: page handle + text + images.
     (r"^    page = doc\.load_page\(idx\)$", "    page = doc.pages[idx]"),

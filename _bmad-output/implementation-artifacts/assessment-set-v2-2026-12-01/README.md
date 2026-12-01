@@ -8,8 +8,11 @@ re-signature binds it.
 - `assessment-set-v2.json` — 71 cases: the campaign's RAW-IDENTITY
   re-matched reference (67, gold identities current on the corpus
   `7e452c8d…`) + the 4 new-class cases (2 multi_hop, 2 ambiguous) whose
-  Phase-1 gold is matched onto the CURRENT chunk_text corpus (9 chunks,
-  all `resolved`). The 17 security contexts' `authorized_source_ids` are
+  Phase-1 gold is matched onto the CURRENT chunk_text corpus (9 gold
+  slots all `resolved`, collapsing to 6 distinct chunks — the 500-char
+  chunking merged some Phase-1 passages; the ambiguous cases'
+  discrimination surface is the corpus's own granularity). The 17
+  security contexts' `authorized_source_ids` are
   REMAPPED onto the living restricted corpus (the campaign proved the v1
   ids predate the re-seed: `corpus_absent` ×5, the authorization surface
   never measured).

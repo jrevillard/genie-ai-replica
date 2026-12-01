@@ -26,6 +26,7 @@ Derivation rules (method.md v1, unchanged):
 from __future__ import annotations
 
 import json
+import math
 import statistics
 from pathlib import Path
 
@@ -42,7 +43,6 @@ REGISTRY = REPO / "tests/rag-benchmarks/protocol/thresholds.yaml"
 # silently): the derivation refuses to run if the registry's bound moved.
 M4_CEILING_MS: float = 17000.0
 CORPUS_FINGERPRINT = "7e452c8df115f57feec122f080db52e43caaa58dd2f9154c601b49fe4451f72f"
-ASSESSMENT_SET_SHA256 = "f4a2f60ca87e8f221dbcef84b16d026f27101c82170d7a940ba8fc55f4573504"
 
 
 def _walls(path: Path) -> list[float]:
@@ -62,7 +62,14 @@ def _clean_hundred(value: float) -> int:
     return int(math.ceil(value / 100.0)) * 100
 
 
-import math  # noqa: E402 — kept beside its single use for read-order clarity
+def _assessment_set_sha256() -> str:
+    """The APPLICATION lineage: the coexistence verdict's lineage check
+    compares this pin against the v2 candidate set's digest (sha256 of
+    assessment-set-v2.json, computed at build time — never restated)."""
+    import hashlib
+
+    v2 = HERE / "../assessment-set-v2-2026-12-01/assessment-set-v2.json"
+    return hashlib.sha256(v2.resolve().read_bytes()).hexdigest()
 
 
 def _m4_ceiling_from_registry() -> float:
@@ -81,9 +88,7 @@ def _reference_max() -> float:
 
 
 def _p95(values: list[float]) -> float:
-    import math as m
-
-    rank = m.ceil(0.95 * len(values))
+    rank = math.ceil(0.95 * len(values))
     return values[rank - 1]
 
 
@@ -105,12 +110,14 @@ def build() -> dict:
     spread_medians = max(medians.values()) - min(medians.values())
     spread_p95s = max(p95s.values()) - min(p95s.values())
 
-    basis = [
-        {"role": role, "artifact": str(path.relative_to(REPO)), "n_ok": len(v),
-         "median_ms": round(medians[role], 1), "p95_ms": round(p95s[role], 1),
-         "max_ms": round(maxes[role], 1)}
-        for role, (path, v) in zip(REFERENCES.keys(), ((p, dists[r]) for r, p in REFERENCES.items()))
-    ]
+    basis = []
+    for role, path in REFERENCES.items():
+        values = dists[role]
+        basis.append({
+            "role": role, "artifact": str(path.relative_to(REPO)), "n_ok": len(values),
+            "median_ms": round(medians[role], 1), "p95_ms": round(p95s[role], 1),
+            "max_ms": round(maxes[role], 1),
+        })
     basis.append({
         "role": "signed_m4",
         "artifact": "tests/rag-benchmarks/protocol/thresholds.yaml",
@@ -128,7 +135,7 @@ def build() -> dict:
         "method": "_bmad-output/implementation-artifacts/coexistence-limits-v2-2026-12-01/method-v2.md",
         "supersedes": "_bmad-output/implementation-artifacts/coexistence-limits-draft-2026-11-25/legacy-limits.draft.json (its basis f82298c0… and its inherited M-4 15000 are superseded — refusal evidence)",
         "corpus_fingerprint": CORPUS_FINGERPRINT,
-        "assessment_set_sha256": ASSESSMENT_SET_SHA256,
+        "assessment_set_sha256": _assessment_set_sha256(),
         "limits": {
             "latency_median_ms": {"operator": "<=", "threshold": median_limit},
             "latency_p95_ms": {"operator": "<=", "threshold": int(ceiling)},

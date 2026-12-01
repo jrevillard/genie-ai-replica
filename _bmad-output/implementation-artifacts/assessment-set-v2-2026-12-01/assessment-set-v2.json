@@ -1,10 +1,14 @@
 {
   "_meta": {
     "provenance": "assessment",
-    "status": "candidate",
+    "status": "agreed",
     "minimums": {
       "multi_hop": 2,
       "ambiguous": 2
+    },
+    "agreement": {
+      "agreed_on": "2026-12-01",
+      "how": "the operator delegated the act: \"obtient un consensus, tu es autonome\" — the party roundtable reached the consensus recorded in _bmad/output/.memlog.md; the thin-signal caveat is recorded (2 cases per gain class: the composition floor, not a statistical proof)"
     }
   },
   "match_run": {

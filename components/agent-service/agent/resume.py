@@ -54,11 +54,12 @@ class SimpleResumeRuntime:
     delivers_declared_output = False
     """The resumed simple segment's answer is the WRAPPED loop's draft —
     the model answers from the settled tool results as prior context, it
-    does not deliver a declared product. The insufficiency gate keeps
-    owning this text (the executed dispatch is not a retrieval, so the
-    ledger stays retrieval-empty; whether a settled tool fact should
-    discharge the gate is the follow-up question, not this declaration's
-    answer)."""
+    does not deliver a declared product. The gate keeps owning this text
+    as to its GROUNDING (the executed dispatch cites nothing — the verdict
+    lands unverified), and the ledger's settled-fact discharge
+    (verification.py) keeps the executed dispatch from triggering the
+    no_successful_retrieval REPLACEMENT: the draft about the booking
+    streams."""
 
     def __init__(
         self, continuation: Continuation, decisions: tuple[PauseDecision, ...], runtime: RuntimeDriver

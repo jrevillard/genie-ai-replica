@@ -8,10 +8,13 @@ error envelope or an insufficiency cites nothing, but marks the attempt),
 dedup keeps the first served identity; the reference-validity check drops an
 unauthorized repo and records it; the mechanical outcome decides BEFORE the
 judge (no retrieval → unverified; nothing validly citable → ungrounded,
-judge skipped); every judge failure mode (timeout, budget, malformed,
-exception) yields ``unverified`` — never ``grounded``; the payload is the
-projection contract verbatim (``grounding_status``, derived ``is_grounded``,
-recorded ``translation_mode``, the delivered set, the marking).
+judge skipped); a settled tool fact (a non-retrieval success — the resumed
+write) discharges the no-retrieval reason but never the degradation, and its
+empty-ledger draft lands unverified, never ungrounded; every judge failure
+mode (timeout, budget, malformed, exception) yields ``unverified`` — never
+``grounded``; the payload is the projection contract verbatim
+(``grounding_status``, derived ``is_grounded``, recorded ``translation_mode``,
+the delivered set, the marking).
 """
 
 import asyncio
@@ -55,6 +58,7 @@ SEARCH_SUCCESS = {"result": {"outcome": "success", "hits": [LEGACY_HIT], "trunca
 SEARCH_INSUFFICIENT = {"result": {"outcome": "insufficient_evidence", "hits": [], "truncated": False}}
 READ_SUCCESS = {"result": {"outcome": "success", "provenance": {"file_id": "f-1"}, "content": "the full text"}}
 SEARCH_ERROR = {"error": {"code": "authorization_refused", "operation": "search_knowledge", "message": "no"}}
+WRITE_SUCCESS = {"result": {"outcome": "success", "appointment_id": "apt-1"}}
 
 
 def _search_payload(hits):
@@ -132,12 +136,12 @@ def test_an_executed_write_tool_is_a_settled_fact_that_discharges_no_retrieval()
     entries were served, so the verdict stays ``unverified`` — the fact
     discharges the REPLACEMENT, never the grounding."""
     ledger = RetrievalLedger()
-    ledger.record("book_slot", {"result": {"outcome": "success", "appointment_id": "apt-1"}})
+    ledger.record("book_slot", WRITE_SUCCESS)
     assert ledger.entries == []
     assert ledger.successful_retrievals == 0
 
     pipeline, _ = _pipeline(judge_turns=(ModelTurn(content="never asked"),))
-    pipeline.record_tool_result("book_slot", {"result": {"outcome": "success", "appointment_id": "apt-1"}})
+    pipeline.record_tool_result("book_slot", WRITE_SUCCESS)
     verdict = asyncio.run(pipeline.finalize("Your appointment is booked and confirmed."))
 
     assert verdict.insufficient_required is False
@@ -150,11 +154,11 @@ def test_a_degraded_retrieval_still_fires_beside_a_settled_fact():
     fact discharges only the no-retrieval reason, never the degradation
     one (degraded beats grounded, and degraded beats settled)."""
     ledger = RetrievalLedger()
-    ledger.record("book_slot", {"result": {"outcome": "success", "appointment_id": "apt-1"}})
+    ledger.record("book_slot", WRITE_SUCCESS)
     ledger.record("search_knowledge", {"result": {"outcome": "degraded_availability", "hits": [LEGACY_HIT]}})
 
     pipeline, _ = _pipeline(judge_turns=(ModelTurn(content="never asked"),))
-    pipeline.record_tool_result("book_slot", {"result": {"outcome": "success", "appointment_id": "apt-1"}})
+    pipeline.record_tool_result("book_slot", WRITE_SUCCESS)
     pipeline.record_tool_result(
         "search_knowledge", {"result": {"outcome": "degraded_availability", "hits": [LEGACY_HIT]}}
     )

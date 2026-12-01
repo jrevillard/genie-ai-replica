@@ -25,10 +25,12 @@ Two checks, one pipeline, in a fixed order:
 * **Insufficiency and degradation — mechanical, decided before the judge.**
   The ledger also records what kind of retrieval actually ran: a SUCCESS
   outcome (successful retrieval), a ``degraded_availability`` outcome (the
-  capability ran degraded — partial availability, a fallback strategy), an
-  insufficiency outcome, an error envelope, or an unprepared-query answer.
-  When NO successful retrieval is recorded, or ANY retrieval ran degraded,
-  the response is an insufficiency response: the loop replaces the
+  capability ran degraded — partial availability, a fallback strategy), a
+  SETTLED FACT (a non-retrieval tool's executed dispatch — the resumed
+  segment's approved write), an insufficiency outcome, an error envelope, or
+  an unprepared-query answer. When NO successful retrieval is recorded AND no
+  settled fact was served, or ANY retrieval ran degraded, the response is an
+  insufficiency response: the loop replaces the
   drafted answer text with :data:`INSUFFICIENCY_RESPONSE` and the verdict
   carries ``insufficient_evidence: {required: true, reasons: [...]}`` —
   decided by the ledger's state at finalize, never by the model's own
@@ -160,6 +162,10 @@ class RetrievalLedger:
       ``degraded_availability`` (partial availability, a fallback
       strategy): any one of them makes the response an insufficiency
       response, never a confident answer, citations notwithstanding;
+    * ``settled_facts`` — the non-retrieval dispatches that succeeded (the
+      resumed segment's executed write): each discharges the
+      ``no_successful_retrieval`` reason — the answer can state the fact —
+      but cites nothing and never satisfies the grounding judge;
     * ``findings`` — the taint scan's injection attempts
       (:mod:`agent.taint`), recorded, content untouched.
     """
@@ -223,14 +229,9 @@ class RetrievalLedger:
         if len(self._entries) > before:
             self._successful_retrievals += 1
         elif _is_settled_fact(name, payload):
-            # A non-retrieval tool (the resumed segment's executed write —
-            # book_slot) succeeded: its result is a SETTLED FACT the run's
-            # answer can state. It cites nothing (no provenance exists), but
-            # it discharges the no_successful_retrieval reason — the gate
-            # must not replace a drafted answer about a settled fact with
-            # the standard message behind an honestly-empty RETRIEVAL
-            # ledger. An error envelope settles nothing (a refusal is not a
-            # fact); a degraded outcome is counted above and still fires.
+            # A success here is a settled fact — the contract (what counts,
+            # what it discharges, what it never satisfies) lives on
+            # _is_settled_fact.
             self._settled_facts += 1
 
     def record_finding(self, finding: dict) -> None:
@@ -265,17 +266,18 @@ def _hit_triples(result: dict) -> list[tuple[str, dict, float | None]]:
     return triples
 
 
-_RETRIEVAL_TOOLS = frozenset({"search_knowledge", "web_search", "read_source"})
+_HIT_TOOLS = frozenset({"search_knowledge", "web_search"})
+_RETRIEVAL_TOOLS = _HIT_TOOLS | {"read_source"}
 
 
 def _is_settled_fact(name: str, payload: dict) -> bool:
     """Whether one dispatched result is a SETTLED TOOL FACT: a non-retrieval
     tool (the executor tools — the resumed segment's approved write) whose
-    result envelope is a success and not a degradation. A retrieval tool's
-    dispatch is the ledger's own currency (its emptiness is exactly what the
-    no_successful_retrieval reason reads), an error envelope is a refusal —
-    a refusal settles nothing — and a degraded outcome is the degradation
-    counter's, which still fires."""
+    result envelope is a success that is not the degradation outcome. A
+    retrieval tool's dispatch is the ledger's own currency (its emptiness is
+    exactly what the no_successful_retrieval reason reads), an error
+    envelope is a refusal — a refusal settles nothing — and a degraded
+    outcome is the degradation counter's, which still fires."""
     if name in _RETRIEVAL_TOOLS:
         return False
     result = payload.get("result")
@@ -296,7 +298,7 @@ def retrieved_texts(name: str, payload: dict) -> list[tuple[str, dict, float | N
     result = payload.get("result")
     if not isinstance(result, dict):
         return []
-    if name in ("search_knowledge", "web_search"):
+    if name in _HIT_TOOLS:
         # The web results enter the SAME channel: the ledger's citation
         # candidates AND the taint scan's surface — one extraction, two
         # readers (the design's §4.5 identity: the ledger and the scan do
@@ -620,10 +622,11 @@ class VerificationPipeline:
         CHEAP and JUDGE-FREE: pure ledger reads, callable before the text
         events emit (the loop's time-to-first-chunk must not absorb the
         judge latency). ``required`` is true when NO retrieval grew the
-        citable entries (the answer can claim nothing served) OR any
-        retrieval ran degraded (a degraded run never delivers a confident
-        answer — even with valid citations). The reasons name the
-        mechanical facts; they are never the model's words.
+        citable entries AND no settled fact was served (the answer can
+        claim nothing served), OR any retrieval ran degraded (a degraded
+        run never delivers a confident answer — even with valid citations).
+        The reasons name the mechanical facts; they are never the model's
+        words.
         """
         reasons: list[str] = []
         if self.ledger.degradation_count:
@@ -694,19 +697,16 @@ class VerificationPipeline:
         # The insufficiency decision runs FIRST — before the judge, before
         # the grounded claim is surfaced (degraded beats grounded).
         # The judge is skipped on this path: the answer it would evaluate is
-        # not the delivered answer. (An empty ledger necessarily lands here:
-        # entries can only grow through a dispatch that would have counted
-        # as a successful retrieval, so empty entries ⇒ required.)
+        # not the delivered answer. (Required with empty entries UNLESS a
+        # settled fact was served — the fact discharges the reason and the
+        # run lands below, unverified.)
         insufficiency = self.insufficiency_decision()
         if insufficiency["required"]:
             # The delivered citations still ride the payload for diagnostics
             # (a degraded search may have surfaced valid passages), and the
             # mechanical validity check still classifies them — but the
             # verdict is unverified and the loop replaces the drafted text
-            # with the standard insufficiency response. (The settled-fact
-            # exception: an empty ledger can also hold a settled tool fact,
-            # which discharges the required flag — that case lands BELOW,
-            # unverified.)
+            # with the standard insufficiency response.
             validity = check_reference_validity(self.ledger.entries, self._authorized_repos)
             return self._verdict(
                 VERDICT_UNVERIFIED,

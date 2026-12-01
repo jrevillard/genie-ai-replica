@@ -53,3 +53,22 @@ uploads STAY for the gated E01/E02 legs that follow (W1's successors). The
 run-scoped observability objects and the chatqna env patch are restored at
 the END of the measurement campaign (the B/C legs reuse them). No run-scoped
 ghost left behind: the 11-24 orphan PVC is gone.
+
+## Post-signature state (2026-12-01, D-A executed)
+
+The registry re-signed on this basis (be982cb9f, signed_on 2026-12-01,
+M-4 → 17000); promotion ALLOWED; `signed-thresholds-2026-12-01.json`
+derived. The gated E01/E02 legs are CLEAR TO RUN against this lineage:
+`run_protocol.py assess --config B|C --set assessment-set-raw-2026-12-01.json
+--out-dir <fresh dir> --corpus-collection GRAPH_SOURCE --corpus-graph GRAPH
+--compute-fingerprint --security-graphs GRAPH_RESTRICTED_E01`.
+
+Wiring still owed before the legs (the venue's `agent-service` Service has
+EMPTY endpoints — no workload): re-apply `e02-verdict-2026-11-24/e02-verdict-agent.yaml`
+BUT re-pin the image to a CURRENT tmp build (the manifest's tag is an 11-24
+snapshot; the pipeline rebuilds tmp images per push — take the digest the
+latest prd pipeline built), plus the campaign's egress netpols; the
+run-scoped observability is ALREADY up (collector + vtsingle + chatqna
+ENABLE_OBSERVABILITY=1, baseline in /tmp/w1-before-chatqna-obs-env.txt).
+C's deadline: 300 s; the admission-lane cascade seen on 11-24 still applies
+(cancellation case holds the lane ~3 min).

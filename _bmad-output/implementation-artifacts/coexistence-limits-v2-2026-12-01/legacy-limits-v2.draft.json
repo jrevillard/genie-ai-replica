@@ -1,0 +1,93 @@
+{
+  "artifact": "coexistence-legacy-limits",
+  "version": "2.0.0",
+  "status": "agreed",
+  "criterion": "legacy non-regression under concurrent agentic load (NFR-3)",
+  "derived_utc": "2026-12-01",
+  "derived_by": "the 2026-12-01 party consensus (the 11-25 method re-run on the raw-identity basis)",
+  "method": "_bmad-output/implementation-artifacts/coexistence-limits-v2-2026-12-01/method-v2.md",
+  "supersedes": "_bmad-output/implementation-artifacts/coexistence-limits-draft-2026-11-25/legacy-limits.draft.json (its basis f82298c0… and its inherited M-4 15000 are superseded — refusal evidence)",
+  "corpus_fingerprint": "7e452c8df115f57feec122f080db52e43caaa58dd2f9154c601b49fe4451f72f",
+  "assessment_set_sha256": "f4a2f60ca87e8f221dbcef84b16d026f27101c82170d7a940ba8fc55f4573504",
+  "limits": {
+    "latency_median_ms": {
+      "operator": "<=",
+      "threshold": 12000
+    },
+    "latency_p95_ms": {
+      "operator": "<=",
+      "threshold": 17000
+    },
+    "latency_max_ms": {
+      "operator": "<=",
+      "threshold": 17000
+    },
+    "error_rate": {
+      "operator": "<=",
+      "threshold": 0.05
+    },
+    "availability": {
+      "operator": ">=",
+      "threshold": 0.95
+    }
+  },
+  "regression": {
+    "latency_median_ms": {
+      "max_delta": 3000
+    },
+    "latency_p95_ms": {
+      "max_delta": 3000
+    },
+    "latency_max_ms": {
+      "max_delta": 5200
+    },
+    "error_rate": {
+      "max_delta": 0.05
+    },
+    "availability": {
+      "max_delta": 0.05
+    }
+  },
+  "basis": [
+    {
+      "role": "final_a_raw_identity",
+      "artifact": "_bmad-output/implementation-artifacts/e01-rerun-2026-12-01/config-a.captured.json",
+      "n_ok": 60,
+      "median_ms": 6652.3,
+      "p95_ms": 9917.7,
+      "max_ms": 11893.3
+    },
+    {
+      "role": "final_a_2026_11_24",
+      "artifact": "_bmad-output/implementation-artifacts/e01-final-reference-2026-11-24/config-a.captured.json",
+      "n_ok": 60,
+      "median_ms": 5944.7,
+      "p95_ms": 8491.7,
+      "max_ms": 10512.5
+    },
+    {
+      "role": "reference_2118",
+      "artifact": "_bmad-output/implementation-artifacts/e01-run-2026-11-23-forge/config-a.captured.json",
+      "n_ok": 9,
+      "median_ms": 8931.7,
+      "p95_ms": 11443.2,
+      "max_ms": 11443.2
+    },
+    {
+      "role": "signed_m4",
+      "artifact": "tests/rag-benchmarks/protocol/thresholds.yaml",
+      "wall_ms_ceiling": 17000,
+      "agreed_on": "2026-12-01 (D-A)"
+    }
+  ],
+  "measured_new_basis": {
+    "n_ok": 60,
+    "error_rate": 0.0,
+    "availability": 1.0
+  },
+  "agreement": {
+    "agreed_on": "2026-12-01",
+    "how": "the operator delegated the act: \"obtient un consensus, tu es autonome\" — the party roundtable reached the consensus recorded in _bmad/output/.memlog.md and this flip records it",
+    "method": "_bmad-output/implementation-artifacts/coexistence-limits-v2-2026-12-01/method-v2.md"
+  }
+}

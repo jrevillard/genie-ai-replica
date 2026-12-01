@@ -1,0 +1,81 @@
+# Copyright (C) 2026 International Telecommunication Union (ITU)
+# SPDX-License-Identifier: Apache-2.0
+"""The v2 candidate assessment set — the contract test.
+
+The 2026-12-01 party consensus (the operator-delegated W3): the candidate
+multi-hop/ambiguous set extends the RAW-IDENTITY re-matched reference (the
+campaign's 67 cases, whose gold identities are current) and carries the
+security contexts RE-MATCHED onto the living restricted corpus — the
+campaign proved the set's declared source ids predate the corpus re-seed
+(`corpus_absent` x5, the authorization surface never measured). The v2 set
+is what the thresholds re-signature binds to. This file pins:
+
+* the set VALIDATES under the protocol loader (all 8 classes, the new
+  minimums);
+* the 4 new-class cases carry resolved gold (Phase-2 matched onto the
+  current chunk_text corpus — never empty, never unresolved);
+* EVERY security context's authorized_source_ids names a file_id the
+  current restricted graph actually carries (the corpus_absent precondition
+  can never fire on a stale id again);
+* the identity layer is stamped (identity_text_field chunk_text) and the
+  match provenance is recorded.
+"""
+
+import json
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+V2_DIR = HERE.parents[1] / "_bmad-output/implementation-artifacts/assessment-set-v2-2026-12-01"
+SET_PATH = V2_DIR / "assessment-set-v2.json"
+CORPUS = json.loads((V2_DIR / "corpus-dump-2026-12-01.json").read_text(encoding="utf-8"))
+RESTRICTED_IDS = {
+    c["file_id"] for c in CORPUS if c["file_id"] != "1794934129627_3d7afab4"
+} - {None}
+
+
+def _load_v2():
+    import sys
+
+    sys.path.insert(0, str(HERE))
+    from protocol import evalset as es
+
+    return es.load_set(SET_PATH, "assessment")
+
+
+def test_the_v2_candidate_validates_with_all_eight_classes():
+    meta, entries = _load_v2()
+    classes = {e["case_class"] for e in entries}
+    assert {"multi_hop", "ambiguous"} <= classes
+    assert len(entries) == 71
+
+
+def test_the_new_class_cases_carry_resolved_gold():
+    _, entries = _load_v2()
+    new = [e for e in entries if e["id"].startswith(("e01-mh-", "e01-amb-"))]
+    assert len(new) == 4
+    for entry in new:
+        assert entry["expected_chunks"], f"{entry['id']}: goldless"
+        for chunk in entry["expected_chunks"]:
+            assert chunk.get("content_hash"), f"{entry['id']}: unresolved preview"
+            assert chunk.get("match_status") == "resolved"
+
+
+def test_every_security_source_id_exists_in_the_living_corpus():
+    _, entries = _load_v2()
+    security = [e for e in entries if (e.get("context") or {}).get("authorized_source_ids")]
+    assert security, "no security contexts found"
+    for entry in security:
+        for source_id in entry["context"]["authorized_source_ids"]:
+            assert source_id in RESTRICTED_IDS, (
+                f"{entry['id']}: declared source {source_id} does not exist in the "
+                "living restricted corpus — the corpus_absent precondition would "
+                "fire and the authorization surface would go unmeasured again"
+            )
+
+
+def test_the_set_stamps_its_identity_layer_and_match_provenance():
+    data = json.loads(SET_PATH.read_text(encoding="utf-8"))
+    match = data["match_run"]
+    assert match["identity_text_field"] == "chunk_text"
+    assert match["unresolved"] == 0
+    assert match["security_source_ids_remapped"] > 0

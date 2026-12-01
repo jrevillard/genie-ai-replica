@@ -217,6 +217,33 @@ describe('repoOkfService', () => {
     });
   });
 
+  describe('dedup (#2232)', () => {
+    it('POSTs the analyze start with no /api prefix, silent', async () => {
+      mockPost.mockResolvedValue({ data: { job_id: 'dd1', status: 'running' } });
+      const res = await repoOkfService.dedupAnalyze('r-1');
+      const [url, body, config] = mockPost.mock.calls[0];
+      expect(url).toBe('/okf/repos/r-1/concepts/dedup/analyze');
+      expect(body).toEqual({});
+      expect(config.silent).toBe(true);
+      expect(res).toMatchObject({ job_id: 'dd1' });
+    });
+
+    it('GETs the poll url with the encoded job id', async () => {
+      mockGet.mockResolvedValue({ data: { status: 'done', result: {} } });
+      const res = await repoOkfService.dedupPoll('r-1', 'dd 9');
+      expect(mockGet.mock.calls[0][0]).toBe('/okf/repos/r-1/concepts/dedup/analyze/dd%209');
+      expect(res).toMatchObject({ status: 'done' });
+    });
+
+    it('POSTs the prune selection', async () => {
+      mockPost.mockResolvedValue({ data: { ok: true } });
+      await repoOkfService.dedupPrune('r-1', { group: ['k', 'd1'], keeper: 'k', prune: ['d1'] });
+      const [url, body] = mockPost.mock.calls[0];
+      expect(url).toBe('/okf/repos/r-1/concepts/dedup/prune');
+      expect(body).toEqual({ group: ['k', 'd1'], keeper: 'k', prune: ['d1'] });
+    });
+  });
+
   describe('clone', () => {
     it('POSTs /okf/repos/:id/clone (no /api prefix)', async () => {
       mockPost.mockResolvedValue({ data: { repo_id: 'r-7' } });

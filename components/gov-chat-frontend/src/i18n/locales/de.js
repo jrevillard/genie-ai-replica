@@ -2062,6 +2062,25 @@ export default {
         scanning: 'Scannen…',
         title: 'Autokorrektur (nur Frontmatter)'
       },
+      dedup: {
+        button: 'Dubletten finden',
+        title: 'Doppelte Konzepte finden',
+        scanning: 'Das Repository wird nach Dubletten durchsucht…',
+        empty: 'Keine Dublettengruppen gefunden.',
+        partial:
+          'Der Ähnlichkeitsvergleich hat das Vergleichslimit erreicht — diese Gruppen können unvollständig sein.',
+        exact: 'Exakte Dublette',
+        near: 'Nahe Dublette',
+        keeper: 'Behalten',
+        skip: 'Diese Gruppe überspringen',
+        skipped: 'Übersprungen — klicken zum Einbeziehen',
+        expand: 'Texte vergleichen',
+        collapse: 'Einklappen',
+        loadingBody: 'Wird geladen…',
+        willPrune: 'Konzept(e) zum Entfernen ausgewählt',
+        prune: 'Auswahl entfernen',
+        failed: 'Der Vorgang ist fehlgeschlagen — bitte erneut versuchen.'
+      },
       concepts: {
         originTip: 'Wie dieses Konzept kuratiert wurde',
         add: 'Konzept hinzufügen',
@@ -3664,7 +3683,9 @@ export default {
         reposList: 'Repositorien werden geladen',
         links: 'Links werden geladen',
         ragas: 'Benchmark wird erzeugt',
-        topicLinkStart: 'Themenverknüpfung wird gestartet'
+        topicLinkStart: 'Themenverknüpfung wird gestartet',
+        dedupAnalyze: 'Suche nach Dubletten',
+        dedupPrune: 'Entferne doppelte Konzepte'
       }
     },
     ragas: {

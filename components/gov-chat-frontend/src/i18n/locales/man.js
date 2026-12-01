@@ -2019,6 +2019,24 @@ export default {
         scanning: 'Scan…',
         title: 'Make-kōjim̦we (frontmatter wōt)'
       },
+      dedup: {
+        button: 'Šiŋmaa kaŋ zeewoo',
+        title: 'Konsepti zeera kaŋ šiŋmaa',
+        scanning: 'Šiŋmaa kaŋ zeera ra ga kaaw…',
+        empty: 'Zeera hanse šiŋmaa ra.',
+        partial: 'Zeera kaŋ šiŋmaa ga duu kalkam žen — woo ga boori.',
+        exact: 'Zeero tanaofanana',
+        near: 'Zeero kaŋ ga nda šiŋmaa',
+        keeper: 'Šiŋmaa ga tee',
+        skip: 'Hanfuna woo maarga',
+        skipped: 'Maarga — nda koyne ka þi',
+        expand: 'Boru yeeti',
+        collapse: 'Dob',
+        loadingBody: 'Ga hari kaŋ…',
+        willPrune: 'konsepti izni ga kaŋ baa',
+        prune: 'Izni baa',
+        failed: 'Kaaw ga ben — ceeci kaa.'
+      },
       concepts: {
         originTip: 'Ewi wāween kar kōm̦m̦an kōm̦m̦an in',
         add: 'Miroo kuta',
@@ -3565,7 +3583,9 @@ export default {
         reposList: 'A ka repositoriw looti...',
         links: 'A ka linkolu looti...',
         ragas: 'A ka benchmark daa...',
-        topicLinkStart: 'A ka maw linkoo daa...'
+        topicLinkStart: 'A ka maw linkoo daa...',
+        dedupAnalyze: 'Ga šiŋmaa konsepti zeera',
+        dedupPrune: 'Ga baa konsepti zeera'
       }
     },
     ragas: {

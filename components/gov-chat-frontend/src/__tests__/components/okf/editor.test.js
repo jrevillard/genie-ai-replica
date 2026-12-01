@@ -312,6 +312,132 @@ describe('OkfConceptEditor', () => {
 });
 
 const OkfResplitModal = require('@/components/okf/editor/ResplitModal.vue').default;
+const OkfDedupPanel = require('@/components/okf/editor/DedupPanel.vue').default;
+
+describe('OkfDedupPanel (#2232 — detect, preview, prune before publish)', () => {
+  const RESULT = {
+    ok: true,
+    near_dup_complete: true,
+    groups: [
+      {
+        keeper: 'page-a',
+        signal: 'exact',
+        members: [
+          { concept_id: 'page-a', title: 'Page A', body_len: 500 },
+          { concept_id: 'page-a-copy', title: 'Page A (copy)', body_len: 500 }
+        ]
+      },
+      {
+        keeper: 'guide-x',
+        signal: 'near',
+        members: [
+          { concept_id: 'guide-x', title: 'Guide X', body_len: 900 },
+          { concept_id: 'guide-x-old', title: 'Guide X old', body_len: 890 },
+          { concept_id: 'guide-x-2', title: 'Guide X 2', body_len: 905 }
+        ]
+      }
+    ]
+  };
+
+  function panelStore(dispatchResults) {
+    const store = fakeStore();
+    let i = 0;
+    store.dispatch = (type, payload) => {
+      store.dispatched.push({ type, payload });
+      const res = dispatchResults[type];
+      if (typeof res === 'function') return res(i++, payload);
+      return res;
+    };
+    return store;
+  }
+
+  it('scans on open and renders the groups with the suggested keeper pre-marked', async () => {
+    const store = panelStore({ 'okf/dedupAnalyze': RESULT });
+    const wrapper = mountWith(OkfDedupPanel, store, { visible: true, repoId: 'r-1' }, { teleport: true });
+    await new Promise((r) => setTimeout(r, 0));
+    await wrapper.vm.$nextTick();
+    const groups = wrapper.findAll('[data-test-id^="okf-dedup-group-"]');
+    expect(groups).toHaveLength(2);
+    // every non-keeper member arrives PRE-CHECKED (the prune defaults)
+    expect(wrapper.vm.selected).toEqual([['page-a-copy'], ['guide-x-old', 'guide-x-2']]);
+    expect(wrapper.vm.totalPrune).toBe(3);
+  });
+
+  it('the keeper checkbox is disabled — the keeper never prunes', async () => {
+    const store = panelStore({ 'okf/dedupAnalyze': RESULT });
+    const wrapper = mountWith(OkfDedupPanel, store, { visible: true, repoId: 'r-1' }, { teleport: true });
+    // a macrotask first: start()'s await chain must drain before the render
+    await new Promise((r) => setTimeout(r, 0));
+    await wrapper.vm.$nextTick();
+    const cb = wrapper.find('[data-test-id="okf-dedup-check-0-page-a"]');
+    expect(cb.attributes('disabled')).toBeDefined();
+  });
+
+  it('skipping a group removes it from the prune count', async () => {
+    const store = panelStore({ 'okf/dedupAnalyze': RESULT });
+    const wrapper = mountWith(OkfDedupPanel, store, { visible: true, repoId: 'r-1' }, { teleport: true });
+    // a macrotask first: start()'s await chain must drain before the render
+    await new Promise((r) => setTimeout(r, 0));
+    await wrapper.vm.$nextTick();
+    wrapper.vm.toggleSkip(0);
+    await wrapper.vm.$nextTick();
+    expect(wrapper.vm.totalPrune).toBe(2);
+  });
+
+  it('confirm prunes ONE dispatch per group with the selection', async () => {
+    const store = panelStore({
+      'okf/dedupAnalyze': RESULT,
+      'okf/dedupPrune': { ok: true }
+    });
+    const wrapper = mountWith(OkfDedupPanel, store, { visible: true, repoId: 'r-1' }, { teleport: true });
+    // a macrotask first: start()'s await chain must drain before the render
+    await new Promise((r) => setTimeout(r, 0));
+    await wrapper.vm.$nextTick();
+    await wrapper.vm.doPrune();
+    await wrapper.vm.$nextTick();
+    const prunes = store.dispatched.filter((d) => d.type === 'okf/dedupPrune');
+    expect(prunes).toHaveLength(2);
+    expect(prunes[0].payload).toMatchObject({ repoId: 'r-1', keeper: 'page-a', prune: ['page-a-copy'] });
+    expect(prunes[1].payload.keeper).toBe('guide-x');
+    expect(wrapper.emitted('done')).toHaveLength(1);
+    expect(wrapper.emitted('close')).toHaveLength(1);
+  });
+
+  it('a prune refusal surfaces the message and keeps the panel open', async () => {
+    const store = panelStore({
+      'okf/dedupAnalyze': RESULT,
+      'okf/dedupPrune': { ok: false, message: 'the repo is serving' }
+    });
+    const wrapper = mountWith(OkfDedupPanel, store, { visible: true, repoId: 'r-1' }, { teleport: true });
+    // a macrotask first: start()'s await chain must drain before the render
+    await new Promise((r) => setTimeout(r, 0));
+    await wrapper.vm.$nextTick();
+    await wrapper.vm.doPrune();
+    await wrapper.vm.$nextTick();
+    expect(wrapper.vm.error).toBe('the repo is serving');
+    expect(wrapper.emitted('done')).toBeUndefined();
+  });
+
+  it('a partial near-dup scan says so', async () => {
+    const store = panelStore({ 'okf/dedupAnalyze': { ...RESULT, near_dup_complete: false, cap: 20000 } });
+    const wrapper = mountWith(OkfDedupPanel, store, { visible: true, repoId: 'r-1' }, { teleport: true });
+    // a macrotask first: start()'s await chain must drain before the render
+    await new Promise((r) => setTimeout(r, 0));
+    await wrapper.vm.$nextTick();
+    expect(wrapper.vm.nearDupComplete).toBe(false);
+    const banner = wrapper.find('[data-test-id="okf-dedup-partial"]');
+    expect(banner.exists()).toBe(true);
+  });
+
+  it('an empty repo renders the honest empty line', async () => {
+    const store = panelStore({ 'okf/dedupAnalyze': { ...RESULT, groups: [] } });
+    const wrapper = mountWith(OkfDedupPanel, store, { visible: true, repoId: 'r-1' }, { teleport: true });
+    // a macrotask first: start()'s await chain must drain before the render
+    await new Promise((r) => setTimeout(r, 0));
+    await wrapper.vm.$nextTick();
+    expect(wrapper.find('[data-test-id="okf-dedup-empty"]').exists()).toBe(true);
+  });
+});
 
 describe('OkfResplitModal', () => {
   it('renders three modes with C disabled', () => {
@@ -894,3 +1020,7 @@ describe('OkfRepoEditorShell — the crawl-seed render gate (baseline F-1)', () 
     wrapper.unmount();
   });
 });
+
+('use strict');
+
+('use strict');

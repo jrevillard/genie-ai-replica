@@ -2054,6 +2054,24 @@ export default {
         scanning: 'Scanning…',
         title: 'Tokiso e iketsang (frontmatter feela)'
       },
+      dedup: {
+        button: 'Batla dikgatiso',
+        title: 'Batla maemo a tša mabapi',
+        scanning: 'E batla ditshebedi tša mabapi…',
+        empty: 'Ga ho honoa dihlopha tša mabapi.',
+        partial: 'Sekolo sa ho fana ka mabapi se fihlile moeling wa ho bapisa — dihlopha tše di ka ba tša karolo.',
+        exact: 'E tšoanang ka ho tlala',
+        near: 'E tšoanang ka ho bona',
+        keeper: 'E bolokileng',
+        skip: 'Tlohela sehlopha se',
+        skipped: 'Se tlohetse — tobetsa ho kenyelletsa',
+        expand: 'Bapisa mongolo',
+        collapse: 'Koahela',
+        loadingBody: 'E ja…',
+        willPrune: 'maemo a kgethilweng ho tlosa',
+        prune: 'Tlosa e kgethilweng',
+        failed: 'Mosebetsi o hlolehile — leka hape.'
+      },
       concepts: {
         originTip: 'Kamoo mohopolo ona o hlophisitsoeng kateng',
         add: 'Kenya maikutlo',
@@ -3636,7 +3654,9 @@ export default {
         reposList: 'Ho kenya li-repositories',
         links: 'Ho kenya lihokelo',
         ragas: 'Ho etsa benchmark',
-        topicLinkStart: 'Ho qala ho hokahanya lihlooho'
+        topicLinkStart: 'Ho qala ho hokahanya lihlooho',
+        dedupAnalyze: 'E batla maemo a mabapi',
+        dedupPrune: 'E tlosa maemo a mabapi'
       }
     },
     ragas: {

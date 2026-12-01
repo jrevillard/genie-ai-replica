@@ -2048,6 +2048,24 @@ export default {
         scanning: 'Memindai…',
         title: 'Koreksi otomatis (khusus frontmatter)'
       },
+      dedup: {
+        button: 'Cari duplikat',
+        title: 'Cari konsep duplikat',
+        scanning: 'Memindai repositori untuk duplikat…',
+        empty: 'Tidak ada kelompok duplikat.',
+        partial: 'Pemindaian kemiripan mencapai batas perbandingannya — kelompok ini mungkin tidak lengkap.',
+        exact: 'Duplikat persis',
+        near: 'Duplikat mirip',
+        keeper: 'Yang disimpan',
+        skip: 'Lewati kelompok ini',
+        skipped: 'Dilewati — klik untuk menyertakan',
+        expand: 'Bandingkan isi',
+        collapse: 'Tutup',
+        loadingBody: 'Memuat…',
+        willPrune: 'konsep dipilih untuk dihapus',
+        prune: 'Hapus pilihan',
+        failed: 'Operasi gagal — coba lagi.'
+      },
       concepts: {
         originTip: 'Bagaimana konsep ini dikurasi',
         add: 'Tambah konsep',
@@ -3615,7 +3633,9 @@ export default {
         reposList: 'Memuat repositori',
         links: 'Memuat tautan',
         ragas: 'Menghasilkan benchmark',
-        topicLinkStart: 'Memulai penautan topik'
+        topicLinkStart: 'Memulai penautan topik',
+        dedupAnalyze: 'Memindai konsep duplikat',
+        dedupPrune: 'Menghapus konsep duplikat'
       }
     },
     ragas: {

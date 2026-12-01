@@ -2064,6 +2064,24 @@ export default {
         scanning: 'Analyse…',
         title: 'Correction automatique (frontmatter uniquement)'
       },
+      dedup: {
+        button: 'Chercher les doublons',
+        title: 'Chercher les concepts en doublon',
+        scanning: 'Analyse du dépôt à la recherche de doublons…',
+        empty: 'Aucun groupe de doublons trouvé.',
+        partial: "L'analyse de similarité a atteint sa limite de comparaisons — ces groupes peuvent être partiels.",
+        exact: 'Doublon exact',
+        near: 'Doublon proche',
+        keeper: 'Conservé',
+        skip: 'Ignorer ce groupe',
+        skipped: 'Ignoré — cliquer pour inclure',
+        expand: 'Comparer les textes',
+        collapse: 'Replier',
+        loadingBody: 'Chargement…',
+        willPrune: 'concept(s) sélectionnés pour suppression',
+        prune: 'Supprimer la sélection',
+        failed: "L'opération a échoué — réessayez."
+      },
       concepts: {
         originTip: "Comment ce concept a fait l'objet d'une curation",
         add: 'Ajouter un concept',
@@ -3651,7 +3669,9 @@ export default {
         reposList: 'Chargement des dépôts',
         links: 'Chargement des liens',
         ragas: 'Génération du benchmark',
-        topicLinkStart: 'Démarrage de la liaison des sujets'
+        topicLinkStart: 'Démarrage de la liaison des sujets',
+        dedupAnalyze: 'Recherche de concepts en doublon',
+        dedupPrune: 'Suppression des concepts en doublon'
       }
     },
     ragas: {

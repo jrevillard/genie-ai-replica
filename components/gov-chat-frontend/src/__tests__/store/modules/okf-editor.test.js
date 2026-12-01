@@ -22,6 +22,9 @@ const mockResplit = jest.fn();
 const mockAutocorrect = jest.fn();
 const mockSplitConcept = jest.fn();
 const mockSplitPreview = jest.fn();
+const mockDedupAnalyze = jest.fn();
+const mockDedupPoll = jest.fn();
+const mockDedupPrune = jest.fn();
 
 jest.mock('@/services/conceptService', () => ({
   __esModule: true,
@@ -40,6 +43,9 @@ jest.mock('@/services/repoOkfService', () => ({
     resplit: (...a) => mockResplit(...a),
     splitConcept: (...a) => mockSplitConcept(...a),
     splitPreview: (...a) => mockSplitPreview(...a),
+    dedupAnalyze: (...a) => mockDedupAnalyze(...a),
+    dedupPoll: (...a) => mockDedupPoll(...a),
+    dedupPrune: (...a) => mockDedupPrune(...a),
     autocorrect: (...a) => mockAutocorrect(...a),
     list: (...a) => mockList(...a),
     get: (...a) => mockGet(...a),
@@ -403,6 +409,69 @@ describe('okf store — editor actions (Story #978)', () => {
       const result = await store.dispatch('okf/splitConcept', { repoId: 'r-1' });
       expect(result).toMatchObject({ ok: false, code: 'VALIDATION_ERROR' });
       expect(mockSplitConcept).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('dedupAnalyze + dedupPrune (#2232)', () => {
+    it('polls a running job to done and answers the result envelope', async () => {
+      mockDedupAnalyze.mockResolvedValue({ job_id: 'dd1', status: 'running' });
+      mockDedupPoll
+        .mockResolvedValueOnce({ job_id: 'dd1', status: 'running', progress: { phase: 'load' } })
+        .mockResolvedValueOnce({
+          job_id: 'dd1',
+          status: 'done',
+          result: { groups: [{ keeper: 'k', members: [] }], near_dup_complete: true }
+        });
+      const store = buildStore();
+      const result = await store.dispatch('okf/dedupAnalyze', { repoId: 'r-1' });
+      expect(result).toMatchObject({ ok: true, near_dup_complete: true });
+      expect(mockDedupPoll).toHaveBeenCalledWith('r-1', 'dd1');
+    });
+
+    it('surfaces a failed job without throwing', async () => {
+      mockDedupAnalyze.mockResolvedValue({ job_id: 'dd2', status: 'running' });
+      mockDedupPoll.mockResolvedValue({ job_id: 'dd2', status: 'error', error: 'boom' });
+      const store = buildStore();
+      const result = await store.dispatch('okf/dedupAnalyze', { repoId: 'r-1' });
+      expect(result).toMatchObject({ ok: false, code: 'DEDUP_FAILED', message: 'boom' });
+    });
+
+    it('a cache-hit job answers done on the first poll', async () => {
+      mockDedupAnalyze.mockResolvedValue({ job_id: 'dd3', status: 'done', cached: true, result: { groups: [] } });
+      const store = buildStore();
+      const result = await store.dispatch('okf/dedupAnalyze', { repoId: 'r-1' });
+      expect(result).toMatchObject({ ok: true, cached: true });
+      expect(mockDedupPoll).not.toHaveBeenCalled();
+    });
+
+    it('prunes and refreshes the rail; a refusal carries the server code', async () => {
+      mockDedupPrune.mockResolvedValueOnce({ ok: true, keeper: 'k', pruned: ['d1'] });
+      mockListForRepo.mockResolvedValueOnce(CONCEPTS);
+      const store = buildStore();
+      const out = await store.dispatch('okf/dedupPrune', {
+        repoId: 'r-1',
+        group: ['k', 'd1'],
+        keeper: 'k',
+        prune: ['d1']
+      });
+      expect(out).toMatchObject({ ok: true });
+      expect(mockListForRepo).toHaveBeenCalled();
+      mockDedupPrune.mockRejectedValueOnce({
+        status: 400,
+        data: { error: 'VALIDATION_ERROR', message: 'prune list must be group members' },
+        message: 'prune list must be group members'
+      });
+      const refused = await store.dispatch('okf/dedupPrune', {
+        repoId: 'r-1',
+        group: ['k'],
+        keeper: 'k',
+        prune: ['x']
+      });
+      expect(refused).toMatchObject({
+        ok: false,
+        code: 'VALIDATION_ERROR',
+        message: 'prune list must be group members'
+      });
     });
   });
 

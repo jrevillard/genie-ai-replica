@@ -2150,7 +2150,9 @@ export default {
         reposList: 'Loading repositories',
         links: 'Loading links',
         ragas: 'Generating benchmark',
-        topicLinkStart: 'Starting topic linking'
+        topicLinkStart: 'Starting topic linking',
+        dedupAnalyze: 'Scanning for duplicate concepts',
+        dedupPrune: 'Removing duplicate concepts'
       }
     },
     ragas: {
@@ -2973,6 +2975,24 @@ export default {
         done: '{n} source(s) queued — topics land in the tree as conversions complete ({t} topics now).',
         failed: 'A conversion failed — check the logs; the rest may still have queued.',
         landed: 'Conversions complete — {t} topics now in the tree.'
+      },
+      dedup: {
+        button: 'Find duplicates',
+        title: 'Find duplicate concepts',
+        scanning: 'Scanning the repository for duplicates…',
+        empty: 'No duplicate groups found.',
+        partial: 'The near-duplicate scan hit its comparison cap — these groups may be partial.',
+        exact: 'Exact duplicate',
+        near: 'Near duplicate',
+        keeper: 'Keeper',
+        skip: 'Skip this group',
+        skipped: 'Skipped — click to include',
+        expand: 'Compare bodies',
+        collapse: 'Collapse',
+        loadingBody: 'Loading…',
+        willPrune: 'concept(s) selected for removal',
+        prune: 'Prune selected',
+        failed: 'The operation failed — try again.'
       },
       concepts: {
         originTip: 'How this concept was curated',

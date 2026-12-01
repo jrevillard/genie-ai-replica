@@ -78,6 +78,16 @@ class PipelineResume:
 class PipelineDriver:
     """The runtime-port face of one pipeline."""
 
+    # The pipeline's answer is its declared final step's output — the driver
+    # delivers what the steps produced (the errand's confirm verdict, a TOOL
+    # fact), never a drafted RAG answer. The insufficiency gate in
+    # governed_run skips on this flag — the full rationale (a resumed
+    # segment's ledger holds no citable RETRIEVALS, and the gate must not
+    # swallow the settled fact behind the standard message) lives at the
+    # consumer. The verdict still rides the delivered text — unverified on
+    # the empty ledger, the honest marking.
+    delivers_declared_output = True
+
     def __init__(self, pipeline: PipelineSpec, executors: dict, resume: PipelineResume | None = None) -> None:
         self._pipeline = pipeline
         self._executors = executors

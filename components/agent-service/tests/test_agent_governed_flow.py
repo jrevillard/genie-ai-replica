@@ -34,7 +34,7 @@ from agent.events import EventEmitter
 from agent.governance import governed_run
 from agent.loop import AgentLoop
 from agent.registry import ToolDefinition, build_registry
-from agent.runtime import OUTCOME_PAUSED, build_run_inputs
+from agent.runtime import OUTCOME_PAUSED, RunResult, build_run_inputs
 from agent.verification import (
     INSUFFICIENCY_RESPONSE,
     REASON_DEGRADED_RETRIEVAL,
@@ -118,6 +118,69 @@ def test_no_retrieval_run_delivers_the_standard_message_not_the_draft():
     assert verdict["judge"] == {"ran": False, "outcome": "skipped", "verdict": None}
     # Insufficiency is a successful answer type: unverified, never marked.
     assert verdict["marking"] == {"required": False, "reason": None}
+
+
+class _PipelineShapedRuntime:
+    """A runtime that carries the pipeline's declared-output shape: the
+    answer it returns is the pipeline's own final step's product (the
+    errand's confirm verdict — a TOOL fact), not a drafted RAG answer."""
+
+    runtime_id = "pipeline:errand"
+    delivers_declared_output = True
+
+    async def run(self, inputs):
+        # The delivery events belong to governed_run (the core emits what it
+        # decided to deliver); the runtime returns its product only.
+        return RunResult.from_monitor(
+            inputs.monitor, "answered", final_text='{"booked": true, "appointment_id": "s1"}', error=None
+        )
+
+
+def test_a_pipeline_runtime_delivers_its_declared_output_past_the_gate():
+    """The mechanical insufficiency gate is the SIMPLE run's rule: a drafted
+    answer that no served evidence supports is replaced. A pipeline runtime
+    DELIVERS ITS DECLARED OUTPUT — the resumed errand segment executes write
+    tools and retrieves nothing, so its ledger is honestly empty, and the
+    gate must not swallow the confirm verdict behind the standard message
+    (the venue round-trip's live red: the booking settled, the answer read
+    as an abstention). The verdict still marks what the ledger knows —
+    unverified, the reasons recorded — verification degrades, it never
+    fabricates grounding."""
+    port = AgentFakePort(
+        search_result=canned_search_result(outcome=OutcomeCode.INSUFFICIENT_EVIDENCE, hits=()),
+        read_result=_insufficient_read(),
+    )
+    loop, collector, _, _ = _governed_loop(
+        _script(), port, authorized_repos=AUTHORIZED_REPOS, runtime=_PipelineShapedRuntime()
+    )
+
+    result = asyncio.run(loop.run("q"))
+
+    assert result.outcome == "answered"
+    content = _delivered_text(collector)
+    assert content == ['{"booked": true, "appointment_id": "s1"}']
+    assert result.final_text == '{"booked": true, "appointment_id": "s1"}'
+    assert INSUFFICIENCY_RESPONSE not in content
+    verdict = _verdict_payload(collector)
+    assert verdict["grounding_status"] == VERDICT_UNVERIFIED
+    assert verdict["insufficient_evidence"] == {
+        "required": True,
+        "reasons": [REASON_NO_SUCCESSFUL_RETRIEVAL],
+    }
+    # The bypass never silences verification: the delivered text is marked
+    # like the simple run's insufficiency — a successful answer type,
+    # unverified, never marked.
+    assert verdict["marking"] == {"required": False, "reason": None}
+
+
+def test_the_real_pipeline_driver_declares_its_output_delivery():
+    """The governance gate reads the runtime's declaration — the real
+    driver the orchestrator wires for every pipeline run must carry it,
+    or the resumed errand's verdict swallows again behind the standard
+    message."""
+    from pipelines.driver import PipelineDriver
+
+    assert getattr(PipelineDriver, "delivers_declared_output", False) is True
 
 
 def test_every_search_insufficient_and_errors_yields_the_no_retrieval_reason():

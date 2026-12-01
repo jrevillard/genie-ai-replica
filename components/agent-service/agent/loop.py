@@ -78,6 +78,11 @@ class AgentLoop:
     same one (it reads it from here), and a record join across the two
     evidence streams must not miss."""
 
+    delivers_declared_output = False
+    """The loop's answer is a MODEL DRAFT — the evidence ledger must support
+    it, and the insufficiency gate owns it (an empty or degraded ledger
+    replaces the draft with the standard message)."""
+
     async def run(self, inputs: RunInputs) -> RunResult:
         """Drive one run to its terminal outcome; cancellation propagates."""
         messages = [

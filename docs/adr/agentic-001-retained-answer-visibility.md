@@ -1,6 +1,6 @@
 # ADR agentic-001: Earlier answers stay visible after their source is revoked
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-01 — worked through the design sessions and slice reviews; proven on the venue: the pause round-trip E2E green on the k3s stack)
 - **Date**: 2026-11-20
 - **Decision owners**: GENIE.AI engineering (operator accepts at merge)
 - **Binds**: FR-28 (retained data), PRD §4.1 persistence scope, spine AD-4 (executor enforcement), AD-12 (no new persistence)

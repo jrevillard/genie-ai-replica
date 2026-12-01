@@ -1,6 +1,6 @@
 # ADR agentic-009: The core knows nothing of the outside — identifiers are opaque tokens
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-01 — worked through the design sessions and slice reviews; proven on the venue: the pause round-trip E2E green on the k3s stack)
 - **Date**: 2026-11-26
 - **Decision owners**: GENIE.AI engineering (operator accepts at merge)
 - **Binds**: FR-28 (retained data), ADR agentic-004 (runtime port governance by construction), ADR agentic-005 (tool sources and MCP consumption), the architecture spine's hexagonal rule, the S1 slice's dependency rules (C, R1–R3, T, L1, L2)

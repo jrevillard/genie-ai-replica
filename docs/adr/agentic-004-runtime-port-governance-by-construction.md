@@ -1,6 +1,6 @@
 # ADR agentic-004: The runtime port — governance travels in the given objects
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-01 — worked through the design sessions and slice reviews; proven on the venue: the pause round-trip E2E green on the k3s stack)
 - **Date**: 2026-11-25
 - **Decision owners**: GENIE.AI engineering (operator accepts at merge)
 - **Binds**: spine AD-5 (runtime seam), AD-6 (two-level budget ownership), AD-7 (judged

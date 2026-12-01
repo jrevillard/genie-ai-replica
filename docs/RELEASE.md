@@ -53,9 +53,11 @@ See [Section 5 — Pre-releases](#5-pre-releases).
 
 ### What Gets Versioned
 
-The **only deliverable** is the set of Docker images. Each Git tag produces
-15 Docker images tagged with the version number in the
-[GitLab Container Registry](https://opensource.unicc.org/un/itu/genie-ai/container_registry).
+The deliverables are the set of Docker images and the SBOM bundle. Each Git
+tag produces 18 Docker images tagged with the version number in the
+[GitLab Container Registry](https://opensource.unicc.org/un/itu/genie-ai/container_registry). The same tag also publishes the SBOM bundle
+(`genie-ai-sbom-vX.Y.Z.tar.gz` and its `.sha256`) as a generic package that
+does not expire, linked from the GitLab Release.
 
 Component-level versions in `package.json`, `pyproject.toml`, and `pubspec.yaml` are
 **informational only** — nothing is published to npm, PyPI, or pub.dev.
@@ -293,11 +295,11 @@ Pushing the tag triggers the full CI pipeline:
 ```
 git tag push
   → lint + test + config (includes changelog validation)
-  → build (15 images, tmp/ namespace)
+  → build (18 images, tmp/ namespace)
   → scan (Trivy + Syft SBOM)
   → e2e (skipped for tag pipelines)
   → promote (tmp/ → stable namespace, tags: v2.1.0 + latest)
-  → release (GitLab Release created from changelog)
+  → release (GitLab Release created from changelog; SBOM bundle published and linked)
 ```
 
 Docker tag summary:
@@ -316,10 +318,14 @@ Docker tag summary:
 
 2. **Verify Docker images** in the
    [Container Registry](https://opensource.unicc.org/un/itu/genie-ai/container_registry).
-   All 15 images should have the `v2.1.0` tag.
+   All 18 images should have the `v2.1.0` tag — and the dataprep-arango,
+   retriever-arango and reranker repositories additionally `v2.1.0-slim`
+   (different digest): 21 image variants per release.
 
 3. **Verify the GitLab Release** at
    [Deploy → Releases](https://opensource.unicc.org/un/itu/genie-ai/-/releases).
+   It links the SBOM bundle (`genie-ai-sbom-v2.1.0.tar.gz`: the CycloneDX SBOM
+   and the container-scanning report of every released image, with checksums).
 
 4. **Verify `latest` tag** (stable releases only):
    ```bash
@@ -540,8 +546,10 @@ Copy this checklist into the release MR or issue.
 ### Verification
 
 - [ ] CI pipeline passed (lint → test → config → build → scan → promote → release)
-- [ ] All 15 Docker images tagged with the new version in Container Registry
-- [ ] GitLab Release created with changelog content
+- [ ] All 18 Docker images tagged with the new version in Container Registry
+      (plus the 3 `-slim` variants on dataprep-arango, retriever-arango and
+      reranker)
+- [ ] GitLab Release created with changelog content and the SBOM bundle link
 - [ ] `latest` Docker tag updated (stable releases only — skip for pre-releases)
 - [ ] Dry-run deployment with the new tag succeeds
 

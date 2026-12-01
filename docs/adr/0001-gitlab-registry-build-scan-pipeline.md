@@ -107,8 +107,12 @@ e2e runner lane exists.
 ### 4. SBOM: CycloneDX (from the GitLab template)
 
 The GitLab Container Scanning template (`gtcs scan`) produces a CycloneDX SBOM
-(`gl-sbom-*.cdx.json`) per image, retained as a CI artifact for 1 year (EU CRA
-audit horizon). Phase 2 attaches it to the image via `cosign attest`.
+(`gl-sbom-*.cdx.json`) per image. On a tag pipeline, `release:create` archives
+every image's SBOM with its container-scanning report, publishes the archive
+as a generic package (`genie-ai-sbom/<tag>/`) and links it from the GitLab
+Release: the copy of record for the EU CRA audit horizon, independent of the
+pipeline artifacts' expiry. Phase 2 attaches the SBOM to the image itself via
+`cosign attest`.
 
 ### 5. Signing: deferred to phase 2
 

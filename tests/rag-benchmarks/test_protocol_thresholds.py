@@ -78,7 +78,7 @@ def _registry(*, signed: bool = True, owner: str = OWNER, absent: tuple = ()) ->
             absent_reason="the fixture reason: the measured reference is pending",
         )
     return {
-        "registry_version": "1.0.0",
+        "registry_version": thresholds_mod.THRESHOLD_REGISTRY_VERSION,
         "artifact": thresholds_mod.THRESHOLD_REGISTRY_ARTIFACT,
         "description": "the fixture registry",
         "sign_off": {
@@ -465,7 +465,7 @@ def test_an_unquoted_date_scalar_is_normalized_to_its_iso_string(tmp_path):
     known date fields read as the ISO string the contract asks for."""
     text = "\n".join(
         [
-            "registry_version: \"1.0.0\"",
+            f"registry_version: \"{thresholds_mod.THRESHOLD_REGISTRY_VERSION}\"",
             "artifact: \"evaluation-threshold-registry\"",
             "sign_off:",
             "  owner: \"jrevillard (ITU)\"",
@@ -501,7 +501,7 @@ def test_an_unserializable_value_outside_the_date_fields_is_refused(tmp_path):
     the remedy (quote the scalar) — it never crashes a downstream digest."""
     text = "\n".join(
         [
-            "registry_version: \"1.0.0\"",
+            f"registry_version: \"{thresholds_mod.THRESHOLD_REGISTRY_VERSION}\"",
             "artifact: \"evaluation-threshold-registry\"",
             "notes: 2026-12-01",
             "sign_off:",
@@ -700,3 +700,20 @@ def test_the_cli_exits_2_on_a_missing_reference_manifest(tmp_path, capsys):
     assert main(["thresholds", "--registry", str(path), "--out", str(out)]) == 2
     assert "usage" in capsys.readouterr().err
     assert not out.exists()
+
+
+def test_the_shipped_registry_m5_scope_parses_to_both_legs():
+    """The M-5 scope names the legs the bound applies to in the spelling the
+    E02 harness parses — ``config B and config C``. The 2026-12-01 campaign's
+    first gated composition refused the shipped ``B/C`` spelling as
+    AMBIGUOUS (a standalone letter token), which left the resource bound
+    unapplied; the spelling is repaired in place (same basis, same bounds)
+    and pinned parseable here so it cannot regress to a spelling the harness
+    refuses."""
+    registry = thresholds_mod.load_registry(REGISTRY)
+    scope = registry["dimensions"]["M-5"]["value"]["scope"]
+    from protocol.e02 import _SCOPE_AMBIGUOUS, _scope_configuration
+
+    named = _scope_configuration(scope)
+    assert named == {"B", "C"}, named
+    assert named is not _SCOPE_AMBIGUOUS

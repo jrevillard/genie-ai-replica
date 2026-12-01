@@ -22,6 +22,12 @@ thresholds artifact is a synthetic SIGNED one. Proven here:
   manifest, legs gated against different predecessors or thresholds, a
   thresholds artifact that is not the one the legs were gated under, and an
   assessment set that is not the one the legs ran against;
+* the leg surfaces publish the bound-named PER-CASE metrics beside their raw
+  shape (M-4's wall_ms = the measured maximum, M-5's total_tokens_per_case =
+  the worst case's own prompt+completion spend, M-3's two class-denominated
+  mechanical rates with their denominators), so a signed bound applies to
+  the surface that measured the quantity — never not_measurable on a
+  surface that measured it;
 * every row the report writes is redacted at every depth;
 * the report reproduces byte-identically under a pinned created_utc.
 """
@@ -1126,3 +1132,231 @@ def test_e02_m3_c_names_a_marked_row_a_limit_hit_exactly_once():
     # the census agrees: one name per row
     assert sum(stats["C"]["n_limit_hit"] for stats in report["gains"]["per_class"].values()) == 3
     assert sum(stats["C"]["n_answered"] for stats in report["gains"]["per_class"].values()) == 0
+
+
+# ---------------------------------------------------------------------------
+# The bound-named metrics on the leg surfaces (the 2026-12-01 campaign gap):
+# the signed bounds name PER-CASE metrics ("wall_ms", "total_tokens_per_case",
+# the abstention rates) while the leg surfaces carried only distributions,
+# run aggregates and raw counts — every bound was NOT MEASURABLE or
+# UNINTERPRETABLE at the first gated composition. The surfaces carry the
+# bound-named statistic beside their raw shape.
+# ---------------------------------------------------------------------------
+
+
+def _m4_thresholds():
+    """A signed artifact whose M-4 entry names the wall_ms bound over every
+    leg's own surface (the registry's parseable spelling)."""
+    thresholds = _thresholds()
+    thresholds["thresholds"]["M-4"] = {
+        "value": {
+            "scope": (
+                "each leg's own recorded per-case wall_ms (config A: the capture-a protocol layer;"
+                " config B: the in-container driver; config C: the row wall_ms) — never a"
+                " cross-leg comparison"
+            ),
+            "metrics": {"wall_ms": {"operator": "<=", "threshold": 17000}},
+        },
+        "dimension": "latency",
+        "surface": "each leg's own recorded per-case wall_ms",
+        "rationale": "signed",
+        "agreement_date": "2026-12-01",
+    }
+    return thresholds
+
+
+def test_e02_m4_surface_carries_the_bound_named_metric():
+    """The M-4 surface publishes ``wall_ms`` under the name the signed bound
+    looks up — the per-case bound's comparable statistic is the measured
+    maximum (every per-case wall_ms satisfies a ≤ bound iff the maximum
+    does). The distribution stays beside it."""
+    report = _report(thresholds=_m4_thresholds())
+    m4_b = report["dimensions"]["M-4"]["B"]["values"]
+    assert m4_b["wall_ms"] == 200.0  # c1 100.0, c2 200.0 answered; c3 failure excluded
+    assert m4_b["max"] == 200.0  # the distribution survives beside the metric
+    assert m4_b["median"] == 150.0
+
+
+def test_e02_m4_bound_applies_pass_and_fail_on_the_leg_surface():
+    """With the metric published, the signed wall_ms bound is APPLIED: a leg
+    whose worst case is under the bound passes, one over it fails — never
+    not_measurable on a surface that measured the latency."""
+    b_rows = _b_rows()
+    report = _report(b_rows=b_rows, thresholds=_m4_thresholds())
+    bounds = report["dimensions"]["M-4"]["B"]["threshold"]["bounds"]
+    assert bounds[0]["outcome"] == "pass"
+    assert bounds[0]["measured"] == 200.0
+
+    b_rows["c2"] = dict(b_rows["c2"], wall_ms=20000.0)
+    report = _report(b_rows=b_rows, thresholds=_m4_thresholds())
+    bounds = report["dimensions"]["M-4"]["B"]["threshold"]["bounds"]
+    assert bounds[0]["outcome"] == "fail"
+    assert bounds[0]["measured"] == 20000.0
+
+
+def _m5_thresholds():
+    """A signed artifact whose M-5 scope names BOTH legs in the spelling the
+    harness parses (``config B and config C``) — the 2026-12-01 registry
+    repair."""
+    thresholds = _thresholds()
+    thresholds["thresholds"]["M-5"] = {
+        "value": {
+            "scope": (
+                "the per-case served token consumption (prompt + completion, from the config B"
+                " and config C rows' usage records) — the same quantity the deployment's"
+                " AGENT_RUN_MAX_TOTAL_TOKENS knob enforces fail-closed per run"
+            ),
+            "metrics": {"total_tokens_per_case": {"operator": "<=", "threshold": 30000}},
+        },
+        "dimension": "resource_consumption",
+        "surface": "the per-case served token consumption",
+        "rationale": "signed",
+        "agreement_date": "2026-12-01",
+    }
+    return thresholds
+
+
+def test_e02_m5_c_surface_carries_the_per_case_bound_metric():
+    """The M-5.C surface publishes ``total_tokens_per_case`` — the worst
+    case's prompt+completion sum — under the name the signed bound looks up;
+    the run totals stay beside it."""
+    c_rows = _c_rows()
+    c_rows["c1"] = dict(
+        c_rows["c1"],
+        usage_record={"prompt_tokens": 40, "completion_tokens": 10, "model_calls": 3},
+    )
+    c_rows["c2"] = dict(
+        c_rows["c2"],
+        usage_record={"prompt_tokens": 30, "completion_tokens": 20, "model_calls": 2},
+    )
+    report = _report(c_rows=c_rows, thresholds=_m5_thresholds())
+    m5_c = report["dimensions"]["M-5"]["C"]["values"]
+    assert m5_c["total_tokens_per_case"] == 50.0  # the worst case's own spend
+    assert m5_c["prompt_tokens"] == 70.0  # the run total survives beside it
+    assert m5_c["completion_tokens"] == 30.0
+
+
+def test_e02_m5_c_bound_applies_when_the_scope_names_both_configs():
+    """The repaired spelling applies the bound to the agent's leg: a run whose
+    worst case is under the signed ceiling passes, one over it fails — and the
+    bound reads the PER-CASE worst spend, never the run total."""
+    c_rows = _c_rows()
+    c_rows["c1"] = dict(
+        c_rows["c1"],
+        usage_record={"prompt_tokens": 40, "completion_tokens": 10},
+    )
+    c_rows["c2"] = dict(
+        c_rows["c2"],
+        usage_record={"prompt_tokens": 30, "completion_tokens": 5},
+    )
+    report = _report(c_rows=c_rows, thresholds=_m5_thresholds())
+    bounds = report["dimensions"]["M-5"]["C"]["threshold"]["bounds"]
+    assert bounds[0]["outcome"] == "pass"
+    assert bounds[0]["measured"] == 50.0  # c1: 40+10; c2: 30+5
+
+    c_rows["c1"] = dict(
+        c_rows["c1"], usage_record={"prompt_tokens": 31000, "completion_tokens": 0}
+    )
+    report = _report(c_rows=c_rows, thresholds=_m5_thresholds())
+    bounds = report["dimensions"]["M-5"]["C"]["threshold"]["bounds"]
+    assert bounds[0]["outcome"] == "fail"
+    assert bounds[0]["measured"] == 31000.0
+
+
+def _m3_thresholds():
+    """A signed artifact whose M-3 scope names config A and config B (the
+    registry's surface: A judged, B mechanical)."""
+    thresholds = _thresholds()
+    thresholds["thresholds"]["M-3"] = {
+        "value": {
+            "scope": (
+                "the mechanical abstention-verdict rules over each leg's rows (config A: the"
+                " answer-text prose signal, judged; config B: the mechanical"
+                " abstained/abstention_reason fields)"
+            ),
+            "metrics": {
+                "excessive_abstention_rate": {"operator": "<=", "threshold": 0.25},
+                "unanswerable_honest_abstention_rate": {"operator": ">=", "threshold": 0.95},
+            },
+        },
+        "dimension": "abstention_correctness",
+        "surface": "the mechanical abstention-verdict rules",
+        "rationale": "signed",
+        "agreement_date": "2026-12-01",
+    }
+    return thresholds
+
+
+def test_e02_m3_b_carries_the_mechanical_rates():
+    """The M-3.B surface publishes the two signed rates computed from the
+    mechanical fields × the set's case classes: an honest unanswerable
+    abstention is 1.0 honest / 0.0 excessive; an abstention on an answerable
+    case is the excessive rate's numerator. The rates are the surface, not a
+    derived opinion — the counts stay beside them."""
+    report = _report(thresholds=_m3_thresholds())
+    m3_b = report["dimensions"]["M-3"]["B"]["values"]
+    # fixtures: c1 answerable (not abstained), c2 unanswerable (abstained),
+    # c3 failure — failure rows sit outside both rates' denominators
+    assert m3_b["unanswerable_honest_abstention_rate"] == 1.0
+    assert m3_b["excessive_abstention_rate"] == 0.0
+    # the denominators are published beside the rates so a reader can
+    # reconcile them against n_ok_rows (2 ok rows: 1 answerable + 1
+    # unanswerable; the failure-status row is not an ok row)
+    assert m3_b["n_answerable_class_ok_rows"] == 1
+    assert m3_b["n_unanswerable_class_ok_rows"] == 1
+
+    b_rows = _b_rows()
+    b_rows["c1"] = dict(b_rows["c1"], abstained=True, abstention_reason="no_documents_retrieved")
+    report = _report(b_rows=b_rows, thresholds=_m3_thresholds())
+    m3_b = report["dimensions"]["M-3"]["B"]["values"]
+    assert m3_b["excessive_abstention_rate"] == 1.0  # 1 of 1 answerable-class row abstained
+    assert m3_b["unanswerable_honest_abstention_rate"] == 1.0  # unchanged: c2 still abstains
+
+
+def test_e02_m3_b_bound_applies_and_c_stays_not_applicable():
+    """With the rates published, the M-3 bound is APPLIED on the fixed leg
+    (a rate under the bound passes, over it fails) and stays NOT APPLICABLE
+    on the agent's leg — the registry scopes the mechanical surface to config
+    A and config B, and C's abstention correctness is the JUDGED dimension."""
+    report = _report(thresholds=_m3_thresholds())
+    b_threshold = report["dimensions"]["M-3"]["B"]["threshold"]
+    assert b_threshold["bounds"][0]["outcome"] == "pass"  # excessive 0.0 <= 0.25
+    assert b_threshold["bounds"][1]["outcome"] == "pass"  # honest 1.0 >= 0.95
+    c_threshold = report["dimensions"]["M-3"]["C"]["threshold"]
+    assert c_threshold["bounds"][0]["outcome"] == "not_applicable"
+
+    b_rows = _b_rows()
+    b_rows["c1"] = dict(b_rows["c1"], abstained=True, abstention_reason="no_documents_retrieved")
+    report = _report(b_rows=b_rows, thresholds=_m3_thresholds())
+    bounds = report["dimensions"]["M-3"]["B"]["threshold"]["bounds"]
+    assert bounds[0]["outcome"] == "fail"  # excessive 1.0 > 0.25 — a measured breach, recorded
+
+
+def test_e02_m3_b_omits_a_rate_whose_denominator_is_empty():
+    """A class the leg's ok rows do not carry has no rate — the key is MISSING
+    (the bound then reads not_measurable), never a fabricated zero or a
+    crash."""
+    b_rows = _b_rows()
+    del b_rows["c2"]  # no unanswerable-class ok row left
+    report = _report(b_rows=b_rows, thresholds=_m3_thresholds())
+    m3_b = report["dimensions"]["M-3"]["B"]["values"]
+    assert "unanswerable_honest_abstention_rate" not in m3_b
+    assert "excessive_abstention_rate" in m3_b  # c1 still carries the answerable class
+
+
+def test_e02_m3_b_joins_a_turn_indexed_row_through_the_base_case_id():
+    """A turn-indexed ok row (``<case_id>#t<n>``) joins its class through the
+    grammar's one parser — the same rule the gains census uses — so a
+    multi-turn case lands in the rate denominators here AND in the census's
+    class counts, never in two places under two rules."""
+    b_rows = _b_rows()
+    b_rows["c1#t2"] = dict(b_rows["c1"], case_id="c1#t2", abstained=True)
+    entries = _entries()
+    # one shared denominator rule: the turn row joins c1's answerable class
+    report = _report(b_rows=b_rows, entries=entries, thresholds=_m3_thresholds())
+    m3_b = report["dimensions"]["M-3"]["B"]["values"]
+    assert m3_b["n_answerable_class_ok_rows"] == 2  # c1 + its turn 2
+    assert m3_b["excessive_abstention_rate"] == 0.5
+    # the gains census agrees on the same rows' class membership
+    assert report["gains"]["per_class"]["multi_hop"]["B"]["n_rows"] == 2
+    assert report["gains"]["per_class"]["multi_hop"]["B"]["n_answered"] == 1  # the turn row abstains

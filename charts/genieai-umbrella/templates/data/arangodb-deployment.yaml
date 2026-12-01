@@ -65,21 +65,23 @@ metadata:
     genieai.io/data-tier: arangodb
 spec:
   mode: Single
-  # Hardcoded `arangodb/arangodb:3.12.4` (no registry prefix) — the
+  # Hardcoded `library/arangodb:3.12.14` (no registry prefix) — the
   # mirror at registry.opensource.unicc.org does not carry this image
-  # (`docker manifest inspect <mirror>/arangodb/arangodb:3.12.4`
+  # (`docker manifest inspect <mirror>/library/arangodb:3.12.14`
   # returns "no such manifest"). Same pattern as the CNPG template's
   # hardcoded `ghcr.io/cloudnative-pg/postgresql:16`. The upstream
   # docker.io path is reachable; we don't pretend the mirror covers
-  # the data tier.
-  image: arangodb/arangodb:3.12.4
+  # the data tier. The Docker Official Image (`library/`) is the
+  # maintained 3.12 line — the `arangodb/arangodb` namespace stopped
+  # receiving 3.12.x patches after 3.12.4.3 (issue #2241).
+  image: library/arangodb:3.12.14
   externalAccess:
     type: None
   single:
     args:
       # Vector indexes are required by the ingestion/retrieval pipeline
       # (dataprep creates them; hybrid retrieval returns nothing without
-      # the flag). Flag name per ArangoDB 3.12.4.
+      # the flag). Flag name per ArangoDB 3.12.
       - --experimental-vector-index=true
       # NO --server.endpoint: `arangodb://` is not a valid endpoint scheme
       # (arangod accepts tcp:// / ssl://). The operator sets endpoint+advertising
@@ -131,16 +133,16 @@ metadata:
     genieai.io/data-tier: arangodb
 spec:
   mode: Cluster
-  # Hardcoded `arangodb/arangodb:3.12.4` (no registry prefix) — see
+  # Hardcoded `library/arangodb:3.12.14` (no registry prefix) — see
   # the `Single` branch above for the mirror-coverage rationale.
-  image: arangodb/arangodb:3.12.4
+  image: library/arangodb:3.12.14
   externalAccess:
     type: None
   agents:
     count: 3
     args:
       # Vector indexes are required by the ingestion/retrieval pipeline
-      # (flag name per ArangoDB 3.12.4; same flag as the single branch).
+      # (flag name per ArangoDB 3.12; same flag as the single branch).
       - --experimental-vector-index=true
     # Agency state MUST persist across restarts — on emptyDir every pod
     # reschedule loses the cluster configuration.
@@ -161,7 +163,7 @@ spec:
     count: 3
     args:
       # Vector indexes are required by the ingestion/retrieval pipeline
-      # (flag name per ArangoDB 3.12.4; same flag as the single branch).
+      # (flag name per ArangoDB 3.12; same flag as the single branch).
       - --experimental-vector-index=true
     {{ include "genieai-umbrella.arangoMemberWorkload" (dict "resources" $memberResources "timeout" $probeTimeout) }}
     volumeClaimTemplate:
@@ -178,7 +180,7 @@ spec:
     count: 2
     args:
       # Vector indexes are required by the ingestion/retrieval pipeline
-      # (flag name per ArangoDB 3.12.4; same flag as the single branch).
+      # (flag name per ArangoDB 3.12; same flag as the single branch).
       - --experimental-vector-index=true
     {{ include "genieai-umbrella.arangoMemberWorkload" (dict "resources" $memberResources "timeout" $probeTimeout) }}
   auth:

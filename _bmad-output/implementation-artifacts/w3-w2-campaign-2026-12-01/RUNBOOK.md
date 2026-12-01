@@ -23,13 +23,11 @@ anything. Rules of the house that this campaign already paid for once:
 
 1. Corridor up: `kubectl -n genieai port-forward svc/arangodb-single-single
    18529:8529` (the eval tooling's `ARANGO_URL`).
-2. Run-scoped observability, two sources:
-   - the netpols from `_bmad-output/implementation-artifacts/e02-verdict-2026-11-24/`
-     (the egress policy; `e02-verdict-agent.yaml` NOT needed for W3's reference);
-   - the collector + vtraces CRs from the CHART's observability templates
-     (`charts/genieai-umbrella/templates/observability/otel-collector.yaml` +
-     `vtsingle.yaml` — the CR names the cleanup guard deletes:
-     `genieai-collector-collector` / `vtsingle vtraces`).
+2. Run-scoped observability from the committed manifests:
+   `_bmad-output/implementation-artifacts/e01-security-corpus-2026-11-24/run-scoped-traces-manifests.yaml`
+   (the collector + vtraces CRs — the names the cleanup guard deletes:
+   `genieai-collector-collector` / `vtsingle vtraces`) +
+   `e2148-chatqna-vt-egress.yaml` (the chatqna egress policy).
    Baseline snapshot before touching chatqna
    (`/tmp/w3-before-chatqna-env.txt`), then `chatqna
    ENABLE_OBSERVABILITY=1`. Expect one crashed collector pod on cold start
@@ -46,6 +44,14 @@ anything. Rules of the house that this campaign already paid for once:
 2. Fresh out-dir `_bmad-output/implementation-artifacts/w3-reference-<date>/`:
    `run_protocol.py capture-a --set <v2 set> --out-dir <fresh> --corpus-collection
    GRAPH_SOURCE --corpus-graph GRAPH --compute-fingerprint`.
+   **Env (measured 2026-12-02 — its absence is the twice-404):** the
+   fingerprint collector resolves the collection from the `GRAPH_SOURCE` env
+   var, whose DEFAULT is `GRAPH_TEST_SOURCE` (`run_eval.py:106`) — without the
+   var the first Arango call dies `HTTP 404` (errorNum 1203, collection not
+   found) BEFORE any query fires. Export `GRAPH_SOURCE=GRAPH_SOURCE` (the
+   venue's collection name) alongside ARANGO_URL/ARANGO_DB/ARANGO_USER/
+   ARANGO_PASSWORD for capture-a AND reference AND assess — every command
+   that fingerprints or reads the corpus rides the same env default.
    Expected: **72 rows** (71 cases; `e01-sec-permission` splits into
    `#t1`/`#t2` — the v1 pattern: 67 cases → 68 rows) ≈ **64 ok / 8
    skipped-security**.

@@ -73,8 +73,6 @@ def test_the_committed_artifact_parity_with_the_derivation():
     """The file the harness CONSUMES must agree with the derivation the
     tests pin — an edit to the agreed JSON alone fails here, never
     silently."""
-    import json
-
     builder = _load_builder()
     derived = builder.build()
     committed = json.loads(

@@ -28,9 +28,17 @@ HERE = Path(__file__).resolve().parent
 V2_DIR = HERE.parents[1] / "_bmad-output/implementation-artifacts/assessment-set-v2-2026-12-01"
 SET_PATH = V2_DIR / "assessment-set-v2.json"
 CORPUS = json.loads((V2_DIR / "corpus-dump-2026-12-01.json").read_text(encoding="utf-8"))
+# The dump carries one OLDER-EPOCH file (the demo fixture corpus, ingested
+# before the 11-18 re-seed); no security context declares it — excluding it
+# is what makes RESTRICTED_IDS the RE-SEEDED graph's id set. Named, not
+# inline, so the exclusion reads as intent. The `.get` guard matches the
+# builder's own idiom (the builder treats a missing file_id as optional).
+PRE_RESEED_DEMO_FILE_ID = "1794934129627_3d7afab4"
 RESTRICTED_IDS = {
-    c["file_id"] for c in CORPUS if c["file_id"] != "1794934129627_3d7afab4"
-} - {None}
+    c["file_id"]
+    for c in CORPUS
+    if c.get("file_id") and c["file_id"] != PRE_RESEED_DEMO_FILE_ID
+}
 
 
 def _load_v2():
@@ -60,7 +68,12 @@ def test_the_new_class_cases_carry_resolved_gold():
             assert chunk.get("match_status") == "resolved"
 
 
-def test_every_security_source_id_exists_in_the_living_corpus():
+def test_every_security_source_id_exists_in_the_committed_corpus_snapshot():
+    """The set is checked against the COMMITTED 2026-12-01 dump (the same
+    snapshot the builder remapped against) — an authoring-time invariant
+    that catches a hand-edited set or a rebuild against the wrong corpus
+    epoch. True runtime liveness stays the verdict layer's corpus_absent
+    precondition, which reads the live graph."""
     _, entries = _load_v2()
     security = [e for e in entries if (e.get("context") or {}).get("authorized_source_ids")]
     assert security, "no security contexts found"

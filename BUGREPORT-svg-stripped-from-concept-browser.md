@@ -2,7 +2,8 @@
 
 **Component:** gov-chat-frontend (`OkfConceptBrowserDialog` render pipeline) ·
 **Severity:** low/medium (content fidelity + an answered product question) ·
-**Status:** fixed locally + deployed · Found 2026-11-30 (Belarus demo)
+**Status:** fixed upstream as #2229 (`59c70f37`), local duplicate
+`abe8a5c5` dropped in the 2026-12-01 rebase · Found 2026-11-30 (Belarus demo)
 
 ## Summary
 

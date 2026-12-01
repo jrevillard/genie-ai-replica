@@ -28,7 +28,7 @@
 # - Developer typically creates the next story after the previous one is 'done' to incorporate learnings
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
-last_updated: 12-01-2026 10:20
+last_updated: 12-01-2026 20:55
 
 project: genie-ai
 project_key: agentic-foundations
@@ -146,7 +146,10 @@ action_items:
     action: "Disposition V05 section-9 items 2-5 (fix or accept-with-owner) before
       the S3 exit is signed"
     owner: "S3 exit owner (Epic 2 planning)"
-    status: in-progress
+    status: closed
+    closed_on: "12-01-2026"
+    closure: "all four dispositions merged (!1146, mutation-gated pins); #2237
+      closed with status::done"
     plan_ref: "agentic-completion-plan W5"
     ref: "_bmad-output/implementation-artifacts/retrospectives/epic-1-retro-2026-11-21.md"
   - id: "epic-1-retro-item-2-convention-every-aql-test-double-mirrors"
@@ -188,9 +191,15 @@ action_items:
       (the basis is the FINAL A reference of 2026-11-24; the venue moved), then
       present the artifact for the operator's single signature (D-A)"
     owner: "agentic campaign (maintainer) + operator (signature)"
-    status: open
+    status: closed
+    closed_on: "12-01-2026"
+    closure: "the 11-24 basis proved unreproducible by re-ingest; the protocol moved
+      to the raw chunk_text layer (fdbe262b5 + bb52394df), the reference was
+      re-measured (e01-rerun-2026-12-01, delta-0.0 on every scored M-1 metric) and
+      D-A was EXECUTED — the operator signed the consolidated M-1..M-5 registry on
+      2026-12-01 (!1156, merged). The superseded draft is refusal evidence"
     plan_ref: "agentic-completion-plan W1 / D-A"
-    ref: "_bmad-output/implementation-artifacts/e02-thresholds-draft-2026-11-24/thresholds-draft.yaml"
+    ref: "_bmad-output/implementation-artifacts/e01-rerun-2026-12-01/"
   - id: "s4-exit-w2-live-coexistence-comparison-on-the-venue"
     epic: 4
     action: "Deploy the agentic path on the venue (forge k3s) and run the live
@@ -210,11 +219,18 @@ action_items:
     ref: "_bmad-output/implementation-artifacts/assessment-set-candidate-2026-11-25/"
   - id: "s4-exit-w4-gold-less-cases-of-the-c-set"
     epic: 4
-    action: "The 10 gold-less cases of the assessment set (7 answerable-class):
-      annotate them, or accept-with-owner that the set stays refused (#2145
-      installed the refusal, not the annotations)"
+    action: "The gold-less cases of the assessment set: annotate them, or
+      accept-with-owner that the set stays refused (#2145 installed the refusal,
+      not the annotations)"
     owner: "agentic campaign (maintainer)"
-    status: open
+    status: closed
+    closed_on: "12-01-2026"
+    closure: "resolved by design (#2238 closed): the earlier row's '10 gold-less,
+      7 answerable-class' described a stale set state — the census found the 6
+      empty-gold cases ALL outcome-surface (4 unanswerable, 1 failure, 1
+      cancellation), zero retrieval-surface cases carry empty gold, and the
+      anchor driver's refusal condition never fires (#2145's refusal stays as
+      the guard)"
     plan_ref: "agentic-completion-plan W4"
     ref: "docs/baselines/s4-exit-checklist.md#check-2--e02-the-agents-case-b-vs-c"
   - id: "s4-exit-w7-named-follow-ups"

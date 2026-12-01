@@ -255,3 +255,22 @@ def test_check_run_against_pair_detects_mutated_conditions():
 def test_unknown_pair_refused():
     with pytest.raises(pairs_mod.PairError):
         pairs_mod.pair_conditions("E03")
+
+
+def test_corpus_record_stamps_the_identity_layer(monkeypatch):
+    """The manifest's corpus record names the identity layer the fingerprint
+    was hashed over: two runs with different ARANGO_TEXT_FIELD values
+    produce fingerprints over different layers, and cross-run
+    comparability is only checkable when the layer travels with the
+    fingerprint."""
+    import argparse
+    import sys
+
+    from protocol import run_protocol
+
+    stub = type(sys)("run_eval")
+    stub.TEXT_FIELD = "chunk_text"
+    monkeypatch.setitem(sys.modules, "run_eval", stub)
+    args = argparse.Namespace(corpus_collection="GRAPH_TEST_SOURCE", corpus_graph="GRAPH_TEST")
+    record = run_protocol._corpus_record(args, "f" * 64)
+    assert record["identity_text_field"] == "chunk_text"

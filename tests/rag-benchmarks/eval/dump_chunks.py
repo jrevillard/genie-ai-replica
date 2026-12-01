@@ -21,18 +21,12 @@ import os
 import sys
 
 from arango import cursor
-from chunk_identity import content_hash
+from chunk_identity import TEXT_FIELD, content_hash
 
 GRAPH_SOURCE = os.getenv("GRAPH_SOURCE", "GRAPH_TEST_SOURCE")
-# The RAW layer is the default (the W1 finding, 2026-12-01): corpus identity
-# must survive a re-ingest, and the served `text` column carries the
-# LLM-generated contextual-retrieval prefix that every ingest regenerates —
-# hashing it fingerprints the ingest EVENT, not the corpus. `chunk_text` (the
-# verbatim chunk) is deterministic across re-ingests. #2153's rule — ONE
-# identity layer across gold matching and the anchor map, never mixed — is
-# enforced by this single shared default (and by run_eval's / the gold
-# matcher's identical one).
-TEXT_FIELD = os.getenv("ARANGO_TEXT_FIELD", "chunk_text")
+# TEXT_FIELD — the identity layer — lives in chunk_identity (the one home
+# every identity consumer imports). The all-null fallback below probes the
+# OTHER layer and stamps whichever it hashed into the registry rows.
 _FALLBACK_TEXT_FIELD = "text"
 
 
@@ -66,16 +60,19 @@ def main(out_path: str = "chunks_registry.json") -> None:
     # Detect the symptom per-row: if EVERY row's text is null/empty the
     # field name is wrong (a corpus that predates the ``chunk_text`` write
     # carries its text under the served ``text`` column — the fallback).
+    hashed_field = TEXT_FIELD
     if rows and not any((r.get("text") or "") for r in rows):
         if TEXT_FIELD != _FALLBACK_TEXT_FIELD:
             sys.stderr.write(
                 "WARNING: primary field "
                 f"{TEXT_FIELD!r} returned all-null/empty rows — retrying with "
-                f"fallback field {_FALLBACK_TEXT_FIELD!r} (a corpus that predates the"
-                " contextualized-write contract). Set ARANGO_TEXT_FIELD explicitly to"
-                " skip this probe.\n"
+                f"fallback field {_FALLBACK_TEXT_FIELD!r}. The registry below hashes the"
+                f" {_FALLBACK_TEXT_FIELD!r} layer (the served column): gold seeded from it"
+                " must run with ARANGO_TEXT_FIELD=text pinned, or the anchor/matcher"
+                " (which default to the raw layer) will refuse or zero-score it.\n"
             )
             rows = _query_rows(_FALLBACK_TEXT_FIELD)
+            hashed_field = _FALLBACK_TEXT_FIELD
     null_text_count = sum(1 for r in rows if not (r.get("text") or ""))
     if null_text_count:
         sys.stderr.write(
@@ -88,6 +85,7 @@ def main(out_path: str = "chunks_registry.json") -> None:
         {
             "key": r["key"],
             "content_hash": content_hash(r.get("text", "")),
+            "text_field": hashed_field,
             "preview": (r.get("text") or "")[:200],
             "labels": r.get("labels", []),
         }

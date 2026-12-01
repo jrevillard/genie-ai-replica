@@ -143,15 +143,25 @@ the W1 finding: a faithful re-seed of the #2162 corpus changed 7 of 11 served
 texts byte-wise and moved the fingerprint). `chunk_text` is the verbatim chunk,
 a deterministic function of fixture + chunking params. The eval's
 `ARANGO_TEXT_FIELD` default is `chunk_text` for the fingerprint collector, the
-anchor's key→hash map AND the gold matcher — ONE identity layer, never mixed:
-#2153 (hashing one layer while the gold matched on another → a silent all-zero
-anchor, recall 0.0 / noise 1.0 with `n_missed_traces=0`) is enforced
-structurally by the single shared default. The retrieval contract still READS
+anchor's key→hash map AND the gold matcher — ONE identity layer, never mixed.
+The alignment covers the consumer DEFAULTS (the one home:
+`chunk_identity.TEXT_FIELD`); it does NOT cover stale gold DATA — a gold set
+matched under a different layer or corpus epoch still mixes layers at scoring
+time, which is why the anchor refuses a run whose gold hashes intersect the
+corpus map nowhere (`ensure_gold_matches_corpus`), and why a corpus re-match
+(Phase 2, `match_gold_chunks.py`) is part of any re-seed. The historical form
+of this failure (#2153: hashing one layer while the gold matched on another →
+a silent all-zero anchor, recall 0.0 / noise 1.0 with `n_missed_traces=0`) is
+why the defaults cannot drift apart. The retrieval contract still READS
 the served `text` column (hardcoded in the retriever) — identity and serving
-are different concerns. A corpus whose chunks lack `chunk_text` refuses the
-map build loudly (`run_eval.build_key_to_content_hash`); legacy corpora
-predating the `chunk_text` write pin `ARANGO_TEXT_FIELD=text` for the run.
-`dump_chunks.py` probes the other field when the primary returns all-null rows.
+are different concerns (the semantic/RAGAS context map reads the served column
+explicitly for the same reason: the contexts must byte-match what the LLM
+saw). A corpus whose chunks lack `chunk_text` refuses the map build loudly
+(`run_eval.build_key_to_content_hash`); note the ingest writes `chunk_text`
+only when contextualization is ON, so a contextualization-off corpus needs
+the `ARANGO_TEXT_FIELD=text` pin. `dump_chunks.py` probes the other field
+when the primary returns all-null rows and stamps the layer it hashed into
+each registry row (`text_field`).
 
 **Consequence:** `content_hash` is stable across re-ingests as long as chunking
 params are unchanged — a corpus re-ingest does NOT invalidate the gold or the

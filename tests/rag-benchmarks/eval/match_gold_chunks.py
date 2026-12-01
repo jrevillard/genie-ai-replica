@@ -45,7 +45,7 @@ from typing import Any
 # the gold set.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from arango import source_chunks
-from chunk_identity import content_hash, normalize
+from chunk_identity import TEXT_FIELD, content_hash, normalize
 from harness import write_json
 
 
@@ -93,11 +93,13 @@ def parse_args() -> argparse.Namespace:
     )
     p.add_argument(
         "--chunk-text-field",
-        default=os.getenv("ARANGO_TEXT_FIELD", "chunk_text"),
-        help="Document field carrying the chunk text (default: $ARANGO_TEXT_FIELD or 'chunk_text'"
-        " — the RAW layer: identity must survive a re-ingest, and the served column's"
-        " contextual prefix is regenerated per ingest. The gold's content_hash must hash the"
-        " same field run_eval's key→hash map hashes — one identity layer, never mixed).",
+        # Per-parse env read: the identity home (TEXT_FIELD) supplies the
+        # default, an env var set after import still overrides.
+        default=os.getenv("ARANGO_TEXT_FIELD") or TEXT_FIELD,
+        help="Document field carrying the chunk text (default: the identity home's"
+        " TEXT_FIELD, overridable per-parse via $ARANGO_TEXT_FIELD — the raw layer; the"
+        " gold's content_hash must hash the same field run_eval's key→hash map hashes"
+        " — one identity layer, never mixed).",
     )
     p.add_argument(
         "--min-preview-len",

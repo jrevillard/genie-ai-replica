@@ -2011,7 +2011,15 @@ export default {
         prune: '删除所选',
         failed: '操作失败 —— 请重试。'
       },
+      conceptRename: {
+        title: '重命名文件',
+        body: '重命名概念文件及其 ID —— 每个链接、图键和日志都会随之更新。仅限发布之前。',
+        newName: '新文件名（不含 .md）',
+        preview: '新概念 ID',
+        confirm: '重命名'
+      },
       concepts: {
+        rename: '重命名文件',
         originTip: '该概念的策展途径',
         add: '添加概念',
         addLabel: '设置标签',

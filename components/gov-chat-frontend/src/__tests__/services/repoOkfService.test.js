@@ -244,6 +244,18 @@ describe('repoOkfService', () => {
     });
   });
 
+  describe('renameConcept (#2231)', () => {
+    it('PUTs /okf/repos/:id/concepts/:cid/rename with the new name, SILENT (the dialog renders the refusal)', async () => {
+      mockPut.mockResolvedValue({ data: { ok: true } });
+      await repoOkfService.renameConcept('r-1', 'c-1', 'Renamed');
+      const [url, body, config] = mockPut.mock.calls[0];
+      expect(url).toBe('/okf/repos/r-1/concepts/c-1/rename');
+      expect(url.startsWith('/api/')).toBe(false);
+      expect(body).toEqual({ new_name: 'Renamed' });
+      expect(config.silent).toBe(true);
+    });
+  });
+
   describe('clone', () => {
     it('POSTs /okf/repos/:id/clone (no /api prefix)', async () => {
       mockPost.mockResolvedValue({ data: { repo_id: 'r-7' } });

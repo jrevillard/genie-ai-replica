@@ -2074,7 +2074,15 @@ export default {
         prune: 'Remover seleção',
         failed: 'A operação falhou — tente novamente.'
       },
+      conceptRename: {
+        title: 'Renomear ficheiro',
+        body: 'Renomeia o ficheiro do conceito e o seu id — toda a ligação, chave do grafo e registo segue. Apenas antes de publicar.',
+        newName: 'Novo nome do ficheiro (sem .md)',
+        preview: 'Novo id do conceito',
+        confirm: 'Renomear'
+      },
       concepts: {
+        rename: 'Renomear ficheiro',
         originTip: 'Como este conceito foi curado',
         add: 'Adicionar conceito',
         addLabel: 'Definir rótulo',

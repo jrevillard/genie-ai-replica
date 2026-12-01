@@ -498,6 +498,33 @@ describe('OkfConceptList — the tree-row split affordance', () => {
   });
 });
 
+describe('OkfConceptList — the tree-row rename affordance (#2231)', () => {
+  const rows = [
+    { concept_id: 'c-1', title: 'Page one', index_status: 'indexed' },
+    { concept_id: 'c-2', title: 'Page two', index_status: 'failed', is_index: true }
+  ];
+
+  it('offers the rename glyph on both root and child rows and emits the NODE', async () => {
+    // The NODE (not the split contract's bare id): the dialog displays
+    // title || concept_id while the curator types the new name.
+    const wrapper = mountWith(OkfConceptList, fakeStore(), { concepts: rows });
+    const renameButtons = wrapper.findAll('[data-test-id="okf-concept-rename"]');
+    expect(renameButtons).toHaveLength(2);
+    await renameButtons[0].trigger('click');
+    await renameButtons[1].trigger('click');
+    const emitted = wrapper.emitted('rename');
+    expect(emitted).toHaveLength(2);
+    expect(emitted[0][0]).toMatchObject({ concept_id: 'c-2', title: 'Page two' }); // the index ROOT
+    expect(emitted[1][0]).toMatchObject({ concept_id: 'c-1', title: 'Page one' }); // the child
+  });
+
+  it('hides the rename affordance on a read-only (serving) repo — the same gating as delete', () => {
+    const wrapper = mountWith(OkfConceptList, fakeStore(), { concepts: rows, readOnly: true });
+    expect(wrapper.findAll('[data-test-id="okf-concept-rename"]')).toHaveLength(0);
+    expect(wrapper.findAll('.okf-cl__action--danger')).toHaveLength(0); // the gate it shares
+  });
+});
+
 const OkfSplitPreviewModal = require('@/components/okf/editor/SplitPreviewModal.vue').default;
 const mockSplitPreviewSvc = require('@/services/repoOkfService').default.splitPreview;
 const mockSplitConceptSvc = require('@/services/repoOkfService').default.splitConcept;

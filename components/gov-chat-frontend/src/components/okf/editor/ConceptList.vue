@@ -158,6 +158,16 @@
                 <span v-else class="okf-cl__action-glyph">+</span>
               </button>
               <button
+                v-if="!readOnly"
+                type="button"
+                class="okf-cl__action"
+                data-test-id="okf-concept-rename"
+                :title="translate('okf.editor.concepts.rename', 'Rename file')"
+                @click.stop="$emit('rename', node)"
+              >
+                ✎
+              </button>
+              <button
                 type="button"
                 class="okf-cl__action okf-cl__action--danger"
                 :title="translate('okf.editor.concepts.delete', 'Delete file')"
@@ -250,6 +260,16 @@
                   >
                     <DsPill v-if="firstLabel(child)" variant="info">{{ firstLabel(child) }}</DsPill>
                     <span v-else class="okf-cl__action-glyph">+</span>
+                  </button>
+                  <button
+                    v-if="!readOnly"
+                    type="button"
+                    class="okf-cl__action"
+                    data-test-id="okf-concept-rename"
+                    :title="translate('okf.editor.concepts.rename', 'Rename file')"
+                    @click.stop="$emit('rename', child)"
+                  >
+                    ✎
                   </button>
                   <button
                     type="button"
@@ -425,7 +445,19 @@ export default {
     // hides the glyph instead of rendering a button that emits into the void.
     showSplit: { type: Boolean, default: true }
   },
-  emits: ['select', 'resplit', 'add', 'delete', 'label', 'pii-bulk', 'open-source', 'add-source', 'reingest', 'split'],
+  emits: [
+    'select',
+    'resplit',
+    'add',
+    'delete',
+    'rename',
+    'label',
+    'pii-bulk',
+    'open-source',
+    'add-source',
+    'reingest',
+    'split'
+  ],
   data() {
     return {
       filter: '',

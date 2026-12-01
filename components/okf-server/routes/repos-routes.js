@@ -400,6 +400,10 @@ router.delete('/:repo_id/concepts/:concept_id', requireRepoScope('repo_id', 'adm
 router.post('/:repo_id/concepts/dedup/analyze', requireRepoScope('repo_id', 'admin'), ctrl.dedupAnalyze);
 router.get('/:repo_id/concepts/dedup/analyze/:job_id', requireRepoScope('repo_id', 'admin'), ctrl.dedupPoll);
 router.post('/:repo_id/concepts/dedup/prune', requireRepoScope('repo_id', 'admin'), ctrl.dedupPrune);
+// #2231 — rename pre-publish: the id follows the filename, references
+// follow the id. Admin scope; the controller's assertWritable gate makes
+// it pre-publish-only with the serving-refusal reason.
+router.put('/:repo_id/concepts/:concept_id/rename', requireRepoScope('repo_id', 'admin'), ctrl.renameConcept);
 
 // LINK SUGGESTIONS (#1036 Class A): the LLM proposes which existing concepts
 // an orphaned page references. Read-only (nothing written until the steward

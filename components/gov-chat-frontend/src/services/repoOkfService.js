@@ -680,6 +680,24 @@ const repoOkfService = {
   },
 
   /**
+   * #2231 — rename ONE concept pre-publish (the id follows the filename,
+   * every reference follows the id).
+   */
+  async renameConcept(repoId, conceptId, newName, actor = {}) {
+    const res = await httpService.put(
+      `/okf/repos/${encodeURIComponent(repoId)}/concepts/${encodeURIComponent(conceptId)}/rename`,
+      { new_name: newName },
+      // silent: the rename DIALOG renders the refusal inline — the global
+      // toast would say it twice.
+      {
+        headers: actor && actor.sub ? { 'x-actor-sub': actor.sub } : {},
+        silent: true
+      }
+    );
+    return res && res.data ? res.data : { ok: true };
+  },
+
+  /**
    * Story #978 — delete ONE concept (meta row + indexed chunks + graph).
    */
   async deleteConcept(repoId, conceptId, actor = {}) {

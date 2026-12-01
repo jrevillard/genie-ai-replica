@@ -2994,7 +2994,15 @@ export default {
         prune: 'Prune selected',
         failed: 'The operation failed — try again.'
       },
+      conceptRename: {
+        title: 'Rename file',
+        body: 'Renames the concept file and its id — every link, graph key and log row follows. Pre-publish only.',
+        newName: 'New file name (without .md)',
+        preview: 'New concept id',
+        confirm: 'Rename'
+      },
       concepts: {
+        rename: 'Rename file',
         originTip: 'How this concept was curated',
         addSource: '+ From documents',
         add: 'Add concept',

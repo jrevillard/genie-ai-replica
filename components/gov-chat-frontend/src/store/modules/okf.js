@@ -974,6 +974,26 @@ const actions = {
     }
   },
 
+  // #2231 — rename pre-publish: the id follows the filename; the fresh
+  // concept list re-fetches because ids are row identity. Never throws —
+  // the refusal envelope carries the server's code (CONCEPT_ID_COLLISION)
+  // and message for the dialog to render.
+  async renameConcept({ commit, dispatch }, { repoId, conceptId, newName } = {}) {
+    if (!repoId || !conceptId || !newName) return { ok: false, code: 'VALIDATION_ERROR' };
+    try {
+      await repoOkfService.renameConcept(repoId, conceptId, newName);
+      await dispatch('fetchConcepts', repoId);
+      return { ok: true };
+    } catch (err) {
+      commit('setError', err.message || 'renameConcept failed');
+      return {
+        ok: false,
+        code: (err && ((err.data && err.data.error) || err.code)) || 'RENAME_FAILED',
+        message: err && err.message
+      };
+    }
+  },
+
   async deleteConcept({ commit, dispatch, state }, { repoId, conceptId } = {}) {
     if (!repoId || !conceptId) return { ok: false, code: 'VALIDATION_ERROR' };
     try {

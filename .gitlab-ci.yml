@@ -1272,6 +1272,62 @@ gemnasium-dependency_scanning:
 gemnasium-python-dependency_scanning:
   rules: *security_run_rules
   artifacts: *security_report_artifacts
+# --- Per-lock gemnasium-python jobs (issue #2241) ---
+# gemnasium-python analyzes ONE dependency root per run and picks the root
+# itself. On this repository that root has been components/pii-service (or
+# the overlay's uv.lock test extras) — NEVER the OPEA locks that actually
+# ship in the dataprep/retriever/reranker images. The licences that reach
+# the published images (AGPL, GPL-3.0, proprietary NVIDIA wheels — the
+# fat-lock entries disclosed in THIRD_PARTY.md) were invisible to the
+# licence report and therefore to the licence approval rule.
+#
+# One job per published lock, each pointing the analyzer at exactly that
+# file with PIP_REQUIREMENTS_FILE (a project-root-relative path — the
+# analyzer replaces its discovered root list with this single file). The
+# locks are pip-format requirements with --require-hashes, which the
+# analyzer parses natively. The default gemnasium-python job above is kept:
+# it continues to cover the pii-service root it has always analysed.
+#
+# Same advisory posture as the template jobs: the reports are advisory
+# inputs to the licence rule (fallback_behavior: fail: open), so a job
+# failing to parse a lock degrades coverage — it does not fail the
+# pipeline. The failure badge is the signal, same as the default job.
+gemnasium-python-dataprep-cpu:
+  extends: gemnasium-python-dependency_scanning
+  variables:
+    PIP_REQUIREMENTS_FILE: "genie-ai-overlay/dataprep/requirements-cpu.txt"
+  rules: *security_run_rules
+  artifacts: *security_report_artifacts
+gemnasium-python-dataprep-slim:
+  extends: gemnasium-python-dependency_scanning
+  variables:
+    PIP_REQUIREMENTS_FILE: "genie-ai-overlay/dataprep/requirements-slim.txt"
+  rules: *security_run_rules
+  artifacts: *security_report_artifacts
+gemnasium-python-retriever-cpu:
+  extends: gemnasium-python-dependency_scanning
+  variables:
+    PIP_REQUIREMENTS_FILE: "genie-ai-overlay/retriever/requirements-cpu.txt"
+  rules: *security_run_rules
+  artifacts: *security_report_artifacts
+gemnasium-python-retriever-slim:
+  extends: gemnasium-python-dependency_scanning
+  variables:
+    PIP_REQUIREMENTS_FILE: "genie-ai-overlay/retriever/requirements-slim.txt"
+  rules: *security_run_rules
+  artifacts: *security_report_artifacts
+gemnasium-python-reranker-cpu:
+  extends: gemnasium-python-dependency_scanning
+  variables:
+    PIP_REQUIREMENTS_FILE: "genie-ai-overlay/reranker/requirements-cpu.txt"
+  rules: *security_run_rules
+  artifacts: *security_report_artifacts
+gemnasium-python-reranker-slim:
+  extends: gemnasium-python-dependency_scanning
+  variables:
+    PIP_REQUIREMENTS_FILE: "genie-ai-overlay/reranker/requirements-slim.txt"
+  rules: *security_run_rules
+  artifacts: *security_report_artifacts
 kics-iac-sast:
   rules: *security_run_rules
   artifacts: *security_report_artifacts

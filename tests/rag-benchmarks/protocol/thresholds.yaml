@@ -20,7 +20,7 @@
 # thresholds artifact is DERIVED from it (protocol/thresholds.py) — it is
 # never authored independently, so the decision has exactly one home.
 
-registry_version: "1.0.0"
+registry_version: "1.0.1"
 artifact: "evaluation-threshold-registry"
 
 description: >-
@@ -62,7 +62,12 @@ sign_off:
     gate-compatible thresholds artifact derives against the re-measured
     reference (e01-rerun-2026-12-01/reference.manifest.json). The
     superseded 11-24 draft (e02-thresholds-draft-2026-11-24/) is refusal
-    evidence only.
+    evidence only. Registry 1.0.1 (2026-12-01): the M-5 scope's ``B/C``
+    spelling re-spelled ``config B and config C`` — the E02 harness parses a
+    configuration mention only in the config-letter form, and the shipped
+    spelling left the resource bound UNINTERPRETABLE at the first gated
+    composition (the same basis, the same bounds; a spelling repair, not a
+    re-signature).
 
 dimensions:
   M-1:
@@ -203,15 +208,16 @@ dimensions:
     dimension: resource_consumption
     surface: >-
       the per-case served token consumption (prompt + completion, from the
-      B/C rows' usage records) — config A records no resource surface at all
-      (the S4 checklist documents the absence), so the bound binds the legs
-      that record one
+      config B and config C rows' usage records) — config A records no
+      resource surface at all (the S4 checklist documents the absence), so
+      the bound binds the legs that record one
     status: agreed
     value:
       scope: >-
         the per-case served token consumption (prompt + completion, from the
-        B/C rows' usage records) — the same quantity the deployment's
-        AGENT_RUN_MAX_TOTAL_TOKENS knob enforces fail-closed per run
+        config B and config C rows' usage records) — the same quantity the
+        deployment's AGENT_RUN_MAX_TOTAL_TOKENS knob enforces fail-closed per
+        run
       metrics:
         total_tokens_per_case:
           operator: "<="

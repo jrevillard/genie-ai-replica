@@ -314,6 +314,27 @@ describe('QueryService', () => {
     });
   });
 
+  describe('getQuery', () => {
+    it('maps the driver not-found (1202) to the typed NotFoundError — one rule home with markQueryAsAnswered', async () => {
+      const error = new Error('document not found');
+      error.name = 'ArangoError';
+      error.errorNum = 1202;
+      mockQueriesCollection.document.mockRejectedValueOnce(error);
+      await expect(queryService.getQuery('invalid')).rejects.toThrow('Query not found');
+    });
+
+    it('propagates a transport-class failure unchanged — an outage is not a not-found', async () => {
+      mockQueriesCollection.document.mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
+      await expect(queryService.getQuery('query-1')).rejects.toThrow('connect ECONNREFUSED');
+    });
+
+    it('returns the query', async () => {
+      mockQueriesCollection.document.mockResolvedValueOnce({ _key: 'q1', text: 'test' });
+      const result = await queryService.getQuery('query-1');
+      expect(result.text).toBe('test');
+    });
+  });
+
   describe('updateQueryResponseTime', () => {
     it('should update response time', async () => {
       mockQueriesCollection.update.mockResolvedValueOnce({

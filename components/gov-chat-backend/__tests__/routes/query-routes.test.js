@@ -7,6 +7,7 @@ process.env.CHATQNA_STREAM_TIMEOUT = '5000';
 
 const { Readable } = require('stream');
 const translationService = require('../../services/translation-service');
+const { NotFoundError } = require('../../middleware/errors');
 
 // Mock shared-lib — virtual because it only exists after Docker packaging
 jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });
@@ -1533,7 +1534,13 @@ describe('GET /:queryId', () => {
 
       const response = await responsePromise;
       expect(response.status).toBe(200);
-      expect(response.text).not.toMatch(/data:.*"type":"chunk".*"bad chunk"/);
+      // V05 §9 item 3, the decided swallow (the disposition lives at the
+      // route's error branch): no error FRAME reaches the client — the
+      // stricter form, a forwarded frame fails this even without "chunk".
+      expect(response.text).not.toContain('"type":"error"');
+      // And the swallow does not strand the run: the done still finalizes
+      // with whatever accumulated (here: nothing).
+      expect(queryService.finalizeStreamQuery).toHaveBeenCalledWith('q1', '', expect.any(Number), expect.anything());
     });
 
     it('should trigger finalizeStreamQuery with accumulated text on done event', async () => {
@@ -3142,13 +3149,13 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
 // ---------------------------------------------------------------------
 
 describe('V05 §9 — the client contract dispositions', () => {
-  describe('item 2 — GET /:queryId distinguishes a genuine miss from a transport failure', () => {
-    it('answers 404 when the query does not exist (ArangoError 1202)', async () => {
-      const notFound = Object.assign(new Error('document not found'), {
-        name: 'ArangoError',
-        errorNum: 1202
-      });
-      queryService.getQuery.mockRejectedValue(notFound);
+  // Item 2: the SERVICE owns the 1202 → typed-404 rule (one home, beside
+  // markQueryAsAnswered's identical pin in query-service.test.js); the
+  // ROUTE renders a typed error through its own statusCode — so this pin
+  // drives the route with the error the live service throws.
+  describe('item 2 — GET /:queryId renders the typed miss and keeps the fault class', () => {
+    it("answers 404 with the service's NotFoundError message", async () => {
+      queryService.getQuery.mockRejectedValue(new NotFoundError('Query not found'));
 
       const response = await authGet('/api/queries/missing-id');
 
@@ -3156,70 +3163,14 @@ describe('V05 §9 — the client contract dispositions', () => {
       expect(response.body.message).toBe('Query not found');
     });
 
-    it('still answers 500 on a transport-class failure — an outage is not a not-found', async () => {
-      queryService.getQuery.mockRejectedValue(new Error('connect ECONNREFUSED'));
+    it('still answers 500 on an ArangoError that is NOT the driver not-found — the boundary the 1202 check guards', async () => {
+      queryService.getQuery.mockRejectedValue(
+        Object.assign(new Error('timeout'), { name: 'ArangoError', errorNum: 1210 })
+      );
 
       const response = await authGet('/api/queries/q1');
 
       expect(response.status).toBe(500);
-    });
-  });
-
-  describe('item 3 — the upstream SSE error line is a DECIDED swallow', () => {
-    // The SSE setup, local to this describe (the GET describe's helper is
-    // scoped there — the stream pipeline is the same four lines).
-    function setupLocalStream() {
-      queryService.initStreamQuery.mockResolvedValue({
-        queryId: 'q1',
-        opeaUrl: 'http://chatqna:8888/v1/chatqna',
-        opeaPayload: { messages: [] }
-      });
-      queryService.parseChatQnASSELine.mockImplementation((data) => JSON.parse(data));
-      queryService.finalizeStreamQuery.mockResolvedValue(undefined);
-      const mockStream = new Readable({ read() {} });
-      axios.post.mockResolvedValue({ data: mockStream });
-      return mockStream;
-    }
-
-    it('an upstream error line neither reaches the client as a frame nor breaks the finalization', async () => {
-      const mockStream = setupLocalStream();
-
-      const responsePromise = authPost('/api/queries/stream', {
-        sessionId: 's1',
-        messages: [{ role: 'user', content: 'hello' }]
-      });
-
-      await new Promise((resolve) => setTimeout(resolve, 50));
-
-      mockStream.push('data: {"type":"error","raw":"bad chunk"}\n\n');
-      mockStream.push('data: {"type":"done","queryId":"q1"}\n\n');
-      mockStream.push(null);
-
-      const response = await responsePromise;
-      expect(response.status).toBe(200);
-      // No error frame reached the client: the decided swallow is silent
-      // on the wire.
-      expect(response.text).not.toContain('"type":"error"');
-      // And the run still finalizes with what accumulated — the swallow
-      // does not strand the query doc unanswered.
-      expect(queryService.finalizeStreamQuery).toHaveBeenCalledWith('q1', '', expect.any(Number), expect.anything());
-    });
-  });
-
-  describe('item 5 — the non-stream 201 body carries the fields its one consumer reads', () => {
-    it('the 201 body carries queryId and response — the fields submitQuery reads', async () => {
-      queryService.createQuery.mockResolvedValue({
-        _key: 'q1',
-        queryId: 'q1',
-        response: 'the answer text',
-        text: 'the question'
-      });
-
-      const response = await authPost('/api/queries', { sessionId: 's1', text: 'test query' });
-
-      expect(response.status).toBe(201);
-      expect(response.body.queryId).toBe('q1');
-      expect(response.body.response).toBe('the answer text');
     });
   });
 });

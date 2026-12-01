@@ -1045,9 +1045,10 @@ export default {
       return computeMaxFor('right', this.leftWidthSnapshot, window.innerWidth);
     },
     showRightHandle() {
-      // The handle only exists where the sidebar is an in-flow
-      // reservation — the same threshold App.vue applies on the left.
-      return typeof window !== 'undefined' && window.innerWidth >= SIDEBAR_INFLOW_MIN_WIDTH;
+      // #2233 — the handle renders at EVERY width, mirroring App.vue's
+      // left: below the in-flow breakpoint the panel lives off-canvas
+      // and the handle is its ONLY opener.
+      return typeof window !== 'undefined';
     },
 
     // The welcome composer is whichever config entry opts into the
@@ -1177,7 +1178,13 @@ export default {
     // would push the centre below its usable floor.
     this.leftWidthSnapshot = readStoredWidth('left');
     this.rightSidebarWidth = clampWidth('right', readStoredWidth('right'), this.leftWidthSnapshot, window.innerWidth);
-    this.rightSidebarCollapsed = !readStoredOpen('right', true);
+    // #2233 — below the in-flow breakpoint the drawer STARTS CLOSED
+    // (a view default, never persisted): the stored wide-viewport
+    // preference must not mount the off-canvas sheet over the chat.
+    this.rightSidebarCollapsed =
+      typeof window !== 'undefined' && window.innerWidth < SIDEBAR_INFLOW_MIN_WIDTH
+        ? true
+        : !readStoredOpen('right', true);
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('storage', this.handleStorage);
     // Bound, because the eventBus invokes handlers as bare functions —
@@ -1394,7 +1401,11 @@ export default {
     },
     onRightCollapsedChange(value) {
       this.rightSidebarCollapsed = value;
-      persistOpen('right', !value);
+      // #2233 — below the in-flow breakpoint the open state is a VIEW
+      // state (see the narrow default at mount); never persist it.
+      if (window.innerWidth >= SIDEBAR_INFLOW_MIN_WIDTH) {
+        persistOpen('right', !value);
+      }
     },
     handleResize() {
       // Coalesced onto a single animation frame — a window-edge drag

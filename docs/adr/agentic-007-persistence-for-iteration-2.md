@@ -1,6 +1,6 @@
 # ADR agentic-007: Persistence for iteration 2 — existing shapes, one additive block
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-01 — worked through the design sessions and slice reviews; proven on the venue: the pause round-trip E2E green on the k3s stack)
 - **Date**: 2026-11-25
 - **Decision owners**: GENIE.AI engineering (operator accepts at merge)
 - **Binds**: spine AD-12 (re-declared here for iteration 2), AD-11 (versioned execution

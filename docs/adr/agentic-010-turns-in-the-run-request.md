@@ -1,6 +1,6 @@
 # ADR agentic-010: `turns` in the run request
 
-- **Status**: Proposed
+- **Status**: Accepted (2026-12-01 — worked through the design sessions and slice reviews; proven on the venue: the pause round-trip E2E green on the k3s stack)
 - **Date**: 2026-11-27
 - **Decision owners**: GENIE.AI engineering (operator accepts at merge)
 - **Binds**: ADR agentic-002 (the runtime port; the turns ride `messages`, no core change beyond the insertion), ADR agentic-006 (pipelines; this record resolves its « request fields » line for `turns` only), the wire contract (`docs/agentic-wire-contract.md` §1 and §8)

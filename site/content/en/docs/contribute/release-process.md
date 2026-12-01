@@ -56,7 +56,8 @@ GENIE.AI follows [Semantic Versioning](https://semver.org/):
    git tag vX.Y.Z && git push origin vX.Y.Z
    ```
 
-   CI publishes 15 Docker images tagged `vX.Y.Z` and `latest`.
+   CI publishes 18 Docker images tagged `vX.Y.Z` and `latest` (plus their 3
+   `-slim` variants).
 
 ## PATCH release
 

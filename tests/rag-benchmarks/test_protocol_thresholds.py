@@ -148,18 +148,21 @@ SIGNED_RETRIEVAL_BOUNDS = {
 SIGNED_SCOPE = "config A — the chunk/passage-level anchor metrics"
 
 # The reference the signature is bound to: the corpus fingerprint and the
-# assessment-set digest of the FINAL measured A run (issue #2162 / MR !1072)
-# the operator's 2026-11-24 re-signature re-anchored the 2026-11-23 bounds
-# onto. The registry's basis is the single home of that history — the pins
-# live here so a typo in either digest goes red instead of shipping as free
-# prose.
-SIGNED_CORPUS_FINGERPRINT = "f82298c0852a39c800c67d292e02c5d931525719d9d025ff7673dd2478ea895f"
-SIGNED_ASSESSMENT_SET_SHA256 = "cb371f1a67d7d2e6d2ee22200bd45d546d8595745984f638b157568bf1461812"
-SIGNED_ON = "2026-11-24"
+# assessment-set digest of the raw-identity re-measurement
+# (e01-rerun-2026-12-01) the operator's 2026-12-01 re-signature re-anchored
+# the bounds onto (the 11-24 basis fingerprint had proved unreproducible by
+# re-ingest). The registry's basis is the single home of that history — the
+# pins live here so a typo in either digest goes red instead of shipping as
+# free prose.
+SIGNED_CORPUS_FINGERPRINT = "7e452c8df115f57feec122f080db52e43caaa58dd2f9154c601b49fe4451f72f"
+SIGNED_ASSESSMENT_SET_SHA256 = "f4a2f60ca87e8f221dbcef84b16d026f27101c82170d7a940ba8fc55f4573504"
+SIGNED_ON = "2026-12-01"
 
-# The consolidated 2026-11-24 signature (issue #2167) added M-2..M-5 against
-# the FINAL A reference through the #2167 phase-1 derivation package. The
-# pins move with the signature so a typo in any bound goes red.
+# The consolidated 2026-11-24 signature (issue #2167) added M-2..M-5; the
+# 2026-12-01 raw-identity re-signature re-anchored them onto the new basis
+# (M-2's measured line 0.733 → 0.711, M-3 reproduced identically) and moved
+# M-4's bound to the re-derived 17000 ms. The pins move with the signature
+# so a typo in any bound goes red.
 SIGNED_GROUNDING_BOUNDS = {
     "ungrounded_or_partial_rate": {"operator": "<=", "threshold": 0.80},
 }
@@ -168,7 +171,7 @@ SIGNED_ABSTENTION_BOUNDS = {
     "unanswerable_honest_abstention_rate": {"operator": ">=", "threshold": 0.95},
 }
 SIGNED_LATENCY_BOUNDS = {
-    "wall_ms": {"operator": "<=", "threshold": 15000},
+    "wall_ms": {"operator": "<=", "threshold": 17000},
 }
 SIGNED_RESOURCE_BOUNDS = {
     "total_tokens_per_case": {"operator": "<=", "threshold": 30000},
@@ -218,18 +221,18 @@ def test_the_shipped_registry_binds_the_signature_to_the_measured_reference():
 
 def test_the_shipped_registry_carries_the_full_consolidated_signature():
     """Every measured dimension carries an agreed value: the M-1 retrieval
-    bounds of 2026-11-23 (re-anchored 2026-11-24) plus the consolidated
-    signature's M-2..M-5 of 2026-11-24 (issue #2167) — each against its
-    pinned bounds, no more, no less."""
+    bounds of 2026-11-23 (value-unchanged through every re-signature) plus
+    M-2..M-5 at their latest agreement dates (2026-12-01, the raw-identity
+    re-signature) — each against its pinned bounds, no more, no less."""
     registry = thresholds_mod.load_registry(REGISTRY)
     decision = thresholds_mod.promotion_decision(registry)
     assert set(decision["dimensions"]) == set(thresholds_mod.MEASURED_DIMENSIONS)
     expected_bounds = {
         "M-1": (SIGNED_RETRIEVAL_BOUNDS, "2026-11-23"),
-        "M-2": (SIGNED_GROUNDING_BOUNDS, "2026-11-24"),
-        "M-3": (SIGNED_ABSTENTION_BOUNDS, "2026-11-24"),
-        "M-4": (SIGNED_LATENCY_BOUNDS, "2026-11-24"),
-        "M-5": (SIGNED_RESOURCE_BOUNDS, "2026-11-24"),
+        "M-2": (SIGNED_GROUNDING_BOUNDS, "2026-12-01"),
+        "M-3": (SIGNED_ABSTENTION_BOUNDS, "2026-12-01"),
+        "M-4": (SIGNED_LATENCY_BOUNDS, "2026-12-01"),
+        "M-5": (SIGNED_RESOURCE_BOUNDS, "2026-12-01"),
     }
     for code, (bounds, agreed_on) in expected_bounds.items():
         record = decision["dimensions"][code]

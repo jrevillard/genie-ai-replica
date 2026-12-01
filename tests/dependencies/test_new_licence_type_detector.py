@@ -49,6 +49,12 @@ mod = _load_module()
 # the diff therefore read CycloneDX SBOMs; the DS-report shapes stay
 # supported so a future analyzer that re-emits them keeps working.
 
+MIT_SBOM = {
+    "components": [
+        {"name": "a", "version": "1", "licenses": [{"license": {"id": "MIT"}}]}
+    ],
+}
+
 CDX_SBOM = {
     "bomFormat": "CycloneDX",
     "specVersion": "1.4",
@@ -306,7 +312,7 @@ class TestCollectLicences:
 
         return fetch
 
-    def test_source_and_target_collect_through_the_same_shape(self):
+    def test_source_and_target_collect_through_the_same_shape(self, monkeypatch):
         pipelines = {
             100: [
                 {"name": "gemnasium-python-dataprep-slim", "id": 1},
@@ -320,23 +326,14 @@ class TestCollectLicences:
         zips = {
             1: self._zip_with(CDX_SBOM),
             2: self._zip_with({"components": []}),
-            3: self._zip_with(
-                {
-                    "components": [
-                        {
-                            "name": "a",
-                            "version": "1",
-                            "licenses": [{"license": {"id": "MIT"}}],
-                        }
-                    ]
-                }
-            ),
+            3: self._zip_with(MIT_SBOM),
             4: self._zip_with({"components": []}),
         }
         fetch = self._stub_fetch(pipelines, zips)
 
+        monkeypatch.setattr(mod, "_fetch_pair", fetch)
         source, source_skipped, source_jobs = mod.collect_licences(
-            "https://api/v4", 90, 100, "tok", fetch_pair=fetch
+            "https://api/v4", 90, 100, "tok"
         )
         assert source_jobs == {
             "gemnasium-python-dataprep-slim",
@@ -349,9 +346,7 @@ class TestCollectLicences:
         # quarantines the member, the job yields nothing healthy, it is skipped AND named.
         assert source_skipped == ["gemnasium-python-dataprep-cpu"]
 
-        target, _, target_jobs = mod.collect_licences(
-            "https://api/v4", 90, 200, "tok", fetch_pair=fetch
-        )
+        target, _, target_jobs = mod.collect_licences("https://api/v4", 90, 200, "tok")
         assert target_jobs == {
             "gemnasium-python-dataprep-slim",
             "gemnasium-python-dataprep-cpu",
@@ -369,7 +364,7 @@ class TestCollectLicences:
         assert visible == {}
         assert known == {"MIT": {"a@1"}}
 
-    def test_zip_without_sbom_member_is_skipped_and_named(self):
+    def test_zip_without_sbom_member_is_skipped_and_named(self, monkeypatch):
         """The cpu-job shape: the zip fetch succeeds but carries no gl-sbom
         member (the job failed before its SBOM, or wrote none) — an unhealthy
         artifact, named in the skip list, not conflated with licence-free."""
@@ -380,9 +375,8 @@ class TestCollectLicences:
         zips = {2: buf.getvalue()}
         fetch = self._stub_fetch(pipelines, zips)
 
-        per_job, skipped, _ = mod.collect_licences(
-            "https://api/v4", 90, 100, "tok", fetch_pair=fetch
-        )
+        monkeypatch.setattr(mod, "_fetch_pair", fetch)
+        per_job, skipped, _ = mod.collect_licences("https://api/v4", 90, 100, "tok")
         assert per_job == {}
         assert skipped == ["gemnasium-python-dataprep-cpu"]
 
@@ -401,11 +395,10 @@ class TestMainEndToEnd:
     """The production shape end to end — the suite whose fixtures fed job
     names on the source side is exactly how round 2's Critical survived green."""
 
-    def _run(self, fetch, tmp_path, capsys):
+    def _run(self, fetch, monkeypatch, capsys):
+        monkeypatch.setattr(mod, "_fetch_pair", fetch)
         return mod.main(
             [
-                "--report-dir",
-                str(tmp_path),
                 "--source-pipeline",
                 "100",
                 "--project-id",
@@ -416,11 +409,10 @@ class TestMainEndToEnd:
                 "https://api.example/v4",
                 "--token",
                 "t",
-            ],
-            fetch_pair=fetch,
+            ]
         )
 
-    def test_no_source_artifacts_at_all_exits_one(self, tmp_path, capsys):
+    def test_no_source_artifacts_at_all_exits_one(self, monkeypatch, capsys):
         """The check must be able to run: a source pipeline whose gemnasium jobs
         all produced nothing cannot be waved through."""
         pipelines = {100: [{"name": "gemnasium-python-dataprep-cpu", "id": 2}]}
@@ -434,12 +426,12 @@ class TestMainEndToEnd:
 
             raise urllib.error.HTTPError(url, 404, "not found", None, None)
 
-        rc = self._run(fetch, tmp_path, capsys)
+        rc = self._run(fetch, monkeypatch, capsys)
         assert rc == 1
         assert "FAIL" in capsys.readouterr().out
 
     def test_introduced_licence_from_real_pipeline_shape_exits_one(
-        self, tmp_path, capsys
+        self, monkeypatch, capsys
     ):
         """AGPL carried by a source job the target pipeline also has must exit 1
         — the exact downgrade fix review round 2 proved live."""
@@ -449,7 +441,7 @@ class TestMainEndToEnd:
         }
         zips = {
             1: TestCollectLicences._zip_with(CDX_SBOM),
-            3: self._zip_with_mit(),
+            3: TestCollectLicences._zip_with(MIT_SBOM),
         }
 
         def fetch(url, token):
@@ -462,7 +454,7 @@ class TestMainEndToEnd:
             job_id = int(url.split("/jobs/")[1].split("/")[0])
             return zips[job_id], None
 
-        rc = self._run(fetch, tmp_path, capsys)
+        rc = self._run(fetch, monkeypatch, capsys)
         assert rc == 1
         assert "AGPL-3.0" in capsys.readouterr().out
 
@@ -488,7 +480,7 @@ class TestMainEndToEnd:
 
 
 class TestPagination:
-    def test_follows_next_page_header(self):
+    def test_follows_next_page_header(self, monkeypatch):
         pages = [
             (
                 b'[{"name": "gemnasium-dependency_scanning", "id": 1}]',
@@ -502,37 +494,34 @@ class TestPagination:
             calls.append(url)
             return pages[len(calls) - 1]
 
-        jobs = mod.fetch_pipeline_jobs(
-            "https://api/v4", 90, 1, "tok", fetch_pair=fake_fetch
-        )
+        monkeypatch.setattr(mod, "_fetch_pair", fake_fetch)
+        jobs = mod.fetch_pipeline_jobs("https://api/v4", 90, 1, "tok")
         assert [j["id"] for j in jobs] == [1, 2]
         assert "page=2" in calls[1]
 
-    def test_single_page_has_no_second_call(self):
+    def test_single_page_has_no_second_call(self, monkeypatch):
         calls = []
 
         def fake_fetch(url, token):
             calls.append(url)
             return (b'[{"name": "gemnasium-dependency_scanning", "id": 1}]', None)
 
-        jobs = mod.fetch_pipeline_jobs(
-            "https://api/v4", 90, 1, "tok", fetch_pair=fake_fetch
-        )
+        monkeypatch.setattr(mod, "_fetch_pair", fake_fetch)
+        jobs = mod.fetch_pipeline_jobs("https://api/v4", 90, 1, "tok")
         assert [j["id"] for j in jobs] == [1]
         assert len(calls) == 1
 
 
 class TestAuthFailureIsALoudSkip:
-    def test_403_raises_auth_error_naming_the_remedy(self):
+    def test_403_raises_auth_error_naming_the_remedy(self, monkeypatch):
         import urllib.error
 
         def fake_fetch(url, token):
             raise urllib.error.HTTPError(url, 403, "403 Forbidden", None, None)
 
+        monkeypatch.setattr(mod, "_fetch_pair", fake_fetch)
         with pytest.raises(mod.AuthError, match="GITLAB_API_TOKEN"):
-            mod.fetch_pipeline_jobs(
-                "https://api/v4", 90, 1, "job-token", fetch_pair=fake_fetch
-            )
+            mod.fetch_pipeline_jobs("https://api/v4", 90, 1, "job-token")
 
 
 class TestTargetArchiveExtraction:
@@ -554,7 +543,7 @@ class TestTargetArchiveExtraction:
         assert carriers["MIT OR Apache-2.0"] == {"dual-licensed@0.5"}
 
     def test_zip_without_sboms_is_an_empty_read(self):
-        buf_io = __import__("io").BytesIO()
+        buf_io = io.BytesIO()
         with zipfile.ZipFile(buf_io, "w") as zf:
             zf.writestr("other.txt", "nothing")
         assert mod.extract_sboms_from_zip(buf_io.getvalue()) == ({}, False)
@@ -566,7 +555,7 @@ class TestOutputHonesty:
     source pipeline with no gemnasium jobs at all is cannot-verify (exit 1),
     not INERT."""
 
-    def test_inert_verdict_still_names_skipped_jobs(self, tmp_path, capsys):
+    def test_inert_verdict_still_names_skipped_jobs(self, monkeypatch, capsys):
         pipelines = {
             100: [
                 {"name": "gemnasium-python-dataprep-cpu", "id": 1},
@@ -595,7 +584,7 @@ class TestOutputHonesty:
                 raise urllib.error.HTTPError(url, 404, "not found", None, None)
             return zips[job_id], None
 
-        rc = TestMainEndToEnd()._run(fetch, tmp_path, capsys)
+        rc = TestMainEndToEnd()._run(fetch, monkeypatch, capsys)
         out = capsys.readouterr().out
         assert rc == 0
         assert "INERT" in out
@@ -603,7 +592,7 @@ class TestOutputHonesty:
             "a skipped job must be NAMED even under INERT"
         )
 
-    def test_zero_gemnasium_jobs_is_fail_not_inert(self, tmp_path, capsys):
+    def test_zero_gemnasium_jobs_is_fail_not_inert(self, monkeypatch, capsys):
         """A source pipeline listing zero gemnasium* jobs (DS disabled or the
         template removed) is cannot-verify, not a vacuous pass — the config
         regression is exactly what this gate watches."""
@@ -618,8 +607,45 @@ class TestOutputHonesty:
                 f"no gemnasium jobs exist; unexpected artifact fetch {url}"
             )
 
-        rc = TestMainEndToEnd()._run(fetch, tmp_path, capsys)
+        rc = TestMainEndToEnd()._run(fetch, monkeypatch, capsys)
         out = capsys.readouterr().out
         assert rc == 1
         assert "FAIL" in out
         assert "no gemnasium" in out.lower()
+
+    def test_inert_verdict_names_target_side_skips_too(self, monkeypatch, capsys):
+        """Closing-review minor: the skipped NOTE list covers the TARGET side's
+        unreadable artifacts as well, not only the source's."""
+        pipelines = {
+            100: [{"name": "gemnasium-python-dataprep-slim", "id": 1}],
+            200: [
+                {"name": "gemnasium-python-dataprep-slim", "id": 2},
+                {"name": "gemnasium-python-dataprep-cpu", "id": 3},
+            ],
+        }
+        licence_free = {"components": [{"name": "a", "version": "1"}]}
+        zips = {
+            1: TestCollectLicences._zip_with(licence_free),
+            2: TestCollectLicences._zip_with(licence_free),
+            3: None,
+        }
+
+        def fetch(url, token):
+            if "ref=main" in url:
+                return json.dumps([{"id": 200}]).encode(), None
+            if "/pipelines/100/jobs" in url:
+                return json.dumps(pipelines[100]).encode(), None
+            if "/pipelines/200/jobs" in url:
+                return json.dumps(pipelines[200]).encode(), None
+            job_id = int(url.split("/jobs/")[1].split("/")[0])
+            if zips[job_id] is None:
+                import urllib.error
+
+                raise urllib.error.HTTPError(url, 404, "not found", None, None)
+            return zips[job_id], None
+
+        rc = TestMainEndToEnd()._run(fetch, monkeypatch, capsys)
+        out = capsys.readouterr().out
+        assert rc == 0
+        assert "INERT" in out
+        assert "gemnasium-python-dataprep-cpu" in out

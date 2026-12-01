@@ -1305,42 +1305,36 @@ gemnasium-python-dependency_scanning:
 # inputs to the licence rule (fallback_behavior: fail: open), so a job
 # failing to parse a lock degrades coverage — it does not fail the
 # pipeline.
-gemnasium-python-dataprep-cpu:
+# One hidden base carries the shared shape (same idiom as
+# .verify-overlay-lock-base); each real job is name + lock path only.
+.gemnasium-per-lock-base:
   extends: gemnasium-python-dependency_scanning
+  rules: *security_run_rules
+  artifacts: *security_report_artifacts
+gemnasium-python-dataprep-cpu:
+  extends: .gemnasium-per-lock-base
   variables:
     PIP_REQUIREMENTS_FILE: "genie-ai-overlay/dataprep/requirements-cpu.txt"
-  rules: *security_run_rules
-  artifacts: *security_report_artifacts
 gemnasium-python-dataprep-slim:
-  extends: gemnasium-python-dependency_scanning
+  extends: .gemnasium-per-lock-base
   variables:
     PIP_REQUIREMENTS_FILE: "genie-ai-overlay/dataprep/requirements-slim.txt"
-  rules: *security_run_rules
-  artifacts: *security_report_artifacts
 gemnasium-python-retriever-cpu:
-  extends: gemnasium-python-dependency_scanning
+  extends: .gemnasium-per-lock-base
   variables:
     PIP_REQUIREMENTS_FILE: "genie-ai-overlay/retriever/requirements-cpu.txt"
-  rules: *security_run_rules
-  artifacts: *security_report_artifacts
 gemnasium-python-retriever-slim:
-  extends: gemnasium-python-dependency_scanning
+  extends: .gemnasium-per-lock-base
   variables:
     PIP_REQUIREMENTS_FILE: "genie-ai-overlay/retriever/requirements-slim.txt"
-  rules: *security_run_rules
-  artifacts: *security_report_artifacts
 gemnasium-python-reranker-cpu:
-  extends: gemnasium-python-dependency_scanning
+  extends: .gemnasium-per-lock-base
   variables:
     PIP_REQUIREMENTS_FILE: "genie-ai-overlay/reranker/requirements-cpu.txt"
-  rules: *security_run_rules
-  artifacts: *security_report_artifacts
 gemnasium-python-reranker-slim:
-  extends: gemnasium-python-dependency_scanning
+  extends: .gemnasium-per-lock-base
   variables:
     PIP_REQUIREMENTS_FILE: "genie-ai-overlay/reranker/requirements-slim.txt"
-  rules: *security_run_rules
-  artifacts: *security_report_artifacts
 kics-iac-sast:
   rules: *security_run_rules
   artifacts: *security_report_artifacts
@@ -1355,16 +1349,12 @@ kics-iac-sast:
 # grew scan coverage (its jobs are absent from the target pipeline) is
 # printed loudly as "newly visible" and does not fail.
 #
-# TRANSPORT (fix review round 2, live-proven on pipeline 19993): BOTH sides
-# fetch each gemnasium job's artifacts ZIP through the API and mine its
-# gl-sbom-*.cdx.json members — per-JOB identity end to end. The needs:
-# workspace was rejected: every per-lock job's SBOM carries the IDENTICAL
-# member path (genie-ai-overlay/dataprep/gl-sbom-pypi-pip.cdx.json) with
-# distinct bytes, so needs: extraction collides them onto one path (five of
-# six lost silently) and path keys never match the target's job names, so
-# the introduced/exit-1 branch was unreachable. The gl-dependency-scanning-
-# report.json is a TYPED artifact the single-file route 404s on — another
-# reason the zip/SBOM route is the transport.
+# TRANSPORT (fix review rounds 2-3, live-proven on pipelines 19993/19990):
+# both sides fetch each gemnasium job's artifacts ZIP through the API and
+# mine its gl-sbom-*.cdx.json members — per-JOB identity end to end. Full
+# rationale: the detector's module docstring (scripts/dependencies/
+# new_licence_type_detector.py) carries the whole story, including why the
+# needs: workspace and the typed DS report were rejected.
 #
 # AUTH: a CI job token cannot read the pipelines/jobs endpoints here — both
 # side reads want a project access token in the GITLAB_API_TOKEN CI

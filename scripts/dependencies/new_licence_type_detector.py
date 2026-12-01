@@ -79,6 +79,7 @@ in the output, so a vanished artifact cannot read as clean.
 """
 
 import argparse
+import fnmatch
 import io
 import json
 import sys
@@ -195,33 +196,37 @@ def classify_new_licences(source_per_job, target_per_job, target_job_names):
 
     introduced = {}
     newly_visible = {}
-    per_type_jobs = {}
+    # licence -> (jobs carrying it, merged carriers): one pass, no intermediate
+    # per-job dict built only to be flattened.
+    source_only = {}
     for job, carriers in source_per_job.items():
         for licence, job_carriers in carriers.items():
             if licence in target_licences:
                 continue
-            per_type_jobs.setdefault(licence, {}).setdefault(job, set()).update(
-                job_carriers
-            )
+            jobs_set, carriers_set = source_only.setdefault(licence, (set(), set()))
+            jobs_set.add(job)
+            carriers_set.update(job_carriers)
 
-    for licence, jobs in per_type_jobs.items():
-        known_jobs = [job for job in jobs if job in target_job_names]
-        merged_carriers = set()
-        for job_carriers in jobs.values():
-            merged_carriers.update(job_carriers)
-        if known_jobs:
+    for licence, (jobs, merged_carriers) in source_only.items():
+        if jobs & target_job_names:
             introduced[licence] = merged_carriers
         else:
             newly_visible[licence] = merged_carriers
     return introduced, newly_visible, known_types
 
 
+SKIPPED_NOTE = "NOTE: no usable scanner artifact from {job} (job failed before it, wrote none, or carried an unknown shape)"
+
+
+def _print_skipped_notes(jobs):
+    """Every skipped artifact is NAMED, on every path that prints a verdict."""
+    for job in jobs:
+        print(SKIPPED_NOTE.format(job=job))
+
+
 def summarize(introduced, newly_visible, known_types, skipped_jobs):
     """Print the verdict and return the process exit code (1 = introduced type)."""
-    for job in skipped_jobs:
-        print(
-            f"NOTE: no usable scanner artifact from {job} (job failed before it, wrote none, or carried an unknown shape)"
-        )
+    _print_skipped_notes(skipped_jobs)
     print(
         f"Target branch carries {len(known_types)} licence type(s): "
         + (", ".join(sorted(known_types)) or "none")
@@ -265,9 +270,7 @@ def _fetch_pair(url, token):
         return response.read(), response.headers.get("Link")
 
 
-def fetch_pipeline_jobs(
-    api_url, project_id, pipeline_id, token, fetch_pair=_fetch_pair
-):
+def fetch_pipeline_jobs(api_url, project_id, pipeline_id, token):
     """Every job of a pipeline, following x-next-page until exhausted.
 
     A 401/403 becomes AuthError naming the remedy: a CI job token cannot read
@@ -278,7 +281,7 @@ def fetch_pipeline_jobs(
     url = f"{api_url}/projects/{project_id}/pipelines/{pipeline_id}/jobs?per_page=100"
     while url:
         try:
-            body, link = fetch_pair(url, token)
+            body, link = _fetch_pair(url, token)
         except urllib.error.HTTPError as exc:
             if exc.code in (401, 403):
                 raise AuthError(
@@ -299,11 +302,9 @@ def fetch_pipeline_jobs(
     return jobs
 
 
-def _latest_successful_pipeline(
-    api_url, project_id, ref, token, fetch_pair=_fetch_pair
-):
+def _latest_successful_pipeline(api_url, project_id, ref, token):
     url = f"{api_url}/projects/{project_id}/pipelines?ref={urllib.parse.quote(ref, safe='')}&status=success&per_page=1"
-    body, _ = fetch_pair(url, token)
+    body, _ = _fetch_pair(url, token)
     pipelines = json.loads(body)
     return pipelines[0]["id"] if pipelines else None
 
@@ -322,8 +323,7 @@ def extract_sboms_from_zip(payload):
     try:
         with zipfile.ZipFile(io.BytesIO(payload)) as archive:
             for member in archive.namelist():
-                base = member.rsplit("/", 1)[-1]
-                if not (base.startswith("gl-sbom-") and base.endswith(".cdx.json")):
+                if not fnmatch.fnmatch(member.rsplit("/", 1)[-1], SBOM_GLOB):
                     continue
                 try:
                     report = json.loads(archive.read(member))
@@ -343,23 +343,16 @@ def extract_sboms_from_zip(payload):
     return carriers, healthy
 
 
-def collect_licences(api_url, project_id, pipeline_id, token, fetch_pair=_fetch_pair):
-    """Licence carriers per gemnasium job name of ANY pipeline.
-
-    BOTH sides collect through this one shape — the fix review round 2
-    proved needs: delivery collides every per-lock job's SBOM onto one
-    workspace path (five of six lost silently) and path keys never match
-    the target's job names, so per-JOB identity requires the per-job
-    artifacts zip on both sides.
+def collect_licences(api_url, project_id, pipeline_id, token):
+    """Licence carriers per gemnasium job name of ANY pipeline (both sides
+    collect through this one shape — transport rationale: module docstring).
 
     Returns ({job_name: {licence: {carriers}}}, skipped_jobs, job_names):
     job_names is the pipeline's FULL gemnasium job list — the classification
     authority that keeps a missing artifact from reading as coverage growth.
     """
     jobs = filter_gemnasium_jobs(
-        fetch_pipeline_jobs(
-            api_url, project_id, pipeline_id, token, fetch_pair=fetch_pair
-        )
+        fetch_pipeline_jobs(api_url, project_id, pipeline_id, token)
     )
     job_names = {job["name"] for job in jobs}
     per_job = {}
@@ -367,7 +360,7 @@ def collect_licences(api_url, project_id, pipeline_id, token, fetch_pair=_fetch_
     for job in jobs:
         url = f"{api_url}/projects/{project_id}/jobs/{job['id']}/artifacts"
         try:
-            payload, _ = fetch_pair(url, token)
+            payload, _ = _fetch_pair(url, token)
         except urllib.error.HTTPError as exc:
             if exc.code in (401, 403):
                 raise AuthError(
@@ -385,15 +378,9 @@ def collect_licences(api_url, project_id, pipeline_id, token, fetch_pair=_fetch_
     return per_job, skipped, job_names
 
 
-def main(argv=None, fetch_pair=_fetch_pair):
+def main(argv=None):
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
-    )
-    parser.add_argument(
-        "--report-dir",
-        required=False,
-        default=".",
-        help="kept for CLI compatibility; the symmetric transport reads no workspace files",
     )
     parser.add_argument("--project-id", type=int, required=True)
     parser.add_argument(
@@ -415,11 +402,7 @@ def main(argv=None, fetch_pair=_fetch_pair):
 
     try:
         source_per_job, source_skipped, _ = collect_licences(
-            args.api_url,
-            args.project_id,
-            args.source_pipeline,
-            args.token,
-            fetch_pair=fetch_pair,
+            args.api_url, args.project_id, args.source_pipeline, args.token
         )
     except AuthError as exc:
         print(f"SKIP: {exc}")
@@ -444,11 +427,7 @@ def main(argv=None, fetch_pair=_fetch_pair):
 
     try:
         target_pipeline = _latest_successful_pipeline(
-            args.api_url,
-            args.project_id,
-            args.target_ref,
-            args.token,
-            fetch_pair=fetch_pair,
+            args.api_url, args.project_id, args.target_ref, args.token
         )
     except AuthError as exc:
         print(f"SKIP: {exc}")
@@ -462,20 +441,14 @@ def main(argv=None, fetch_pair=_fetch_pair):
 
     try:
         target_per_job, target_skipped, target_job_names = collect_licences(
-            args.api_url,
-            args.project_id,
-            target_pipeline,
-            args.token,
-            fetch_pair=fetch_pair,
+            args.api_url, args.project_id, target_pipeline, args.token
         )
     except AuthError as exc:
         print(f"SKIP: {exc}")
         return 0
 
-    total_licences = sum(len(carriers) for carriers in source_per_job.values()) + sum(
-        len(carriers) for carriers in target_per_job.values()
-    )
-    if total_licences == 0:
+    has_any_licence = any(source_per_job.values()) or any(target_per_job.values())
+    if not has_any_licence:
         # Even under INERT, every skipped artifact is NAMED: a vanished report
         # cannot read as clean, and the skipped jobs are exactly where the
         # licences would have been once the analyzers start attaching them.

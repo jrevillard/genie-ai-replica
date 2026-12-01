@@ -50,6 +50,8 @@ def _entry(name, server="scheduler", tool=None, **overrides):
         "requires_approval": False,
         "egress": "internal",
         "scopes": [],
+        # A DISCOVERED tool's kind is the deployment's declaration.
+        "kind": "fact",
     }
     entry.update(overrides)
     return entry
@@ -244,6 +246,35 @@ def test_the_bindings_resolve_only_the_catalog_declared_tools(scheduler_server, 
         bindings = app_module._mcp_bindings(os.environ, discovery, catalog)
 
     assert {binding.definition.name for binding in bindings} == {"list_slots", "get_appointment"}
+
+
+def test_a_discovered_tool_carries_the_deployment_s_declared_kind(scheduler_server, monkeypatch, tmp_path):
+    """The DISCOVERED tool's kind is the deployment's declaration: the
+    catalog entry's kind rides the binding's definition, and the
+    definition is the ONE carrier the registration reads. A binding that
+    drops the kind registers an unclassified tool — and an unclassified
+    tool settles no fact (the classifier fails closed), so the run's
+    discharge silently stops working.
+
+    MUTATION GATE: dropping ``kind=entry.kind`` in the binding builder
+    reds this pin."""
+    _assembled(monkeypatch, tmp_path, [_entry("list_slots"), _entry("get_appointment", kind="fact")])
+    monkeypatch.setenv("AGENT_MCP_SERVER_SCHEDULER_URL", scheduler_server)
+    with TestClient(app_module.app):
+        discovery = app_module._MCP_DISCOVERY
+        catalog = load_catalog(
+            os.environ["AGENT_TOOL_CATALOG_PATH"],
+            served_names={
+                "document": frozenset({"search_knowledge", "read_source"}),
+                "mcp": app_module._mcp_discovered_names(os.environ, discovery),
+            },
+            ceiling=OperationBudget(timeout_ms=30000, max_results=10, max_result_bytes=262144),
+            server_scoped_sources=frozenset({"mcp"}),
+        )
+        bindings = app_module._mcp_bindings(os.environ, discovery, catalog)
+
+    kinds = {binding.definition.name: binding.definition.kind for binding in bindings}
+    assert kinds == {"list_slots": "fact", "get_appointment": "fact"}
 
 
 def test_the_dispatch_chain_of_the_production_factory(scheduler_server, monkeypatch, tmp_path):

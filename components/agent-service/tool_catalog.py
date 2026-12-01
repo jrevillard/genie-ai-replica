@@ -88,7 +88,18 @@ the loader instead, where the loud ERROR names the constraint."""
 
 
 class CatalogEntry(BaseModel):
-    """One entry: the shape the deployment file carries."""
+    """One entry: the shape the deployment file carries.
+
+    ``kind`` is the tool's DECLARED kind — ``retrieval`` or ``fact`` —
+    and it is the DEPLOYMENT's declaration for a DISCOVERED tool: only the
+    deployment knows what an MCP tool means (a scheduler's
+    ``get_appointment`` settles a fact; a knowledge server's
+    ``search_documents`` retrieves). A static tool's kind is intrinsic to
+    its source (the definition constant declares it) and is NOT restated
+    here — a second declaration is a copy that can drift. A server-scoped
+    entry that declares no kind is refused (the loader's rule below): the
+    tool is absent rather than served with a kind nobody said.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -102,6 +113,7 @@ class CatalogEntry(BaseModel):
     egress: Literal["internal", "open_web"] = EGRESS_INTERNAL
     scopes: tuple[str, ...] = ()
     budget: OperationBudget | None = None
+    kind: Literal["retrieval", "fact"] | None = None
 
 
 class CatalogDocument(BaseModel):
@@ -328,6 +340,11 @@ def _refusal(
                 f"it names server {entry.server!r} / tool {entry.tool!r}, which the source's startup "
                 "discovery did not serve"
             )
+    if entry.server is not None and entry.kind is None:
+        return (
+            "it declares no kind: a discovered tool's kind is the deployment's declaration "
+            "('retrieval' or 'fact'), and a tool nobody classified settles no fact"
+        )
     if entry.scopes:
         return (
             f"it requires scopes ({', '.join(entry.scopes)}): the identity slice that enforces them "

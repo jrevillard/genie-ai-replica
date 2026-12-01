@@ -69,6 +69,17 @@ the request.**
    `max_results`, `max_result_bytes`). A tool absent from the catalog is neither listed to
    the model nor dispatchable. A duplicate exposed name is a startup error. MCP tools are
    discovered at startup and filtered by the catalog.
+   **Amended (2026-12-01) — the entry declares the tool's `kind`** (`retrieval` or
+   `fact`), and it is REQUIRED for a server-scoped (discovered) entry: only the deployment
+   knows what a discovered tool MEANS (a scheduler's `get_appointment` settles a fact; a
+   knowledge server's `search_documents` retrieves). A static tool's kind is intrinsic to
+   its source (the definition constant declares it) and is NOT restated in the catalog —
+   a second declaration is a copy that can drift. An entry that declares no kind is
+   refused: the tool is absent rather than served unclassified. The kind rides the
+   definition — the one carrier — and the verification ledger's settled-fact classifier
+   reads it through the run's registry, so an unclassified tool settles NO fact (the
+   classifier fails closed) and a retrieval-shaped discovered tool can never discharge the
+   `no_successful_retrieval` insufficiency reason.
 4. **The call path** is the dispatcher's, identical for every source: budget and token
    checks; `tool_call_started`; execution bounded by the operation budget; a structured
    result, an upstream error becoming an error envelope; evidence ledger and injection

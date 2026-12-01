@@ -93,11 +93,21 @@ class ToolDefinition:
     executor behind it validates the arguments it actually receives (a
     model that ignores the schema gets a structured error back, not a
     crash — the loop feeds that error to the model as the tool result).
+
+    ``kind`` is the tool's DECLARED kind — ``retrieval`` or ``fact`` —
+    and it is NOT part of the model-facing shape: :meth:`ToolRegistry.definitions`
+    spells the OpenAI shape field by field, so the kind never reaches the
+    model. A static tool's kind is intrinsic to its source (the definition
+    constant declares it); a DISCOVERED tool's kind is the deployment's
+    declaration (the catalog entry carries it — only the deployment knows
+    what a discovered tool means). An undeclared kind (``None``) settles
+    no fact: the classifier fails closed.
     """
 
     name: str
     description: str
     parameters: dict[str, Any]
+    kind: str | None = None
 
 
 class ToolExecutor(Protocol):
@@ -112,6 +122,7 @@ class _RegisteredTool:
     executor: ToolExecutor
     approval: bool = False
     risk: str | None = None  # the name's DECLARED risk; None = none declared
+    kind: str | None = None  # the name's DECLARED kind; None = none declared
 
 
 @dataclass
@@ -128,7 +139,12 @@ class ToolRegistry:
     _tools: dict[str, _RegisteredTool] = field(default_factory=dict)
 
     def register(
-        self, definition: ToolDefinition, executor: ToolExecutor, *, approval: bool = False, risk: str | None = None
+        self,
+        definition: ToolDefinition,
+        executor: ToolExecutor,
+        *,
+        approval: bool = False,
+        risk: str | None = None,
     ) -> None:
         """Add one tool; a duplicate name is an authorization ambiguity.
 
@@ -137,13 +153,14 @@ class ToolRegistry:
         dispatched unapproved. ``risk`` is the same binding's DECLARED
         risk (the name → risk map's value), read back through
         :meth:`risk_of` — one fact channel beside ``approval``, never a
-        second map."""
+        second map. The tool's DECLARED kind rides its definition (the one
+        carrier) and is read back through :meth:`kind_of`."""
         if not isinstance(definition.name, str) or not definition.name:
             raise ValueError("a tool definition needs a non-empty name")
         if definition.name in self._tools:
             raise ValueError(f"tool {definition.name!r} is already registered")
         self._tools[definition.name] = _RegisteredTool(
-            definition=definition, executor=executor, approval=approval, risk=risk
+            definition=definition, executor=executor, approval=approval, risk=risk, kind=definition.kind
         )
 
     def names(self) -> tuple[str, ...]:
@@ -174,6 +191,19 @@ class ToolRegistry:
         """
         tool = self._tools.get(name)
         return tool.risk if tool is not None else None
+
+    def kind_of(self, name: str) -> str | None:
+        """The DECLARED kind this name's registration carries.
+
+        The kind rides the registration beside the approval and the risk
+        facts — a scoped view shares the registrations whole, so scoping
+        carries it mechanically. ``None`` means the name declares no kind:
+        an undeclared tool is NOT a settled fact (the classifier fails
+        closed), and a name the registry does not carry answers ``None``
+        too — the dispatch refusal already speaks for those names.
+        """
+        tool = self._tools.get(name)
+        return tool.kind if tool is not None else None
 
     def definitions(self) -> tuple[dict, ...]:
         """The model-facing definitions, in the OpenAI function-tool shape.
@@ -260,6 +290,12 @@ def build_registry(
             name=definition.name,
             description=definition.description,
             parameters=copy.deepcopy(definition.parameters),
+            kind=definition.kind,
         )
-        registry.register(copied, executor, approval=definition.name in marked, risk=marked.get(definition.name))
+        registry.register(
+            copied,
+            executor,
+            approval=definition.name in marked,
+            risk=marked.get(definition.name),
+        )
     return registry

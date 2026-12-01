@@ -757,6 +757,11 @@ class RequestOrchestrator:
                 metadata_source=self._metadata_source,
                 concept_source=self._concept_source,
                 bearer=request.bearer,
+                # The ledger's kind authority: THIS run's registry, which
+                # carries the deployment's declaration per tool. The
+                # classifier reads it instead of a name list, so a
+                # discovered (MCP) tool's kind is the catalog entry's.
+                kind_of=registry.kind_of,
             )
             # The dispatcher is the core's tool dispatch: the runtime reaches
             # the corpus through it and through nothing else. The turns are

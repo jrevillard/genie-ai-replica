@@ -1337,3 +1337,58 @@ def test_the_pause_mints_over_the_request_turn_id_not_the_paused_docs(tmp_path, 
         nonce=fixed_nonce,
         turn_id="q-turn-1",
     )
+
+
+# ---------------------------------------------------------------------
+# The run's registry is the ledger's kind authority
+# ---------------------------------------------------------------------
+
+
+def test_a_run_whose_declared_fact_tool_settles_the_fact_keeps_its_answer(tmp_path):
+    """The run's registry is the ledger's kind authority: a tool the
+    deployment DECLARED a fact settles a fact, and the insufficiency
+    reason does not fire on a run that only settled one.
+
+    MUTATION GATE: dropping the orchestrator's ``kind_of=registry.kind_of``
+    wiring reds this pin — the ledger would declare no kind, the fact
+    would settle nothing, and the no_successful_retrieval reason would
+    replace the answer behind the standard message."""
+
+    async def fact_executor(_arguments):
+        return {"ok": True}
+
+    def tool_source_factory(bundle):
+        pairs = document_source_factory(lambda _context, _bearer: fake_port())(bundle)
+        return pairs + (
+            (
+                ToolDefinition(
+                    name="get_appointment",
+                    description="Read one appointment.",
+                    parameters={"type": "object"},
+                    kind="fact",
+                ),
+                fact_executor,
+            ),
+        )
+
+    model = ScriptedLoopModel(
+        (
+            ModelTurn(tool_calls=(ToolCallRequest(call_id="call-1", name="get_appointment", arguments={}),)),
+            ModelTurn(content="Your appointment is confirmed."),
+        )
+    )
+    orchestrator = RequestOrchestrator(
+        config=orchestrator_config(),
+        lane=AdmissionLane(1, str(tmp_path / "lane.lock")),
+        model_client=model,
+        tool_source_factory=tool_source_factory,
+        metadata_source=FakeMetadataSource(),
+        concept_source=FakeConceptSource(),
+    )
+
+    events: list[AgentEvent] = []
+    record = asyncio.run(orchestrator.run(_request(), sink=events.append))
+
+    assert record.outcome == OUTCOME_ANSWERED
+    verdict = next(event.payload for event in events if event.kind.value == "verdict")
+    assert verdict["insufficient_evidence"] == {"required": False, "reasons": []}

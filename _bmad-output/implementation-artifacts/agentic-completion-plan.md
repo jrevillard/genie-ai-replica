@@ -25,14 +25,11 @@ evidences it.
 |---|---|---|---|
 | 3 — bounded execution (V06) | `docs/baselines/v06-runtime-verification-2026-11-21.md` + the re-runnable producer `components/agent-service/measurement/v06_harness.py` | **Recorded** | — |
 | 4 — rollback demo (V08) | `docs/rollouts/v08-rollout.md`, `docs/rollouts/v08-rehearsal-runbook.md` | **Recorded** | — |
-| 1 — E01 behaviour preservation (A vs B) | `tests/rag-benchmarks/protocol/e01.py` (green, story 4.3) | **OPEN** on the signed thresholds artifact | the operator's signature on M-2..M-5 (W1 + D-A) |
-| 2 — E02 the agent's case (B vs C) | `tests/rag-benchmarks/protocol/e02.py` (green, story 4.5) | **OPEN** on three predecessors | the same signature (W1 + D-A), the multi-hop assessment set agreement (W3), the gold-less cases (W4) |
+| 1 — E01 behaviour preservation (A vs B) | `tests/rag-benchmarks/protocol/e01.py` (green, story 4.3) + the gated B leg and the E01 report on the raw-identity basis (`e02-gated-2026-12-01/e01.report.json`, digest `539fbe5a…`, 2026-12-01) | **CLOSED** | — |
+| 2 — E02 the agent's case (B vs C) | `tests/rag-benchmarks/protocol/e02.py` (green, story 4.5) + the gated B/C legs and the composed report on the raw-identity basis (`e02-campaign-2026-12-01/e02.report.json`, digest `2e1dde3e7065`, verdict `supported` with its unassessed list, 2026-12-01) | **OPEN on ONE predecessor** | W3 (the multi-hop set agreement + the re-signature onto its digest; the security-id re-match rides the same pass) |
 | 5 — coexistence criterion (NFR-3) | `tests/rag-benchmarks/protocol/coexistence.py` (green, story 4.5) | **OPEN** on two | the live venue comparison (W2) and the operator's AGREED limits artifact (D-B) |
 
-The gate is **blocked on decisions and on two runs, not on missing machinery**:
-the E01 layer, the E02 layer, the coexistence criterion and the threshold
-registry are delivered and green. The protocol refuses the gated legs by
-design, and every refusal names the artifact that is missing.
+The gate is **blocked on two operator decisions (W3 and D-B), not on missing machinery**: the E01 layer, the E02 layer, the coexistence criterion and the threshold registry are delivered, green, and now EXERCISED end-to-end (both gated legs ran on the venue under the signed thresholds). Every still-closed gate names its artifact and its owner.
 
 ### The two operator decisions (the gate)
 
@@ -64,14 +61,15 @@ initiative.
 
 ```
 W1 ──► D-A ──┬──► W3 (re-sign onto the multi-hop set digest)
-              └──► gated legs: E01 config-B, E02 B/C ──► e01.report.json, e02.report.json
+              └──► gated legs: E01 config-B, E02 B/C ──► DONE (2026-12-01, !1161
+                   — e01.report.json 539fbe5a, e02.report.json 2e1dde3e7065)
 D-B ──► W2 (live coexistence on the venue) ──► coexistence verdict
-W4 (gold-less cases) ──┘
+W4 (gold-less cases) ──┘ RESOLVED by design
 W5, W6, W7 ──► in parallel
 W8 ──► continuously, and again at the end
         │
         ▼
-   checks 1, 2, 5 green ──► S4 exit ──► epic-4 done + retrospective ──► #1934 closed
+   checks 2, 5 green ──► S4 exit ──► epic-4 done + retrospective ──► #1934 closed
         │
         ▼
    !938 mergeable ──► release v3.2.0
@@ -90,7 +88,10 @@ artifacts, not from the plan.
 | **P4 token exchange** | parked — the rationale, written down | **What it would buy:** a real building-block write tool whose calls carry a token bound to THAT server — the user's identity exchanged (RFC 8693 / Keycloak standard token exchange V2), auditable at the infrastructure layer, least-trust at the boundary. **What it costs:** the probe first (Keycloak 26.8.2's exchange V2 availability is unverified — ADR agentic-005 §7 makes the probe a precondition, never an assumption), the realm's exchange policies and the audience parameter, one client per building block, and the `UserCredentials` port's real implementation. **Why parked today:** no real building-block write tool is deployed (the scheduler is a mock whose contract needs no credentials), and the safety the exchange would add at the infra layer is already delivered one layer up — the approval pause gates every write (ADR agentic-006), the idempotency key rides every write call, and the capability contract bounds each call. The park is a decision with a trigger: **the first real building-block write tool runs the probe before anything else** (the ADR's own rule). Until then, P4 stays a named dormant item, not a gap |
 | **The mobile pause card** | deferred by the operator (2026-12-01) | **no mobile E2E for now**. The web twin carries the proven round-trip (the venue E2E); the mobile pause card is therefore **unvalidated end-to-end** — recorded as a gap, not as a pass |
 | **The AQL test-double convention** | open | W6 |
-| **V05 §9 items 2–5** | **the fixes merged pending review** (!1146, issue #2237) | the 404 mapping, the decided swallow (pinned + disposition recorded in the branch), the exact-payload drift guard, the non-stream 201 contract — each pin mutation-gated |
+| **V05 §9 items 2–5** | **DONE** (!1146 merged; #2237 closed, `status::done`) | the 404 mapping, the decided swallow (pinned + disposition recorded in the branch), the exact-payload drift guard, the non-stream 201 contract — each pin mutation-gated |
+| **The config-B driver's refusal-prose flag** — the M-3 B mechanical honest rate reads 0.0 because the legacy path answers unanswerable cases with refusal prose WITHOUT the `abstained` flag (the prose judge reads 2/4 honest) | **OPEN — named 2026-12-01** (the campaign's findings) | a config-B driver slice: flag the refusal prose as the mechanical abstention it is. The recorded FAIL stays recorded — the remedy is a driver change, never a bound relaxation |
+| **The injection-attempt usage recording** — the B/C drivers record no usage record for the injection-attempt turns, so `e01-sec-injection-document/tool` fail `attempt_unrecorded` (11-24 precedent, re-measured 2026-12-01) | **OPEN — named 2026-11-24, re-named 2026-12-01** | the drivers record the attempt's usage so the attempt-Recording rule can adjudicate |
+| **The case-id validator's `#` gap** — the set validator accepts an id carrying `#` (the turn-index marker); `base_case_id` would collapse it onto another case's class on every base-case-id-keyed surface | **OPEN — named 2026-12-01** (the campaign's delta review) | a validator slice: prohibit `#` in entry ids. No shipped set carries one |
 
 ## 5. Iteration 3 — not yet scoped
 

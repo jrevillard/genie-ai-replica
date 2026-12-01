@@ -645,3 +645,19 @@ def test_signed_reference_set_still_validates_under_the_extended_floor():
     _, entries = es.load_set(SIGNED_REFERENCE_SET, "assessment")
     assert len(entries) == 67
     assert not any(c.get("case_class") in ("multi_hop", "ambiguous") for c in entries)
+
+
+def test_case_id_carrying_the_turn_marker_is_a_typed_error(assessment_data):
+    """`#` is the turn-index grammar's marker (`<case_id>#t<n>`): an id
+    carrying it would collapse onto another case's class on every
+    base-case-id-keyed surface (the grammar splits on the FIRST `#`). The
+    validator refuses it at authoring time — the gap the 2026-12-01
+    campaign's delta review named."""
+    assessment_data["entries"][0]["id"] = "case#1"
+    errors = es.validate_set(assessment_data, "assessment")
+    assert any("case#1" in e for e in errors)
+    # the negative control: a plain authored id validates clean (the
+    # turn-derived ids' own validity is pinned by
+    # test_turn_entries_expands_with_indexed_ids_and_drops_the_block)
+    assessment_data["entries"][0]["id"] = "case-1"
+    assert es.validate_set(assessment_data, "assessment") == []

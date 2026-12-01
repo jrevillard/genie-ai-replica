@@ -9,7 +9,11 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-import pymupdf
+
+# pypdf (BSD-3-Clause), not PyMuPDF (dual AGPL-3.0 / Artifex commercial):
+# the dataprep image is redistributed, and an Apache-2.0 project linking an
+# AGPL library into it would contradict the licence it declares (issue #2241).
+import pypdf
 from comps import CustomLogger
 
 # Might need to check the path
@@ -223,16 +227,14 @@ async def docling_document_loader(doc_path):
 
 
 def genieai_process_page(doc, idx):
-    page = doc.load_page(idx)
-    pagetext = page.get_text().strip()
+    page = doc.pages[idx]
+    pagetext = (page.extract_text() or "").strip()
     result = pagetext if pagetext.endswith(("!", "?", ".")) else pagetext + "."
 
-    page_images = doc.get_page_images(idx)
+    page_images = page.images
     if page_images:
         for _img_index, img in enumerate(page_images):
-            xref = img[0]
-            img_data = doc.extract_image(xref)
-            img_bytes = img_data["image"]
+            img_bytes = img.data
 
             # process images
             img_array = cv2.imdecode(np.frombuffer(img_bytes, np.uint8), cv2.IMREAD_COLOR)
@@ -248,12 +250,11 @@ def genieai_process_page(doc, idx):
 
 
 def genieai_load_pdf(pdf_path):
-    # doc = fitz.open(pdf_path)
-    doc = pymupdf.open(pdf_path)
+    doc = pypdf.PdfReader(pdf_path)
     results = {}
 
     with ThreadPoolExecutor(max_workers=4) as executor:
-        futures = {executor.submit(genieai_process_page, doc, i): i for i in range(doc.page_count)}
+        futures = {executor.submit(genieai_process_page, doc, i): i for i in range(len(doc.pages))}
         for future in as_completed(futures):
             page_idx = futures[future]
             results[page_idx] = future.result()

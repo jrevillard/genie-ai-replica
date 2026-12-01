@@ -622,6 +622,7 @@ import {
   SIDEBAR_DEFAULTS,
   SIDEBAR_MIN_WIDTHS,
   SIDEBAR_INFLOW_MIN_WIDTH,
+  KEY_WIDTH_LEFT,
   computeMaxFor,
   clampWidth,
   persistWidth,
@@ -1427,7 +1428,7 @@ export default {
     handleStorage(e) {
       // Cross-tab only: the left sidebar's width landed from another
       // tab, which changes this side's maximum.
-      if (e.key === 'sidebarWidthLeft') {
+      if (e.key === KEY_WIDTH_LEFT) {
         this.refreshLeftWidth();
       }
     },

@@ -24,13 +24,16 @@ from arango import cursor
 from chunk_identity import content_hash
 
 GRAPH_SOURCE = os.getenv("GRAPH_SOURCE", "GRAPH_TEST_SOURCE")
-# The SERVED column is the default (#2153): the retrieval contract reads
-# `text` (hardcoded in the retriever so ingest and read paths cannot drift),
-# and the gold identities are content hashes of the served field — hashing
-# the display-only `metadata.chunk_text` produced a silent all-zero anchor
-# on a contextualized corpus.
-TEXT_FIELD = os.getenv("ARANGO_TEXT_FIELD", "text")
-_FALLBACK_TEXT_FIELD = "chunk_text"
+# The RAW layer is the default (the W1 finding, 2026-12-01): corpus identity
+# must survive a re-ingest, and the served `text` column carries the
+# LLM-generated contextual-retrieval prefix that every ingest regenerates —
+# hashing it fingerprints the ingest EVENT, not the corpus. `chunk_text` (the
+# verbatim chunk) is deterministic across re-ingests. #2153's rule — ONE
+# identity layer across gold matching and the anchor map, never mixed — is
+# enforced by this single shared default (and by run_eval's / the gold
+# matcher's identical one).
+TEXT_FIELD = os.getenv("ARANGO_TEXT_FIELD", "chunk_text")
+_FALLBACK_TEXT_FIELD = "text"
 
 
 def _query_rows(text_field: str) -> list[dict]:
@@ -61,7 +64,8 @@ def main(out_path: str = "chunks_registry.json") -> None:
     # and the rows list was non-empty. Every row's content_hash then
     # collapsed to the empty-string hash and the gold set went silent-zero.
     # Detect the symptom per-row: if EVERY row's text is null/empty the
-    # field name is wrong (legacy ``text`` vs current ``chunk_text``).
+    # field name is wrong (a corpus that predates the ``chunk_text`` write
+    # carries its text under the served ``text`` column — the fallback).
     if rows and not any((r.get("text") or "") for r in rows):
         if TEXT_FIELD != _FALLBACK_TEXT_FIELD:
             sys.stderr.write(

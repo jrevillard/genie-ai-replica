@@ -135,18 +135,27 @@ collection and scores gold `expected_chunks[].content_hash` (sha256 of normalize
 text, `chunk_identity.py`) against the converted selection. `chunk_key` (the
 `_key`) is retained in the gold for traceability only.
 
-**The text field the map hashes: the SERVED column (`text`).** The retrieval
-contract reads `text` (hardcoded in the retriever, so ingest and read paths
-cannot drift); `metadata.chunk_text` keeps the verbatim chunk for DISPLAY
-only. The gold identities are content hashes of the served field, so the eval's
-`ARANGO_TEXT_FIELD` default is `text` — hashing the display column instead
-scored a silent all-zero anchor on a contextualized corpus (recall 0.0 /
-noise 1.0 with `n_missed_traces=0`), which reads as a retrieval collapse.
-`dump_chunks.py` probes the other field when the primary returns all-null rows
-(a corpus predating the contextualized-write contract).
+**The text field the map hashes: the RAW layer (`chunk_text`).** Corpus identity
+must survive a re-ingest, and the served `text` column carries the
+LLM-generated contextual-retrieval prefix that EVERY ingest regenerates —
+hashing it fingerprints the ingest EVENT, not the corpus (measured 2026-12-01,
+the W1 finding: a faithful re-seed of the #2162 corpus changed 7 of 11 served
+texts byte-wise and moved the fingerprint). `chunk_text` is the verbatim chunk,
+a deterministic function of fixture + chunking params. The eval's
+`ARANGO_TEXT_FIELD` default is `chunk_text` for the fingerprint collector, the
+anchor's key→hash map AND the gold matcher — ONE identity layer, never mixed:
+#2153 (hashing one layer while the gold matched on another → a silent all-zero
+anchor, recall 0.0 / noise 1.0 with `n_missed_traces=0`) is enforced
+structurally by the single shared default. The retrieval contract still READS
+the served `text` column (hardcoded in the retriever) — identity and serving
+are different concerns. A corpus whose chunks lack `chunk_text` refuses the
+map build loudly (`run_eval.build_key_to_content_hash`); legacy corpora
+predating the `chunk_text` write pin `ARANGO_TEXT_FIELD=text` for the run.
+`dump_chunks.py` probes the other field when the primary returns all-null rows.
 
 **Consequence:** `content_hash` is stable across re-ingests as long as chunking
-params are unchanged — a corpus re-ingest does NOT invalidate the gold. Only a
+params are unchanged — a corpus re-ingest does NOT invalidate the gold or the
+corpus fingerprint, whatever the contextualization setting. Only a
 chunking-param change (which alters chunk text) changes the hashes: a signal to
 re-baseline, not a bug.
 

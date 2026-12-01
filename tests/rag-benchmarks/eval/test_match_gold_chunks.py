@@ -63,23 +63,25 @@ class TestFindMatchesWindowFallback:
 
 
 class TestParseArgsChunkTextField:
-    """The default --chunk-text-field is the SERVED column (`text`), matching run_eval's own default; the env overrides it."""
+    """The default --chunk-text-field is the RAW layer (`chunk_text`), matching run_eval's own default; the env overrides it."""
 
-    def test_default_is_the_served_column(self, monkeypatch):
-        # The served column (`text`) is the default, matching run_eval's own
+    def test_default_is_the_raw_layer(self, monkeypatch):
+        # The raw layer (`chunk_text`) is the default, matching run_eval's own
         # default: the gold's content_hash must hash the SAME field the
-        # eval's key→hash map hashes, or every match fails on a
-        # contextualized corpus (the silent all-zero anchor).
+        # eval's key→hash map hashes — one identity layer, never mixed
+        # (the #2153 all-zero anchor), and the identity must survive a
+        # re-ingest (the W1 finding: the served column's contextual prefix
+        # is regenerated per ingest).
         monkeypatch.setattr(sys, "argv", ["match_gold_chunks.py", "--gold-dataset", "x.json"])
         monkeypatch.delenv("ARANGO_TEXT_FIELD", raising=False)
         args = parse_args()
-        assert args.chunk_text_field == "text"
+        assert args.chunk_text_field == "chunk_text"
 
     def test_env_override_takes_effect(self, monkeypatch):
         monkeypatch.setattr(sys, "argv", ["match_gold_chunks.py", "--gold-dataset", "x.json"])
-        monkeypatch.setenv("ARANGO_TEXT_FIELD", "chunk_text")
+        monkeypatch.setenv("ARANGO_TEXT_FIELD", "text")
         args = parse_args()
-        assert args.chunk_text_field == "chunk_text"
+        assert args.chunk_text_field == "text"
 
     def test_override_takes_effect(self, monkeypatch):
         monkeypatch.setattr(

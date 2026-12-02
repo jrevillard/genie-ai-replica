@@ -1500,6 +1500,15 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 # AGENT_TOOL_TIMEOUT_MS=
 # AGENT_TOOL_MAX_RESULTS=
 # AGENT_TOOL_MAX_RESULT_BYTES=
+# The admission lane knobs: the flock slot pool that bounds how many runs
+# may be in flight at once. The shipped default admits ONE run at a time;
+# size it with the concurrent workers STRICTLY BELOW the slot count, or the
+# other request modes starve (sizing: docs/agent-budget-deadline-pairs.md).
+# AGENT_LANE_SLOTS=1
+# The pool's base path: the slot files live under it (slot 0 keeps the base
+# name, slot i adds ".i"). The default keeps the pool inside the container's
+# /tmp, which the one-replica contract makes sufficient.
+# AGENT_LANE_LOCK_PATH=/tmp/agent-service-lane.lock
 # The tool catalog: the deployment file that decides what a run may call
 # (the tools the model is told about and the dispatcher may run). The
 # agent service reads it at assembly, fail-closed: a missing file or a

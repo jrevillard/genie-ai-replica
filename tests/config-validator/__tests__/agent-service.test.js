@@ -10,7 +10,12 @@ const fs = require('fs');
 const path = require('path');
 const { parseComposeServiceContracts, parseComposeServiceBlock } = require('../validators/parse-compose');
 const { parseEnvTemplate } = require('../validators/parse-env');
-const { parseGenieAiImageNames, parseEnvTemplateImageVars } = require('../validators/parse-env-template');
+const {
+  parseGenieAiImageNames,
+  parseEnvTemplateImageVars,
+  stripCommentLines
+} = require('../validators/parse-env-template');
+const { parseAnsibleEnvVars } = require('../validators/parse-ansible');
 
 const ROOT = path.join(__dirname, '..', '..', '..');
 const COMPOSE_PATH = path.join(ROOT, 'docker-compose.yaml');
@@ -42,6 +47,30 @@ function pinnedDependencies(requirementsText) {
       const [name, version] = line.split('==');
       return { name: name.trim(), version: version.trim() };
     });
+}
+
+/**
+ * The admission-lane knobs the agent port reads, with the default each
+ * read carries.
+ *
+ * Parsed from the port's own config module — the source of truth for what
+ * the service reads and what it falls back to. The shapes are the two the
+ * module uses: `_env_int(<src>, "NAME", 1)` and `<src>.get("NAME", "x")`,
+ * where <src> is whatever identifier the load classmethod names its
+ * environment source — matched by shape, not by that name.
+ *
+ * @param {string} configPy - The port config module's content
+ * @returns {Map<string, string>} Each knob name, with its default
+ */
+function parseLaneKnobs(configPy) {
+  const knobs = new Map();
+  for (const match of configPy.matchAll(/_env_int\(\s*\w+,\s*"(AGENT_LANE_[A-Z_]+)",\s*(-?\d+)\s*\)/g)) {
+    knobs.set(match[1], match[2]);
+  }
+  for (const match of configPy.matchAll(/\w+\.get\(\s*"(AGENT_LANE_[A-Z_]+)",\s*"([^"]*)"\s*\)/g)) {
+    knobs.set(match[1], match[2]);
+  }
+  return knobs;
 }
 
 describe('agent service (story 1.3)', () => {
@@ -750,5 +779,79 @@ describe('the pause secret knob', () => {
     expect(documented.value).toBe('');
     expect(envJ2).toMatch(/AGENT_PAUSE_SECRET=\{\{ agent_pause_secret \| default\(''\) \}\}/);
     expect(groupVars).toMatch(/^agent_pause_secret: ""$/m);
+  });
+});
+
+describe('the admission lane knobs are declared in the deployment surface', () => {
+  let agentEnvRows;
+  let envDocumented;
+  let envJ2Vars;
+  let groupVars;
+  let configPy;
+  let laneKnobs;
+
+  beforeAll(() => {
+    const composeText = fs.readFileSync(COMPOSE_PATH, 'utf-8');
+    // A commented-out row documents nothing the deployment passes: the
+    // block's comment lines must go before the env rows are matched, or a
+    // stale commented row would satisfy the gate while the live row drifts.
+    agentEnvRows = stripCommentLines(parseComposeServiceBlock(composeText, 'agent-service'));
+    envDocumented = parseEnvTemplate(ENV_PATH).documented;
+    envJ2Vars = parseAnsibleEnvVars(fs.readFileSync(ENV_J2_PATH, 'utf-8'));
+    groupVars = fs.readFileSync(GROUP_VARS_PATH, 'utf-8');
+    // A commented-out statement is not code: it reads nothing. The scan is
+    // textual, so the comment lines must go before the reads are found.
+    configPy = stripCommentLines(fs.readFileSync(path.join(AGENT_DIR, 'noagent/config.py'), 'utf-8'));
+    laneKnobs = parseLaneKnobs(configPy);
+  });
+
+  test('every lane knob the code names carries a parsed default', () => {
+    // The knob SET comes from the THIRD artifact — the port's own config
+    // module — never from a hand-written list: a knob the code reads but
+    // no deployment file declares runs the code default with no way for an
+    // operator to size it out-of-band (#2271). Deriving the set means a
+    // lane knob added to the code fails this gate until the deployment
+    // declares it — and a knob read through a shape the parser does not
+    // know fails it too, instead of passing vacuously.
+    const named = [...new Set([...configPy.matchAll(/['"](AGENT_LANE_[A-Z_]+)['"]/g)].map((match) => match[1]))].sort();
+    expect(named.length).toBeGreaterThan(0);
+    expect(named).toEqual([...laneKnobs.keys()].sort());
+  });
+
+  test('every lane knob reaches the container and the deployment channels', () => {
+    // The four deployment channels move TOGETHER (the pause-knob pattern):
+    // a knob half-wired on one channel is a deployment whose channels
+    // disagree about how many runs may be admitted at once. The default
+    // each channel carries is the CODE's own — the deployment declares
+    // what the service does today, and the operator sizes the lane where
+    // the lane is configured. A deployment advertising a default the code
+    // does not use misleads the operator, so the two are compared here
+    // rather than each restated by hand.
+    const problems = [];
+    for (const [name, value] of laneKnobs) {
+      const snake = name.toLowerCase();
+      const literal = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (!new RegExp(`^\\s*- ${name}=\\$\\{${name}:-${literal}\\}\\s*(?:#.*)?$`, 'm').test(agentEnvRows)) {
+        problems.push(`compose: the agent-service block does not pass ${name} with the default ${value}`);
+      }
+      const documented = envDocumented.find((entry) => entry.name === name);
+      if (!documented) {
+        problems.push(`env template: ${name} is not documented`);
+      } else if (documented.value !== value) {
+        problems.push(`env template: ${name} is documented as ${documented.value}, the code default is ${value}`);
+      }
+      const emitted = envJ2Vars[name];
+      if (!emitted) {
+        problems.push(`env.j2: ${name} is not rendered`);
+      } else if (emitted.count !== 1) {
+        problems.push(`env.j2: ${name} is emitted ${emitted.count}x (last-wins shadowing)`);
+      } else if (emitted.default !== value) {
+        problems.push(`env.j2: ${name} renders ${emitted.default}, the code default is ${value}`);
+      }
+      if (!new RegExp(`^${snake}: "${literal}"\\s*(?:#.*)?$`, 'm').test(groupVars)) {
+        problems.push(`group_vars: ${snake} is not declared with the default ${value}`);
+      }
+    }
+    expect(problems).toEqual([]);
   });
 });

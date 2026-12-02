@@ -28,7 +28,7 @@
 # - Developer typically creates the next story after the previous one is 'done' to incorporate learnings
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
-last_updated: 12-01-2026 20:55
+last_updated: 12-02-2026 05:22
 
 project: genie-ai
 project_key: agentic-foundations
@@ -37,66 +37,70 @@ tracking_system: file-system
 story_location: _bmad-output/implementation-artifacts/stories
 plan: _bmad-output/implementation-artifacts/agentic-completion-plan.md
 epics:
-- id: epic-1
-  title: OPEA-free document capability layer (S3)
-  spec: _bmad-output/planning-artifacts/epics.md#epic-1-opea-free-document-capability-layer-s3
-  status: done
-  stories:
-  - 1.1
-  - 1.2
-  - 1.3
-  - 1.4
-  - 1.5
-  - 1.6
-  - 1.7
-  - 1.8
-  - 1.9
-  - 1.10
-- id: epic-2
-  title: Governed document-QA agent with visible work (S4a)
-  spec: _bmad-output/planning-artifacts/epics.md#epic-2-governed-document-qa-agent-with-visible-work-s4a
-  status: done
-  depends_on:
-  - epic-1
-  stories:
-  - 2.1
-  - 2.2
-  - 2.3
-  - 2.4
-  - 2.4b
-  - 2.5
-  - 2.6
-  - 2.7
-  - 2.8
-  - 2.9
-  - 2.10
-  - 2.11
-  - 2.12
-- id: epic-3
-  title: Safe activation and rollback (S4b)
-  spec: _bmad-output/planning-artifacts/epics.md#epic-3-safe-activation-and-rollback-s4b
-  status: done
-  depends_on:
-  - epic-1
-  - epic-2
-  stories:
-  - 3.1
-  - 3.2
-  - 3.3
-- id: epic-4
-  title: Evaluation and evidence
-  spec: _bmad-output/planning-artifacts/epics.md#epic-4-evaluation-and-evidence
-  status: in-progress
-  depends_on:
-  - epic-1
-  - epic-2
-  stories:
-  - 4.1
-  - 4.2
-  - 4.3
-  - 4.4
-  - 4.5
-  - 4.6
+  - id: epic-1
+    title: OPEA-free document capability layer (S3)
+    spec: 
+      _bmad-output/planning-artifacts/epics.md#epic-1-opea-free-document-capability-layer-s3
+    status: done
+    stories:
+      - 1.1
+      - 1.2
+      - 1.3
+      - 1.4
+      - 1.5
+      - 1.6
+      - 1.7
+      - 1.8
+      - 1.9
+      - 1.10
+  - id: epic-2
+    title: Governed document-QA agent with visible work (S4a)
+    spec: 
+      _bmad-output/planning-artifacts/epics.md#epic-2-governed-document-qa-agent-with-visible-work-s4a
+    status: done
+    depends_on:
+      - epic-1
+    stories:
+      - 2.1
+      - 2.2
+      - 2.3
+      - 2.4
+      - 2.4b
+      - 2.5
+      - 2.6
+      - 2.7
+      - 2.8
+      - 2.9
+      - 2.10
+      - 2.11
+      - 2.12
+  - id: epic-3
+    title: Safe activation and rollback (S4b)
+    spec: 
+      _bmad-output/planning-artifacts/epics.md#epic-3-safe-activation-and-rollback-s4b
+    status: done
+    depends_on:
+      - epic-1
+      - epic-2
+    stories:
+      - 3.1
+      - 3.2
+      - 3.3
+  - id: epic-4
+    title: Evaluation and evidence
+    spec: 
+      _bmad-output/planning-artifacts/epics.md#epic-4-evaluation-and-evidence
+    status: in-progress
+    depends_on:
+      - epic-1
+      - epic-2
+    stories:
+      - 4.1
+      - 4.2
+      - 4.3
+      - 4.4
+      - 4.5
+      - 4.6
 development_status:
   epic-1: done
   1-1-record-the-opea-query-path-behavioral-contract-v02: done
@@ -139,7 +143,7 @@ development_status:
   4-4-thresholds-and-counter-metrics: done
   4-5-e02-the-agent-s-case-b-vs-c: done
   4-6-release-readiness-evidence-v09-v07b: done
-  epic-4-retrospective: optional
+  epic-4-retrospective: done
 action_items:
   - id: "epic-1-retro-item-1-disposition-v05-section-9-items-2-5-fix"
     epic: 1
@@ -148,8 +152,8 @@ action_items:
     owner: "S3 exit owner (Epic 2 planning)"
     status: closed
     closed_on: "12-01-2026"
-    closure: "all four dispositions merged (!1146, mutation-gated pins); #2237
-      closed with status::done"
+    closure: "all four dispositions merged (!1146, mutation-gated pins); #2237 closed
+      with status::done"
     plan_ref: "agentic-completion-plan W5"
     ref: "_bmad-output/implementation-artifacts/retrospectives/epic-1-retro-2026-11-21.md"
   - id: "epic-1-retro-item-2-convention-every-aql-test-double-mirrors"
@@ -169,8 +173,8 @@ action_items:
     status: closed
     closed_on: "12-01-2026"
     closure: "the operator's instruction to update the whole work plan (2026-12-01)
-      authorized the flip; all 31 story files now carry status 'done', and
-      sprint-status.yaml remains the development map"
+      authorized the flip; all 31 story files now carry status 'done', and sprint-status.yaml
+      remains the development map"
 
     ref: "_bmad-output/implementation-artifacts/retrospectives/epic-1-retro-2026-11-21.md"
   - id: "epic-1-retro-item-4-refresh-the-umbrella-branch-at-each-stor"
@@ -187,69 +191,137 @@ action_items:
     ref: "_bmad-output/implementation-artifacts/retrospectives/epic-1-retro-2026-11-21.md"
   - id: "s4-exit-w1-revalidate-the-thresholds-draft-basis"
     epic: 4
-    action: "Re-validate the M-1..M-5 thresholds draft against the current venue
-      (the basis is the FINAL A reference of 2026-11-24; the venue moved), then
-      present the artifact for the operator's single signature (D-A)"
+    action: "Re-validate the M-1..M-5 thresholds draft against the current venue (the
+      basis is the FINAL A reference of 2026-11-24; the venue moved), then present
+      the artifact for the operator's single signature (D-A)"
     owner: "agentic campaign (maintainer) + operator (signature)"
     status: closed
     closed_on: "12-01-2026"
     closure: "the 11-24 basis proved unreproducible by re-ingest; the protocol moved
-      to the raw chunk_text layer (fdbe262b5 + bb52394df), the reference was
-      re-measured (e01-rerun-2026-12-01, delta-0.0 on every scored M-1 metric) and
-      D-A was EXECUTED — the operator signed the consolidated M-1..M-5 registry on
-      2026-12-01 (!1156, merged). The superseded draft is refusal evidence"
+      to the raw chunk_text layer (fdbe262b5 + bb52394df), the reference was re-measured
+      (e01-rerun-2026-12-01, delta-0.0 on every scored M-1 metric) and D-A was EXECUTED
+      — the operator signed the consolidated M-1..M-5 registry on 2026-12-01 (!1156,
+      merged). The superseded draft is refusal evidence"
     plan_ref: "agentic-completion-plan W1 / D-A"
     ref: "_bmad-output/implementation-artifacts/e01-rerun-2026-12-01/"
   - id: "s4-exit-w2-live-coexistence-comparison-on-the-venue"
     epic: 4
-    action: "Deploy the agentic path on the venue (forge k3s) and run the live
-      coexistence comparison (legacy-only vs legacy-under-agent-load) with the
-      AGREED limits artifact"
+    action: "Deploy the agentic path on the venue (forge k3s) and run the live coexistence
+      comparison (legacy-only vs legacy-under-agent-load) with the AGREED limits artifact"
     owner: "agentic campaign (maintainer)"
     status: open
     plan_ref: "agentic-completion-plan W2 / D-B"
     ref: "docs/baselines/s4-exit-checklist.md#check-5--coexistence-criterion-nfr-3"
   - id: "s4-exit-w3-multi-hop-assessment-set-agreement"
     epic: 4
-    action: "Agree the multi-hop / ambiguous assessment set and re-sign the
-      thresholds onto ITS digest (the candidate set is a proposal)"
+    action: "Agree the multi-hop / ambiguous assessment set and re-sign the thresholds
+      onto ITS digest (the candidate set is a proposal)"
     owner: "operator (agreement) + agentic campaign (re-signing)"
     status: open
     plan_ref: "agentic-completion-plan W3"
     ref: "_bmad-output/implementation-artifacts/assessment-set-candidate-2026-11-25/"
   - id: "s4-exit-w4-gold-less-cases-of-the-c-set"
     epic: 4
-    action: "The gold-less cases of the assessment set: annotate them, or
-      accept-with-owner that the set stays refused (#2145 installed the refusal,
-      not the annotations)"
+    action: "The gold-less cases of the assessment set: annotate them, or accept-with-owner
+      that the set stays refused (#2145 installed the refusal, not the annotations)"
     owner: "agentic campaign (maintainer)"
     status: closed
     closed_on: "12-01-2026"
     closure: "resolved by design (#2238 closed): the earlier row's '10 gold-less,
-      7 answerable-class' described a stale set state — the census found the 6
-      empty-gold cases ALL outcome-surface (4 unanswerable, 1 failure, 1
-      cancellation), zero retrieval-surface cases carry empty gold, and the
-      anchor driver's refusal condition never fires (#2145's refusal stays as
-      the guard)"
+      7 answerable-class' described a stale set state — the census found the 6 empty-gold
+      cases ALL outcome-surface (4 unanswerable, 1 failure, 1 cancellation), zero
+      retrieval-surface cases carry empty gold, and the anchor driver's refusal condition
+      never fires (#2145's refusal stays as the guard)"
     plan_ref: "agentic-completion-plan W4"
     ref: "docs/baselines/s4-exit-checklist.md#check-2--e02-the-agents-case-b-vs-c"
   - id: "s4-exit-w7-named-follow-ups"
     epic: 4
     action: "The named follow-ups: the registry-declared tool kind (the open-world
-      negation on an MCP tool), the spine updates (#603 superseded, #1729 closes
-      with the exit), the agentic walkthrough chapter (plan-first), the P4 token
-      exchange (parked, rationale written), the mobile pause card (no mobile E2E
-      for now - the operator's 2026-12-01 decision, recorded as a gap)"
+      negation on an MCP tool), the spine updates (#603 superseded, #1729 closes with
+      the exit), the agentic walkthrough chapter (plan-first), the P4 token exchange
+      (parked, rationale written), the mobile pause card (no mobile E2E for now -
+      the operator's 2026-12-01 decision, recorded as a gap)"
     owner: "agentic campaign (maintainer)"
     status: open
     plan_ref: "agentic-completion-plan W7"
     ref: "_bmad-output/implementation-artifacts/agentic-completion-plan.md"
   - id: "s4-exit-w8-bookkeeping"
     epic: 4
-    action: "Keep the bookkeeping truthful: the sprint status, the story files'
-      frontmatter, epic-4's status and its retrospective, #1934's status, and the
-      stale rows of the exit checklist"
+    action: "Keep the bookkeeping truthful: the sprint status, the story files' frontmatter,
+      epic-4's status and its retrospective, #1934's status, and the stale rows of
+      the exit checklist"
     owner: "agentic campaign (maintainer)"
     status: in-progress
     plan_ref: "agentic-completion-plan W8"
     ref: "_bmad-output/implementation-artifacts/agentic-completion-plan.md"
+  - id: "epic4-a1-bc-rows-lineage-stamp"
+    epic: 4
+    action: "Stamp the config B/C rows files like the A capture (set digest + corpus
+      fingerprint + protocol code; refuse a cross-epoch resume)"
+    owner: "protocol package"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-4-retro-2026-12-02.md"
+  - id: "epic4-a2-coexistence-load-floor"
+    epic: 4
+    action: "Refuse a coexistence agent-load record with a zero request count (typed
+      refusal + the zero-record test)"
+    owner: "protocol package"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-4-retro-2026-12-02.md"
+  - id: "epic4-a3-capture-stamp-converge"
+    epic: 4
+    action: "On a non-converged capture-a resume, keep the prior stamp or refuse —
+      never re-stamp mixed-epoch rows"
+    owner: "protocol package"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-4-retro-2026-12-02.md"
+  - id: "epic4-a4-zero-gain-pin"
+    epic: 4
+    action: "Fixture for the covered-but-zero-gain e02 state asserting unassessable,
+      plus the >0 mutation check"
+    owner: "protocol tests"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-4-retro-2026-12-02.md"
+  - id: "epic4-a5-untested-arms"
+    epic: 4
+    action: "Drive the six untested gate arms (unmapped-keys, 403 re-drive, run_error
+      SSE, citations capture, second config-error code, injection bool-count)"
+    owner: "protocol tests"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-4-retro-2026-12-02.md"
+  - id: "epic4-a6-transport-json-status"
+    epic: 4
+    action: "httpx adapter: preserve the HTTP status when the body is not JSON (the
+      tei_reranking fix, generalized)"
+    owner: "agent-service"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-4-retro-2026-12-02.md"
+  - id: "epic4-a7-paused-usage-record"
+    epic: 4
+    action: "The paused path: record usage on the secret-unset refusal and the sink-exception
+      exit"
+    owner: "agent-service"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-4-retro-2026-12-02.md"
+  - id: "epic4-a8-b-driver-durability"
+    epic: 4
+    action: "Fix the config_b_driver per-case durability claim (docstring or write
+      granularity)"
+    owner: "protocol package"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-4-retro-2026-12-02.md"
+  - id: "epic4-a9-name-census-pins"
+    epic: 4
+    action: "Label the unlabeled artifact census pins so a rebuild's red reads as
+      a pin move"
+    owner: "protocol tests"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-4-retro-2026-12-02.md"
+  - id: "epic4-a10-hardening-backlog"
+    epic: 4
+    action: "Scope the secondary findings individually (gate first-match, dropped
+      FAIL findings, CM-2 multi-turn, source_collection verification, silent knob
+      fallbacks, lane pinholes, resume-key collapse)"
+    owner: "protocol package"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/epic-4-retro-2026-12-02.md"

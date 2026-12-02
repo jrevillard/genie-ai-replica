@@ -53,13 +53,24 @@ class HttpxTransport:
         docstring); the timeout and the TLS knob ride that call. The two
         verbs differ in their request, not in their failure handling, so
         the handling lives here and each verb states only its request.
+
+        The body is parsed WHEN POSSIBLE and the status travels either way:
+        a gateway's HTML 502 (or any non-JSON payload) must reach the core
+        as ``(502, None)`` — the core branches on the status, and a decode
+        crash would take the only fact the consumer needs with it. The
+        sibling transport (the requests one, over its own port) answers the
+        same way.
         """
         try:
             async with httpx.AsyncClient(timeout=timeout_s, verify=self._verify) as client:
                 response = await send(client)
         except httpx.TimeoutException as failure:
             self._raise_transport_failure(failure)
-        return response.status_code, response.json()
+        try:
+            decoded = response.json()
+        except ValueError:
+            decoded = None
+        return response.status_code, decoded
 
     async def get_json(self, url: str, headers: dict, timeout_s: float) -> tuple[int, Any]:
         return await self._request(timeout_s, lambda client: client.get(url, headers=headers))

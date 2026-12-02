@@ -515,8 +515,14 @@ it: the three scheduler tools are dropped with a LOUD error naming the
 knob at startup, never a refusal (the run surface stays up; one missing
 demo server must not take a deployment's runs down). Operators who need
 the scheduler tools point `AGENT_MCP_SERVER_SCHEDULER_URL` (through
-`agent.server.env`) at a server they deploy themselves; the absence is
-then visible in the startup log, not silent.
+`agent.server.env`) at a server they deploy themselves, and MUST extend
+the agent-service NetworkPolicy's egress to admit that server: the
+tier's policy is default-deny and names only the peers the run surface
+dials (the document repository, the OKF server, ArangoDB, the model
+endpoints, the collector and DNS) - on a policy-enforcing CNI a
+scheduler call to a peer the policy does not admit is dropped as a tool
+timeout, not an error naming the policy. The absence is then visible in
+the startup log; the egress gap would not be.
 
 ### document-repository image requirement
 

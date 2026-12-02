@@ -55,6 +55,14 @@
 {{- if not (and (kindIs "bool" $servicesDocRepo.enabled) $servicesDocRepo.enabled) -}}
 {{- fail "agent.enabled is true but services.documentRepository.enabled is not: the agent's port assembly requires the document repository (AGENT_DOCREPO_URL) - switch the document repository on, or the agent tier off" -}}
 {{- end -}}
+{{- /* The tier is SINGLE-REPLICA by contract, and this is the enforcement
+  of it (values.yaml documents the why): the admission lane is a flock
+  slot pool INSIDE the container, so a second replica would own its own
+  pool and the global concurrency bound would silently double — two pods
+  each admitting what the chart and the tier gate claim only one may. */ -}}
+{{- if ne (int ($agentServer.replicas | default 1)) 1 -}}
+{{- fail "agent.server.replicas must stay 1: the admission lane is a flock slot pool inside the container - a second replica owns its own pool and the global bound doubles silently" -}}
+{{- end -}}
 {{- /* The port is the IMAGE's, not a knob: the agent image's entrypoint
   binds 8010 unconditionally (its Dockerfile's `uvicorn app:app --port
   8010`) and no code in the service reads PORT, so a configurable port
@@ -293,7 +301,11 @@ spec:
     # The OKF server (AGENT_OKF_URL): the concept card the citation
     # read resolves. Peer half of the tier's own ingress rule — one
     # without the other passes every render gate and silently drops the
-    # traffic.
+    # traffic. IN-CLUSTER ONLY, the same convention as the backend's
+    # rule: the peer admits the okf-server pods this chart renders, so
+    # an operator okf.server.url that points off-cluster needs an
+    # egress rule of their own (the URL row follows the operator's
+    # override, this rule does not).
     - to:
         - podSelector:
             matchLabels:

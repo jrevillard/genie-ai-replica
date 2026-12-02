@@ -174,13 +174,8 @@ def check_tier_on(docs, failures):
                 f"{rows.get('AGENT_ENABLED')!r}, expected '1' — the service reports the "
                 "value it sees in its readiness answer"
             )
-        mounts = (
-            agent.get("spec", {})
-            .get("template", {})
-            .get("spec", {})
-            .get("containers", [{}])[0]
-            .get("volumeMounts", [])
-        )
+        fleet = containers(agent)
+        mounts = fleet[0].get("volumeMounts", []) if fleet else []
         if not any(
             mount.get("mountPath") == CATALOG_MOUNT and mount.get("readOnly") for mount in mounts
         ):

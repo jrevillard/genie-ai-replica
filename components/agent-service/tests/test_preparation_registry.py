@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 
 import pytest
-from conftest import REPO_ROOT, VENDORED_REGISTRY_PATH
+from conftest import REPO_ROOT, VENDORED_REGISTRY_PATH, peer_missing
 
 from preparation.registry import LanguageRegistry
 
@@ -35,7 +35,7 @@ BACKEND_SOURCE = (
 
 
 @pytest.mark.skipif(
-    BACKEND_SOURCE is None or not BACKEND_SOURCE.exists(),
+    peer_missing(BACKEND_SOURCE),
     reason="the backend registry source is absent from this checkout (component-only layout)",
 )
 def test_the_vendored_copy_is_byte_identical_to_the_backend_source():

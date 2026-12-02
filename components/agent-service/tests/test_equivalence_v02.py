@@ -32,7 +32,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from conftest import BASELINES_FIXTURES, PreparationFakeTransport, preparation_model_entry
+from conftest import BASELINES_FIXTURES, PreparationFakeTransport, peer_missing, preparation_model_entry
 
 from capabilities.adapters.arango_retrieval import ArangoRetrievalAdapter, build_aql_filter_clause, rrf_fuse
 from capabilities.adapters.env_config import ArangoConfig, HybridConfig, RerankingConfig
@@ -48,7 +48,7 @@ FIXTURES = BASELINES_FIXTURES
 # The recorded contract IS this suite's subject: a checkout without the
 # baselines file skips whole (#2309).
 pytestmark = pytest.mark.skipif(
-    FIXTURES is None or not FIXTURES.exists(),
+    peer_missing(FIXTURES),
     reason="the baselines fixtures are absent from this checkout (component-only layout)",
 )
 

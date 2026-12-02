@@ -14,6 +14,7 @@ import asyncio
 import json
 
 import pytest
+from conftest import peer_missing
 
 from capabilities.contract import OperationBudget, TransientError
 from measurement.s05_pipeline_comparison import (
@@ -39,7 +40,7 @@ entries, in file order — the pass's question list."""
 # (#2309). The file's other tests exercise the comparison's own arithmetic
 # and need no peer.
 _skips_without_benchmarks = pytest.mark.skipif(
-    RAG_BENCHMARKS_DIR is None or not RAG_BENCHMARKS_DIR.is_dir(),
+    peer_missing(RAG_BENCHMARKS_DIR),
     reason="the rag-benchmarks tree is absent from this checkout (component-only layout)",
 )
 

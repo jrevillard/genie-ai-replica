@@ -30,6 +30,7 @@ from conftest import (
     fake_port,
     multihop_turns,
     orchestrator_config,
+    peer_missing,
 )
 from fastapi.testclient import TestClient
 
@@ -53,7 +54,7 @@ BODY = {"question": "How are complaints handled?", "deadline_ms": 5000, "context
 # peer, resolved by the conftest's layout discovery): a component-only
 # checkout has no catalog, and the whole file skips (#2309).
 pytestmark = pytest.mark.skipif(
-    SHIPPED_CATALOG is None or not SHIPPED_CATALOG.exists(),
+    peer_missing(SHIPPED_CATALOG),
     reason="the shipped tool catalog is absent from this checkout (component-only layout)",
 )
 

@@ -30,7 +30,7 @@ import re
 from pathlib import Path
 
 import pytest
-from conftest import REPO_ROOT
+from conftest import REPO_ROOT, peer_missing
 
 from agent.events import EventKind
 
@@ -42,7 +42,7 @@ FRAME_WRITER = BFF_SERVICES / "agent-frame-writer.js" if BFF_SERVICES is not Non
 JSON_RESULT = BFF_SERVICES / "agent-json-result.js" if BFF_SERVICES is not None else None
 
 pytestmark = pytest.mark.skipif(
-    BFF_SERVICES is None or not BFF_SERVICES.is_dir(),
+    peer_missing(BFF_SERVICES),
     reason="the BFF seam sources are absent from this checkout (component-only layout)",
 )
 

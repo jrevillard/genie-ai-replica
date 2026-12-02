@@ -44,6 +44,7 @@ from capabilities.contract import (
 from capabilities.model import ModelTurn, ToolCallRequest
 from measurement.probe import PROBE_OPERATION_BUDGET
 from noagent.config import NoAgentConfig
+from repo_layout import discover_repo_root
 
 
 class FakeTransport:
@@ -766,22 +767,11 @@ def orchestrator_config(**overrides) -> OrchestratorConfig:
     return OrchestratorConfig(**{**values, **overrides})
 
 
-# The shipped deployment file, resolved from THIS directory (parents: tests,
-# agent-service, components, the repository root).
-def _discover_repo_root(component_root: Path) -> Path | None:
-    """The repository root, found by walking UP from the component root to
-    the layout marker — the ancestor whose ``components/agent-service`` IS
-    this component (#2309: never a fixed parent count, which only fits one
-    tree depth). A component-only checkout has no marker and finds no
-    root; the out-of-component peers resolve to ``None`` and the suites
-    that read them skip."""
-    for ancestor in component_root.parents:
-        if ancestor / "components" / "agent-service" == component_root:
-            return ancestor
-    return None
-
-
-REPO_ROOT = _discover_repo_root(Path(__file__).resolve().parents[1])
+# The suite's out-of-component peers, resolved through the component's
+# ONE layout discovery (repo_layout.py — the measurement harness reads
+# the same rule): a component-only checkout has no root, the peers
+# resolve to None, and the suites that read them skip.
+REPO_ROOT = discover_repo_root(Path(__file__).resolve().parents[1])
 
 SHIPPED_CATALOG = REPO_ROOT / "configs" / "agent" / "tool-catalog.json" if REPO_ROOT is not None else None
 
@@ -791,6 +781,14 @@ SHIPPED_CATALOG = REPO_ROOT / "configs" / "agent" / "tool-catalog.json" if REPO_
 BASELINES_FIXTURES = (
     REPO_ROOT / "docs" / "baselines" / "v02-opea-query-path-contract.fixtures.json" if REPO_ROOT is not None else None
 )
+
+
+def peer_missing(peer: Path | None) -> bool:
+    """Whether an out-of-component peer is ABSENT from this checkout —
+    the ONE skip predicate every peer guard reads (#2309). ``None`` (the
+    discovered root itself was missing) and a missing path are the same
+    fact."""
+    return peer is None or not peer.exists()
 
 
 def document_registry(port, context, budget=None, **wiring):
@@ -844,7 +842,7 @@ SERVER_PATH = COMPONENT_DIR / "server.py" if COMPONENT_DIR is not None else None
 def scheduler_server():
     """The scheduler mock as a subprocess on a free port, readiness bounded,
     teardown unconditional — the mock's own wire fixture."""
-    if SERVER_PATH is None or not SERVER_PATH.is_file():
+    if peer_missing(SERVER_PATH):
         pytest.skip("the mock-scheduler component is absent from this checkout (component-only layout)")
     with socket.socket() as picker:
         picker.bind(("127.0.0.1", 0))

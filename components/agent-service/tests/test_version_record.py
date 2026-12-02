@@ -21,6 +21,7 @@ from conftest import (
     fake_port,
     multihop_turns,
     orchestrator_config,
+    peer_missing,
 )
 
 from agent.events import AgentEvent
@@ -212,7 +213,7 @@ class _IdentityModel(ScriptedLoopModel):
 
 
 def _orchestrator_with(model, port, tmp_path):
-    if SHIPPED_CATALOG is None or not SHIPPED_CATALOG.exists():
+    if peer_missing(SHIPPED_CATALOG):
         pytest.skip("the shipped tool catalog is absent from this checkout (component-only layout)")
     catalog = load_catalog(
         SHIPPED_CATALOG,

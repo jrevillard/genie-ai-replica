@@ -62,7 +62,14 @@ from preparation.translation import ModelEndpointCache, TranslationClient
 
 from .budget import RunBudget, RunBudgetMonitor
 from .cancellation import CancellationToken
-from .continuation import Continuation, ResumeBody, canonical_json, parse_continuation, serialize_continuation
+from .continuation import (
+    Continuation,
+    ResumeBody,
+    canonical_json,
+    in_pending_order,
+    parse_continuation,
+    serialize_continuation,
+)
 from .events import MESSAGE_TRUNCATION, EventEmitter, EventKind, EventSink, run_started_payload
 from .governance import governed_run
 from .loop import AgentLoop
@@ -405,7 +412,7 @@ def _validate_resume(request: AgentRunRequest, *, secret: str = "") -> ResumedSe
     # The decisions iterate in PENDING order (the body's order is the
     # caller's): the carried keys append positionally, so the consumer's
     # positional resolution hands each sibling ITS minted key.
-    for decision in sorted(body.decisions, key=lambda item: item.call_index):
+    for decision in in_pending_order(body.decisions):
         call = pending[decision.call_index]
         if not call.executes_with(decision):
             # Refused: nothing executes — the runtime tells the model as
@@ -447,7 +454,7 @@ def _pipeline_resume(pipeline, resumed: ResumedSegment) -> PipelineResume:
         spec.name: output
         for spec, output in zip(pipeline.steps[: continuation.step_index], continuation.step_outputs, strict=False)
     }
-    ordered = sorted(resumed.body.decisions, key=lambda decision: decision.call_index)
+    ordered = in_pending_order(resumed.body.decisions)
     pending: list[dict] = []
     for decision in ordered:
         call = continuation.pending_calls[decision.call_index]

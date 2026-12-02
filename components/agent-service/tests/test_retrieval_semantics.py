@@ -14,7 +14,7 @@ import threading
 from pathlib import Path
 
 import pytest
-from conftest import BASELINES_FIXTURES
+from conftest import BASELINES_FIXTURES, peer_missing
 
 from capabilities.adapters.arango_retrieval import (
     ArangoRetrievalAdapter,
@@ -30,7 +30,7 @@ FIXTURES = BASELINES_FIXTURES
 # The recorded contract IS this suite's subject: a checkout without the
 # baselines file skips whole (#2309).
 pytestmark = pytest.mark.skipif(
-    FIXTURES is None or not FIXTURES.exists(),
+    peer_missing(FIXTURES),
     reason="the baselines fixtures are absent from this checkout (component-only layout)",
 )
 

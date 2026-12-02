@@ -76,6 +76,7 @@ from noagent.config import NoAgentConfig
 from pipelines.base import SEGMENT_STEP_RESERVE
 from pipelines.driver import PipelineDriver, build_executors, resolve_pipeline
 from pipelines.extended_research import EXTENDED_RESEARCH
+from repo_layout import discover_repo_root
 
 logger = logging.getLogger(__name__)
 
@@ -106,26 +107,10 @@ QUESTION_COUNT = 4
 public, single-turn, answerable-surface entries."""
 
 
-def _discover_repo_root(component_root: Path) -> Path | None:
-    """The repository root, found by walking UP from the component root to
-    the layout marker — the ancestor whose ``components/agent-service`` IS
-    the component (#2309: never a fixed parent count, which only fits one
-    tree depth). A relocated, component-only checkout has no marker and
-    finds no root; the rag-benchmarks peer resolves to ``None`` and the
-    assessment subset refuses honestly instead of reading a wrong depth.
-    THE WALK RULE LIVES IN TWO COPIES — this one and the test suite's
-    conftest (the script cannot import the suite); the layout pins in
-    tests/test_repo_layout.py hold the two in agreement."""
-    for ancestor in component_root.parents:
-        if ancestor / "components" / "agent-service" == component_root:
-            return ancestor
-    return None
-
-
 # The answer preview's width — the seam's MESSAGE_TRUNCATION bound, so a
 # record never carries more answer text than an event does.
 
-REPO_ROOT = _discover_repo_root(Path(__file__).resolve().parents[1])
+REPO_ROOT = discover_repo_root(Path(__file__).resolve().parents[1])
 RAG_BENCHMARKS_DIR = REPO_ROOT / "tests" / "rag-benchmarks" if REPO_ROOT is not None else None
 ASSESSMENT_SET_PATH = (
     RAG_BENCHMARKS_DIR / "protocol" / "sets" / "assessment.sample.json" if RAG_BENCHMARKS_DIR is not None else None

@@ -15,7 +15,7 @@ import asyncio
 import dataclasses
 
 import pytest
-from conftest import REPO_ROOT
+from conftest import REPO_ROOT, peer_missing
 
 from noagent.config import NoAgentConfig
 from noagent.prompt import (
@@ -62,7 +62,7 @@ def test_system_prompt_default_and_override():
 
 
 @pytest.mark.skipif(
-    DEPLOYED_CHATQNA is None or not DEPLOYED_CHATQNA.exists(),
+    peer_missing(DEPLOYED_CHATQNA),
     reason="the deployed chatqna source is absent from this checkout (component-only layout)",
 )
 def test_prompt_strings_match_the_deployed_source():

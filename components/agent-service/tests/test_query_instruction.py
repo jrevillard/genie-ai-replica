@@ -12,7 +12,7 @@ import asyncio
 import json
 
 import pytest
-from conftest import BASELINES_FIXTURES
+from conftest import BASELINES_FIXTURES, peer_missing
 
 from capabilities.adapters.query_instruction import (
     DEFAULT_EMBED_MODEL,
@@ -27,7 +27,7 @@ FIXTURES = BASELINES_FIXTURES
 # the baselines file skips it (#2309). The file's other tests pin the
 # instruction table itself and need no fixture.
 _skips_without_baselines = pytest.mark.skipif(
-    FIXTURES is None or not FIXTURES.exists(),
+    peer_missing(FIXTURES),
     reason="the baselines fixtures are absent from this checkout (component-only layout)",
 )
 

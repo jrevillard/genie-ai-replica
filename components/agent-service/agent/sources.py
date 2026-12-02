@@ -62,6 +62,7 @@ from preparation.translation import TranslationInputTooLongError
 
 from .continuation import canonical_json
 from .registry import ToolDefinition, ToolExecutor
+from .run_filesystem import RunFilesystem
 
 # The search query argument, validated on BOTH executor paths (probe and
 # prepared): a missing, non-string or blank query is an argument the
@@ -627,3 +628,247 @@ def _make_read_executor(port: DocumentCapabilityPort, context: CallerContext, bu
         return result.model_dump(mode="json")
 
     return execute
+
+
+_RUNFS_TEXT = TypeAdapter(Annotated[str, StringConstraints(min_length=0)])
+
+
+_RUNFS_WRITE_DEFINITION = ToolDefinition(
+    name="runfs_write",
+    description=(
+        "Create or replace a scratch file in THIS run's workspace. The workspace is the run's own "
+        "in-memory state — it dies with the run. Use it for notes, drafts and intermediate results "
+        "you want to refer back to."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "path": {"type": "string", "description": "The file's virtual POSIX path (e.g. notes/todo.md)."},
+            "content": {"type": "string", "description": "The full file content (the write replaces the whole file)."},
+        },
+        "required": ["path", "content"],
+    },
+    kind="scratch",
+)
+
+_RUNFS_READ_DEFINITION = ToolDefinition(
+    name="runfs_read",
+    description=(
+        "Read one scratch file of THIS run's workspace back, whole. A file you wrote earlier in the "
+        "run keeps its content."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "path": {"type": "string", "description": "The file's virtual POSIX path."},
+        },
+        "required": ["path"],
+    },
+    kind="scratch",
+)
+
+_RUNFS_LS_DEFINITION = ToolDefinition(
+    name="runfs_ls",
+    description="List the scratch files THIS run's workspace carries (names only, sorted).",
+    parameters={"type": "object", "properties": {}},
+    kind="scratch",
+)
+
+_RUNFS_GLOB_DEFINITION = ToolDefinition(
+    name="runfs_glob",
+    description=(
+        "List the scratch files whose path matches a glob pattern. A pattern with no directory part "
+        "matches the workspace root's files only (POSIX glob semantics: `*.md` is not `**/*.md`)."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "pattern": {"type": "string", "description": "The glob pattern (e.g. notes/*.md)."},
+        },
+        "required": ["pattern"],
+    },
+    kind="scratch",
+)
+
+_RUNFS_GREP_DEFINITION = ToolDefinition(
+    name="runfs_grep",
+    description="Search every scratch file for a substring. Returns the matching file names and lines.",
+    parameters={
+        "type": "object",
+        "properties": {
+            "needle": {"type": "string", "description": "The exact substring to find."},
+        },
+        "required": ["needle"],
+    },
+    kind="scratch",
+)
+
+_RUNFS_EDIT_DEFINITION = ToolDefinition(
+    name="runfs_edit",
+    description=(
+        "Replace one exact occurrence of old_text with new_text inside a scratch file. The old text "
+        "must exist verbatim — a targeted edit, not a rewrite."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "path": {"type": "string", "description": "The file's virtual POSIX path."},
+            "old_text": {"type": "string", "description": "The exact text to replace (must exist in the file)."},
+            "new_text": {"type": "string", "description": "The replacement text."},
+        },
+        "required": ["path", "old_text", "new_text"],
+    },
+    kind="scratch",
+)
+
+_RUNFS_DELETE_DEFINITION = ToolDefinition(
+    name="runfs_delete",
+    description="Delete one scratch file from THIS run's workspace.",
+    parameters={
+        "type": "object",
+        "properties": {
+            "path": {"type": "string", "description": "The file's virtual POSIX path."},
+        },
+        "required": ["path"],
+    },
+    kind="scratch",
+)
+
+
+_RUNFS_DEFINITIONS = {
+    definition.name: definition
+    for definition in (
+        _RUNFS_WRITE_DEFINITION,
+        _RUNFS_READ_DEFINITION,
+        _RUNFS_LS_DEFINITION,
+        _RUNFS_GLOB_DEFINITION,
+        _RUNFS_GREP_DEFINITION,
+        _RUNFS_EDIT_DEFINITION,
+        _RUNFS_DELETE_DEFINITION,
+    )
+}
+"""The module's declared tools, once — `tools()` binds the per-run state,
+the definitions rebuild nothing."""
+
+
+def _make_runfs_executor(operation, budget: OperationBudget):
+    """One fs executor: the operation runs against the source's OWN state,
+    its refusal surface mapped to structured tool data (the loop feeds the
+    message to the model — a limit hit or a missing file is never a crash
+    out of the dispatcher), and the serialized RESULT clamped to the
+    tool's budget like every sibling executor — the scratch's grep can
+    match a state the model must not swallow whole."""
+
+    async def execute(arguments: dict) -> dict:
+        try:
+            result = operation(arguments)
+        except (ValueError, KeyError) as refusal:
+            return {"error": str(refusal)}
+        encoded = json.dumps(result, ensure_ascii=False)
+        if len(encoded.encode("utf-8")) > budget.max_result_bytes:
+            # The MCP executor's exact clamp shape — one truncation
+            # envelope across the sources, never a second one.
+            return {"payload": byte_truncate(encoded, budget.max_result_bytes), "truncated": True}
+        return result
+
+    return execute
+
+
+class RunFilesystemToolSource:
+    """The run filesystem source: the run's scratch surface, declared.
+
+    The ``WebSearchToolSource`` shape with NO port and NO I/O: the backend
+    is the per-instance :class:`RunFilesystem` — built with the source,
+    which the host builds PER RUN, so the state is the run's own and dies
+    with it (R1: the core names what it reaches; here it reaches its own
+    in-memory state, nothing else). The seven tools work that state; every
+    limit refusal rides the result as structured data.
+    """
+
+    source_id = "run_fs"
+    served_tool_names = frozenset(
+        {
+            "runfs_write",
+            "runfs_read",
+            "runfs_ls",
+            "runfs_glob",
+            "runfs_grep",
+            "runfs_edit",
+            "runfs_delete",
+        }
+    )
+
+    def __init__(
+        self,
+        operation_budget: OperationBudget,
+        *,
+        budgets: dict[str, OperationBudget] | None = None,
+        max_file_chars: int | None = None,
+        max_total_chars: int | None = None,
+        max_files: int | None = None,
+    ) -> None:
+        self._operation_budget = operation_budget
+        self._budgets = budgets or {}
+        limits = {}
+        if max_file_chars is not None:
+            limits["max_file_chars"] = max_file_chars
+        if max_total_chars is not None:
+            limits["max_total_chars"] = max_total_chars
+        if max_files is not None:
+            limits["max_files"] = max_files
+        self._state = RunFilesystem(**limits)
+
+    def _budget_for(self, name: str) -> OperationBudget:
+        """One tool's bound: the catalog's override when it declares one,
+        the deployment's ceiling otherwise (the other sources' rule)."""
+        return self._budgets.get(name, self._operation_budget)
+
+    @classmethod
+    def from_bundle(
+        cls,
+        bundle: ToolSourceContext,
+        *,
+        budgets: dict[str, OperationBudget] | None = None,
+    ) -> "RunFilesystemToolSource":
+        """The one construction home for a per-request build (the other
+        sources' rule — the host's ``DeclaredSource.build`` lands here).
+        No port factory: the source reaches its own state, nothing else."""
+        return cls(bundle.operation_budget, budgets=budgets)
+
+    def tools(self, context: CallerContext, bearer: str | None) -> Sequence[tuple[ToolDefinition, ToolExecutor]]:
+        """The seven filesystem tools, bound to THIS instance's state (the
+        context and bearer are accepted and unused: the state is the run's
+        own, no caller identity reaches outside it). The operations bind
+        the state here; the DEFINITIONS are the module's constants —
+        rebuilt per call by nothing."""
+        state = self._state
+        operations = {
+            "runfs_write": lambda arguments: {
+                "written": state.write(
+                    _RUNFS_TEXT.validate_python(arguments.get("path")),
+                    _RUNFS_TEXT.validate_python(arguments.get("content")),
+                )
+            },
+            "runfs_read": lambda arguments: {"content": state.read(_RUNFS_TEXT.validate_python(arguments.get("path")))},
+            "runfs_ls": lambda _arguments: {"files": state.ls()},
+            "runfs_glob": lambda arguments: {
+                "matches": state.glob(_RUNFS_TEXT.validate_python(arguments.get("pattern")))
+            },
+            "runfs_grep": lambda arguments: {
+                "hits": [list(hit) for hit in state.grep(_RUNFS_TEXT.validate_python(arguments.get("needle")))]
+            },
+            "runfs_edit": lambda arguments: {
+                "edited": state.edit(
+                    _RUNFS_TEXT.validate_python(arguments.get("path")),
+                    _RUNFS_TEXT.validate_python(arguments.get("old_text")),
+                    _RUNFS_TEXT.validate_python(arguments.get("new_text")),
+                )
+            },
+            "runfs_delete": lambda arguments: {
+                "deleted": state.delete(_RUNFS_TEXT.validate_python(arguments.get("path")))
+            },
+        }
+        return tuple(
+            (_RUNFS_DEFINITIONS[name], _make_runfs_executor(operation, self._budget_for(name)))
+            for name, operation in operations.items()
+        )

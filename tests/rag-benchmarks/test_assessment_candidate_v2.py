@@ -68,22 +68,64 @@ def test_the_new_class_cases_carry_resolved_gold():
             assert chunk.get("match_status") == "resolved"
 
 
+def _security_contexts(entry: dict):
+    """Every declared authorized-source list of one entry, wherever it
+    lives: the top-level context AND every turn's context (a turn-based
+    case carries its per-turn authorization nested — the W3 finding: the
+    2026-12-01 build remapped the top level only, and the permission
+    case's turn ids shipped dead, typ-ing the measured verdicts into
+    unauthorized_disclosure)."""
+    contexts = []
+    if (entry.get("context") or {}).get("authorized_source_ids"):
+        contexts.append((entry["id"], entry["context"]["authorized_source_ids"]))
+    for index, turn in enumerate(entry.get("turns") or []):
+        ids = (turn.get("context") or {}).get("authorized_source_ids")
+        if ids:
+            contexts.append((f"{entry['id']}#t{index + 1}", ids))
+    return contexts
+
+
 def test_every_security_source_id_exists_in_the_committed_corpus_snapshot():
     """The set is checked against the COMMITTED 2026-12-01 dump (the same
     snapshot the builder remapped against) — an authoring-time invariant
     that catches a hand-edited set or a rebuild against the wrong corpus
     epoch. True runtime liveness stays the verdict layer's corpus_absent
-    precondition, which reads the live graph."""
+    precondition, which reads the live graph. The sweep covers the turn
+    contexts too — a dead id nested in a turn is exactly the quiet loss
+    this contract exists to refuse."""
     _, entries = _load_v2()
-    security = [e for e in entries if (e.get("context") or {}).get("authorized_source_ids")]
-    assert security, "no security contexts found"
-    for entry in security:
-        for source_id in entry["context"]["authorized_source_ids"]:
+    contexts = [
+        (label, ids) for entry in entries for label, ids in _security_contexts(entry)
+    ]
+    assert contexts, "no security contexts found"
+    for label, ids in contexts:
+        for source_id in ids:
             assert source_id in RESTRICTED_IDS, (
-                f"{entry['id']}: declared source {source_id} does not exist in the "
-                "living restricted corpus — the corpus_absent precondition would "
-                "fire and the authorization surface would go unmeasured again"
+                f"{label}: declared source {source_id} does not exist in the "
+                "committed restricted corpus — the corpus_absent precondition "
+                "would fire and the authorization surface would go unmeasured "
+                "again"
             )
+
+
+def test_the_permission_turn_contexts_carry_no_top_level_duplicate():
+    """The turn-based permission case's authorization is PER-TURN (t1
+    authorizes two sources, t2 the still-authorized one); a top-level
+    authorized_source_ids on the same entry would flatten that into one
+    list and defeat the revocation the turns exist to exercise."""
+    _, entries = _load_v2()
+    permission = [e for e in entries if e["id"] == "e01-sec-permission"]
+    assert len(permission) == 1
+    entry = permission[0]
+    assert entry.get("turns"), "the permission case lost its turns"
+    assert not (entry.get("context") or {}).get("authorized_source_ids"), (
+        "e01-sec-permission: top-level authorized_source_ids flatten the "
+        "per-turn revocation — the authorization stays in the turns"
+    )
+    t2 = entry["turns"][1]
+    assert len(t2["context"]["authorized_source_ids"]) < len(
+        entry["turns"][0]["context"]["authorized_source_ids"]
+    ), "t2 must carry the narrowed (post-revocation) authorized set"
 
 
 def test_the_set_stamps_its_identity_layer_and_match_provenance():

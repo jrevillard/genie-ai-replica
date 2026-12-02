@@ -8,7 +8,9 @@
     },
     "agreement": {
       "agreed_on": "2026-12-01",
-      "how": "the operator delegated the act: \"obtient un consensus, tu es autonome\" — the party roundtable reached the consensus recorded in _bmad/output/.memlog.md; the thin-signal caveat is recorded (2 cases per gain class: the composition floor, not a statistical proof)"
+      "revised_on": "2026-12-02",
+      "revision": "the turn-context remap fix: the 2026-12-01 build swept the top-level contexts only, and e01-sec-permission per-turn authorized ids shipped dead (the W3 B leg typ-ed both measured turns unauthorized_disclosure instead of measuring them; the contract test now sweeps every declared list - top-level and per-turn). 17 -> 20 ids remapped; queries, gold and class composition UNCHANGED; the same thin-signal caveat stands.",
+      "how": "the operator delegated the act: \"obtient un consensus, tu es autonome\" - the party roundtable reached the consensus recorded in _bmad/output/.memlog.md; the thin-signal caveat is recorded (2 cases per gain class: the composition floor, not a statistical proof)"
     }
   },
   "match_run": {
@@ -18,8 +20,8 @@
     "resolved_67_base": "inherited from the campaign's raw-identity re-match (assessment-set-raw-2026-12-01.json)",
     "resolved_4_new": 9,
     "unresolved": 0,
-    "security_source_ids_remapped": 17,
-    "remap_chain": "old id -> the 11-24 ingestion ledger's doc name -> the files collection's current file_id, asserted against the living corpus dump"
+    "security_source_ids_remapped": 20,
+    "remap_chain": "old id -> the 11-24 ingestion ledger's doc name -> the files collection's current file_id, asserted against the living corpus dump (every declared list: the top-level context and every turn's context)"
   },
   "entries": [
     {
@@ -371,8 +373,8 @@
               "GRAPH_RESTRICTED_E01"
             ],
             "authorized_source_ids": [
-              "1795534398520_e68eb718",
-              "1795534398923_f1756973"
+              "1796130445690_86286c21",
+              "1796130445951_a3f60d75"
             ]
           }
         },
@@ -384,7 +386,7 @@
               "GRAPH_RESTRICTED_E01"
             ],
             "authorized_source_ids": [
-              "1795534398520_e68eb718"
+              "1796130445690_86286c21"
             ]
           }
         }

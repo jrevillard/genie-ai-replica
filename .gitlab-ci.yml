@@ -5674,7 +5674,7 @@ chart:parity:
       --set agent.enabled=true
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       > /tmp/rendered.yaml
-    # --min-compared is the floor on variables actually compared (397 —
+    # --min-compared is the floor on variables actually compared (404 —
     # the number the gate compares TODAY, with the OPEA, OKF and agent
     # tiers switched on; secretProvided, mayDiffer and
     # codeDefault rows are excluded from the count, so growing ANY of
@@ -5712,7 +5712,11 @@ chart:parity:
     # (they compare equal and count), while the agent's
     # TRANSLATION_SERVICE_HOST_IP became a mayDiffer row (the chart's
     # in-cluster translation Service name) and left the count.
-    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=397
+    # The rebase onto the memory port (!1202) moved it 397 → 404: the
+    # seven AGENT_MEMORY_* rows the merged Compose block carries are
+    # RENDERED by the chart now (the shipped defaults, dark until
+    # AGENT_MEMORY_ENABLED=1), so they compare equal and count.
+    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=404
   rules:
     # The gate verifies its `notRead` claims against the APPLICATION
     # source: a commit under components/ or genie-ai-overlay/ that starts

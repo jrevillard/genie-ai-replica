@@ -65,6 +65,10 @@ const DS_STUBS = {
     template: '<button :disabled="disabled" @click="$emit(\'click\')"><slot /></button>'
   },
   DsPill: { props: ['variant'], template: '<span class="pill"><slot /></span>' },
+  DsInfoTip: {
+    props: ['text', 'label'],
+    template: '<span class="ds-infotip"><span class="ds-infotip__text">{{ text }}</span></span>'
+  },
   // Faithful-enough stub: renders only when visible, shows the title, the
   // slot, and one button per declared action that emits `action` with the
   // key — the panel closes the viewer through that event.
@@ -279,4 +283,15 @@ it('#1650-C: a repo whose report is empty renders the nothing-to-fix state', asy
   expect(dialog.find('[data-test-id="debt-issues-list-r-clean2"]').exists()).toBe(false);
   expect(dialog.text()).toContain('Nothing to fix');
   expect(dialog.find('[role="alert"]').exists()).toBe(false);
+});
+
+describe('ConformanceDebtPanel — every term explained (David, 2026-12-02)', () => {
+  test('the header terms and all six columns carry their tips (9)', async () => {
+    const w = mountPanel(envelope([row()]));
+    await flush();
+    expect(w.findAll('.ds-infotip').length).toBe(9);
+    expect(w.text()).toContain('Read-only'); // the title tip
+    expect(w.text()).toContain('personal data may still be present'); // the PII column tip
+    w.unmount();
+  });
 });

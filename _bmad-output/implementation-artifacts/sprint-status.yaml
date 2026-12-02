@@ -28,7 +28,7 @@
 # - Developer typically creates the next story after the previous one is 'done' to incorporate learnings
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
-last_updated: 12-02-2026 05:22
+last_updated: 12-02-2026 16:31
 
 project: genie-ai
 project_key: agentic-foundations
@@ -259,63 +259,63 @@ action_items:
     action: "Stamp the config B/C rows files like the A capture (set digest + corpus
       fingerprint + protocol code; refuse a cross-epoch resume)"
     owner: "protocol package"
-    status: open
+    status: done
     ref: "_bmad-output/implementation-artifacts/epic-4-retro-2026-12-02.md"
   - id: "epic4-a2-coexistence-load-floor"
     epic: 4
     action: "Refuse a coexistence agent-load record with a zero request count (typed
       refusal + the zero-record test)"
     owner: "protocol package"
-    status: open
+    status: done
     ref: "_bmad-output/implementation-artifacts/epic-4-retro-2026-12-02.md"
   - id: "epic4-a3-capture-stamp-converge"
     epic: 4
     action: "On a non-converged capture-a resume, keep the prior stamp or refuse —
       never re-stamp mixed-epoch rows"
     owner: "protocol package"
-    status: open
+    status: done
     ref: "_bmad-output/implementation-artifacts/epic-4-retro-2026-12-02.md"
   - id: "epic4-a4-zero-gain-pin"
     epic: 4
     action: "Fixture for the covered-but-zero-gain e02 state asserting unassessable,
       plus the >0 mutation check"
     owner: "protocol tests"
-    status: open
+    status: done
     ref: "_bmad-output/implementation-artifacts/epic-4-retro-2026-12-02.md"
   - id: "epic4-a5-untested-arms"
     epic: 4
     action: "Drive the six untested gate arms (unmapped-keys, 403 re-drive, run_error
       SSE, citations capture, second config-error code, injection bool-count)"
     owner: "protocol tests"
-    status: open
+    status: done
     ref: "_bmad-output/implementation-artifacts/epic-4-retro-2026-12-02.md"
   - id: "epic4-a6-transport-json-status"
     epic: 4
     action: "httpx adapter: preserve the HTTP status when the body is not JSON (the
       tei_reranking fix, generalized)"
     owner: "agent-service"
-    status: open
+    status: done
     ref: "_bmad-output/implementation-artifacts/epic-4-retro-2026-12-02.md"
   - id: "epic4-a7-paused-usage-record"
     epic: 4
     action: "The paused path: record usage on the secret-unset refusal and the sink-exception
       exit"
     owner: "agent-service"
-    status: open
+    status: done
     ref: "_bmad-output/implementation-artifacts/epic-4-retro-2026-12-02.md"
   - id: "epic4-a8-b-driver-durability"
     epic: 4
     action: "Fix the config_b_driver per-case durability claim (docstring or write
       granularity)"
     owner: "protocol package"
-    status: open
+    status: done
     ref: "_bmad-output/implementation-artifacts/epic-4-retro-2026-12-02.md"
   - id: "epic4-a9-name-census-pins"
     epic: 4
     action: "Label the unlabeled artifact census pins so a rebuild's red reads as
       a pin move"
     owner: "protocol tests"
-    status: open
+    status: done
     ref: "_bmad-output/implementation-artifacts/epic-4-retro-2026-12-02.md"
   - id: "epic4-a10-hardening-backlog"
     epic: 4
@@ -323,5 +323,5 @@ action_items:
       FAIL findings, CM-2 multi-turn, source_collection verification, silent knob
       fallbacks, lane pinholes, resume-key collapse)"
     owner: "protocol package"
-    status: open
+    status: done
     ref: "_bmad-output/implementation-artifacts/epic-4-retro-2026-12-02.md"

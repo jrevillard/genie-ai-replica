@@ -272,3 +272,6 @@ components/agent-service/measurement/results/s05_pipeline_comparison_2*.json
 # The archify skill build cache (the diagram SOURCE is versioned under
 # _bmad-output/implementation-artifacts/, not here)
 .archify/
+
+# The BMAD session scratch (the party-mode memlog) — local, never versioned
+_bmad/output/

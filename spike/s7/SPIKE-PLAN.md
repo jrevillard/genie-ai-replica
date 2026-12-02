@@ -97,3 +97,32 @@ The deferred round-trip per tool batch: the agent's deferred calls map to
 ToolCallRequest(name, arguments, call_id) → dispatch_measured → results
 into DeferredToolResults; ApprovalRequired mid-batch → abandon the
 pydantic-ai run, return self._paused(...) (the reference builder).
+
+## Status (2026-12-02, session 1)
+
+The adapter EXISTS and the smoke is green (3/3) over the real core machinery
+(scripted model double, real registry/dispatcher/monitor/token):
+
+- answered path: pydantic-ai's final text → the loop's `_answered` builder;
+- tool path: every call external → `dispatch_measured` → the executor ran,
+  the budget counted the tool call, and the recorded evidence bytes equal
+  the tool message the model received (the loop's ONE-serialization
+  invariant);
+- pause path: `ApprovalRequired` → `_paused` (the reference record:
+  pending_calls + PauseTrigger), token cancelled.
+
+Fixtures/learnings for the next session:
+- `Agent(output_type=[str, DeferredToolRequests])` is REQUIRED (else the
+  run errors on its own deferral);
+- `ModelRequestParameters.tool_defs` is a DICT (name → ToolDefinition);
+- `_to_core_message` must FLATTEN (one OpenAI tool message per ToolReturnPart);
+- the scripted double records on `.requests` (the BOUNDED wrapper carries
+  no `.requests`);
+- `PYDANTIC_AI_NO_BANNER=1` silences the banner in tests;
+- usage warning is benign (the scripted double serves no token counts —
+  the degrades-to-lower-bound warning is the core's honest behavior).
+
+REMAINING checklist rows: 7 (the wire contract — run test_runtime_contract's
+guarantees with `runtime=PydanticAiLoop()` through the LoopRunner's
+plug-in point), 8 (the venue tool-calling matrix), 9 (the image deltas),
+the mutation gates on the smoke assertions, the simplify/test-audit round.

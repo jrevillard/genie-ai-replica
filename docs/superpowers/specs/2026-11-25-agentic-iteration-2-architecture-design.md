@@ -94,12 +94,16 @@ BFF ── owns the state, the SSE contract and the existing shapes (AD-8, AD-12
 │              events {run_id, call_id, seq, kind, payload}     │
 │ PORTS        RuntimeDriver · ToolSource · UserCredentials      │
 │              ModelClient · EventSink · DocumentCapabilityPort │
+│              MemoryStore (ADR agentic-011)                    │
 │ ADAPTERS     custom loop · MCP · SearXNG · Keycloak            │
 │              Arango · document repository · OKF · TEI · vLLM   │
+│              the memory store (ADR agentic-011)               │
 └──────────────────────────────────────────────────────────────┘
 ```
 
-The map deliberately contains **no storage port**. The application that owns the state is the BFF and its existing collections (§7).
+The map deliberately contains **no storage port** for the application's state: the BFF and its
+existing collections own it (§7). The agent-service's OWN state — the agent's memory — is a
+store of its own, reached through a port and owned by the service (ADR agentic-011).
 
 ### 2.5 Dependency rules and their tests
 
@@ -445,6 +449,11 @@ Web and mobile consume the same BFF API, so both render the pause and collect th
 
 AD-12 is scoped « iteration 1 is read-only » and prevents two things: « a session/audit store that breaks rollback continuity or adds an migration burden ». Iteration 2 keeps its rule and extends it with one sentence: *the agentic path writes only through the existing shapes; the per-turn `queries` record gains an additive `agent` block that the legacy path never reads.*
 
+**Amended by ADR agentic-011** (2026-12-02): the rule binds the application's state, not
+the agent's own. The agent-service gains one store of its own — what the agent learns
+across runs — owned by the service and reached through a port. The per-turn record, the
+conversation and the run's state stay where they are.
+
 ### 7.2 Where each piece of state lives
 
 | State | Owner | Where |
@@ -455,6 +464,7 @@ AD-12 is scoped « iteration 1 is read-only » and prevents two things: « a ses
 | Pending pause and continuation | BFF | `queries.metadata.agent_run.pause` |
 | Tool-call audit summary | BFF | `queries.metadata.agent_run.tool_calls[]` |
 | Approval decision | BFF | `queries.metadata.agent_run.pause.decision` |
+| What the agent learns across runs | agent-service | its own store, behind a port (ADR agentic-011) |
 
 The agent block is the one that ships: `queries.metadata.agent_run` already carries the run id, the
 execution versions, the usage record and the outcome (`agent-run-contract.js`). The pause, its

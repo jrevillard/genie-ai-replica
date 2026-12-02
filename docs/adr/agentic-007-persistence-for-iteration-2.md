@@ -1,6 +1,6 @@
 # ADR agentic-007: Persistence for iteration 2 — existing shapes, one additive block
 
-- **Status**: Accepted (2026-12-01 — worked through the design sessions and slice reviews; proven on the venue: the pause round-trip E2E green on the k3s stack)
+- **Status**: Accepted (2026-12-01 — worked through the design sessions and slice reviews; proven on the venue: the pause round-trip E2E green on the k3s stack) — **amended by ADR agentic-011** (2026-12-02: the agent's memory is a store of its own, owned by the agent-service)
 - **Date**: 2026-11-25
 - **Decision owners**: GENIE.AI engineering (operator accepts at merge)
 - **Binds**: spine AD-12 (re-declared here for iteration 2), AD-11 (versioned execution
@@ -54,7 +54,9 @@ DeepSeek Harness, which keeps its sessions in its own home directory.
 - AD-12, AD-11, ADR agentic-003.
 - The BFF is the trusted caller: it assembles the caller context and persists the
   execution-version record at `run_started`.
-- No new store in `agent-service`; the core imports no storage client.
+- No new store in `agent-service`; the core imports no storage client. **Amended by ADR
+  agentic-011**: the agent-service gains ONE store of its own — the agent's memory — reached
+  through a port; the core still imports no storage client.
 
 ## Decision
 

@@ -217,3 +217,29 @@ def test_the_turn_id_replaces_the_user_as_the_turn_identity():
     assert derive_idempotency_key(user_id="u-1", **common, turn_id="q-1") != derive_idempotency_key(
         user_id="u-1", **common
     )
+
+
+def test_the_call_index_separates_two_identical_calls_of_one_pause():
+    """Two pending calls of the SAME tool with IDENTICAL arguments in one
+    pause share every derivation input except the call's PENDING INDEX —
+    without that index they mint the SAME key, and a conforming server
+    silently dedupes the second write against the first (the issue-2304
+    gap). The semantics are decided explicitly: two identical calls are
+    TWO writes, so the index enters the material — derivations differing
+    ONLY by the index derive different keys, and the same index derives
+    the same key (the determinism pin above keeps holding). Dropping the
+    index from the material reds THIS pin."""
+    base = {
+        "user_id": "u-1",
+        "question": "book the first slot",
+        "tool": "scheduler.book_slot",
+        "arguments": {"slot_id": "slot-7", "patient_name": "Ada"},
+        "nonce": "nonce-1",
+    }
+    first = derive_idempotency_key(**base, call_index=0)
+    assert first == derive_idempotency_key(**base, call_index=0)
+    assert len(first) == 32
+    # The identical sibling — same turn, same tool, same arguments, same
+    # pause nonce — derives a DIFFERENT key at its own pending index.
+    assert derive_idempotency_key(**base, call_index=1) != first
+    assert derive_idempotency_key(**base, call_index=1) == derive_idempotency_key(**base, call_index=1)

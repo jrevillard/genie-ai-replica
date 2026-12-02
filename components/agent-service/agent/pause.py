@@ -61,12 +61,16 @@ def mint_continuation(
 
     ``pending_calls`` is the (tool, arguments) pairs the runtime recorded;
     each becomes a :class:`PendingCall` whose idempotency key is DERIVED
-    here from the turn, the call and THIS mint's nonce — a fresh uuid4
-    hex drawn once below and shared by every pending call of the pause.
-    The nonce makes two distinct pauses over the same turn derive
-    DIFFERENT keys (the pause arguments are the constant template plus
-    the same question text — a shared key would make a conforming server
-    replay the first booking); the §4.9 turn-retry dedupe that the
+    here from the turn, the call, THIS mint's nonce — a fresh uuid4 hex
+    drawn once below, shared by every pending call of the pause — and the
+    call's PENDING INDEX. The nonce makes two distinct pauses over the
+    same turn derive DIFFERENT keys (the pause arguments are the constant
+    template plus the same question text — a shared key would make a
+    conforming server replay the first booking); the index makes two
+    same-tool pending calls with IDENTICAL arguments in ONE pause derive
+    DIFFERENT keys (two identical calls are two writes — a shared key
+    would make a conforming server dedupe the second write against the
+    first, silently); the §4.9 turn-retry dedupe that the
     deterministic key used to buy moves to the BFF's turn identity
     (plan-3). ``lifetime_s`` is the deployment's TTL, carried at mint — the
     resume validates against the carried value, never a re-read knob.
@@ -93,11 +97,13 @@ def mint_continuation(
             label=label if label is not None else name,
             argument_summary=_bounded_summary(arguments),
             risk=risk,
-            idempotency_key=derive_idempotency_key(user_id, question, name, arguments, nonce=nonce, turn_id=turn_id),
+            idempotency_key=derive_idempotency_key(
+                user_id, question, name, arguments, nonce=nonce, turn_id=turn_id, call_index=index
+            ),
             options=options,
             template_slot=template_slot,
         )
-        for name, arguments in pending_calls
+        for index, (name, arguments) in enumerate(pending_calls)
     )
     return Continuation(
         version=1,

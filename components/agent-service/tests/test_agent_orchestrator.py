@@ -53,7 +53,7 @@ from agent.orchestrator import (
     OrchestratorConfig,
     RequestOrchestrator,
 )
-from agent.pause import mint_continuation
+from agent.pause import PAUSE_PIPELINE_SIMPLE, mint_continuation
 from agent.prompt import PRODUCTION_SYSTEM_PROMPT
 from agent.registry import ToolDefinition
 from agent.runtime import OUTCOME_ANSWERED, OUTCOME_CANCELLED, OUTCOME_ERROR, OUTCOME_PAUSED, RunResult
@@ -1463,6 +1463,50 @@ def test_the_pause_mints_over_the_request_turn_id_not_the_paused_docs(tmp_path, 
         nonce=fixed_nonce,
         turn_id="q-turn-1",
     )
+
+
+def test_two_identical_same_tool_pending_calls_mint_distinct_keys(monkeypatch):
+    """The issue-2304 gap: ONE nonce per pause shared by every pending
+    call made two pending calls of the SAME tool with IDENTICAL arguments
+    mint the SAME idempotency key — a resumed retry of one of them could
+    satisfy the other's dedupe, and a conforming server would silently
+    drop the second write. The mint derives each call's key at the call's
+    PENDING INDEX, so identical siblings mint DISTINCT keys (two
+    identical calls are two writes — decided explicitly). The nonce is
+    pinned so each carried key is exact: a mint that drops the index from
+    the derivation material (or the nonce from it) reds THIS pin."""
+    import uuid as uuid_module
+
+    from agent import pause as pause_module
+
+    monkeypatch.setattr(pause_module.uuid, "uuid4", lambda: uuid_module.UUID(int=0))
+    fixed_nonce = uuid_module.UUID(int=0).hex
+    arguments = {"slot_id": "slot-7", "patient_name": "Ada"}
+    continuation = mint_continuation(
+        pipeline=PAUSE_PIPELINE_SIMPLE,
+        step_index=0,
+        pending_calls=(("book_slot", arguments), ("book_slot", arguments)),
+        question="book the first slot",
+        user_id=CONTEXT.user_id,
+        run_id="run-1",
+        lifetime_s=3600,
+        turn_id="q-turn-1",
+    )
+    first, second = continuation.pending_calls
+    assert first.idempotency_key != second.idempotency_key
+    # The derivation stays deterministic per index: each carried key
+    # recomputes exactly at the call's pending index over the mint's
+    # nonce — pinning BOTH the threading of the index and the nonce.
+    for index, call in enumerate(continuation.pending_calls):
+        assert call.idempotency_key == derive_idempotency_key(
+            CONTEXT.user_id,
+            "book the first slot",
+            "book_slot",
+            arguments,
+            nonce=fixed_nonce,
+            turn_id="q-turn-1",
+            call_index=index,
+        )
 
 
 # ---------------------------------------------------------------------

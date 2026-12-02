@@ -227,7 +227,7 @@ def test_the_committed_dump_still_carries_the_pre_reseed_demo_file():
     """#2294: the id-set premise (RESTRICTED_IDS = the committed dump minus
     the pre-re-seed demo file) rests on a named id nothing checked — a dump
     rebuilt without that file would silently exclude nothing, and its
-    reappearal would silently drop a live id. The pin reads as a pin move
+    reappearing would silently drop a live id. The pin reads as a pin move
     (a deliberate move, re-signed), never as a bare AssertionError."""
     all_ids = {c["file_id"] for c in CORPUS if c.get("file_id")}
     excluded = all_ids - RESTRICTED_IDS

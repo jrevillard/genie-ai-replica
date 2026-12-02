@@ -189,6 +189,23 @@ def test_two_matching_thresholds_without_signature_dates_refuse(tmp_path):
     assert manifest_digest(second)[:12] in str(failed.value)
 
 
+def test_a_malformed_signature_date_refuses_instead_of_misordering(tmp_path):
+    """The binding order compares signature DATES, not strings: a
+    non-ISO signed_on ("2026-1-5") sorts above a correct ISO date
+    lexicographically — comparing raw strings would bind the OLDER artifact
+    as "newest", silently and exactly against #2281's point. The gate
+    refuses naming the file and the value instead."""
+    reference = _reference(tmp_path, "reference.manifest.json")
+    good = _thresholds(tmp_path, "a-thresholds.json", reference, signed_on="2026-12-02")
+    malformed = _thresholds(tmp_path, "z-thresholds.json", reference, signed_on="2026-1-5")
+    with pytest.raises(gate.GateRefusal) as failed:
+        _check(tmp_path)
+    assert failed.value.reason == "thresholds_malformed"
+    assert "2026-1-5" in str(failed.value)
+    assert manifest_digest(malformed)[:12] in str(failed.value)
+    assert manifest_digest(good)[:12] not in str(failed.value)
+
+
 def test_thresholds_file_shape_carries_lineage_fields():
     reference = {"artifact": "run-manifest", "kind": "reference", "x": 1}
     record = gate.thresholds_file(

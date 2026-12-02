@@ -300,6 +300,22 @@ def test_a_dimension_may_record_external_enforcement_and_the_reports_carry_it(tm
     assert derived["thresholds"]["M-2"]["enforced_by"] == ENFORCED_BY
 
 
+def test_an_enforced_by_without_the_annotation_refuses(tmp_path):
+    """An orphan enforced_by (no enforcement annotation) is a meaningless
+    statement on the registry's surface — refused like the annotation's own
+    malformed spellings. And one shape convention: the annotation fields
+    appear on a record ONLY when the entry carries them (never as nulls)."""
+    registry = copy.deepcopy(_registry())
+    registry["dimensions"]["M-2"]["enforced_by"] = ENFORCED_BY
+    path = _write_registry(tmp_path, registry)
+    with pytest.raises(thresholds_mod.ThresholdsRefusal) as failed:
+        thresholds_mod.load_registry(path)
+    assert failed.value.reason == "registry_invalid_entry"
+    unannotated = thresholds_mod.promotion_decision(_registry())["dimensions"]["M-1"]
+    assert "enforcement" not in unannotated
+    assert "enforced_by" not in unannotated
+
+
 def test_an_unknown_enforcement_vocabulary_refuses(tmp_path):
     registry = copy.deepcopy(_registry())
     registry["dimensions"]["M-2"]["enforcement"] = "checked-in-package"

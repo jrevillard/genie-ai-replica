@@ -322,6 +322,13 @@ def _validate_entry(entry, *, code: str, source: str) -> None:
     # vocabulary, a missing surface name, or the annotation on an absent
     # dimension (which carries no bound to enforce) are all refused.
     enforcement = entry.get("enforcement")
+    if entry.get("enforced_by") is not None and enforcement is None:
+        raise ThresholdsRefusal(
+            "registry_invalid_entry",
+            f"{source} carries a {code} entry with an enforced_by but no enforcement"
+            " annotation — the enforcing surface names an enforcement, it never rides"
+            " alone",
+        )
     if enforcement is not None:
         if enforcement != ENFORCEMENT_EXTERNAL:
             raise ThresholdsRefusal(
@@ -371,7 +378,7 @@ def _dimension_record(code: str, entry: dict) -> dict:
     relabel a dimension and the report cannot carry a name that disagrees with
     the E01 report's enumeration.
     """
-    return {
+    record = {
         "dimension": M_DIMENSIONS.get(code),
         "status": entry.get("status"),
         "value": entry.get("value"),
@@ -379,9 +386,14 @@ def _dimension_record(code: str, entry: dict) -> dict:
         "surface": entry.get("surface"),
         "rationale": entry.get("rationale"),
         "agreement_date": entry.get("agreement_date"),
-        "enforcement": entry.get("enforcement"),
-        "enforced_by": entry.get("enforced_by"),
     }
+    # The annotation fields appear ONLY when the entry carries them — one
+    # shape convention shared with the derived artifact, so a presence check
+    # reads the same on both surfaces.
+    if entry.get("enforcement") is not None:
+        record["enforcement"] = entry.get("enforcement")
+        record["enforced_by"] = entry.get("enforced_by")
+    return record
 
 
 def promotion_decision(registry: dict) -> dict:

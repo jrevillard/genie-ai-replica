@@ -31,7 +31,9 @@ The refusal is typed (:class:`GateRefusal`) with a machine-readable ``reason``:
   cannot discriminate: the refusal names every matching digest. When the
   order DOES discriminate, the newest signature binds and the lineage
   records the choice (``thresholds_binding``: how many matched, the stated
-  order, the digests passed over).
+  order, the digests passed over);
+* ``thresholds_malformed`` — a matching file's signature date is not an
+  ISO date, so the binding order could silently compare strings.
 
 The gate verifies presence, integrity and lineage. It never reads the
 thresholds' numbers and never invents defaults — the numbers are the
@@ -40,6 +42,7 @@ threshold registry's decision.
 
 from __future__ import annotations
 
+import datetime
 import json
 from pathlib import Path
 
@@ -111,7 +114,9 @@ def check_gated_run(
 
     Scans ``run_dir`` for reference manifests and thresholds files; on
     success returns the lineage dict the gated manifest embeds
-    (``{"reference_manifest_sha256", "thresholds_sha256"}``); otherwise raises
+    (``{"reference_manifest_sha256", "thresholds_sha256", "thresholds_binding"}``
+    — the binding record states how many signed files matched, the stated
+    order, and the digests passed over); otherwise raises
     :class:`GateRefusal` naming the missing predecessor.
     """
     run_dir = Path(run_dir)
@@ -195,9 +200,26 @@ def check_gated_run(
     # artifact the operator may not have meant is the failure this exists to
     # prevent.
     def _signed_on(data: dict) -> str:
+        """The file's signature date — ISO-validated before it can order
+        anything: the order compares DATES, and a non-ISO value ("2026-1-5")
+        sorts above a correct one by string, binding an older artifact as
+        "newest"."""
         sign_off = data.get("sign_off")
         value = sign_off.get("signed_on") if isinstance(sign_off, dict) else None
-        return value if isinstance(value, str) else ""
+        if isinstance(value, str) and value.strip():
+            try:
+                datetime.date.fromisoformat(value)
+            except ValueError:
+                raise GateRefusal(
+                    "thresholds_malformed",
+                    f"gated run refused (config {config}): a matching signed thresholds file"
+                    f" ({manifest_digest(data)[:12]}) carries a signature date {value!r} that is"
+                    " not an ISO date (YYYY-MM-DD) — the binding order (newest"
+                    " sign_off.signed_on) compares dates, and a non-ISO value would order by"
+                    " string instead. Fix the file or remove it from the out-dir.",
+                ) from None
+            return value
+        return ""
 
     matched = len(matching_thresholds)
     alternatives: list[str] = []

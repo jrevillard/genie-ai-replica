@@ -320,6 +320,36 @@ def test_cm2_stays_not_computable_when_a_turn_records_no_abstention_fact():
     assert "mt1" in cm2["not_available_reason"]
 
 
+def test_cm2_folds_a_turn_shaped_ledger_id_onto_its_base_case():
+    """The ledger names CASE-level ids — a turn-shaped id in it names the
+    same case its base names, so the distinct-id pass folds it: the case is
+    one denominator entry, and its turns' facts feed the numerator once.
+    Keeping both spellings would count the case twice on both sides."""
+    reference_manifest = _reference_manifest()
+    ledger = reference_correctness_file(
+        corpus_fingerprint=CORPUS,
+        assessment_set_sha256=SET_SHA,
+        reference_manifest=reference_manifest,
+        correct_case_ids=["mt1", "mt1#t1"],
+    )
+    candidate = {
+        "mt1#t1": {"case_id": "mt1#t1", "status": "ok", "abstained": True, "abstention_reason": "x", "turn": 1},
+        "mt1#t2": {"case_id": "mt1#t2", "status": "ok", "abstained": False, "abstention_reason": None, "turn": 2},
+    }
+    report = build_counter_metrics_report(
+        reference_rows={},
+        candidate_rows=candidate,
+        reference_manifest=reference_manifest,
+        correctness_ledger=ledger,
+        created_utc=CREATED,
+    )
+    cm2 = report["counter_metrics"]["CM-2"]
+    assert cm2["available"] is True
+    assert cm2["values"]["n_reference_correct_cases"] == 1
+    assert cm2["values"]["n_candidate_abstentions"] == 1
+    assert cm2["values"]["rate"] == 1.0
+
+
 def test_a_correctness_ledger_for_another_lineage_is_refused():
     reference_manifest = _reference_manifest()
     ledger = reference_correctness_file(

@@ -1528,9 +1528,7 @@ def test_two_same_tool_pending_calls_carry_their_own_keys(tmp_path):
     ride ONE key: the second write deduped against the first, silently.
     LATENT today (producers mint one pending call per pause), and the
     collapse becomes live with the first multi-call producer."""
-    raw = _approval_continuation(
-        pending_calls=(("book_slot", {"slot_id": "s1"}), ("book_slot", {"slot_id": "s2"}))
-    )
+    raw = _approval_continuation(pending_calls=(("book_slot", {"slot_id": "s1"}), ("book_slot", {"slot_id": "s2"})))
     continuation = parse_continuation(raw, secret=PAUSE_SECRET)
     [key_a, key_b] = [call.idempotency_key for call in continuation.pending_calls]
     assert key_a != key_b  # the mint already derives per call

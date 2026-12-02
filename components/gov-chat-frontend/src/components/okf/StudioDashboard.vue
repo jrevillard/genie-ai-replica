@@ -158,6 +158,7 @@
               {{ translate('okf.lifecycle.unpublish', 'Unpublish') }}
             </DsButton>
             <DsInfoTip
+              v-if="r.lifecycle_state === 'publish' && !isServing(r) && !isImporting(r) && !isDraining(r)"
               :text="
                 translate(
                   'okf.dashboard.tipUnpublish',
@@ -182,6 +183,7 @@
               }}
             </DsButton>
             <DsInfoTip
+              v-if="canReingest(r)"
               :text="
                 translate(
                   'okf.dashboard.tipReingest',

@@ -29,11 +29,22 @@ The frozen contract these two sides implement is
 import re
 from pathlib import Path
 
+import pytest
+from conftest import REPO_ROOT, peer_missing
+
 from agent.events import EventKind
 
-BFF_SERVICES = Path(__file__).resolve().parents[2] / "gov-chat-backend" / "services"
-FRAME_WRITER = BFF_SERVICES / "agent-frame-writer.js"
-JSON_RESULT = BFF_SERVICES / "agent-json-result.js"
+# The BFF seam files the vocabulary guard reads (a sibling component,
+# resolved under the discovered root): absent from a component-only
+# checkout, where this guard skips whole (#2309).
+BFF_SERVICES = REPO_ROOT / "components" / "gov-chat-backend" / "services" if REPO_ROOT is not None else None
+FRAME_WRITER = BFF_SERVICES / "agent-frame-writer.js" if BFF_SERVICES is not None else None
+JSON_RESULT = BFF_SERVICES / "agent-json-result.js" if BFF_SERVICES is not None else None
+
+pytestmark = pytest.mark.skipif(
+    peer_missing(BFF_SERVICES),
+    reason="the BFF seam sources are absent from this checkout (component-only layout)",
+)
 
 # The kinds the JSON (non-streaming) answer does not carry: the tool
 # activity frames belong to the STREAM's frames; the JSON answer carries

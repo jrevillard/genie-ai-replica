@@ -11,6 +11,7 @@ import json
 import re
 from functools import partial
 
+import pytest
 from conftest import (
     SHIPPED_CATALOG,
     FakeConceptSource,
@@ -20,6 +21,7 @@ from conftest import (
     fake_port,
     multihop_turns,
     orchestrator_config,
+    peer_missing,
 )
 
 from agent.events import AgentEvent
@@ -211,6 +213,8 @@ class _IdentityModel(ScriptedLoopModel):
 
 
 def _orchestrator_with(model, port, tmp_path):
+    if peer_missing(SHIPPED_CATALOG):
+        pytest.skip("the shipped tool catalog is absent from this checkout (component-only layout)")
     catalog = load_catalog(
         SHIPPED_CATALOG,
         served_names={DocumentToolSource.source_id: DocumentToolSource.served_tool_names},

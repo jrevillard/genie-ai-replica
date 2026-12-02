@@ -45,6 +45,16 @@ def canonical_json(value: dict) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
 
+def in_pending_order(decisions: "tuple[PauseDecision, ...]") -> "list[PauseDecision]":
+    """The decisions in PENDING-CALL order — the ONE sort every resume
+    surface shares. The carry builder lists the minted keys in this order
+    and BOTH dispatch paths (the simple pre-step, the pipeline's resume
+    step) dispatch in it, so the positional key resolution (#2307) holds
+    BY CONSTRUCTION, not by three copy-pasted lambdas agreeing: a tie-break
+    change lands here and nowhere else."""
+    return sorted(decisions, key=lambda decision: decision.call_index)
+
+
 def derive_idempotency_key(
     user_id: str,
     question: str,

@@ -50,7 +50,7 @@ def mint_continuation(
     lifetime_s: int,
     step_outputs: tuple[str, ...] = (),
     kind: Literal["approval", "input"] = "approval",
-    risk: Literal["read", "write"] | None = None,
+    risks: tuple[Literal["read", "write"] | None, ...] | None = None,
     options: tuple[str, ...] = (),
     template_slot: str | None = None,
     label: str | None = None,
@@ -80,13 +80,23 @@ def mint_continuation(
     resume that pauses again mints over the resumed turn's id, never the
     original doc's. ``None`` keeps the ``(user_id, question)`` identity.
     ``label`` is the pause's display text (a pipeline's declared input
-    pause names one; ``None`` keeps the recorded tool name). ``risk`` is
-    the paused tool's DECLARED risk fact (the caller reads it from the
-    deployment's tool wiring); ``None`` mints no claim — the emitted item
-    omits the key rather than display a risk nothing declared. The
-    display fields (label, summary) are bounded here, the ONE place any
-    pause's items are built.
+    pause names one; ``None`` keeps the recorded tool name). ``risks``
+    are the pending calls' DECLARED risk facts, PER CALL (#2308) — a
+    tuple parallel to ``pending_calls`` (the caller reads each call's
+    risk from the deployment's tool wiring); ``None`` (the default) mints
+    no claim for any call. A tuple whose length does not fit the pending
+    calls is a caller mis-wire, refused loudly. A ``None`` entry mints no
+    claim for that call — the emitted item omits the key rather than
+    display a risk nothing declared. The display fields (label, summary)
+    are bounded here, the ONE place any pause's items are built.
     """
+    if risks is None:
+        risks = (None,) * len(pending_calls)
+    elif len(risks) != len(pending_calls):
+        raise ValueError(
+            f"risks has {len(risks)} entries for {len(pending_calls)} pending calls: "
+            "the risk facts are parallel to the pending calls"
+        )
     nonce = uuid.uuid4().hex
     calls = tuple(
         PendingCall(
@@ -102,7 +112,7 @@ def mint_continuation(
             options=options,
             template_slot=template_slot,
         )
-        for index, (name, arguments) in enumerate(pending_calls)
+        for index, ((name, arguments), risk) in enumerate(zip(pending_calls, risks, strict=True))
     )
     return Continuation(
         version=1,

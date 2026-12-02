@@ -44,6 +44,7 @@ from capabilities.contract import (
 from capabilities.model import ModelTurn, ToolCallRequest
 from measurement.probe import PROBE_OPERATION_BUDGET
 from noagent.config import NoAgentConfig
+from repo_layout import discover_repo_root
 
 
 class FakeTransport:
@@ -766,9 +767,31 @@ def orchestrator_config(**overrides) -> OrchestratorConfig:
     return OrchestratorConfig(**{**values, **overrides})
 
 
-# The shipped deployment file, resolved from THIS directory (parents: tests,
-# agent-service, components, the repository root).
-SHIPPED_CATALOG = Path(__file__).resolve().parents[3] / "configs" / "agent" / "tool-catalog.json"
+# The suite's out-of-component peers, resolved through the component's
+# ONE layout discovery (repo_layout.py — the measurement harness reads
+# the same rule): a component-only checkout has no root, the peers
+# resolve to None, and the suites that read them skip.
+REPO_ROOT = discover_repo_root(Path(__file__).resolve().parents[1])
+
+SHIPPED_CATALOG = REPO_ROOT / "configs" / "agent" / "tool-catalog.json" if REPO_ROOT is not None else None
+
+# The baselines fixture file the recorded-contract suites read (the docs
+# tree, a repository peer). A component-only checkout has none; the suites
+# that read it skip on their own guard.
+BASELINES_FIXTURES = (
+    REPO_ROOT / "docs" / "baselines" / "v02-opea-query-path-contract.fixtures.json" if REPO_ROOT is not None else None
+)
+
+
+def peer_missing(peer: Path | None) -> bool:
+    """Whether an out-of-component peer is ABSENT from this checkout —
+    the ONE skip predicate every peer guard reads (#2309). ``None`` (the
+    discovered root itself was missing) and a missing path are the same
+    fact. A path of the WRONG KIND is not "absent" — it exists and the
+    guard passes; the failure surfaces loudly at the read (or the spawn),
+    and a guard that genuinely needs type strictness keeps its own
+    ``is_file()``/``is_dir()`` check instead of reaching for this one."""
+    return peer is None or not peer.exists()
 
 
 def document_registry(port, context, budget=None, **wiring):
@@ -814,14 +837,16 @@ def fake_port() -> AgentFakePort:
 # assembly suite both boot the same subprocess; the mock component's own
 # suite keeps its copy — separate component, separate CI lane) ----------
 
-COMPONENT_DIR = Path(__file__).resolve().parents[2] / "mock-scheduler"
-SERVER_PATH = COMPONENT_DIR / "server.py"
+COMPONENT_DIR = REPO_ROOT / "components" / "mock-scheduler" if REPO_ROOT is not None else None
+SERVER_PATH = COMPONENT_DIR / "server.py" if COMPONENT_DIR is not None else None
 
 
 @pytest.fixture()
 def scheduler_server():
     """The scheduler mock as a subprocess on a free port, readiness bounded,
     teardown unconditional — the mock's own wire fixture."""
+    if peer_missing(SERVER_PATH):
+        pytest.skip("the mock-scheduler component is absent from this checkout (component-only layout)")
     with socket.socket() as picker:
         picker.bind(("127.0.0.1", 0))
         port = picker.getsockname()[1]

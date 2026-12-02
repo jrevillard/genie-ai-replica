@@ -32,7 +32,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from conftest import PreparationFakeTransport, preparation_model_entry
+from conftest import BASELINES_FIXTURES, PreparationFakeTransport, peer_missing, preparation_model_entry
 
 from capabilities.adapters.arango_retrieval import ArangoRetrievalAdapter, build_aql_filter_clause, rrf_fuse
 from capabilities.adapters.env_config import ArangoConfig, HybridConfig, RerankingConfig
@@ -43,13 +43,26 @@ from preparation import PreparationConfig, QueryPreparer
 from preparation.registry import LanguageRegistry
 from preparation.translation import TranslationClient
 
-FIXTURES = Path(__file__).resolve().parents[3] / "docs" / "baselines" / "v02-opea-query-path-contract.fixtures.json"
+FIXTURES = BASELINES_FIXTURES
 
-FIXTURE_DATA = json.loads(FIXTURES.read_text())
-EXPECTATIONS = FIXTURE_DATA["expectations"]
-BEHAVIORS = EXPECTATIONS["behaviors"]
-PREPARATION = EXPECTATIONS["preparation"]
-MEASURED = FIXTURE_DATA["measured"]
+# The recorded contract IS this suite's subject: a checkout without the
+# baselines file skips whole (#2309).
+pytestmark = pytest.mark.skipif(
+    peer_missing(FIXTURES),
+    reason="the baselines fixtures are absent from this checkout (component-only layout)",
+)
+
+# The module body derives its constants from the recorded values; a
+# checkout without the file derives nothing (the skip above keeps every
+# test from running on empty placeholders).
+if FIXTURES is not None:
+    FIXTURE_DATA = json.loads(FIXTURES.read_text())
+    EXPECTATIONS = FIXTURE_DATA["expectations"]
+    BEHAVIORS = EXPECTATIONS["behaviors"]
+    PREPARATION = EXPECTATIONS["preparation"]
+    MEASURED = FIXTURE_DATA["measured"]
+else:
+    FIXTURE_DATA = EXPECTATIONS = BEHAVIORS = PREPARATION = MEASURED = {}
 
 # The recorded behavior catalog — the exact 14 blocks the record defines.
 RECORDED_BEHAVIORS = (

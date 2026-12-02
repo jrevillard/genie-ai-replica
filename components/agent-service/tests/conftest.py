@@ -787,7 +787,10 @@ def peer_missing(peer: Path | None) -> bool:
     """Whether an out-of-component peer is ABSENT from this checkout —
     the ONE skip predicate every peer guard reads (#2309). ``None`` (the
     discovered root itself was missing) and a missing path are the same
-    fact."""
+    fact. A path of the WRONG KIND is not "absent" — it exists and the
+    guard passes; the failure surfaces loudly at the read (or the spawn),
+    and a guard that genuinely needs type strictness keeps its own
+    ``is_file()``/``is_dir()`` check instead of reaching for this one."""
     return peer is None or not peer.exists()
 
 

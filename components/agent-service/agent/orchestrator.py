@@ -401,18 +401,20 @@ def _validate_resume(request: AgentRunRequest, *, secret: str = "") -> ResumedSe
             "the resume is bound to the pipeline that paused"
         )
     pending = continuation.pending_calls
-    indices = [decision.call_index for decision in body.decisions]
-    if sorted(indices) != list(range(len(pending))):
+    # ONE sort serves both the coverage check and the carry build: the
+    # decisions iterate in PENDING order (the body's order is the
+    # caller's), so the carried keys append positionally and the
+    # consumer's positional resolution hands each sibling ITS minted key.
+    ordered = in_pending_order(body.decisions)
+    indices = sorted(decision.call_index for decision in ordered)
+    if indices != list(range(len(pending))):
         raise RuntimeError(
-            f"the resume decisions cover call indices {sorted(indices)} but the pending calls are "
+            f"the resume decisions cover call indices {indices} but the pending calls are "
             f"{list(range(len(pending)))}: exactly one decision per pending call"
         )
     executing: list = []
     carry: dict[str, dict[str, list[str]]] = {}
-    # The decisions iterate in PENDING order (the body's order is the
-    # caller's): the carried keys append positionally, so the consumer's
-    # positional resolution hands each sibling ITS minted key.
-    for decision in in_pending_order(body.decisions):
+    for decision in ordered:
         call = pending[decision.call_index]
         if not call.executes_with(decision):
             # Refused: nothing executes — the runtime tells the model as

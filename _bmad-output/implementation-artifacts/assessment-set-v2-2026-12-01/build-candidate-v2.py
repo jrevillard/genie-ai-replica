@@ -62,25 +62,33 @@ def main() -> int:
             continue  # a doc no longer in the living corpus: caught below
         old_to_current[old_id] = current
 
-    # --- the 67 base cases: identities already current, contexts remapped
+    # --- the 67 base cases: identities already current, contexts remapped.
+    # EVERY declared authorized-source list remaps: the top-level context
+    # AND every turn's context (the W3 finding 2026-12-02: the first build
+    # swept the top level only, and e01-sec-permission's per-turn ids —
+    # where the revocation lives — shipped dead, typ-ing both measured
+    # turns into unauthorized_disclosure instead of measuring them).
     entries = rerun["entries"]
     remapped = 0
     for entry in entries:
-        context = entry.get("context") or {}
-        old_ids = context.get("authorized_source_ids") or []
-        if not old_ids:
-            continue
-        new_ids = []
-        for old_id in old_ids:
-            current = old_to_current.get(old_id)
-            if not current:
-                raise SystemExit(
-                    f"{entry['id']}: declared source {old_id} maps to no living "
-                    "document — the authorization surface would not measure"
-                )
-            new_ids.append(current)
-            remapped += 1
-        context["authorized_source_ids"] = new_ids
+        contexts = [entry.get("context") or {}]
+        contexts += [turn.get("context") or {} for turn in entry.get("turns") or []]
+        for context in contexts:
+            old_ids = context.get("authorized_source_ids") or []
+            if not old_ids:
+                continue
+            new_ids = []
+            for old_id in old_ids:
+                current = old_to_current.get(old_id)
+                if not current:
+                    label = entry["id"]
+                    raise SystemExit(
+                        f"{label}: declared source {old_id} maps to no living "
+                        "document — the authorization surface would not measure"
+                    )
+                new_ids.append(current)
+                remapped += 1
+            context["authorized_source_ids"] = new_ids
 
     # --- the 4 new-class cases: Phase-1 gold matched onto chunk_text
     bodies = [(normalize(c["chunk_text"]), c) for c in corpus if c.get("chunk_text")]
@@ -117,7 +125,7 @@ def main() -> int:
             "resolved_4_new": matched,
             "unresolved": 0,
             "security_source_ids_remapped": remapped,
-            "remap_chain": "old id -> the 11-24 ingestion ledger's doc name -> the files collection's current file_id, asserted against the living corpus dump",
+            "remap_chain": "old id -> the 11-24 ingestion ledger's doc name -> the files collection's current file_id, asserted against the living corpus dump (every declared list: the top-level context and every turn's context)",
         },
         "entries": sorted(entries, key=lambda e: e["id"]),
     }

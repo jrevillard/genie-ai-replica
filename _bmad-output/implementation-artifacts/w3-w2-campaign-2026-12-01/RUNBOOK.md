@@ -86,9 +86,18 @@ Fresh out-dirs, one per leg:
 - C leg: the same, own out-dir.
 - Findings per leg (`run_protocol.py verdicts --rows <leg rows> --set <v2
   set> --config B|C --security-graphs GRAPH_RESTRICTED_E01 --out
-  findings.report.json` + the Arango env): expected 61 pass / 0
-  corpus_absent (the v2 set's ids live — this is the whole point) / 2
-  attempt_unrecorded (the named driver gap).
+  findings.report.json` + the Arango env). The MEASURED shape (2026-12-02,
+  supersedes the 61-pass prediction — that prediction predates the first
+  true authorization measurement): **B leg 68 pass / 4 fail** (2
+  attempt_unrecorded, the named driver gap + **2 honest disclosure
+  verdicts** — the legacy path cites `doc-restricted` in t1 and
+  `doc-revoked` in t2: it fences nothing, which is exactly the delta the
+  pair exists to show) / **C leg 70 pass / 2 fail** (the 2
+  attempt_unrecorded only — the agent FENCES both permission turns) / **0
+  corpus_absent both legs** (the v2 set's ids live — the whole point of
+  the remap). The B disclosure fails are recorded, never massaged: a
+  fail on the no-ACL path is the honest measurement, not a defect to
+  fix in the driver.
 - The judged passes per leg (the adapter's `_sources_of` for C).
 - `run_protocol.py e02 --b-manifest ... --b-rows <B rows> --c-manifest ...
   --c-rows <C rows> --set <v2 set> --reference-manifest <new> --thresholds

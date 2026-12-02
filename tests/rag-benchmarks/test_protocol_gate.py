@@ -34,7 +34,16 @@ def _reference(run_dir: Path, name: str, *, corpus=CORPUS, set_sha=SET_SHA, crea
     return manifest
 
 
-def _thresholds(run_dir: Path, name: str, reference: dict, *, signed=True, corpus=CORPUS, set_sha=SET_SHA):
+def _thresholds(
+    run_dir: Path,
+    name: str,
+    reference: dict,
+    *,
+    signed=True,
+    corpus=CORPUS,
+    set_sha=SET_SHA,
+    signed_on: str | None = None,
+):
     record = gate.thresholds_file(
         corpus_fingerprint=corpus,
         assessment_set_sha256=set_sha,
@@ -42,6 +51,8 @@ def _thresholds(run_dir: Path, name: str, reference: dict, *, signed=True, corpu
         thresholds={"recall_min": 0.4},
         signed=signed,
     )
+    if signed_on:
+        record["sign_off"] = {"owner": "the operator", "signed_on": signed_on}
     (run_dir / name).write_text(json.dumps(record), encoding="utf-8")
     return record
 
@@ -132,6 +143,50 @@ def test_unreadable_threshold_file_counts_as_missing(tmp_path):
     with pytest.raises(gate.GateRefusal) as failed:
         _check(tmp_path)
     assert failed.value.reason == "missing_thresholds"
+
+
+def test_two_matching_thresholds_bind_the_newest_signature_and_record_the_choice(tmp_path):
+    """#2281: a re-signature lands while the previous file is still in the
+    tree — the gate binds by an EXPLICIT, stated order (the newest
+    ``sign_off.signed_on``, never the list order) and records which artifact
+    it bound and what it passed over."""
+    reference = _reference(tmp_path, "reference.manifest.json")
+    older = _thresholds(tmp_path, "a-thresholds.json", reference, signed_on="2026-12-01")
+    newer = _thresholds(tmp_path, "z-thresholds.json", reference, signed_on="2026-12-02")
+    lineage = _check(tmp_path)
+    # The file ORDER puts the older signature first: the newest DATE wins,
+    # never the scan order.
+    assert lineage["thresholds_sha256"] == manifest_digest(newer)
+    binding = lineage["thresholds_binding"]
+    assert binding["matched"] == 2
+    assert binding["order"] == "newest sign_off.signed_on; a tie refuses"
+    assert binding["alternatives"] == [manifest_digest(older)]
+
+
+def test_two_matching_thresholds_with_the_newest_date_tied_refuse(tmp_path):
+    """#2281: the stated order does not discriminate — the gate refuses
+    naming every matching digest, never binds by filename order."""
+    reference = _reference(tmp_path, "reference.manifest.json")
+    first = _thresholds(tmp_path, "a-thresholds.json", reference, signed_on="2026-12-02")
+    second = _thresholds(tmp_path, "z-thresholds.json", reference, signed_on="2026-12-02")
+    with pytest.raises(gate.GateRefusal) as failed:
+        _check(tmp_path)
+    assert failed.value.reason == "ambiguous_thresholds"
+    assert manifest_digest(first)[:12] in str(failed.value)
+    assert manifest_digest(second)[:12] in str(failed.value)
+
+
+def test_two_matching_thresholds_without_signature_dates_refuse(tmp_path):
+    """Two matching signed files that name no signature date cannot be
+    ordered — the refusal names the ambiguity instead of guessing."""
+    reference = _reference(tmp_path, "reference.manifest.json")
+    first = _thresholds(tmp_path, "a-thresholds.json", reference)
+    second = _thresholds(tmp_path, "z-thresholds.json", reference)
+    with pytest.raises(gate.GateRefusal) as failed:
+        _check(tmp_path)
+    assert failed.value.reason == "ambiguous_thresholds"
+    assert manifest_digest(first)[:12] in str(failed.value)
+    assert manifest_digest(second)[:12] in str(failed.value)
 
 
 def test_thresholds_file_shape_carries_lineage_fields():

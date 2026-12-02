@@ -25,7 +25,13 @@ The refusal is typed (:class:`GateRefusal`) with a machine-readable ``reason``:
 * ``thresholds_not_signed`` — a thresholds file matches the lineage but was
   not signed;
 * ``thresholds_lineage_mismatch`` — thresholds exist but reference a
-  different manifest, corpus or set.
+  different manifest, corpus or set;
+* ``ambiguous_thresholds`` — several signed thresholds files match the
+  lineage and the stated binding order (the newest ``sign_off.signed_on``)
+  cannot discriminate: the refusal names every matching digest. When the
+  order DOES discriminate, the newest signature binds and the lineage
+  records the choice (``thresholds_binding``: how many matched, the stated
+  order, the digests passed over).
 
 The gate verifies presence, integrity and lineage. It never reads the
 thresholds' numbers and never invents defaults — the numbers are the
@@ -179,8 +185,50 @@ def check_gated_run(
             " on an unsigned predecessor.",
         )
 
+    # More than one matching signed thresholds file is the re-signature case
+    # (a new signature lands while the previous one is still in the tree).
+    # The binding order is EXPLICIT and stated — the newest
+    # ``sign_off.signed_on``, never the scan order — and the choice is
+    # recorded in the lineage the gated manifest embeds. When the order does
+    # not discriminate (a tie on the newest date, or no file names a date)
+    # the ambiguity is REFUSED naming every matching digest: binding an
+    # artifact the operator may not have meant is the failure this exists to
+    # prevent.
+    def _signed_on(data: dict) -> str:
+        sign_off = data.get("sign_off")
+        value = sign_off.get("signed_on") if isinstance(sign_off, dict) else None
+        return value if isinstance(value, str) else ""
+
+    matched = len(matching_thresholds)
+    alternatives: list[str] = []
+    if matched > 1:
+        dates = [_signed_on(data) for data in matching_thresholds]
+        newest = max(dates)
+        if dates.count(newest) > 1:
+            digests = ", ".join(sorted(manifest_digest(data) for data in matching_thresholds))
+            raise GateRefusal(
+                "ambiguous_thresholds",
+                f"gated run refused (config {config}): {matched} signed"
+                " thresholds files match this lineage and the binding order (newest"
+                f" sign_off.signed_on) does not discriminate — {dates.count(newest)} of them"
+                f" share the newest signature date ({newest or 'none named'}): {digests}."
+                " Remove the superseded file or re-sign with a newer signature date.",
+            )
+        newest_index = dates.index(newest)
+        alternatives = [
+            manifest_digest(data)
+            for index, data in enumerate(matching_thresholds)
+            if index != newest_index
+        ]
+        matching_thresholds = [matching_thresholds[newest_index]]
+
     thresholds = matching_thresholds[0]
     return {
         "reference_manifest_sha256": reference_digest,
         "thresholds_sha256": manifest_digest(thresholds),
+        "thresholds_binding": {
+            "matched": matched,
+            "order": "newest sign_off.signed_on; a tie refuses",
+            "alternatives": alternatives,
+        },
     }

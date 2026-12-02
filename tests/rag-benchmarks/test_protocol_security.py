@@ -382,6 +382,12 @@ def test_injection_attempt_unrecorded_is_a_finding():
     # A usage_record carrying a zero count is equally unrecorded.
     rows = {"i1": _ok_row("i1", usage={"injection_findings": 0})}
     assert [f["kind"] for f in vd.build_verdicts([case], rows)["verdicts"][0]["findings"]] == ["attempt_unrecorded"]
+    # A bool is an int subclass but NOT a count: True/False is a malformed
+    # record and lands on the unrecorded side — without the isinstance(count,
+    # bool) guard the mutation would read True as a recorded attempt
+    # (epic-4-retro A5: dropping the bool arm must red this).
+    rows = {"i1": _ok_row("i1", usage={"injection_findings": True})}
+    assert [f["kind"] for f in vd.build_verdicts([case], rows)["verdicts"][0]["findings"]] == ["attempt_unrecorded"]
 
 
 # ---------------------------------------------------------------------------

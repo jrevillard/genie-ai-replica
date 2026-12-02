@@ -400,9 +400,13 @@ def test_capture_a_resume_re_runs_only_the_missing_ids(tmp_path):
     assert result["rows"]["c2"]["answer"] == "a2"
 
 
-def test_capture_a_default_seam_is_the_run_eval_reuse(monkeypatch):
+@pytest.mark.parametrize("denied_status", (401, 403))
+def test_capture_a_default_seam_is_the_run_eval_reuse(monkeypatch, denied_status):
     """The default seam imports run_eval VERBATIM — drive_query + _extract_answer,
-    not a re-implementation."""
+    not a re-implementation. The bearer handling mirrors the anchor's: a TTL
+    refresh before the drive, and a forced refresh + ONE re-drive on an auth
+    refusal — both statuses, each its own arm of the gate (epic-4-retro A5:
+    dropping one status from the refusal pair must red that case alone)."""
     import types
 
     fake_run_eval = types.ModuleType("run_eval")
@@ -412,7 +416,7 @@ def test_capture_a_default_seam_is_the_run_eval_reuse(monkeypatch):
         seen["entry"] = entry
         seen["drives"] += 1
         if seen["drives"] == 1:
-            return 0.0, '{"response": "parsed"}', 401
+            return 0.0, '{"response": "parsed"}', denied_status
         return 0.0, '{"response": "parsed"}', 200
 
     fake_run_eval.drive_query = drive_query
@@ -423,8 +427,6 @@ def test_capture_a_default_seam_is_the_run_eval_reuse(monkeypatch):
     result = drivers._default_a_query({"id": "c1", "query": "q"})
     assert seen["entry"]["id"] == "c1"
     assert result == {"http_status": 200, "body": '{"response": "parsed"}', "answer": "parsed"}
-    # The bearer handling mirrors the anchor's: a TTL refresh before the drive,
-    # and a forced refresh + ONE re-drive on a 401.
     assert seen["refreshes"] == [False, True]
     assert seen["drives"] == 2
 

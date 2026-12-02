@@ -7,20 +7,17 @@ never opens and a suite that never ends. ``pytest-timeout`` is the
 dependency that turns that wedge into one failed test; the pin proves
 BOTH halves:
 
-- the shipped configuration declares the timeout (and the signal method —
-  SIGALRM interrupts the awaited call in the main thread and lets the
-  suite continue; the thread method would end the process after its
-  stack dump, losing every test after the wedge), and
+- the shipped configuration declares a generous timeout and the signal
+  method (the sizing and the signal-vs-thread rationale live in
+  ``pyproject.toml``), and
 - the mechanism actually fires: a never-opened gate awaited under
   ``asyncio.run`` comes back as a failed test whose timeout reason names
   the wedged await.
 
 The mechanism half runs the wedge in a SUBPROCESS so the pin itself
-cannot wedge the suite. The subprocess's outer timeout (50 s) sits UNDER
-the suite's own 60 s bound on purpose: if the plugin is installed but
-its mechanism silently stops firing, the pin's own AssertionError naming
-that diagnosis prints BEFORE the suite timeout could mask it with a
-bare ``Failed: Timeout``.
+cannot wedge the suite; the subprocess's outer bound and its ordering
+under the suite's timeout are pinned by ``OUTER_BOUND`` and the
+settings test below.
 """
 
 import subprocess
@@ -66,9 +63,8 @@ def _shipped_settings() -> tuple[int, str]:
 def test_the_shipped_config_declares_a_generous_per_test_timeout():
     """The ini carries the timeout AND the method, and the ordering that
     keeps the mechanism pin's own diagnosis reachable: the suite timeout
-    must exceed the subprocess bound. The observed slowest test is ~1.2 s
-    (the mock-scheduler subprocess boots), so 60 s is ~50x headroom for
-    CI variance — and a wedge still costs one clean red minute."""
+    must exceed ``OUTER_BOUND``. The sizing rationale (observed suite
+    max, headroom) lives in ``pyproject.toml``."""
     timeout, method = _shipped_settings()
     assert timeout > OUTER_BOUND
     assert method == "signal"
@@ -77,11 +73,11 @@ def test_the_shipped_config_declares_a_generous_per_test_timeout():
 def test_a_wedged_await_fails_red_naming_the_wait_not_hanging(tmp_path):
     """The mechanism, live: the wedged subprocess fails (its timeout
     reason names the wedged await), and it fails WITHIN the pin's own
-    outer bound — 50 s, under the suite's 60 s timeout so this pin's
-    named diagnosis prints before the suite bound could mask it. A hang
-    here means pytest-timeout did not fire, which is exactly the defect
-    this pin exists to keep red."""
-    timeout, method = _shipped_settings()
+    outer bound — the named diagnosis prints before the suite bound
+    could mask it (see ``OUTER_BOUND``). A hang here means pytest-timeout
+    did not fire, which is exactly the defect this pin exists to keep
+    red."""
+    method = _shipped_settings()[1]
     wedge = tmp_path / "test_wedged_await.py"
     wedge.write_text(WEDGE_TEST, encoding="utf-8")
     try:
@@ -94,7 +90,7 @@ def test_a_wedged_await_fails_red_naming_the_wait_not_hanging(tmp_path):
                 "-p",
                 "no:cacheprovider",
                 "-o",
-                f"timeout={min(timeout, 2)}",
+                "timeout=2",
                 "-o",
                 f"timeout_method={method}",
             ],

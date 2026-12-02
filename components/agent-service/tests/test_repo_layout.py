@@ -48,8 +48,9 @@ def test_this_suite_discovers_the_repository_root():
 def test_the_two_discovery_copies_agree(tmp_path):
     """The walk-up rule lives in TWO copies (the suite's conftest and the
     s05 measurement script — the script cannot import the suite): they
-    agree on every layout, or a drift makes the suites and the measurement
-    answer the same layout question differently."""
+    agree on the layouts this pin visits (one synthetic, the live
+    checkout) — a drift in the walk rule, the marker or the signature
+    semantics turns this red."""
     component = tmp_path / "some" / "depth" / "components" / "agent-service"
     component.mkdir(parents=True)
     assert _discover_repo_root(component) == tmp_path / "some" / "depth"

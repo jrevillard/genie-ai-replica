@@ -487,7 +487,10 @@ def _make_mcp_executor(
                 # after the list drains: a later dispatch of the same
                 # arguments is a re-emission of the pause's write, and it
                 # dedupes against the last sibling's key — never a
-                # keyless second write.
+                # keyless second write. (The clamp below cannot raise for
+                # the MCP adapter — the payload is parsed JSON — so the
+                # consume happens at the one success point this call
+                # has.)
                 del siblings[0]
         # The clamp rides ``contract.byte_truncate`` — the same
         # bytes-in-message discipline as the web adapter (the loop puts

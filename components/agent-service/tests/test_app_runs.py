@@ -13,6 +13,7 @@ event and releases the lane slot.
 
 import asyncio
 import json
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from functools import partial
 
@@ -35,7 +36,7 @@ from fastapi.testclient import TestClient
 import app as app_module
 from agent.continuation import parse_continuation
 from agent.events import BFF_FRAME_NAMES
-from agent.orchestrator import AdmissionRefused, RequestOrchestrator
+from agent.orchestrator import AdmissionRefused, RequestOrchestrator, RunUsageRecord
 from agent.registry import ToolDefinition
 from agent.sources import DocumentToolSource, McpToolBinding, McpToolSource
 from assembly import build_web_search_port
@@ -492,8 +493,82 @@ def test_a_budget_hit_ends_the_stream_honestly_with_no_answer_text(tmp_path, mon
 
 
 # ---------------------------------------------------------------------
-# Cancellation: the disconnect reaches the in-flight call, releases the slot
+# The failure path: the record rides the stream BEFORE the failure travels
 # ---------------------------------------------------------------------
+
+
+class _FailingOrchestrator:
+    """The seam's contract double: a run that fails AFTER registering its
+    usage record — the refusal paths' shape. The registry is keyed by the
+    run id and a take REMOVES its entry (the orchestrator's contract), so
+    a seam that asked for another run's record gets nothing."""
+
+    def __init__(self, record: RunUsageRecord) -> None:
+        self._records: dict[str, RunUsageRecord] = {record.run_id: record}
+
+    async def run(self, request, sink=None):
+        from agent.events import AgentEvent
+
+        if sink is not None:
+            sink(AgentEvent(run_id="run-fail", call_id=None, seq=0, kind="run_started", payload={}))
+        raise RuntimeError("the run failed on a refusal")
+
+    def take_usage_record(self, run_id: str):
+        return self._records.pop(run_id, None)
+
+    @asynccontextmanager
+    async def admit(self):
+        yield None
+
+
+def _usage_record(run_id: str = "run-fail") -> RunUsageRecord:
+    return RunUsageRecord(
+        run_id=run_id,
+        outcome="error",
+        steps=1,
+        model_calls=1,
+        aux_model_calls=0,
+        tool_calls=0,
+        evidence_bytes=0,
+        prompt_tokens=100,
+        completion_tokens=10,
+        wall_clock_seconds=0.5,
+        error="the refusal",
+        language="fr",
+        preparation_status=None,
+        abstention_reason=None,
+        injection_findings=0,
+        pipeline_id=None,
+    )
+
+
+def test_the_seam_emits_the_usage_record_before_the_failure_travels(tmp_path):
+    """A run that ends on a refusal still owes the client its usage record:
+    the record rides the stream BEFORE the failure reaches the client — the
+    cost of the run is real, and the counter-metrics must see it.
+
+    The failure the client sees is the ORCHESTRATOR's failure: the
+    assertion names it, so a seam that swallowed the failure (or rewrapped
+    it) would fail here instead of passing on some other RuntimeError."""
+    orchestrator = _FailingOrchestrator(_usage_record())
+    request = app_module.AgentRunRequest(
+        question="q", deadline_ms=5000, context=CallerContext.model_validate(CONTEXT), bearer=None
+    )
+
+    async def scenario():
+        admit_ctx = orchestrator.admit()
+        await admit_ctx.__aenter__()
+        gen = app_module._run_stream(orchestrator, request, admit_ctx)
+        frames = []
+        with pytest.raises(RuntimeError) as failed:
+            async for frame in gen:
+                frames.append(json.loads(frame[len("data: ") :]))
+        return frames, str(failed.value)
+
+    frames, failure = asyncio.run(scenario())
+    assert "the run failed on a refusal" in failure
+    assert [f["usage_record"]["outcome"] for f in frames if "usage_record" in f] == ["error"]
+    assert [f["usage_record"]["run_id"] for f in frames if "usage_record" in f] == ["run-fail"]
 
 
 def test_a_disconnected_client_cancels_the_run_and_releases_the_slot(tmp_path, monkeypatch):

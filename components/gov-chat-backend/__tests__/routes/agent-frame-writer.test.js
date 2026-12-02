@@ -2248,8 +2248,11 @@ describe('POST /api/queries/stream — the terminal facts (the W-P2 wave)', () =
     const metadata = frames.find((f) => f.type === 'metadata');
     // The leg's V05 status rides the DONE frame: the metadata frame (the
     // sources, the grounding) must reach the client with the answer, not
-    // after the translation settled.
+    // after the translation settled — under EITHER key (a terminal
+    // reordered to run the leg before the frame write would hoist the
+    // status onto this frame and make the sources wait for it).
     expect(metadata.query_translation_status).toBeUndefined();
+    expect(metadata.answer_translation_status).toBeUndefined();
     const done = frames[frames.length - 1];
     expect(done.queryTranslationStatus).toBe('translated');
     // The answer-translation outcome, presence-keyed: 'ok' — a translation

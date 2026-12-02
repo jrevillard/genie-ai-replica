@@ -111,7 +111,10 @@ function deriveDeadlineMs(timeoutMs) {
  *   (the translation leg's answer-side V05 status, query-routes.js /
  *   agent-json-result.js); `query_translation_status` stays the LEGACY
  *   lane's query-side fact (what the history translator fed the embedder)
- *   and never appears on an agentic doc. "chatqna never answered" itself is
+ *   and never appears on an agentic doc under that name — the agentic
+ *   doc's own query-side fact rides the usage record instead
+ *   (`agent_run.usage_record.preparation_status`, the run's first search
+ *   query's preparation status). "chatqna never answered" itself is
  *   what `abstained: null` below marks: no streamed path ever sets it to
  *   null.
  * - Value-keyed fields carry the explicit null (or the value default) the

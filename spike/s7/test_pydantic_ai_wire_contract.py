@@ -1,10 +1,11 @@
 # Copyright (C) 2026 International Telecommunication Union (ITU)
 # SPDX-License-Identifier: Apache-2.0
-"""The wire-contract proof (SPIKE-ONLY): the pydantic-ai runtime and the
-custom loop, over the SAME scripted turns, must produce the same EVENT
-streams — the seam's promise ("a harness swap without renaming anything")
-read at the wire: the BFF's frames are the events' projections, so equal
-event sequences = equal wire. Driven through the same governed wiring the
+"""The wire-contract proof (SPIKE-ONLY): EVERY runtime in ALL_RUNTIMES
+(the reference loop, the pydantic-ai adapter, the deep-agents adapter),
+over the SAME scripted turns, must produce the same EVENT streams — the
+seam's promise ("a harness swap without renaming anything") read at the
+wire: the BFF's frames are the events' projections, so equal event
+sequences = equal wire. Driven through the same governed wiring the
 core-guarantees suite uses."""
 
 import asyncio
@@ -65,8 +66,10 @@ def _kinds_only(events):
 
 def roles(messages):
     """The role sequence of one recorded request — tool-call envelopes are
-    compared by (name, id), the payload by role only (the two harnesses may
-    serialise whitespace differently; the CONTRACT is the shape)."""
+    compared by (name, id), tool RESULTS carry their call id (the model
+    correlates a result with its request through it), the payload by role
+    only (the harnesses may serialise whitespace differently; the CONTRACT
+    is the shape)."""
     shape = []
     for message in messages:
         if message.get("role") == "assistant" and message.get("tool_calls"):
@@ -78,16 +81,25 @@ def roles(messages):
                     tuple((c["function"]["name"], c["id"], c["function"]["arguments"]) for c in message["tool_calls"]),
                 )
             )
+        elif message.get("role") == "tool":
+            shape.append(("tool", message.get("tool_call_id"), message.get("content")))
         else:
             shape.append((message.get("role"), message.get("content")))
     return shape
+
+
+def tool_definitions(requests):
+    """The sorted tool-name list the harness fed the model per request —
+    a harness that leaks its own surface (filesystem, sub-agents) beside
+    the declared set diverges here."""
+    return tuple(sorted(t["function"]["name"] for t in requests[0]["tools"]))
 
 
 def test_the_three_runtimes_produce_the_same_event_stream_on_a_multihop_run():
     streams = {}
     for runtime in ALL_RUNTIMES:
         streams[runtime.runtime_id] = _stream(runtime)
-    reference_events, reference_requests = streams[AgentLoop().runtime_id]
+    reference_events, reference_requests = streams[AgentLoop.runtime_id]
     # The BFF frames project the events' PAYLOADS — kinds alone would let a
     # payload mutation (a tool's arguments, a verdict) through green.
     for runtime_id, (events, _requests) in streams.items():
@@ -101,6 +113,14 @@ def test_the_three_runtimes_produce_the_same_event_stream_on_a_multihop_run():
     for runtime_id, (_events, requests) in streams.items():
         shapes = [roles(m["messages"]) for m in requests]
         assert shapes == reference_shapes, f"\n{runtime_id}: {shapes}\nreference: {reference_shapes}"
+    # The TOOL definitions agree too — the declared set only, byte-equal
+    # (a harness that leaks its own surface beside the declared tools
+    # diverges here even though its event stream looks identical).
+    reference_tools = tool_definitions(reference_requests)
+    for runtime_id, (_events, requests) in streams.items():
+        assert tool_definitions(requests) == reference_tools, (
+            f"\n{runtime_id}: {tool_definitions(requests)}\nreference: {reference_tools}"
+        )
 
 
 def test_all_runtimes_finish_answered_with_the_same_final_text():
@@ -135,6 +155,6 @@ def test_budget_exhaustion_parity_between_the_runtimes():
         result = asyncio.run(runner.run("a question"))
         outcomes[runtime.runtime_id] = (result.outcome, monitor.model_calls)
     values = list(outcomes.values())
-    assert values[0] == values[1] == values[2], outcomes
+    assert len(set(values)) == 1, outcomes
     assert values[0][0] == "budget_exhausted"
     assert values[0][1] == 1

@@ -50,7 +50,7 @@ Everything rides the S7a surface already merged (!1210): one
 | | pydantic-ai | Deep Agents |
 |---|---|---|
 | Image delta (isolated venvs) | **~18 MB** over base → base-image candidate | **~149 MB** → optional extra only |
-| Adapter | ~300 lines | ~330 lines |
+| Adapter | ~300 lines | ~300 lines |
 | Model seam | `Model.request` — instructions in `instruction_parts`, tools all EXTERNAL (`ExternalToolset`), deferred round-trip native | `BaseChatModel._agenerate` — tools execute IN the graph (wrapped `StructuredTool`s route through `dispatch_measured`), approval pre-execution via `interrupt_on` |
 | Bugs found by the audit round, invisible to the first tests | 3 (question dropped when turns non-empty; text dropped beside tool calls; empty final text crashing out of the port) — all fixed with pins | same class of seam risk: harness tool surface + duplicate system prompt cut at the model seam (found by the wire gate) |
 | Harness noise to cut at the model seam | none | its own filesystem/task tool surface and a duplicate system instruction — the declared set only reaches the prompt |
@@ -125,3 +125,47 @@ governed — same league, same rules.
   browser session, telemetry/tracing/log verification at the right
   moments, UI comprehensibility check.
 - The operator's GO `prd` → `main` (!938 family) — outside this spike.
+
+## Status addendum (session 3, audit round) — the deep-agents diff audited
+
+The simplify/test-audit round ran on the deep-agents diff (the same
+process the pydantic-ai adapter went through). Findings applied, with
+their mutation evidence:
+
+- **Tool-definition fidelity** (both rounds found it from two sides):
+  `bind_tools` now emits the DECLARED function dicts verbatim — the
+  previous shape re-derived the schema through a lossy pydantic
+  round-trip (property types, descriptions and `required` dropped), so
+  the real model saw a degraded schema while the report claimed parity.
+  The wire gate now compares the tool definitions per request too.
+- **The tool id and the tool-name set are pinned now**: the gate's
+  message shape carries `tool_call_id` on tool results (a null id
+  mutation passed everything before — the audit killed it with the
+  strengthened `roles()`), and the declared-set `bind_tools` filter has
+  its pin (a leaked harness surface diverges the definitions
+  comparison).
+- **The venue matrix reports honestly**: the error column read a
+  nonexistent attribute (`error_message`) and was permanently null —
+  `RunResult.error` now flows through; rows carry an EXERCISED marker
+  (dispatch proven only when the tool actually ran, approval only when
+  the run ended paused) — a matrix run must not cite unexercised rows
+  as green.
+- **The `_registry` reach-through closed**: the dispatcher exposes a
+  read-only `registry` property (the port's own contract says the
+  runtime reaches the corpus through the dispatcher and nothing else —
+  the spike now honors it).
+- Simplify: dead `_description_of` removed, the parity assertions
+  generic over the runtime count, the runtime set iterated as instances
+  (one copy, not three), stale docstrings updated, `dataclasses.replace`
+  for the turns-carrying inputs in both smokes, the report's line
+  counts made real.
+- **Honest limits recorded**: the `_own_systems` filter cuts NOTHING on
+  deepagents 0.7.44 (probed: `system_prompt` REPLACES the prompt, the
+  harness composes no extra system content) — it is version-bump
+  insurance, and no smoke should be cited as protecting it. The
+  empty-final-text pins are checklist parity; the INHERITED `_answered`
+  guard is the real catcher (the core's loop suite owns it).
+- Pins validated live by the audit's mutations: the carried cancellation
+  (M6: bare `raise` reproduces exactly the langchain-core AttributeError
+  the carrier exists for), the approval interrupt (M5), the budget gates
+  (M7), the history order (M4b), the evidence-bytes invariant.

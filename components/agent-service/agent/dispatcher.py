@@ -70,6 +70,17 @@ class ToolDispatcher:
         self._emitter = emitter
         self._verifier = verifier
 
+    @property
+    def registry(self) -> ToolRegistry:
+        """Read-only view of the run's authorization surface.
+
+        A runtime that must ASK the registry a question before dispatch
+        (the approval facts a harness declares as interrupts, for
+        instance) reads them here — the reach is through the dispatcher,
+        never around it: the authorization surface stays the one object
+        a runtime can see."""
+        return self._registry
+
     async def dispatch(self, request: ToolCallRequest) -> dict:
         """One tool call: budget and token checks, lifecycle events, registry dispatch.
 

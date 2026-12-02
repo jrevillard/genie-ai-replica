@@ -62,7 +62,10 @@ class _CoreBoundedChatModel(BaseChatModel):
     """
 
     _inputs: RunInputs = PrivateAttr()
-    _declared: frozenset = PrivateAttr(default_factory=frozenset)
+    # name → the DECLARED function dict (description + parameters as the
+    # core owns them) — bind_tools emits it VERBATIM so the prompt schema
+    # never round-trips through a lossy pydantic re-derivation.
+    _declared_functions: dict = PrivateAttr(default_factory=dict)
     _own_systems: frozenset = PrivateAttr(default_factory=frozenset)
     _core_tools: list = PrivateAttr(default_factory=list)
     # The ToolNode hands the tool wrapper the parsed arguments only — the
@@ -74,11 +77,12 @@ class _CoreBoundedChatModel(BaseChatModel):
     def __init__(self, inputs: RunInputs, **kwargs: Any):
         super().__init__(**kwargs)
         self._inputs = inputs
-        self._declared = frozenset(tool["function"]["name"] for tool in inputs.tools)
-        # The system messages THIS run posed — deep-agents adds its own
-        # harness instructions alongside them; the model sees the core's
-        # prompt only (the harness's additions are cut at this seam, the
-        # same principle the bind_tools filter applies to its tools).
+        self._declared_functions = {tool["function"]["name"]: tool["function"] for tool in inputs.tools}
+        # Probed on deepagents 0.7.44: the system_prompt parameter REPLACES
+        # the prompt and the harness composes no extra system content, so
+        # this filter currently cuts nothing — it stays as version-bump
+        # insurance: a future deepagents that injects harness instructions
+        # beside the core's own system messages gets cut at this seam.
         self._own_systems = frozenset(filter(None, (inputs.instruction, inputs.memory_block)))
 
     @property
@@ -89,20 +93,12 @@ class _CoreBoundedChatModel(BaseChatModel):
         # deep-agents binds its OWN harness surface (the virtual filesystem,
         # the task subagent) alongside the caller's tools. The model sees
         # the DECLARED tool set only — the harness's extra surface never
-        # reaches the prompt, so it can never be asked for.
+        # reaches the prompt, so it can never be asked for. Each declared
+        # tool's function dict is emitted as the core declared it.
         self._core_tools = [
-            {
-                "type": "function",
-                "function": {
-                    "name": tool.name,
-                    "description": tool.description or "",
-                    "parameters": tool.args_schema.model_json_schema()
-                    if getattr(tool, "args_schema", None) is not None
-                    else {"type": "object", "properties": {}},
-                },
-            }
+            {"type": "function", "function": self._declared_functions[tool.name]}
             for tool in tools
-            if tool.name in self._declared
+            if tool.name in self._declared_functions
         ]
         return self
 
@@ -140,11 +136,12 @@ class _CoreBoundedChatModel(BaseChatModel):
             AgentLoop._model_span_counters(span, turn)
         inputs.monitor.record_usage(turn.prompt_tokens, turn.completion_tokens)
         if not turn.tool_calls and not (isinstance(turn.content, str) and turn.content.strip()):
-            # The protocol anomaly AT the model-path boundary — LangGraph
-            # would keep prompting a turn with neither calls nor text
-            # until its recursion limit; the typed message travels raw
-            # (probed: it propagates unwrapped) and the run ends on the
-            # honest ERROR record.
+            # The protocol anomaly AT the model-path boundary. Probed: this
+            # LangGraph ENDS the turn on an empty AIMessage, so without the
+            # guard the run-level empty-text check catches it — the raise
+            # keeps the typed anomaly here (it propagates unwrapped) so the
+            # boundary owns the message and a future LangGraph cannot
+            # re-prompt past an empty turn.
             raise ValueError("the model returned neither a tool call nor a final text")
         self._pending_calls = {call.name: call.call_id for call in turn.tool_calls}
         message = AIMessage(content=turn.content or "")
@@ -208,13 +205,6 @@ def _history_from_inputs(inputs: RunInputs) -> list[BaseMessage]:
     return history
 
 
-def _description_of(inputs: RunInputs, name: str) -> str:
-    for tool in inputs.tools:
-        if tool["function"]["name"] == name:
-            return tool["function"].get("description") or ""
-    return ""
-
-
 class DeepAgentsLoop(AgentLoop):
     """The deep-agents driver. ``runtime_id`` rides the execution version
     record; the answered/paused/failed terminals are the reference loop's
@@ -227,7 +217,7 @@ class DeepAgentsLoop(AgentLoop):
         from deepagents import create_deep_agent
 
         model = _CoreBoundedChatModel(inputs)
-        registry = inputs.dispatcher._registry  # the spike reads the one approval surface the core owns
+        registry = inputs.dispatcher.registry
 
         # deep-agents executes tools itself; each declared tool is wrapped
         # into a StructuredTool whose args schema is the CORE's declared

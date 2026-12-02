@@ -12,6 +12,12 @@ matrix makes. Every scenario runs on every runtime (the reference loop,
 pydantic-ai, deep-agents) and the matrix reports the outcomes side by
 side — the offline wire gate's equality claims re-read against a real
 model that tool-calls, re-prompts and tokenizes on its own.
+
+Rows carry an EXERCISED/NOT-EXERCISED marker: the dispatch scenario only
+proves dispatch when the real model actually called the tool, and the
+approval scenario only proves the pause when the run ended paused — a
+model that answered without calling must not be read as a green row for
+the behavior under test.
 """
 
 import asyncio
@@ -44,6 +50,7 @@ INSTRUCTION = (
     "question needs it, call the tool ONCE, then answer from its result. "
     "Answer in English, in one short sentence."
 )
+QUESTION = "Please echo the phrase: THE-VENUE-PROBE-42"
 
 
 class _EchoExecutor:
@@ -75,13 +82,13 @@ def _registry(executor, *, approval: bool = False):
     return registry
 
 
-async def _build(model_client, executor, emitter_sink, *, approval=False, question=None):
+async def _build(model_client, executor, emitter_sink, *, approval=False):
     monitor = RunBudgetMonitor(budget=run_budget())
     token = CancellationToken()
     emitter = EventEmitter(run_id="venue", sink=emitter_sink)
     registry = _registry(executor, approval=approval)
     inputs = RunInputs(
-        question=question or "Please echo the phrase: THE-VENUE-PROBE-42",
+        question=QUESTION,
         instruction=INSTRUCTION,
         tools=registry.definitions(),
         model=BoundedModelClient(model_client, monitor),
@@ -97,16 +104,10 @@ def _events(sink):
     return [(event.kind.value, event.payload) for event in sink]
 
 
-async def _run_scenario(runtime_id, model_client, *, approval=False):
+async def _run_scenario(runtime, model_client, *, approval=False):
     executor = _EchoExecutor()
     sink: list = []
     inputs, monitor, _token = await _build(model_client, executor, sink.append, approval=approval)
-    if runtime_id == "custom-minimal-loop":
-        runtime = AgentLoop()
-    elif runtime_id == "pydantic-ai":
-        runtime = pydantic_ai_driver.PydanticAiLoop()
-    else:
-        runtime = deep_agents_driver.DeepAgentsLoop()
     result = await runtime.run(inputs)
     kinds = [kind for kind, _payload in _events(sink)]
     row = {
@@ -115,10 +116,17 @@ async def _run_scenario(runtime_id, model_client, *, approval=False):
         "executor_calls": executor.calls,
         "model_calls": monitor.model_calls,
         "tool_events": kinds.count("tool_call_finished"),
-        "error": getattr(result, "error_message", None),
+        "error": result.error,
     }
     if result.outcome == "paused":
         row["paused"] = getattr(result.paused, "name", None)
+    # The behavior-under-test marker: dispatch is proven only when the
+    # real model actually called the tool; approval, only when the run
+    # ended paused. An unexercised row is NOT a green row.
+    if approval:
+        row["exercised"] = result.outcome == "paused"
+    else:
+        row["exercised"] = bool(executor.calls)
     return row
 
 
@@ -131,26 +139,26 @@ async def main():
     identity = await client.model_identity()
     print(f"endpoint: {config.generation_endpoint} | model: {identity[1]} (source={identity[0]})")
 
-    runtimes = ("custom-minimal-loop", "pydantic-ai", "deep-agents")
+    runtimes = (AgentLoop(), pydantic_ai_driver.PydanticAiLoop(), deep_agents_driver.DeepAgentsLoop())
+    scenarios = (("dispatch", {}), ("approval", {"approval": True}))
     results = {}
-    approvals = {}
-    for runtime_id in runtimes:
-        print(f"--- {runtime_id} ...", flush=True)
-        try:
-            results[runtime_id] = await _run_scenario(runtime_id, client)
-        except Exception as exc:  # the matrix reports, it does not crash
-            results[runtime_id] = {"outcome": "EXCEPTION", "error": f"{type(exc).__name__}: {exc}"}
-        try:
-            approvals[runtime_id] = await _run_scenario(runtime_id, client, approval=True)
-        except Exception as exc:
-            approvals[runtime_id] = {"outcome": "EXCEPTION", "error": f"{type(exc).__name__}: {exc}"}
+    for runtime in runtimes:
+        for scenario_name, kwargs in scenarios:
+            label = f"{runtime.runtime_id}:{scenario_name}"
+            print(f"--- {label} ...", flush=True)
+            try:
+                results[label] = await _run_scenario(runtime, client, **kwargs)
+            except Exception as exc:  # the matrix reports, it does not crash
+                results[label] = {"outcome": "EXCEPTION", "error": f"{type(exc).__name__}: {exc}"}
 
-    print("\n=== venue matrix — dispatch (echo tool against the real endpoint) ===")
-    for runtime_id, row in results.items():
-        print(f"{runtime_id}: {json.dumps(row, ensure_ascii=False)}")
-    print("\n=== venue matrix — approval (the registry's approval fact) ===")
-    for runtime_id, row in approvals.items():
-        print(f"{runtime_id}: {json.dumps(row, ensure_ascii=False)}")
+    for scenario_name, _kwargs in scenarios:
+        print(f"\n=== venue matrix — {scenario_name} (echo tool against the real endpoint) ===")
+        for runtime in runtimes:
+            label = f"{runtime.runtime_id}:{scenario_name}"
+            print(f"{label}: {json.dumps(results[label], ensure_ascii=False)}")
+    unexercised = [label for label, row in results.items() if not row.get("exercised", False)]
+    if unexercised:
+        print("\nNOT-EXERCISED rows (do not cite as green for the behavior under test):", unexercised)
 
 
 if __name__ == "__main__":

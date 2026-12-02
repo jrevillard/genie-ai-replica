@@ -6,6 +6,7 @@ machinery the reference loop uses — the scripted model double, a real
 registry + dispatcher, a real budget monitor. Spike-only (branch-local)."""
 
 import asyncio
+import dataclasses
 import sys
 from pathlib import Path
 
@@ -104,17 +105,7 @@ def test_the_question_rides_alongside_the_prior_turns():
         {"role": "assistant", "content": "earlier answer"},
     ]
     inputs, _monitor, _token, _executor, scripted = _inputs([ModelTurn(content="the new answer")], executor)
-    inputs = RunInputs(
-        question=inputs.question,
-        instruction=inputs.instruction,
-        tools=inputs.tools,
-        model=inputs.model,
-        dispatcher=inputs.dispatcher,
-        monitor=inputs.monitor,
-        token=inputs.token,
-        emitter=inputs.emitter,
-        turns=tuple(scripted_turns),
-    )
+    inputs = dataclasses.replace(inputs, turns=tuple(scripted_turns))
     result = asyncio.run(pydantic_ai_driver.PydanticAiLoop().run(inputs))
     assert result.outcome == "answered"
     first_roles = [m["role"] for m in scripted.requests[0]["messages"]]
@@ -146,7 +137,10 @@ def test_tool_call_with_accompanying_text_keeps_the_text():
 def test_an_empty_final_text_is_the_honest_error_not_a_crash():
     """A model that answers with nothing is a protocol anomaly — the honest
     ERROR record, never an untranslatable-message ValueError out of the
-    port."""
+    port. Mutation-audited: the INHERITED `_answered` guard is the last
+    catcher (all three adapter layers emit the same honest record); this
+    pin documents the path, it is not the independent guard — the core's
+    own loop suite owns that guard."""
     executor = _EchoExecutor()
     inputs, _monitor, _token, _executor, _scripted = _inputs([ModelTurn(content="")], executor)
     result = asyncio.run(pydantic_ai_driver.PydanticAiLoop().run(inputs))

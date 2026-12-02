@@ -11,7 +11,7 @@ import logging
 
 import pytest
 
-from noagent.config import DEFAULT_MAX_ANSWER_TOKENS, NoAgentConfig
+from noagent.config import DEFAULT_MAX_ANSWER_TOKENS, NoAgentConfig, tolerant_positive_int
 from noagent.prompt import DEFAULT_ABSTENTION_INSTRUCTIONS, DEFAULT_SYSTEM_PROMPT
 
 
@@ -157,3 +157,26 @@ def test_defaults_carry_the_deployed_prompt_texts():
     pin only refuses an accidental empty default."""
     assert DEFAULT_SYSTEM_PROMPT.startswith("You are a friendly and polite information assistant.")
     assert DEFAULT_ABSTENTION_INSTRUCTIONS.startswith("\n[No Relevant Documents Found]")
+
+
+def test_tolerant_positive_int_warns_on_a_rejected_value(caplog):
+    """#2293: the numeric reader speaks like the flag reader — a garbage
+    value and a value below the positive bound both fall back to the
+    default WITH a warning naming the knob, the rejected value and the
+    fallback. A silent fallback would leave the operator believing a limit
+    is in force when the shipped default is; unset and empty stay silent
+    (the deployed compose injection of the semantic knobs)."""
+    with caplog.at_level(logging.WARNING):
+        assert tolerant_positive_int({}, "K", 8) == 8
+        assert tolerant_positive_int({"K": ""}, "K", 8) == 8
+        assert tolerant_positive_int({"K": "abc"}, "K", 8) == 8
+        assert tolerant_positive_int({"K": "0"}, "K", 8) == 8
+        assert tolerant_positive_int({"K": "-3"}, "K", 8) == 8
+        assert tolerant_positive_int({"K": "12"}, "K", 8) == 12
+    messages = [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING]
+    garbage = [m for m in messages if "abc" in m]
+    below = [m for m in messages if m.count("'0'") == 1 or m.count("'-3'") == 1]
+    assert len(garbage) == 1, messages
+    assert len(below) == 2, messages
+    for message in garbage + below:
+        assert "K" in message and "8" in message

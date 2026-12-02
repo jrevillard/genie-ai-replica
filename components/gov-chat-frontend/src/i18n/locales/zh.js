@@ -2823,7 +2823,8 @@ export default {
         sources: '来源',
         state: '生命周期状态',
         labelsSet: '在策展步骤中按主题设置',
-        browserHint: '移交前的最后浏览：下方每个文件、其 markdown 及标签——与助手引用它们的形态完全一致。',
+        browserHint:
+          '移交前的最后浏览——此处为只读：下方每个文件、其 markdown 及标签——与助手引用它们的形态完全一致。复核中发现的一切（frontmatter、正文修改、被标记的个人数据）都在编辑器中处理。',
         noRepo: '尚无仓库——创建仓库后，文件复核会显示在这里。',
         ritualOutside: '审核仪式在编辑器和 Studio 仪表盘上进行，每次只需点击一个按钮 — 不在此处。打开编辑器以完成。',
         versions: '版本',

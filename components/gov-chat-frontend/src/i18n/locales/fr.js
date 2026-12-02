@@ -2933,7 +2933,7 @@ export default {
         state: 'Lifecycle state',
         labelsSet: 'set per topic in Curate',
         browserHint:
-          "Dernier coup d'œil avant la remise : chaque fichier ci-dessous, son markdown et ses libellés — exactement comme l'assistant les citera.",
+          "Dernier coup d'œil avant la remise — lecture seule ici : chaque fichier ci-dessous, son markdown et ses libellés, exactement comme l'assistant les citera. Tout ce que votre revue relève — frontmatter, modifications du corps, données personnelles signalées — se traite dans l'éditeur.",
         noRepo: "Aucun dépôt pour le moment — la revue des fichiers apparaît ici dès qu'un dépôt existe.",
         ritualOutside:
           "Le rituel de revue se déroule dans l'éditeur et sur le tableau de bord Studio, un bouton à la fois — pas ici. Ouvrez l'éditeur pour terminer.",

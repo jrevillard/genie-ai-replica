@@ -2917,7 +2917,7 @@ export default {
         state: 'Lifecycle state',
         labelsSet: 'set per topic in Curate',
         browserHint:
-          'Pono ea ho qetela pele u fana ka repo: faele nngwe le nngwe e ka tlase, markdown ea eona le ditag ea eona — ka mokhoa oo mothusi a tlang ho li qotsa ka oona.',
+          "Pono ea ho qetela pele u fana ka repo — ho bala feela mona: faele nngwe le nngwe e ka tlase, markdown ea eona le ditag ea eona — ka mokhoa oo mothusi a tlang ho li qotsa ka oona. Sohle se seng se fumanoang ke hlahlobo ea hau — frontmatter, liphetoho tsa 'mele, data ea sechaba se tšoailoeng — se etswa Editor-eng.",
         noRepo: 'Ha ho repo ho fihlela jwale — hlahlobo ea difaele e tla hlaha mona ha repo e le teng.',
         ritualOutside:
           'Mokete oa tlhahlobo o etsahala editor le dashboard ea Studio, konopo e le nngwe ka nako — eseng mona. Bula editor ho phethela.',

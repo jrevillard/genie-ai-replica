@@ -2923,7 +2923,7 @@ export default {
         state: 'Lifecycle state',
         labelsSet: 'set per topic in Curate',
         browserHint:
-          'Última mirada antes de entregar: cada archivo de abajo, su markdown y sus etiquetas — exactamente como el asistente los citará.',
+          'Última mirada antes de entregar — solo lectura aquí: cada archivo de abajo, su markdown y sus etiquetas, exactamente como el asistente los citará. Todo lo que encuentre su revisión — frontmatter, ediciones del cuerpo, datos personales señalados — se gestiona en el Editor.',
         noRepo: 'Aún no hay repositorio — la revisión de archivos aparecerá aquí cuando exista un repositorio.',
         ritualOutside:
           'El ritual de revisión ocurre en el editor y en el panel de Studio, un botón cada vez — no aquí. Abra el editor para terminar.',

@@ -2905,7 +2905,7 @@ export default {
         state: 'Lifecycle state',
         labelsSet: 'set per topic in Curate',
         browserHint:
-          'Tinjauan akhir sebelum Anda menyerahkan: setiap file di bawah, markdown dan labelnya — persis seperti yang akan dikutip asisten.',
+          'Tinjauan akhir sebelum Anda menyerahkan — hanya baca di sini: setiap file di bawah, markdown dan labelnya — persis seperti yang akan dikutip asisten. Apa pun temuan tinjauan Anda — frontmatter, penyuntingan isi, data pribadi yang ditandai — ditindaklanjuti di Editor.',
         noRepo: 'Belum ada repositori — tinjauan file muncul di sini setelah repositori ada.',
         ritualOutside:
           'Ritual peninjauan terjadi di editor dan dasbor Studio, satu tombol pada satu waktu — tidak di sini. Buka editor untuk menyelesaikan.',

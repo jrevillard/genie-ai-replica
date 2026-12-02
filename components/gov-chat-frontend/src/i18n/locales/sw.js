@@ -2902,7 +2902,7 @@ export default {
         state: 'Lifecycle state',
         labelsSet: 'set per topic in Curate',
         browserHint:
-          'Tazama la mwisho kabla ya kuhamisha: kila faili hapa chini, markdown yake na lebo zake — hasa kama msaidizi atakavyozitaja.',
+          'Tazama la mwisho kabla ya kuhamisha — kusoma tu hapa: kila faili hapa chini, markdown yake na lebo zake — hasa kama msaidizi atakavyozitaja. Kila kitu ukaguzi wako unachokipata — frontmatter, mabadiliko ya maudhui, data ya kibinafsi iliyoflagiwa — hufanywa kwenye Kihariri.',
         noRepo: 'Bado hakuna hazina — ukaguzi wa faili utaonekana hapa mara hazina ikianza kuwepo.',
         ritualOutside:
           'Taratibu wa ukaguzi hufanyika kwenye mhariri na dashibodi ya Studio, kitufe kimoja kwa hatua moja — si hapa. Fungua mhariri ili ukamilishe.',

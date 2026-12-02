@@ -2937,7 +2937,7 @@ export default {
         state: 'Lifecycle state',
         labelsSet: 'set per topic in Curate',
         browserHint:
-          'Letzter Blick vor der Übergabe: jede Datei unten, ihr Markdown und ihre Labels — exakt so, wie der Assistent sie zitieren wird.',
+          'Letzter Blick vor der Übergabe — hier read-only: jede Datei unten, ihr Markdown und ihre Labels, exakt so, wie der Assistent sie zitieren wird. Was Ihre Prüfung findet — Frontmatter, Textänderungen, markierte personenbezogene Daten — wird im Editor bearbeitet.',
         noRepo: 'Noch kein Repository — die Dateiprüfung erscheint hier, sobald ein Repository existiert.',
         ritualOutside:
           'Der Review-Ritus findet im Editor und im Studio-Dashboard statt, jeweils ein Schritt pro Schaltfläche — nicht hier. Öffnen Sie den Editor, um abzuschließen.',

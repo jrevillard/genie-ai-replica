@@ -2865,7 +2865,7 @@ export default {
         state: 'Lifecycle state',
         labelsSet: 'set per topic in Curate',
         browserHint:
-          'Hand-off kaben etoo labang: fayilu bee juu kono, a markdown ani a labelu — assistantoo cite cogo min la o waa.',
+          'Hand-off kaben etoo labang — jiney suulu dəgə: fayilu bee juu kono, a markdown ani a labelu — assistantoo cite cogo min la o waa. Reviewoo ka findo bee — frontmatter, body kunnadiya, pii flagu — editoroo kona.',
         noRepo: 'Repository ti je saaying — repository kelen na, fayil reviewoo jang na wuli.',
         ritualOutside:
           'Review ritual ej run editor im Studio dashboard la, button tok ba mis tok — noon ilo ni. Komałoktok editor in nan kōnono.',

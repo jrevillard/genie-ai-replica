@@ -163,3 +163,31 @@ the deep-agents adapter on the same rails.
 REMAINING: row 8 (the venue tool-calling matrix), row 9's deep-agents
 half (the extra + boot-refusal weight), the simplify/test-audit round on
 the spike diff, then the deep-agents adapter.
+
+## Status addendum (session 2, fin) — the audit round applied
+
+The simplify/test-audit round ran on the spike diff; ALL findings applied:
+
+- 3 BUGS (probe-confirmed, invisible to the pre-audit tests): the question
+  dropped whenever turns were non-empty (the wire gate ran turns=());
+  tool-call turns dropping the drafted text; empty final text crashing out
+  of the port instead of the honest ERROR record. Each now carries its
+  own pin (the turns+question shape, the text-beside-calls envelope, the
+  empty-output ERROR through the boundary guard).
+- Simplify: the span counters copy dropped (the loop's static helper
+  called directly), the unreachable tracing fallback dropped, direct
+  attribute access on the pinned pydantic-ai dataclasses, the smoke's
+  imports hoisted.
+- Test-audit: the wire gate compares EVENT PAYLOADS (kinds alone let a
+  payload mutation through green), roles() carries arguments-json and
+  content, the cancellation pin names asyncio.CancelledError, budget
+  parity and cancellation parity tests added (both runtimes, outcomes
+  compared).
+- Mutation gates: `take_model_call` and the instruction injection were
+  already gated; the budget-parity scenario now gates the budget family.
+  HONEST RESIDUAL: `raise_if_cancelled`/`begin_step`/`check_tokens` are
+  the belt-and-suspenders pair of behaviors the parity tests pin — killing
+  ONE call survives because its twin carries the behavior (verified
+  manually). `record_usage` and the span counters need a usage-serving
+  model double / a spans-capturing tracer = the VENUE round's fixtures.
+- 10/10 spike tests green.

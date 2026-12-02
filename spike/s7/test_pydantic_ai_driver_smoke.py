@@ -6,9 +6,10 @@ machinery the reference loop uses — the scripted model double, a real
 registry + dispatcher, a real budget monitor. Spike-only (branch-local)."""
 
 import asyncio
-import json
 import sys
 from pathlib import Path
+
+import pytest
 
 SERVICE_ROOT = Path(__file__).resolve().parents[2] / "components" / "agent-service"
 for entry in (str(SERVICE_ROOT), str(SERVICE_ROOT / "tests")):
@@ -17,7 +18,9 @@ for entry in (str(SERVICE_ROOT), str(SERVICE_ROOT / "tests")):
 
 import pydantic_ai_driver  # noqa: E402
 from agent.budget import RunBudgetMonitor  # noqa: E402
+from agent.loop import AgentLoop  # noqa: E402
 from agent.cancellation import CancellationToken  # noqa: E402
+from agent.dispatcher import ToolDispatcher  # noqa: E402
 from agent.events import EventEmitter  # noqa: E402
 from agent.registry import ApprovalRequired, ToolRegistry  # noqa: E402
 from agent.runtime import RunInputs  # noqa: E402
@@ -76,9 +79,7 @@ def _inputs(model_turns, executor):
             instruction=INSTRUCTION,
             tools=registry.definitions(),
             model=BoundedModelClient(scripted, monitor),
-            dispatcher=__import__("agent.dispatcher", fromlist=["ToolDispatcher"]).ToolDispatcher(
-                registry=registry, monitor=monitor, token=token, emitter=emitter
-            ),
+            dispatcher=ToolDispatcher(registry=registry, monitor=monitor, token=token, emitter=emitter),
             monitor=monitor,
             token=token,
             emitter=emitter,
@@ -88,6 +89,71 @@ def _inputs(model_turns, executor):
         executor,
         scripted,
     )
+
+
+def test_the_question_rides_alongside_the_prior_turns():
+    """The reference loop inserts the turns between the system instruction
+    and the question — the adapter must carry BOTH (a harness that drops
+    the question answers a different run)."""
+    executor = _EchoExecutor()
+    scripted_turns = [
+        {"role": "user", "content": "earlier question"},
+        {"role": "assistant", "content": "earlier answer"},
+    ]
+    inputs, _monitor, _token, _executor, scripted = _inputs(
+        [ModelTurn(content="the new answer")], executor
+    )
+    inputs = RunInputs(
+        question=inputs.question,
+        instruction=inputs.instruction,
+        tools=inputs.tools,
+        model=inputs.model,
+        dispatcher=inputs.dispatcher,
+        monitor=inputs.monitor,
+        token=inputs.token,
+        emitter=inputs.emitter,
+        turns=tuple(scripted_turns),
+    )
+    result = asyncio.run(pydantic_ai_driver.PydanticAiLoop().run(inputs))
+    assert result.outcome == "answered"
+    first_roles = [m["role"] for m in scripted.requests[0]["messages"]]
+    assert first_roles == ["system", "user", "assistant", "user"]
+    assert scripted.requests[0]["messages"][-1]["content"] == QUESTION
+
+
+def test_tool_call_with_accompanying_text_keeps_the_text():
+    """A model turn that drafts text AND asks for a tool keeps the text on
+    the assistant envelope — the reference loop's shape."""
+    executor = _EchoExecutor()
+    inputs, _monitor, _token, _executor, scripted = _inputs(
+        [
+            ModelTurn(
+                content="thinking out loud",
+                tool_calls=(ToolCallRequest(call_id="call-1", name="echo", arguments={"text": "hi"}),),
+            ),
+            ModelTurn(content="done"),
+        ],
+        executor,
+    )
+    result = asyncio.run(pydantic_ai_driver.PydanticAiLoop().run(inputs))
+    assert result.outcome == "answered"
+    assistant = [
+        m for m in scripted.requests[1]["messages"] if m.get("role") == "assistant"
+    ][0]
+    assert assistant["content"] == "thinking out loud"
+    assert assistant["tool_calls"][0]["function"]["name"] == "echo"
+
+
+def test_an_empty_final_text_is_the_honest_error_not_a_crash():
+    """A model that answers with nothing is a protocol anomaly — the honest
+    ERROR record, never an untranslatable-message ValueError out of the
+    port."""
+    executor = _EchoExecutor()
+    inputs, _monitor, _token, _executor, _scripted = _inputs(
+        [ModelTurn(content="")], executor
+    )
+    result = asyncio.run(pydantic_ai_driver.PydanticAiLoop().run(inputs))
+    assert result.outcome == "error"
 
 
 def test_answered_path_over_pydantic_ai():
@@ -151,6 +217,19 @@ def test_approval_interception_pauses_with_the_reference_record():
     assert result.paused is not None
     assert result.paused.name == "echo"
     assert result.pending_calls == (("echo", {"text": "hi"}),)
-    import pytest as _pytest
-    with _pytest.raises(BaseException):
+    with pytest.raises(asyncio.CancelledError):
         token.raise_if_cancelled()
+
+
+def test_cancellation_parity_with_the_reference_loop():
+    """A token cancelled before the run: the adapter propagates the SAME
+    cancellation the reference loop does (raise_if_cancelled is the
+    pre-dispatch check — its removal makes this diverge)."""
+    for runtime_class in (AgentLoop, pydantic_ai_driver.PydanticAiLoop):
+        executor = _EchoExecutor()
+        inputs, _monitor, token, _executor, _scripted = _inputs(
+            [ModelTurn(content="never reached")], executor
+        )
+        token.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(runtime_class().run(inputs))

@@ -44,13 +44,10 @@ from agent.cancellation import run_cancellable
 from agent.dispatcher import dispatch_measured
 from agent.loop import AgentLoop
 from agent.registry import ApprovalRequired
-from agent.runtime import RunInputs
+from agent.runtime import OUTCOME_ERROR, RunInputs
 from capabilities.model import ModelTurn, ToolCallRequest
 
-try:  # the core's tracing facade (stdlib-only consumers import it too)
-    from agent import tracing
-except ImportError:  # pragma: no cover - the spike runs inside the service tree
-    import tracing
+import tracing  # the core's tracing facade — the loop imports it the same way
 
 
 class _CoreBoundedModel(Model):
@@ -85,7 +82,7 @@ class _CoreBoundedModel(Model):
         core_messages: list[dict] = []
         # pydantic-ai carries the AGENT instructions here, not in the
         # message list — the core's system messages come from them.
-        instruction_parts = getattr(model_request_parameters, "instruction_parts", None) or []
+        instruction_parts = model_request_parameters.instruction_parts or []
         for part in instruction_parts:
             core_messages.append({"role": "system", "content": str(part.content)})
         for message in messages:
@@ -97,21 +94,19 @@ class _CoreBoundedModel(Model):
         tools = _core_tool_definitions(model_request_parameters)
         with tracing.with_span("agent.model_call", attributes={"step": inputs.monitor.steps}) as span:
             turn = await run_cancellable(inputs.token, inputs.model.complete(core_messages, tools))
-            _model_span_counters(span, turn)
+            # The loop's OWN counters helper — one home for the
+            # counters-only span invariant (a copy here would drift).
+            AgentLoop._model_span_counters(span, turn)
         inputs.monitor.record_usage(turn.prompt_tokens, turn.completion_tokens)
+        if not turn.tool_calls and not (isinstance(turn.content, str) and turn.content.strip()):
+            # The protocol anomaly AT the model-path boundary: pydantic-ai
+            # cannot be handed this turn (an empty parts list or an empty
+            # text makes it re-prompt, building a history the translation
+            # cannot read) — the typed message travels raw and the run ends
+            # on the honest ERROR record, exactly the reference loop's
+            # `_answered` guard.
+            raise ValueError("the model returned neither a tool call nor a final text")
         return _to_model_response(turn, model_request_parameters)
-
-
-def _model_span_counters(span, turn: ModelTurn) -> None:
-    """The model-call span's counters/ids — never message text (the loop's
-    own helper, copied to keep the spike import-free of privates)."""
-    span.set_attribute("tool_calls", len(turn.tool_calls))
-    if turn.finish_reason:
-        span.set_attribute("finish_reason", turn.finish_reason)
-    if turn.prompt_tokens is not None:
-        span.set_attribute("prompt_tokens", turn.prompt_tokens)
-    if turn.completion_tokens is not None:
-        span.set_attribute("completion_tokens", turn.completion_tokens)
 
 
 def _to_core_message(message: ModelMessage) -> dict:
@@ -161,7 +156,7 @@ def _to_core_message(message: ModelMessage) -> dict:
 def _core_tool_definitions(parameters: ModelRequestParameters) -> tuple[dict, ...]:
     """pydantic-ai's ToolDefinitions → the core's OpenAI function-tool shape
     (the shape the bounded client and the dispatcher both speak)."""
-    defs = getattr(parameters, "tool_defs", None) or {}
+    defs = parameters.tool_defs or {}
     return tuple(
         {
             "type": "function",
@@ -179,14 +174,19 @@ def _to_model_response(turn: ModelTurn, parameters: ModelRequestParameters) -> M
     """One ModelTurn → pydantic-ai's ModelResponse (parts + usage)."""
     parts: list[Any] = []
     if turn.tool_calls:
-        parts = [
+        if isinstance(turn.content, str) and turn.content:
+            # The reference loop's assistant envelope carries the drafted
+            # text BESIDE the tool calls — the model's thinking rides with
+            # the asks, never dropped by the translation.
+            parts.append(TextPart(content=turn.content))
+        parts.extend(
             ToolCallPart(
                 tool_name=request.name,
                 args=request.arguments if isinstance(request.arguments, str) else json.dumps(request.arguments),
                 tool_call_id=request.call_id,
             )
             for request in turn.tool_calls
-        ]
+        )
     elif isinstance(turn.content, str) and turn.content:
         parts = [TextPart(content=turn.content)]
     usage = RequestUsage(
@@ -243,12 +243,26 @@ class PydanticAiLoop(AgentLoop):
         )
         history = _history_from_inputs(inputs) or None
         results: DeferredToolResults | None = None
+        asked = False
         while True:
-            outcome = await agent.run(
-                user_prompt=inputs.question if history is None else None,
-                message_history=history,
-                deferred_tool_results=results,
-            )
+            try:
+                outcome = await agent.run(
+                    # The question rides the FIRST run only — the deferred
+                    # re-runs resume the same conversation. Gating it on the
+                    # history would drop the question whenever the run carries
+                    # prior turns (the reference loop inserts the turns between
+                    # the instruction and the question; so does this).
+                    user_prompt=None if asked else inputs.question,
+                    message_history=history,
+                    deferred_tool_results=results,
+                )
+            except ValueError as anomaly:
+                # The model-path boundary's protocol anomaly (the turn with
+                # neither calls nor text) — the honest ERROR record, never a
+                # crash out of the port. Cancellation and budget travel
+                # untouched; this catches the translation's own typed refusal.
+                return self._failed(OUTCOME_ERROR, str(anomaly), inputs)
+            asked = True
             if isinstance(outcome.output, DeferredToolRequests):
                 results = DeferredToolResults()
                 for call in outcome.output.calls:
@@ -270,4 +284,10 @@ class PydanticAiLoop(AgentLoop):
                     results.calls[call.tool_call_id] = result_json
                 history = outcome.all_messages()
                 continue
-            return self._answered(ModelTurn(content=str(outcome.output)), inputs)
+            text = outcome.output if isinstance(outcome.output, str) else None
+            if text is None or not text.strip():
+                # Neither tool calls nor a final text is the protocol
+                # anomaly — the honest ERROR record (the reference loop's
+                # `_answered` guard), never a crash out of the port.
+                return self._failed(OUTCOME_ERROR, "the model returned neither a tool call nor a final text", inputs)
+            return self._answered(ModelTurn(content=text), inputs)

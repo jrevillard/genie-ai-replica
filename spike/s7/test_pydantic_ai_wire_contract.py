@@ -49,7 +49,11 @@ def _stream(runtime):
         runtime=runtime,
     )
     asyncio.run(runner.run("a question"))
-    return _kinds(collector), scripted.requests
+    return [(event.kind.value, event.payload) for event in collector], scripted.requests
+
+
+def _kinds_only(events):
+    return [kind for kind, _payload in events]
 
 
 def roles(messages):
@@ -59,17 +63,31 @@ def roles(messages):
     shape = []
     for message in messages:
         if message.get("role") == "assistant" and message.get("tool_calls"):
-            shape.append(("assistant", tuple((c["function"]["name"], c["id"]) for c in message["tool_calls"])))
+            # The envelope carries the ARGUMENTS (as-serialized json) — the
+            # model's asks must byte-match, not just the names.
+            shape.append(
+                (
+                    "assistant",
+                    tuple(
+                        (c["function"]["name"], c["id"], c["function"]["arguments"])
+                        for c in message["tool_calls"]
+                    ),
+                )
+            )
         else:
-            shape.append((message.get("role"), None))
+            shape.append((message.get("role"), message.get("content")))
     return shape
 
 
 def test_the_two_runtimes_produce_the_same_event_stream_on_a_multihop_run():
-    custom_kinds, custom_requests = _stream(AgentLoop())
-    spike_kinds, spike_requests = _stream(pydantic_ai_driver.PydanticAiLoop())
-    assert custom_kinds == spike_kinds, f"\ncustom: {custom_kinds}\nspike:  {spike_kinds}"
-    assert "run_finished" in custom_kinds
+    custom_events, custom_requests = _stream(AgentLoop())
+    spike_events, spike_requests = _stream(pydantic_ai_driver.PydanticAiLoop())
+    # The BFF frames project the events' PAYLOADS — kinds alone would let a
+    # payload mutation (a tool's arguments, a verdict) through green.
+    assert custom_events == spike_events, (
+        f"\ncustom: {custom_events}\nspike:  {spike_events}"
+    )
+    assert any(kind == "run_finished" for kind, _payload in custom_events)
     # The MESSAGE shapes agree too — the same role sequence with the same
     # tool-call envelopes reaches the model whichever harness drives it
     # (the scripted double ignores the content, so only THIS assertion
@@ -90,3 +108,27 @@ def test_both_runtimes_finish_answered_with_the_same_final_text():
         kinds = _kinds(collector)
         assert result.outcome == "answered", f"{runtime.runtime_id}: {kinds}"
         assert result.final_text == "the answer"
+
+
+def test_budget_exhaustion_parity_between_the_runtimes():
+    """A one-model-call budget over a two-call script: both runtimes end
+    budget_exhausted with the SAME call count — the adapter's budget gates
+    (begin_step/check_tokens/take_model_call) cannot be dropped without
+    this diverging."""
+    from conftest import run_budget
+
+    outcomes = {}
+    for runtime in (AgentLoop(), pydantic_ai_driver.PydanticAiLoop()):
+        runner, collector, monitor, _verifier = _governed_loop(
+            ScriptedLoopModel(list(multihop_turns(answer="the answer"))),
+            AgentFakePort(search_result=canned_search_result(), read_result=canned_read_result()),
+            authorized_repos=AUTHORIZED_REPOS,
+            budget=run_budget(max_model_calls=1),
+            runtime=runtime,
+        )
+        result = asyncio.run(runner.run("a question"))
+        outcomes[runtime.runtime_id] = (result.outcome, monitor.model_calls)
+    values = list(outcomes.values())
+    assert values[0] == values[1], outcomes
+    assert values[0][0] == "budget_exhausted"
+    assert values[0][1] == 1

@@ -40,6 +40,7 @@ const ROOT = path.resolve(__dirname, '../../..');
 const ENV_FILE = path.join(ROOT, 'env');
 const COMPOSE_FILE = path.join(ROOT, 'docker-compose.yaml');
 const GPU_COMPOSE_FILE = path.join(ROOT, 'docker-compose.gpu.yaml');
+const GPU_COMPOSE_TEMPLATE_FILE = path.join(ROOT, 'deploy/ansible/templates/docker-compose.gpu.yaml.j2');
 const T4_FILE = path.join(ROOT, 'env.t4');
 const RTX6000_FILE = path.join(ROOT, 'env.rtx6000');
 const STRIXHALO_FILE = path.join(ROOT, 'env.strixhalo');
@@ -650,13 +651,6 @@ describe('Configuration Validation Suite', () => {
           mismatches.push(v + ': compose=' + composeDefault + ' ansible=' + a.default);
       }
       expect(mismatches).toEqual([]);
-    });
-
-    test('env.j2 emits each OKF var exactly once (no last-wins shadowing)', () => {
-      const dupes = Object.entries(ansibleVars)
-        .filter(([k, a]) => /^OKF_/.test(k) && a.count > 1)
-        .map(([k]) => k);
-      expect(dupes).toEqual([]);
     });
 
     test('TEI_EMBED_HOST defaults follow the same-host rule (Jinja-derived, presence-checked)', () => {
@@ -2466,6 +2460,48 @@ describe('Configuration Validation Suite', () => {
         }
       });
     });
+  });
+});
+
+// --- compose service blocks declare each variable once (#2272) ---
+// A variable declared twice in ONE service's environment block is a
+// last-wins shadow: YAML keeps the LAST occurrence, so editing the FIRST
+// row leaves the effective value where the second row is — and a reader of
+// the first row believes the deployment says something else. The agent
+// service's ARANGO_GRAPH_NAME was declared twice with the same default:
+// same value today, two rows to keep in sync tomorrow.
+describe('the compose service blocks declare each variable once (#2272)', () => {
+  test('no service block declares the same environment variable twice', () => {
+    // Every compose surface, not only the base one: the GPU overlay and
+    // the ansible-rendered GPU template carry service blocks of their own,
+    // and the same last-wins shadow there is just as invisible.
+    const problems = [];
+    for (const file of [COMPOSE_FILE, GPU_COMPOSE_FILE, GPU_COMPOSE_TEMPLATE_FILE]) {
+      for (const contract of parseComposeServiceContracts(file)) {
+        const seen = new Set();
+        for (const name of contract.envVars) {
+          if (seen.has(name)) {
+            problems.push(`${path.basename(file)}: ${contract.service} declares ${name} twice`);
+          }
+          seen.add(name);
+        }
+      }
+    }
+    expect(problems).toEqual([]);
+  });
+
+  test('env.j2 renders no key twice outside the profile guards (#2272, ansible edition)', () => {
+    // env.j2 is one flat .env render, so a duplicated KEY there shadows
+    // identically to the compose rows above — but the template's GPU
+    // profiles legitimately render the same key on MUTUALLY EXCLUSIVE
+    // branches ({% if %} guards), and the parser marks those conditional.
+    // The gate flags only UNconditional duplicates: two plain rows for one
+    // key are a shadow on every render, exactly the #2272 mistake class.
+    const vars = parseAnsibleEnvVars(fs.readFileSync(ENV_TEMPLATE_FILE, 'utf-8'));
+    const problems = Object.entries(vars)
+      .filter(([name, entry]) => entry.count > 1 && !entry.conditional)
+      .map(([name, entry]) => `env.j2: ${name} is rendered ${entry.count}x (last-wins shadow)`);
+    expect(problems).toEqual([]);
   });
 });
 

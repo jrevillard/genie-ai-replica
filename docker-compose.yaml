@@ -1569,6 +1569,16 @@ services:
       - AGENT_TOOL_TIMEOUT_MS=${AGENT_TOOL_TIMEOUT_MS:-}
       - AGENT_TOOL_MAX_RESULTS=${AGENT_TOOL_MAX_RESULTS:-}
       - AGENT_TOOL_MAX_RESULT_BYTES=${AGENT_TOOL_MAX_RESULT_BYTES:-}
+      # The admission lane — the flock slot pool that bounds how many runs
+      # may be in flight at once, shared by every request mode (one replica
+      # = the pool is the global bound; a saturated lane answers 429 with
+      # Retry-After). The shipped default admits ONE run at a time; size it
+      # with the concurrent workers STRICTLY BELOW the slot count
+      # (sizing: docs/agent-budget-deadline-pairs.md).
+      - AGENT_LANE_SLOTS=${AGENT_LANE_SLOTS:-1}
+      # The pool's base path: the slot files live under it (slot 0 keeps the
+      # base name, slot i adds ".i").
+      - AGENT_LANE_LOCK_PATH=${AGENT_LANE_LOCK_PATH:-/tmp/agent-service-lane.lock}
       # The tool catalog — the deployment file that decides what a run may
       # call. Read at assembly, fail-closed (a missing file or a defect is
       # answered 503 naming it). The path is where the file lands inside
@@ -1674,15 +1684,14 @@ services:
       # The LLM endpoint the generation leg calls (the model discovery
       # probe and the completion call share it).
       - VLLM_ENDPOINT=${VLLM_ENDPOINT:-http://vllm:8000}
-      - AGENT_AUTHORIZED_GRAPHS=${AGENT_AUTHORIZED_GRAPHS:-}
-      - AGENT_AUTHORIZED_REPOS=${AGENT_AUTHORIZED_REPOS:-}
       # The legacy corpus the agent may search, BY NAME — the same value the
       # BFF authorizes (its ARANGO_GRAPH_NAME) and the retriever reads. The
       # agent's authorization check compares the caller's authorized graphs
       # with ITS OWN graph name: when the two services carry different
       # names, every legacy hit reads as a foreign graph and is dropped, and
       # every answer degrades to the insufficiency statement.
-      - ARANGO_GRAPH_NAME=${ARANGO_GRAPH_NAME:-GRAPH}
+      - AGENT_AUTHORIZED_GRAPHS=${AGENT_AUTHORIZED_GRAPHS:-}
+      - AGENT_AUTHORIZED_REPOS=${AGENT_AUTHORIZED_REPOS:-}
       - AGENT_PROBE_BEARER=${AGENT_PROBE_BEARER:-}
       # Query preparation (the preparation module's knobs, wired into the
       # run surface): the same knobs the deployed query path reads,

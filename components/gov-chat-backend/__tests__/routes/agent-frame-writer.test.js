@@ -382,7 +382,11 @@ describe('POST /api/queries/stream — the agentic happy path (frame order)', ()
       outcome: 'answered',
       finished_at: expect.any(String)
     });
-    expect(metadata.responseTime).toEqual(expect.any(Number));
+    // The answer's response time rides the frame — the same contract the
+    // legacy metadata frame carries (the chat UI reads the key off the
+    // frame on BOTH lanes): an interval in ms (never NaN, never negative;
+    // 0 is a legitimate sub-millisecond turn).
+    expect(metadata.responseTime).toBeGreaterThanOrEqual(0);
     // The legacy fallback keys stay (the empty-stream base) — with ONE
     // deliberate override: an agentic turn is an ANSWER in the legacy
     // abstention vocabulary, never the "chatqna never answered" null.
@@ -1399,10 +1403,11 @@ describe('POST /api/queries/stream — translation on the agentic path (the shar
     // The streaming done always carries the flag: false = no failed
     // translation (V05).
     expect(done.translationFailed).toBe(false);
-    // The V05 status lands on the persisted metadata.
-    expect(queryService.finalizeStreamQuery.mock.calls[0][3]).toEqual(
-      expect.objectContaining({ query_translation_status: 'translated' })
-    );
+    // The V05 status lands on the persisted metadata, under the AGENTIC
+    // lane's own key — never the legacy lane's query-side key.
+    const finalizeArg = queryService.finalizeStreamQuery.mock.calls[0][3];
+    expect(finalizeArg).toEqual(expect.objectContaining({ answer_translation_status: 'translated' }));
+    expect(finalizeArg).not.toHaveProperty('query_translation_status');
   });
 
   it('the terminal keeps the SSE keepalive emitting during the post-stream translation window', async () => {
@@ -1516,7 +1521,7 @@ describe('POST /api/queries/stream — translation on the agentic path (the shar
     expect(done.type).toBe('done');
     expect(done.translationFailed).toBe(true);
     expect(queryService.finalizeStreamQuery.mock.calls[0][3]).toEqual(
-      expect.objectContaining({ query_translation_status: 'fallback_timeout' })
+      expect.objectContaining({ answer_translation_status: 'fallback_timeout' })
     );
   });
 
@@ -1539,7 +1544,7 @@ describe('POST /api/queries/stream — translation on the agentic path (the shar
     expect(done.type).toBe('done');
     expect(done.translationFailed).toBe(false);
     expect(queryService.finalizeStreamQuery.mock.calls[0][3]).toEqual(
-      expect.objectContaining({ query_translation_status: 'passthrough_english' })
+      expect.objectContaining({ answer_translation_status: 'passthrough_english' })
     );
   });
 
@@ -2243,8 +2248,11 @@ describe('POST /api/queries/stream — the terminal facts (the W-P2 wave)', () =
     const metadata = frames.find((f) => f.type === 'metadata');
     // The leg's V05 status rides the DONE frame: the metadata frame (the
     // sources, the grounding) must reach the client with the answer, not
-    // after the translation settled.
+    // after the translation settled — under EITHER key (a terminal
+    // reordered to run the leg before the frame write would hoist the
+    // status onto this frame and make the sources wait for it).
     expect(metadata.query_translation_status).toBeUndefined();
+    expect(metadata.answer_translation_status).toBeUndefined();
     const done = frames[frames.length - 1];
     expect(done.queryTranslationStatus).toBe('translated');
     // The answer-translation outcome, presence-keyed: 'ok' — a translation
@@ -2535,6 +2543,7 @@ describe('POST /api/queries/stream — the pause projection (plan-3 Task 1)', ()
     // delivered, never 'ok'.
     const finalizeArg = queryService.finalizeStreamQuery.mock.calls[0][3];
     expect(finalizeArg.translation_status).toBeUndefined();
+    expect(finalizeArg.answer_translation_status).toBeUndefined();
     expect(finalizeArg.query_translation_status).toBeUndefined();
   });
 
@@ -2576,6 +2585,7 @@ describe('POST /api/queries/stream — the pause projection (plan-3 Task 1)', ()
     // attempted for an answer). Absent on the persisted block, exactly
     // like the non-relay paused turn.
     expect(finalizeArg.translation_status).toBeUndefined();
+    expect(finalizeArg.answer_translation_status).toBeUndefined();
     expect(finalizeArg.query_translation_status).toBeUndefined();
   });
 

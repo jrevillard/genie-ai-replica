@@ -981,10 +981,17 @@ describe('POST /api/queries — whole-answer translation (the agentic translatio
       'q1',
       expect.objectContaining({ response: 'Bonjour le monde.', isAnswered: true })
     );
-    // The leg's V05 status lands on the persisted metadata.
+    // The leg's V05 status lands on the persisted metadata, under the
+    // AGENTIC lane's own key — never the legacy lane's query-side key.
     expect(collections.update).toHaveBeenCalledWith(
       'q1',
-      expect.objectContaining({ metadata: expect.objectContaining({ query_translation_status: 'translated' }) })
+      expect.objectContaining({ metadata: expect.objectContaining({ answer_translation_status: 'translated' }) })
+    );
+    expect(collections.update).toHaveBeenCalledWith(
+      'q1',
+      expect.objectContaining({
+        metadata: expect.not.objectContaining({ query_translation_status: expect.anything() })
+      })
     );
     // The delivery mode and the answer-translation outcome ride the metadata
     // too: this entry has no frames, so the metadata IS the record.
@@ -1030,7 +1037,7 @@ describe('POST /api/queries — whole-answer translation (the agentic translatio
       'q1',
       expect.objectContaining({
         response: 'Hello world.',
-        metadata: expect.objectContaining({ query_translation_status: 'fallback_timeout' })
+        metadata: expect.objectContaining({ answer_translation_status: 'fallback_timeout' })
       })
     );
   });
@@ -1068,7 +1075,7 @@ describe('POST /api/queries — whole-answer translation (the agentic translatio
     expect(collections.update).toHaveBeenCalledWith(
       'q1',
       expect.objectContaining({
-        metadata: expect.objectContaining({ query_translation_status: 'passthrough_english' })
+        metadata: expect.objectContaining({ answer_translation_status: 'passthrough_english' })
       })
     );
   });
@@ -1085,6 +1092,16 @@ describe('POST /api/queries — whole-answer translation (the agentic translatio
     // No translation was asked for: the outcome stays ABSENT.
     expect(response.body.metadata).not.toHaveProperty('translation_status');
     expect(response.body.metadata).not.toHaveProperty('translation_mode');
+    expect(collections.update).toHaveBeenCalledWith(
+      'q1',
+      expect.objectContaining({
+        metadata: expect.not.objectContaining({ answer_translation_status: expect.anything() })
+      })
+    );
+    // The lane contract: the agentic metadata NEVER carries the legacy
+    // lane's `query_translation_status` (chatqna's query-side fact) — the
+    // answer-side status owns a different key, and no translation asked
+    // for means neither key is written.
     expect(collections.update).toHaveBeenCalledWith(
       'q1',
       expect.objectContaining({
@@ -1345,7 +1362,7 @@ describe('POST /api/queries — the paused turn (the JSON consumer, plan-3 Task 
     expect(createWholeAnswerTranslator).not.toHaveBeenCalled();
     // The V05 status stays out: no translation was asked for AND delivered
     // — a paused turn must not read as a translated one.
-    expect(response.body.metadata.query_translation_status).toBeUndefined();
+    expect(response.body.metadata.answer_translation_status).toBeUndefined();
     expect(response.body.metadata.translation_status).toBeUndefined();
   });
 

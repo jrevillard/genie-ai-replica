@@ -268,3 +268,7 @@ configs/nginx-gpu/
 # S5 comparison harness live runs: timestamped records stay local; the two
 # curated posture records are tracked exceptions (review 2026-11-27 N7)
 components/agent-service/measurement/results/s05_pipeline_comparison_2*.json
+
+# The archify skill build cache (the diagram SOURCE is versioned under
+# _bmad-output/implementation-artifacts/, not here)
+.archify/

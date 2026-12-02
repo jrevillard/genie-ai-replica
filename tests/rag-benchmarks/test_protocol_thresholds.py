@@ -252,6 +252,100 @@ def test_the_shipped_registry_promotion_is_allowed():
     assert decision["blocking_reasons"] == []
 
 
+# ---------------------------------------------------------------------------
+# The externally-enforced record (#2285) — an explicit stated absence
+# ---------------------------------------------------------------------------
+
+ENFORCED_BY = (
+    "the campaign's judged attribution pass over each leg's capture"
+    " (content-blind, source identities only) — the protocol package carries"
+    " no judged surface, so the bound is never mechanically applied in-package"
+)
+
+
+def _externally_enforced(registry: dict, code: str = "M-2") -> dict:
+    registry = copy.deepcopy(registry)
+    registry["dimensions"][code]["enforcement"] = thresholds_mod.ENFORCEMENT_EXTERNAL
+    registry["dimensions"][code]["enforced_by"] = ENFORCED_BY
+    return registry
+
+
+def test_the_shipped_registry_states_m2s_external_enforcement():
+    """#2285: M-2's signed bound (the judged attribution rate) has no
+    mechanical consumer inside the package — the judged pass enforces it
+    externally. The shipped registry states that explicitly: the annotation
+    names the enforcing surface, so the absence is stated, never silent."""
+    registry = thresholds_mod.load_registry(REGISTRY)
+    entry = registry["dimensions"]["M-2"]
+    assert entry["enforcement"] == thresholds_mod.ENFORCEMENT_EXTERNAL
+    assert entry["enforced_by"].strip()
+
+
+def test_a_dimension_may_record_external_enforcement_and_the_reports_carry_it(tmp_path):
+    """The annotation validates like any other registry field and rides the
+    promotion report and the derived artifact — the stated absence travels
+    with the decision instead of living in one file's prose."""
+    registry = _externally_enforced(_registry())
+    path = _write_registry(tmp_path, registry)
+    loaded = thresholds_mod.load_registry(path)
+    decision = thresholds_mod.promotion_decision(loaded)
+    assert decision["promotion"] == "allowed"
+    record = decision["dimensions"]["M-2"]
+    assert record["enforcement"] == thresholds_mod.ENFORCEMENT_EXTERNAL
+    assert record["enforced_by"] == ENFORCED_BY
+    derived = thresholds_mod.derive_thresholds_artifact(
+        loaded, reference_manifest=_reference_manifest()
+    )
+    assert derived["thresholds"]["M-2"]["enforcement"] == thresholds_mod.ENFORCEMENT_EXTERNAL
+    assert derived["thresholds"]["M-2"]["enforced_by"] == ENFORCED_BY
+
+
+def test_an_enforced_by_without_the_annotation_refuses(tmp_path):
+    """An orphan enforced_by (no enforcement annotation) is a meaningless
+    statement on the registry's surface — refused like the annotation's own
+    malformed spellings. And one shape convention: the annotation fields
+    appear on a record ONLY when the entry carries them (never as nulls)."""
+    registry = copy.deepcopy(_registry())
+    registry["dimensions"]["M-2"]["enforced_by"] = ENFORCED_BY
+    path = _write_registry(tmp_path, registry)
+    with pytest.raises(thresholds_mod.ThresholdsRefusal) as failed:
+        thresholds_mod.load_registry(path)
+    assert failed.value.reason == "registry_invalid_entry"
+    unannotated = thresholds_mod.promotion_decision(_registry())["dimensions"]["M-1"]
+    assert "enforcement" not in unannotated
+    assert "enforced_by" not in unannotated
+
+
+def test_an_unknown_enforcement_vocabulary_refuses(tmp_path):
+    registry = copy.deepcopy(_registry())
+    registry["dimensions"]["M-2"]["enforcement"] = "checked-in-package"
+    path = _write_registry(tmp_path, registry)
+    with pytest.raises(thresholds_mod.ThresholdsRefusal) as failed:
+        thresholds_mod.load_registry(path)
+    assert failed.value.reason == "registry_invalid_entry"
+
+
+def test_an_enforcement_annotation_without_the_enforcing_surface_refuses(tmp_path):
+    """``externally-enforced`` without the enforcing surface named is the
+    silent absence this record exists to prevent."""
+    registry = copy.deepcopy(_registry())
+    registry["dimensions"]["M-2"]["enforcement"] = thresholds_mod.ENFORCEMENT_EXTERNAL
+    path = _write_registry(tmp_path, registry)
+    with pytest.raises(thresholds_mod.ThresholdsRefusal) as failed:
+        thresholds_mod.load_registry(path)
+    assert failed.value.reason == "registry_invalid_entry"
+
+
+def test_an_enforcement_annotation_on_an_absent_dimension_refuses(tmp_path):
+    """An absent dimension carries no bound at all — there is nothing to
+    enforce externally, so the annotation on it is a contradiction."""
+    registry = _externally_enforced(_registry(absent=("M-2",)))
+    path = _write_registry(tmp_path, registry)
+    with pytest.raises(thresholds_mod.ThresholdsRefusal) as failed:
+        thresholds_mod.load_registry(path)
+    assert failed.value.reason == "registry_invalid_entry"
+
+
 def test_the_shipped_registry_invents_no_threshold_value():
     """No dimension carries a value the operator did not sign: the absent ones
     carry none at all, and the agreed one carries the signed bounds only."""

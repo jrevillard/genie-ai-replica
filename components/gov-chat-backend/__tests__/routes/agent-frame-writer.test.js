@@ -1401,12 +1401,9 @@ describe('POST /api/queries/stream — translation on the agentic path (the shar
     expect(done.translationFailed).toBe(false);
     // The V05 status lands on the persisted metadata, under the AGENTIC
     // lane's own key — never the legacy lane's query-side key.
-    expect(queryService.finalizeStreamQuery.mock.calls[0][3]).toEqual(
-      expect.objectContaining({ answer_translation_status: 'translated' })
-    );
-    expect(queryService.finalizeStreamQuery.mock.calls[0][3]).not.toEqual(
-      expect.objectContaining({ query_translation_status: expect.anything() })
-    );
+    const finalizeArg = queryService.finalizeStreamQuery.mock.calls[0][3];
+    expect(finalizeArg).toEqual(expect.objectContaining({ answer_translation_status: 'translated' }));
+    expect(finalizeArg).not.toHaveProperty('query_translation_status');
   });
 
   it('the terminal keeps the SSE keepalive emitting during the post-stream translation window', async () => {

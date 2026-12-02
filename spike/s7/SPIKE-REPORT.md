@@ -70,6 +70,21 @@ Everything rides the S7a surface already merged (!1210): one
    deferred-tools round-trip; the deep-agents equivalent (graph resume via
    `Command(resume=...)` + checkpointer) is landing-time work, probed but
    not gated.
+4. **Sub-agent delegation does NOT integrate cleanly — measured.** The
+   probed delegation run (parent calls `task` → the child graph runs →
+   parent final) shows: the model wrapper IS shared (all three model
+   calls flow through one instance, so the budget counts the child
+   turns — good), BUT the child's tool (`worker`) executes inside
+   deep-agents, outside the core dispatcher (no events, no approval, no
+   tool budget); the `bind_tools` declared-set filter would cut `task`
+   itself, so the choice is "delegation dead" or "delegation outside
+   governance" — no third option; and the child's model turns are
+   indistinguishable from normal turns at the wrapper (`system, human`),
+   so the wire cannot report sub-step progress and the pending-call
+   stash races across levels. Real integration needs LangChain
+   callback instrumentation, a sub-step event channel in the runtime
+   port, and an in-child approval decision — a dedicated story, not a
+   registry-surface registration.
 
 ## Honest mutation residual
 

@@ -32,7 +32,7 @@ from capabilities.contract import CallerContext, DocumentCapabilityPort, Operati
 from capabilities.executor import AuthorizedExecutor
 from capabilities.search_knowledge import SearchKnowledgeCapability
 from capabilities.sources import ConceptSource
-from noagent.config import tolerant_positive_int
+from noagent.config import tolerant_flag, tolerant_positive_int
 
 
 @dataclass(frozen=True)
@@ -259,12 +259,13 @@ def build_memory_store(env=None, db_factory=None) -> ArangoMemoryStore | None:
     db factory the corpus adapters share — one client, one database.
     """
     source = os.environ if env is None else env
-    if str(source.get("AGENT_MEMORY_ENABLED", "")).strip() != "1":
+    # The same tolerant reader family every core config reads with — one
+    # implementation per reading rule, never a second (the flag vocabulary
+    # is ``0``/``1``/``true``/``false``, malformed values warn).
+    if not tolerant_flag(source, "AGENT_MEMORY_ENABLED", "0"):
         return None
     if db_factory is None:
         raise ValueError("build_memory_store needs the assembly's db factory (one client for the whole port)")
-    # The same tolerant reader every core config reads with — one
-    # implementation of the tolerant-positive rule, never a second.
     ttl_s = tolerant_positive_int(source, "AGENT_MEMORY_TTL_SECONDS", 604800)
     max_per_scope = tolerant_positive_int(source, "AGENT_MEMORY_MAX_PER_SCOPE", 100)
     return ArangoMemoryStore(db_factory(), ttl_s=ttl_s, max_per_scope=max_per_scope)

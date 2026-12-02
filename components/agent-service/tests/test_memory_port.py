@@ -39,26 +39,23 @@ def test_both_kinds_exist_and_no_third():
     assert {kind.value for kind in MemoryKind} == {"episodic", "semantic"}
 
 
-def test_the_scope_predicate_refuses_a_repository_outside_the_authorized_set():
-    item = _item(scope=MemoryScope(user_id="u-1", repos=("repo-a", "repo-b")))
-    assert scope_admits(item, frozenset({"repo-a"}), frozenset()) is False
-
-
 def test_the_scope_predicate_admits_when_every_named_scope_is_authorized():
     item = _item(scope=MemoryScope(user_id="u-1", repos=("repo-a", "GRAPH")))
-    assert scope_admits(item, frozenset({"repo-a"}), frozenset({"GRAPH"})) is True
+    assert scope_admits(item, frozenset({"repo-a", "GRAPH"})) is True
 
 
 def test_the_scope_predicate_denies_by_default_on_an_unknown_entry():
-    # One entry the caller's set does not name (neither repo nor graph)
-    # refuses the WHOLE item — a filter that passed the known entries and
+    # One entry the caller's authorized union does not name — a repository
+    # outside it, or any identity it does not carry — refuses the WHOLE
+    # item. A memory naming a repository the caller may not read is not
+    # returned (ADR §6); a filter that passed the known entries and
     # quietly dropped only the unknown one would leak the item's text.
     item = _item(scope=MemoryScope(user_id="u-1", repos=("repo-a", "mystery")))
-    assert scope_admits(item, frozenset({"repo-a"}), frozenset({"GRAPH"})) is False
+    assert scope_admits(item, frozenset({"repo-a", "GRAPH"})) is False
 
 
 def test_an_item_naming_no_repository_is_admitted_on_the_scope_axis():
-    assert scope_admits(_item(scope=MemoryScope(user_id="u-1")), frozenset(), frozenset()) is True
+    assert scope_admits(_item(scope=MemoryScope(user_id="u-1")), frozenset()) is True
 
 
 def test_the_store_protocol_declares_recall_and_write():

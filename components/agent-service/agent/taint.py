@@ -85,6 +85,19 @@ def scan_text(text: str) -> tuple[str, ...]:
     return tuple(name for name, pattern in INSTRUCTION_MARKERS if pattern.search(text))
 
 
+def content_finding(tool: str, text: str, source: str, identity) -> dict | None:
+    """One scanned text's structured finding (``None`` when clean): the ONE
+    construction home for the finding shape the verdict carries. The
+    dispatcher's tool results and the memory block's items both build
+    through it, so a shape change lands once (the same principle the
+    ledger's shared extraction states — one definition of the channel, two
+    readers)."""
+    markers = scan_text(text)
+    if not markers:
+        return None
+    return {"tool": tool, "markers": list(markers), "source": source, "identity": list(identity)}
+
+
 def scan_tool_result(name: str, payload: dict) -> tuple[dict, ...]:
     """Scan one dispatched tool result's retrieved-text fields; return the
     structured findings (empty when the result is clean or cites no text).
@@ -99,17 +112,15 @@ def scan_tool_result(name: str, payload: dict) -> tuple[dict, ...]:
     """
     findings: list[dict] = []
     for text, provenance, _score in retrieved_texts(name, payload):
-        markers = scan_text(text)
-        if markers:
-            findings.append(
-                {
-                    "tool": name,
-                    "markers": list(markers),
-                    "source": _SOURCE_BY_TOOL.get(name, "read_content"),
-                    # an identity-less provenance (no url / no file id) still
-                    # yields its finding — the injection is the point — and
-                    # attributes to (None, None)
-                    "identity": list(provenance_identity(provenance) or (None, None)),
-                }
-            )
+        finding = content_finding(
+            name,
+            text,
+            _SOURCE_BY_TOOL.get(name, "read_content"),
+            # an identity-less provenance (no url / no file id) still
+            # yields its finding — the injection is the point — and
+            # attributes to (None, None)
+            provenance_identity(provenance) or (None, None),
+        )
+        if finding:
+            findings.append(finding)
     return tuple(findings)

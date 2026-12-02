@@ -90,23 +90,26 @@ class MemoryStore(Protocol):
 
     ``recall`` answers the items of ONE user, newest first, never more
     than ``limit`` — the storage-side partition. ``write`` persists the
-    service's items and returns how many it kept; the adapter enforces the
-    TTL and the per-user cap there. The budget bounds each call's
-    deadline (the same vocabulary the tools run under); the volume bounds
-    are the method's own (``limit`` for recall, ``max_results`` for
-    write).
+    service's items (at most ``budget.max_results`` of them); the adapter
+    enforces the TTL and the per-user cap there. The budget bounds each
+    call's deadline (the same vocabulary the tools run under); the volume
+    bounds are the method's own (``limit`` for recall, ``max_results``
+    for write).
     """
 
     async def recall(self, user_id: str, limit: int, budget: OperationBudget) -> tuple[MemoryItem, ...]: ...
 
-    async def write(self, items: tuple[MemoryItem, ...], budget: OperationBudget) -> int: ...
+    async def write(self, items: tuple[MemoryItem, ...], budget: OperationBudget) -> None: ...
 
 
-def scope_admits(item: MemoryItem, authorized_repos: frozenset[str], authorized_graphs: frozenset[str]) -> bool:
+def scope_admits(item: MemoryItem, authorized: frozenset[str]) -> bool:
     """The read-time scope predicate (ADR §6): the item is admitted only
     when EVERY corpus identity it names is inside the caller's authorized
-    set. Denial by default — an entry that is neither an authorized repo
-    nor an authorized graph refuses the whole item — and an item naming no
-    repository is admitted on this axis (its user binding still applies)."""
+    set — the union of its authorized repositories and graphs, which is
+    the only reading this predicate gives the set (the split lives at the
+    executor, where the provenance type decides). Denial by default — an
+    entry the union does not name refuses the whole item — and an item
+    naming no repository is admitted on this axis (its user binding still
+    applies)."""
 
-    return all(entry in authorized_repos or entry in authorized_graphs for entry in item.scope.repos)
+    return all(entry in authorized for entry in item.scope.repos)

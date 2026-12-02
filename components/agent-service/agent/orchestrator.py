@@ -1007,16 +1007,14 @@ class RequestOrchestrator:
         if result.outcome == OUTCOME_ANSWERED and self._memory_store is not None:
             await persist_run_episodes(
                 self._memory_store,
-                (
-                    episodic_item_for_run(
-                        run_id=run_id,
-                        question=request.question,
-                        monitor=monitor,
-                        ledger_entries=verifier.ledger.entries,
-                        user_id=request.context.user_id,
-                        legacy_graph_name=self._legacy_graph_name,
-                        item_max_bytes=self._config.memory_item_max_bytes,
-                    ),
+                episodic_item_for_run(
+                    run_id=run_id,
+                    question=request.question,
+                    monitor=monitor,
+                    ledger_entries=verifier.ledger.entries,
+                    user_id=request.context.user_id,
+                    legacy_graph_name=self._legacy_graph_name,
+                    item_max_bytes=self._config.memory_item_max_bytes,
                 ),
                 self._config.memory_budget(),
             )

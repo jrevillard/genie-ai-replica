@@ -3,7 +3,7 @@
 """The memory store's adapter (ADR agentic-011 §3): the deployment's
 database carries the agent's memory.
 
-The adapter owns the platform's rules: the collection and its TTL index
+The adapter owns the platform's rules: the collection and its indexes
 (ensured once, idempotently, at the first call), the AQL, the stored doc
 shape, the TTL stamp and the per-user cap eviction. The TTL and the cap
 are ITS configuration (read once at build from the deployment's knobs);
@@ -19,7 +19,9 @@ defect, and the recall lives.
 The expiry is enforced on BOTH axes: the recall filter never serves an
 expired doc, and the TTL index lets the platform retire expired docs of
 users who never write again — a scope cannot grow without bound (ADR §5)
-even for the user who churned.
+even for the user who churned. A write is TWO statements regardless of the
+item count — one batched INSERT, one prune per writer — so the leg's
+deadline window count never scales with the batch.
 """
 
 import asyncio
@@ -42,13 +44,12 @@ class ArangoMemoryStore:
         *,
         ttl_s: int,
         max_per_scope: int,
-        collection: str = _COLLECTION,
         now: Callable[[], float] = time.time,
     ) -> None:
         self._db = db
         self.ttl_s = ttl_s
         self.max_per_scope = max_per_scope
-        self._collection = collection
+        self._collection = _COLLECTION
         self._now = now
         self._ready = False
 
@@ -94,34 +95,37 @@ class ArangoMemoryStore:
                 continue
         return tuple(items)
 
-    async def write(self, items: tuple[MemoryItem, ...], budget: OperationBudget) -> int:
-        """Persist the items, then prune the writers' compartments in ONE
-        statement per writer: the keep list and the REMOVE run under the
-        query's own snapshot, so a concurrent insert cannot fall into the
-        window between "read the keep list" and "delete the rest". The
-        count reports what was INSERTed."""
+    async def write(self, items: tuple[MemoryItem, ...], budget: OperationBudget) -> None:
+        """Persist the items — ONE batched INSERT regardless of the count,
+        so a batch pays one round trip and one deadline window — then
+        prune the writers' compartments in ONE statement per writer: the
+        keep list and the REMOVE run under the query's own snapshot, so a
+        concurrent insert cannot fall into the window between "read the
+        keep list" and "delete the rest"."""
         await self._ensure_ready(budget)
-        inserted = 0
         now = self._now()
-        for item in items[: budget.max_results]:
-            doc = {
-                "kind": item.kind.value,
-                "text": item.text,
-                "provenance": item.provenance.model_dump(mode="json"),
-                "scope": item.scope.model_dump(mode="json"),
-                "created_at": now,
-                "expires_at": now + self.ttl_s,
-            }
+        batch = items[: budget.max_results]
+        if batch:
+            docs = [
+                {
+                    "kind": item.kind.value,
+                    "text": item.text,
+                    "provenance": item.provenance.model_dump(mode="json"),
+                    "scope": item.scope.model_dump(mode="json"),
+                    "created_at": now,
+                    "expires_at": now + self.ttl_s,
+                }
+                for item in batch
+            ]
             await self._within_deadline(
-                lambda doc=doc: asyncio.to_thread(
+                lambda: asyncio.to_thread(
                     self._db.aql.execute,
-                    f"INSERT @doc INTO {self._collection}",
-                    bind_vars={"doc": doc},
+                    f"FOR d IN @docs INSERT d INTO {self._collection}",
+                    bind_vars={"docs": docs},
                 ),
                 budget,
             )
-            inserted += 1
-        for user_id in sorted({item.scope.user_id for item in items}):
+        for user_id in sorted({item.scope.user_id for item in batch}):
             await self._within_deadline(
                 lambda user_id=user_id: asyncio.to_thread(
                     self._db.aql.execute,
@@ -133,15 +137,16 @@ class ArangoMemoryStore:
                 ),
                 budget,
             )
-        return inserted
 
     async def _ensure_ready(self, budget: OperationBudget) -> None:
-        """The collection and its TTL index, ensured once (idempotent):
-        the store creates what it needs at the first call — a deployment
-        that flips the feature on never serves a silent no-op store. A
-        failed ensure keeps the retry flag down: the next call tries
-        again, and this call's failure propagates to the fail-soft
-        wrapper."""
+        """The collection and its indexes, ensured once (idempotent): the
+        store creates what it needs at the first call — a deployment that
+        flips the feature on never serves a silent no-op store. The TTL
+        index retires expired docs; the compound index serves the recall's
+        filter-and-sort and the prune's filter (both stay bounded to ONE
+        user's compartment instead of scanning every user's). A failed
+        ensure keeps the retry flag down: the next call tries again, and
+        this call's failure propagates to the fail-soft wrapper."""
         if self._ready:
             return
 
@@ -149,10 +154,14 @@ class ArangoMemoryStore:
             if not self._db.has_collection(self._collection):
                 self._db.create_collection(self._collection)
             collection = self._db.collection(self._collection)
-            if not any(
-                index.get("type") == "ttl" and index.get("fields") == [_TTL_FIELD] for index in collection.indexes()
-            ):
+            existing = collection.indexes()
+            if not any(index.get("type") == "ttl" and index.get("fields") == [_TTL_FIELD] for index in existing):
                 collection.add_ttl_index(field=_TTL_FIELD, expireAfter=0)
+            if not any(
+                index.get("type") == "persistent" and index.get("fields") == ["scope.user_id", "created_at"]
+                for index in existing
+            ):
+                collection.add_persistent_index(fields=["scope.user_id", "created_at"])
 
         await self._within_deadline(lambda: asyncio.to_thread(_ensure), budget)
         self._ready = True

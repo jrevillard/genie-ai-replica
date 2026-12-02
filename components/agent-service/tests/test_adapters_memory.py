@@ -57,6 +57,10 @@ class FakeCollection:
         self.added_indexes.append({"type": "ttl", "fields": [field], "expireAfter": expireAfter})
         return {"id": "idx1"}
 
+    def add_persistent_index(self, fields=None):
+        self.added_indexes.append({"type": "persistent", "fields": list(fields)})
+        return {"id": "idx2"}
+
 
 class FakeDb:
     """The db double: the aql surface plus the collection-admin surface
@@ -127,7 +131,7 @@ def _row(**overrides):
 # ---------------------------------------------------------------------
 
 
-def test_the_store_ensures_its_collection_and_ttl_index_exactly_once():
+def test_the_store_ensures_its_collection_and_its_indexes_exactly_once():
     db = FakeDb()
     store = ArangoMemoryStore(db, ttl_s=604800, max_per_scope=100, now=lambda: 1000.0)
     asyncio.run(store.recall("u-1", 10, _BUDGET))
@@ -135,7 +139,10 @@ def test_the_store_ensures_its_collection_and_ttl_index_exactly_once():
     assert db.calls.count("has_collection:agentMemories") == 1
     assert "create_collection:agentMemories" in db.calls
     assert "collection:agentMemories" in db.calls
-    assert db._collection.added_indexes == [{"type": "ttl", "fields": ["expires_at"], "expireAfter": 0}]
+    assert db._collection.added_indexes == [
+        {"type": "ttl", "fields": ["expires_at"], "expireAfter": 0},
+        {"type": "persistent", "fields": ["scope.user_id", "created_at"]},
+    ]
 
 
 # ---------------------------------------------------------------------
@@ -146,15 +153,15 @@ def test_the_store_ensures_its_collection_and_ttl_index_exactly_once():
 def test_write_persists_the_item_with_its_expiry():
     db = FakeDb()
     store = ArangoMemoryStore(db, ttl_s=604800, max_per_scope=100, now=lambda: 1000.0)
-    written = asyncio.run(store.write((_item(),), _BUDGET))
-    assert written == 1
+    asyncio.run(store.write((_item(),), _BUDGET))
     insert_queries = [(query, bind) for query, bind in db.aql.queries if "INSERT" in query]
     assert len(insert_queries) == 1
-    _query, bind = insert_queries[0]
-    assert bind["doc"]["scope"] == {"user_id": "u-1", "repos": []}
-    assert bind["doc"]["text"] == _item().text
-    assert bind["doc"]["created_at"] == 1000.0
-    assert bind["doc"]["expires_at"] == 1000.0 + 604800
+    query, bind = insert_queries[0]
+    assert "FOR d IN @docs INSERT d INTO" in query
+    assert bind["docs"][0]["scope"] == {"user_id": "u-1", "repos": []}
+    assert bind["docs"][0]["text"] == _item().text
+    assert bind["docs"][0]["created_at"] == 1000.0
+    assert bind["docs"][0]["expires_at"] == 1000.0 + 604800
 
 
 def test_write_prunes_expired_and_caps_the_scope_in_one_statement():
@@ -178,9 +185,12 @@ def test_write_respects_the_budget_result_count():
     store = ArangoMemoryStore(db, ttl_s=604800, max_per_scope=100, now=lambda: 1000.0)
     items = tuple(_item(run_id=f"run-{index}") for index in range(5))
     tight = OperationBudget(timeout_ms=5000, max_results=3, max_result_bytes=65536)
-    written = asyncio.run(store.write(items, tight))
-    assert written == 3
-    assert len([1 for query, _ in db.aql.queries if "INSERT" in query]) == 3
+    asyncio.run(store.write(items, tight))
+    # The batch is ONE statement regardless of the item count — a write
+    # pays one round trip and one deadline window, never one per item.
+    insert_queries = [(query, bind) for query, bind in db.aql.queries if "INSERT" in query]
+    assert len(insert_queries) == 1
+    assert len(insert_queries[0][1]["docs"]) == 3
 
 
 # ---------------------------------------------------------------------
@@ -262,6 +272,8 @@ def test_the_builder_builds_the_store_only_when_the_deployment_declares_it(monke
     store = assembly.build_memory_store(enabled, lambda: FakeDb())
     assert store is not None
     assert store.ttl_s == 3600 and store.max_per_scope == 50
+    spelled_true = dict(enabled, AGENT_MEMORY_ENABLED="true")
+    assert assembly.build_memory_store(spelled_true, lambda: FakeDb()) is not None
     disabled = {"AGENT_MEMORY_ENABLED": "0"}
     assert assembly.build_memory_store(disabled, lambda: FakeDb()) is None
 
@@ -319,7 +331,9 @@ def test_the_composition_root_wires_the_store_into_the_orchestrator(monkeypatch,
     monkeypatch.setattr(app_module, "_RUNTIME", None)
     monkeypatch.setattr(app_module, "_MCP_DISCOVERY", {})
 
-    store = FakeMemoryStoreLocal()
+    from conftest import FakeMemoryStore
+
+    store = FakeMemoryStore()
     fake_adapters = type(
         "Adapters",
         (),
@@ -353,22 +367,3 @@ def test_the_composition_root_wires_the_store_into_the_orchestrator(monkeypatch,
     assert (recall_user, recall_limit) == ("u-1", 10)
     assert recall_timeout == 2000
     assert store.write_timeouts == [2000]
-
-
-class FakeMemoryStoreLocal:
-    """The store double for the composition-root pin (module-local: the
-    conftest FakeMemoryStore belongs to the governed-path suite)."""
-
-    def __init__(self):
-        self.written: list = []
-        self.recall_calls: list[tuple] = []
-        self.write_timeouts: list[int] = []
-
-    async def recall(self, user_id, limit, budget):
-        self.recall_calls.append((user_id, limit, budget.timeout_ms))
-        return ()
-
-    async def write(self, items, budget):
-        self.write_timeouts.append(budget.timeout_ms)
-        self.written.extend(items)
-        return len(items)

@@ -15,6 +15,7 @@ import asyncio
 from conftest import (
     GOVERNED_CONTEXT,
     FakeConceptSource,
+    FakeMemoryStore,
     FakeMetadataSource,
     ScriptedLoopModel,
     document_source_factory,
@@ -29,29 +30,6 @@ from capabilities.memory import MemoryItem, MemoryKind, MemoryProvenance, Memory
 from lane import AdmissionLane
 
 _ANSWER_SCRIPT = multihop_turns(answer="the answer", judge_reply='{"verdict": "grounded"}')
-
-
-class FakeMemoryStore:
-    """The store double: records recall calls and writes, answers canned items."""
-
-    def __init__(self, items=()):
-        self.items = tuple(items)
-        self.written: list = []
-        self.recall_calls: list[tuple] = []
-        self.fail_recall = False
-        self.fail_write = False
-
-    async def recall(self, user_id, limit, budget):
-        self.recall_calls.append((user_id, limit))
-        if self.fail_recall:
-            raise RuntimeError("the store is down")
-        return self.items[:limit]
-
-    async def write(self, items, budget):
-        if self.fail_write:
-            raise RuntimeError("the store is down")
-        self.written.extend(items)
-        return len(items)
 
 
 def _episode(text="Earlier run answered: the renewal form means the annual one", repos=("GRAPH",)):
@@ -119,7 +97,7 @@ def test_the_memory_block_is_injected_beside_the_turns(tmp_path):
     }
     assert messages[-1] == {"role": "user", "content": "How are complaints handled?"}
     # The recall asked for the run's user, under the configured limit.
-    assert store.recall_calls == [("u-1", orchestrator_config().memory_recall_limit)]
+    assert store.recall_calls == [("u-1", orchestrator_config().memory_recall_limit, 2000)]
 
 
 def test_no_store_no_memory_message(tmp_path):
@@ -141,7 +119,7 @@ def test_an_out_of_scope_memory_is_not_returned(tmp_path):
     orchestrator = _memory_orchestrator(model, store=store, lane_dir=tmp_path)
     record, _events = _run(orchestrator)
     assert record.outcome == "answered"
-    assert store.recall_calls == [("u-1", orchestrator_config().memory_recall_limit)]
+    assert store.recall_calls == [("u-1", orchestrator_config().memory_recall_limit, 2000)]
     assert len(_model_messages(model)) == 2
 
 
@@ -218,15 +196,6 @@ def test_an_answered_run_writes_exactly_one_episodic_item(tmp_path):
     assert item.kind == MemoryKind.EPISODIC
     assert record.run_id in item.text
     assert "How are complaints handled?" in item.text
-
-
-def test_the_written_item_carries_provenance_and_scope(tmp_path):
-    store = FakeMemoryStore()
-    model = ScriptedLoopModel(_ANSWER_SCRIPT)
-    orchestrator = _memory_orchestrator(model, store=store, lane_dir=tmp_path)
-    record, _events = _run(orchestrator)
-    assert record.outcome == "answered"
-    item = store.written[0]
     # Provenance: the writing run, the dispatch count, the identities the
     # ledger actually served (the fake port serves the legacy file f-1 on
     # both legs — one deduplicated identity).

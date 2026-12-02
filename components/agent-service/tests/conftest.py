@@ -470,6 +470,33 @@ class FakeWebSearchPort:
         return self.result
 
 
+class FakeMemoryStore:
+    """The ``MemoryStore`` double: a canned recall, recorded writes and
+    recall calls. The budget's timeout rides every record — the memory
+    leg's own budget is a pin target. ``fail_recall`` / ``fail_write``
+    drive the outage pins."""
+
+    def __init__(self, items=()):
+        self.items = tuple(items)
+        self.written: list = []
+        self.recall_calls: list[tuple] = []
+        self.write_timeouts: list[int] = []
+        self.fail_recall = False
+        self.fail_write = False
+
+    async def recall(self, user_id, limit, budget):
+        self.recall_calls.append((user_id, limit, budget.timeout_ms))
+        if self.fail_recall:
+            raise RuntimeError("the store is down")
+        return self.items[:limit]
+
+    async def write(self, items, budget):
+        self.write_timeouts.append(budget.timeout_ms)
+        if self.fail_write:
+            raise RuntimeError("the store is down")
+        self.written.extend(items)
+
+
 def canned_web_result():
     """One canned web-search result: the adapter's success shape, two hits."""
     return {

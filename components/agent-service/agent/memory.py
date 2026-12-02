@@ -1,29 +1,31 @@
 # Copyright (C) 2026 International Telecommunication Union (ITU)
 # SPDX-License-Identifier: Apache-2.0
-"""The memory read discipline (ADR agentic-011 §6), as the core enforces it.
+"""The memory disciplines (ADR agentic-011 §5, §6), as the core enforces
+them.
 
-Recall for the run's user, the scope filter, the taint scan, the bounded
-block. The store answers for one user; the SCOPE filter runs HERE — what
-the caller may read is decided where the caller's authorized set is known,
-never by the connector. The block is bounded once, at assembly, and
+Read: recall for the run's user, the scope filter, the taint scan, the
+bounded block. The store answers for one user; the SCOPE filter runs HERE
+— what the caller may read is decided where the caller's authorized set is
+known, never by the connector. The block is bounded once, at assembly, and
 injected beside the turns; a hostile item is recorded as a finding and
 STILL passed as data — a memory is not more trusted than a retrieved
 document, it is less trusted (ADR §6).
 
-The read fails soft: the store's absence or outage degrades to no memory
-(a logged empty block — the run proceeds, never fails, because the memory
-leg is down), and a cancellation propagates untouched. The write is the
-same direction: the episodic extraction reads the run's own recorded
-outcome — the service writes, never the model freehand (ADR §5) — and a
-store failure is logged, never raised into the run whose episode is
-already delivered.
+Write: the episodic extraction from the run's own recorded outcome, and
+the fail-soft persist. The service writes, never the model freehand; a run
+that did not end `answered` is never extracted (the orchestrator owns the
+gate); a store failure is logged, never raised into the run whose episode
+is already delivered.
+
+Both paths fail soft: the store's absence or outage degrades to no memory,
+and a cancellation propagates untouched.
 """
 
 import asyncio
 import logging
 
 from agent.budget import RunBudgetMonitor
-from agent.taint import scan_text
+from agent.taint import content_finding
 from capabilities.citations import provenance_identity
 from capabilities.contract import WEB_SEARCH_SOURCE, CallerContext, OperationBudget, byte_truncate
 from capabilities.memory import MemoryItem, MemoryKind, MemoryProvenance, MemoryScope, MemoryStore, scope_admits
@@ -50,15 +52,24 @@ async def memory_block_for_run(
     fails because the store is down. A cancellation propagates.
     """
     try:
-        return await _block(
-            store,
-            context=context,
-            recall_limit=recall_limit,
-            block_max_bytes=block_max_bytes,
-            budget=budget,
-            verifier=verifier,
-            monitor=monitor,
+        items = await store.recall(context.user_id, recall_limit, budget)
+        authorized = frozenset(repo.repo_id for repo in context.authorized_repos) | frozenset(
+            context.authorized_graph_names
         )
+        admitted = [item for item in items if scope_admits(item, authorized)]
+        findings = 0
+        lines = []
+        for item in admitted:
+            finding = content_finding("memory", item.text, "memory_block", (item.provenance.run_id, None))
+            if finding:
+                findings += 1
+                verifier.record_finding(finding)
+            lines.append(f"- {item.text}")
+        if findings:
+            monitor.record_injection_findings(findings)
+        if not lines:
+            return ""
+        return byte_truncate(_BLOCK_HEADER + "\n" + "\n".join(lines), block_max_bytes)
     except asyncio.CancelledError:
         raise
     except Exception as failed:  # noqa: BLE001 — the store outage degrades
@@ -68,42 +79,6 @@ async def memory_block_for_run(
             str(failed)[:200],
         )
         return ""
-
-
-async def _block(
-    store,
-    *,
-    context: CallerContext,
-    recall_limit: int,
-    block_max_bytes: int,
-    budget: OperationBudget,
-    verifier,
-    monitor: RunBudgetMonitor,
-) -> str:
-    items = await store.recall(context.user_id, recall_limit, budget)
-    authorized_repos = frozenset(repo.repo_id for repo in context.authorized_repos)
-    authorized_graphs = frozenset(context.authorized_graph_names)
-    admitted = [item for item in items if scope_admits(item, authorized_repos, authorized_graphs)]
-    findings = 0
-    lines = []
-    for item in admitted:
-        markers = scan_text(item.text)
-        if markers:
-            findings += 1
-            verifier.record_finding(
-                {
-                    "tool": "memory",
-                    "markers": list(markers),
-                    "source": "memory_block",
-                    "identity": [item.provenance.run_id, None],
-                }
-            )
-        lines.append(f"- {item.text}")
-    if findings:
-        monitor.record_injection_findings(findings)
-    if not lines:
-        return ""
-    return byte_truncate(_BLOCK_HEADER + "\n" + "\n".join(lines), block_max_bytes)
 
 
 def episodic_item_for_run(
@@ -152,11 +127,11 @@ def episodic_item_for_run(
     )
 
 
-async def persist_run_episodes(store: MemoryStore, items: tuple[MemoryItem, ...], budget: OperationBudget) -> None:
+async def persist_run_episodes(store: MemoryStore, item: MemoryItem, budget: OperationBudget) -> None:
     """The fail-soft persist: a store failure is logged, never raised into
     the run (the episode is already delivered). A cancellation propagates."""
     try:
-        await store.write(items, budget)
+        await store.write((item,), budget)
     except asyncio.CancelledError:
         raise
     except Exception as failed:  # noqa: BLE001 — the write failure degrades

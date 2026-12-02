@@ -16,9 +16,8 @@ for entry in (str(SERVICE_ROOT), str(SERVICE_ROOT / "tests")):
     if entry not in sys.path:
         sys.path.insert(0, entry)
 
+import deep_agents_driver  # noqa: E402
 import pydantic_ai_driver  # noqa: E402
-from agent.loop import AgentLoop  # noqa: E402
-from capabilities.contract import AuthorizedRepo  # noqa: E402
 from conftest import (  # noqa: E402
     AgentFakePort,
     ScriptedLoopModel,
@@ -28,8 +27,16 @@ from conftest import (  # noqa: E402
     multihop_turns,
 )
 
+from agent.loop import AgentLoop  # noqa: E402
+from capabilities.contract import AuthorizedRepo  # noqa: E402
 
 AUTHORIZED_REPOS = (AuthorizedRepo(repo_id="r-1", graph_name="G"),)
+
+ALL_RUNTIMES = (
+    AgentLoop(),
+    pydantic_ai_driver.PydanticAiLoop(),
+    deep_agents_driver.DeepAgentsLoop(),
+)
 
 
 def _kinds(collector):
@@ -68,10 +75,7 @@ def roles(messages):
             shape.append(
                 (
                     "assistant",
-                    tuple(
-                        (c["function"]["name"], c["id"], c["function"]["arguments"])
-                        for c in message["tool_calls"]
-                    ),
+                    tuple((c["function"]["name"], c["id"], c["function"]["arguments"]) for c in message["tool_calls"]),
                 )
             )
         else:
@@ -79,26 +83,28 @@ def roles(messages):
     return shape
 
 
-def test_the_two_runtimes_produce_the_same_event_stream_on_a_multihop_run():
-    custom_events, custom_requests = _stream(AgentLoop())
-    spike_events, spike_requests = _stream(pydantic_ai_driver.PydanticAiLoop())
+def test_the_three_runtimes_produce_the_same_event_stream_on_a_multihop_run():
+    streams = {}
+    for runtime in ALL_RUNTIMES:
+        streams[runtime.runtime_id] = _stream(runtime)
+    reference_events, reference_requests = streams[AgentLoop().runtime_id]
     # The BFF frames project the events' PAYLOADS — kinds alone would let a
     # payload mutation (a tool's arguments, a verdict) through green.
-    assert custom_events == spike_events, (
-        f"\ncustom: {custom_events}\nspike:  {spike_events}"
-    )
-    assert any(kind == "run_finished" for kind, _payload in custom_events)
+    for runtime_id, (events, _requests) in streams.items():
+        assert events == reference_events, f"\n{runtime_id}: {events}\nreference: {reference_events}"
+    assert any(kind == "run_finished" for kind, _payload in reference_events)
     # The MESSAGE shapes agree too — the same role sequence with the same
     # tool-call envelopes reaches the model whichever harness drives it
     # (the scripted double ignores the content, so only THIS assertion
     # pins the prompt shape).
-    custom_msgs = [m["messages"] for m in custom_requests]
-    spike_msgs = [m["messages"] for m in spike_requests]
-    assert [roles(messages) for messages in custom_msgs] == [roles(messages) for messages in spike_msgs]
+    reference_shapes = [roles(m["messages"]) for m in reference_requests]
+    for runtime_id, (_events, requests) in streams.items():
+        shapes = [roles(m["messages"]) for m in requests]
+        assert shapes == reference_shapes, f"\n{runtime_id}: {shapes}\nreference: {reference_shapes}"
 
 
-def test_both_runtimes_finish_answered_with_the_same_final_text():
-    for runtime in (AgentLoop(), pydantic_ai_driver.PydanticAiLoop()):
+def test_all_runtimes_finish_answered_with_the_same_final_text():
+    for runtime in ALL_RUNTIMES:
         runner, collector, _monitor, _verifier = _governed_loop(
             ScriptedLoopModel(list(multihop_turns(answer="the answer"))),
             AgentFakePort(search_result=canned_search_result(), read_result=canned_read_result()),
@@ -111,14 +117,14 @@ def test_both_runtimes_finish_answered_with_the_same_final_text():
 
 
 def test_budget_exhaustion_parity_between_the_runtimes():
-    """A one-model-call budget over a two-call script: both runtimes end
+    """A one-model-call budget over a two-call script: every runtime ends
     budget_exhausted with the SAME call count — the adapter's budget gates
     (begin_step/check_tokens/take_model_call) cannot be dropped without
     this diverging."""
     from conftest import run_budget
 
     outcomes = {}
-    for runtime in (AgentLoop(), pydantic_ai_driver.PydanticAiLoop()):
+    for runtime in ALL_RUNTIMES:
         runner, collector, monitor, _verifier = _governed_loop(
             ScriptedLoopModel(list(multihop_turns(answer="the answer"))),
             AgentFakePort(search_result=canned_search_result(), read_result=canned_read_result()),
@@ -129,6 +135,6 @@ def test_budget_exhaustion_parity_between_the_runtimes():
         result = asyncio.run(runner.run("a question"))
         outcomes[runtime.runtime_id] = (result.outcome, monitor.model_calls)
     values = list(outcomes.values())
-    assert values[0] == values[1], outcomes
+    assert values[0] == values[1] == values[2], outcomes
     assert values[0][0] == "budget_exhausted"
     assert values[0][1] == 1

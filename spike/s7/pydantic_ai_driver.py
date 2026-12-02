@@ -36,18 +36,17 @@ from pydantic_ai.messages import (
     UserPromptPart,
 )
 from pydantic_ai.models import Model, ModelRequestParameters
-from pydantic_ai.toolsets import ExternalToolset
 from pydantic_ai.tools import DeferredToolRequests, DeferredToolResults, ToolDefinition
+from pydantic_ai.toolsets import ExternalToolset
 from pydantic_ai.usage import RequestUsage
 
+import tracing  # the core's tracing facade — the loop imports it the same way
 from agent.cancellation import run_cancellable
 from agent.dispatcher import dispatch_measured
 from agent.loop import AgentLoop
 from agent.registry import ApprovalRequired
 from agent.runtime import OUTCOME_ERROR, RunInputs
 from capabilities.model import ModelTurn, ToolCallRequest
-
-import tracing  # the core's tracing facade — the loop imports it the same way
 
 
 class _CoreBoundedModel(Model):
@@ -224,8 +223,7 @@ class PydanticAiLoop(AgentLoop):
             ToolDefinition(
                 name=tool["function"]["name"],
                 description=tool["function"].get("description") or None,
-                parameters_json_schema=tool["function"].get("parameters")
-                or {"type": "object", "properties": {}},
+                parameters_json_schema=tool["function"].get("parameters") or {"type": "object", "properties": {}},
             )
             for tool in inputs.tools
         ]

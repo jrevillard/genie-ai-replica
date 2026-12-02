@@ -17,16 +17,19 @@ for entry in (str(SERVICE_ROOT), str(SERVICE_ROOT / "tests")):
         sys.path.insert(0, entry)
 
 import pydantic_ai_driver  # noqa: E402
+from conftest import ScriptedLoopModel, run_budget  # noqa: E402
+
 from agent.budget import RunBudgetMonitor  # noqa: E402
-from agent.loop import AgentLoop  # noqa: E402
 from agent.cancellation import CancellationToken  # noqa: E402
 from agent.dispatcher import ToolDispatcher  # noqa: E402
 from agent.events import EventEmitter  # noqa: E402
+from agent.loop import AgentLoop  # noqa: E402
 from agent.registry import ApprovalRequired, ToolRegistry  # noqa: E402
-from agent.runtime import RunInputs  # noqa: E402
-from agent.runtime import BoundedModelClient  # noqa: E402
+from agent.runtime import (
+    BoundedModelClient,  # noqa: E402
+    RunInputs,  # noqa: E402
+)
 from capabilities.model import ModelTurn, ToolCallRequest  # noqa: E402
-from conftest import ScriptedLoopModel, run_budget  # noqa: E402
 
 
 class _EchoExecutor:
@@ -100,9 +103,7 @@ def test_the_question_rides_alongside_the_prior_turns():
         {"role": "user", "content": "earlier question"},
         {"role": "assistant", "content": "earlier answer"},
     ]
-    inputs, _monitor, _token, _executor, scripted = _inputs(
-        [ModelTurn(content="the new answer")], executor
-    )
+    inputs, _monitor, _token, _executor, scripted = _inputs([ModelTurn(content="the new answer")], executor)
     inputs = RunInputs(
         question=inputs.question,
         instruction=inputs.instruction,
@@ -137,9 +138,7 @@ def test_tool_call_with_accompanying_text_keeps_the_text():
     )
     result = asyncio.run(pydantic_ai_driver.PydanticAiLoop().run(inputs))
     assert result.outcome == "answered"
-    assistant = [
-        m for m in scripted.requests[1]["messages"] if m.get("role") == "assistant"
-    ][0]
+    assistant = [m for m in scripted.requests[1]["messages"] if m.get("role") == "assistant"][0]
     assert assistant["content"] == "thinking out loud"
     assert assistant["tool_calls"][0]["function"]["name"] == "echo"
 
@@ -149,18 +148,14 @@ def test_an_empty_final_text_is_the_honest_error_not_a_crash():
     ERROR record, never an untranslatable-message ValueError out of the
     port."""
     executor = _EchoExecutor()
-    inputs, _monitor, _token, _executor, _scripted = _inputs(
-        [ModelTurn(content="")], executor
-    )
+    inputs, _monitor, _token, _executor, _scripted = _inputs([ModelTurn(content="")], executor)
     result = asyncio.run(pydantic_ai_driver.PydanticAiLoop().run(inputs))
     assert result.outcome == "error"
 
 
 def test_answered_path_over_pydantic_ai():
     executor = _EchoExecutor()
-    inputs, monitor, _token, executor, _scripted = _inputs(
-        [ModelTurn(content="the corpus says the thing")], executor
-    )
+    inputs, monitor, _token, executor, _scripted = _inputs([ModelTurn(content="the corpus says the thing")], executor)
     result = asyncio.run(pydantic_ai_driver.PydanticAiLoop().run(inputs))
     assert result.outcome == "answered"
     assert result.final_text == "the corpus says the thing"
@@ -172,11 +167,7 @@ def test_tool_call_dispatches_through_the_core_dispatcher():
     executor = _EchoExecutor()
     inputs, monitor, _token, executor, scripted = _inputs(
         [
-            ModelTurn(
-                tool_calls=(
-                    ToolCallRequest(call_id="call-1", name="echo", arguments={"text": "hi"}),
-                )
-            ),
+            ModelTurn(tool_calls=(ToolCallRequest(call_id="call-1", name="echo", arguments={"text": "hi"}),)),
             ModelTurn(content="done, the echo said hi"),
         ],
         executor,
@@ -191,11 +182,7 @@ def test_tool_call_dispatches_through_the_core_dispatcher():
     # The evidence is the dispatcher's own ONE serialization — its byte size
     # equals the tool message the model receives (the loop's invariant).
     assert monitor.evidence_bytes > 0
-    tool_message = [
-        message
-        for message in scripted.requests[1]["messages"]
-        if message.get("role") == "tool"
-    ][0]
+    tool_message = [message for message in scripted.requests[1]["messages"] if message.get("role") == "tool"][0]
     assert monitor.evidence_bytes == len(tool_message["content"].encode("utf-8"))
 
 
@@ -203,11 +190,7 @@ def test_approval_interception_pauses_with_the_reference_record():
     executor = _EchoExecutor(pause=True)
     inputs, _monitor, token, executor, _scripted = _inputs(
         [
-            ModelTurn(
-                tool_calls=(
-                    ToolCallRequest(call_id="call-1", name="echo", arguments={"text": "hi"}),
-                )
-            ),
+            ModelTurn(tool_calls=(ToolCallRequest(call_id="call-1", name="echo", arguments={"text": "hi"}),)),
             ModelTurn(content="never reached"),
         ],
         executor,
@@ -227,9 +210,7 @@ def test_cancellation_parity_with_the_reference_loop():
     pre-dispatch check — its removal makes this diverge)."""
     for runtime_class in (AgentLoop, pydantic_ai_driver.PydanticAiLoop):
         executor = _EchoExecutor()
-        inputs, _monitor, token, _executor, _scripted = _inputs(
-            [ModelTurn(content="never reached")], executor
-        )
+        inputs, _monitor, token, _executor, _scripted = _inputs([ModelTurn(content="never reached")], executor)
         token.cancel()
         with pytest.raises(asyncio.CancelledError):
             asyncio.run(runtime_class().run(inputs))

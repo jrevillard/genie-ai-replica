@@ -1518,3 +1518,32 @@ def test_a_run_whose_declared_fact_tool_settles_the_fact_keeps_its_answer(tmp_pa
     assert record.outcome == OUTCOME_ANSWERED
     verdict = next(event.payload for event in events if event.kind.value == "verdict")
     assert verdict["insufficient_evidence"] == {"required": False, "reasons": []}
+
+
+def test_two_same_tool_pending_calls_carry_their_own_keys(tmp_path):
+    """#2288: the resume's idempotency carry is PER CALL, not per tool
+    name. Two executing calls of the same tool in one pause mint two keys
+    (different arguments, one nonce); a carry keyed on the tool name
+    alone collapses them — the dict keeps the last — and both dispatches
+    ride ONE key: the second write deduped against the first, silently.
+    LATENT today (producers mint one pending call per pause), and the
+    collapse becomes live with the first multi-call producer."""
+    raw = _approval_continuation(pending_calls=(("book_slot", {"slot_id": "s1"}), ("book_slot", {"slot_id": "s2"})))
+    continuation = parse_continuation(raw, secret=PAUSE_SECRET)
+    [key_a, key_b] = [call.idempotency_key for call in continuation.pending_calls]
+    assert key_a != key_b  # the mint already derives per call
+
+    adapter = RecordingResumeAdapter()
+    model = ScriptedLoopModel((ModelTurn(content="both slots booked"), ModelTurn(content='{"verdict": "grounded"}')))
+    orchestrator, _ = _resume_orchestrator(model, tmp_path, adapter=adapter)
+
+    record = asyncio.run(
+        orchestrator.run(_resume(raw, [{"call_index": 0, "approve": True}, {"call_index": 1, "approve": True}]))
+    )
+
+    assert record.outcome == OUTCOME_ANSWERED
+    [call_a, call_b] = adapter.calls
+    assert call_a["arguments"] == {"slot_id": "s1"}
+    assert call_b["arguments"] == {"slot_id": "s2"}
+    assert call_a["meta"] == {"idempotency_key": key_a}
+    assert call_b["meta"] == {"idempotency_key": key_b}

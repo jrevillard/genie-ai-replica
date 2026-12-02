@@ -108,3 +108,71 @@ def test_names_are_normalized_to_a_virtual_posix_form():
     assert fs.ls() == ["notes/todo.md"]
     assert fs.read("notes/todo.md") == "x"
     assert fs.read("\\notes\\todo.md") == "x"
+
+
+def test_overwrite_at_the_state_limit_succeeds():
+    """The accounting subtracts the file being REPLACED: filling the state
+    to the cap and overwriting a same-size file is legal (a regression
+    that refuses every overwrite of a near-full state is invisible
+    otherwise)."""
+    fs = RunFilesystem(max_total_chars=10)
+    fs.write("a.md", "12345")
+    fs.write("b.md", "12345")
+    fs.write("a.md", "67890")
+    assert fs.read("a.md") == "67890"
+
+
+def test_overwrite_at_the_file_count_cap_succeeds():
+    """Replacing a file at the cap is legal — the cap bounds GROWTH, not
+    rewrites."""
+    fs = RunFilesystem(max_files=1)
+    fs.write("a.md", "first")
+    fs.write("a.md", "second")
+    assert fs.read("a.md") == "second"
+
+
+def test_normalize_refuses_the_empty_and_dot_names():
+    fs = RunFilesystem()
+    for raw in ("", ".", "/"):
+        with pytest.raises(ValueError):
+            fs.write(raw, "x")
+
+
+def test_normalize_refuses_a_bare_parent_walk():
+    """`a/..` clamps to the root per the docstring; a bare `..` names
+    nothing outside a root that does not exist — refused, not stored as a
+    file literally named `..`."""
+    fs = RunFilesystem()
+    with pytest.raises(ValueError):
+        fs.write("..", "x")
+    with pytest.raises(ValueError):
+        fs.read("..")
+
+
+def test_state_methods_return_the_canonical_name():
+    """The write/delete results echo the CANONICAL name — the model must
+    never be told a name that is not what `ls` shows."""
+    fs = RunFilesystem()
+    assert fs.write("/x/../y.md", "content") == "y.md"
+    assert fs.delete("y.md") == "y.md"
+
+
+def test_edit_refuses_an_ambiguous_old_text():
+    """The edit replaces ONE occurrence: an old_text that appears more
+    than once is ambiguous — refused, never a silent replace-all (the
+    tool's description promises one exact occurrence)."""
+    fs = RunFilesystem()
+    fs.write("doc.md", "aaa")
+    with pytest.raises(ValueError):
+        fs.edit("doc.md", "a", "b")
+    assert fs.read("doc.md") == "aaa"
+
+
+def test_glob_star_does_not_cross_directory_separators():
+    """POSIX glob semantics for real: `*` in ANY pattern segment stays
+    inside that segment (`notes/*.md` is not `notes/**` in disguise)."""
+    fs = RunFilesystem()
+    fs.write("notes/a/b.md", "x")
+    fs.write("notes/top.md", "y")
+    assert fs.glob("notes/*.md") == ["notes/top.md"]
+    assert fs.glob("notes/**/*.md") == ["notes/a/b.md", "notes/top.md"]

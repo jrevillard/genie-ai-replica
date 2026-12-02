@@ -16,8 +16,8 @@ a durable scratchpad is a separate decision, never an accident of this
 class.
 """
 
-import fnmatch
 import posixpath
+import re
 
 _DEFAULT_MAX_FILE_CHARS = 64_000
 _DEFAULT_MAX_TOTAL_CHARS = 512_000
@@ -30,13 +30,36 @@ def normalize_name(raw: str) -> str:
     Backslashes become slashes (a model's Windows habit must not create a
     second file), leading slashes drop (no root), dot segments resolve
     (``a/./b`` and ``a/x/../b`` are ``a/b``), a parent walk beyond the
-    virtual root clamps to it (``/../x`` is ``x``) and an empty result is
-    refused — a name that normalizes to nothing names nothing.
+    virtual root clamps to it (``/../x`` is ``x``) and a result that
+    names nothing (empty, ``.``) or escapes it (a bare ``..`` — there is
+    no outside to name) is refused.
     """
     cleaned = posixpath.normpath(raw.replace("\\", "/")).lstrip("/")
-    if not cleaned or cleaned == ".":
-        raise ValueError("a run-filesystem name must name something (got an empty path)")
+    if cleaned == ".." or not cleaned or cleaned == ".":
+        raise ValueError(f"a run-filesystem name must name a file inside the workspace (got {raw!r})")
     return cleaned
+
+
+def _glob_regex(pattern: str) -> re.Pattern:
+    """The glob pattern compiled with TRUE POSIX semantics: ``*`` and
+    ``?`` stay inside one path segment (fnmatch's ``*`` would cross
+    separators and make ``notes/*.md`` match ``notes/a/b.md``); ``**``
+    as a whole segment walks the tree, like every shell's globstar."""
+    parts = []
+    segments = pattern.split("/")
+    for index, segment in enumerate(segments):
+        if segment == "**":
+            # The globstar matches ZERO or more whole segments — `notes/**/*.md`
+            # is `notes`'s markdown anywhere below it, `notes/top.md` included.
+            # Its part carries its own trailing slash, so the assembly adds
+            # none here.
+            parts.append(r"(?:[^/]+/)*")
+        else:
+            escaped = re.escape(segment).replace(r"\*", r"[^/]*").replace(r"\?", r"[^/]")
+            parts.append(escaped)
+            if index < len(segments) - 1:
+                parts.append("/")
+    return re.compile("^" + "".join(parts) + "$")
 
 
 class RunFilesystem:
@@ -69,12 +92,16 @@ class RunFilesystem:
         if not replacing and len(self._files) >= self._max_files:
             raise ValueError(f"the run filesystem refuses {name!r}: the {self._max_files}-file state limit is reached")
 
-    def write(self, name: str, content: str) -> None:
+    def write(self, name: str, content: str) -> str:
+        """Store the content under the canonical name; returns the name
+        the file actually carries (the model is echoed the truth, never
+        the path it happened to spell)."""
         canonical = normalize_name(name)
         if not isinstance(content, str):
             raise ValueError(f"the run filesystem writes text only (got {type(content).__name__})")
         self._check_limits(canonical, content, replacing=canonical in self._files)
         self._files[canonical] = content
+        return canonical
 
     def read(self, name: str) -> str:
         return self._files[normalize_name(name)]
@@ -83,13 +110,8 @@ class RunFilesystem:
         return sorted(self._files)
 
     def glob(self, pattern: str) -> list[str]:
-        canonical = normalize_name(pattern)
-        if "/" not in canonical:
-            # POSIX glob semantics: a pattern with no directory part matches
-            # the ROOT's files only — it does not walk the tree (`*.md` is
-            # the root's markdown, not every markdown anywhere).
-            return sorted(name for name in self._files if "/" not in name and fnmatch.fnmatchcase(name, canonical))
-        return sorted(name for name in self._files if fnmatch.fnmatchcase(name, canonical))
+        matcher = _glob_regex(normalize_name(pattern))
+        return sorted(name for name in self._files if matcher.match(name))
 
     def grep(self, needle: str) -> list[tuple[str, str]]:
         if not needle:
@@ -101,12 +123,22 @@ class RunFilesystem:
             if needle in line
         ]
 
-    def delete(self, name: str) -> None:
-        del self._files[normalize_name(name)]
+    def delete(self, name: str) -> str:
+        canonical = normalize_name(name)
+        del self._files[canonical]
+        return canonical
 
-    def edit(self, name: str, old_text: str, new_text: str) -> None:
-        content = self.read(name)
-        if old_text not in content:
-            raise ValueError(f"the run filesystem refuses the edit: {old_text!r} is not in {name!r}")
-        self._check_limits(normalize_name(name), content.replace(old_text, new_text), replacing=True)
-        self._files[normalize_name(name)] = content.replace(old_text, new_text)
+    def edit(self, name: str, old_text: str, new_text: str) -> str:
+        canonical = normalize_name(name)
+        content = self._files[canonical]
+        if content.count(old_text) != 1:
+            # ONE occurrence, as the tool's own description promises: an
+            # ambiguous old text is refused, never a silent replace-all.
+            raise ValueError(
+                f"the run filesystem refuses the edit: {old_text!r} appears {content.count(old_text)} times "
+                f"in {name!r} (the edit replaces exactly one occurrence)"
+            )
+        replaced = content.replace(old_text, new_text, 1)
+        self._check_limits(canonical, replaced, replacing=True)
+        self._files[canonical] = replaced
+        return canonical

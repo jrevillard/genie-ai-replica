@@ -33,3 +33,22 @@ def unstated_anchor_counters(report: Any) -> list[str]:
         for key in ANCHOR_COUNTERS
         if not isinstance(report.get(key), int) or isinstance(report.get(key), bool)
     ]
+
+
+def stated_anchor_counters(report: Any) -> tuple[int, int]:
+    """The two counters, read only where the report STATES them.
+
+    Raises RuntimeError naming the unstated counters — the refusing readers
+    (the config A reference, the parity baseline) wrap it into their own
+    refusal vocabulary. A reader that must not refuse an older artifact
+    (E01's M-1 surface over a pre-contract capture) asks
+    :func:`unstated_anchor_counters` first and records the absence
+    explicitly instead of fabricating zeros.
+    """
+    unstated = unstated_anchor_counters(report)
+    if unstated:
+        raise RuntimeError(
+            f"the anchor report does not state {', '.join(unstated)} — a counter the report "
+            "does not state is not a measured zero"
+        )
+    return int(report["n_missed_traces"]), int(report["n_unmapped_chunk_keys"])

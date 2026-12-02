@@ -62,6 +62,10 @@ def _write(tmp_path, tools, version=1):
     return path
 
 
+@pytest.mark.skipif(
+    SHIPPED_CATALOG is None or not SHIPPED_CATALOG.exists(),
+    reason="the shipped tool catalog is absent from this checkout (component-only layout)",
+)
 def test_the_shipped_catalog_carries_the_document_and_scheduler_reads():
     shipped = json.loads(SHIPPED_CATALOG.read_text())
     assert shipped["version"] == 1
@@ -331,6 +335,10 @@ def test_a_server_scoped_entry_is_refused_while_no_mcp_source_is_deployed(tmp_pa
     assert catalog.entry("search_knowledge") is None
 
 
+@pytest.mark.skipif(
+    SHIPPED_CATALOG is None or not SHIPPED_CATALOG.exists(),
+    reason="the shipped tool catalog is absent from this checkout (component-only layout)",
+)
 def test_the_shipped_scheduler_reads_load_through_the_declared_mcp_source():
     """The shipped catalog's scheduler entries are server-scoped entries on
     the MCP source, and they load when the host declares that source the way

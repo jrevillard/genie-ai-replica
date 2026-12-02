@@ -13,21 +13,31 @@ import json
 from pathlib import Path
 
 import pytest
-from conftest import VENDORED_REGISTRY_PATH
+from conftest import REPO_ROOT, VENDORED_REGISTRY_PATH
 
 from preparation.registry import LanguageRegistry
 
 VENDORED = Path(VENDORED_REGISTRY_PATH)
+# The backend source the vendored copy mirrors (a sibling component,
+# resolved under the discovered root; absent from a component-only
+# checkout — that one test skips, #2309).
 BACKEND_SOURCE = (
-    Path(__file__).resolve().parents[2]
+    REPO_ROOT
+    / "components"
     / "gov-chat-backend"
     / "services"
     / "translation"
     / "language-maps"
     / "language-registry.json"
+    if REPO_ROOT is not None
+    else None
 )
 
 
+@pytest.mark.skipif(
+    BACKEND_SOURCE is None or not BACKEND_SOURCE.exists(),
+    reason="the backend registry source is absent from this checkout (component-only layout)",
+)
 def test_the_vendored_copy_is_byte_identical_to_the_backend_source():
     """A static repository check: both files must exist and be identical.
 

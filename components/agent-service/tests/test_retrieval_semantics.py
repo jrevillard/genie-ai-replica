@@ -14,6 +14,7 @@ import threading
 from pathlib import Path
 
 import pytest
+from conftest import BASELINES_FIXTURES
 
 from capabilities.adapters.arango_retrieval import (
     ArangoRetrievalAdapter,
@@ -24,7 +25,14 @@ from capabilities.adapters.arango_retrieval import (
 )
 from capabilities.adapters.env_config import ArangoConfig, HybridConfig
 
-FIXTURES = Path(__file__).resolve().parents[3] / "docs" / "baselines" / "v02-opea-query-path-contract.fixtures.json"
+FIXTURES = BASELINES_FIXTURES
+
+# The recorded contract IS this suite's subject: a checkout without the
+# baselines file skips whole (#2309).
+pytestmark = pytest.mark.skipif(
+    FIXTURES is None or not FIXTURES.exists(),
+    reason="the baselines fixtures are absent from this checkout (component-only layout)",
+)
 
 
 def fixtures():

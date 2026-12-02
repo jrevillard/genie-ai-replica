@@ -768,7 +768,29 @@ def orchestrator_config(**overrides) -> OrchestratorConfig:
 
 # The shipped deployment file, resolved from THIS directory (parents: tests,
 # agent-service, components, the repository root).
-SHIPPED_CATALOG = Path(__file__).resolve().parents[3] / "configs" / "agent" / "tool-catalog.json"
+def _discover_repo_root(component_root: Path) -> Path | None:
+    """The repository root, found by walking UP from the component root to
+    the layout marker — the ancestor whose ``components/agent-service`` IS
+    this component (#2309: never a fixed parent count, which only fits one
+    tree depth). A component-only checkout has no marker and finds no
+    root; the out-of-component peers resolve to ``None`` and the suites
+    that read them skip."""
+    for ancestor in component_root.parents:
+        if ancestor / "components" / "agent-service" == component_root:
+            return ancestor
+    return None
+
+
+REPO_ROOT = _discover_repo_root(Path(__file__).resolve().parents[1])
+
+SHIPPED_CATALOG = REPO_ROOT / "configs" / "agent" / "tool-catalog.json" if REPO_ROOT is not None else None
+
+# The baselines fixture file the recorded-contract suites read (the docs
+# tree, a repository peer). A component-only checkout has none; the suites
+# that read it skip on their own guard.
+BASELINES_FIXTURES = (
+    REPO_ROOT / "docs" / "baselines" / "v02-opea-query-path-contract.fixtures.json" if REPO_ROOT is not None else None
+)
 
 
 def document_registry(port, context, budget=None, **wiring):
@@ -814,14 +836,16 @@ def fake_port() -> AgentFakePort:
 # assembly suite both boot the same subprocess; the mock component's own
 # suite keeps its copy — separate component, separate CI lane) ----------
 
-COMPONENT_DIR = Path(__file__).resolve().parents[2] / "mock-scheduler"
-SERVER_PATH = COMPONENT_DIR / "server.py"
+COMPONENT_DIR = REPO_ROOT / "components" / "mock-scheduler" if REPO_ROOT is not None else None
+SERVER_PATH = COMPONENT_DIR / "server.py" if COMPONENT_DIR is not None else None
 
 
 @pytest.fixture()
 def scheduler_server():
     """The scheduler mock as a subprocess on a free port, readiness bounded,
     teardown unconditional — the mock's own wire fixture."""
+    if SERVER_PATH is None or not SERVER_PATH.is_file():
+        pytest.skip("the mock-scheduler component is absent from this checkout (component-only layout)")
     with socket.socket() as picker:
         picker.bind(("127.0.0.1", 0))
         port = picker.getsockname()[1]

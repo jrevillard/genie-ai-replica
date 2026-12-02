@@ -49,6 +49,14 @@ from tool_catalog import DeclaredSource, build_tool_source_factory, load_catalog
 CONTEXT = {"user_id": "u-1", "authorized_graph_names": ["GRAPH"]}
 BODY = {"question": "How are complaints handled?", "deadline_ms": 5000, "context": CONTEXT, "language": "fr"}
 
+# The app under test assembles over the SHIPPED tool catalog (a repository
+# peer, resolved by the conftest's layout discovery): a component-only
+# checkout has no catalog, and the whole file skips (#2309).
+pytestmark = pytest.mark.skipif(
+    SHIPPED_CATALOG is None or not SHIPPED_CATALOG.exists(),
+    reason="the shipped tool catalog is absent from this checkout (component-only layout)",
+)
+
 
 def _runtime(model, tmp_path):
     """The app under test assembled over fakes: _RUNTIME carries the

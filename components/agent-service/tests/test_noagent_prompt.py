@@ -13,7 +13,9 @@ truncated).
 
 import asyncio
 import dataclasses
-from pathlib import Path
+
+import pytest
+from conftest import REPO_ROOT
 
 from noagent.config import NoAgentConfig
 from noagent.prompt import (
@@ -29,7 +31,10 @@ from noagent.prompt import (
     truncate_history,
 )
 
-DEPLOYED_CHATQNA = Path(__file__).resolve().parents[3] / "genie-ai-overlay" / "chatqna" / "genieai_chatqna.py"
+# The deployed chatqna module the prompt-byte contract reads (the OPEA
+# overlay, a repository peer): resolved under the discovered root, and
+# absent from a component-only checkout — that one test skips (#2309).
+DEPLOYED_CHATQNA = REPO_ROOT / "genie-ai-overlay" / "chatqna" / "genieai_chatqna.py" if REPO_ROOT is not None else None
 
 
 def _config(**overrides) -> NoAgentConfig:
@@ -56,6 +61,10 @@ def test_system_prompt_default_and_override():
     assert system_prompt(_config(system_prompt_override="Custom."), None) == "Custom."
 
 
+@pytest.mark.skipif(
+    DEPLOYED_CHATQNA is None or not DEPLOYED_CHATQNA.exists(),
+    reason="the deployed chatqna source is absent from this checkout (component-only layout)",
+)
 def test_prompt_strings_match_the_deployed_source():
     """The prompt-byte contract, enforced at the strongest boundary: config
     B is a behavioral-equivalence instrument, so its three deployed strings

@@ -11,6 +11,7 @@ import json
 import re
 from functools import partial
 
+import pytest
 from conftest import (
     SHIPPED_CATALOG,
     FakeConceptSource,
@@ -211,6 +212,8 @@ class _IdentityModel(ScriptedLoopModel):
 
 
 def _orchestrator_with(model, port, tmp_path):
+    if SHIPPED_CATALOG is None or not SHIPPED_CATALOG.exists():
+        pytest.skip("the shipped tool catalog is absent from this checkout (component-only layout)")
     catalog = load_catalog(
         SHIPPED_CATALOG,
         served_names={DocumentToolSource.source_id: DocumentToolSource.served_tool_names},

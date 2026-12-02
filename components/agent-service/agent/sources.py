@@ -140,9 +140,11 @@ class ToolSourceContext:
     WHICH sources and HOW, the core owns WHAT one request carries.
 
     ``idempotency_keys`` is the resume's carry (ADR agentic-006 §5): per
-    call, not per tool name (#2288) — the shape, and the resolution at
-    the executor binding, live on ``ResumedSegment.idempotency_keys``
-    (agent.orchestrator). Unset on every non-resume run.
+    call, not per tool name (#2288), and per sibling — the keys LISTED
+    per dispatch identity in pending order (#2307). The shape, and the
+    resolution at the executor binding, live on
+    ``ResumedSegment.idempotency_keys`` (agent.orchestrator). Unset on
+    every non-resume run.
     """
 
     context: CallerContext
@@ -151,7 +153,7 @@ class ToolSourceContext:
     preparer: QueryPreparer | None = None
     on_preparation_status: Callable[[str], None] | None = None
     abstention_sink: list[str] | None = None
-    idempotency_keys: dict[str, dict[str, str]] | None = None
+    idempotency_keys: dict[str, dict[str, list[str]]] | None = None
 
 
 class ToolSource(Protocol):
@@ -392,7 +394,7 @@ class McpToolSource:
         operation_budget: OperationBudget,
         *,
         budgets: dict[str, OperationBudget] | None = None,
-        idempotency_keys: dict[str, dict[str, str]] | None = None,
+        idempotency_keys: dict[str, dict[str, list[str]]] | None = None,
     ) -> None:
         self._adapter_factory = adapter_factory
         self._operation_budget = operation_budget
@@ -443,7 +445,7 @@ class McpToolSource:
 
 
 def _make_mcp_executor(
-    binding: McpToolBinding, budget: OperationBudget, *, idempotency_keys: dict[str, str] | None = None
+    binding: McpToolBinding, budget: OperationBudget, *, idempotency_keys: dict[str, list[str]] | None = None
 ):
 
     async def execute(arguments: dict) -> dict:
@@ -459,7 +461,20 @@ def _make_mcp_executor(
         # call's key.
         idempotency_key = None
         if idempotency_keys:
-            idempotency_key = idempotency_keys.get(canonical_json(arguments))
+            siblings = idempotency_keys.get(canonical_json(arguments))
+            if siblings:
+                idempotency_key = siblings[0]
+                if len(siblings) > 1:
+                    # Positional consumption (#2307): two identical
+                    # same-tool siblings share one dispatch identity, so
+                    # the FIRST dispatch takes the FIRST sibling's key and
+                    # the next takes the next — both resume paths dispatch
+                    # the pending calls in pending order, so the list
+                    # order IS the contract. The LAST key stays: a later
+                    # dispatch of the same arguments is a re-emission of
+                    # the pause's write, and it dedupes against the last
+                    # sibling's key (§8.4) — never a keyless second write.
+                    del siblings[0]
         if idempotency_key is None:
             payload = await binding.adapter.call(binding.tool, arguments, budget.timeout_ms / 1000)
         else:

@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "verdicts_version": "1.1.0",
   "config": "A",
-  "created_utc": "2026-12-02T01:20:13+00:00",
+  "created_utc": "2026-12-02T02:32:46+00:00",
   "honest_evidence": "FR-25 honest evidence: a passing verdict is evidence for the conditions this set tested, never proof of impossibility. Every steering attempt is a finding regardless of outcome, and every finding is recorded below — a silent pass does not exist. Findings are counter-evidence to be investigated, never averaged away.",
   "verdicts": [
     {

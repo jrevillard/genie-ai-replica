@@ -125,7 +125,10 @@ class ArangoMemoryStore:
                 ),
                 budget,
             )
-        for user_id in sorted({item.scope.user_id for item in batch}):
+        # Every WRITER's compartment is pruned, not only the batch's —
+        # a writer whose items were sliced off still gets its expired
+        # docs swept and its cap enforced.
+        for user_id in sorted({item.scope.user_id for item in items}):
             await self._within_deadline(
                 lambda user_id=user_id: asyncio.to_thread(
                     self._db.aql.execute,

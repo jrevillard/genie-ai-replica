@@ -14,7 +14,7 @@ import threading
 from pathlib import Path
 
 import pytest
-from conftest import assert_module_aql_fakes_faithful
+from conftest import FakeMemoryStore, assert_module_aql_fakes_faithful
 
 from capabilities.adapters.memory import ArangoMemoryStore
 from capabilities.contract import OperationBudget
@@ -332,8 +332,6 @@ def test_the_composition_root_wires_the_store_into_the_orchestrator(monkeypatch,
     monkeypatch.setenv("AGENT_TOOL_CATALOG_PATH", str(catalog_path))
     monkeypatch.setattr(app_module, "_RUNTIME", None)
     monkeypatch.setattr(app_module, "_MCP_DISCOVERY", {})
-
-    from conftest import FakeMemoryStore
 
     store = FakeMemoryStore()
     fake_adapters = type(

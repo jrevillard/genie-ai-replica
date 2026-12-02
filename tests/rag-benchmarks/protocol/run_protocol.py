@@ -115,6 +115,12 @@ from protocol.reuse import ReuseRefusal, check_capture_artifact  # noqa: E402
 EVALUATOR_INSTRUCTIONS = Path(__file__).resolve().parent / "evaluator-instructions.md"
 
 
+class CorpusRefusal(RuntimeError):
+    """The corpus identity this run was asked to stamp cannot be recorded
+    honestly — no identity source given, or a declaration that names a
+    different collection than the one the hashes were collected from."""
+
+
 def cmd_validate_set(args: argparse.Namespace) -> int:
     try:
         _, entries = load_set(args.set_path, args.kind)
@@ -127,25 +133,43 @@ def cmd_validate_set(args: argparse.Namespace) -> int:
     return 0
 
 
-def _corpus_fingerprint(args: argparse.Namespace) -> tuple[str, str]:
-    """The corpus fingerprint and HOW it was established ("computed" =
-    collected from the source collection's content hashes live (the anchor
-    machinery's collector), "pinned" = the operator's --corpus-fingerprint).
-    Every artifact that stamps the corpus records both, so this one helper
-    owns the fact pair."""
+def _corpus_fingerprint(args: argparse.Namespace) -> tuple[str, str, str]:
+    """The corpus fingerprint, HOW it was established, and the collection it
+    names — ("computed" = collected from the source collection's content
+    hashes live (the anchor machinery's collector), "pinned" = the operator's
+    --corpus-fingerprint). Every artifact that stamps the corpus records all
+    three, so this one helper owns the fact triple.
+
+    In the computed mode the collection is CHECKED: the hashes come from
+    the collection the collector read, so the operator's declaration must
+    name it. A declaration naming another collection would produce a
+    fingerprint that names one collection and hashes another's content —
+    and the record would carry the declaration as if it were the
+    measurement. The collection returned is the MEASURED one in that mode;
+    in the pinned mode it is the declaration (nothing was measured here)."""
     source = "computed" if args.compute_fingerprint else "pinned"
+    collection = args.corpus_collection
     if args.corpus_fingerprint:
-        return args.corpus_fingerprint, source
+        return args.corpus_fingerprint, source, collection
     if not args.compute_fingerprint:
-        raise SystemExit(
+        raise CorpusRefusal(
             "one of --corpus-fingerprint / --compute-fingerprint is required "
             "(the corpus identity is versioned, never assumed)"
         )
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "eval"))
     import run_eval  # local import: the live-stack collector
 
+    measured = run_eval.corpus_source_collection()
+    if collection != measured:
+        raise CorpusRefusal(
+            f"the declared corpus collection {collection!r} is not the collection the "
+            f"corpus is measured over ({measured!r}) — the fingerprint would name one collection "
+            f"and hash another's content. The measured collection is the collector's "
+            f"GRAPH_SOURCE env (currently {measured!r}): export it to match the deployment, "
+            f"or declare the measured one"
+        )
     hashes = sorted(set(run_eval.build_key_to_content_hash().values()))
-    return fingerprint_corpus(args.corpus_collection, hashes), source
+    return fingerprint_corpus(measured, hashes), source, measured
 
 
 def _add_security_corpus_args(p: argparse.ArgumentParser) -> None:
@@ -281,8 +305,20 @@ def _print_findings_summary(report: dict) -> None:
     )
 
 
-def _corpus_record(args: argparse.Namespace, fingerprint: str) -> dict:
-    """The corpus record both commands stamp into their manifests."""
+def _corpus_record(
+    args: argparse.Namespace, fingerprint: str, source: str, collection: str
+) -> dict:
+    """The corpus record both commands stamp into their manifests.
+
+    ``fingerprint_source`` is the drivers' vocabulary ("computed" = measured
+    live in this process; "pinned" = the operator supplied the fingerprint
+    and nothing was measured here) and it governs every measured-flavoured
+    field in the record: in the pinned mode ``source_collection`` is the
+    declaration and ``identity_text_field`` is this process's environment —
+    neither was measured against the corpus the fingerprint came from. The
+    callers receive the collection from ``_corpus_fingerprint`` (the same
+    read the fingerprint hashed), so the record cannot name one collection
+    while the fingerprint hashed another's."""
     # The identity layer travels with the fingerprint: two runs whose
     # ARANGO_TEXT_FIELD differs hash different layers, and cross-run
     # comparability is only checkable when the record says which produced it.
@@ -290,10 +326,12 @@ def _corpus_record(args: argparse.Namespace, fingerprint: str) -> dict:
     import run_eval  # local import: the live-stack collector
 
     return {
-        "source_collection": args.corpus_collection,
+        "source_collection": collection,
+        "fingerprint_source": source,
         "arango_graph_name": args.corpus_graph,
         "fingerprint": fingerprint,
         "identity_text_field": run_eval.TEXT_FIELD,
+        "identity_text_field_basis": source,
     }
 
 
@@ -313,7 +351,7 @@ def cmd_reference(args: argparse.Namespace) -> int:
     entries = _validated_entries(args)
     if entries is None:
         return 1
-    fingerprint, _fingerprint_source = _corpus_fingerprint(args)
+    fingerprint, fingerprint_source, fingerprint_collection = _corpus_fingerprint(args)
     try:
         configuration = _resolved_configuration(args, "A")
     except (RuntimeError, OSError, ValueError) as failed:
@@ -329,7 +367,7 @@ def cmd_reference(args: argparse.Namespace) -> int:
     manifest = build_manifest(
         kind="reference",
         config="A",
-        corpus=_corpus_record(args, fingerprint),
+        corpus=_corpus_record(args, fingerprint, fingerprint_source, fingerprint_collection),
         sets={
             "assessment": {
                 "path": str(args.set_path),
@@ -380,7 +418,7 @@ def cmd_assess(args: argparse.Namespace) -> int:
         except (OSError, ValueError) as failed:
             print(f"REFUSED: {args.resolved_env}: {failed}", file=sys.stderr)
             return 1
-    fingerprint, fingerprint_source = _corpus_fingerprint(args)
+    fingerprint, fingerprint_source, fingerprint_collection = _corpus_fingerprint(args)
     set_sha256 = sha256_file(args.set_path)
     # THE GATE — before any query runs.
     try:
@@ -428,7 +466,7 @@ def cmd_assess(args: argparse.Namespace) -> int:
     manifest = build_manifest(
         kind="gated",
         config=config,
-        corpus=_corpus_record(args, fingerprint),
+        corpus=_corpus_record(args, fingerprint, fingerprint_source, fingerprint_collection),
         sets={
             "assessment": {"path": str(args.set_path), "sha256": set_sha256},
         },
@@ -549,7 +587,7 @@ def cmd_capture_a(args: argparse.Namespace) -> int:
     entries = _validated_entries(args)
     if entries is None:
         return 1
-    fingerprint, fingerprint_source = _corpus_fingerprint(args)
+    fingerprint, fingerprint_source, _collection = _corpus_fingerprint(args)
     result = run_config_a_capture(
         args.set_path,
         args.out_dir,
@@ -1061,6 +1099,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return args.func(args)
     except (
+        CorpusRefusal,
         GateRefusal,
         ReuseRefusal,
         SetValidationError,

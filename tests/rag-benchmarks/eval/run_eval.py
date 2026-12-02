@@ -110,6 +110,21 @@ TRACE_FLUSH_WAIT = float(os.getenv("TRACE_FLUSH_WAIT", "5"))
 TRACE_FETCH_TIMEOUT = float(os.getenv("TRACE_FETCH_TIMEOUT", "120"))
 
 
+def corpus_source_collection() -> str:
+    """The collection the corpus is measured over.
+
+    The one home of that name WITHIN this module: the collector reads it,
+    and every caller here that must NAME the measured collection asks it
+    here — a caller that re-derived the name could check a declaration
+    against a DIFFERENT collection than the one that was read, and the
+    corpus identity would name one collection while hashing another's
+    content. (The standalone gold-annotation tools — dump_chunks /
+    match_gold_chunks — keep their own --graph-source flags: they annotate
+    gold, they do not measure identity.)
+    """
+    return GRAPH_SOURCE
+
+
 # --- chatqna container resolution (F1) --------------------------------------
 # A `docker service update` rotates the chatqna container (new replica
 # suffix), so the module-level CHATQNA_CONTAINER goes stale mid-run and
@@ -439,7 +454,7 @@ def build_hash_to_text() -> dict[str, str]:
     A chunk without served text refuses the build (the silent drop would
     surface as empty contexts with no error anywhere).
     """
-    rows = source_chunks(GRAPH_SOURCE, "text")
+    rows = source_chunks(corpus_source_collection(), "text")
     missing = [r["key"] for r in rows if not r.get("text")]
     if missing:
         raise SystemExit(
@@ -464,10 +479,10 @@ def build_key_to_content_hash() -> dict[str, str]:
     Legacy corpora predating the chunk_text write: pin
     ARANGO_TEXT_FIELD=text for this run.
     """
-    rows = source_chunks(GRAPH_SOURCE, TEXT_FIELD)
+    rows = source_chunks(corpus_source_collection(), TEXT_FIELD)
     if not rows:
         raise SystemExit(
-            f"the source collection {GRAPH_SOURCE!r} is empty — an empty map silently "
+            f"the source collection {corpus_source_collection()!r} is empty — an empty map silently "
             "scores recall 0.0 on every gold entry. Check GRAPH_SOURCE and the corpus."
         )
     missing = [r["key"] for r in rows if not r.get("text")]

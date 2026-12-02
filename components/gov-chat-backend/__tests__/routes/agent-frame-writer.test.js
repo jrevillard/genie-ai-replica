@@ -2361,11 +2361,7 @@ describe('POST /api/queries/stream — the step projection (S5)', () => {
       headers: {},
       data: seamStream([
         envelope('run_started', { question: 'q' }, { seq: 0 }),
-        envelope(
-          'step_started',
-          { step: 'draft', plan: 'worker', owner: 'task:worker', depth: 1 },
-          { seq: 1 }
-        ),
+        envelope('step_started', { step: 'draft', plan: 'worker', owner: 'task:worker', depth: 1 }, { seq: 1 }),
         envelope(
           'step_finished',
           { step: 'draft', status: 'finished', plan: 'worker', owner: 'task:worker', depth: 1 },

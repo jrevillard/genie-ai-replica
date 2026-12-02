@@ -161,7 +161,10 @@ replica today would silently double the pool.
 declared in every deployment channel, so an operator sizes the lane where
 the lane is configured (`AGENT_LANE_SLOTS` the slot count,
 `AGENT_LANE_LOCK_PATH` the base path the slot files live under — slot 0
-keeps the base name, slot `i` adds `.i`).
+keeps the base name, slot `i` adds `.i`). Values below `1` are clamped up
+to `1` by the code — `AGENT_LANE_SLOTS=0` does NOT take the lane offline;
+a deployment that wants no runs scales the agent-service itself (drop the
+`agent` profile / set the replicas gate to `0`).
 
 Two rules follow, and both are measured:
 

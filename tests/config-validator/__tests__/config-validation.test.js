@@ -2496,6 +2496,20 @@ describe('the compose service blocks declare each variable once (#2272)', () => 
     }
     expect(problems).toEqual([]);
   });
+
+  test('env.j2 renders no key twice outside the profile guards (#2272, ansible edition)', () => {
+    // env.j2 is one flat .env render, so a duplicated KEY there shadows
+    // identically to the compose rows above — but the template's GPU
+    // profiles legitimately render the same key on MUTUALLY EXCLUSIVE
+    // branches ({% if %} guards), and the parser marks those conditional.
+    // The gate flags only UNconditional duplicates: two plain rows for one
+    // key are a shadow on every render, exactly the #2272 mistake class.
+    const vars = parseAnsibleEnvVars(fs.readFileSync(ENV_TEMPLATE_FILE, 'utf-8'));
+    const problems = Object.entries(vars)
+      .filter(([name, entry]) => entry.count > 1 && !entry.conditional)
+      .map(([name, entry]) => `env.j2: ${name} is rendered ${entry.count}x (last-wins shadow)`);
+    expect(problems).toEqual([]);
+  });
 });
 
 // Section of the CI file from a top-level key to the next one. The boundary

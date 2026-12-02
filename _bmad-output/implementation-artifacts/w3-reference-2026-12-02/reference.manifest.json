@@ -4,7 +4,7 @@
   "protocol_version": "1.0.0",
   "kind": "reference",
   "config": "A",
-  "created_utc": "2026-12-02T01:20:13+00:00",
+  "created_utc": "2026-12-02T02:32:46+00:00",
   "corpus": {
     "source_collection": "GRAPH_SOURCE",
     "arango_graph_name": "GRAPH",
@@ -14,7 +14,7 @@
   "sets": {
     "assessment": {
       "path": "/home/jerome/git_projects/ITU/genie-ai/.claude/worktrees/agentic-close/_bmad-output/implementation-artifacts/assessment-set-v2-2026-12-01/assessment-set-v2.json",
-      "sha256": "c37d2f2dba4477adef240b848aa20d28baad36a5acdee3445e17a7d88d45be5b"
+      "sha256": "a37d165960d3bda8f34deea1109ffb2449cb44b7048093fe5972a99ecc99d5bd"
     }
   },
   "configuration": {

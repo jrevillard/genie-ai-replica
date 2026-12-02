@@ -30,6 +30,11 @@ from pathlib import Path
 
 COMPONENT_DIR = Path(__file__).resolve().parents[1]
 
+# The subprocess bound sits UNDER the shipped suite timeout on purpose
+# (the pin's named diagnosis must stay reachable when the mechanism
+# breaks) — the settings pin below enforces the ordering.
+OUTER_BOUND = 50
+
 # The wedge, as the awaited-persist defect shapes it: a gate that never
 # opens, awaited under asyncio.run — the run never returns. The file
 # imports nothing from the component (the subprocess runs hermetic, with
@@ -59,12 +64,13 @@ def _shipped_settings() -> tuple[int, str]:
 
 
 def test_the_shipped_config_declares_a_generous_per_test_timeout():
-    """The ini carries the timeout AND the method: the observed slowest
-    test is ~1.2 s (the mock-scheduler subprocess boots), so a 30 s floor
-    is ~25x headroom for CI variance — and a wedge still costs one clean
-    red minute instead of a hung job."""
+    """The ini carries the timeout AND the method, and the ordering that
+    keeps the mechanism pin's own diagnosis reachable: the suite timeout
+    must exceed the subprocess bound. The observed slowest test is ~1.2 s
+    (the mock-scheduler subprocess boots), so 60 s is ~50x headroom for
+    CI variance — and a wedge still costs one clean red minute."""
     timeout, method = _shipped_settings()
-    assert timeout >= 30
+    assert timeout > OUTER_BOUND
     assert method == "signal"
 
 
@@ -94,7 +100,7 @@ def test_a_wedged_await_fails_red_naming_the_wait_not_hanging(tmp_path):
             ],
             capture_output=True,
             text=True,
-            timeout=50,
+            timeout=OUTER_BOUND,
             cwd=str(tmp_path),
         )
     except subprocess.TimeoutExpired as expired:

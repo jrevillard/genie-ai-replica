@@ -164,8 +164,21 @@ class OrchestratorConfig:
     the store itself is dark until the deployment builds one (the
     presence knob lives on the adapter's wiring).
     ``memory_item_max_bytes`` (``AGENT_MEMORY_ITEM_MAX_BYTES`` 1024)
-    bounds one extracted episodic item's text.
+    bounds one extracted episodic item's text, and
+    ``memory_timeout_ms`` (``AGENT_MEMORY_TIMEOUT_MS`` 2000) is the
+    memory leg's OWN deadline — recall and write run under it, not under
+    the tool budget: a slow-but-living store must not hold the answer's
+    stream open, and the leg fails soft anyway.
     """
+
+    def memory_budget(self) -> OperationBudget:
+        """The memory leg's budget: the memory timeout over the same
+        result-count and result-byte vocabulary the tools run under."""
+        return OperationBudget(
+            timeout_ms=self.memory_timeout_ms,
+            max_results=self.operation_budget.max_results,
+            max_result_bytes=self.operation_budget.max_result_bytes,
+        )
 
     max_steps: int
     max_model_calls: int
@@ -184,6 +197,7 @@ class OrchestratorConfig:
     memory_recall_limit: int = 10
     memory_block_max_bytes: int = 4096
     memory_item_max_bytes: int = 1024
+    memory_timeout_ms: int = 2000
 
     @classmethod
     def load(cls, env=None) -> "OrchestratorConfig":
@@ -230,6 +244,7 @@ class OrchestratorConfig:
         memory_recall_limit = tolerant_positive_int(source, "AGENT_MEMORY_RECALL_LIMIT", 10)
         memory_block_max_bytes = tolerant_positive_int(source, "AGENT_MEMORY_BLOCK_MAX_BYTES", 4096)
         memory_item_max_bytes = tolerant_positive_int(source, "AGENT_MEMORY_ITEM_MAX_BYTES", 1024)
+        memory_timeout_ms = tolerant_positive_int(source, "AGENT_MEMORY_TIMEOUT_MS", 2000)
         return cls(
             max_steps=max_steps,
             max_model_calls=max_model_calls,
@@ -250,6 +265,7 @@ class OrchestratorConfig:
             memory_recall_limit=memory_recall_limit,
             memory_block_max_bytes=memory_block_max_bytes,
             memory_item_max_bytes=memory_item_max_bytes,
+            memory_timeout_ms=memory_timeout_ms,
         )
 
     def budget_for(self, deadline_ms: int) -> RunBudget:
@@ -822,7 +838,7 @@ class RequestOrchestrator:
                     context=request.context,
                     recall_limit=self._config.memory_recall_limit,
                     block_max_bytes=self._config.memory_block_max_bytes,
-                    budget=self._config.operation_budget,
+                    budget=self._config.memory_budget(),
                     verifier=verifier,
                     monitor=monitor,
                 )
@@ -1002,7 +1018,7 @@ class RequestOrchestrator:
                         item_max_bytes=self._config.memory_item_max_bytes,
                     ),
                 ),
-                self._config.operation_budget,
+                self._config.memory_budget(),
             )
         return usage
 

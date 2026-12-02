@@ -10,9 +10,9 @@ the assert red.
 """
 
 import asyncio
+import threading
 from pathlib import Path
 
-import pytest
 from conftest import assert_module_aql_fakes_faithful
 
 from capabilities.adapters.memory import ArangoMemoryStore
@@ -36,16 +36,67 @@ class FakeAql:
         self.queries.append((query, bind_vars))
         if "INSERT" in query:
             return None
-        if "RETURN x._id" in query:
-            return [f"agentMemories/{index}" for index in range((bind_vars or {}).get("cap", 0))]
         if "REMOVE" in query:
             return None
-        return list(self.rows)
+        # The rows object is returned AS IS — a lazy cursor double stays
+        # lazy, so the store's materialization choice is what the pin sees.
+        return self.rows
+
+
+class FakeCollection:
+    """The collection double: reports no TTL index until one is added."""
+
+    def __init__(self):
+        self.added_indexes: list[dict] = []
+
+    def indexes(self):
+        return list(self.added_indexes)
+
+    def add_ttl_index(self, field=None, expireAfter=None):
+        self.added_indexes.append({"type": "ttl", "fields": [field], "expireAfter": expireAfter})
+        return {"id": "idx1"}
 
 
 class FakeDb:
+    """The db double: the aql surface plus the collection-admin surface
+    the store's bootstrap uses."""
+
     def __init__(self, rows=None):
         self.aql = FakeAql(rows)
+        self._collection = FakeCollection()
+        self.calls: list[str] = []
+        self._exists = False
+
+    def has_collection(self, name):
+        self.calls.append(f"has_collection:{name}")
+        return self._exists
+
+    def create_collection(self, name):
+        self.calls.append(f"create_collection:{name}")
+        self._exists = True
+        return self._collection
+
+    def collection(self, name):
+        self.calls.append(f"collection:{name}")
+        return self._collection
+
+
+class LazyRows:
+    """A cursor double that materializes lazily — each row read records
+    the thread that read it (the pagination defect's detector)."""
+
+    def __init__(self, rows):
+        self._rows = list(rows)
+        self.read_threads: list[int] = []
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if not self._rows:
+            raise StopIteration
+        self.read_threads.append(threading.get_ident())
+        return self._rows.pop(0)
 
 
 def _item(user_id="u-1", repos=(), run_id="run-1", text="Answered run run-1: 1 steps, 0 tool calls, 0 citations."):
@@ -71,6 +122,22 @@ def _row(**overrides):
 
 
 # ---------------------------------------------------------------------
+# The bootstrap: the store owns its collection and its TTL index
+# ---------------------------------------------------------------------
+
+
+def test_the_store_ensures_its_collection_and_ttl_index_exactly_once():
+    db = FakeDb()
+    store = ArangoMemoryStore(db, ttl_s=604800, max_per_scope=100, now=lambda: 1000.0)
+    asyncio.run(store.recall("u-1", 10, _BUDGET))
+    asyncio.run(store.recall("u-1", 10, _BUDGET))
+    assert db.calls.count("has_collection:agentMemories") == 1
+    assert "create_collection:agentMemories" in db.calls
+    assert "collection:agentMemories" in db.calls
+    assert db._collection.added_indexes == [{"type": "ttl", "fields": ["expires_at"], "expireAfter": 0}]
+
+
+# ---------------------------------------------------------------------
 # The write side
 # ---------------------------------------------------------------------
 
@@ -89,23 +156,20 @@ def test_write_persists_the_item_with_its_expiry():
     assert bind["doc"]["expires_at"] == 1000.0 + 604800
 
 
-def test_write_prunes_expired_and_caps_the_scope():
+def test_write_prunes_expired_and_caps_the_scope_in_one_statement():
+    # ONE prune statement per writer: the keep list and the REMOVE run
+    # under the query's own snapshot, so a concurrent insert cannot fall
+    # into the window between "read the keep list" and "delete the rest".
     db = FakeDb()
     store = ArangoMemoryStore(db, ttl_s=604800, max_per_scope=7, now=lambda: 1000.0)
     asyncio.run(store.write((_item(),), _BUDGET))
-    keep_queries = [(query, bind) for query, bind in db.aql.queries if "RETURN x._id" in query]
     prune_queries = [(query, bind) for query, bind in db.aql.queries if "REMOVE" in query]
-    assert len(keep_queries) == 1 and len(prune_queries) == 1
-    _query, keep_bind = keep_queries[0]
-    assert keep_bind == {"user_id": "u-1", "cap": 7}
-    _query, prune_bind = prune_queries[0]
-    assert prune_bind["user_id"] == "u-1"
-    assert prune_bind["now"] == 1000.0
-    # The keep list the prune query receives is the keep query's answer —
-    # the newest `cap` ids survive, everything else (and the expired) goes.
-    assert prune_bind["keep"] == [f"agentMemories/{index}" for index in range(7)]
-    assert "d.expires_at <= @now" in prune_queries[0][0]
-    assert "d._id NOT IN @keep" in prune_queries[0][0]
+    assert len(prune_queries) == 1
+    query, bind = prune_queries[0]
+    assert "LIMIT @cap RETURN x._id" in query
+    assert "d.expires_at <= @now" in query
+    assert "d._id NOT IN keep" in query
+    assert bind == {"user_id": "u-1", "cap": 7, "now": 1000.0}
 
 
 def test_write_respects_the_budget_result_count():
@@ -133,7 +197,22 @@ def test_recall_returns_only_the_callers_newest_unexpired_items():
     assert "d.expires_at > @now" in query
     assert "SORT d.created_at DESC" in query
     assert bind["user_id"] == "u-1"
-    assert bind["limit"] == 8  # min(recall limit, budget.max_results)
+    # The recall volume is the LIMIT the caller asked for — the knob is
+    # the bound, not the operation budget's result-count reading.
+    assert bind["limit"] == 10
+
+
+def test_recall_materializes_the_cursor_off_the_event_loop():
+    # python-arango fetches past the first page with blocking calls: the
+    # rows are materialized INSIDE the worker thread, never on the loop.
+    db = FakeDb()
+    lazy = LazyRows([_row(), _row(text="a second episode")])
+    db.aql.rows = lazy
+    store = ArangoMemoryStore(db, ttl_s=604800, max_per_scope=100, now=lambda: 1000.0)
+    items = asyncio.run(store.recall("u-1", 10, _BUDGET))
+    assert len(items) == 2
+    assert lazy.read_threads, "the rows were never iterated"
+    assert all(ident != threading.get_ident() for ident in lazy.read_threads)
 
 
 def test_recall_skips_a_drifted_doc():
@@ -145,6 +224,12 @@ def test_recall_skips_a_drifted_doc():
 
 def test_the_deadline_bounds_the_store_call():
     class SlowDb:
+        def has_collection(self, name):
+            return True
+
+        def collection(self, name):
+            return FakeCollection()
+
         class aql:
             @staticmethod
             def execute(query, count=None, batch_size=None, ttl=None, bind_vars=None):
@@ -155,7 +240,7 @@ def test_the_deadline_bounds_the_store_call():
 
     store = ArangoMemoryStore(SlowDb(), ttl_s=604800, max_per_scope=100, now=lambda: 1000.0)
     tight = OperationBudget(timeout_ms=1, max_results=8, max_result_bytes=65536)
-    with pytest.raises(TimeoutError):
+    with __import__("pytest").raises(TimeoutError):
         asyncio.run(store.recall("u-1", 10, tight))
 
 
@@ -200,7 +285,8 @@ def test_the_stateless_adapters_carry_the_store_when_declared(monkeypatch):
 
 def test_the_composition_root_wires_the_store_into_the_orchestrator(monkeypatch, tmp_path):
     """The real `_build_orchestrator` carries the deployment's store: a run
-    through the assembled orchestrator recalls AND writes through it."""
+    through the assembled orchestrator recalls AND writes through it, under
+    the memory leg's OWN budget."""
     import json
 
     from conftest import GOVERNED_CONTEXT, REQUIRED_KNOBS, FakeConceptSource, FakeMetadataSource
@@ -260,6 +346,12 @@ def test_the_composition_root_wires_the_store_into_the_orchestrator(monkeypatch,
     record = asyncio.run(orchestrator.run(request, sink=lambda _event: None))
     assert record.outcome == "answered"
     assert store.recall_calls and store.written
+    # The memory leg runs under its OWN budget, not the tool budget: the
+    # recalled and written calls carry the memory timeout (default 2000).
+    recall_user, recall_limit, recall_timeout = store.recall_calls[0]
+    assert (recall_user, recall_limit) == ("u-1", 10)
+    assert recall_timeout == 2000
+    assert store.write_timeouts == [2000]
 
 
 class FakeMemoryStoreLocal:
@@ -269,11 +361,13 @@ class FakeMemoryStoreLocal:
     def __init__(self):
         self.written: list = []
         self.recall_calls: list[tuple] = []
+        self.write_timeouts: list[int] = []
 
     async def recall(self, user_id, limit, budget):
-        self.recall_calls.append((user_id, limit))
+        self.recall_calls.append((user_id, limit, budget.timeout_ms))
         return ()
 
     async def write(self, items, budget):
+        self.write_timeouts.append(budget.timeout_ms)
         self.written.extend(items)
         return len(items)

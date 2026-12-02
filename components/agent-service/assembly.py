@@ -32,6 +32,7 @@ from capabilities.contract import CallerContext, DocumentCapabilityPort, Operati
 from capabilities.executor import AuthorizedExecutor
 from capabilities.search_knowledge import SearchKnowledgeCapability
 from capabilities.sources import ConceptSource
+from noagent.config import tolerant_positive_int
 
 
 @dataclass(frozen=True)
@@ -262,20 +263,11 @@ def build_memory_store(env=None, db_factory=None) -> ArangoMemoryStore | None:
         return None
     if db_factory is None:
         raise ValueError("build_memory_store needs the assembly's db factory (one client for the whole port)")
-    ttl_s = _tolerant_int(source, "AGENT_MEMORY_TTL_SECONDS", 604800)
-    max_per_scope = _tolerant_int(source, "AGENT_MEMORY_MAX_PER_SCOPE", 100)
+    # The same tolerant reader every core config reads with — one
+    # implementation of the tolerant-positive rule, never a second.
+    ttl_s = tolerant_positive_int(source, "AGENT_MEMORY_TTL_SECONDS", 604800)
+    max_per_scope = tolerant_positive_int(source, "AGENT_MEMORY_MAX_PER_SCOPE", 100)
     return ArangoMemoryStore(db_factory(), ttl_s=ttl_s, max_per_scope=max_per_scope)
-
-
-def _tolerant_int(source, knob: str, default: int) -> int:
-    """A positive-int knob read tolerantly: unusable or non-positive falls
-    back to the shipped default (the turns-bounds rule — a zero bound
-    would disable the setting it sizes)."""
-    try:
-        value = int(str(source.get(knob, "")).strip())
-    except ValueError:
-        return default
-    return value if value > 0 else default
 
 
 def build_stateless_adapters(env=None) -> StatelessAdapters:

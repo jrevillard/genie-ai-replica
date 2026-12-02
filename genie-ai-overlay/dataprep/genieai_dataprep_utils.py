@@ -9,7 +9,11 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-import pymupdf
+
+# pypdf (BSD-3-Clause), not PyMuPDF (dual AGPL-3.0 / Artifex commercial):
+# the dataprep image is redistributed, and an Apache-2.0 project linking an
+# AGPL library into it would contradict the licence it declares (issue #2241).
+import pypdf
 from comps import CustomLogger
 
 # Might need to check the path
@@ -71,6 +75,11 @@ def _resolve_docling_device(env_device, cuda_available=None):
 # local converter, and the error below names the remedy instead of failing
 # with an ImportError traceback.
 docling_converter = None
+# The easyocr reader the PDF image-OCR branch uses. None until the local
+# pipeline below builds it; the OCR branch raises a configuration error
+# naming DOCLING_ENDPOINT instead of NameError-ing on a missing global
+# when the slim image (remote docling) reaches a PDF with embedded images.
+reader = None
 
 if not DOCLING_ENDPOINT:
     try:
@@ -223,21 +232,34 @@ async def docling_document_loader(doc_path):
 
 
 def genieai_process_page(doc, idx):
-    page = doc.load_page(idx)
-    pagetext = page.get_text().strip()
+    page = doc.pages[idx]
+    pagetext = (page.extract_text() or "").strip()
     result = pagetext if pagetext.endswith(("!", "?", ".")) else pagetext + "."
 
-    page_images = doc.get_page_images(idx)
+    page_images = page.images
     if page_images:
+        if reader is None:
+            raise RuntimeError(
+                "PDF page images need OCR but the easyocr reader was never built — the local "
+                "docling pipeline is not initialised (DOCLING_ENDPOINT is set), so image-only "
+                "content cannot be extracted from this PDF."
+            )
         for _img_index, img in enumerate(page_images):
-            xref = img[0]
-            img_data = doc.extract_image(xref)
-            img_bytes = img_data["image"]
-
-            # process images
-            img_array = cv2.imdecode(np.frombuffer(img_bytes, np.uint8), cv2.IMREAD_COLOR)
-            # img_result = pytesseract.image_to_string(img_array, lang="eng", config="--psm 6")
-            img_result = "".join(reader.readtext(img_array, detail=0))
+            try:
+                # pypdf hands back the raw stream bytes (unlike PyMuPDF, which
+                # re-encoded every image to PNG): CCITT/JBIG2/JPX scans may not
+                # be decodable by cv2, and one malformed image must skip with a
+                # warning rather than fail the page future and the whole ingest.
+                img_bytes = img.data
+                img_array = cv2.imdecode(np.frombuffer(img_bytes, np.uint8), cv2.IMREAD_COLOR)
+                if img_array is None:
+                    logger.warning(f"Skipping undecodable embedded image on page {idx} — cv2.imdecode returned None.")
+                    continue
+                # img_result = pytesseract.image_to_string(img_array, lang="eng", config="--psm 6")
+                img_result = "".join(reader.readtext(img_array, detail=0))
+            except Exception as exc:
+                logger.warning(f"Skipping unreadable embedded image on page {idx}: {exc}")
+                continue
 
             # add results
             pageimg = img_result.strip()
@@ -248,12 +270,11 @@ def genieai_process_page(doc, idx):
 
 
 def genieai_load_pdf(pdf_path):
-    # doc = fitz.open(pdf_path)
-    doc = pymupdf.open(pdf_path)
+    doc = pypdf.PdfReader(pdf_path)
     results = {}
 
     with ThreadPoolExecutor(max_workers=4) as executor:
-        futures = {executor.submit(genieai_process_page, doc, i): i for i in range(doc.page_count)}
+        futures = {executor.submit(genieai_process_page, doc, i): i for i in range(len(doc.pages))}
         for future in as_completed(futures):
             page_idx = futures[future]
             results[page_idx] = future.result()

@@ -19,6 +19,10 @@ requires-python = ">=3.11"
 test = [
     "aiohttp>=3.9",
     "asgi-lifespan>=2.0",
+    # pypdf is a dataprep runtime import (issue #2241: replaced PyMuPDF/AGPL,
+    # the permissive BSD-3-Clause extractor) and the PDF-extractor tests
+    # exercise it for real against a minimal in-file PDF fixture.
+    "pypdf>=6.15",
     "fastapi>=0.115",
     "httpx>=0.28",
     "numpy>=1.26",

@@ -270,10 +270,11 @@ sys.modules.setdefault("genieai_dataprep_loader", MagicMock())
 # Dataprep microservice importlib.import_module("integrations.genieai_dataprep_arangodb")
 sys.modules.setdefault("integrations.genieai_dataprep_arangodb", MagicMock())
 
-# genieai_dataprep_utils heavy import-time dependencies (cv2, easyocr, pymupdf, docling)
+# genieai_dataprep_utils heavy import-time dependencies (cv2, easyocr, docling).
+# pypdf (the PDF extractor since #2241) is lightweight pure Python and a real
+# test extra — it is imported for real, never mocked.
 sys.modules.setdefault("cv2", MagicMock())
 sys.modules.setdefault("easyocr", MagicMock())
-sys.modules.setdefault("pymupdf", MagicMock())
 _docling_mock = MagicMock()
 sys.modules.setdefault("docling", _docling_mock)
 sys.modules.setdefault("docling.datamodel", MagicMock())
@@ -287,7 +288,7 @@ sys.modules.setdefault("docling.document_converter", MagicMock())
 # read it from the repo's own file rather than restating the tuple here,
 # which would be a third copy able to drift from production. The import sits
 # BELOW the heavy-dependency stubs above — the module's module-level
-# cv2/easyocr/pymupdf/docling imports resolve against them (the same real
+# cv2/easyocr/docling imports resolve against them (the same real
 # module tests/test_dataprep_logging.py imports through `dataprep.`).
 from dataprep.genieai_dataprep_utils import DOCLING_SUPPORTED_EXTENSIONS as _real_docling_extensions
 

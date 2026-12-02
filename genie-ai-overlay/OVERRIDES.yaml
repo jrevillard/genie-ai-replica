@@ -176,4 +176,11 @@ overrides:
     added_in: v1.5
     last_validated: v1.5
     test: tests/test_comps_dataprep_utils_logging_patch.py
+  - override: build-patches.comps_dataprep_utils_pymupdf_patch
+    disposition: still-needed
+    owner: genie-ai
+    justification: "Upstream comps/dataprep/src/utils.py (v1.5) imports fitz (PyMuPDF, dual AGPL-3.0 / Artifex commercial) at module level and uses it in load_pdf/process_page, and the repo's genieai_dataprep_utils.py imports that module at boot (origin_document_loader) - so import fitz runs on every dataprep start. PyMuPDF is removed from the shipped locks in issue #2241: the dataprep image is a redistributed Apache-2.0 artefact, and a linked AGPL library contradicts the licence it declares. The patcher rewrites the vendored fitz usage onto pypdf (BSD-3-Clause) at image build time with the same mapping the repo's own extractor applied (PdfReader/pages/extract_text/images/data), so both PDF paths stay on one library. Content-anchored and fail-loud like the sibling patchers: a drifted, restructured or half-matching upstream file aborts the BUILD instead of shipping an image that imports PyMuPDF. Closing this entry needs upstream comps to drop its fitz dependency."
+    added_in: v1.5
+    last_validated: v1.5
+    test: tests/test_comps_dataprep_utils_pymupdf_patch.py
 

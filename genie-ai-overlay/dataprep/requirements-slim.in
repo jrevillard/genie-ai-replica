@@ -23,7 +23,8 @@
 #
 # RUNTIME IMPORT SET (what the service actually imports at boot):
 #   comps/dataprep/src/utils.py (module level): aiofiles, aiohttp, cairosvg,
-#     cv2, docx, docx2txt, fitz (pymupdf), numpy, pandas, pptx, pytesseract,
+#     cv2, docx, docx2txt, pypdf (the build patch rewrites upstream's
+#     `import fitz` — issue #2241), numpy, pandas, pptx, pytesseract,
 #     yaml, BeautifulSoup, langchain (LLMChain/PromptTemplate),
 #     langchain_community.document_loaders / .llms
 #   comps/dataprep/src/integrations/arangodb.py: openai, arango,
@@ -85,6 +86,9 @@ opentelemetry-sdk==1.27.0
 pandas==2.3.3
 Pillow==11.3.0
 prometheus-fastapi-instrumentator==7.1.0
+# pypdf is an EXPLICIT pin (issue #2241): the dataprep PDF path imports it
+# directly (PyMuPDF/AGPL removed). Same version the fat lock pins.
+pypdf==6.15.0
 python-arango==8.3.3
 python-docx==1.2.0
 python-multipart==0.0.32
@@ -96,7 +100,6 @@ python-pptx==1.0.2
 # — `unstructured-inference` does, and that one is NOT here (it is the
 # hi_res table-extraction strategy, not the default "fast" one).
 unstructured==0.18.32
-pymupdf==1.28.2
 pytesseract==0.3.13
 pyyaml==6.0.3
 rank-bm25==0.2.2

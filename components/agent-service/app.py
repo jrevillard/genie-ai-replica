@@ -688,15 +688,16 @@ async def runs(body: RunRequestBody):
             headers={"Retry-After": RETRY_AFTER_SECONDS},
         )
     except LaneConfigError as broken:
-        # A lock path the OS refuses is a CONFIG defect, never load (#2278):
-        # the honest answer names the knob and the path, so the operator
-        # chases the AGENT_LANE_LOCK_PATH instead of ghost saturation.
+        # A lock-path failure is a CONFIG defect, never load (#2278): the
+        # honest answer names the path and the errno, and the knob the
+        # defect lives under when one exists (None for a host-side lock
+        # failure no knob can fix).
         logger.warning("run refused: %s", broken)
         return JSONResponse(
             {
                 "error": "lane_configuration_error",
                 "message": str(broken),
-                "knob": "AGENT_LANE_LOCK_PATH",
+                "knob": broken.knob,
             },
             status_code=503,
         )

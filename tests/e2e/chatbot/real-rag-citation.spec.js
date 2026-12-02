@@ -60,8 +60,7 @@ const normalizeTypography = (text) => text.replace(TYPOGRAPHIC_DASHES, '-');
 // answer (retrieval, reranking, LLM generation, translation) each wait on a
 // possibly loaded shared venue — both waits are bounded, and an expiry is
 // the failure, never a tolerance. The answer bound is the shared
-// ANSWER_BUDGET_MS: the surface's budget must cover the agent's own
-// MODEL_LLM_TIMEOUT_SECONDS bound (#2181).
+// ANSWER_BUDGET_MS (sized in helpers/chatbot.js to cover the agent's MODEL_LLM_TIMEOUT_SECONDS bound).
 const INGEST_BUDGET_MS = 240000;
 
 test.describe('Chatbot — a real answer cites its real source', () => {

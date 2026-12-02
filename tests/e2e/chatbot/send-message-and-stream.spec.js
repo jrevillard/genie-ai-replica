@@ -139,8 +139,7 @@ test.describe('Chatbot message sending and SSE streaming', () => {
 
   test('receives a bot response carrying the stream metadata after sending a message', async () => {
     await sendMessage(page, 'Hello, what can you help me with?');
-    // The agent-branch answer wait (ANSWER_BUDGET_MS): the surface's budget
-    // must cover the agent's own MODEL_LLM_TIMEOUT_SECONDS bound (#2181).
+    // The shared ANSWER_BUDGET_MS (sized in helpers/chatbot.js to cover the agent's MODEL_LLM_TIMEOUT_SECONDS bound).
     await waitForBotResponse(page, { timeout: ANSWER_BUDGET_MS });
 
     const botText = await getLastBotMessage(page);
@@ -203,8 +202,7 @@ test.describe('Chatbot message sending and SSE streaming — the French answer',
     // timeout otherwise (60 s), and the probe would be cut mid-login: the
     // group would ERROR instead of skipping, which is the opposite of what
     // the venue-skip contract is for. The probe's own turn wait is the
-    // shared ANSWER_BUDGET_MS — the surface's budget must cover the agent's
-    // MODEL_LLM_TIMEOUT_SECONDS bound (#2181).
+    // shared ANSWER_BUDGET_MS (sized in helpers/chatbot.js to cover the agent's MODEL_LLM_TIMEOUT_SECONDS bound).
     test.setTimeout(SESSION_MINT_TIMEOUT_MS + ANSWER_BUDGET_MS);
     await skipUnlessVenue(test, frenchStreamingReady, frenchStreamingMissingReason)();
     // The question ("What is GENIE.AI?") is a knowledge question whose

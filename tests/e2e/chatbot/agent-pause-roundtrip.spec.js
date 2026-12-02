@@ -99,9 +99,8 @@ const CONFIRM_VERDICT_PREFIX = '{"booked": true';
 // Real model work on a possibly loaded shared venue — an agent run's find
 // leg (tool-call turns + the pause mint), the resume leg (execute + confirm
 // dispatches through the scheduler) and the negative control's simple run
-// each leg gets ONE hard bound — the shared ANSWER_BUDGET_MS, on every leg:
-// the surface's budget must cover the agent's own MODEL_LLM_TIMEOUT_SECONDS
-// bound (#2181). An expiry is the failure, never a tolerance.
+// each leg gets ONE hard bound — the shared ANSWER_BUDGET_MS (sized in helpers/chatbot.js to cover the agent's MODEL_LLM_TIMEOUT_SECONDS bound).
+// An expiry is the failure, never a tolerance.
 
 test.describe('Chatbot — an errand run pauses for the choice and the decision completes the booking', () => {
   // The venue premise runs FIRST: without the agentic branch serving runs,
@@ -124,7 +123,7 @@ test.describe('Chatbot — an errand run pauses for the choice and the decision 
     // The login's worst case, the plain question, the pause wait and the
     // resumed answer each carry their own bound above; the ceiling
     // composes them with margin.
-    test.setTimeout(LOGIN_BUDGET_TIMEOUT_MS + ANSWER_BUDGET_MS + ANSWER_BUDGET_MS + ANSWER_BUDGET_MS + 120000);
+    test.setTimeout(LOGIN_BUDGET_TIMEOUT_MS + 3 * ANSWER_BUDGET_MS + 120000); // three answer legs + margin
 
     await loginViaUI(page);
     await navigateToChatbot(page);

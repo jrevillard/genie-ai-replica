@@ -62,8 +62,8 @@ pytestmark = pytest.mark.skipif(
 def _runtime(model, tmp_path, lane=None):
     """The app under test assembled over fakes: _RUNTIME carries the
     orchestrator itself (the module-level lazy singleton). An explicit
-    ``lane`` replaces the default per-test one (the admission-refusal and
-    lock-path tests need a lane whose state or path the test controls)."""
+    ``lane`` replaces the default per-test one (the lock-path test needs a
+    lane whose path the test controls)."""
     if lane is None:
         lane = AdmissionLane(1, str(tmp_path / "lane.lock"))
     catalog = load_catalog(
@@ -177,6 +177,30 @@ def test_an_unusable_lane_lock_path_answers_503_naming_the_knob(tmp_path, monkey
     assert body["error"] == "lane_configuration_error"
     assert body["knob"] == "AGENT_LANE_LOCK_PATH"
     assert "no-such-dir/lane.lock" in body["message"]
+
+
+def test_a_lane_lock_failure_that_is_not_a_path_defect_names_no_knob(tmp_path, monkeypatch):
+    """A flock failure of a non-busy errno is a HOST defect, not a lock-path
+    one: the 503 names the error but carries no knob — the surface must not
+    send the operator to a knob that cannot fix a lock-resource limit
+    (#2278 simplify)."""
+    import errno
+    import fcntl
+
+    def refuse(fd, flags):
+        raise OSError(errno.ENOLCK, "No record locks available")
+
+    monkeypatch.setattr(fcntl, "flock", refuse)
+    monkeypatch.setattr(app_module, "_RUNTIME", _runtime(ScriptedLoopModel(multihop_turns()), tmp_path))
+
+    with TestClient(app_module.app) as client:
+        response = client.post("/v1/runs", json=BODY)
+
+    assert response.status_code == 503
+    body = response.json()
+    assert body["error"] == "lane_configuration_error"
+    assert body["knob"] is None
+    assert "No record locks available" in body["message"]
 
 
 def test_unconfigured_knobs_answer_503_naming_every_missing_knob(monkeypatch):

@@ -35,7 +35,16 @@ class LaneConfigError(RuntimeError):
     path) — an operator chasing a bad ``AGENT_LANE_LOCK_PATH`` must never
     be told the lane is saturated, and a genuinely held lane must never
     report one (#2278).
+
+    ``knob`` names the configuration surface the defect lives under, when
+    one exists (the lock-path knob for an ``os.open`` failure). A host-side
+    lock failure of another class carries none — the surface must not send
+    the operator to a knob that cannot fix it.
     """
+
+    def __init__(self, message: str, knob: str | None = None) -> None:
+        super().__init__(message)
+        self.knob = knob
 
 
 class Lane(Protocol):

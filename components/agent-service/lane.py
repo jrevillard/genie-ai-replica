@@ -43,13 +43,15 @@ from noagent.lane import LaneBusyError, LaneConfigError
 logger = logging.getLogger(__name__)
 
 
-def _unusable_path_error(path: str, exc: OSError) -> LaneConfigError:
-    """The typed config error for one unusable slot path: names the path and
-    the errno, chains the OS error as the cause. The reason falls back to
-    ``os.strerror`` when the OS error carries none — the operator-facing
-    message never reads “None” where the cause should be."""
+def _lane_config_error(path: str, exc: OSError, knob: str | None) -> LaneConfigError:
+    """The typed config error for one failed lane claim: names the path and
+    the errno, chains the OS error as the cause, and carries the knob the
+    caller names (``None`` for a host-side failure no knob can fix). The
+    reason falls back to ``os.strerror`` when the OS error carries none —
+    the operator-facing message never reads “None” where the cause should
+    be."""
     reason = exc.strerror or os.strerror(exc.errno)
-    return LaneConfigError(f"the admission lane lock path is unusable: {path}: [Errno {exc.errno}] {reason}")
+    return LaneConfigError(f"the admission lane lock path is unusable: {path}: [Errno {exc.errno}] {reason}", knob)
 
 
 class _SlotClaim:
@@ -130,7 +132,9 @@ class AdmissionLane:
         try:
             fd = os.open(path, flags, 0o600)
         except OSError as exc:
-            raise _unusable_path_error(path, exc) from exc
+            # An open failure IS a lock-path defect: the knob names the
+            # surface that owns the path.
+            raise _lane_config_error(path, exc, "AGENT_LANE_LOCK_PATH") from exc
         try:
             lock_file = os.fdopen(fd, "w")
         except BaseException:
@@ -155,7 +159,9 @@ class AdmissionLane:
                 # transient artifact, not a path defect — the busy answer
                 # makes the refused run retry and self-correct (#2278 review).
                 return None
-            raise _unusable_path_error(path, exc) from exc
+            # Any other flock errno is a host-side lock failure: the path
+            # may be perfectly fine, so the error names no knob.
+            raise _lane_config_error(path, exc, None) from exc
         except BaseException:
             # Never leak an open handle past a cancellation or any other
             # BaseException raised by the locking call itself.

@@ -18,9 +18,8 @@ const QUESTION = 'What are the WHO air quality guidelines for PM2.5?';
 
 // A real agentic turn (retrieval, the SearXNG search, the PII scan on the
 // results, LLM generation over both) waits on a possibly loaded shared
-// venue — the wait is the shared ANSWER_BUDGET_MS (bounded; an expiry is
-// the failure, never a tolerance), sized to cover the agent's own
-// MODEL_LLM_TIMEOUT_SECONDS bound (#2181).
+// venue — the wait is the shared ANSWER_BUDGET_MS (sized in helpers/chatbot.js to cover the agent's MODEL_LLM_TIMEOUT_SECONDS bound); an
+// expiry is the failure, never a tolerance.
 
 test.describe('Chatbot — a real answer cites the web through the real agent chain', () => {
   // The agent capability carries NO skip here: this spec ships with the

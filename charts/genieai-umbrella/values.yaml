@@ -1149,7 +1149,10 @@ services:
     # reads it for the other services, where the per-service shape block
     # documents it). Empty = derived from the tag by the factory's
     # helper (a mutable tag pulls Always, a pinned one does not).
-    image: { repository: redis, tag: "7-alpine", pullPolicy: "" }
+    # 7.2 is the last BSD-3-Clause line — Redis >= 7.4 re-licensed to
+    # RSALv2/SSPLv1 (source-available), and the floating 7-alpine tag
+    # crossed that line underneath us (issue #2241).
+    image: { repository: redis, tag: "7.2-alpine", pullPolicy: "" }
     port: 6379
     # Probes are NOT declared under a `probes:` key here: the
     # hand-written template (templates/services/redis-cache.yaml) renders

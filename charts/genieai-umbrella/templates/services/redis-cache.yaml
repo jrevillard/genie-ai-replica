@@ -37,7 +37,7 @@ spec:
     spec:
       securityContext:
         runAsNonRoot: true
-        runAsUser: 999                     # redis:7-alpine `redis` account
+        runAsUser: 999                     # redis:7.2-alpine `redis` account
         runAsGroup: 999
         fsGroup: 999                       # /data writable for AOF
         seccompProfile:
@@ -52,8 +52,8 @@ spec:
           # laptop-build workflow overrides pullPolicy per service, and
           # a hand-written Deployment that drops the key silently
           # ignores it.
-          image: "{{ $svc.image.repository | default "redis" }}:{{ $svc.image.tag | default "7-alpine" }}"
-          imagePullPolicy: {{ include "genieai-umbrella.imagePullPolicy" (dict "tag" ($svc.image.tag | default "7-alpine") "pullPolicy" ($svc.image.pullPolicy | default $global.imagePullPolicy)) }}
+          image: "{{ $svc.image.repository | default "redis" }}:{{ $svc.image.tag | default "7.2-alpine" }}"
+          imagePullPolicy: {{ include "genieai-umbrella.imagePullPolicy" (dict "tag" ($svc.image.tag | default "7.2-alpine") "pullPolicy" ($svc.image.pullPolicy | default $global.imagePullPolicy)) }}
           # $(VAR) in args expands against the container env below
           # (Kubernetes native expansion).
           args:
@@ -93,7 +93,7 @@ spec:
               containerPort: {{ $redisPort }}
           # The probes ASSERT the reply (`test "$(… ping)" = PONG`),
           # because redis-cli exits 0 on every server error reply
-          # (-LOADING, NOAUTH — verified on redis:7-alpine) and a bare
+          # (-LOADING, NOAUTH — verified on redis:7-alpine; the pin is 7.2-alpine since #2241) and a bare
           # `redis-cli ping` would succeed while the server cannot serve.
           # With --appendonly yes redis replies -LOADING until the
           # dataset is in memory; on a PVC-backed /data a grown AOF can

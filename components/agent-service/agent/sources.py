@@ -514,19 +514,20 @@ def _make_search_executor(
         ).model_dump(mode="json")
 
     async def execute(arguments: dict) -> dict:
+        # The run's abstention state is THIS dispatch's from its FIRST
+        # gate (#2287): cleared at entry — before validation and
+        # preparation, so a hop that fails before the port (a rejected
+        # argument, an unprepared preparation, a timeout, a port raise)
+        # supersedes what an earlier hop recorded, and the terminal
+        # record never carries a reason that no longer describes the
+        # run's last state.
+        if abstention_sink is not None:
+            abstention_sink.clear()
         # BOTH paths validate the argument the same way, BEFORE anything
         # runs: a missing, non-string or blank query raises the structured
         # ``ValidationError`` the loop feeds back as tool data — never a
         # TypeError that would kill the whole run.
         query_text = _QUERY_TEXT.validate_python(arguments.get("query"))
-        # The run's abstention state is THIS dispatch's from here (#2287):
-        # cleared at entry — before preparation, so a hop that fails before
-        # the port (an unprepared preparation, a timeout, a port raise)
-        # supersedes what an earlier hop recorded, and the terminal record
-        # never carries a reason that no longer describes the run's last
-        # state.
-        if abstention_sink is not None:
-            abstention_sink.clear()
         if preparer is None:
             # No preparation wired (the probe path): the question is English
             # by construction, so no preparation call is needed.

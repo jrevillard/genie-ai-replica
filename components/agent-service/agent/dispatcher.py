@@ -100,6 +100,13 @@ class ToolDispatcher:
             # counter-metrics' spend with a call that never dispatched.
             # The pause surface itself still says the call was
             # intercepted (the pending call the continuation carries).
+            # The precedence is deliberate: the interception OUTRANKS the
+            # tool-call budget refusal (the pause is the run's outcome),
+            # so a run at max_tool_calls asking an approval-gated tool
+            # PAUSES — and the resumed segment's own budget enforces the
+            # executed call. The other gates (wall clock, cancellation,
+            # evidence) stay ahead of the raise: a run the deployment is
+            # ending never stops to ask.
             raise ApprovalRequired(name=request.name, arguments=dict(request.arguments))
         self._monitor.take_tool_call()
         self._emitter.emit(

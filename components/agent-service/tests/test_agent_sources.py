@@ -908,3 +908,26 @@ def test_a_port_failure_later_dispatch_clears_the_previous_hops_reason():
     with pytest.raises(RuntimeError):
         asyncio.run(registry.dispatch("search_knowledge", {"query": "hop two"}))
     assert reasons == []
+
+
+def test_a_rejected_argument_hop_clears_the_previous_hops_reason():
+    """#2287, review follow-up: the clear owns the WHOLE dispatch, from
+    its first gate. A hop the argument validation refuses (a malformed
+    query) fails before the port exactly like an unprepared preparation
+    does — the standing reason is superseded, and the record says None."""
+    from pydantic import ValidationError
+
+    reasons: list[str] = []
+    asyncio.run(_insufficient_registry(reasons).dispatch("search_knowledge", {"query": "hop one"}))
+    assert reasons == ["no_documents_retrieved"]
+
+    registry = document_registry(
+        AgentFakePort(search_result=canned_search_result()),
+        CONTEXT,
+        orchestrator_config().operation_budget,
+        abstention_sink=reasons,
+        preparer=FakePreparer(_preparation_result(QueryPreparationStatus.TRANSLATED, "prepared")),
+    )
+    with pytest.raises(ValidationError):
+        asyncio.run(registry.dispatch("search_knowledge", {"query": "   "}))
+    assert reasons == []

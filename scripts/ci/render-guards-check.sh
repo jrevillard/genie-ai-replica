@@ -954,7 +954,16 @@ expect_fail "the agent tier without its document repository" \
   "the agent's port assembly requires the document repository" \
   $(valid_flags) --set agent.enabled=true --set services.documentRepository.enabled=false
 
-# 34. The documented valid configuration must still render: a guard that
+# 34. The tier's single-replica enforcement: the admission lane is a
+#     flock slot pool INSIDE the container, so a second replica would own
+#     its own pool and the global concurrency bound would double
+#     silently - the schema's minimum:1 admits 2, this guard is what
+#     refuses it by name.
+expect_fail "the agent tier with a second replica" \
+  "agent.server.replicas must stay 1" \
+  $(valid_flags) --set agent.enabled=true --set agent.server.replicas=2
+
+# 35. The documented valid configuration must still render: a guard that
 #     rejects a good deployment is a defect too.
 expect_ok "the documented values render" $(valid_flags)
 if [ "${fails}" -ne 0 ]; then

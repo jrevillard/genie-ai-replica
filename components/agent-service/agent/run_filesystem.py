@@ -16,8 +16,6 @@ a durable scratchpad is a separate decision, never an accident of this
 class.
 """
 
-from __future__ import annotations
-
 import fnmatch
 import posixpath
 

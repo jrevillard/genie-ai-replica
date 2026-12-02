@@ -44,6 +44,20 @@
         <DsSpinner v-if="rescanning" size="sm" />
         {{ translate('okf.pii.rescan', 'Re-scan') }}
       </DsButton>
+      <!-- REPO-WIDE RE-SCAN IN THE PANEL HEADER (#2246, David 2026-12-01:
+           "the user MUST also be able to Re-Scan all of the concept files in
+           the whole repository… there are no controls for that"). The control
+           existed only in the editor's right rail and the Validate step —
+           surfaces nobody managing PII looks at. The panel is where PII is
+           managed; the repo-wide control lives here now. The editor rail
+           mount is gone (one repo-wide control per visible screen); the
+           Validate step keeps its own (the wizard has no editor embed there). -->
+      <OkfPiiRepoRescan
+        :repo-id="repoId"
+        :concept-id="conceptId"
+        :read-only="readOnly"
+        @rescanned="$emit('repo-rescanned')"
+      />
     </header>
 
     <p v-if="error" class="okf-pii__error">{{ error }}</p>
@@ -215,11 +229,12 @@ import DsInput from '../../ds/Input.vue';
 import DsPill from '../../ds/Pill.vue';
 import DsProgress from '../../ds/Progress.vue';
 import DsSpinner from '../../ds/Spinner.vue';
+import OkfPiiRepoRescan from './PiiRepoRescan.vue';
 import repoOkfService from '../../../services/repoOkfService';
 
 export default {
   name: 'OkfPiiOccurrences',
-  components: { DsButton, DsInput, DsPill, DsProgress, DsSpinner },
+  components: { DsButton, DsInput, DsPill, DsProgress, DsSpinner, OkfPiiRepoRescan },
   mixins: [translateMixin],
   props: {
     repoId: { type: String, required: true },
@@ -239,7 +254,7 @@ export default {
     // therefore cost ZERO Presidio work on revisit.
     initialState: { type: Object, default: null }
   },
-  emits: ['scanned', 'rescanned', 'applied', 'locate'],
+  emits: ['scanned', 'rescanned', 'applied', 'locate', 'repo-rescanned'],
   data() {
     return {
       loading: false,

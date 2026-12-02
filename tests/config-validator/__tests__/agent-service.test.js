@@ -775,9 +775,7 @@ describe('the admission lane knobs are declared in the deployment surface', () =
     // lane knob added to the code fails this gate until the deployment
     // declares it.
     const configPy = fs.readFileSync(path.join(AGENT_DIR, 'noagent/config.py'), 'utf-8');
-    const read = [
-      ...new Set([...configPy.matchAll(/['"](AGENT_LANE_[A-Z_]+)['"]/g)].map((match) => match[1]))
-    ].sort();
+    const read = [...new Set([...configPy.matchAll(/['"](AGENT_LANE_[A-Z_]+)['"]/g)].map((match) => match[1]))].sort();
     expect(read).toEqual(['AGENT_LANE_LOCK_PATH', 'AGENT_LANE_SLOTS']);
   });
 

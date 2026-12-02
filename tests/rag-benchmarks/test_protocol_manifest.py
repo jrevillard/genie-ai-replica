@@ -270,7 +270,113 @@ def test_corpus_record_stamps_the_identity_layer(monkeypatch):
 
     stub = type(sys)("run_eval")
     stub.TEXT_FIELD = "chunk_text"
+    stub.corpus_source_collection = lambda: "GRAPH_TEST_SOURCE"
     monkeypatch.setitem(sys.modules, "run_eval", stub)
     args = argparse.Namespace(corpus_collection="GRAPH_TEST_SOURCE", corpus_graph="GRAPH_TEST")
-    record = run_protocol._corpus_record(args, "f" * 64)
+    record = run_protocol._corpus_record(args, "f" * 64, "computed", "GRAPH_TEST_SOURCE")
     assert record["identity_text_field"] == "chunk_text"
+
+
+# ---------------------------------------------------------------------
+# The corpus collection: measured, never merely declared
+# ---------------------------------------------------------------------
+
+
+def _corpus_args(**overrides):
+    import argparse
+
+    args = {
+        "corpus_collection": "GRAPH_TEST_SOURCE",
+        "corpus_graph": "GRAPH_TEST",
+        "corpus_fingerprint": None,
+        "compute_fingerprint": True,
+    }
+    args.update(overrides)
+    return argparse.Namespace(**args)
+
+
+def _stub_run_eval(monkeypatch, *, collection="GRAPH_TEST_SOURCE", text_field="chunk_text", hashes=("h1", "h2")):
+    import sys
+    import types
+
+    stub = types.ModuleType("run_eval")
+    stub.TEXT_FIELD = text_field
+    stub.corpus_source_collection = lambda: collection
+    stub.build_key_to_content_hash = lambda: {"k1": hashes[0], "k2": hashes[1]}
+    monkeypatch.setitem(sys.modules, "run_eval", stub)
+    return stub
+
+
+def test_the_computed_fingerprint_refuses_a_collection_it_was_not_measured_over(monkeypatch):
+    """The corpus identity names the collection the content came from. The
+    operator's declaration is CHECKED against the measured collection: a
+    mismatch would name one collection and hash another's content — and the
+    record would carry the declaration as if it were the measurement. The
+    refusal names the lever (GRAPH_SOURCE) — its likeliest cause is the
+    export the operator forgot, not a wrong declaration to re-type."""
+    from protocol import run_protocol
+
+    _stub_run_eval(monkeypatch, collection="GRAPH_TEST_SOURCE")
+    args = _corpus_args(corpus_collection="GRAPH_OTHER_SOURCE")
+
+    with pytest.raises(run_protocol.CorpusRefusal) as refused:
+        run_protocol._corpus_fingerprint(args)
+
+    assert "GRAPH_OTHER_SOURCE" in str(refused.value)
+    assert "GRAPH_TEST_SOURCE" in str(refused.value)
+    assert "GRAPH_SOURCE" in str(refused.value)
+
+
+def test_the_computed_fingerprint_hashes_the_measured_collection(monkeypatch):
+    """A correct declaration changes no byte of the digest — the byte-compat
+    the signed artifacts rely on. (That the input IS the measured one is
+    pinned by the refusal above: a declaration naming another collection
+    never reaches the hash.)"""
+    from protocol import run_protocol
+
+    _stub_run_eval(monkeypatch, collection="GRAPH_TEST_SOURCE")
+    args = _corpus_args()
+
+    fingerprint, source, collection = run_protocol._corpus_fingerprint(args)
+
+    assert source == "computed"
+    assert collection == "GRAPH_TEST_SOURCE"
+    assert fingerprint == mf.fingerprint_corpus("GRAPH_TEST_SOURCE", ["h1", "h2"])
+
+
+def test_the_corpus_record_says_whether_the_collection_was_measured(monkeypatch):
+    """The record stamps the collection its CALLER passed — the one the
+    fingerprint hashed — not the args declaration. The computed path can
+    only produce measured == declared (the refusal guarantees it), so the
+    measured case is driven with a differing declaration to prove the
+    record carries the measured name regardless. ``fingerprint_source`` is
+    the drivers' vocabulary and governs every measured-flavoured field:
+    pinned means the collection AND the identity-text layer are this
+    process's declarations, not measurements."""
+    from protocol import run_protocol
+
+    _stub_run_eval(monkeypatch, collection="GRAPH_TEST_SOURCE")
+
+    # Computed: the caller passes the MEASURED collection while the args
+    # carry a declaration — the record must carry the measured name.
+    measured = run_protocol._corpus_record(
+        _corpus_args(corpus_collection="GRAPH_DECLARED_SOURCE"),
+        "f" * 64,
+        "computed",
+        "GRAPH_TEST_SOURCE",
+    )
+    assert measured["source_collection"] == "GRAPH_TEST_SOURCE"
+    assert measured["fingerprint_source"] == "computed"
+    assert measured["identity_text_field_basis"] == "computed"
+
+    # Pinned: nothing was measured, so the collection is the DECLARATION —
+    # and the text-layer basis says the same, one marker for the caveat.
+    declared = run_protocol._corpus_record(
+        _corpus_args(corpus_collection="GRAPH_DECLARED_SOURCE"),
+        "f" * 64,
+        "pinned",
+        "GRAPH_DECLARED_SOURCE",
+    )
+    assert declared["source_collection"] == "GRAPH_DECLARED_SOURCE"
+    assert declared["fingerprint_source"] == "pinned"
+    assert declared["identity_text_field_basis"] == "pinned"

@@ -40,6 +40,7 @@ const ROOT = path.resolve(__dirname, '../../..');
 const ENV_FILE = path.join(ROOT, 'env');
 const COMPOSE_FILE = path.join(ROOT, 'docker-compose.yaml');
 const GPU_COMPOSE_FILE = path.join(ROOT, 'docker-compose.gpu.yaml');
+const GPU_COMPOSE_TEMPLATE_FILE = path.join(ROOT, 'deploy/ansible/templates/docker-compose.gpu.yaml.j2');
 const T4_FILE = path.join(ROOT, 'env.t4');
 const RTX6000_FILE = path.join(ROOT, 'env.rtx6000');
 const STRIXHALO_FILE = path.join(ROOT, 'env.strixhalo');
@@ -2478,18 +2479,22 @@ describe('Configuration Validation Suite', () => {
 // same value today, two rows to keep in sync tomorrow.
 describe('the compose service blocks declare each variable once (#2272)', () => {
   test('no service block declares the same environment variable twice', () => {
-    const contracts = parseComposeServiceContracts(COMPOSE_FILE);
-    const duplicates = [];
-    for (const contract of contracts) {
-      const seen = new Set();
-      for (const name of contract.envVars) {
-        if (seen.has(name)) {
-          duplicates.push(`${contract.service}: ${name}`);
+    // Every compose surface, not only the base one: the GPU overlay and
+    // the ansible-rendered GPU template carry service blocks of their own,
+    // and the same last-wins shadow there is just as invisible.
+    const problems = [];
+    for (const file of [COMPOSE_FILE, GPU_COMPOSE_FILE, GPU_COMPOSE_TEMPLATE_FILE]) {
+      for (const contract of parseComposeServiceContracts(file)) {
+        const seen = new Set();
+        for (const name of contract.envVars) {
+          if (seen.has(name)) {
+            problems.push(`${path.basename(file)}: ${contract.service} declares ${name} twice`);
+          }
+          seen.add(name);
         }
-        seen.add(name);
       }
     }
-    expect(duplicates).toEqual([]);
+    expect(problems).toEqual([]);
   });
 });
 

@@ -1501,21 +1501,15 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 # AGENT_TOOL_MAX_RESULTS=
 # AGENT_TOOL_MAX_RESULT_BYTES=
 # The admission lane — the flock slot pool that bounds how many runs may be
-# in flight at once. One replica (AGENT_ENABLED 0/1) makes the pool the
-# global bound, and every request mode takes slots from the same files (the
-# run surface and the no-agent pipeline share one pool). The shipped default
-# admits ONE run at a time; a saturated lane answers 429 with Retry-After —
-# refusal, never a queue. Sizing rule: the concurrent workers stay STRICTLY
-# BELOW the slot count, or the other request modes starve (the W3/W2
-# campaign ran 4 workers against a 4-slot lane and starved the legacy
-# measurement 72/72; 2 workers against the same 4 slots passed).
+# in flight at once, shared by every request mode (one replica = the pool is
+# the global bound; a saturated lane answers 429 with Retry-After). The
+# shipped default admits ONE run at a time; size it with the concurrent
+# workers STRICTLY BELOW the slot count, or the other request modes starve
+# (sizing: docs/agent-budget-deadline-pairs.md).
 # AGENT_LANE_SLOTS=1
 # The pool's base path: the slot files live under it (slot 0 keeps the base
 # name, slot i adds ".i"). The default keeps the pool inside the container's
-# /tmp, which the one-replica contract makes sufficient — a deployment that
-# scales past one replica must move the pool to a shared path (the
-# coordination mechanism with lease semantics is deferred, see
-# docs/agent-budget-deadline-pairs.md).
+# /tmp, which the one-replica contract makes sufficient.
 # AGENT_LANE_LOCK_PATH=/tmp/agent-service-lane.lock
 # The tool catalog: the deployment file that decides what a run may call
 # (the tools the model is told about and the dispatcher may run). The

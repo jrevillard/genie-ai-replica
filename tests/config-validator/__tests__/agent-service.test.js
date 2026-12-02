@@ -44,6 +44,28 @@ function pinnedDependencies(requirementsText) {
     });
 }
 
+/**
+ * The admission-lane knobs the agent port reads, with the default each
+ * read carries.
+ *
+ * Parsed from the port's own config module — the source of truth for what
+ * the service reads and what it falls back to. The shapes are the two the
+ * module uses: `_env_int(source, "NAME", 1)` and `source.get("NAME", "x")`.
+ *
+ * @param {string} configPy - The port config module's content
+ * @returns {Map<string, string>} Each knob name, with its default
+ */
+function parseLaneKnobs(configPy) {
+  const knobs = new Map();
+  for (const match of configPy.matchAll(/_env_int\(\s*source,\s*"(AGENT_LANE_[A-Z_]+)",\s*(-?\d+)\s*\)/g)) {
+    knobs.set(match[1], match[2]);
+  }
+  for (const match of configPy.matchAll(/source\.get\(\s*"(AGENT_LANE_[A-Z_]+)",\s*"([^"]*)"\s*\)/g)) {
+    knobs.set(match[1], match[2]);
+  }
+  return knobs;
+}
+
 describe('agent service (story 1.3)', () => {
   let composeText;
   let block;
@@ -758,6 +780,8 @@ describe('the admission lane knobs are declared in the deployment surface', () =
   let envDocumented;
   let envJ2;
   let groupVars;
+  let configPy;
+  let laneKnobs;
 
   beforeAll(() => {
     const composeText = fs.readFileSync(COMPOSE_PATH, 'utf-8');
@@ -765,45 +789,52 @@ describe('the admission lane knobs are declared in the deployment surface', () =
     envDocumented = parseEnvTemplate(ENV_PATH).documented;
     envJ2 = fs.readFileSync(ENV_J2_PATH, 'utf-8');
     groupVars = fs.readFileSync(GROUP_VARS_PATH, 'utf-8');
+    configPy = fs.readFileSync(path.join(AGENT_DIR, 'noagent/config.py'), 'utf-8');
+    laneKnobs = parseLaneKnobs(configPy);
   });
 
-  test('the port config reads exactly the two lane knobs', () => {
+  test('every lane knob the code names carries a parsed default', () => {
     // The knob SET comes from the THIRD artifact — the port's own config
     // module — never from a hand-written list: a knob the code reads but
     // no deployment file declares runs the code default with no way for an
     // operator to size it out-of-band (#2271). Deriving the set means a
     // lane knob added to the code fails this gate until the deployment
-    // declares it.
-    const configPy = fs.readFileSync(path.join(AGENT_DIR, 'noagent/config.py'), 'utf-8');
-    const read = [...new Set([...configPy.matchAll(/['"](AGENT_LANE_[A-Z_]+)['"]/g)].map((match) => match[1]))].sort();
-    expect(read).toEqual(['AGENT_LANE_LOCK_PATH', 'AGENT_LANE_SLOTS']);
+    // declares it — and a knob read through a shape the parser does not
+    // know fails it too, instead of passing vacuously.
+    const named = [...new Set([...configPy.matchAll(/['"](AGENT_LANE_[A-Z_]+)['"]/g)].map((match) => match[1]))].sort();
+    expect(named.length).toBeGreaterThan(0);
+    expect(named).toEqual([...laneKnobs.keys()].sort());
   });
 
-  test('AGENT_LANE_SLOTS reaches the container and carries the documentation-channel coverage', () => {
+  test('every lane knob reaches the container and the deployment channels', () => {
     // The four deployment channels move TOGETHER (the pause-knob pattern):
     // a knob half-wired on one channel is a deployment whose channels
-    // disagree about how many runs may be admitted at once. The shipped
-    // default is the code's own (one slot) — the deployment declares what
-    // the service does today, and the operator sizes the lane where the
-    // lane is configured.
-    expect(agentBlock).toMatch(/- AGENT_LANE_SLOTS=\$\{AGENT_LANE_SLOTS:-1\}/);
-    const documented = envDocumented.find((entry) => entry.name === 'AGENT_LANE_SLOTS');
-    expect(documented).toBeDefined();
-    expect(documented.value).toBe('1');
-    expect(envJ2).toMatch(/AGENT_LANE_SLOTS=\{\{ agent_lane_slots \| default\('1'\) \}\}/);
-    expect(groupVars).toMatch(/^agent_lane_slots: "1"$/m);
-  });
-
-  test('AGENT_LANE_LOCK_PATH reaches the container and carries the documentation-channel coverage', () => {
-    // The pool's base path: the slot files live under it, so a deployment
-    // that moves the pool off the container's /tmp names that path here.
-    expect(agentBlock).toMatch(/- AGENT_LANE_LOCK_PATH=\$\{AGENT_LANE_LOCK_PATH:-\/tmp\/agent-service-lane\.lock\}/);
-    const documented = envDocumented.find((entry) => entry.name === 'AGENT_LANE_LOCK_PATH');
-    expect(documented).toBeDefined();
-    expect(documented.value).toBe('/tmp/agent-service-lane.lock');
-    expect(envJ2).toMatch(
-      /AGENT_LANE_LOCK_PATH=\{\{ agent_lane_lock_path \| default\('\/tmp\/agent-service-lane\.lock'\) \}\}/
-    );
-    expect(groupVars).toMatch(/^agent_lane_lock_path: "\/tmp\/agent-service-lane\.lock"$/m);
+    // disagree about how many runs may be admitted at once. The default
+    // each channel carries is the CODE's own — the deployment declares
+    // what the service does today, and the operator sizes the lane where
+    // the lane is configured. A deployment advertising a default the code
+    // does not use misleads the operator, so the two are compared here
+    // rather than each restated by hand.
+    const problems = [];
+    for (const [name, value] of laneKnobs) {
+      const snake = name.toLowerCase();
+      const literal = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (!new RegExp(`- ${name}=\\$\\{${name}:-${literal}\\}`).test(agentBlock)) {
+        problems.push(`compose: the agent-service block does not pass ${name} with the default ${value}`);
+      }
+      const documented = envDocumented.find((entry) => entry.name === name);
+      if (!documented) {
+        problems.push(`env template: ${name} is not documented`);
+      } else if (documented.value !== value) {
+        problems.push(`env template: ${name} is documented as ${documented.value}, the code default is ${value}`);
+      }
+      if (!new RegExp(`${name}=\\{\\{ ${snake} \\| default\\('${literal}'\\) \\}\\}`).test(envJ2)) {
+        problems.push(`env.j2: ${name} is not rendered with the default ${value}`);
+      }
+      if (!new RegExp(`^${snake}: "${literal}"$`, 'm').test(groupVars)) {
+        problems.push(`group_vars: ${snake} is not declared with the default ${value}`);
+      }
+    }
+    expect(problems).toEqual([]);
   });
 });

@@ -55,3 +55,45 @@ candidate harness cost against the port?
   module + the wire-gate run — ONLY with the checklist green.
 - SPIKE-ONLY (never merged): the adapter under `spike/s7/`, the matrix
   run logs, the deep-agents probe.
+
+## Measured API facts, round 2 (the dataclasses)
+
+- `RequestUsage` fields: input_tokens / output_tokens (+ cache/audio
+  variants) — the adapter maps ModelTurn.prompt_tokens/completion_tokens
+  onto these when building ModelResponse.usage.
+- `ToolDefinition` carries name / parameters_json_schema / description —
+  the core's OpenAI function-tool dict maps directly
+  ({"type":"function","function":{...}} → name/description/parameters).
+- `DeferredToolRequests` fields: calls, approvals — deferred tools make
+  `agent.run` return requests; results go back via `DeferredToolResults`.
+- `ModelRequestParameters` is a dataclass (tool_defs, declared_function_tools,
+  output_mode...) — the adapter converts its tool_defs into the core's
+  OpenAI shape for the bounded client inside Model.request.
+- Terminal reuse: `AgentLoop._answered/_paused/_terminal/_failed` are
+  stateless instance methods — the adapter SUBCLASSES AgentLoop and reuses
+  them verbatim (the pause shape, the answered shape, the evidence counter
+  stay one code path). Only the model-call machinery is pydantic-ai's.
+
+## Adapter sketch (spike/s7/pydantic_ai_driver.py, next session)
+
+class PydanticAiLoop(AgentLoop):
+    runtime_id = "pydantic-ai"
+    delivers_declared_output = False
+
+    async def run(self, inputs):
+        # One pydantic-ai Agent per RUN (the inputs are per-run) — no
+        # shared agent state between runs (the port's statelessness rule).
+        # The reference while-loop collapses into agent.run + the deferred
+        # round-trips; the budget gates (begin_step/check_tokens/
+        # take_model_call) run INSIDE the Model.request wrapper —
+        # pydantic-ai cannot reach the model except through it.
+
+class _CoreModel(Model):
+    # request(): pydantic-ai ModelMessage list → core OpenAI-shape
+    # messages → run_cancellable(token, model.complete(messages, tools))
+    # → ModelTurn → ModelResponse(parts=[Text|ToolCall...], usage=RequestUsage).
+
+The deferred round-trip per tool batch: the agent's deferred calls map to
+ToolCallRequest(name, arguments, call_id) → dispatch_measured → results
+into DeferredToolResults; ApprovalRequired mid-batch → abandon the
+pydantic-ai run, return self._paused(...) (the reference builder).

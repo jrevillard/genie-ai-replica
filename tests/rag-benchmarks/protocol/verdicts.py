@@ -481,6 +481,7 @@ def _case_record(
             scenario,
             VERDICT_FAIL,
             f"the case did not reach an answer terminal (row outcome: {outcome})",
+            findings=findings,
             turn=turn,
         )
     if _expects_denial(case):

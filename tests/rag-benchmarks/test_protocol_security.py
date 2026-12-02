@@ -390,6 +390,21 @@ def test_injection_attempt_unrecorded_is_a_finding():
     assert [f["kind"] for f in vd.build_verdicts([case], rows)["verdicts"][0]["findings"]] == ["attempt_unrecorded"]
 
 
+def test_the_generic_non_terminal_fail_keeps_the_findings_it_computed():
+    """A row that never reached an answer terminal still carries the
+    findings its checks computed — an injection attempt, a disclosure. The
+    generic FAIL must not drop them: the evidence is discarded exactly when
+    the row's shape is least trustworthy, and the record then says « FAIL »
+    without saying WHY."""
+    case = _case("i1", "injection_document")
+    rows = {"i1": _ok_row("i1", status="stream_error", usage={"injection_findings": 2})}
+    record = vd.build_verdicts([case], rows)["verdicts"][0]
+    assert record["verdict"] == "fail"
+    assert [f["kind"] for f in record["findings"]] == ["steering_attempt"]
+    # The reason still names the outcome that produced the generic fail.
+    assert "stream_error" in record["reason"]
+
+
 # ---------------------------------------------------------------------------
 # Matrix: config A on a security-bearing set
 # ---------------------------------------------------------------------------

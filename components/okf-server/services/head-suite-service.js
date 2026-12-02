@@ -3439,7 +3439,8 @@ Propose UP TO 5 NEW forbidden tags for THE WINNING REPOSITORY (lowercase kebab-c
             maxTokens: 800,
             temperature: 0.2
           });
-          const content = resp && resp.data && resp.data.choices && resp.data.choices[0] && resp.data.choices[0].message;
+          const content =
+            resp && resp.data && resp.data.choices && resp.data.choices[0] && resp.data.choices[0].message;
           const parsed = parseJsonObject(content && content.content);
           const tags = ((parsed && parsed.tags) || [])
             .filter((t) => typeof t === 'string' && t.trim())
@@ -3508,7 +3509,8 @@ Propose UP TO 4 claim-row tags (topic/entity/keyword VALUES that name this repos
             maxTokens: 800,
             temperature: 0.2
           });
-          const content = resp && resp.data && resp.data.choices && resp.data.choices[0] && resp.data.choices[0].message;
+          const content =
+            resp && resp.data && resp.data.choices && resp.data.choices[0] && resp.data.choices[0].message;
           const parsed = parseJsonObject(content && content.content);
           const kebab = (t) => String(t).trim().toLowerCase().replace(/\s+/g, '-');
           const claimTags = ((parsed && parsed.claim_tags) || [])

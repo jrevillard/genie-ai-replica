@@ -2750,16 +2750,28 @@ describe('#2303 — steal attribution, rival advice, sharpening, matrix ranking'
           _key: 'rr1',
           repo_id: 'rival',
           kind: 'run',
-          payload: { results: [{ query: 'rp1', kind: 'positive' }, { query: 'rp2', kind: 'positive' }] }
+          payload: {
+            results: [
+              { query: 'rp1', kind: 'positive' },
+              { query: 'rp2', kind: 'positive' }
+            ]
+          }
         }
       }
     });
     frontmatterService.vllmChatCompletions
-      .mockResolvedValueOnce(llmResponse({ tags: ['VAT Forms', 'Claims Processing'], notes: 'excludes the insurance subject' }))
-      .mockResolvedValueOnce(llmResponse({ claim_tags: ['claims-processing'], head_terms: ['settlement workflow'], notes: '' }));
+      .mockResolvedValueOnce(
+        llmResponse({ tags: ['VAT Forms', 'Claims Processing'], notes: 'excludes the insurance subject' })
+      )
+      .mockResolvedValueOnce(
+        llmResponse({ claim_tags: ['claims-processing'], head_terms: ['settlement workflow'], notes: '' })
+      );
     headTestService.guardSuggestions.mockImplementation((repoId) =>
       repoId === 'rival'
-        ? { accepted: ['vat-forms'], rejected: [{ tag: 'claims-processing', reason: "too close to the repository's own subject" }] }
+        ? {
+            accepted: ['vat-forms'],
+            rejected: [{ tag: 'claims-processing', reason: "too close to the repository's own subject" }]
+          }
         : { accepted: ['settlement-workflow'], rejected: [] }
     );
     const out = await svc.explainSuiteFailures('me', 's1', {});
@@ -2787,11 +2799,9 @@ describe('#2303 — steal attribution, rival advice, sharpening, matrix ranking'
       { tag: 'claims-processing', reason: "too close to the repository's own subject" }
     ]);
     // the sharpening leg: additive terms for SELF, guardrailed against self's positives
-    expect(headTestService.guardSuggestions).toHaveBeenCalledWith(
-      'me',
-      ['claims-processing', 'settlement-workflow'],
-      { positiveQueries: ['s1', 's2', 's3', 'ok1'] }
-    );
+    expect(headTestService.guardSuggestions).toHaveBeenCalledWith('me', ['claims-processing', 'settlement-workflow'], {
+      positiveQueries: ['s1', 's2', 's3', 'ok1']
+    });
     // 'settlement-workflow' is the kebab of the HEAD TERM — the channel
     // survives the combined guard call
     expect(out.sharpening).toMatchObject({ claim_tags: [], head_terms: ['settlement-workflow'] });
@@ -2819,7 +2829,9 @@ describe('#2303 — steal attribution, rival advice, sharpening, matrix ranking'
     );
     const out = await svc.explainSuiteFailures('me', 's1', {});
     expect(out.pair_advice[0].proposed_tags).toEqual([]);
-    expect(out.pair_advice[0].rejected).toEqual([{ tag: 'claims-processing', reason: 'would suppress 1 positive test' }]);
+    expect(out.pair_advice[0].rejected).toEqual([
+      { tag: 'claims-processing', reason: 'would suppress 1 positive test' }
+    ]);
     expect(out.pair_advice[0].source).toBe('guardrail');
   });
 
@@ -2837,14 +2849,22 @@ describe('#2303 — steal attribution, rival advice, sharpening, matrix ranking'
           _key: 'rr1',
           repo_id: 'rival',
           kind: 'run',
-          payload: { results: [{ query: 'rp1', kind: 'positive' }, { query: 'rp2', kind: 'positive' }] }
+          payload: {
+            results: [
+              { query: 'rp1', kind: 'positive' },
+              { query: 'rp2', kind: 'positive' }
+            ]
+          }
         }
       }
     });
     frontmatterService.vllmChatCompletions
       .mockResolvedValueOnce(llmResponse({ tags: ['VAT Forms'], notes: '' }))
       .mockResolvedValue(llmResponse({ claim_tags: ['near-rival-term', 'distinct-term'], head_terms: [], notes: '' }));
-    headTestService.guardSuggestions.mockResolvedValue({ accepted: ['near-rival-term', 'distinct-term'], rejected: [] });
+    headTestService.guardSuggestions.mockResolvedValue({
+      accepted: ['near-rival-term', 'distinct-term'],
+      rejected: []
+    });
     // one embed call: the candidates then the rival's positives. Vectors in
     // the same 2-D space: near-rival-term is parallel to the rival positives
     // (cosine ~1.0 >= 0.55 — poaching); distinct-term sits at ~0.45 (below
@@ -2883,9 +2903,7 @@ describe('#2303 — steal attribution, rival advice, sharpening, matrix ranking'
 
   it('legacy failing-negatives advice is preserved alongside the new fields', async () => {
     routeQuery({
-      selfRun: stealRun([
-        { query: 'q1', kind: 'negative', cls: 'near-miss', head_claimed: true, head_claim: 'claim' }
-      ])
+      selfRun: stealRun([{ query: 'q1', kind: 'negative', cls: 'near-miss', head_claimed: true, head_claim: 'claim' }])
     });
     frontmatterService.vllmChatCompletions.mockResolvedValue(llmResponse({ tags: ['Insurance'], notes: 'n' }));
     headTestService.guardSuggestions.mockResolvedValue({ accepted: ['insurance'], rejected: [] });

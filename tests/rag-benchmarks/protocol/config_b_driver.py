@@ -41,7 +41,10 @@ typed failure row and the run CONTINUES — one broken case never loses the
 set. A BATCH-level failure (the exec dying, the container gone) is NOT a
 typed row: the harness's exec raises and that batch's cases stay pending
 for the resume. The typed failure vocabulary covers the per-case failures
-the driver catches, not the container's death.
+the driver catches, not the container's death. The driver's OWN refusals
+(:class:`DriverRefusal` — the leg did not run) carry the typed
+``driver_refusal`` flag on the failure row, so the counter-metrics read
+the refusal as a refusal instead of error prose.
 
 A row carries the ``NoAgentResult`` fields unchanged (answer, abstained,
 abstention_reason, source_documents, metadata) plus the wall time. A per-case
@@ -82,8 +85,22 @@ AGENT_SERVICE_HOME = os.environ.get("AGENT_SERVICE_HOME", "/app")
 BEARER_ENV_KEY = "AGENT_PROBE_BEARER"
 
 
+class DriverRefusal(ValueError):
+    """The driver's OWN refusal — the leg did not run: the pipeline was never
+    invoked for the case, so the failure row records a refusal, never a
+    measured answer and never a model verdict. ``reason`` is the typed
+    refusal kind the row carries as its ``driver_refusal`` flag, which is
+    what makes the refusal readable by the counter-metrics (the prose in
+    ``error`` alone was invisible to them)."""
+
+    def __init__(self, reason: str, message: str):
+        self.reason = reason
+        super().__init__(message)
+
+
 def resolve_bearer() -> str:
-    """The corpus bearer, or the refusal that says why there is none.
+    """The corpus bearer, or the typed refusal that says why there is none
+    (:class:`DriverRefusal`, reason ``corpus_bearer_missing``).
 
     A leg without a bearer is not a measurement — it is an unauthorised
     read that resolves nothing and cites nothing. Refusing is the only
@@ -92,9 +109,10 @@ def resolve_bearer() -> str:
     """
     bearer = os.environ.get(BEARER_ENV_KEY) or ""
     if not bearer.strip():
-        raise ValueError(
+        raise DriverRefusal(
+            "corpus_bearer_missing",
             f"{BEARER_ENV_KEY} is not set: the config-B leg's corpus read is authorized, "
-            "and an unauthenticated leg measures nothing (it would report itself ungrounded)"
+            "and an unauthenticated leg measures nothing (it would report itself ungrounded)",
         )
     return bearer
 
@@ -198,7 +216,10 @@ def row_from_result(case: dict, result, wall_ms: float) -> dict:
 
 def row_from_failure(case: dict, failed: BaseException, wall_ms: float) -> dict:
     """The typed per-case failure row (run continues — the set is not lost).
-    A per-turn entry carries its turn index like an ok row."""
+    The driver's OWN refusal (:class:`DriverRefusal`) carries the typed
+    ``driver_refusal`` flag beside the prose — the refusal is readable as a
+    refusal by the counter-metrics, not only as error text. A per-turn
+    entry carries its turn index like an ok row."""
     row = {
         "case_id": case["id"],
         "status": "failure",
@@ -206,6 +227,8 @@ def row_from_failure(case: dict, failed: BaseException, wall_ms: float) -> dict:
         "error": str(failed)[:_ERROR_PREVIEW_CHARS],
         "wall_ms": round(wall_ms, 1),
     }
+    if isinstance(failed, DriverRefusal):
+        row["driver_refusal"] = failed.reason
     row.update(_turn_field(case))
     return row
 

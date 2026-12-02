@@ -677,6 +677,58 @@ def test_config_b_driver_helpers_consume_a_result_verbatim(tmp_path, monkeypatch
     )
 
 
+def test_config_b_driver_flags_its_own_bearer_refusal(monkeypatch):
+    """The driver's own refusal is a TYPED flag on the failure row: the
+    refusal prose in ``error`` alone was invisible to the counter-metrics,
+    so the row carries ``driver_refusal`` — the driver's refusal to measure,
+    never a model verdict and never a measured answer. The pipeline is never
+    invoked for a refused case, and a generic failure carries no flag."""
+    monkeypatch.delenv("AGENT_PROBE_BEARER", raising=False)
+    monkeypatch.delenv("EVAL_DEFAULT_GRAPH", raising=False)
+    import asyncio
+
+    module = _load_driver("under_test_refusal_flag")
+
+    agent_service = Path(__file__).resolve().parents[2] / "components" / "agent-service"
+    monkeypatch.syspath_prepend(str(agent_service))
+
+    class NeverInvoked:
+        async def run(self, *_, **__):
+            raise AssertionError("the pipeline ran for a refused case")
+
+    case = {"id": "c1", "query": "q", "language": "en"}
+    row = asyncio.run(module.run_case(case, NeverInvoked()))
+    assert row["status"] == "failure"
+    assert row["driver_refusal"] == "corpus_bearer_missing"
+    assert row["error_type"] == "DriverRefusal"
+    assert module.BEARER_ENV_KEY in row["error"]
+
+    # The flag the driver stamps is the flag the counter-metrics read: the
+    # refused row through the public report surface names the refusal state,
+    # so writer and reader cannot drift apart on the key.
+    from protocol.counter_metrics import build_counter_metrics_report
+
+    cm3 = build_counter_metrics_report(reference_rows={}, candidate_rows={"c1": row})[
+        "counter_metrics"
+    ]["CM-3"]
+    states = {entry["case_id"]: entry for entry in cm3["values"]["per_case_terminal_states"]}
+    assert states["c1"]["terminal_state"] == "driver_refusal"
+    assert cm3["values"]["n_driver_refusal_rows"] == 1
+
+    # The typing is the refusal's, not every failure's: a generic failure
+    # keeps the bare failure row.
+    monkeypatch.setenv("AGENT_PROBE_BEARER", "the-corpus-token")
+
+    class ExplodingPipeline:
+        async def run(self, *_, **__):
+            raise RuntimeError("the lane is saturated")
+
+    row = asyncio.run(module.run_case(case, ExplodingPipeline()))
+    assert row["status"] == "failure"
+    assert "driver_refusal" not in row
+    assert row["error_type"] == "RuntimeError"
+
+
 def test_config_b_per_case_failure_rows_and_run_continues(tmp_path):
     set_path = _b_set(tmp_path, ("c1", "c2"))
     transport = FakeBTransport(failure_ids={"c1"})

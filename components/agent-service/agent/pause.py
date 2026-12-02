@@ -66,11 +66,10 @@ def mint_continuation(
     call's PENDING INDEX. The nonce makes two distinct pauses over the
     same turn derive DIFFERENT keys (the pause arguments are the constant
     template plus the same question text — a shared key would make a
-    conforming server replay the first booking); the index makes two
-    same-tool pending calls with IDENTICAL arguments in ONE pause derive
-    DIFFERENT keys (two identical calls are two writes — a shared key
-    would make a conforming server dedupe the second write against the
-    first, silently); the §4.9 turn-retry dedupe that the
+    conforming server replay the first booking); the index separates
+    identical same-tool siblings — two identical calls are two writes
+    (the rule lives on the derivation, :func:`derive_idempotency_key`);
+    the §4.9 turn-retry dedupe that the
     deterministic key used to buy moves to the BFF's turn identity
     (plan-3). ``lifetime_s`` is the deployment's TTL, carried at mint — the
     resume validates against the carried value, never a re-read knob.
@@ -145,8 +144,7 @@ def emit_pause(
     pause carries the same tuple). The empty case is unreachable: every
     paused producer (the loop's approval interception, the declared
     pause step) records at least one call, so the pair always has one to
-    read — and a pause MAY hold several calls: each pending call's key
-    was minted at its own pending index."""
+    read."""
     options = pending_calls[0].options
     items = []
     for call in pending_calls:

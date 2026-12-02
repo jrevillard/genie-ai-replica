@@ -53,7 +53,7 @@ def derive_idempotency_key(
     *,
     nonce: str,
     turn_id: str | None = None,
-    call_index: int = 0,
+    call_index: int,
 ) -> str:
     """The write-call idempotency key, derived from the TURN, the call,
     the mint's nonce and the call's PENDING INDEX.

@@ -145,21 +145,22 @@ def test_the_models_forbid_unknown_fields():
 
 def test_the_idempotency_key_is_derived_from_the_turn_the_call_and_the_nonce():
     """The key is DETERMINISTIC per mint: the same (user, question, tool,
-    arguments, nonce) derive the same key, and the canonical JSON makes
-    the derivation insensitive to the arguments' dict key order. The
-    ``nonce`` is the mint's per-pause uniqueness fact — the pause
-    arguments are the constant template plus the same question text, so
-    two genuinely distinct bookings over one turn MUST derive different
-    keys (a shared key would make a conforming server replay the FIRST
-    booking); dropping the nonce from the material reds THIS pin. The
-    trade-off is documented on the derivation: the §4.9 turn-retry dedupe
-    needs the BFF's turn identity (plan-3)."""
+    arguments, nonce, call_index) derive the same key, and the canonical
+    JSON makes the derivation insensitive to the arguments' dict key
+    order. The ``nonce`` is the mint's per-pause uniqueness fact — the
+    pause arguments are the constant template plus the same question
+    text, so two genuinely distinct bookings over one turn MUST derive
+    different keys (a shared key would make a conforming server replay
+    the FIRST booking); dropping the nonce from the material reds THIS
+    pin. The trade-off is documented on the derivation: the §4.9
+    turn-retry dedupe needs the BFF's turn identity (plan-3)."""
     base = {
         "user_id": "u-1",
         "question": "book the first slot",
         "tool": "scheduler.book_slot",
         "arguments": {"slot_id": "slot-7", "patient_name": "Ada"},
         "nonce": "nonce-1",
+        "call_index": 0,
     }
     first = derive_idempotency_key(**base)
     assert first == derive_idempotency_key(**base)
@@ -175,12 +176,14 @@ def test_the_idempotency_key_is_derived_from_the_turn_the_call_and_the_nonce():
         tool="scheduler.book_slot",
         arguments={"b": 2, "a": 1},
         nonce="nonce-1",
+        call_index=0,
     ) == derive_idempotency_key(
         user_id="u-1",
         question="book the first slot",
         tool="scheduler.book_slot",
         arguments={"a": 1, "b": 2},
         nonce="nonce-1",
+        call_index=0,
     )
 
 
@@ -199,6 +202,7 @@ def test_the_turn_id_replaces_the_user_as_the_turn_identity():
         "tool": "scheduler.book_slot",
         "arguments": {"slot_id": "slot-7", "patient_name": "Ada"},
         "nonce": "nonce-1",
+        "call_index": 0,
     }
     # Same turn id, same everything: the same key, deterministically.
     first = derive_idempotency_key(user_id="u-1", **common, turn_id="q-1")
@@ -242,4 +246,3 @@ def test_the_call_index_separates_two_identical_calls_of_one_pause():
     # The identical sibling — same turn, same tool, same arguments, same
     # pause nonce — derives a DIFFERENT key at its own pending index.
     assert derive_idempotency_key(**base, call_index=1) != first
-    assert derive_idempotency_key(**base, call_index=1) == derive_idempotency_key(**base, call_index=1)

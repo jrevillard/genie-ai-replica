@@ -1462,6 +1462,7 @@ def test_the_pause_mints_over_the_request_turn_id_not_the_paused_docs(tmp_path, 
         {"query": "q"},
         nonce=fixed_nonce,
         turn_id="q-turn-1",
+        call_index=0,
     )
 
 

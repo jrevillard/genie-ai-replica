@@ -162,6 +162,10 @@ service; the frontend never talks to anything but the BFF.
   evidence, not an obligation; "≤1 day" is a hypothesis to measure, never a
   prescribed test target.
 
+- **Amended by ADR agentic-004** (2026-12-01): the runtime-port wiring —
+  the loop behind the `RuntimeDriver` port with governance by construction
+  (the custom minimal loop shipped as the runtime); D03 stays closed.
+
 ### AD-6 — Bounded execution and cancellation are owned by the request orchestrator
 
 - **Binds:** FR-11, NFR-3, CM-3.
@@ -370,6 +374,14 @@ service; the frontend never talks to anything but the BFF.
   nothing agent-specific is required for the legacy path to continue a
   conversation after rollback.
 
+- **Amended for iteration 2 by ADR agentic-007**: the existing shapes stay
+  the only store; the per-turn `queries` record gains an additive `agent`
+  block the legacy path never reads. **Further amended by ADR agentic-011**
+  (2026-12-02): the agent's own memory is a store of its own, owned by the
+  agent-service behind a port — a bounded exception to "no new persistence"
+  (episodic + semantic records of the agent's runs), never a
+  general-purpose store, and never read by the legacy path.
+
 ### AD-13 — Tainted-data discipline: retrieved content is data, never instructions
 
 - **Binds:** FR-25, FG-2, AD-4.
@@ -383,6 +395,8 @@ service; the frontend never talks to anything but the BFF.
   includes hostile instructions embedded in retrieved documents and tool
   outputs (FR-25); a document attempting to steer the agent counts as a
   finding regardless of outcome.
+  The Server-Side Tools disposition (web search as a tool source, the three
+  governance phases, the honest-degradation rule) is **ADR agentic-008**.
 
 ### AD-14 — Answer translation on the agentic path: BFF-executed, vLLM backend only
 
@@ -505,9 +519,12 @@ Each item names the reason it can wait.
   from the V05 inventory.
 - **D05 release gates + pilot scope** — PRD-level decision fed by baseline
   measurement and V09.
-- **Workflow layer (static or dynamic)** — iteration 2 scope review; iteration
-  1 delivers the seams it plugs into (the port, the runtime seam, the host as
-  composition root). No orchestrator groundwork shipped.
+- **Workflow layer (static or dynamic)** — REVIEWED in iteration 2: **ADR
+  agentic-006** keeps pipelines as core code and rejects a workflow engine
+  (no LangGraph, no workflow checkpoints in ArangoDB; a pause is a run
+  outcome, not a workflow state). A declarative-workflow layer stays a
+  non-goal until a use case demands one; the seams it would plug into are
+  delivered (the port, the runtime seam, the host as composition root).
 - **OPEA exit for the legacy stack** — separate initiative; carry-over list in
   PRD addendum §E. Ingestion stays OPEA; the agentic path is read-only.
 - **Retrieval-strategy comparison (lexical/vector/hybrid)** — iteration 2+;
@@ -517,3 +534,23 @@ Each item names the reason it can wait.
   tool calls)** — iteration 2 evolutions on contract-stable surfaces.
 - **First end-to-end validation venue; evaluation-threshold home + E01/E02
   sign-off** — open PRD questions (§13-1, §13-5), not architecture's to close.
+
+## Iteration-2 records
+
+The canonical homes of the iteration-2 decisions (FR-29 — one home per
+decision; these amend or extend the ADs above without superseding their
+invariants):
+
+| Record | Decision |
+|---|---|
+| ADR agentic-004 | the runtime port and governance by construction (amends AD-5's wiring; D03 closed) |
+| ADR agentic-005 | tool sources and MCP consumption (mcpo rejected; mock servers first) |
+| ADR agentic-006 | pipelines and pause as a run outcome (the workflow-layer disposition above) |
+| ADR agentic-007 | persistence for iteration 2 (amends AD-12; the additive `agent` block) |
+| ADR agentic-008 | the Server-Side Tools disposition (web search as a tool source) |
+| ADR agentic-009 | the core knows nothing of the outside (the hexagonal boundary's rule set) |
+| ADR agentic-010 | turns in the run request (the conversation-context shape) |
+| ADR agentic-011 | the agent's memory store (amends AD-12; the bounded exception) |
+| ADR agentic-012 | the skill layer (progressive disclosure; the catalog stays the only executable surface) |
+
+Design: `docs/superpowers/specs/2026-11-25-agentic-iteration-2-architecture-design.md`.

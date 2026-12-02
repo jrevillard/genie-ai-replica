@@ -51,7 +51,7 @@ dependencies:
   # persists no dependency content — see that chart's description), while this
   # chart's templates read them through .Subcharts.genieai-assets.Files.
   - name: genieai-assets
-    version: "0.1.0"
+    version: "0.1.1"
     repository: "file://../genieai-assets"
   # Envoy Gateway — the edge tier this chart's Gateway/HTTPRoute CRs bind
   # to. Unlike the data-layer operators below, the edge controller couples

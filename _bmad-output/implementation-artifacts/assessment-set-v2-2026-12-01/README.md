@@ -4,6 +4,13 @@
 the party consensus of 2026-12-01 (the operator-delegated W3: "obtient un
 consensus, tu es autonome"). The digest below moves with any edit until the
 re-signature binds it.
+- **Digest** (sha256 of `assessment-set-v2.json`):
+  `a37d165960d3bda8f34deea1109ffb2449cb44b7048093fe5972a99ecc99d5bd`. The set's
+  composition is pinned by name in the contract test
+  (`tests/rag-benchmarks/test_assessment_candidate_v2.py`): 71 cases — the
+  re-matched base's census (40 retrieval / 14 restricted access / 6 outcome /
+  7 security) plus the 4 new-class cases (2 multi_hop, 2 ambiguous, all
+  retrieval). A rebuild that moves any of those is a PIN MOVE, not a mystery.
 
 - `assessment-set-v2.json` — 71 cases: the campaign's RAW-IDENTITY
   re-matched reference (67, gold identities current on the corpus

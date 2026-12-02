@@ -4805,6 +4805,10 @@ test:rag-benchmarks:
         - "_bmad-output/implementation-artifacts/assessment-set-candidate-2026-11-25/**/*"
         - "_bmad-output/implementation-artifacts/coexistence-limits-draft-2026-11-25/**/*"
         - "_bmad-output/implementation-artifacts/e01-final-reference-2026-11-24/**/*"
+        # The v2 candidate set's contract test gates the set the thresholds
+        # re-signature binds (its census pins and its stated digest) — a
+        # rebuild of THAT set must run the job too.
+        - "_bmad-output/implementation-artifacts/assessment-set-v2-2026-12-01/**/*"
         # And the E2E fixture the graded gold names as a source document —
         # rewriting it would invalidate the set's verbatim contract.
         - "tests/e2e/fixtures/test-document.md"

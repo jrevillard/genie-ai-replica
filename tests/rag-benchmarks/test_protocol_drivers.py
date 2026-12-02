@@ -796,31 +796,31 @@ def test_config_b_writes_the_rows_file_after_each_batch(tmp_path):
             self.observed: list[tuple[list[str], list[str]]] = []
 
         def exec_cmd(self, container, cmd, timeout=600, pass_env=()):
+            result = super().exec_cmd(container, cmd, timeout=timeout, pass_env=pass_env)
             if "python3" in cmd:
-                quoted = re.findall(r"printf %s '([^']+)'", cmd)
-                shipped = json.loads(base64.b64decode(quoted[0]).decode("utf-8"))["cases"]
-                rows_path = tmp_path / "out" / "config-b.rows.json"
-                try:
-                    data = json.loads(rows_path.read_text(encoding="utf-8"))
-                except FileNotFoundError:
-                    data = {}
+                # After super() ran the fake container side: cases_seen[-1]
+                # is the ids this call shipped, and the rows file on disk is
+                # unchanged (the driver writes it only after exec returns) —
+                # read through the driver's own resume read, the semantics
+                # under test.
+                data = drivers._read_rows_file(tmp_path / "out" / "config-b.rows.json")
                 self.observed.append(
-                    ([case["id"] for case in shipped], sorted(data.get("cases") or {}))
+                    (list(self.cases_seen[-1]), sorted(data.get("cases") or {}))
                 )
-            return super().exec_cmd(container, cmd, timeout=timeout, pass_env=pass_env)
+            return result
 
     transport = RowsOnDiskProbe()
     result = drivers.run_config_b(
         set_path, tmp_path / "out", transport=transport, batch=1, corpus_fingerprint=CORPUS
     )
-    c1_call, c2_call = (pair for pair in transport.observed if pair[0] in (["c1"], ["c2"]))
+    by_id = {pair[0][0]: pair for pair in transport.observed}
     # The FIRST batch ships against an empty stable file — nothing had been
     # written yet.
-    assert c1_call == (["c1"], [])
+    assert by_id["c1"] == (["c1"], [])
     # Before the SECOND batch shipped, the stable rows file already carried
     # the FIRST batch's row — the write happens after every batch, before
     # the next one runs.
-    assert c2_call == (["c2"], ["c1"])
+    assert by_id["c2"] == (["c2"], ["c1"])
     assert set(result["rows"]) >= {"c1", "c2"}
 
 

@@ -558,14 +558,9 @@ def _build_cm2(candidate_rows: dict, correctness_ledger: dict | None, ledger_sha
     # (``<case>#t<n>``) is folded onto its base first: it names the same case
     # its base names, and keeping both spellings would count that case twice
     # on both sides.
-    seen: set[str] = set()
-    correct_ids = []
-    for raw in correctness_ledger.get("correct_case_ids") or []:
-        case_id = base_case_id(str(raw))
-        if case_id in seen:
-            continue
-        seen.add(case_id)
-        correct_ids.append(case_id)
+    correct_ids = list(
+        dict.fromkeys(base_case_id(raw) for raw in correctness_ledger.get("correct_case_ids") or [])
+    )
     if not correct_ids:
         return _cm_record(
             "CM-2",
@@ -587,13 +582,13 @@ def _build_cm2(candidate_rows: dict, correctness_ledger: dict | None, ledger_sha
     # unrecorded and CM-2 could not compute on any set that carried one.
     case_rows_of: dict[str, list] = {}
     for row_id, row in candidate_rows.items():
-        case_rows_of.setdefault(base_case_id(str(row_id)), []).append(row)
+        case_rows_of.setdefault(base_case_id(row_id), []).append(row)
     for case_id in correct_ids:
-        case_rows = list(case_rows_of.get(case_id) or [])
+        case_rows = case_rows_of.get(case_id) or []
         facts = [_abstention_fact(row) for row in case_rows]
         if not case_rows or any(fact is None for fact in facts):
             unrecorded.append(case_id)
-        elif any(fact for fact in facts):
+        elif any(facts):
             abstentions += 1
     if unrecorded:
         return _cm_record(

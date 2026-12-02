@@ -369,6 +369,16 @@ def _sign_off_record(registry: dict) -> dict:
     }
 
 
+def _annotation_fields(entry: dict) -> dict:
+    """The enforcement annotation fields of one entry, when it carries them —
+    ONE home for the shape both the report record and the derived artifact
+    follow (the fields appear only when the entry carries them, never as
+    nulls), so a presence check reads the same on both surfaces."""
+    if entry.get("enforcement") is None:
+        return {}
+    return {"enforcement": entry["enforcement"], "enforced_by": entry["enforced_by"]}
+
+
 def _dimension_record(code: str, entry: dict) -> dict:
     """One dimension's report record — its status, its value or its absence
     (with the reason), the surface, the rationale and the agreement date.
@@ -387,12 +397,7 @@ def _dimension_record(code: str, entry: dict) -> dict:
         "rationale": entry.get("rationale"),
         "agreement_date": entry.get("agreement_date"),
     }
-    # The annotation fields appear ONLY when the entry carries them — one
-    # shape convention shared with the derived artifact, so a presence check
-    # reads the same on both surfaces.
-    if entry.get("enforcement") is not None:
-        record["enforcement"] = entry.get("enforcement")
-        record["enforced_by"] = entry.get("enforced_by")
+    record.update(_annotation_fields(entry))
     return record
 
 
@@ -512,9 +517,7 @@ def derive_thresholds_artifact(registry: dict, *, reference_manifest: dict) -> d
         }
         # The externally-enforced annotation rides the signed artifact: the
         # statement travels with the bounds it qualifies.
-        if entry.get("enforcement") is not None:
-            record["enforcement"] = entry.get("enforcement")
-            record["enforced_by"] = entry.get("enforced_by")
+        record.update(_annotation_fields(entry))
         thresholds[code] = record
     artifact = thresholds_file(
         corpus_fingerprint=corpus,

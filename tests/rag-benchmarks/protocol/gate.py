@@ -231,28 +231,29 @@ def check_gated_run(
     if matched > 1:
         dates = [_signed_on(data) for data in matching_thresholds]
         newest = max(dates)
-        if dates.count(newest) > 1:
-            digests = ", ".join(sorted(manifest_digest(data) for data in matching_thresholds))
+        n_newest = dates.count(newest)
+        digests = [manifest_digest(data) for data in matching_thresholds]
+        if n_newest > 1:
             raise GateRefusal(
                 "ambiguous_thresholds",
                 f"gated run refused (config {config}): {matched} signed"
                 " thresholds files match this lineage and the binding order (newest"
-                f" sign_off.signed_on) does not discriminate — {dates.count(newest)} of them"
-                f" share the newest signature date ({newest or 'none named'}): {digests}."
+                f" sign_off.signed_on) does not discriminate — {n_newest} of them"
+                f" share the newest signature date ({newest or 'none named'}):"
+                f" {', '.join(sorted(digests))}."
                 " Remove the superseded file or re-sign with a newer signature date.",
             )
         newest_index = dates.index(newest)
-        alternatives = [
-            manifest_digest(data)
-            for index, data in enumerate(matching_thresholds)
-            if index != newest_index
-        ]
-        matching_thresholds = [matching_thresholds[newest_index]]
+        thresholds = matching_thresholds[newest_index]
+        alternatives = [digest for index, digest in enumerate(digests) if index != newest_index]
+        thresholds_digest = digests[newest_index]
+    else:
+        thresholds = matching_thresholds[0]
+        thresholds_digest = manifest_digest(thresholds)
 
-    thresholds = matching_thresholds[0]
     return {
         "reference_manifest_sha256": reference_digest,
-        "thresholds_sha256": manifest_digest(thresholds),
+        "thresholds_sha256": thresholds_digest,
         "thresholds_binding": {
             "matched": matched,
             "order": "newest sign_off.signed_on; a tie refuses",

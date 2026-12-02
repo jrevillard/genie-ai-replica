@@ -346,7 +346,7 @@ def test_the_composition_root_wires_the_store_into_the_orchestrator(monkeypatch,
     the memory leg's OWN budget."""
     import json
 
-    from conftest import GOVERNED_CONTEXT, REQUIRED_KNOBS, FakeConceptSource, FakeMetadataSource
+    from conftest import GOVERNED_CONTEXT, REQUIRED_KNOBS, adapters_stub
 
     import app as app_module
     from agent.orchestrator import AgentRunRequest
@@ -376,17 +376,7 @@ def test_the_composition_root_wires_the_store_into_the_orchestrator(monkeypatch,
     monkeypatch.setattr(app_module, "_MCP_DISCOVERY", {})
 
     store = FakeMemoryStore()
-    fake_adapters = type(
-        "Adapters",
-        (),
-        {
-            "bind_executor": staticmethod(lambda context, bearer: None),
-            "docrepo": FakeMetadataSource(),
-            "okf": FakeConceptSource(),
-            "legacy_graph_name": "GRAPH",
-            "memory_store": store,
-        },
-    )()
+    fake_adapters = adapters_stub(memory_store=store)
     monkeypatch.setattr(app_module, "build_stateless_adapters", lambda env=None: fake_adapters)
 
     # The model client is the harness's scripted double (the real client

@@ -21,9 +21,8 @@ import socket
 import pytest
 from conftest import (
     REQUIRED_KNOBS,
-    FakeConceptSource,
-    FakeMetadataSource,
     ScriptedLoopModel,
+    adapters_stub,
 )
 from fastapi.testclient import TestClient
 
@@ -105,17 +104,7 @@ def _assembled(monkeypatch, tmp_path, tools):
     monkeypatch.setattr(
         app_module,
         "build_stateless_adapters",
-        lambda config, env=None: type(
-            "Adapters",
-            (),
-            {
-                "bind_executor": staticmethod(lambda context, bearer: None),
-                "docrepo": FakeMetadataSource(),
-                "okf": FakeConceptSource(),
-                "legacy_graph_name": "GRAPH",
-                "memory_store": None,
-            },
-        )(),
+        lambda env=None: adapters_stub(),
     )
     monkeypatch.setattr(app_module, "VllmModelClient", lambda config, transport=None: model)
     return model

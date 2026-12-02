@@ -308,10 +308,13 @@ def _refusal(
 ) -> str | None:
     """Why this entry cannot be served HERE, or ``None`` when it can.
 
-    Every reason is a fact about THIS deployment's capabilities, not about
-    the file's shape: an entry that names a source this deployment does
+    Every reason is a fact — the entry's OWN SHAPE (what it declares and
+    what it lacks: the server/tool pair, the kind rules below) or THIS
+    deployment's capabilities: an entry that names a source this deployment does
     not declare, a server-scoped tool on a source that declares no
-    discovery, a server-scoped tool the startup discovery did not serve,
+    discovery, a server-scoped entry that names only one of its
+    server/tool pair (the discovery binds the pair, not either half), a
+    server-scoped tool the startup discovery did not serve,
     a required scope (the enforcement lands with the identity slice), a
     write without an approval (the approval pause is the only write
     path — ADR agentic-006 §3), a server-scoped entry that declares no
@@ -335,9 +338,18 @@ def _refusal(
             f"(declared: {', '.join(sorted(served_names))})"
         )
     if entry.server is not None or entry.tool is not None:
+        # The refusals key on the entry's OWN SHAPE (#2290): what it
+        # declares and what it lacks — never on ``entry.server`` alone,
+        # which a malformed entry may carry wrongly.
+        if entry.server is None or entry.tool is None:
+            return (
+                f"it names only one of the pair a discovered tool is addressed by "
+                f"(server={entry.server!r}, tool={entry.tool!r}): a server-scoped entry declares "
+                "its server AND its tool — the discovery binds the pair, not either half"
+            )
         if entry.source not in server_scoped_sources:
             return "it is a server-scoped tool: no MCP source is deployed yet"
-        if entry.server is not None and ENV_SAFE_SERVER_NAME.fullmatch(entry.server) is None:
+        if ENV_SAFE_SERVER_NAME.fullmatch(entry.server) is None:
             return (
                 f"its server name {entry.server!r} carries characters outside [A-Za-z0-9_]: the URL knob "
                 "derivation AGENT_MCP_SERVER_<SERVER>_URL cannot express it"
@@ -347,12 +359,12 @@ def _refusal(
                 f"it names server {entry.server!r} / tool {entry.tool!r}, which the source's startup "
                 "discovery did not serve"
             )
-    if entry.server is not None and entry.kind is None:
-        return (
-            "it declares no kind: a discovered tool's kind is the deployment's declaration "
-            "('retrieval' or 'fact'), and a tool nobody classified settles no fact"
-        )
-    if entry.server is None and entry.kind is not None:
+        if entry.kind is None:
+            return (
+                "it declares no kind: a discovered tool's kind is the deployment's declaration "
+                "('retrieval' or 'fact'), and a tool nobody classified settles no fact"
+            )
+    elif entry.kind is not None:
         return (
             "it declares a kind: a static tool's kind is its definition's declaration, and a "
             "second declaration is a copy that can drift"

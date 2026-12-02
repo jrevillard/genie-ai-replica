@@ -85,14 +85,18 @@ class ApprovalRequired(BaseException):
         self.label = label
 
 
-ToolKind = Literal["retrieval", "fact"]
+ToolKind = Literal["retrieval", "fact", "scratch"]
 """The declared kind's vocabulary — ONE home. ``retrieval``: the tool's
 dispatch is the verification ledger's own currency (its result is citable
 content shaped like the native hits/read contracts). ``fact``: the tool's
 clean success settles a fact and discharges the ``no_successful_retrieval``
-insufficiency reason. ``None`` (no declaration): the tool settles nothing —
-the classifier fails closed. The catalog's entry model imports this, so a
-deployment's declaration and the registry's reading cannot drift.
+insufficiency reason. ``scratch``: the tool works the RUN'S OWN STATE (the
+run filesystem) — it settles nothing and cites nothing; the verification
+ledger ignores it by construction (its reader dispatches on ``fact`` and
+the ledger's currency, and a scratch result is neither). ``None`` (no
+declaration): the tool settles nothing — the classifier fails closed. The
+catalog's entry model imports this, so a deployment's declaration and the
+registry's reading cannot drift.
 
 Honest scope note (2026-12-01): the kind currently has ONE reader — the
 settled-fact classifier. ``retrieval`` therefore means "settles nothing"

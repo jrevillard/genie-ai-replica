@@ -55,17 +55,19 @@ function pinnedDependencies(requirementsText) {
  *
  * Parsed from the port's own config module — the source of truth for what
  * the service reads and what it falls back to. The shapes are the two the
- * module uses: `_env_int(source, "NAME", 1)` and `source.get("NAME", "x")`.
+ * module uses: `_env_int(<src>, "NAME", 1)` and `<src>.get("NAME", "x")`,
+ * where <src> is whatever identifier the load classmethod names its
+ * environment source — matched by shape, not by that name.
  *
  * @param {string} configPy - The port config module's content
  * @returns {Map<string, string>} Each knob name, with its default
  */
 function parseLaneKnobs(configPy) {
   const knobs = new Map();
-  for (const match of configPy.matchAll(/_env_int\(\s*source,\s*"(AGENT_LANE_[A-Z_]+)",\s*(-?\d+)\s*\)/g)) {
+  for (const match of configPy.matchAll(/_env_int\(\s*\w+,\s*"(AGENT_LANE_[A-Z_]+)",\s*(-?\d+)\s*\)/g)) {
     knobs.set(match[1], match[2]);
   }
-  for (const match of configPy.matchAll(/source\.get\(\s*"(AGENT_LANE_[A-Z_]+)",\s*"([^"]*)"\s*\)/g)) {
+  for (const match of configPy.matchAll(/\w+\.get\(\s*"(AGENT_LANE_[A-Z_]+)",\s*"([^"]*)"\s*\)/g)) {
     knobs.set(match[1], match[2]);
   }
   return knobs;
@@ -781,6 +783,7 @@ describe('the pause secret knob', () => {
 });
 
 describe('the admission lane knobs are declared in the deployment surface', () => {
+  let agentEnvRows;
   let agentBlock;
   let envDocumented;
   let envJ2Vars;
@@ -791,6 +794,10 @@ describe('the admission lane knobs are declared in the deployment surface', () =
   beforeAll(() => {
     const composeText = fs.readFileSync(COMPOSE_PATH, 'utf-8');
     agentBlock = parseComposeServiceBlock(composeText, 'agent-service');
+    // A commented-out row documents nothing the deployment passes: the
+    // block's comment lines must go before the env rows are matched, or a
+    // stale commented row would satisfy the gate while the live row drifts.
+    agentEnvRows = stripCommentLines(agentBlock);
     envDocumented = parseEnvTemplate(ENV_PATH).documented;
     envJ2Vars = parseAnsibleEnvVars(fs.readFileSync(ENV_J2_PATH, 'utf-8'));
     groupVars = fs.readFileSync(GROUP_VARS_PATH, 'utf-8');
@@ -826,7 +833,7 @@ describe('the admission lane knobs are declared in the deployment surface', () =
     for (const [name, value] of laneKnobs) {
       const snake = name.toLowerCase();
       const literal = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      if (!new RegExp(`- ${name}=\\$\\{${name}:-${literal}\\}`).test(agentBlock)) {
+      if (!new RegExp(`^\\s*- ${name}=\\$\\{${name}:-${literal}\\}$`, 'm').test(agentEnvRows)) {
         problems.push(`compose: the agent-service block does not pass ${name} with the default ${value}`);
       }
       const documented = envDocumented.find((entry) => entry.name === name);

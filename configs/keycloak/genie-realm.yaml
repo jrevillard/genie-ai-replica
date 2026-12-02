@@ -74,6 +74,24 @@ roles:
     - name: okf-service
       description: Service-account role for the okf-server client (Story 2.9.1) — allows the orchestrator's doc-repo storage calls (ingest-bundle)
 
+# --- #2302: the declareable superadmin principal for evaluation contexts -----
+# eval-tuning-admins exists so an evaluation context can DECLARE a superadmin
+# principal: the context machinery resolves the context's principal from the
+# realm roles carried by its declared GROUPS, so a context composed with this
+# group resolves as superadmin — which is what unlocks the pre-ingestion
+# measurement capability (#2274) for tuning accounts. A user's own
+# tools-admin role does NOT transfer into a context (the context's declared
+# principals decide), so keep user-level tools-admin mappings for the seeded
+# tuning account only and prefer membership of this group for every
+# additional superadmin account. kcc applies the block declaratively: a
+# re-run converges to exactly this state (no duplicate groups or mappings).
+groups:
+  - name: eval-tuning-admins
+    realmRoles:
+      - tools-admin
+    members:
+      - $(env:GENIE_ADMIN_USERNAME)
+
 # okf-server client service account (auto-created by Keycloak on client creation;
 # declared here so config-cli assigns the okf-service realm role — Story 2.9.1).
 users:

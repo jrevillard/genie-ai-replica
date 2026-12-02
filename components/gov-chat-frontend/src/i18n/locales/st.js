@@ -3496,9 +3496,11 @@ export default {
           d2: 'Tlama li-context repos tse se nang corpus (tokiso ea lihlooho pele ga ingestion).',
           d3: 'Ngodisa tekong ea ho feta context ka boemo (lumella + lebaka) ha run ea ho feta context e hlokeha ka nnete.',
           d4: 'Fana le ho tlosa meeli ea okf le thibello ea repo-ka-eona ho tsoa paneleng ea Access.',
+          d5: 'Thekaha liakhaonte tse ncha tsa superadmin: fa tools-admin ea realm le kgetholla mosebedisi sehloheng sa eval-tuning-admins — botsetsi ba sehlopha, eseng feela ea x e tobileng, hobane mekhang e phethahatsa dihlopha.',
           x1: 'U se ke oa lebelela batsamaisi ba repo ba tla bona tab ea Contexts — context e ka bitsa repo EFE KAPA EFE.',
           x2: 'U se ke oa ngodisa mekgahlelo bonolo — sephetho sa bona ha se bapisoe.',
           x3: 'U se ke oa atolosa context ho feta motho eo o mo emetseng.',
+          x4: 'Se lebelele hore ea HAO ea tools-admin e falla kontexteng — dihlopha tse phethahetsoeng li laola; ea boemo ba mosebedisi ha e bonahale kontexteng o se etsang.',
           expect: 'Matla a superadmin ke a deployment eohle; tsohle tse ling li lekanyeditswe ho repo.'
         },
         rerun: {
@@ -3646,6 +3648,9 @@ export default {
         contexts: 'Evaluation contexts'
       },
       contexts: {
+        superadminRule:
+          'Ea hao ea tools-admin ha e falla kontexteng — kontexte e atisisa e le superadmin feela ha sehlopha se phethahetseng se e jaretse (eval-tuning-admins). Libaka tse phethahetsoeng ke tsona li laolang.',
+        docsLink: 'Liakhaonte tsa superadmin — tataiso e felletseng',
         tipCatalogue:
           'Ketsaha ka nngwe ke moetapele oa leqeka: lihlopha tseo a li shikang, moo kopano ea tsona e fihlang, mofuta oa hae le hash ea seti e totobatsang qeto e nepahetseng. Refresh o a atisisa (mofuta oa hae o nyoloha), Edit o mo kenya sebakeng sa ho etsa, Delete o hanoa ha suite e shikiloe naye.',
         tipName:

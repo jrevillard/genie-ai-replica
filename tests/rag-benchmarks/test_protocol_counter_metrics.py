@@ -409,6 +409,49 @@ def test_cm3_reads_a_recorded_abstention_as_its_own_terminal_state():
     assert cm3["values"]["n_answered"] == 1
 
 
+def test_cm3_reads_a_driver_refusal_as_its_own_terminal_state():
+    """A config-B row carrying the driver's typed refusal flag is its own
+    terminal state: named, never a limit hit, never an answered execution
+    and never folded into the generic failure count — the refusal is
+    visible beside them, not hidden inside a failing execution."""
+    candidate = {
+        "c1": {
+            "case_id": "c1",
+            "status": "failure",
+            "error_type": "DriverRefusal",
+            "driver_refusal": "corpus_bearer_missing",
+            "error": "AGENT_PROBE_BEARER is not set: the config-B leg's corpus read"
+            " is authorized",
+            "wall_ms": 1.0,
+        },
+        "c2": {
+            "case_id": "c2",
+            "status": "failure",
+            "error_type": "LaneBusyError",
+            "error": "the lane is saturated",
+            "wall_ms": 2.0,
+        },
+        "c3": {"case_id": "c3", "status": "ok", "answer": "the answer", "abstained": False},
+    }
+    report = build_counter_metrics_report(
+        reference_rows={}, candidate_rows=candidate, created_utc=CREATED
+    )
+    cm3 = report["counter_metrics"]["CM-3"]
+    states = {row["case_id"]: row for row in cm3["values"]["per_case_terminal_states"]}
+    assert states["c1"]["terminal_state"] == "driver_refusal"
+    assert states["c1"]["marker"] == "driver_refusal=corpus_bearer_missing"
+    assert states["c1"]["hit"] is False
+    assert states["c1"]["answered"] is False
+    # The generic failure and the answered execution keep their own states.
+    assert states["c2"]["terminal_state"] == "failure"
+    assert states["c2"]["hit_kind"] == "failure"
+    assert states["c3"]["terminal_state"] == "answered"
+    assert cm3["values"]["n_driver_refusal_rows"] == 1
+    assert cm3["values"]["n_failure_rows"] == 1
+    assert cm3["values"]["n_hits"] == 0
+    assert cm3["values"]["n_executions"] == 3
+
+
 def test_a_non_boolean_abstained_value_is_never_coerced():
     """The string "false" is not an abstention: the fact counts as unrecorded,
     so CM-2 is not computable — never computed from a coerced value."""

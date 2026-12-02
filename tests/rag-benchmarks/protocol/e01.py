@@ -57,6 +57,7 @@ from datetime import UTC, datetime
 
 from . import PROTOCOL_VERSION
 from . import pairs as pairs_mod
+from .counter_metrics import is_driver_refusal
 from .evalset import as_label_list, base_case_id
 from .manifest import manifest_digest, sha256_json
 from .redaction import (
@@ -124,7 +125,10 @@ A_M3_SURFACE = (
     "chatqna's mechanical abstention facts when the response carries them"
     " (metadata.abstained / metadata.abstention_reason), otherwise judged from the answer text"
 )
-B_M3_SURFACE = "mechanical abstention fields (abstained / abstention_reason, recorded by the noagent lane)"
+B_M3_SURFACE = (
+    "mechanical abstention fields (abstained / abstention_reason, recorded by the noagent lane)"
+    " plus the config-B driver's own typed refusal flag (driver_refusal)"
+)
 A_M4_SURFACE = "capture-a per-case wall_ms (monotonic timing at the protocol layer)"
 B_M4_SURFACE = "config B row wall_ms (timed in-container by the B driver)"
 A_M5_SURFACE = "none recorded"
@@ -515,8 +519,15 @@ def _build_m3(captured_rows: dict, b_rows: dict) -> tuple[dict, dict]:
             "n_abstained": sum(1 for row in b_ok if row.get("abstained") is True),
             "n_with_abstention_reason": sum(1 for row in b_ok if row.get("abstention_reason")),
             "n_not_abstained": sum(1 for row in b_ok if row.get("abstained") is False),
+            # The driver's OWN refusal (the typed flag) counts beside the
+            # failures — a refusal to measure is neither an abstention nor a
+            # measured failure, and reading it as error prose alone hid it
+            # from this surface.
+            "n_driver_refusal_rows": sum(1 for row in b_rows.values() if is_driver_refusal(row)),
             "n_failure_rows": sum(
-                1 for row in b_rows.values() if isinstance(row, dict) and row.get("status") == "failure"
+                1
+                for row in b_rows.values()
+                if isinstance(row, dict) and row.get("status") == "failure" and not is_driver_refusal(row)
             ),
         },
     )

@@ -850,6 +850,28 @@ def test_e01_reports_all_five_dimensions_for_both_configs_with_named_surfaces():
     assert dimensions["M-5"]["B"]["not_available_reason"]
 
 
+def test_m3_b_surface_counts_the_driver_refusal_rows():
+    """The config-B driver's own refusal — the typed ``driver_refusal`` flag
+    on the failure row — is counted on the M-3 B surface beside the
+    failures: the refusal is readable as a refusal, not only as error prose,
+    and it does not fold into the generic failure count."""
+    b_rows = _b_rows()
+    b_rows["c4"] = {
+        "case_id": "c4",
+        "status": "failure",
+        "error_type": "DriverRefusal",
+        "driver_refusal": "corpus_bearer_missing",
+        "error": "AGENT_PROBE_BEARER is not set: the config-B leg's corpus read"
+        " is authorized",
+        "wall_ms": 1.0,
+    }
+    report = _build(b_rows=b_rows)
+    b_m3 = report["dimensions"]["M-3"]["B"]["values"]
+    assert b_m3["n_driver_refusal_rows"] == 1
+    assert b_m3["n_failure_rows"] == 1
+    assert b_m3["n_ok_rows"] == 2
+
+
 def test_e01_per_case_records_carry_judgment_inputs_and_never_verdicts():
     report = _build()
     per_case = report["per_case"]

@@ -191,3 +191,29 @@ The simplify/test-audit round ran on the spike diff; ALL findings applied:
   manually). `record_usage` and the span counters need a usage-serving
   model double / a spans-capturing tracer = the VENUE round's fixtures.
 - 10/10 spike tests green.
+
+## Status addendum (session 3) — row 8 GREEN, the venue matrix
+
+The venue matrix (`venue_matrix.py`) ran against the deployment's real
+vLLM endpoint (granite-4.1-8b, 65536 window, the GPU node's `/llm`
+route) — no stack resource repointed, nothing but the matrix's own model
+calls. Two scenarios × three runtimes:
+
+- **dispatch**: every runtime `answered` with the SAME shape — 2 model
+  calls, 1 real tool call relaying the exact probe phrase through the
+  declared schema, 1 `tool_call_finished` event. The adapters'
+  schema/message translations hold against a model that tool-calls,
+  re-prompts and tokenizes on its own.
+- **approval**: every runtime `paused` on the registry's approval fact —
+  the executor never ran, no events emitted, the paused record names
+  `echo`, 1 model call. The pre-execution pause (reference dispatch
+  interception; deep-agents `interrupt_on`) is identical in real
+  conditions.
+- The usage-serving side effect: `record_usage` consumed the endpoint's
+  real token counts across all runs without a warning — the offline
+  residual's usage leg exercised by the venue run itself.
+
+Checklist state: rows 1-8 GREEN (row 9's both halves measured + adapters
+delivered). The spike's remaining open item is only the acceptance E2E
+(the demo-seed corpus + operator-piloted session) — the migration-level
+item, not a spike gap.

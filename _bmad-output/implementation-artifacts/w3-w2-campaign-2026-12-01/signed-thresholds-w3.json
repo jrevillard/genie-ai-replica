@@ -2,8 +2,8 @@
   "artifact": "evaluation-thresholds",
   "signed": true,
   "corpus_fingerprint": "7e452c8df115f57feec122f080db52e43caaa58dd2f9154c601b49fe4451f72f",
-  "assessment_set_sha256": "c37d2f2dba4477adef240b848aa20d28baad36a5acdee3445e17a7d88d45be5b",
-  "reference_manifest_sha256": "2e19cdfde276d2023ae825501ab80a0869fa930fa993f079f27caf5a84cdaa93",
+  "assessment_set_sha256": "a37d165960d3bda8f34deea1109ffb2449cb44b7048093fe5972a99ecc99d5bd",
+  "reference_manifest_sha256": "662a3afc9069100f4057c2864e82212f05ed3de1bb2b0fbd620ae47bb09a1029",
   "thresholds": {
     "M-1": {
       "value": {

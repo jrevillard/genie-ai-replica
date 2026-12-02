@@ -164,10 +164,12 @@ def test_write_persists_the_item_with_its_expiry():
     assert bind["docs"][0]["expires_at"] == 1000.0 + 604800
 
 
-def test_write_prunes_expired_and_caps_the_scope_in_one_statement():
+def test_write_issues_one_cap_bounded_prune_statement_per_writer():
     # ONE prune statement per writer: the keep list and the REMOVE run
     # under the query's own snapshot, so a concurrent insert cannot fall
     # into the window between "read the keep list" and "delete the rest".
+    # (The pin proves the statement is FORMED to prune — binds and both
+    # conditions; the execution semantics are the platform's.)
     db = FakeDb()
     store = ArangoMemoryStore(db, ttl_s=604800, max_per_scope=7, now=lambda: 1000.0)
     asyncio.run(store.write((_item(),), _BUDGET))

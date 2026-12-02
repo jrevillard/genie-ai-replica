@@ -14,12 +14,14 @@ import asyncio
 import json
 
 import pytest
+from conftest import peer_missing
 
 from capabilities.contract import OperationBudget, TransientError
 from measurement.s05_pipeline_comparison import (
     ANSWERABLE_CASE_CLASSES,
     ASSESSMENT_SET_PATH,
     QUESTION_COUNT,
+    RAG_BENCHMARKS_DIR,
     _assert_runtime_identities,
     _corpus_refusal_executor,
     answer_preview,
@@ -33,22 +35,35 @@ EXPECTED_QUESTIONS = ("sample-ans-pub-1", "sample-cite-pub-1", "sample-mh-pub-1"
 """The assessment sample's four public, single-turn, answerable-surface
 entries, in file order — the pass's question list."""
 
+# The assessment subset lives in the rag-benchmarks tree (a repository
+# peer): a component-only checkout has none, and these five pins skip
+# (#2309). The file's other tests exercise the comparison's own arithmetic
+# and need no peer.
+_skips_without_benchmarks = pytest.mark.skipif(
+    peer_missing(RAG_BENCHMARKS_DIR),
+    reason="the rag-benchmarks tree is absent from this checkout (component-only layout)",
+)
 
+
+@_skips_without_benchmarks
 def test_the_selection_takes_the_public_answerable_single_turn_entries():
     assert tuple(q["id"] for q in load_assessment_questions()) == EXPECTED_QUESTIONS
     assert len(load_assessment_questions()) == QUESTION_COUNT
 
 
+@_skips_without_benchmarks
 def test_the_selection_honours_the_count():
     first_two = load_assessment_questions(count=2)
     assert tuple(q["id"] for q in first_two) == EXPECTED_QUESTIONS[:2]
 
 
+@_skips_without_benchmarks
 def test_a_subset_too_small_for_the_count_is_an_error_not_a_short_list():
     with pytest.raises(ValueError, match="yields 4"):
         load_assessment_questions(count=99)
 
 
+@_skips_without_benchmarks
 def test_a_set_that_is_not_a_valid_assessment_set_refuses_at_load():
     with pytest.raises(ValueError, match="disagrees with the requested kind 'assessment'"):
         load_assessment_questions(path=ASSESSMENT_SET_PATH.parent / "tuning.sample.json")

@@ -45,11 +45,28 @@ def canonical_json(value: dict) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
 
+def in_pending_order(decisions: "tuple[PauseDecision, ...]") -> "list[PauseDecision]":
+    """The decisions in PENDING-CALL order — the ONE sort every resume
+    surface shares. The carry builder lists the minted keys in this order
+    and BOTH dispatch paths (the simple pre-step, the pipeline's resume
+    step) dispatch in it, so the positional key resolution (#2307) holds
+    BY CONSTRUCTION, not by three copy-pasted lambdas agreeing: a tie-break
+    change lands here and nowhere else."""
+    return sorted(decisions, key=lambda decision: decision.call_index)
+
+
 def derive_idempotency_key(
-    user_id: str, question: str, tool: str, arguments: dict, *, nonce: str, turn_id: str | None = None
+    user_id: str,
+    question: str,
+    tool: str,
+    arguments: dict,
+    *,
+    nonce: str,
+    turn_id: str | None = None,
+    call_index: int,
 ) -> str:
-    """The write-call idempotency key, derived from the TURN, the call and
-    the mint's nonce.
+    """The write-call idempotency key, derived from the TURN, the call,
+    the mint's nonce and the call's PENDING INDEX.
 
     The turn identity is ``turn_id`` when the caller names one (the BFF's
     queryId, carried on every run request — §4.9's turn identity, the
@@ -66,24 +83,31 @@ def derive_idempotency_key(
     arguments are the constant template plus the same question text —
     without it two genuinely distinct bookings over one turn would
     derive the SAME key and a conforming server would replay the FIRST
-    booking (booked:true, silently). What the turn id buys sits beside
-    that uniqueness: the derivation's identity component is the TURN —
-    stable across a turn's requests and its retries — rather than the
-    account; the exactly-once dispatch itself stays the carried key's
-    job, backstopped by the BFF's single-use decision endpoint.
+    booking (booked:true, silently). ``call_index`` is the call's
+    position in its pause's ``pending_calls`` (0 for a single-call
+    pause, the mint threads ``enumerate``): two pending calls of the
+    SAME tool with IDENTICAL arguments in ONE pause share every other
+    input, so without the index they would mint the SAME key and a
+    conforming server would dedupe the second write against the first.
+    The semantics are explicit: two identical calls are TWO writes —
+    each mints its own key at its own index. What the turn id buys sits
+    beside that uniqueness: the derivation's identity component is the
+    TURN — stable across a turn's requests and its retries — rather than
+    the account; the exactly-once dispatch itself stays the carried
+    key's job, backstopped by the BFF's single-use decision endpoint.
 
     One home: the pause mints through this function and the resume
     dispatches the carried value — nothing derives a key elsewhere.
     """
-    material = "\x00".join((turn_id or user_id, question, tool, canonical_json(arguments), nonce))
+    material = "\x00".join((turn_id or user_id, question, tool, canonical_json(arguments), nonce, str(call_index)))
     return hashlib.sha256(material.encode("utf-8")).hexdigest()[:32]
 
 
 class PendingCall(BaseModel):
     """One call waiting for its decision. The idempotency key is DERIVED
-    (turn + call + the mint's nonce) at pause and carried in the
-    continuation: every resume is a NEW run — the key, not the run, makes
-    the write exactly-once."""
+    (turn + call + the mint's nonce + the call's pending index) at pause
+    and carried in the continuation: every resume is a NEW run — the
+    key, not the run, makes the write exactly-once."""
 
     model_config = ConfigDict(extra="forbid")
 

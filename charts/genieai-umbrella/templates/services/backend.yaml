@@ -11,6 +11,22 @@
 {{- $obsMetrics := $obs.metrics | default dict -}}
 {{- $opeaGpu := $opea.gpu | default dict -}}
 {{- $svcBackend := $services.backend | default dict -}}
+{{- /* The agentic tier's flag and address — the BFF's agentic run leg.
+ONE flag decides the whole tier (AD-9): the agent workload renders only
+when `agent.enabled` is true, and the backend's AGENT_ENABLED row is
+DERIVED from that same switch, so the deployment can never be
+half-activated — the agent running while the BFF still answers with the
+legacy leg, or the reverse. The address is the chart's own Service
+(the compose spelling is the same one: the service name and the
+documented port). */ -}}
+{{- $agent := .Values.agent | default dict -}}
+{{- /* The agent's port is PINNED, not a knob: the agent image binds 8010
+unconditionally (`uvicorn app:app --port 8010`), and no code reads PORT.
+A values knob could name a port the image never listens on — a Service
+that publishes 9000 while the pod answers on 8010, and the backend's
+AGENT_SERVICE_URL dialing a dead port. The chart therefore states the
+port the image binds. */ -}}
+{{- $agentPort := 8010 -}}
 {{- /* The document-repository's port: bound parent-first (see the same
 note in frontend.yaml) — a cleared services.documentRepository must
 degrade this egress rule to the default port. */ -}}
@@ -140,7 +156,7 @@ in hybrid mode — MUST match the retriever's own ARANGO_GRAPH_NAME
     (dict "name" "KEYCLOAK_JWKS_URL" "value" (index ($dataKeycloak | default dict) "jwksUrl" | default "" | toString))
     (dict "name" "KEYCLOAK_BROWSER_ISSUER" "value" (index ($dataKeycloak | default dict) "browserIssuer" | default "" | toString))
     (dict "name" "OKF_ENABLED" "value" (ternary "1" "0" (eq true (index $okf "enabled"))))
-    (dict "name" "OKF_SERVER_URL" "value" (index ($okf.server | default dict) "url" | default "http://okf-server:3002" | toString))
+    (dict "name" "OKF_SERVER_URL" "value" (include "genieai-umbrella.okfServerURL" .))
     (dict "name" "OKF_RETRIEVAL_CONFIG_TTL_MS" "value" (index ($okf.retrievalConfig | default dict) "ttlMs" | default "30000" | toString))
     (dict "name" "OKF_RETRIEVAL_CONFIG_TIMEOUT_MS" "value" (index ($okf.retrievalConfig | default dict) "timeoutMs" | default "3000" | toString))
     (dict "name" "OTEL_EXPORTER_OTLP_ENDPOINT" "value" (include "genieai-umbrella.otlpEndpoint" .))
@@ -149,6 +165,11 @@ in hybrid mode — MUST match the retriever's own ARANGO_GRAPH_NAME
     (dict "name" "TRANSLATION_CACHE_HOST" "value" (printf "redis-cache.%s.svc.cluster.local" $ns))
     (dict "name" "TRANSLATION_CACHE_PORT" "value" ($servicesRedisCache.port | default 6379 | toString))
     (dict "name" "STREAMING_TRANSLATION_ENABLED" "value" (ternary "1" "0" $streamingTranslation))
+    (dict "name" "AGENT_ENABLED" "value" (ternary "1" "0" (eq true (index $agent "enabled"))))
+    (dict "name" "AGENT_SERVICE_URL" "value" (printf "http://agent-service:%d" $agentPort))
+    (dict "name" "AGENT_UPSTREAM_TIMEOUT_MS" "value" "3600000")
+    (dict "name" "AGENT_TRANSLATION_MAX_TOKENS" "value" "")
+    (dict "name" "AGENT_TRANSLATION_MAX_CALLS" "value" "")
 -}}
 {{- /* The public origin: the browser's origin is the deployment's ingress,
 not a localhost list. Compose derives the same two rows from
@@ -424,22 +445,25 @@ spec:
         - protocol: TCP
           port: 3002
     {{- end }}
-    # Agent service (AGENT_SERVICE_URL:8010) — the BFF's agentic run leg.
-    # PRE-WIRED, INERT TODAY: the chart does not deploy the agent service
-    # yet, so the podSelector matches nothing. Without this row, the chart
-    # deployment that adopts the service would boot green and answer every
-    # agentic run with a refused hop — this policy's egress list admits
-    # specific ports only, and a missing row on a rejecting CNI is an
-    # ECONNREFUSED with no error naming the policy. A ClusterIP Service is
-    # enough once the row exists (the port is admitted regardless of the
-    # Service shape).
+    # Agent service (AGENT_SERVICE_URL) — the BFF's agentic run leg.
+    # The row was pre-wired while the chart carried no agent workload, so
+    # the podSelector matched nothing; the agent tier (agent.enabled)
+    # makes it live. Without this row, the chart deployment that adopts
+    # the service would boot green and answer every agentic run with a
+    # refused hop — this policy's egress list admits specific ports only,
+    # and a missing row on a rejecting CNI is an ECONNREFUSED with no
+    # error naming the policy. A ClusterIP Service is enough once the row
+    # exists (the port is admitted regardless of the Service shape). The
+    # port is the IMAGE's, pinned at 8010: the agent's entrypoint binds it
+    # unconditionally, and the Service, the probes and this row all state
+    # the same number.
     - to:
         - podSelector:
             matchLabels:
               genieai.io/component: agent-service
       ports:
         - protocol: TCP
-          port: 8010
+          port: {{ $agentPort }}
     {{- if and $opea.enabled (eq $opeaGpu.mode "in-cluster") }}
     # In-cluster translation model (VLLM_TRANSLATION_ENDPOINT default).
     - to:

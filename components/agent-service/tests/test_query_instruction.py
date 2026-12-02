@@ -10,9 +10,9 @@ gets NO prefix, and the prefix applies to the query only.
 
 import asyncio
 import json
-from pathlib import Path
 
 import pytest
+from conftest import BASELINES_FIXTURES, peer_missing
 
 from capabilities.adapters.query_instruction import (
     DEFAULT_EMBED_MODEL,
@@ -21,7 +21,15 @@ from capabilities.adapters.query_instruction import (
     resolve_embed_model,
 )
 
-FIXTURES = Path(__file__).resolve().parents[3] / "docs" / "baselines" / "v02-opea-query-path-contract.fixtures.json"
+FIXTURES = BASELINES_FIXTURES
+
+# The recorded instruction is this test's expectation: a checkout without
+# the baselines file skips it (#2309). The file's other tests pin the
+# instruction table itself and need no fixture.
+_skips_without_baselines = pytest.mark.skipif(
+    peer_missing(FIXTURES),
+    reason="the baselines fixtures are absent from this checkout (component-only layout)",
+)
 
 
 def _expected_instruction() -> str:
@@ -29,6 +37,7 @@ def _expected_instruction() -> str:
     return fixtures["expectations"]["behaviors"]["query_instruction"]["expected_output"]["resolved_instruction"]
 
 
+@_skips_without_baselines
 def test_recorded_default_model_resolves_the_recorded_instruction(monkeypatch):
     """The deployed model (default, no overrides) resolves the recorded instruction."""
     # The default resolution is env-independent: a host carrying its own

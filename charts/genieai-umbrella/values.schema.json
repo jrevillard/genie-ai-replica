@@ -607,6 +607,51 @@
       },
       "additionalProperties": false
     },
+    "agent": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The agentic tier — the governed document-QA agent (the agent-service). Dark by default — mirrors Compose's AGENT_ENABLED=0.",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "THE activation switch of the tier: it decides both whether the agent workload renders and whether the backend routes the agentic branch to it (one flag, AD-9)."
+        },
+        "server": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "image": {
+              "type": "object"
+            },
+            "replicas": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Pod count for the agent service. Pinned at 1: its admission lane is a flock slot pool inside the container, so a second replica would double the concurrency the pool exists to bound."
+            },
+            "securityContext": {
+              "type": "object",
+              "properties": {
+                "runAsNonRoot": {
+                  "type": "boolean"
+                },
+                "runAsUser": {
+                  "type": "integer"
+                },
+                "allowPrivilegeEscalation": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "resources": {
+              "type": "object"
+            },
+            "env": {
+              "type": "object"
+            }
+          }
+        }
+      }
+    },
     "okf": {
       "type": "object",
       "description": "The OKF knowledge-frame tier. Dark by default \u2014 mirrors Compose's OKF_ENABLED=0.",

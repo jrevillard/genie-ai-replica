@@ -60,7 +60,9 @@ from preparation.detection import detect_language
 from preparation.prepare import QueryPreparer
 from preparation.translation import TranslationInputTooLongError
 
+from .continuation import canonical_json
 from .registry import ToolDefinition, ToolExecutor
+from .run_filesystem import RunFilesystem
 
 # The search query argument, validated on BOTH executor paths (probe and
 # prepared): a missing, non-string or blank query is an argument the
@@ -138,13 +140,12 @@ class ToolSourceContext:
     The host builds the sources FROM the bundle — the host declares
     WHICH sources and HOW, the core owns WHAT one request carries.
 
-    ``idempotency_keys`` is the resume's carry (ADR agentic-006 §5): the
-    EXPOSED tool name → the idempotency key the continuation recorded for
-    it, bound into that tool's executor at construction. The transport is
-    the executor binding itself — the closure passes the key as the
-    adapter call's ``meta`` — so a resumed write dispatches with the
-    CARRIED key through the same dispatch path as any call (no second
-    path, no protocol change). Unset on every non-resume run.
+    ``idempotency_keys`` is the resume's carry (ADR agentic-006 §5): per
+    call, not per tool name (#2288), and per sibling — the keys LISTED
+    per dispatch identity in pending order (#2307). The shape, and the
+    resolution at the executor binding, live on
+    ``ResumedSegment.idempotency_keys`` (agent.orchestrator). Unset on
+    every non-resume run.
     """
 
     context: CallerContext
@@ -153,7 +154,7 @@ class ToolSourceContext:
     preparer: QueryPreparer | None = None
     on_preparation_status: Callable[[str], None] | None = None
     abstention_sink: list[str] | None = None
-    idempotency_keys: dict[str, str] | None = None
+    idempotency_keys: dict[str, dict[str, list[str]]] | None = None
 
 
 class ToolSource(Protocol):
@@ -394,7 +395,7 @@ class McpToolSource:
         operation_budget: OperationBudget,
         *,
         budgets: dict[str, OperationBudget] | None = None,
-        idempotency_keys: dict[str, str] | None = None,
+        idempotency_keys: dict[str, dict[str, list[str]]] | None = None,
     ) -> None:
         self._adapter_factory = adapter_factory
         self._operation_budget = operation_budget
@@ -420,13 +421,15 @@ class McpToolSource:
         keyword. The bundle carries no preparation leg and no sinks here —
         an MCP tool is called as the model wrote it, bounded by the
         budget. The bundle's idempotency keys (a resume's carry) forward:
-        the executors for those names bind the carried key."""
+        the executors for those names resolve the carried key per call."""
         return cls(adapter_factory, bundle.operation_budget, budgets=budgets, idempotency_keys=bundle.idempotency_keys)
 
     def tools(self, context: CallerContext, bearer: str | None) -> Sequence[tuple[ToolDefinition, ToolExecutor]]:
         """The resolved bindings, bound to THIS request's budget — and to
         the bundle's idempotency keys when the run is a resume (the
-        carried key rides the executor closure, not the arguments)."""
+        carried keys ride the executor closure; the key RESOLVES from the
+        dispatch arguments — per call, never per name; the carry's shape:
+        ``ResumedSegment.idempotency_keys``)."""
         bindings = tuple(self._adapter_factory())
         keys = self._idempotency_keys or {}
         return tuple(
@@ -435,29 +438,61 @@ class McpToolSource:
                 _make_mcp_executor(
                     binding,
                     self._budget_for(binding.definition.name),
-                    idempotency_key=keys.get(binding.definition.name),
+                    idempotency_keys=keys.get(binding.definition.name, {}),
                 ),
             )
             for binding in bindings
         )
 
 
-def _make_mcp_executor(binding: McpToolBinding, budget: OperationBudget, *, idempotency_key: str | None = None):
+def _make_mcp_executor(
+    binding: McpToolBinding, budget: OperationBudget, *, idempotency_keys: dict[str, list[str]] | None = None
+):
 
     async def execute(arguments: dict) -> dict:
         # The bound is the budget's: the wire call cannot outlive the
         # dispatch's timeout (ADR agentic-005 §4). The arguments are the
         # model's, validated by the SERVED schema on the server — its
-        # refusal comes back as the structured transient envelope. A bound
-        # idempotency key (the resume's carry) rides the request's
-        # ``_meta`` — the mock's dedupe contract reads it there; an
-        # unbound call sends no ``_meta`` at all.
+        # refusal comes back as the structured transient envelope. A
+        # carried idempotency key (the resume's carry, per call) resolves
+        # from the dispatch arguments' canonical form and rides the
+        # request's ``_meta`` — the mock's dedupe contract reads it there.
+        # A miss (an unbound run, or a re-emitted call whose arguments
+        # changed) sends no ``_meta`` at all: a call never rides ANOTHER
+        # call's key.
+        idempotency_key = None
+        siblings = None
+        if idempotency_keys:
+            siblings = idempotency_keys.get(canonical_json(arguments))
+            if siblings:
+                idempotency_key = siblings[0]
         if idempotency_key is None:
             payload = await binding.adapter.call(binding.tool, arguments, budget.timeout_ms / 1000)
         else:
             payload = await binding.adapter.call(
                 binding.tool, arguments, budget.timeout_ms / 1000, meta={"idempotency_key": idempotency_key}
             )
+            if siblings is not None and len(siblings) > 1:
+                # Positional consumption (#2307), ON SUCCESS: two
+                # identical same-tool siblings share one dispatch
+                # identity, so the FIRST SUCCESSFUL dispatch takes the
+                # FIRST sibling's key and the next takes the next — both
+                # resume paths dispatch the pending calls in pending
+                # order, so the list order IS the contract. A FAILED
+                # dispatch consumes nothing: the retry of that write
+                # rides the SAME key and the server's dedupe absorbs it
+                # (§8.4) — consuming before the wire call would let one
+                # failed attempt move the siblings over, and the retry
+                # would land under the NEXT sibling's key while the
+                # committed write rode the first. The LAST key stays
+                # after the list drains: a later dispatch of the same
+                # arguments is a re-emission of the pause's write, and it
+                # dedupes against the last sibling's key — never a
+                # keyless second write. (The clamp below cannot raise for
+                # the MCP adapter — the payload is parsed JSON — so the
+                # consume happens at the one success point this call
+                # has.)
+                del siblings[0]
         # The clamp rides ``contract.byte_truncate`` — the same
         # bytes-in-message discipline as the web adapter (the loop puts
         # ``json.dumps(result)`` into the tool message verbatim, so an
@@ -500,6 +535,15 @@ def _make_search_executor(
         ).model_dump(mode="json")
 
     async def execute(arguments: dict) -> dict:
+        # The run's abstention state is THIS dispatch's from its FIRST
+        # gate (#2287): cleared at entry — before validation and
+        # preparation, so a hop that fails before the port (a rejected
+        # argument, an unprepared preparation, a timeout, a port raise)
+        # supersedes what an earlier hop recorded, and the terminal
+        # record never carries a reason that no longer describes the
+        # run's last state.
+        if abstention_sink is not None:
+            abstention_sink.clear()
         # BOTH paths validate the argument the same way, BEFORE anything
         # runs: a missing, non-string or blank query raises the structured
         # ``ValidationError`` the loop feeds back as tool data — never a
@@ -556,12 +600,12 @@ def _make_search_executor(
                 on_preparation_status(preparation.status.value)
             prepared = preparation.query
         # The dispatch records into a FRESH per-call list (the noagent
-        # pipeline's exact shape); afterwards the run's list is kept at
-        # THIS dispatch's reasons — cleared when the search recorded
-        # nothing, so a later successful search after an insufficient hop
-        # records no reason and the record never misattributes an earlier
-        # hop's insufficiency onto a run that answered from later
-        # evidence. The capability fires at most one reason per call.
+        # pipeline's exact shape); when the search reaches the port and
+        # records, the run's list is kept at THIS dispatch's reasons. A
+        # later successful search after an insufficient hop records no
+        # reason, and the record never misattributes an earlier hop's
+        # insufficiency onto a run that answered from later evidence. The
+        # capability fires at most one reason per call.
         sink_reasons: list[str] = []
         result = await port.search_knowledge(
             context,
@@ -570,7 +614,6 @@ def _make_search_executor(
             abstention_sink=sink_reasons.append if abstention_sink is not None else None,
         )
         if abstention_sink is not None:
-            abstention_sink.clear()
             abstention_sink.extend(sink_reasons)
         return result.model_dump(mode="json")
 
@@ -585,3 +628,232 @@ def _make_read_executor(port: DocumentCapabilityPort, context: CallerContext, bu
         return result.model_dump(mode="json")
 
     return execute
+
+
+_RUNFS_TEXT = TypeAdapter(Annotated[str, StringConstraints(min_length=0)])
+
+
+_RUNFS_WRITE_DEFINITION = ToolDefinition(
+    name="runfs_write",
+    description=(
+        "Create or replace a scratch file in THIS run's workspace. The workspace is the run's own "
+        "in-memory state — it dies with the run. Use it for notes, drafts and intermediate results "
+        "you want to refer back to."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "path": {"type": "string", "description": "The file's virtual POSIX path (e.g. notes/todo.md)."},
+            "content": {"type": "string", "description": "The full file content (the write replaces the whole file)."},
+        },
+        "required": ["path", "content"],
+    },
+    kind="scratch",
+)
+
+_RUNFS_READ_DEFINITION = ToolDefinition(
+    name="runfs_read",
+    description=(
+        "Read one scratch file of THIS run's workspace back, whole. A file you wrote earlier in the "
+        "run keeps its content."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "path": {"type": "string", "description": "The file's virtual POSIX path."},
+        },
+        "required": ["path"],
+    },
+    kind="scratch",
+)
+
+_RUNFS_LS_DEFINITION = ToolDefinition(
+    name="runfs_ls",
+    description="List the scratch files THIS run's workspace carries (names only, sorted).",
+    parameters={"type": "object", "properties": {}},
+    kind="scratch",
+)
+
+_RUNFS_GLOB_DEFINITION = ToolDefinition(
+    name="runfs_glob",
+    description=(
+        "List the scratch files whose path matches a glob pattern. A pattern with no directory part "
+        "matches the workspace root's files only (POSIX glob semantics: `*.md` is not `**/*.md`)."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "pattern": {"type": "string", "description": "The glob pattern (e.g. notes/*.md)."},
+        },
+        "required": ["pattern"],
+    },
+    kind="scratch",
+)
+
+_RUNFS_GREP_DEFINITION = ToolDefinition(
+    name="runfs_grep",
+    description="Search every scratch file for a substring. Returns the matching file names and lines.",
+    parameters={
+        "type": "object",
+        "properties": {
+            "needle": {"type": "string", "description": "The exact substring to find."},
+        },
+        "required": ["needle"],
+    },
+    kind="scratch",
+)
+
+_RUNFS_EDIT_DEFINITION = ToolDefinition(
+    name="runfs_edit",
+    description=(
+        "Replace one exact occurrence of old_text with new_text inside a scratch file. The old text "
+        "must exist verbatim — a targeted edit, not a rewrite."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "path": {"type": "string", "description": "The file's virtual POSIX path."},
+            "old_text": {"type": "string", "description": "The exact text to replace (must exist in the file)."},
+            "new_text": {"type": "string", "description": "The replacement text."},
+        },
+        "required": ["path", "old_text", "new_text"],
+    },
+    kind="scratch",
+)
+
+_RUNFS_DELETE_DEFINITION = ToolDefinition(
+    name="runfs_delete",
+    description="Delete one scratch file from THIS run's workspace.",
+    parameters={
+        "type": "object",
+        "properties": {
+            "path": {"type": "string", "description": "The file's virtual POSIX path."},
+        },
+        "required": ["path"],
+    },
+    kind="scratch",
+)
+
+
+def _make_runfs_executor(operation):
+    """One fs executor: the operation runs against the source's OWN state,
+    its refusal surface mapped to structured tool data (the loop feeds the
+    message to the model — a limit hit or a missing file is never a crash
+    out of the dispatcher)."""
+
+    async def execute(arguments: dict) -> dict:
+        try:
+            return operation(arguments)
+        except (ValueError, KeyError) as refusal:
+            return {"error": str(refusal)}
+
+    return execute
+
+
+class RunFilesystemToolSource:
+    """The run filesystem source: the run's scratch surface, declared.
+
+    The ``WebSearchToolSource`` shape with NO port and NO I/O: the backend
+    is the per-instance :class:`RunFilesystem` — built with the source,
+    which the host builds PER RUN, so the state is the run's own and dies
+    with it (R1: the core names what it reaches; here it reaches its own
+    in-memory state, nothing else). The seven tools work that state; every
+    limit refusal rides the result as structured data.
+    """
+
+    source_id = "run_fs"
+    served_tool_names = frozenset(
+        {
+            "runfs_write",
+            "runfs_read",
+            "runfs_ls",
+            "runfs_glob",
+            "runfs_grep",
+            "runfs_edit",
+            "runfs_delete",
+        }
+    )
+
+    def __init__(
+        self,
+        operation_budget: OperationBudget,
+        *,
+        budgets: dict[str, OperationBudget] | None = None,
+        max_file_chars: int | None = None,
+        max_total_chars: int | None = None,
+        max_files: int | None = None,
+    ) -> None:
+        self._operation_budget = operation_budget
+        self._budgets = budgets or {}
+        limits = {}
+        if max_file_chars is not None:
+            limits["max_file_chars"] = max_file_chars
+        if max_total_chars is not None:
+            limits["max_total_chars"] = max_total_chars
+        if max_files is not None:
+            limits["max_files"] = max_files
+        self._state = RunFilesystem(**limits)
+
+    def _budget_for(self, name: str) -> OperationBudget:
+        """One tool's bound: the catalog's override when it declares one,
+        the deployment's ceiling otherwise (the other sources' rule)."""
+        return self._budgets.get(name, self._operation_budget)
+
+    @classmethod
+    def from_bundle(
+        cls,
+        bundle: ToolSourceContext,
+        *,
+        budgets: dict[str, OperationBudget] | None = None,
+    ) -> "RunFilesystemToolSource":
+        """The one construction home for a per-request build (the other
+        sources' rule — the host's ``DeclaredSource.build`` lands here).
+        No port factory: the source reaches its own state, nothing else."""
+        return cls(bundle.operation_budget, budgets=budgets)
+
+    def tools(self, context: CallerContext, bearer: str | None) -> Sequence[tuple[ToolDefinition, ToolExecutor]]:
+        """The seven filesystem tools, bound to THIS instance's state (the
+        context and bearer are accepted and unused: the state is the run's
+        own, no caller identity reaches outside it)."""
+        state = self._state
+        operations = {
+            "runfs_write": lambda arguments: {
+                "written": state.write(
+                    _RUNFS_TEXT.validate_python(arguments.get("path")),
+                    _RUNFS_TEXT.validate_python(arguments.get("content")),
+                )
+                or arguments.get("path")
+            },
+            "runfs_read": lambda arguments: {"content": state.read(_RUNFS_TEXT.validate_python(arguments.get("path")))},
+            "runfs_ls": lambda _arguments: {"files": state.ls()},
+            "runfs_glob": lambda arguments: {
+                "matches": state.glob(_RUNFS_TEXT.validate_python(arguments.get("pattern")))
+            },
+            "runfs_grep": lambda arguments: {
+                "hits": [list(hit) for hit in state.grep(_RUNFS_TEXT.validate_python(arguments.get("needle")))]
+            },
+            "runfs_edit": lambda arguments: {
+                "edited": state.edit(
+                    _RUNFS_TEXT.validate_python(arguments.get("path")),
+                    _RUNFS_TEXT.validate_python(arguments.get("old_text")),
+                    _RUNFS_TEXT.validate_python(arguments.get("new_text")),
+                )
+                or arguments.get("path"),
+            },
+            "runfs_delete": lambda arguments: {
+                "deleted": state.delete(_RUNFS_TEXT.validate_python(arguments.get("path"))) or arguments.get("path")
+            },
+        }
+        definitions = {
+            definition.name: definition
+            for definition in (
+                _RUNFS_WRITE_DEFINITION,
+                _RUNFS_READ_DEFINITION,
+                _RUNFS_LS_DEFINITION,
+                _RUNFS_GLOB_DEFINITION,
+                _RUNFS_GREP_DEFINITION,
+                _RUNFS_EDIT_DEFINITION,
+                _RUNFS_DELETE_DEFINITION,
+            )
+        }
+        return tuple((definitions[name], _make_runfs_executor(operation)) for name, operation in operations.items())

@@ -76,6 +76,7 @@ from noagent.config import NoAgentConfig
 from pipelines.base import SEGMENT_STEP_RESERVE
 from pipelines.driver import PipelineDriver, build_executors, resolve_pipeline
 from pipelines.extended_research import EXTENDED_RESEARCH
+from repo_layout import discover_repo_root
 
 logger = logging.getLogger(__name__)
 
@@ -109,9 +110,11 @@ public, single-turn, answerable-surface entries."""
 # The answer preview's width — the seam's MESSAGE_TRUNCATION bound, so a
 # record never carries more answer text than an event does.
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
-RAG_BENCHMARKS_DIR = REPO_ROOT / "tests" / "rag-benchmarks"
-ASSESSMENT_SET_PATH = RAG_BENCHMARKS_DIR / "protocol" / "sets" / "assessment.sample.json"
+REPO_ROOT = discover_repo_root(Path(__file__).resolve().parents[1])
+RAG_BENCHMARKS_DIR = REPO_ROOT / "tests" / "rag-benchmarks" if REPO_ROOT is not None else None
+ASSESSMENT_SET_PATH = (
+    RAG_BENCHMARKS_DIR / "protocol" / "sets" / "assessment.sample.json" if RAG_BENCHMARKS_DIR is not None else None
+)
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
 
 POSTURE_PROBE_QUERY = "genie agent service web search posture probe"
@@ -126,7 +129,7 @@ fan-out scopes it by name and the registry refuses an unregistered name
 at assembly) but its executor refuses with the honest reason."""
 
 
-def load_assessment_questions(path: Path = ASSESSMENT_SET_PATH, count: int = QUESTION_COUNT) -> tuple[dict, ...]:
+def load_assessment_questions(path: Path | None = ASSESSMENT_SET_PATH, count: int = QUESTION_COUNT) -> tuple[dict, ...]:
     """The subset's public, single-turn, answerable-surface entries, in file order.
 
     Through the subset's OWN loader (``protocol.evalset.load_set``): the
@@ -135,12 +138,17 @@ def load_assessment_questions(path: Path = ASSESSMENT_SET_PATH, count: int = QUE
     Fewer matching entries than ``count`` is an error, never a silent
     short list.
     """
+    if path is None or not path.is_file():
+        raise FileNotFoundError(
+            "the rag-benchmarks assessment set is absent from this checkout: "
+            "the comparison needs the repository layout (tests/rag-benchmarks)"
+        )
     # The loader lives in the rag-benchmarks tree, imported the way that
     # tree's own scripts import it (sys.path insertion — the tree ships no
     # package install). The insertion is lazy so importing THIS module
     # stays free of the dependency (the same import-lightness the port
     # assembly keeps for its heavy driver).
-    if str(RAG_BENCHMARKS_DIR) not in sys.path:
+    if RAG_BENCHMARKS_DIR is not None and str(RAG_BENCHMARKS_DIR) not in sys.path:
         sys.path.insert(0, str(RAG_BENCHMARKS_DIR))
     from protocol.evalset import load_set  # the subset's loader — reused, never copied
 

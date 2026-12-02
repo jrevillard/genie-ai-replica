@@ -41,6 +41,7 @@ from agent.continuation import (
     PauseDecision,
     PendingCall,
     ResumeBody,
+    canonical_json,
     derive_idempotency_key,
     parse_continuation,
     serialize_continuation,
@@ -52,11 +53,19 @@ from agent.orchestrator import (
     MissingKnobsError,
     OrchestratorConfig,
     RequestOrchestrator,
+    _validate_resume,
 )
-from agent.pause import mint_continuation
+from agent.pause import PAUSE_PIPELINE_SIMPLE, mint_continuation
 from agent.prompt import PRODUCTION_SYSTEM_PROMPT
 from agent.registry import ToolDefinition
-from agent.runtime import OUTCOME_ANSWERED, OUTCOME_CANCELLED, OUTCOME_ERROR, OUTCOME_PAUSED, RunResult
+from agent.runtime import (
+    OUTCOME_ANSWERED,
+    OUTCOME_CANCELLED,
+    OUTCOME_ERROR,
+    OUTCOME_PAUSED,
+    PauseTrigger,
+    RunResult,
+)
 from agent.sources import McpToolBinding, McpToolSource
 from agent.verification import INSUFFICIENCY_RESPONSE, VERDICT_POLICY_KNOB, VERDICT_UNVERIFIED
 from agent.version_record import RUNTIME_UNRESOLVED
@@ -920,6 +929,84 @@ def test_the_minted_item_displays_the_registration_risk(tmp_path):
     ]
 
 
+class _MultiCallPauseRuntime:
+    """The fake runtime for the multi-call pause pins: it pauses with TWO
+    pending calls over two different tools (the latent shape no shipped
+    producer emits yet — the continuation supports it, so the mint path
+    must)."""
+
+    runtime_id = "multi-call-pause-fake"
+    delivers_declared_output = False
+
+    async def run(self, _inputs) -> RunResult:
+        return RunResult(
+            outcome=OUTCOME_PAUSED,
+            final_text=None,
+            steps=1,
+            model_calls=0,
+            aux_model_calls=0,
+            tool_calls=0,
+            evidence_bytes=0,
+            wall_clock_seconds=0.0,
+            prompt_tokens=None,
+            completion_tokens=None,
+            pending_calls=(("lookup_slot", {"slot": "a"}), ("book_slot", {"slot": "b"})),
+            paused=PauseTrigger(name="lookup_slot", arguments={"slot": "a"}, kind="approval"),
+        )
+
+
+def test_a_multi_call_pause_mints_each_pending_call_its_own_declared_risk(tmp_path):
+    """#2308: the mint call site reads EACH pending call's declared risk
+    off the run's registry. A multi-call pause over two different tools
+    used to stamp the FIRST tool's risk on every call (one trigger record,
+    one ``risk_of`` read) — a read-declared lookup followed by a
+    write-declared booking would display risk "read" on the booking, the
+    wrong claim the pause module refuses to make. MUTATION GATE: a mint
+    call site that reads ONE tool's risk (or drops the per-call read)
+    reds THIS pin."""
+    events: list[AgentEvent] = []
+
+    def two_tool_source_factory(_bundle):
+        async def execute(_arguments):
+            return {}
+
+        return (
+            (
+                ToolDefinition(
+                    name="lookup_slot", description="read one slot", parameters={"type": "object"}, kind="fact"
+                ),
+                execute,
+            ),
+            (
+                ToolDefinition(
+                    name="book_slot", description="book one slot", parameters={"type": "object"}, kind="write"
+                ),
+                execute,
+            ),
+        )
+
+    orchestrator = RequestOrchestrator(
+        config=orchestrator_config(),
+        lane=AdmissionLane(1, str(tmp_path / "lane.lock")),
+        model_client=ScriptedLoopModel(()),
+        tool_source_factory=two_tool_source_factory,
+        metadata_source=FakeMetadataSource(),
+        concept_source=FakeConceptSource(),
+        runtime_factory=_MultiCallPauseRuntime,
+        approval={"lookup_slot": "read", "book_slot": "write"},
+    )
+
+    record = asyncio.run(orchestrator.run(_request(), sink=events.append))
+
+    assert record.outcome == OUTCOME_PAUSED
+    payload = _last_pause_payload(events)
+    [lookup_item, book_item] = payload["items"]
+    assert lookup_item["tool"] == "lookup_slot"
+    assert lookup_item["risk"] == "read"
+    assert book_item["tool"] == "book_slot"
+    assert book_item["risk"] == "write"
+
+
 def test_two_pauses_over_identical_turns_derive_different_keys(tmp_path):
     """The idempotency key carries the mint's nonce: two pauses over the
     SAME (user, question, tool, arguments) derive DIFFERENT keys — the
@@ -1462,7 +1549,90 @@ def test_the_pause_mints_over_the_request_turn_id_not_the_paused_docs(tmp_path, 
         {"query": "q"},
         nonce=fixed_nonce,
         turn_id="q-turn-1",
+        call_index=0,
     )
+
+
+def test_two_identical_same_tool_pending_calls_mint_distinct_keys(monkeypatch):
+    """The issue-2304 gap: ONE nonce per pause shared by every pending
+    call made two pending calls of the SAME tool with IDENTICAL arguments
+    mint the SAME idempotency key — a resumed retry of one of them could
+    satisfy the other's dedupe, and a conforming server would silently
+    drop the second write. The mint derives each call's key at the call's
+    PENDING INDEX, so identical siblings mint DISTINCT keys (two
+    identical calls are two writes — decided explicitly). The nonce is
+    pinned so each carried key is exact: a mint that drops the index from
+    the derivation material (or the nonce from it) reds THIS pin."""
+    import uuid as uuid_module
+
+    from agent import pause as pause_module
+
+    monkeypatch.setattr(pause_module.uuid, "uuid4", lambda: uuid_module.UUID(int=0))
+    fixed_nonce = uuid_module.UUID(int=0).hex
+    arguments = {"slot_id": "slot-7", "patient_name": "Ada"}
+    continuation = mint_continuation(
+        pipeline=PAUSE_PIPELINE_SIMPLE,
+        step_index=0,
+        pending_calls=(("book_slot", arguments), ("book_slot", arguments)),
+        question="book the first slot",
+        user_id=CONTEXT.user_id,
+        run_id="run-1",
+        lifetime_s=3600,
+        turn_id="q-turn-1",
+    )
+    first, second = continuation.pending_calls
+    assert first.idempotency_key != second.idempotency_key
+    # The derivation stays deterministic per index: each carried key
+    # recomputes exactly at the call's pending index over the mint's
+    # nonce — pinning BOTH the threading of the index and the nonce.
+    for index, call in enumerate(continuation.pending_calls):
+        assert call.idempotency_key == derive_idempotency_key(
+            CONTEXT.user_id,
+            "book the first slot",
+            "book_slot",
+            arguments,
+            nonce=fixed_nonce,
+            turn_id="q-turn-1",
+            call_index=index,
+        )
+
+
+def test_the_mint_stamps_each_pending_call_its_own_declared_risk():
+    """#2308: the mint's risk facts are PER CALL — a tuple parallel to
+    ``pending_calls``, each call's PendingCall carrying the risk its tool
+    declares. A single ``risk`` stamped the first tool's declared risk on
+    every call of a multi-call pause. ``None`` (the default) mints no
+    claim for any call — an omitted key says no declared risk."""
+    continuation = mint_continuation(
+        pipeline=PAUSE_PIPELINE_SIMPLE,
+        step_index=0,
+        pending_calls=(("lookup_slot", {"slot": "a"}), ("book_slot", {"slot": "b"})),
+        question="book the first slot",
+        user_id=CONTEXT.user_id,
+        run_id="run-1",
+        lifetime_s=3600,
+        risks=("read", "write"),
+    )
+    lookup, book = continuation.pending_calls
+    assert lookup.risk == "read"
+    assert book.risk == "write"
+
+
+def test_the_mint_refuses_a_risk_list_that_does_not_fit_the_pending_calls():
+    """The mint's risk tuple is parallel to ``pending_calls``: a length
+    mismatch is a caller mis-wire, refused loudly — a silent zip would
+    stamp the wrong calls' risks."""
+    with pytest.raises(ValueError):
+        mint_continuation(
+            pipeline=PAUSE_PIPELINE_SIMPLE,
+            step_index=0,
+            pending_calls=(("lookup_slot", {"slot": "a"}), ("book_slot", {"slot": "b"})),
+            question="book the first slot",
+            user_id=CONTEXT.user_id,
+            run_id="run-1",
+            lifetime_s=3600,
+            risks=("read",),
+        )
 
 
 # ---------------------------------------------------------------------
@@ -1518,3 +1688,80 @@ def test_a_run_whose_declared_fact_tool_settles_the_fact_keeps_its_answer(tmp_pa
     assert record.outcome == OUTCOME_ANSWERED
     verdict = next(event.payload for event in events if event.kind.value == "verdict")
     assert verdict["insufficient_evidence"] == {"required": False, "reasons": []}
+
+
+def test_two_same_tool_pending_calls_carry_their_own_keys(tmp_path):
+    """#2288: the resume's idempotency carry is PER CALL, not per tool
+    name. Two executing calls of the same tool in one pause mint two keys
+    (different arguments, one nonce); a carry keyed on the tool name
+    alone collapses them — the dict keeps the last — and both dispatches
+    ride ONE key: the second write deduped against the first, silently.
+    LATENT today (producers mint one pending call per pause), and the
+    collapse becomes live with the first multi-call producer."""
+    raw = _approval_continuation(pending_calls=(("book_slot", {"slot_id": "s1"}), ("book_slot", {"slot_id": "s2"})))
+    continuation = parse_continuation(raw, secret=PAUSE_SECRET)
+    [key_a, key_b] = [call.idempotency_key for call in continuation.pending_calls]
+    assert key_a != key_b  # the mint already derives per call
+
+    adapter = RecordingResumeAdapter()
+    model = ScriptedLoopModel((ModelTurn(content="both slots booked"), ModelTurn(content='{"verdict": "grounded"}')))
+    orchestrator, _ = _resume_orchestrator(model, tmp_path, adapter=adapter)
+
+    record = asyncio.run(
+        orchestrator.run(_resume(raw, [{"call_index": 0, "approve": True}, {"call_index": 1, "approve": True}]))
+    )
+
+    assert record.outcome == OUTCOME_ANSWERED
+    [call_a, call_b] = adapter.calls
+    assert call_a["arguments"] == {"slot_id": "s1"}
+    assert call_b["arguments"] == {"slot_id": "s2"}
+    assert call_a["meta"] == {"idempotency_key": key_a}
+    assert call_b["meta"] == {"idempotency_key": key_b}
+
+
+def test_the_resume_carry_keeps_identical_siblings_in_pending_order():
+    """#2307: the carry's shape is tool → canonical dispatch arguments →
+    the siblings' keys IN PENDING ORDER — two resumed same-tool calls with
+    IDENTICAL arguments used to collapse onto one map key (the later key
+    overwriting the earlier), so both dispatches rode ONE key and a
+    conforming server silently dropped the second write. The keys ride in
+    the PENDING order even when the decisions arrive out of order: the
+    consumer resolves positionally, so the list order IS the contract."""
+    arguments = {"slot_id": "s1"}
+    raw = _approval_continuation(pending_calls=(("book_slot", arguments), ("book_slot", arguments)))
+    request = _resume(raw, [{"call_index": 1, "approve": True}, {"call_index": 0, "approve": True}])
+
+    resumed = _validate_resume(request, secret=PAUSE_SECRET)
+
+    [key_a, key_b] = [call.idempotency_key for call in parse_continuation(raw, secret=PAUSE_SECRET).pending_calls]
+    carry = resumed.idempotency_keys["book_slot"][canonical_json(arguments)]
+    assert carry == [key_a, key_b]
+
+
+def test_two_identical_same_tool_pending_calls_dispatch_their_own_keys(tmp_path):
+    """#2307: two resumed pending calls of the SAME tool with IDENTICAL
+    arguments are TWO writes — each dispatch rides ITS OWN minted key, in
+    pending order, even when the decisions arrive out of order. The
+    arg-keyed carry collapsed them (one entry, the later key winning), so
+    both dispatches rode the second call's key and a conforming server
+    silently deduped the second write."""
+    arguments = {"slot_id": "s1"}
+    raw = _approval_continuation(pending_calls=(("book_slot", arguments), ("book_slot", arguments)))
+    continuation = parse_continuation(raw, secret=PAUSE_SECRET)
+    [key_a, key_b] = [call.idempotency_key for call in continuation.pending_calls]
+    assert key_a != key_b  # the mint already derives per pending index
+
+    adapter = RecordingResumeAdapter()
+    model = ScriptedLoopModel((ModelTurn(content="both writes settled"), ModelTurn(content='{"verdict": "grounded"}')))
+    orchestrator, _ = _resume_orchestrator(model, tmp_path, adapter=adapter)
+
+    record = asyncio.run(
+        orchestrator.run(_resume(raw, [{"call_index": 1, "approve": True}, {"call_index": 0, "approve": True}]))
+    )
+
+    assert record.outcome == OUTCOME_ANSWERED
+    [call_a, call_b] = adapter.calls  # the pre-step dispatches in PENDING order
+    assert call_a["arguments"] == arguments
+    assert call_b["arguments"] == arguments
+    assert call_a["meta"] == {"idempotency_key": key_a}
+    assert call_b["meta"] == {"idempotency_key": key_b}

@@ -1,0 +1,110 @@
+# Copyright (C) 2026 International Telecommunication Union (ITU)
+# SPDX-License-Identifier: Apache-2.0
+"""The run filesystem's tests: an in-memory scratch state, one per run,
+fail-closed by limits — no disk, no traversal, no path escapes (there is
+no filesystem to escape into: every name is a key in the run's state)."""
+
+import pytest
+
+from agent.run_filesystem import RunFilesystem
+
+
+def test_write_then_read_roundtrips_the_content():
+    fs = RunFilesystem()
+    fs.write("notes.md", "# Notes\nthe run's scratch")
+    assert fs.read("notes.md") == "# Notes\nthe run's scratch"
+
+
+def test_overwrite_replaces_the_whole_content():
+    fs = RunFilesystem()
+    fs.write("notes.md", "first")
+    fs.write("notes.md", "second")
+    assert fs.read("notes.md") == "second"
+
+
+def test_read_of_a_missing_name_raises_a_tool_data_error():
+    fs = RunFilesystem()
+    with pytest.raises(KeyError):
+        fs.read("no-such-file.md")
+
+
+def test_ls_lists_names_not_content():
+    fs = RunFilesystem()
+    fs.write("a.md", "content a")
+    fs.write("b/c.md", "content c")
+    assert sorted(fs.ls()) == ["a.md", "b/c.md"]
+
+
+def test_glob_matches_names_only():
+    fs = RunFilesystem()
+    fs.write("report.md", "x")
+    fs.write("notes/todo.md", "y")
+    fs.write("notes/summary.md", "z")
+    assert sorted(fs.glob("notes/*.md")) == ["notes/summary.md", "notes/todo.md"]
+    assert sorted(fs.glob("*.md")) == ["report.md"]
+
+
+def test_grep_returns_matching_names_and_lines():
+    fs = RunFilesystem()
+    fs.write("one.md", "the budget line\nthe other line")
+    fs.write("two.md", "nothing here")
+    hits = fs.grep("budget")
+    assert [name for name, _line in hits] == ["one.md"]
+    assert hits[0][1] == "the budget line"
+
+
+def test_delete_removes_and_subsequent_read_fails():
+    fs = RunFilesystem()
+    fs.write("temp.md", "x")
+    fs.delete("temp.md")
+    assert fs.ls() == []
+    with pytest.raises(KeyError):
+        fs.read("temp.md")
+
+
+def test_delete_of_a_missing_name_raises_a_tool_data_error():
+    fs = RunFilesystem()
+    with pytest.raises(KeyError):
+        fs.delete("no-such-file.md")
+
+
+def test_edit_replaces_the_old_text_and_refuses_a_missing_old_text():
+    fs = RunFilesystem()
+    fs.write("doc.md", "the quick brown fox")
+    fs.edit("doc.md", "quick brown", "slow red")
+    assert fs.read("doc.md") == "the slow red fox"
+    with pytest.raises(ValueError):
+        fs.edit("doc.md", "absent text", "whatever")
+
+
+def test_a_file_over_the_size_limit_is_refused():
+    fs = RunFilesystem(max_file_chars=10)
+    with pytest.raises(ValueError):
+        fs.write("big.md", "x" * 11)
+    assert fs.ls() == []
+
+
+def test_the_file_count_limit_is_enforced():
+    fs = RunFilesystem(max_files=2)
+    fs.write("a.md", "a")
+    fs.write("b.md", "b")
+    with pytest.raises(ValueError):
+        fs.write("c.md", "c")
+
+
+def test_a_total_state_limit_is_enforced():
+    fs = RunFilesystem(max_total_chars=10)
+    fs.write("a.md", "12345")
+    with pytest.raises(ValueError):
+        fs.write("b.md", "123456")
+
+
+def test_names_are_normalized_to_a_virtual_posix_form():
+    """A model-provided name is normalized (backslashes, leading slashes,
+    dot segments) BEFORE it becomes a key — the same write and the same
+    read see one canonical name."""
+    fs = RunFilesystem()
+    fs.write("/notes/sub/../todo.md", "x")
+    assert fs.ls() == ["notes/todo.md"]
+    assert fs.read("notes/todo.md") == "x"
+    assert fs.read("\\notes\\todo.md") == "x"

@@ -15,6 +15,11 @@ thresholds artifact is a synthetic SIGNED one. Proven here:
   not carry is NOT MEASURABLE, and a bound with no comparable direction or
   threshold is UNINTERPRETABLE — never applied across surfaces, never a pass,
   never a breach nobody measured;
+* a bound the registry declares EXTERNALLY ENFORCED (issue #2305) is recorded
+  as such — naming the enforcing surface — even when the leg's surface carries
+  the bound's metric: the annotation, not the surface, decides; an unknown
+  enforcement vocabulary and an external annotation with no surface named are
+  UNINTERPRETABLE — never mechanically applied on an unreadable annotation;
 * the verdict is a B-vs-C comparison: a bound the FIXED pipeline breaks is its
   own state, a bound the AGENT breaks (or a coverage below the fixed
   pipeline's) is a regression;
@@ -77,8 +82,15 @@ def _thresholds(
     set_sha=SET_SHA,
     reference=None,
     value="default",
+    enforcement=None,
+    enforced_by=None,
 ):
-    """A signed thresholds artifact in the registry's derived shape."""
+    """A signed thresholds artifact in the registry's derived shape.
+
+    The enforcement annotation rides the entry only when it is carried —
+    the fields appear only when present, never as nulls (the same shape
+    ``_annotation_fields`` writes on both the report record and the
+    derived artifact)."""
     reference = reference or _reference_manifest()
     if value == "default":
         value = {
@@ -90,21 +102,24 @@ def _thresholds(
                 "noise": {"operator": "<=", "threshold": 0.8},
             },
         }
+    entry = {
+        "value": value,
+        "dimension": "retrieval_quality",
+        "surface": scope,
+        "rationale": "signed against the measured reference",
+        "agreement_date": "2026-11-23",
+    }
+    if enforcement is not None:
+        entry["enforcement"] = enforcement
+    if enforced_by is not None:
+        entry["enforced_by"] = enforced_by
     return {
         "artifact": "evaluation-thresholds",
         "signed": True,
         "corpus_fingerprint": corpus,
         "assessment_set_sha256": set_sha,
         "reference_manifest_sha256": manifest_digest(reference),
-        "thresholds": {
-            "M-1": {
-                "value": value,
-                "dimension": "retrieval_quality",
-                "surface": scope,
-                "rationale": "signed against the measured reference",
-                "agreement_date": "2026-11-23",
-            }
-        },
+        "thresholds": {"M-1": entry},
     }
 
 
@@ -352,6 +367,96 @@ def test_e02_report_records_a_null_signed_value_as_absent():
     threshold = report["dimensions"]["M-1"]["B"]["threshold"]
     assert threshold["status"] == "absent"
     assert report["thresholds"]["scope"] is None
+
+
+def test_e02_report_never_applies_a_bound_the_registry_declares_externally_enforced():
+    """The issue #2305 reader: an externally enforced bound is recorded as such
+    even when this leg's surface carries the bound's metric — the latent case
+    where the mechanical machinery WOULD apply it. The annotation, not the
+    surface, decides."""
+    thresholds = _thresholds(
+        scope="the E02 doc-level surface",
+        metrics={"n_rows_with_source_documents": {"operator": ">=", "threshold": 1}},
+        enforcement="externally-enforced",
+        enforced_by="the campaign's judged attribution pass over each leg's capture",
+    )
+    report = _report(thresholds=thresholds)
+    for leg in ("B", "C"):
+        threshold = report["dimensions"]["M-1"][leg]["threshold"]
+        assert threshold["status"] == "externally_enforced"
+        assert threshold["bounds"] == []
+        assert threshold["scope"] == "the E02 doc-level surface"
+
+
+def test_e02_report_names_the_enforcing_surface_and_leaves_the_dimension_unassessed():
+    thresholds = _thresholds(
+        scope="the E02 doc-level surface",
+        enforcement="externally-enforced",
+        enforced_by="the campaign's judged attribution pass over each leg's capture",
+    )
+    report = _report(thresholds=thresholds)
+    threshold = report["dimensions"]["M-1"]["B"]["threshold"]
+    # The record says the bound is enforced elsewhere, and names the surface.
+    assert "externally enforced" in threshold["reason"]
+    assert "the campaign's judged attribution pass over each leg's capture" in threshold["reason"]
+    # A dimension whose bound is enforced elsewhere is unassessed — never a pass.
+    statuses = {
+        entry["threshold_status"]
+        for entry in report["verdict"]["unassessed_dimensions"]
+        if entry["dimension"] == "M-1"
+    }
+    assert statuses == {"externally_enforced"}
+    assert report["verdict"]["state"] == "unassessable"
+    assert report["verdict"]["agent_bounds_applied"] == []
+
+
+def test_e02_report_never_applies_a_bound_with_an_unknown_enforcement_vocabulary():
+    """The E02 CLI consumes the artifact JSON without re-running the registry's
+    validation, so the reader mirrors the loader's contract fail-closed: an
+    unknown vocabulary (a hand-edit, a typo) is recorded — the bound is never
+    mechanically applied on an unreadable annotation."""
+    thresholds = _thresholds(
+        scope="the E02 doc-level surface",
+        metrics={"n_rows_with_source_documents": {"operator": ">=", "threshold": 1}},
+        enforcement="enforced-externally",
+        enforced_by="a typo'd annotation",
+    )
+    report = _report(thresholds=thresholds)
+    for leg in ("B", "C"):
+        threshold = report["dimensions"]["M-1"][leg]["threshold"]
+        assert threshold["status"] == "uninterpretable"
+        assert "unknown enforcement annotation" in threshold["reason"]
+        assert "'enforced-externally'" in threshold["reason"]
+        assert threshold["bounds"] == []
+
+
+def test_e02_report_refuses_an_external_annotation_with_no_enforcing_surface():
+    thresholds = _thresholds(
+        scope="the E02 doc-level surface",
+        enforcement="externally-enforced",
+    )
+    report = _report(thresholds=thresholds)
+    threshold = report["dimensions"]["M-1"]["B"]["threshold"]
+    assert threshold["status"] == "uninterpretable"
+    assert "without an enforced_by" in threshold["reason"]
+    assert threshold["bounds"] == []
+
+
+def test_e02_report_never_applies_a_bound_with_an_orphan_enforcing_surface():
+    """The loader's first annotation rule, mirrored: an enforced_by with no
+    enforcement annotation never rides alone — and never reaches mechanical
+    application on a surface that carries the metric."""
+    thresholds = _thresholds(
+        scope="the E02 doc-level surface",
+        metrics={"n_rows_with_source_documents": {"operator": ">=", "threshold": 1}},
+        enforced_by="a surface named without the annotation it names",
+    )
+    report = _report(thresholds=thresholds)
+    for leg in ("B", "C"):
+        threshold = report["dimensions"]["M-1"][leg]["threshold"]
+        assert threshold["status"] == "uninterpretable"
+        assert "never rides alone" in threshold["reason"]
+        assert threshold["bounds"] == []
 
 
 def test_e02_report_publishes_the_same_cost_shape_on_both_legs():

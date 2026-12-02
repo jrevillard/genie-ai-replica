@@ -86,9 +86,30 @@ def tolerant_positive_int(source, name: str, default: int) -> int:
     """Read one OPTIONAL integer bound: the tolerant family's positive twin
     (``required_positive_int`` owns the sub-1 check for the required side).
     A read below 1 falls back to the default — a zero or negative bound
-    would truncate the thing it bounds to nothing."""
-    value = _env_int(source, name, default)
-    return default if value < 1 else value
+    would truncate the thing it bounds to nothing.
+
+    Both fallbacks SPEAK, like :func:`_env_flag` does: a garbage value and
+    a value below the bound each warn, naming the knob, the rejected value
+    and the fallback. A silent fallback would leave the operator believing
+    a limit is in force when the shipped default is. Unset and set-to-empty
+    stay silent — the deployed compose injection of the semantic knobs."""
+    raw = source.get(name)
+    if raw is None or str(raw).strip() == "":
+        return default
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        logger.warning("%s=%r is not an integer: the default %d applies", name, raw, default)
+        return default
+    if value < 1:
+        logger.warning(
+            "%s=%r is below 1 (a bound below 1 truncates the thing it bounds to nothing): the default %d applies",
+            name,
+            raw,
+            default,
+        )
+        return default
+    return value
 
 
 def tolerant_flag(source, name: str, default: str) -> bool:

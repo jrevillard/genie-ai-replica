@@ -18,7 +18,14 @@ import re
 from functools import partial
 
 import pytest
-from conftest import SHIPPED_CATALOG, AgentFakePort, FakeWebSearchPort, canned_search_result, canned_web_result
+from conftest import (
+    SHIPPED_CATALOG,
+    AgentFakePort,
+    FakeWebSearchPort,
+    canned_search_result,
+    canned_web_result,
+    peer_missing,
+)
 
 import assembly
 from agent.registry import UnregisteredToolError, build_registry
@@ -62,6 +69,15 @@ def _write(tmp_path, tools, version=1):
     return path
 
 
+# The shipped-catalog pins read the deployment's catalog file: a checkout
+# without it skips both (#2309).
+_skips_without_shipped_catalog = pytest.mark.skipif(
+    peer_missing(SHIPPED_CATALOG),
+    reason="the shipped tool catalog is absent from this checkout (component-only layout)",
+)
+
+
+@_skips_without_shipped_catalog
 def test_the_shipped_catalog_carries_the_document_and_scheduler_reads():
     shipped = json.loads(SHIPPED_CATALOG.read_text())
     assert shipped["version"] == 1
@@ -167,7 +183,17 @@ def test_an_approved_write_entry_loads(tmp_path):
     refusing the entry would be a lie in the other direction."""
     path = _write(
         tmp_path,
-        [_entry(name="book_slot", source="mcp", server="scheduler", risk="write", requires_approval=True, kind="fact")],
+        [
+            _entry(
+                name="book_slot",
+                source="mcp",
+                server="scheduler",
+                tool="book_slot",
+                risk="write",
+                requires_approval=True,
+                kind="fact",
+            )
+        ],
     )
     catalog = load_catalog(
         path,
@@ -191,6 +217,7 @@ def test_a_write_without_approval_is_refused(tmp_path, caplog):
                 name="book_slot",
                 source="mcp",
                 server="scheduler",
+                tool="book_slot",
                 risk="write",
                 requires_approval=False,
                 kind="fact",
@@ -240,7 +267,17 @@ def test_an_approval_on_a_read_is_also_routed(tmp_path):
     registration fact."""
     path = _write(
         tmp_path,
-        [_entry(name="list_slots", source="mcp", server="scheduler", risk="read", requires_approval=True, kind="fact")],
+        [
+            _entry(
+                name="list_slots",
+                source="mcp",
+                server="scheduler",
+                tool="list_slots",
+                risk="read",
+                requires_approval=True,
+                kind="fact",
+            )
+        ],
     )
     catalog = load_catalog(
         path,
@@ -310,6 +347,7 @@ def test_a_server_scoped_entry_is_refused_while_no_mcp_source_is_deployed(tmp_pa
     assert catalog.entry("search_knowledge") is None
 
 
+@_skips_without_shipped_catalog
 def test_the_shipped_scheduler_reads_load_through_the_declared_mcp_source():
     """The shipped catalog's scheduler entries are server-scoped entries on
     the MCP source, and they load when the host declares that source the way
@@ -402,7 +440,9 @@ def test_a_server_name_outside_the_env_safe_charset_costs_the_entry(tmp_path, ca
     ``server`` field (``AGENT_MCP_SERVER_<SERVER>_URL``), and a name the
     derivation cannot express (a dash, a dot) would silently read an unset
     knob — the entry costs itself with the refusal naming the constraint."""
-    path = _write(tmp_path, [_entry(name="list_slots", source="mcp", server="eu-scheduler", kind="fact")])
+    path = _write(
+        tmp_path, [_entry(name="list_slots", source="mcp", server="eu-scheduler", tool="list_slots", kind="fact")]
+    )
     with caplog.at_level(logging.ERROR, logger="tool_catalog"):
         catalog = load_catalog(
             path,
@@ -600,3 +640,38 @@ def test_a_static_entry_that_declares_a_kind_is_refused(tmp_path, caplog):
         )
     assert catalog.entries == ()
     assert "kind" in caplog.text
+
+
+# ---------------------------------------------------------------------
+# The refusals key on the entry's OWN SHAPE (#2290)
+# ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "half_pair_entry",
+    [
+        # The tool without its server (a kind the entry cannot carry):
+        dict(name="list_slots", source="mcp", tool="list_slots", kind="fact"),
+        # The mirrored half: the server without its tool.
+        dict(name="list_slots", source="mcp", server="scheduler"),
+    ],
+    ids=["tool-without-server", "server-without-tool"],
+)
+def test_an_entry_that_names_only_one_half_of_the_pair_is_refused(tmp_path, caplog, half_pair_entry):
+    """#2290: an entry that declares only ONE half of the pair a
+    discovered tool is addressed by is malformed — keyed on
+    ``entry.server`` alone it escaped the kind refusals: with a kind it
+    was told it was a static tool (it is not), and without one it fell
+    through and silently disappeared at the binding pass (which needs
+    BOTH halves). The refusal names the shape it lacks."""
+    path = _write(tmp_path, [_entry(**half_pair_entry)])
+    with caplog.at_level(logging.ERROR, logger="tool_catalog"):
+        catalog = load_catalog(
+            path,
+            served_names={"document": SERVED["document"], "mcp": frozenset({"list_slots"})},
+            ceiling=CEILING,
+            server_scoped_sources=frozenset({"mcp"}),
+            approval_capable_sources=frozenset({"mcp"}),
+        )
+    assert catalog.entries == ()
+    assert "server" in caplog.text and "tool" in caplog.text

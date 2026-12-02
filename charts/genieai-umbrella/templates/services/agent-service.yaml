@@ -1,0 +1,384 @@
+{{- /*
+  The agent service — the governed document-QA agent (the agentic tier).
+
+  Gated on agent.enabled, the same dark default the Compose file ships
+  (AGENT_ENABLED=0, replicas 0): the workload renders only when the tier
+  is switched on, and the backend's routing seam stays on the legacy leg
+  while it is off. ONE knob decides both (AD-9): the backend's
+  AGENT_ENABLED row is derived from the same flag, so the tier can never
+  be half-activated — the deployment where the agent runs and the BFF
+  still answers with the legacy leg, or the reverse.
+
+  Environment: transcribed from the Compose service block, with the same
+  effective defaults — the parity gate pairs this service and compares
+  every row, so a default that drifted would be a red pipeline, not a
+  note in a file. The rows the chart DERIVES (the in-cluster addresses,
+  the GPU endpoints, the ArangoDB, the collector) use the helpers their
+  siblings use; the long tail of AGENT_* budget knobs carries Compose's
+  defaults as literals — they are tuning constants, not deployment facts.
+*/ -}}
+{{- if eq true (index (.Values.agent | default dict) "enabled") -}}
+{{- $agent := .Values.agent | default dict -}}
+{{- $agentServer := $agent.server | default dict -}}
+{{- $vals := deepCopy .Values -}}
+{{- $data := .Values.data | default dict -}}
+{{- $dataArangodb := $data.arangodb | default dict -}}
+{{- $okf := .Values.okf | default dict -}}
+{{- $opea := .Values.opea | default dict -}}
+{{- $opeaRetriever := index $opea "retriever" | default dict -}}
+{{- $gpu := $opea.gpu | default dict -}}
+{{- $gpuMode := $gpu.mode | default "" -}}
+{{- $gpuNodeHost := $gpu.nodeHost | default "" -}}
+{{- /* The tool catalog — the deployment file that decides what a run may
+  call. The bytes are the repo's own configs/agent/tool-catalog.json,
+  carried by the assets chart (the same contract the Keycloak realm
+  follows) and re-synced by the CI drift check, so the Compose mount and
+  this ConfigMap serve the same catalog. Read at assembly, fail-closed (a
+  missing file or a defect is answered 503 naming it) — a chart that
+  rendered the agent tier without the catalog would refuse every run. */ -}}
+{{- $assets := index .Subcharts "genieai-assets" -}}
+{{- $catalog := $assets.Files.Get "files/agent-tool-catalog.json" -}}
+{{- if not $catalog -}}
+{{- fail "files/agent-tool-catalog.json is missing from the assets chart; the agent service reads the tool catalog at assembly and refuses a missing file" -}}
+{{- end -}}
+{{- $services := $vals.services | default dict -}}
+{{- $servicesDocRepo := index $services "documentRepository" | default dict -}}
+{{- /* The tier's dependency guard. The run surface's port assembly
+  REQUIRES the document repository's base URL (AGENT_DOCREPO_URL - an
+  unset value is a 503 naming the knob), and the chart renders that URL
+  from the Service this chart owns - so a tier switched on with the
+  document repository off installs cleanly and every tool call that
+  resolves a document fails at runtime with a connection error. The
+  pre-install dependency hook covers the services.* namespace; this tier
+  is not in it, so the render refuses BY NAME instead. */ -}}
+{{- if not (and (kindIs "bool" $servicesDocRepo.enabled) $servicesDocRepo.enabled) -}}
+{{- fail "agent.enabled is true but services.documentRepository.enabled is not: the agent's port assembly requires the document repository (AGENT_DOCREPO_URL) - switch the document repository on, or the agent tier off" -}}
+{{- end -}}
+{{- /* The tier is SINGLE-REPLICA by contract, and this is the enforcement
+  of it (values.yaml documents the why): the admission lane is a flock
+  slot pool INSIDE the container, so a second replica would own its own
+  pool and the global concurrency bound would silently double — two pods
+  each admitting what the chart and the tier gate claim only one may. */ -}}
+{{- if ne (int ($agentServer.replicas | default 1)) 1 -}}
+{{- fail "agent.server.replicas must stay 1: the admission lane is a flock slot pool inside the container - a second replica owns its own pool and the global bound doubles silently" -}}
+{{- end -}}
+{{- /* The port is the IMAGE's, not a knob: the agent image's entrypoint
+  binds 8010 unconditionally (its Dockerfile's `uvicorn app:app --port
+  8010`) and no code in the service reads PORT, so a configurable port
+  would render a Service and probes on a number nothing serves - a pod
+  that never goes Ready, looking like an application crash. The same
+  contract as the Compose service, whose healthcheck dials 8010 too. */ -}}
+{{- $port := 8010 -}}
+{{- /* The model endpoints the run surface dials. They come from the OPEA
+  tier's GPU block, so the agent reaches the same models the orchestrators
+  reach — one nodeHost, one set of paths, no second spelling of the GPU
+  address. The helper FAILS BY NAME when the GPU block is not configured
+  (external mode without a nodeHost, a path cleared to null): an agent
+  tier with no reachable model is the half-activated deployment the
+  activation flag exists to prevent, and a render that names the missing
+  knob is louder than a pod that refuses every run. */ -}}
+{{- $llmEndpoint := include "genieai-umbrella.opeaGpuEndpoint" (dict "root" . "path" "llm") -}}
+{{- $embeddingEndpoint := include "genieai-umbrella.opeaGpuEndpoint" (dict "root" . "path" "embedding") -}}
+{{- $rerankerEndpoint := include "genieai-umbrella.opeaGpuEndpoint" (dict "root" . "path" "reranker") -}}
+{{- $translationEndpoint := include "genieai-umbrella.opeaGpuEndpoint" (dict "root" . "path" "translation") -}}
+{{- /* The OKF pillar's posture — the tier's OWN flag, the same variable the
+  backend, the frontend and the OKF tier read: 0 = the pillar is not
+  deployed, so the agent does not look for the OKF control plane at all
+  (the identity join is not attempted and the okf-server URL is not
+  required); 1 = the pillar runs, the join is part of the retrieval and
+  AGENT_OKF_URL is required. The flag and the URL agree BY CONSTRUCTION
+  here: the URL row is rendered only when the flag says the pillar runs,
+  so the assembly's own rule (the URL is required exactly when the flag
+  is 1) can never be violated by this chart. */ -}}
+{{- $okfEnabled := eq true (index $okf "enabled") -}}
+{{- $okfUrl := "" -}}
+{{- if $okfEnabled -}}
+{{- $okfUrl = (include "genieai-umbrella.okfServerURL" .) -}}
+{{- end -}}
+{{- $addressEnv := list
+    (dict "name" "ARANGO_URL" "value" (include "genieai-umbrella.arangoURL" .))
+    (dict "name" "ARANGO_DB" "value" ($dataArangodb.database | default "_system" | toString))
+    (dict "name" "ARANGO_USERNAME" "value" "root")
+    (dict "name" "ARANGO_GRAPH_NAME" "value" (index $opeaRetriever "arangoGraphName" | default "GRAPH" | toString))
+    (dict "name" "AGENT_DOCREPO_URL" "value" (include "genieai-umbrella.serviceURL" (dict "root" . "name" "document-repository" "port" 80)))
+    (dict "name" "OKF_ENABLED" "value" (ternary "1" "0" $okfEnabled))
+    (dict "name" "AGENT_OKF_URL" "value" $okfUrl)
+    (dict "name" "TEI_EMBEDDING_ENDPOINT" "value" $embeddingEndpoint)
+    (dict "name" "TEI_RERANKING_ENDPOINT" "value" $rerankerEndpoint)
+    (dict "name" "VLLM_ENDPOINT" "value" $llmEndpoint)
+    (dict "name" "VLLM_TRANSLATION_ENDPOINT" "value" $translationEndpoint)
+    (dict "name" "OTEL_EXPORTER_OTLP_ENDPOINT" "value" (include "genieai-umbrella.otlpEndpoint" .))
+    (dict "name" "ENABLE_OBSERVABILITY" "value" (include "genieai-umbrella.observabilityEnabledFlag" .))
+    (dict "name" "OPEA_SSL_SKIP_VERIFY" "value" (include "genieai-umbrella.opeaSslSkipVerify" .))
+-}}
+{{- /* The run-budget knobs — REQUIRED by the run surface and read
+  fail-closed: a run request against a deployment that has not set one is
+  answered 503 naming every missing knob (no numeric default exists in
+  the enforcement path). EMPTY by default, exactly as in Compose: an
+  unset budget must stop the run, and a numeric default here would pin
+  every deployment to a budget the operator never chose. */ -}}
+{{- $budgetEnv := list
+    (dict "name" "AGENT_RUN_MAX_STEPS" "value" "")
+    (dict "name" "AGENT_RUN_MAX_MODEL_CALLS" "value" "")
+    (dict "name" "AGENT_RUN_MAX_TOOL_CALLS" "value" "")
+    (dict "name" "AGENT_RUN_MAX_TOTAL_TOKENS" "value" "")
+    (dict "name" "AGENT_RUN_MAX_EVIDENCE_BYTES" "value" "")
+    (dict "name" "AGENT_RUN_MAX_WALL_CLOCK_SECONDS" "value" "")
+    (dict "name" "AGENT_TOOL_TIMEOUT_MS" "value" "")
+    (dict "name" "AGENT_TOOL_MAX_RESULTS" "value" "")
+    (dict "name" "AGENT_TOOL_MAX_RESULT_BYTES" "value" "")
+    (dict "name" "AGENT_VERDICT_JUDGE_TIMEOUT_MS" "value" "")
+    (dict "name" "AGENT_VERDICT_POLICY" "value" "")
+    (dict "name" "AGENT_RUN_SYSTEM_PROMPT" "value" "")
+    (dict "name" "AGENT_TURNS_MAX_MESSAGES" "value" "")
+    (dict "name" "AGENT_TURNS_MAX_CHARS" "value" "")
+    (dict "name" "AGENT_AUTHORIZED_GRAPHS" "value" "")
+    (dict "name" "AGENT_AUTHORIZED_REPOS" "value" "")
+    (dict "name" "AGENT_PROBE_BEARER" "value" "")
+-}}
+{{- /* The tuning constants — Compose's own defaults, carried as literals:
+  they are constants of the deployment shape, not facts about this
+  cluster. Three of them deserve their own note.
+
+  The memory store (ADR agentic-011): DARK until the deployment declares
+  AGENT_MEMORY_ENABLED=1 (the presence signal is the declared intent —
+  never a knob another pillar owns). The other knobs carry the service's
+  shipped defaults — the SAME values Compose resolves, so a chart
+  deployment and a Compose deployment configure the memory leg
+  identically — and an unset value never stops a run: the memory leg
+  fails soft on its own deadline.
+
+  The admission lane — the flock slot pool that bounds how many runs may
+  be in flight at once, shared by every request mode (one replica = the
+  pool is the global bound; a saturated lane answers 429 with
+  Retry-After). The slot count and the lock base path are RENDERED, not
+  left to the code's own default: the pool is a deployment fact (a chart
+  that rendered a second replica against a one-slot pool would double the
+  concurrency the pool exists to bound), and the operator's own row still
+  wins over these (the rows are deduped, last one wins).
+
+  The translation host/port pair — the LEGACY compose-shaped fallback.
+  The chart's translation model is the OPEA tier's own in-cluster Service
+  (vllm-translation); Compose names vllm-translation-guardrail. The pair
+  stays INERT here, exactly as in Compose: VLLM_TRANSLATION_ENDPOINT
+  (derived above) takes precedence over it in both surfaces. */ -}}
+{{- $tuningEnv := list
+    (dict "name" "LOG_LEVEL" "value" "INFO")
+    (dict "name" "OTEL_SERVICE_NAME" "value" "agent-service")
+    (dict "name" "AGENT_ENABLED" "value" "1")
+    (dict "name" "AGENT_TOOL_CATALOG_PATH" "value" "/app/config/tool-catalog.json")
+    (dict "name" "AGENT_PAUSE_TTL" "value" "86400")
+    (dict "name" "AGENT_WEB_SEARCH_ENABLED" "value" "")
+    (dict "name" "AGENT_SEARXNG_URL" "value" "")
+    (dict "name" "AGENT_RUN_FS_ENABLED" "value" "")
+    (dict "name" "PII_SERVICE_URL" "value" "")
+    (dict "name" "AGENT_MCP_SERVER_SCHEDULER_URL" "value" "")
+    (dict "name" "AGENT_MEMORY_ENABLED" "value" "0")
+    (dict "name" "AGENT_MEMORY_TTL_SECONDS" "value" "604800")
+    (dict "name" "AGENT_MEMORY_MAX_PER_SCOPE" "value" "100")
+    (dict "name" "AGENT_MEMORY_RECALL_LIMIT" "value" "10")
+    (dict "name" "AGENT_MEMORY_BLOCK_MAX_BYTES" "value" "4096")
+    (dict "name" "AGENT_MEMORY_ITEM_MAX_BYTES" "value" "1024")
+    (dict "name" "AGENT_MEMORY_TIMEOUT_MS" "value" "2000")
+    (dict "name" "AGENT_LANE_SLOTS" "value" "1")
+    (dict "name" "AGENT_LANE_LOCK_PATH" "value" "/tmp/agent-service-lane.lock")
+    (dict "name" "TRANSLATION_SERVICE_HOST_IP" "value" "vllm-translation")
+    (dict "name" "TRANSLATION_SERVICE_PORT" "value" "9031")
+    (dict "name" "VLLM_TRANSLATION_MODEL_ID" "value" "google/gemma-3-4b-it")
+    (dict "name" "TRANSLATION_SERVICE_TIMEOUT" "value" "180")
+    (dict "name" "MAX_TRANSLATION_CHARS" "value" "")
+    (dict "name" "MODEL_DETECT_TTL" "value" "60")
+    (dict "name" "MODEL_PROBE_TIMEOUT_SECONDS" "value" "10")
+-}}
+{{- /* The secrets the operator provides: the ArangoDB password (the
+  chart's own arango-root-secret), the GPU node's API key (the chart's
+  vllm-api-key Secret) and the pause continuation's HMAC key (an
+  operator-owned Secret — the pause path stays DARK while it is unset,
+  which is the fail-closed default Compose ships too). */ -}}
+{{- $secretEnv := list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "ARANGO_PASSWORD" "secret" "arango-root-secret" "key" "password" "optional" true) | fromJson) -}}
+{{- $secretEnv = concat $secretEnv (include "genieai-umbrella.gpuApiKeyEnv" (dict "keys" (list "VLLM_API_KEY" "OPENAI_API_KEY")) | fromJsonArray) -}}
+{{- $secretEnv = concat $secretEnv (list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "AGENT_PAUSE_SECRET" "secret" "agent-pause-secret" "key" "AGENT_PAUSE_SECRET" "optional" true) | fromJson)) -}}
+{{- /* The operator's rows come LAST and envRowsDedupe keeps ONE row per
+  name (the last wins): helm-controller applies with server-side apply,
+  which merges `env` as a list of dicts keyed by `name` — a duplicate name
+  is a hard install error there, not the last-wins merge plain kubectl
+  performs (issue #1362). */ -}}
+{{- $existingRows := include "genieai-umbrella.envMapRows" ($agentServer.env | default dict) | fromJsonArray -}}
+{{- $svcVals := dict
+    "image" ($agentServer.image | default dict)
+    "port" $port
+    "replicas" (int ($agentServer.replicas | default 1))
+    "resources" ($agentServer.resources | default dict)
+    "securityContext" ($agentServer.securityContext | default dict)
+    "volumes" (list (dict "name" "tool-catalog" "configMap" (dict "name" "agent-tool-catalog")))
+    "volumeMounts" (list (dict "name" "tool-catalog" "mountPath" "/app/config" "readOnly" true))
+    "env" (include "genieai-umbrella.envRowsDedupe" (concat $addressEnv $budgetEnv $tuningEnv $secretEnv $existingRows | toJson) | fromJsonArray)
+    "probes" (dict
+      "readiness" (dict "httpGet" (dict "path" "/ready" "port" $port) "initialDelaySeconds" 10 "periodSeconds" 30 "timeoutSeconds" 10 "failureThreshold" 3)
+      "liveness" (dict "httpGet" (dict "path" "/ready" "port" $port) "initialDelaySeconds" 30 "periodSeconds" 30 "timeoutSeconds" 10 "failureThreshold" 3)
+      "startup" (dict "httpGet" (dict "path" "/ready" "port" $port) "periodSeconds" 10 "timeoutSeconds" 10 "failureThreshold" 30)
+    )
+-}}
+{{- /* The operator's surface is `agent.server.*` - and ONLY that: the
+  values are read from there into $svcVals, so a second surface
+  (`services.agentService.*`) would be an undeclared, ungated way to
+  override the tier - the values gates cannot see it and the schema
+  cannot type it. The values key is camelCase like every core service
+  (the Deployment reads `genieai-umbrella-agentservice`), while the
+  COMPONENT label stays `agent-service`: that is the label the backend's
+  pre-wired NetworkPolicy egress row selects, and the Service's name. */ -}}
+{{- $_ := set $services "agentService" $svcVals -}}
+{{- $_ := set $vals "services" $services -}}
+{{- $ctx := dict "name" "agentService" "component" "agent-service" "Values" $vals "Chart" .Chart "Release" .Release -}}
+{{- include "genieai-umbrella.serviceDeployment" $ctx }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent-service
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "agent-service") | nindent 4 }}
+spec:
+  ports:
+    - name: http
+      port: {{ $port }}
+      targetPort: {{ $port }}
+  selector:
+    {{- include "genieai-common.serviceSelector" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "agent-service") | nindent 4 }}
+---
+# The tool catalog — the deployment file that decides what a run may call.
+# Read at assembly, fail-closed (a missing file or a defect is answered
+# 503 naming it). The bytes are the repo's own
+# configs/agent/tool-catalog.json, carried by the assets chart and
+# re-synced by the CI drift check — the same contract the Compose mount
+# follows, so the two surfaces serve the same catalog.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agent-tool-catalog
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "agent-service") | nindent 4 }}
+data:
+  tool-catalog.json: |
+{{ $catalog | indent 4 }}
+---
+# Default-deny with ingress from the BFF and egress scoped to the peers
+# the run surface actually dials.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agent-service
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "agent-service") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      genieai.io/component: agent-service
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # The BFF's agentic run leg (the backend's egress row admits this
+    # port by name — the row was pre-wired, this workload makes it live).
+    - from:
+        - podSelector:
+            matchLabels:
+              genieai.io/component: backend
+      ports:
+        - protocol: TCP
+          port: {{ $port }}
+  egress:
+    # DNS resolution to kube-system.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # The document repository (AGENT_DOCREPO_URL): the port assembly
+    # reads the document's own record through it. Post-DNAT pod port —
+    # services.documentRepository.port (the Service publishes the
+    # factory's fixed 80 and targets the pod by name).
+    - to:
+        - podSelector:
+            matchLabels:
+              genieai.io/component: documentRepository
+      ports:
+        - protocol: TCP
+          port: {{ $servicesDocRepo.port | default 3001 }}
+    {{- if $okfEnabled }}
+    # The OKF server (AGENT_OKF_URL): the concept card the citation
+    # read resolves. Peer half of the tier's own ingress rule — one
+    # without the other passes every render gate and silently drops the
+    # traffic. IN-CLUSTER ONLY, the same convention as the backend's
+    # rule: the peer admits the okf-server pods this chart renders, so
+    # an operator okf.server.url that points off-cluster needs an
+    # egress rule of their own (the URL row follows the operator's
+    # override, this rule does not).
+    - to:
+        - podSelector:
+            matchLabels:
+              genieai.io/component: okf-server
+      ports:
+        - protocol: TCP
+          port: 3002
+    {{- end }}
+    # Data tier: ArangoDB (8529) — pending verified peer labels.
+    # Same port-scoped pattern as the backend's data-tier egress.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: 8529
+    # OTLP exporter. Required for the observability pipeline; without
+    # this port the default-deny policy drops the agent's telemetry.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: {{ include "genieai-umbrella.otlpPort" . }}
+    {{- if and (eq $gpuMode "external") $gpuNodeHost }}
+{{- include "genieai-umbrella.opeaGpuEgressRule" . | nindent 4 }}
+    {{- else if eq $gpuMode "in-cluster" }}
+    # In-cluster GPU models (VLLM_ENDPOINT, TEI_EMBEDDING_ENDPOINT,
+    # TEI_RERANKING_ENDPOINT, VLLM_TRANSLATION_ENDPOINT). The model
+    # Deployments carry `app: <name>` pod labels, not the
+    # genieai.io/component convention.
+    - to:
+        - podSelector:
+            matchLabels:
+              app: vllm
+      ports:
+        - protocol: TCP
+          port: 8000
+    - to:
+        - podSelector:
+            matchLabels:
+              app: tei
+      ports:
+        - protocol: TCP
+          port: 80
+    - to:
+        - podSelector:
+            matchLabels:
+              app: tei-reranker
+      ports:
+        - protocol: TCP
+          port: 80
+    - to:
+        - podSelector:
+            matchLabels:
+              app: vllm-translation
+      ports:
+        - protocol: TCP
+          port: 9031
+    {{- end }}
+{{- end -}}

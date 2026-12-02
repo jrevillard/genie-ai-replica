@@ -459,3 +459,25 @@ def test_okf_card_with_an_uncoercible_bundle_version_is_transient():
     card["bundle_version"] = "not-a-version"
     with pytest.raises(TransientError):
         asyncio.run(executor(okf=FakeOkf(card)).read_source(ctx(), okf_target(), BUDGET))
+
+
+def test_search_reports_the_cut_it_observes_even_when_the_port_denies_it():
+    """#2286: the truncation flag is OBSERVED at this boundary, not trusted
+    from the inner port. A port that returns more hits than the declared
+    limit while denying the truncation (an injected double, a misbehaving
+    adapter) still gets the flag raised by the executor's own slice — the
+    served size is compared against the declared limit, and a cut that
+    happened is never reported as none."""
+    hits = tuple(hit(LegacyFileProvenance(file_id=str(i))) for i in range(BUDGET.max_results + 2))
+    inner = FakeSearchPort(
+        SearchKnowledgeResult(
+            outcome=OutcomeCode.SUCCESS,
+            hits=hits,
+            truncated=False,
+            query_preparation_status=QUERY.query.preparation_status,
+        )
+    )
+    result = asyncio.run(executor(search=inner).search_knowledge(ctx(), QUERY, BUDGET))
+    assert result.outcome is OutcomeCode.SUCCESS
+    assert len(result.hits) == BUDGET.max_results
+    assert result.truncated is True

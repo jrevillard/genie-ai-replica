@@ -80,7 +80,7 @@ from .manifest import (
     sha256_json,
 )
 from .redaction import redact_deep
-from .thresholds import bound_fields, numeric_bound
+from .thresholds import ENFORCEMENT_EXTERNAL, annotation_defect, bound_fields, numeric_bound
 from .thresholds import compare_bound as _compare
 
 E02_REPORT_VERSION = "1.0.0"
@@ -137,6 +137,7 @@ THRESHOLD_ABSENT = "absent"
 THRESHOLD_NOT_MEASURABLE = "not_measurable"
 THRESHOLD_NOT_APPLICABLE = "not_applicable"
 THRESHOLD_UNINTERPRETABLE = "uninterpretable"
+THRESHOLD_EXTERNAL = "externally_enforced"
 
 # The comparison outcomes.
 COMPARISON_PASS = "pass"
@@ -829,8 +830,14 @@ def _apply_threshold(thresholds: dict | None, code: str, surface: dict, config: 
     and the result is pass/fail), ``absent`` (nobody agreed a bound — the
     blocking reason is recorded), ``not_applicable`` (the bound is scoped to
     another configuration), ``not_measurable`` (the surface does not carry the
-    metric) and ``uninterpretable`` (the signed bound carries no comparable
-    direction or threshold — it blocks, it never passes and never fails).
+    metric), ``uninterpretable`` (the signed bound carries no comparable
+    direction or threshold — it blocks, it never passes and never fails) and
+    ``externally_enforced`` (the registry declares the bound enforced outside
+    this package — the enforcing surface is named, the bound is never
+    mechanically applied here). An unreadable enforcement annotation — an
+    enforced_by with no annotation, an unknown vocabulary, an external
+    annotation whose surface is unnamed — is ``uninterpretable``: recorded,
+    never mechanically applied.
     """
     if thresholds is None:
         return {
@@ -853,6 +860,60 @@ def _apply_threshold(thresholds: dict | None, code: str, surface: dict, config: 
         }
     value = entry.get("value")
     scope = value.get("scope") if isinstance(value, dict) else None
+    # The enforcement annotation (issue #2305): a bound the registry declares
+    # externally enforced is never mechanically applied in-package — the
+    # annotation, not the surface, decides. The record names the enforcing
+    # surface instead of silently applying (or silently not-measuring) the
+    # bound; today's not_measurable outcome coincided only because no
+    # mechanical surface carried the metric. The E02 CLI consumes the
+    # artifact JSON without re-running the registry's validation, so the
+    # reader maps `annotation_defect` — the loader's own decision, one home
+    # in thresholds.py — fail-closed: a violated rule is recorded, never
+    # mechanically applied on an unreadable annotation.
+    enforcement = entry.get("enforcement")
+    defect = annotation_defect(entry)
+    if defect == "orphan_surface":
+        return {
+            "status": THRESHOLD_UNINTERPRETABLE,
+            "scope": scope,
+            "reason": (
+                f"the signed entry for {code} carries an enforced_by but no enforcement"
+                " annotation — the enforcing surface names an enforcement, it never rides alone"
+            ),
+            "bounds": [],
+        }
+    if defect == "unknown_vocabulary":
+        return {
+            "status": THRESHOLD_UNINTERPRETABLE,
+            "scope": scope,
+            "reason": (
+                f"the signed entry for {code} carries an unknown enforcement annotation"
+                f" {enforcement!r} — the vocabulary is {ENFORCEMENT_EXTERNAL!r}; the bound is"
+                " recorded, never mechanically applied on an unreadable annotation"
+            ),
+            "bounds": [],
+        }
+    if defect == "unnamed_surface":
+        return {
+            "status": THRESHOLD_UNINTERPRETABLE,
+            "scope": scope,
+            "reason": (
+                f"the signed entry for {code} is marked {ENFORCEMENT_EXTERNAL!r} without an"
+                " enforced_by — an externally enforced bound names the enforcing surface,"
+                " never silently"
+            ),
+            "bounds": [],
+        }
+    if enforcement == ENFORCEMENT_EXTERNAL:
+        return {
+            "status": THRESHOLD_EXTERNAL,
+            "scope": scope,
+            "reason": (
+                f"the signed bound for {code} is externally enforced and is never mechanically"
+                f" applied in-package — the enforcing surface: {entry.get('enforced_by')}"
+            ),
+            "bounds": [],
+        }
     records = _bound_records(value)
     if not records:
         return {

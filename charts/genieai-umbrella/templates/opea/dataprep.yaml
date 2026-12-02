@@ -148,7 +148,7 @@ still boot), the rest are the tier's own defaults. */ -}}
 {{- $okf := .Values.okf | default dict -}}
 {{- $okfSecretEnv := list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "OKF_INTERNAL_SECRET" "secret" "okf-internal-secret" "key" "OKF_INTERNAL_SECRET" "optional" true) | fromJson) -}}
 {{- $okfEnv := list
-    (dict "name" "OKF_SERVER_URL" "value" (index ($okf.server | default dict) "url" | default "http://okf-server:3002" | toString))
+    (dict "name" "OKF_SERVER_URL" "value" (include "genieai-umbrella.okfServerURL" .))
     (dict "name" "OKF_LLM_RETRY_ATTEMPTS" "value" ($opeaDataprep.okfLlmRetryAttempts | default "5" | toString))
     (dict "name" "OKF_LLM_RETRY_BASE_MS" "value" ($opeaDataprep.okfLlmRetryBaseMs | default "2000" | toString))
     (dict "name" "OKF_LLM_RETRY_MAX_MS" "value" ($opeaDataprep.okfLlmRetryMaxMs | default "90000" | toString))

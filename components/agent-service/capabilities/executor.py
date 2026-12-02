@@ -135,11 +135,17 @@ class AuthorizedExecutor:
             return self._insufficient_search(request)
         # The inner capability already caps `hits` at budget.max_results and
         # survivors are a subset — the slice below is the only cut the
-        # executor needs; `truncated` reports the inner port's own honesty.
+        # executor needs. The truncation flag is OBSERVED at this boundary,
+        # not trusted from the inner port: the served size is compared
+        # against the declared limit, so a cut that happened here is
+        # reported even when the port denies one (an injected double, a
+        # misbehaving adapter). The inner port's own declaration still
+        # carries its upstream cut — a report the payload cannot disprove
+        # (a pool larger than the cap, cut before the executor saw it).
         return SearchKnowledgeResult(
             outcome=inner.outcome,
             hits=survivors[: budget.max_results],
-            truncated=inner.truncated,
+            truncated=inner.truncated or len(survivors) > budget.max_results,
             query_preparation_status=request.query.preparation_status,
         )
 

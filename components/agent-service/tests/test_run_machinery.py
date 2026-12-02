@@ -19,12 +19,14 @@ Each test pins ONE obligation, and each pins it in a way that can FAIL.
 
 import asyncio
 
+import pytest
 from conftest import ScriptedLoopModel, multihop_turns, run_budget
 
 from agent.budget import RunBudgetMonitor
 from agent.cancellation import CancellationToken
+from agent.dispatcher import ToolDispatcher
 from agent.events import EventEmitter
-from agent.registry import ToolDefinition, ToolRegistry
+from agent.registry import ApprovalRequired, ToolDefinition, ToolRegistry
 from agent.runtime import RunResult, build_run_inputs
 
 QUESTION = "the question"
@@ -161,3 +163,52 @@ def test_the_terminal_record_carries_the_failure_text():
     assert result.outcome == "error"
     assert result.error == "the reason"
     assert result.final_text is None
+
+
+# ---------------------------------------------------------------------
+# The interception is not a call (#2289)
+# ---------------------------------------------------------------------
+
+
+def test_an_intercepted_call_never_counts_as_a_tool_call():
+    """The pause path intercepts the call BEFORE it runs — the usage
+    record's tool-call counter counts what EXECUTED. The pause surface
+    (the pending call the continuation carries) still says the call was
+    intercepted; the counter-metrics' spend must not report a call that
+    never dispatched."""
+    from capabilities.model import ToolCallRequest
+
+    registry = ToolRegistry()
+    registry.register(TOOL, lambda arguments: {"outcome": "success"}, approval=True)
+    monitor = _monitor()
+    dispatcher = ToolDispatcher(
+        registry=registry,
+        monitor=monitor,
+        token=CancellationToken(),
+        emitter=EventEmitter(run_id="run-intercepted"),
+    )
+    with pytest.raises(ApprovalRequired):
+        asyncio.run(dispatcher.dispatch(ToolCallRequest(call_id="c1", name=TOOL.name, arguments={})))
+    assert monitor.tool_calls == 0
+
+
+async def async_success(arguments):
+    return {"outcome": "success"}
+
+
+def test_a_dispatched_call_counts_itself():
+    """The sibling pin: a call that RUNS counts one — moving the claim past
+    the interception check must not uncount real dispatches."""
+    from capabilities.model import ToolCallRequest
+
+    registry = ToolRegistry()
+    registry.register(TOOL, async_success)
+    monitor = _monitor()
+    dispatcher = ToolDispatcher(
+        registry=registry,
+        monitor=monitor,
+        token=CancellationToken(),
+        emitter=EventEmitter(run_id="run-counted"),
+    )
+    asyncio.run(dispatcher.dispatch(ToolCallRequest(call_id="c1", name=TOOL.name, arguments={})))
+    assert monitor.tool_calls == 1

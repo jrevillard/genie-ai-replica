@@ -110,7 +110,14 @@ class AdmissionLane:
         if hasattr(os, "O_NOFOLLOW"):
             flags |= os.O_NOFOLLOW
         fd = os.open(path, flags, 0o600)
-        lock_file = os.fdopen(fd, "w")
+        try:
+            lock_file = os.fdopen(fd, "w")
+        except BaseException:
+            # The wrapping open failed: the descriptor is still open — close
+            # it before the failure travels (a leak a long-lived process
+            # would otherwise carry invisibly).
+            os.close(fd)
+            raise
         try:
             import fcntl
 
@@ -152,6 +159,14 @@ class AdmissionLane:
             claim.release()
             raise
         if lock_file is None:
+            # The waiter's own cancellation wins the narrow race: a cancel
+            # requested while the scan ran but not yet delivered would
+            # otherwise be answered with the saturation refusal (the raise
+            # below is synchronous, so the delivery waits for the next
+            # suspension — past the 429). The checkpoint hands the event
+            # loop that delivery chance; a genuinely saturated lane still
+            # answers LaneBusyError right after it.
+            await anyio.lowlevel.checkpoint()
             raise LaneBusyError(
                 f"the admission lane is saturated: all {self._slots} slots are held; the run is refused"
             )

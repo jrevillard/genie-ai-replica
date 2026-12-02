@@ -275,3 +275,86 @@ def test_a_cancellation_during_the_claim_releases_the_slot(lane_dir):
                 await asyncio.sleep(0.05)
 
     asyncio.run(scenario())
+
+
+def test_an_fdopen_failure_after_the_open_closes_the_descriptor(lane_dir, monkeypatch):
+    """#2292: the descriptor os.open returns is closed when the wrapping
+    os.fdopen fails — the leak path an except branch owns, invisible on a
+    long-lived process otherwise."""
+    import lane as lane_module
+
+    opened: dict = {}
+    real_open = os.open
+
+    def spy_open(path, flags, mode=0o600):
+        fd = real_open(path, flags, mode)
+        opened["fd"] = fd
+        return fd
+
+    closed: list = []
+    real_close = os.close
+
+    def spy_close(fd):
+        closed.append(fd)
+        real_close(fd)
+
+    def broken_fdopen(fd, *args, **kwargs):
+        raise OSError("the wrapping open failed")
+
+    monkeypatch.setattr(lane_module.os, "open", spy_open)
+    monkeypatch.setattr(lane_module.os, "close", spy_close)
+    monkeypatch.setattr(lane_module.os, "fdopen", broken_fdopen)
+
+    lane = AdmissionLane(1, lane_dir)
+    with pytest.raises(OSError):
+        lane._try_claim(0)
+    assert closed == [opened["fd"]]
+
+
+def test_a_pending_cancellation_beats_the_saturation_answer(lane_dir, monkeypatch):
+    """#2291: a cancellation that lands while the lane is being acquired is
+    answered as a cancellation, never as the saturation refusal — the
+    waiter's own cancellation wins the narrow race where the scan has
+    already answered "no free slot" but the cancellation is still pending.
+
+    The choreography is deterministic: the scan is stubbed to answer None
+    without ever yielding (so the raise would be the acquire's very next
+    step), and the cancellation is requested after exactly one loop tick —
+    which, after the fix, finds the waiter suspended at the checkpoint the
+    acquire takes before raising LaneBusyError. Without it the waiter
+    answers saturated in the same synchronous step and the cancellation is
+    delivered too late."""
+    import lane as lane_module
+
+    async def _instant_none_scan(self, claim):
+        return None
+
+    async def _inline_run_sync(func, *args, **kwargs):
+        return await func(*args, **kwargs)  # awaits the scan, never the loop: the answer is already in hand
+
+    monkeypatch.setattr(lane_module.AdmissionLane, "_scan_for_free_slot", _instant_none_scan)
+    monkeypatch.setattr(lane_module.anyio.to_thread, "run_sync", _inline_run_sync)
+
+    lane = AdmissionLane(1, lane_dir)
+    saturated: list = []
+
+    async def waiter():
+        try:
+            async with lane.acquire():
+                pass
+        except LaneBusyError:
+            saturated.append(True)
+        # a cancellation propagates untouched
+
+    async def scenario():
+        task = asyncio.ensure_future(waiter())
+        # One tick: the waiter runs acquire synchronously to its first
+        # yield point — after the fix, the checkpoint before the saturation
+        # answer; before it, straight to LaneBusyError, done in this step.
+        await asyncio.sleep(0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())
+    assert saturated == []  # the cancellation won — no saturation answer

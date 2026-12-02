@@ -1737,6 +1737,20 @@ def test_e01_keeps_the_anchors_evidence_counters():
     assert values["n_missed_traces"] == 0
 
 
+def test_e01_records_absent_anchor_counters_never_fabricated_zeros():
+    """A pre-contract capture states neither counter: the M-1 surface marks
+    the counts ABSENT — a fabricated 0 would read as a measured clean run
+    (the silent-zero family)."""
+    anchor = _anchor_report()
+    del anchor["n_missed_traces"]
+    del anchor["n_unmapped_chunk_keys"]
+    report = _build(anchor_report=anchor)
+    values = report["dimensions"]["M-1"]["A"]["values"]
+    assert "n_missed_traces" not in values
+    assert "n_unmapped_chunk_keys" not in values
+    assert "absent, not zero" in values["anchor_counters_state"]
+
+
 def test_e01_redacts_the_capture_stamp_it_records():
     """The capture stamp is spread into the report — it goes through the
     redaction like every other written value."""

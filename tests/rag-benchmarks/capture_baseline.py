@@ -68,6 +68,7 @@ from pathlib import Path
 # Make the eval/ subpackage importable for the shared harness primitives
 # (the venue-dispatching exec + atomic JSON IO) — previously duplicated locally.
 sys.path.insert(0, str(Path(__file__).resolve().parent / "eval"))
+from anchor_report import stated_anchor_counters  # noqa: E402
 from harness import exec_backend, exec_in_container as _exec, write_json  # noqa: E402
 
 # Metrics where a LOWER value is the parity-relevant regression signal.
@@ -549,8 +550,14 @@ def capture_anchor(
         tmp = out_dir / f"anchor_run_{i}.json"
         report = _run_anchor_eval(gold, tmp, seed)
         per_run.append({"run": i, "aggregate": report.get("aggregate", {})})
-        n_missed = int(report.get("n_missed_traces", 0))
-        n_unmapped = int(report.get("n_unmapped_chunk_keys", 0))
+        # A counter the report does not STATE is not a measured zero (the
+        # shared home: eval/anchor_report.py) — a baseline committed from a
+        # report that says nothing about its counts is a partial baseline in
+        # disguise.
+        try:
+            n_missed, n_unmapped = stated_anchor_counters(report)
+        except RuntimeError as unstated:
+            raise RuntimeError(f"run {i}: {unstated} — refusing to commit a baseline from a report that does not say what it measured") from unstated
         n_missed_total += n_missed
         if (n_missed > 0 or n_unmapped > 0) and not allow_missed_traces:
             raise RuntimeError(

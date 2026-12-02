@@ -53,10 +53,10 @@ def test_config_a_runs_the_anchor_pattern_and_records_the_report(tmp_path):
             {"gold": str(gold), "out": str(out), "seed": seed, "env_extra": env_extra}
         )
         out.write_text(
-            json.dumps({"aggregate": {"recall": 0.9}, "n_missed_traces": 0}),
+            json.dumps({"aggregate": {"recall": 0.9}, "n_missed_traces": 0, "n_unmapped_chunk_keys": 0}),
             encoding="utf-8",
         )
-        return {"aggregate": {"recall": 0.9}, "n_missed_traces": 0}
+        return {"aggregate": {"recall": 0.9}, "n_missed_traces": 0, "n_unmapped_chunk_keys": 0}
 
     result = drivers.run_config_a(
         set_path, tmp_path / "out", seed=7, runner=fake_runner
@@ -220,9 +220,9 @@ def test_config_a_records_the_identity_of_the_anchor_input(tmp_path):
     def runner(gold, out, seed, env_extra=None):
         calls.append(gold)
         out.write_text(
-            json.dumps({"aggregate": {}, "n_missed_traces": 0}), encoding="utf-8"
+            json.dumps({"aggregate": {}, "n_missed_traces": 0, "n_unmapped_chunk_keys": 0}), encoding="utf-8"
         )
-        return {"aggregate": {}, "n_missed_traces": 0}
+        return {"aggregate": {}, "n_missed_traces": 0, "n_unmapped_chunk_keys": 0}
 
     result = drivers.run_config_a(set_path, tmp_path / "out", seed=7, runner=runner)
     rows = json.loads(Path(result["rows_path"]).read_text(encoding="utf-8"))
@@ -274,6 +274,24 @@ def test_config_a_fail_fasts_on_a_partial_reference(tmp_path, n_missed, n_unmapp
     assert fragment in str(failed.value)
 
 
+@pytest.mark.parametrize("absent", ("n_missed_traces", "n_unmapped_chunk_keys"))
+def test_config_a_refuses_a_report_that_does_not_state_its_counters(tmp_path, absent):
+    """A counter the report does not state is NOT a measured zero: the
+    anchor's fail-fast must refuse, or a partial reference is recorded from
+    a report that never said what it measured — the silent-zero-baseline
+    family in its quietest coat."""
+    set_path = _a_set_file(tmp_path)
+    report = {"aggregate": {"recall": 0.0}, "n_missed_traces": 0, "n_unmapped_chunk_keys": 0}
+    report.pop(absent)
+
+    def runner(gold, out, seed, env_extra=None):
+        return report
+
+    with pytest.raises(drivers.DriverError) as failed:
+        drivers.run_config_a(set_path, tmp_path / "out", seed=7, runner=runner)
+    assert absent in str(failed.value)
+
+
 def test_config_a_uses_the_capture_machinery_subprocess_by_default(
     monkeypatch, tmp_path
 ):
@@ -286,12 +304,12 @@ def test_config_a_uses_the_capture_machinery_subprocess_by_default(
         capture_baseline,
         "_run_anchor_eval",
         lambda gold, out, seed, env_extra=None: (
-            seen.update({"seed": seed}) or {"n_missed_traces": 0}
+            seen.update({"seed": seed}) or {"n_missed_traces": 0, "n_unmapped_chunk_keys": 0}
         ),
     )
     result = drivers.run_config_a(set_path, tmp_path / "out", seed=42)
     assert seen["seed"] == 42
-    assert result["report"] == {"n_missed_traces": 0}
+    assert result["report"] == {"n_missed_traces": 0, "n_unmapped_chunk_keys": 0}
 
 
 # ---------------------------------------------------------------------------
@@ -1071,9 +1089,9 @@ def test_config_a_writes_skipped_rows_for_security_cases(tmp_path):
 
     def runner(gold, out, seed, env_extra=None):
         out.write_text(
-            json.dumps({"aggregate": {}, "n_missed_traces": 0}), encoding="utf-8"
+            json.dumps({"aggregate": {}, "n_missed_traces": 0, "n_unmapped_chunk_keys": 0}), encoding="utf-8"
         )
-        return {"aggregate": {}, "n_missed_traces": 0}
+        return {"aggregate": {}, "n_missed_traces": 0, "n_unmapped_chunk_keys": 0}
 
     result = drivers.run_config_a(set_path, tmp_path / "out", seed=0, runner=runner)
     rows = result["rows"]
@@ -1663,7 +1681,7 @@ def test_reference_run_is_never_gated(tmp_path, monkeypatch, capsys):
         rp,
         "run_config_a",
         lambda set_path_arg, out_dir, seed=None, runner=None, env_extra=None, entries=None: {
-            "report": {"aggregate": {"recall": 0.9}, "n_missed_traces": 0},
+            "report": {"aggregate": {"recall": 0.9}, "n_missed_traces": 0, "n_unmapped_chunk_keys": 0},
             "report_path": str(Path(out_dir) / "config-a.report.json"),
         },
     )

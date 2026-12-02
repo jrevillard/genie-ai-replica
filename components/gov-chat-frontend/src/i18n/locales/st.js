@@ -3365,7 +3365,207 @@ export default {
         keyword: 'Keyword'
       }
     },
+    labGuide: {
+      title: 'Mokgwa oo Lab ya Lihlooho o sebetsang ka ona',
+      intro:
+        'Lab ya Lihlooho ke potoloho ea tokiso pele ga ho qala: tlama motho ea nang le tokelo, tsamaisa seti ea tsela, bala kahlolo, lokisa hlooho kapa mats’oao, ebe o pheta. Mekgahlelo ena e tsamaisa tatellano, puo, le se boletseng sa sefihla se seng le se seng.',
+      close: 'Tswala',
+      more: 'Tokollo e felletseng: Lab ya Lihlooho',
+      labels: {
+        do: 'Etsa sena',
+        dont: 'Se etseng',
+        expect: 'Se o ka se lebellang'
+      },
+      chapters: {
+        workflow: {
+          title: 'Tatellano ea tsela ea mosebetsi',
+          intro:
+            'Lab e teng bakeng sa potoloho ea tokiso: tlama, tsamaisa, bala, lokisa, pheta — pele ga corpus efe kapa efe ea ho kenngoa le pele deployment ea buleha.',
+          d1: 'Tlama pele context ea tlhahlobo (tab ea Contexts) ha sephetho se tla tlameha ho emela tekanyetso ea motho ea itseng.',
+          d2: 'Tsamaisa seti ea lihlooho ka mora ho fetola mats’oao kapa hlooho le ho bala mabaka a kahlolo, eseng feela karolo ea katleho.',
+          d3: 'Lokisa ntho e le ’ngoe ka nako — mats’oao, meeli, kapa context — hore ho fetoa ha kahlolo ho be le lebaka le le leng.',
+          d4: 'Pheta SETI e t’s’oanang ka mora ho fetola hobane u bapise se lekanang le se lekanang; histori e boloka ka bobeli.',
+          x1: 'U se ke oa bapisa li-run tsa li-context tse fapaneng — run ea ho feta context e hanngoa kapa e hlaha e le tekong.',
+          x2: 'U se ke oa bala karolo ea katleho ntle le polokei ea eona le polelo ea eona ea ho kgaotsa.',
+          x3: 'U se ke oa lokisa ka kholomo ea corpus feela — e sheba corpus e kengoang, eseng lihlooho tsa tsela.',
+          expect:
+            'Seti e nyane e tsamaisa metsotso e seng kae ho isa ho tse mmalwa; pitso ea tsamaea e bala lipotso tsa nnete. Liphetoho tsa set sa sa fetohang li ts’oana ka bit.'
+        },
+        context: {
+          title: 'Li-context tsa tlhahlobo — motho ea nang le tokelo ea hlokomeletsoeng',
+          intro:
+            'Context ea tlhahlobo ke motho ea HLOKOMELETSOENG: setšoantšo se nang le lebitso la tokelo ea lihlopha le meeli, e fanohe hangata e se e tlameha ho seke ea fanngoa hape ka ho ts’oaroa.',
+          d1: 'Haha context tab ea Contexts ho tsoa meeling le litšupiso tsa lihlopha; ponelopele e bontša ka nepo seo e se hlokometseng.',
+          d2: 'Tlama seti context eo e tla e bala — ho tlama ho bolela motho eo run e mo emetseng.',
+          d3: 'Fana ka hape context ha repos li chaba, li ikhula, kapa li chaba hape; ka ho fetsa mabitso a grafu a hlokomeletseng a felile a sa sebetseng, carrier e hanngoa.',
+          d4: 'Superadmin o ka tlama context ea PELE-GA-INGESTION (repos tse boleletseng, li-batch tse ling le zero) mme a lokisa lihlooho pele corpus e fe e fihla.',
+          x1: 'U se ke oa lebelela context ho latela liphetoho tsa tokelo ka nako ea nnete — o hlokomeletsoe; fanngoa hape ka boemo.',
+          x2: 'U se ke oa nka telo ea ho feta context bonolo — tekong e ngolsoa mme e sa bapisoa.',
+          x3: 'U se ke oa tlama seti context eo moeti a sa keng se keng repos tsa eona.',
+          expect:
+            'Li-run tse peli li bapisoa ha set se balehang le liphetoho tsa lihlooho li le t’s’oanang — mabaka a kahlolo a bolela seo.'
+        },
+        pairing: {
+          title: 'Mehlala ea ho kgaotsa le ho bapisoa',
+          intro:
+            'Run e nngwe le e nngwe e bolela haeba e bala seo seti e entsoeng bakeng sa sona: mohlala oa ho kgaotsa ke ok, unbound, experiment kapa blocked.',
+          d1: 'Bala pele mabaka a kahlolo: ea bapisoa e/eona, mabaka a ho kgaotsa, mela e tlollileng, le tlaso ea pool.',
+          d2: 'Nka "ha ea bapisoa" e le tekanyetso e fapaneng — carrier e gola, pool ea fokotseha, kapa set se fang kapa vector ea lihlooho li fetile.',
+          d3: 'Mela e tlollileng e nka lebaka la eona mme e baloa — run e nang le litlolo ha e bapisoe le e se nang tsona.',
+          d4: 'Ho hana (blocked) ha ea etsa run: carrier e futsanehileng, pool ea feta tlasa floor, kapa repo ea sehlooho ha e ea fanoa.',
+          x1: 'U se ke oa bala karolo lipakeng tsa li-run tse bapisoang le tse seng bapisoa.',
+          x2: '"Meli: ha ea bala" ha e bolele "meli e eme" — null e bolela ha ea ka ea baloa.',
+          x3: 'U se ke oa fanngoa hape context bohareng ba bapisoa; ho fana hape ho sisitha tekanyetso.',
+          expect:
+            'Paleng tsa run e bapisoang li ka bapisoa le tsa li-run tse bapisoang tse ling tsa seti e t’s’oanang — ho feta moo ha ho na letho.'
+        },
+        ragas: {
+          title: 'Tlhaloso ea benchmark ea RAGAS ho data',
+          intro:
+            'Benchmark ea RAGAS e bala sistimi e FANOANG holim’a corpus e kengoang — likarabo, ho batla le moahloli li fana lintlha.',
+          d1: 'Kenya le ho fafisa pele; benchmark holim’a corpus e se nang letho ha e etsa linomoro.',
+          d2: 'Deployment e ncha e ngola pool_evaporated le phekolo ya eona sehlohoshetseng se seng le se seng — ke ho tlolla ho sebetsang, eseng ho hloleha.',
+          d3: 'Hlahisa lipotso ho tsoa repos tsa carrier; lipotso ho tsoa repos tse ntle ho carrier li tloolloa.',
+          d4: 'Bala karoloana ea tlaso leho le leng le le leng le karolelano — 0.87 holim’a 55 ho tsoa ho 100 ke nomoro e ngoe.',
+          x1: 'U se ke oa tsamaisa benchmarks holim’a corpus e sa feleng ea ho fafisa.',
+          x2: 'U se ke oa bapisa li-run tsa RAGAS lipakeng tsa linetwe tse fapaneng tsa ho fana ntle le ho hlalosa phetoho.',
+          x3: 'U se ke oa nka ho itlholoa ho se hlophisoa e le zero — ha ea ka ea ahloleloa.',
+          expect:
+            'Seti ea tsela ha e hloke corpus mme e sebetsa kajeno; benchmark e ba le Mohlala hang ha maikutlo a fihla.'
+        },
+        superadmin: {
+          title: 'Matla a superadmin feela',
+          intro:
+            'Matla a mabeli ke a superadmin feela — boikemisetso ba realm ba tools-admin kapa wildcard ea okf:*:*:admin — eseng ea motsamisi oa repo.',
+          d1: 'Haha le ho fanngoa hape li-context tsa tlhahlobo bakeng sa motho ofe kapa ofe; katalog e sebetsa deployment eohle.',
+          d2: 'Tlama li-context repos tse se nang corpus (tokiso ea lihlooho pele ga ingestion).',
+          d3: 'Ngodisa tekong ea ho feta context ka boemo (lumella + lebaka) ha run ea ho feta context e hlokeha ka nnete.',
+          d4: 'Fana le ho tlosa meeli ea okf le thibello ea repo-ka-eona ho tsoa paneleng ea Access.',
+          x1: 'U se ke oa lebelela batsamaisi ba repo ba tla bona tab ea Contexts — context e ka bitsa repo EFE KAPA EFE.',
+          x2: 'U se ke oa ngodisa mekgahlelo bonolo — sephetho sa bona ha se bapisoe.',
+          x3: 'U se ke oa atolosa context ho feta motho eo o mo emetseng.',
+          expect: 'Matla a superadmin ke a deployment eohle; tsohle tse ling li lekanyeditswe ho repo.'
+        },
+        rerun: {
+          title: 'Se hlokang ho phetsoa ho lula li bapisoa',
+          intro:
+            'Ho bapisoa ho thehiloe seo se fetohetseng: mabaka a kahlolo a bitsa mleeo, mme liphetoho tse ling LIHLOKA ho phetsoa.',
+          d1: 'Pheta ka mora ho haha hlooho hape — li-run tsa khale lia hlalosa vector ea khale.',
+          d2: 'Pheta ka mora liphetoho tsa mats’oao — mats’oao a thibetseng a beha veto run e nngwe le e nngwe.',
+          d3: 'Pheta ka mora liphetoho tsa meeli kapa li-knob tsa tsela — run e boloka li-knob tse ileng tsa e etsa.',
+          d4: 'Pheta seti e t’s’oanang bakeng sa bapisoa; tripwire e supa tsoelo-pele ea positifeng seting e t’s’oanang.',
+          x1: 'U se ke oa t’sepa karolo e baloang pele ho phetoho eo u sa ts’oanetseng ho e etsa.',
+          x2: 'U se ke oa ferekanya li-seti ha o bapisa — seti e t’s’oanang, context e t’s’oanang.',
+          x3: 'U se ke oa lebala: lihlooho tsa sheba corpus li sebetsa ka ingestion — sheba hape ka mora ingestion e nngwe le e nngwe.',
+          expect:
+            'Liphetoho tsa set se t’s’oanang li ts’oana ka bit; phapang efe kapa efe ea kahlolo e bitsa phetoho ea nnete.'
+        }
+      }
+    },
     testingLab: {
+      guide: {
+        open: 'Mokgwa oo Lab ya Lihlooho o sebetsang ka ona'
+      },
+      tips: {
+        contextPicker:
+          'E bitsa context ea tlhahlobo (motho ea hlokomeletseng) eo seti e tlang e tla entsoa bakeng sa eona. Seti e entsoeng bakeng sa context e bala holim’a tekanyetso ea motho eo — eseng deployment eohle. E senang letho = context ea bulehileng.',
+        runTest:
+          'Potso e le ’ngoe khohlanoano ea hlooho e nngwe le e nngwe deployment: lintlha tsa lihlooho, kahlolo ea gate (Floor / Forbidden tags / Margin) le ya mang. E sebelise ho netefatsa qeto e le ’ngoe ea tsela pele o tsamaisa seti e felletseng.',
+        suiteName:
+          'Lebitso la bont’sa la boikhethelo bakeng sa seti e tlang. Konopi ea seti e lula e le boit’so; lebitso ke seo tafole ea Saved-suites e boleletseng.',
+        runSuite:
+          'E fana lintlha potso e nngwe le e nngwe ea seti khohlanoano ea lihlooho tsa ho qhobela. Mabaka a kahlolo (ho bapisoa, tse tlollileng, tlaso ea pool) a palama le rekoto ea run — ua bala lehlakoreng la karolo ea katleho. Ho haha hlooho hape kapa ho fetola mats’oao ho sa sebetseng ha bapisoa ba li-run tsa pele; pheta ka mora phetoho e nngwe le e nngwe.',
+        counts:
+          'Mmoho ea ngata potso ea LLM e ngola sehlopha se seng le se seng: positives tsa lokela-tsela, negatives tse ferekantseng, negatives tsa mabaka, meta-woroke ya sistimi le negatives tsa haufi-foa. Linomoro tse kholo = memisa e mengata ea LLM le nako e telele.',
+        manualKind:
+          'Potso ea hao e bolela eng: positive = lokela ho khohlela mona; lihlopha tsa negative = ha lokela (haufi-foa, ferekantseng, ntle-domain, meta).',
+        addQuery:
+          'E kentsoa potso ea hao seting ea hona joale e laela ea ho sa feleng. E nka karolo run e nngwe le e nngwe ea seti ena.',
+        explainFailures:
+          'MEMISA e le ’ngoe ea modelli bakeng sa mela e hlolehileng ea run ea qetela: e fana ka mats’oao a thibetseng a lokang mathata, a hlephiloe ke guardrail. E teng run e nang le negatives kapa positives tse hlolehileng.',
+        advisor:
+          'Advisor ea felletseng o etsa hape phetoho e nngwe le e nngoe ea mats’oao ea fanoeng khohlanoano ea li-run tsa kajeno PELE a e khothaletsa — o bona sekhahla se lebellwang sa karolo ea katleho. Ho sebelisa = ho haha hape + run e le ’ngoe.',
+        revert:
+          'E busetsa setšoantšo sa frontmatter se bolokiloeng nakong ena, ebe o fana ka Haha hape & pheta. Ho hlola sa potoloho — polokelo e nngwe le e nngwe e ngotsoa setšoantšong sa server.',
+        addAll:
+          'E kentsoa mats’oao ohle a fanoeng a amohetsoeng ke guardrail lenaneng la thibello polokelong e le ’ngoe. Lipako tse hanetsoeng li lula li bonahala tlasa ka lebaka la tsona.',
+        rebuildRerun:
+          'E haha hape hlooho ho tsoa mats’oaong a bolokileng (memisa e le ’ngoe ea embed bakeng sa sebaratane sa tag se seng le se seng) ebe o pheta potso e t’s’oanang. Ena ke kgetsitso ya bofello ya potoloho ea lokiso — kahlolo ka mora e bont’sa mats’oao a ncha.',
+        rebuildRerunSuite:
+          'E haha hape hlooho mme o pheta SETI e felletseng, e le karolo ea katleho e bont’se liphetoho tsa mats’oao. TSEBELETSO: bapisoa ba li-run tsa pele tsa seti ena ha ea sebetseng — histori e boloka ka bobeli.',
+        advisorApply:
+          'E sebelisa liphetoho tsohle tsa mats’oao tse khethiloeng POLOKELONG e le ’ngoe ea frontmatter, e haha hape hlooho mme o pheta seti — potoloho e felletseng ea advisor kgetsitsong e le ’ngoe.',
+        load: 'E tsosa mela e felletseng ea seti ena e bolokileng e le seti ea hona joale. Seti ea lihlooho e jariswa mona; seti ea RAGAS e jariswa tab ea Benchmarks.'
+      },
+      outcome: {
+        reasonLabel: 'Se etsahetseng',
+        actionLabel: 'Keto e latelang e hlokahalang',
+        PAIRING_BLOCKED: {
+          reason:
+            'Run ena e hanngoa: seti le ha e bua ka sehlooho se t’s’oanang — repo e tlasa tlhahlobo ha e ea fanoa, kapa ho feta halo ea pool e fetileng.',
+          action:
+            'Fanngoa hape context ea tlhahlobo (tab ea Contexts), kapa enta seti hape khohlanoano ea carrier eka e lerile.'
+        },
+        CROSS_CONTEXT_BLOCKED: {
+          reason: 'Seti ena e entsoe bakeng sa context e fapaneng ea tlhahlobo ho feta eo run ena e balang ka eona.',
+          action: 'Tsamaisa seti context eo e entsoe bakeng sa eona; superadmin a ka ngodisa tekong ea boemo.'
+        },
+        EVAL_CONTEXT_STALE: {
+          reason:
+            'Context ea tlhahlobo e kentse mabitso a grafu tsa ho fana a sa sebetseng hape — repo e chabane hape kapa e ikhatile ka mora setšoantšo.',
+          action:
+            'Fanngoa hape context ea tlhahlobo (tab ea Contexts → Fanngoa hape), ebe o pheta. U chapang ho sa feleng o bala ka tsela eo.'
+        },
+        CARRIER_NOT_TRAVERSABLE: {
+          reason:
+            'Moeti ena ha a ka ea feta repo efe kapa efe e fanoang eo context e bitsang — run e ne e sa bale letho moeti ena a ka se balang.',
+          action: 'Tlama seti context eo moeti ena a keng a feta repos tsa eona, kapa tsamaisa ntle le context.'
+        },
+        EMPTY_CARRIER: {
+          reason: 'Context ea tlhahlobo ha ea fanngoa repo e fanoang — ha ho na ea ho fanoa.',
+          action: 'Neha context repo e chabitseng le e fafisitseng, ebe o pheta.'
+        },
+        NO_GRAPH: {
+          reason: 'Repos tse khethileng ha li na grafu tsa ho kengoang tsoale.',
+          action: 'Chaba, emela ho fafisa ho felile, ebe o pheta.'
+        },
+        POOL_EVAPORATED: {
+          reason:
+            'Ha ho na letho leo le baloang: corpus ha ea fihla — repos tsa seti ena ha li na corpus e kengoang (pool_evaporated).',
+          action:
+            'Le lebelletsoe pele ga ingestion. Seti ea tsela (tab ea Sets) ha e hloke corpus mme e sebetsa; benchmark ea RAGAS e tla ba teng hang ha corpus kengoang — kenya, fafisa, pheta.'
+        },
+        NOTHING_MEASURED: {
+          reason: 'Ha ho na potso e baloang — ka ’ngoe le e ’ngoe e tlootse hobane repo ea eona ha ea fanoa.',
+          action: 'Fanngoa hape kapa atolosa context ea tlhahlobo, ebe o pheta.'
+        },
+        REPO_NOT_INGESTED: {
+          reason: 'Mohloli oa corpus o batla corpus E KENGOANG, mme repo ena ha e ea fanngoa tsoale.',
+          action: 'Kenya repo pele; lihlooho tsa holimo li lutse li sebetsa.'
+        },
+        SUITE_RUN_FAILED: {
+          reason: 'Run ea seti e hlolehile.',
+          action: 'Sheba lipuo tsa tšebeletso bakeng sa lebaka, ebe o pheta seti.'
+        },
+        RUN_FAILED: {
+          reason: 'Run ea benchmark e hlolehile.',
+          action: 'Sheba lipuo tsa tšebeletso bakeng sa lebaka, ebe o pheta benchmark.'
+        }
+      },
+      verdict: {
+        comparable: 'tekanyetso e bapisoang',
+        notComparable: 'HA EA BAPISOA',
+        skipped: 'tse tlollileng: {n}',
+        poolCoverage: 'tlaso ea pool: {pct}%'
+      },
+      pairing: {
+        unbound_suite: 'seti e sa tlameng — e entsoe pele ga li-context (tlhahiso ea bohlokoa feela)',
+        cross_context: 'run ea ho feta context',
+        carrier_grew: 'carrier e gile — e na le repos tseo seti e sa li boneng',
+        pool_not_in_carrier: 'karolo ea pool ea seti ha ea fanoa',
+        repo_set_drift: 'set se fang se fetile ho tloha ha seti ea entsoa',
+        head_version_drift: 'vector ea lihlooho li sisitse ho tloha ha seti ea entsoa'
+      },
       title: 'Testing Lab',
       cta: 'Testing Lab',
       badge: {

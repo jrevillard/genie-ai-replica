@@ -1318,7 +1318,12 @@ it('1-8f2: a FAILED suite envelope maps to a failed doc (not the timeout branch)
     return Promise.resolve({ ok: true });
   });
   const suite = await w.vm.pollForSuite('s-bad');
-  expect(suite).toEqual({ status: 'failed', error: { message: 'okf.labErrors.suiteGenFailed' } });
+  // #2276: the failed envelope carries the machine CODE beside the message —
+  // the outcome band resolves it to reason + required action.
+  expect(suite).toEqual({
+    status: 'failed',
+    error: { code: 'SUITE_GEN_FAILED', message: 'okf.labErrors.suiteGenFailed' }
+  });
   // The timeout family still maps to null (the friendly server-side branch).
   dispatch.mockImplementation((action) => {
     if (action === 'okf/pollHeadSuite') {

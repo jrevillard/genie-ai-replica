@@ -1648,6 +1648,23 @@ export default {
       unknownVersion: 'version inconnue'
     },
     debt: {
+      tip: {
+        title:
+          'Dette de curation en cours sur tous les dépôts que vous pouvez lire : issues de conformité ouvertes, concepts périmés et impacts PII non résolus — une ligne par dépôt. Lecture seule : cliquer une ligne ouvre ce dépôt pour corriger.',
+        repoCount: 'Combien de dépôts à concepts ce panneau a agrégés — la même vue default-deny que votre session.',
+        refresh: 'Relit la table de dette depuis le serveur.',
+        col: {
+          repo: 'Le dépôt qui porte la dette, avec son domaine.',
+          concepts: 'Combien de concepts le dépôt contient — le dénominateur des chiffres de dette à côté.',
+          issues:
+            'Issues de conformité ouvertes — des constats de validation pas encore corrigés. Cliquez le nombre pour lire la liste sans quitter ce panneau.',
+          stale:
+            'Concepts aux labels périmés : le dépôt a changé après leur dernier label ; ils peuvent ne pas refléter son contenu actuel.',
+          pii: 'Impacts PII non résolus dans le contenu du dépôt. Non-zéro = des données personnelles sont peut-être encore présentes et demandent une revue.',
+          state:
+            'L’état de cycle de vie du dépôt — sa place dans la boucle de curation (brouillon, en revue, publié, ingesté, rétracté).'
+        }
+      },
       title: 'Dette de conformité',
       loading: 'Lecture…',
       repoCount: '{n} dépôt(s) avec concepts',
@@ -1674,6 +1691,38 @@ export default {
       }
     },
     retrieval: {
+      tip: {
+        posture:
+          'Ce que montre cette carte : la posture de récupération sous laquelle le chemin de chat tourne réellement, lue en direct du serveur — pas un défaut enregistré. Tout ici est GLOBAL : cela change comment toutes les questions sont ancrées, pour chaque utilisateur.',
+        engagement:
+          'Ancrage actif = les graphes OKF contribuent aux réponses ; Ne contribue pas = le mode est actif mais rien d’utilisable ne sert. La pastille reflète la vue de cette session et se rafraîchit avec la carte.',
+        servingCount:
+          'Combien de graphes OKF servent actuellement des réponses. L’ensemble se rafraîchit toutes les ~30 secondes — une publication ou un ingest peut prendre une minute à apparaître.',
+        refresh:
+          'Relit la posture depuis le serveur. À utiliser après une publication ou un ingest, ou si les pastilles semblent périmées — la carte ne devine jamais.',
+        provenance:
+          'D’où vient la posture et qui l’a changée en dernier : la source du modèle de lecture, son numéro de révision, l’horodatage et l’acteur du dernier changement. Une ligne gouvernée = les valeurs vivent dans le magasin de configuration, pas dans un défaut.',
+        servingList:
+          'Les graphes exacts qui répondent aux requêtes pour vos scopes en ce moment — dépôt, domaine et nom de graphe. Ce que cette liste montre, vos questions peuvent le citer.',
+        mode: 'La posture de gouvernance de chaque requête : legacy ignore les graphes OKF, okf_only ne répond que par eux, hybrid ancre d’abord dans OKF et laisse le contexte libre contribuer. Le changement est global et effectif en ~30 secondes.',
+        advanced:
+          'Les plafonds de fan-out de la récupération — jusqu’où chaque question fouille les graphes. Plus haut trouve plus mais répond plus lentement ; chaque champ montre la plage permise par le serveur.',
+        save: 'N’applique que les champs modifiés, après une confirmation avant→après. Le changement est global et effectif en ~30 secondes — la carte relit ensuite le serveur et affiche sa vérité, jamais une supposition.',
+        revert:
+          'Abandonne vos valeurs provisoires et restaure le dernier état rapporté par le serveur. Rien n’est envoyé.',
+        audit:
+          'Qui a changé la posture globale, quand, et ce qui a bougé — une piste tous admins confondus, lue du journal d’audit du serveur.',
+        max_fanout_graphs:
+          'Combien de graphes OKF une seule question peut interroger à la fois. Plus de graphes = ancrage plus large mais réponses plus lentes et plus de charge sur les services de modèles.',
+        spine_max_hops:
+          'Combien de sauts de relation la récupération peut parcourir le long de l’épine thématique curatée d’un graphe. Plus de sauts tirent du contenu plus distant — et possiblement moins pertinent.',
+        extracted_hop_cap:
+          'Le plafond de sauts par les liens extraits — des connexions minées du contenu plutôt que l’épine curatée. Cela garde les parcours exploratoires bornés.',
+        candidate_cap_per_graph:
+          'Le maximum de passages candidats qu’un graphe peut contribuer par question. Empêche un graphe dominant d’écraser les autres.',
+        candidate_cap_global:
+          'Le total de candidats de tous les graphes par question, avant que le reranking choisisse les derniers. Le principal levier de la latence de réponse.'
+      },
       title: 'Posture de récupération',
       refresh: 'Actualiser',
       loading: 'Lecture…',
@@ -2275,6 +2324,11 @@ export default {
       }
     },
     dashboard: {
+      filterTip: {
+        domain:
+          'Restreint le tableau à un domaine. Les options viennent de la Knowledge Hierarchy curatée — pas de texte libre.',
+        search: 'Filtre le tableau par nom de dépôt en tapant ; combinable avec le filtre par domaine.'
+      },
       /* #2257 wave 1 — the tip vocabulary: every dashboard term carries its explanation. */
       tipTitle:
         'Tous les référentiels de connaissance curés au même endroit. Chaque carte se trouve dans une colonne de cycle de vie — la colonne indique si le référentiel peut déjà servir des réponses.',
@@ -3482,6 +3536,16 @@ export default {
         open: 'Fonctionnement du Laboratoire de test'
       },
       tips: {
+        explainSuggest:
+          'Demande au modèle pourquoi cette requête passe la tête et quels tags interdits l’excluraient — filtré par le garde-fou pour qu’un tag qui supprimerait le propre sujet du dépôt ne soit jamais proposé.',
+        rebuildRerunTest:
+          'Une reconstruction de tête, puis la même requête rejouée — le verdict reflète les tags enseignés. L’historique de suite est intact — seule la sonde unique rejoue.',
+        tripwireRevert:
+          'Le tripwire a déclenché : rejouer la même suite a perdu des positifs. Ouvre l’historique des sauvegardes de frontmatter pour restaurer les tags précédents.',
+        flipPositive:
+          'Le corpus lui-même répond à ce négatif — le retourner en positif aligne la suite sur la réalité. Appliqué à la prochaine reconstruction.',
+        manualQuery:
+          'Tapez ici votre propre requête sonde, choisissez à côté ce qu’elle affirme, puis ajoutez-la à la suite.',
         contextPicker:
           "Nomme le contexte d'évaluation (le principal figé) pour lequel la prochaine suite est frappée. Une suite frappée pour un contexte est mesurée sur le périmètre de ce principal — jamais sur tout le déploiement. Vide = le contexte ouvert.",
         runTest:
@@ -3599,6 +3663,21 @@ export default {
         contexts: 'Evaluation contexts'
       },
       contexts: {
+        tipCatalogue:
+          'Chaque entrée est un principal gelé : ses groupes, ce que leur union atteint, sa version et le hash d’ensemble identifiant la résolution exacte. Refresh re-résout (la version augmente), Edit charge dans le composeur, Delete est refusé tant qu’une suite y est liée.',
+        tipName:
+          'Un nom d’affichage pour ce principal, p. ex. ministry-a readers. Ce n’est PAS un utilisateur Keycloak — personne ne peut s’y connecter ; il ne nomme que le scope gelé sur l’enregistrement de run.',
+        tipMembership:
+          'Choisissez un groupe du realm : le contexte devient un utilisateur fictif le portant, et l’union des grants des groupes est sa résolution. Sans membre, il se résout au déploiement entier (contexte ouvert).',
+        tipPreview:
+          'Résout l’union immédiatement, sans enregistrer : quels dépôts les memberships atteignent, plus tout groupe illisible. Rien n’est écrit.',
+        tipCreate:
+          'Le serveur résout les memberships une fois, gèle l’instantané et frappe la version 1, auditté. En mode édition cela sauvegarde les changements et re-résout — la version augmente.',
+        titleRefresh: 'Re-résout les memberships maintenant ; la version augmente.',
+        titleEdit: 'Charge ce contexte dans le composeur.',
+        titleDelete: 'Supprime le contexte — refusé tant qu’une suite y est liée.',
+        titleRemoveMembership: 'Retire cette membership du contexte.',
+        titleCancelEdit: 'Abandonne l’édition et restaure le composeur.',
         catalogue: 'Evaluation contexts',
         catalogueHint:
           'Un contexte est un principal nommé : un ensemble d’appartenances de groupe, résolu une fois puis figé. Une suite créée pour un contexte est mesurée sur ce contexte — jamais sur tout le déploiement.',
@@ -3924,6 +4003,29 @@ export default {
       }
     },
     ragas: {
+      tips: {
+        tipGenerate:
+          'Le modèle écrit les questions de benchmark depuis le contenu de ce dépôt — ancré dans les dépôts du carrier, avec des sondes d’abstention pour les exclus. Prend des minutes ; la progression streame ci-dessous.',
+        tipCancelGenerate: 'Arrête la génération. Rien n’est conservé — Generate repart d’une suite neuve.',
+        tipImportSuite:
+          'Charge une suite exportée ailleurs (questions, réponses attendues, passages) comme nouvelle suite locale.',
+        tipRun:
+          'Joue chaque question de la suite chargée contre le pipeline de récupération et note les réponses avec le juge — qualité des réponses plus abstention de routage. Le run est enregistré dans l’Historique.',
+        tipExportSuite:
+          'Télécharge les questions et références de la suite en classeur — portable vers un autre déploiement ou pour revue.',
+        tipAddQuestion:
+          'Ajoute à la suite votre propre question de benchmark, avec sa réponse attendue et ses passages de référence.',
+        tipCancelRun:
+          'Arrête le benchmark en cours. Le run partiel est enregistré comme échec — l’historique le garde.',
+        tipPdf:
+          'Le run noté en rapport imprimable : verdicts par question, moyennes des métriques et l’énoncé de comparabilité.',
+        tipExportResults: 'Les résultats du run par question en classeur — une ligne par question avec ses scores.',
+        tipExplain:
+          'UN appel du juge sur les questions en échec : il nomme pourquoi chaque réponse a manqué et quoi changer à la suite ou au dépôt.',
+        titleLoadRun: 'Affiche les résultats complets de ce run enregistré.',
+        titleDeleteRun: 'Supprime ce run enregistré.',
+        titleRescoreRun: 'Re-note les mêmes réponses avec un autre juge — les réponses sont réutilisées à l’identique.'
+      },
       repos: {
         reason: {
           not_ingested: 'Non ingéré — publiez-le et laissez l’ingestion se terminer',

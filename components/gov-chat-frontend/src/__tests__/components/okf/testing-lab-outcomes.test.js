@@ -237,3 +237,52 @@ describe('#2276 Req1 — no undecorated controls', () => {
     expect(tips.length).toBeGreaterThan(0);
   });
 });
+
+describe('the Testing-Lab completion locales (David, 2026-12-02: ALL surfaces)', () => {
+  test('every locale carries every new dialog/ragas/contexts key', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const dir = path.join(__dirname, '../../../i18n/locales');
+    const locales = fs.readdirSync(dir).filter((f) => /^[a-z]{2,3}\.js$/.test(f));
+    expect(locales.length).toBeGreaterThanOrEqual(14);
+    const keys = [
+      // TestingLabDialog — the missed Test/Suites controls
+      'explainSuggest:',
+      'rebuildRerunTest:',
+      'tripwireRevert:',
+      'flipPositive:',
+      'manualQuery:',
+      // EvalContextPanel — the composer
+      'tipCatalogue:',
+      'tipName:',
+      'tipMembership:',
+      'tipPreview:',
+      'tipCreate:',
+      'titleRefresh:',
+      'titleEdit:',
+      'titleDelete:',
+      'titleRemoveMembership:',
+      'titleCancelEdit:',
+      // RagasPanel — every action
+      'tipGenerate:',
+      'tipCancelGenerate:',
+      'tipImportSuite:',
+      'tipRun:',
+      'tipExportSuite:',
+      'tipAddQuestion:',
+      'tipCancelRun:',
+      'tipPdf:',
+      'tipExportResults:',
+      'tipExplain:',
+      'titleLoadRun:',
+      'titleDeleteRun:',
+      'titleRescoreRun:'
+    ];
+    for (const f of locales) {
+      const srcText = fs.readFileSync(path.join(dir, f), 'utf8');
+      for (const k of keys) {
+        expect({ locale: f, key: k, present: srcText.includes(k) }).toEqual({ locale: f, key: k, present: true });
+      }
+    }
+  });
+});

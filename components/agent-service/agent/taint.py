@@ -91,7 +91,14 @@ def content_finding(tool: str, text: str, source: str, identity) -> dict | None:
     dispatcher's tool results and the memory block's items both build
     through it, so a shape change lands once (the same principle the
     ledger's shared extraction states — one definition of the channel, two
-    readers)."""
+    readers).
+
+    ``identity`` keeps the two-slot vocabulary
+    :func:`capabilities.citations.provenance_identity` owns — slot zero is
+    the corpus identity, slot one the non-corpus one. A memory finding's
+    identity has no corpus slot: its slot one carries the RUN id of the
+    recalled episode (``[None, run_id]``), not a document id — a consumer
+    keying on ``tool == "memory"`` knows which it is reading."""
     markers = scan_text(text)
     if not markers:
         return None

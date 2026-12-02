@@ -66,6 +66,10 @@ async def memory_block_for_run(
             str(failed)[:200],
         )
         return ""
+    # The empty recall short-circuits before the authorized-set build: no
+    # items, no admission work, the same "" the full walk would return.
+    if not items:
+        return ""
     authorized = frozenset(repo.repo_id for repo in context.authorized_repos) | frozenset(
         context.authorized_graph_names
     )
@@ -123,17 +127,19 @@ def episodic_item_for_run(
     citations = tuple(
         identity for identity in (provenance_identity(entry["provenance"]) for entry in ledger_entries) if identity
     )
-    legacy_cited = any(first is None and second is not None for first, second in citations)
-    if legacy_cited and not legacy_graph_name:
-        return None
     repos: list[str] = []
+    legacy_cited = False
     for first, second in citations:
+        if first is None and second is not None:
+            legacy_cited = True
         if first == WEB_SEARCH_SOURCE:
             continue
         if first is not None:
             repos.append(first)
         elif second is not None and legacy_graph_name:
             repos.append(legacy_graph_name)
+    if legacy_cited and not legacy_graph_name:
+        return None
     text = byte_truncate(
         f"Answered run {run_id}: {monitor.steps} steps, {monitor.tool_calls} tool calls, "
         f"{len(citations)} citations. Question: {question}",
@@ -147,7 +153,7 @@ def episodic_item_for_run(
     )
 
 
-async def persist_run_episodes(store: MemoryStore, item: MemoryItem, budget: OperationBudget) -> None:
+async def persist_run_episode(store: MemoryStore, item: MemoryItem, budget: OperationBudget) -> None:
     """The fail-soft persist: a store failure is logged, never raised into
     the run (the episode is already delivered). A cancellation propagates."""
     try:

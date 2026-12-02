@@ -246,7 +246,7 @@ def build_mcp_server_adapter(env=None, *, server_name: str) -> McpServerAdapter 
     return McpServerAdapter(server_name, url, MCP_DISCOVERY_TIMEOUT_SECONDS)
 
 
-def build_memory_store(env=None, db_factory=None) -> ArangoMemoryStore | None:
+def build_memory_store(env=None, *, db_factory) -> ArangoMemoryStore | None:
     """The agent's memory store (ADR agentic-011), or ``None`` when the
     deployment runs none.
 
@@ -264,8 +264,6 @@ def build_memory_store(env=None, db_factory=None) -> ArangoMemoryStore | None:
     # is ``0``/``1``/``true``/``false``, malformed values warn).
     if not tolerant_flag(source, "AGENT_MEMORY_ENABLED", "0"):
         return None
-    if db_factory is None:
-        raise ValueError("build_memory_store needs the assembly's db factory (one client for the whole port)")
     ttl_s = tolerant_positive_int(source, "AGENT_MEMORY_TTL_SECONDS", 604800)
     max_per_scope = tolerant_positive_int(source, "AGENT_MEMORY_MAX_PER_SCOPE", 100)
     return ArangoMemoryStore(db_factory(), ttl_s=ttl_s, max_per_scope=max_per_scope)
@@ -306,7 +304,7 @@ def build_stateless_adapters(env=None) -> StatelessAdapters:
     # deployment declares it (``AGENT_MEMORY_ENABLED=1`` — the presence
     # signal is the declared intent, never a knob another pillar owns);
     # ``None`` keeps the memory path dark.
-    memory_store = build_memory_store(source, db_factory)
+    memory_store = build_memory_store(source, db_factory=db_factory)
 
     return StatelessAdapters(
         docrepo=docrepo,

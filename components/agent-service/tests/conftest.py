@@ -168,21 +168,23 @@ def assert_module_aql_fakes_faithful(module_path: Path) -> None:
         "re-check every fake add_ttl_index double against the new signature before proceeding"
     )
     unfaithful = []
+
+    def _positional(node):
+        """The double's parameter names, self/cls stripped."""
+        args = [a.arg for a in node.args.args]
+        return args[1:] if args and args[0] in ("self", "cls") else args
+
     for node in ast.walk(ast.parse(module_path.read_text(encoding="utf-8"))):
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
         if node.name == "execute":
-            args = [a.arg for a in node.args.args]
-            if args and args[0] in ("self", "cls"):
-                args = args[1:]
+            args = _positional(node)
             if "bind_vars" not in args:
                 continue  # not an AQL double carrying bind vars
             if args[:5] != ["query", "count", "batch_size", "ttl", "bind_vars"]:
                 unfaithful.append(f"line {node.lineno}: {args}")
         if node.name == "add_ttl_index":
-            args = [a.arg for a in node.args.args]
-            if args and args[0] in ("self", "cls"):
-                args = args[1:]
+            args = _positional(node)
             if args[:2] != ["fields", "expiry_time"]:
                 unfaithful.append(f"line {node.lineno}: add_ttl_index {args}")
     assert not unfaithful, f"fake driver double(s) would mask a call-shape regression: {'; '.join(unfaithful)}"

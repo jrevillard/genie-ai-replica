@@ -248,8 +248,6 @@ def test_a_store_outage_still_degrades_to_no_block():
 class RaisingModel:
     """A model whose every call fails — the refusal drive."""
 
-    requests: list = []
-
     async def complete(self, messages, tool_definitions, *, max_output_tokens):
         raise RuntimeError("the model is down")
 

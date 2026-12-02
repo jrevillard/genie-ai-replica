@@ -290,7 +290,7 @@ def test_the_deadline_bounds_the_store_call():
             def execute(query, count=None, batch_size=None, ttl=None, bind_vars=None):
                 import time
 
-                time.sleep(0.2)
+                time.sleep(0.05)
                 return []
 
     store = ArangoMemoryStore(SlowDb(), ttl_s=604800, max_per_scope=100, now=lambda: 1000.0)
@@ -313,13 +313,13 @@ def test_the_builder_builds_the_store_only_when_the_deployment_declares_it(monke
         "AGENT_MEMORY_TTL_SECONDS": "3600",
         "AGENT_MEMORY_MAX_PER_SCOPE": "50",
     }
-    store = assembly.build_memory_store(enabled, lambda: FakeDb())
+    store = assembly.build_memory_store(enabled, db_factory=lambda: FakeDb())
     assert store is not None
     assert store.ttl_s == 3600 and store.max_per_scope == 50
     spelled_true = dict(enabled, AGENT_MEMORY_ENABLED="true")
-    assert assembly.build_memory_store(spelled_true, lambda: FakeDb()) is not None
+    assert assembly.build_memory_store(spelled_true, db_factory=lambda: FakeDb()) is not None
     disabled = {"AGENT_MEMORY_ENABLED": "0"}
-    assert assembly.build_memory_store(disabled, lambda: FakeDb()) is None
+    assert assembly.build_memory_store(disabled, db_factory=lambda: FakeDb()) is None
 
 
 def test_the_stateless_adapters_carry_the_store_when_declared(monkeypatch):

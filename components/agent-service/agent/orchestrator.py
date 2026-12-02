@@ -66,7 +66,7 @@ from .continuation import Continuation, ResumeBody, parse_continuation, serializ
 from .events import MESSAGE_TRUNCATION, EventEmitter, EventKind, EventSink, run_started_payload
 from .governance import governed_run
 from .loop import AgentLoop
-from .memory import episodic_item_for_run, memory_block_for_run, persist_run_episodes
+from .memory import episodic_item_for_run, memory_block_for_run, persist_run_episode
 from .pause import PAUSE_PIPELINE_SIMPLE, emit_pause, mint_continuation, new_pause_id
 from .prompt import PRODUCTION_SYSTEM_PROMPT
 from .registry import build_registry
@@ -171,15 +171,6 @@ class OrchestratorConfig:
     stream open, and the leg fails soft anyway.
     """
 
-    def memory_budget(self) -> OperationBudget:
-        """The memory leg's budget: the memory timeout over the same
-        result-count and result-byte vocabulary the tools run under."""
-        return OperationBudget(
-            timeout_ms=self.memory_timeout_ms,
-            max_results=self.operation_budget.max_results,
-            max_result_bytes=self.operation_budget.max_result_bytes,
-        )
-
     max_steps: int
     max_model_calls: int
     max_tool_calls: int
@@ -198,6 +189,15 @@ class OrchestratorConfig:
     memory_block_max_bytes: int = 4096
     memory_item_max_bytes: int = 1024
     memory_timeout_ms: int = 2000
+
+    def memory_budget(self) -> OperationBudget:
+        """The memory leg's budget: the memory timeout over the same
+        result-count and result-byte vocabulary the tools run under."""
+        return OperationBudget(
+            timeout_ms=self.memory_timeout_ms,
+            max_results=self.operation_budget.max_results,
+            max_result_bytes=self.operation_budget.max_result_bytes,
+        )
 
     @classmethod
     def load(cls, env=None) -> "OrchestratorConfig":
@@ -1023,7 +1023,7 @@ class RequestOrchestrator:
             )
             if episode is not None:
                 persist = asyncio.create_task(
-                    persist_run_episodes(self._memory_store, episode, self._config.memory_budget())
+                    persist_run_episode(self._memory_store, episode, self._config.memory_budget())
                 )
                 self._memory_persists.add(persist)
                 persist.add_done_callback(self._memory_persists.discard)

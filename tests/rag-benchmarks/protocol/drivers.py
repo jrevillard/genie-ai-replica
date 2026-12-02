@@ -59,6 +59,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "eval"))
 # toolchain's exec/JSON-IO seam and the protocol's own digest module are
 # resolved only after the eval dir is importable (and the relative
 # protocol siblings carry no import cycle).
+from anchor_report import unstated_anchor_counters
 from harness import (
     exec_in_container,
     write_json,
@@ -349,8 +350,19 @@ def run_config_a(
     report = runner(gold_path.resolve(), report_path.resolve(), seed, env_extra)
     if not isinstance(report, dict):
         raise DriverError(f"config A runner returned {type(report).__name__}, not a report dict")
-    n_missed = int(report.get("n_missed_traces", 0))
-    n_unmapped = int(report.get("n_unmapped_chunk_keys", 0))
+    # A counter the report does not STATE is not a measured zero: the
+    # anchor's report always states both (the anchor's own writer), so an
+    # absent one means the report says nothing about what it measured —
+    # and a reference recorded from it would be a partial baseline in
+    # disguise (the silent-zero family, #2153).
+    unstated = unstated_anchor_counters(report)
+    if unstated:
+        raise DriverError(
+            f"the config A report does not state {', '.join(unstated)} — refusing to record a "
+            "reference from a report that does not say what it measured"
+        )
+    n_missed = int(report["n_missed_traces"])
+    n_unmapped = int(report["n_unmapped_chunk_keys"])
     if n_missed > 0 or n_unmapped > 0:
         raise DriverError(
             f"config A run missed {n_missed} trace(s), {n_unmapped} unmapped chunk key(s) "

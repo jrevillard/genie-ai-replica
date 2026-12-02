@@ -126,3 +126,21 @@ REMAINING checklist rows: 7 (the wire contract — run test_runtime_contract's
 guarantees with `runtime=PydanticAiLoop()` through the LoopRunner's
 plug-in point), 8 (the venue tool-calling matrix), 9 (the image deltas),
 the mutation gates on the smoke assertions, the simplify/test-audit round.
+
+## Status (2026-12-02, session 2) — the wire gate is GREEN
+
+`spike/s7/test_pydantic_ai_wire_contract.py`: the pydantic-ai runtime and
+the custom loop, over the SAME scripted multihop turns through the SAME
+governed wiring (search → read → answer, the verification pipeline, the
+authorized-repos gate), produce the IDENTICAL event stream and the same
+final text. The BFF frames are the events' projections — equal events =
+equal wire. Checklist row 7: PROVEN offline.
+
+Fixture learnings: the governed wiring needs a canned READ result (a None
+read crashes in the port's provenance dump — the fixture's
+`canned_read_result()`), and `authorized_repos` rides `_governed_loop`,
+not the port.
+
+REMAINING: rows 8 (venue tool-calling matrix) + 9 (image deltas), the
+mutation gates on the spike tests, the simplify/test-audit round, then
+the deep-agents adapter on the same rails.

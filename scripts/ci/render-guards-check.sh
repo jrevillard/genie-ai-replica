@@ -945,7 +945,16 @@ expect_route_match "the OpenAPI document is routed to the backend" \
   "/api-docs.json" \
   $(valid_flags)
 
-# 33. The documented valid configuration must still render: a guard that
+# 33. The agent tier's dependency guard: the run surface's port assembly
+#     requires the document repository (AGENT_DOCREPO_URL), and the tier
+#     is not in the pre-install dependency hook's namespace — so the
+#     render refuses BY NAME instead of installing cleanly and failing
+#     every document tool call at runtime with a connection error.
+expect_fail "the agent tier without its document repository" \
+  "the agent's port assembly requires the document repository" \
+  $(valid_flags) --set agent.enabled=true --set services.documentRepository.enabled=false
+
+# 34. The documented valid configuration must still render: a guard that
 #     rejects a good deployment is a defect too.
 expect_ok "the documented values render" $(valid_flags)
 if [ "${fails}" -ne 0 ]; then

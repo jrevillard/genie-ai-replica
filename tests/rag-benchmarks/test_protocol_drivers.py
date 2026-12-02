@@ -778,6 +778,52 @@ def test_config_b_batches_container_invocations(tmp_path):
     assert sum(1 for cmd in transport.cmds if "python3" in cmd) == -(-n_entries // 2)
 
 
+def test_config_b_writes_the_rows_file_after_each_batch(tmp_path):
+    """#2295: the durability is the ORDERING — the stable rows file is
+    merged and written after EVERY sub-batch, before the next one ships.
+    A refactor that moved the write to the end would keep every other test
+    green while a mid-run kill lost the whole run."""
+    set_path = _b_set(tmp_path, ("c1", "c2"))
+
+    class RowsOnDiskProbe(FakeBTransport):
+        """Records, per driver call, the case ids the batch ships BESIDE the
+        stable rows file's case ids as the container side sees them — what
+        the NEXT batch sees on disk is what a mid-run kill would leave
+        behind."""
+
+        def __init__(self):
+            super().__init__()
+            self.observed: list[tuple[list[str], list[str]]] = []
+
+        def exec_cmd(self, container, cmd, timeout=600, pass_env=()):
+            if "python3" in cmd:
+                quoted = re.findall(r"printf %s '([^']+)'", cmd)
+                shipped = json.loads(base64.b64decode(quoted[0]).decode("utf-8"))["cases"]
+                rows_path = tmp_path / "out" / "config-b.rows.json"
+                try:
+                    data = json.loads(rows_path.read_text(encoding="utf-8"))
+                except FileNotFoundError:
+                    data = {}
+                self.observed.append(
+                    ([case["id"] for case in shipped], sorted(data.get("cases") or {}))
+                )
+            return super().exec_cmd(container, cmd, timeout=timeout, pass_env=pass_env)
+
+    transport = RowsOnDiskProbe()
+    result = drivers.run_config_b(
+        set_path, tmp_path / "out", transport=transport, batch=1, corpus_fingerprint=CORPUS
+    )
+    c1_call, c2_call = (pair for pair in transport.observed if pair[0] in (["c1"], ["c2"]))
+    # The FIRST batch ships against an empty stable file — nothing had been
+    # written yet.
+    assert c1_call == (["c1"], [])
+    # Before the SECOND batch shipped, the stable rows file already carried
+    # the FIRST batch's row — the write happens after every batch, before
+    # the next one runs.
+    assert c2_call == (["c2"], ["c1"])
+    assert set(result["rows"]) >= {"c1", "c2"}
+
+
 def test_config_b_splits_the_payload_by_bytes_before_the_argv_cap(tmp_path):
     """One exec argv carries one sh -c argument — the kernel caps it at
     MAX_ARG_STRLEN (128 KiB), so payloads are byte-bounded: fat cases split

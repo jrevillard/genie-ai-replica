@@ -112,6 +112,8 @@ def _assembled(monkeypatch, tmp_path, tools):
                 "bind_executor": staticmethod(lambda context, bearer: None),
                 "docrepo": FakeMetadataSource(),
                 "okf": FakeConceptSource(),
+                "legacy_graph_name": "GRAPH",
+                "memory_store": None,
             },
         )(),
     )

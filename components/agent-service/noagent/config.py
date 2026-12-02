@@ -91,6 +91,16 @@ def tolerant_positive_int(source, name: str, default: int) -> int:
     return default if value < 1 else value
 
 
+def tolerant_flag(source, name: str, default: str) -> bool:
+    """Read one OPTIONAL feature flag — the tolerant family's flag twin
+    (the same ``0``/``1``/``true``/``false`` vocabulary :func:`_env_flag`
+    deploys, malformed values warn and the default applies). The public
+    face for cross-package consumers, as :func:`tolerant_positive_int` is
+    for the integer family — the next consumer imports instead of
+    copying."""
+    return _env_flag(source, name, default)
+
+
 def required_positive_int(source, name: str, failed: list[str]) -> int | None:
     """Read one REQUIRED integer knob; name it in ``failed`` when unset,
     empty, non-numeric or below 1 — a knob that fails its bound is as

@@ -421,6 +421,8 @@ def test_the_app_assembly_wires_preparation_into_the_run_surface(tmp_path, monke
                 # The OKF server, through ITS port: the citation cards
                 # carry the concepts' names.
                 "okf": FakeConceptSource(),
+                "legacy_graph_name": "GRAPH",
+                "memory_store": None,
             },
         )(),
     )
@@ -704,6 +706,8 @@ def _assembled_app(monkeypatch, tmp_path, *, web_pair=False):
                 "bind_executor": staticmethod(lambda context, bearer: fake_port()),
                 "docrepo": FakeMetadataSource(),
                 "okf": FakeConceptSource(),
+                "legacy_graph_name": "GRAPH",
+                "memory_store": None,
             },
         )(),
     )
@@ -770,6 +774,8 @@ def test_a_half_wired_web_pair_answers_503_naming_the_missing_knob(monkeypatch):
                 "bind_executor": staticmethod(lambda context, bearer: fake_port()),
                 "docrepo": FakeMetadataSource(),
                 "okf": FakeConceptSource(),
+                "legacy_graph_name": "GRAPH",
+                "memory_store": None,
             },
         )(),
     )

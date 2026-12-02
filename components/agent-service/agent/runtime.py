@@ -192,6 +192,11 @@ class RunInputs:
     token: CancellationToken
     emitter: EventEmitter
     turns: tuple[dict, ...] = ()
+    memory_block: str = ""
+    """The recalled memory (ADR agentic-011 §6), already scope-filtered,
+    scanned and byte-bounded by the core's read discipline — the loop
+    injects it as ONE system message beside the turns, and only when
+    non-empty."""
 
 
 def build_run_inputs(
@@ -205,6 +210,7 @@ def build_run_inputs(
     model_client: LoopModelClient,
     verifier: VerificationPipeline | None = None,
     turns: tuple[dict, ...] = (),
+    memory_block: str = "",
 ) -> RunInputs:
     """The run's inputs, assembled from the parts every caller holds.
 
@@ -216,6 +222,9 @@ def build_run_inputs(
     question, the instruction, the run's own emitter and monitor — stay
     theirs. ``turns`` (optional, default empty) is the bounded prior
     dialogue; the production surface re-bounds it before calling.
+    ``memory_block`` (optional, default empty) is the recalled memory, in
+    its final bounded shape — recall, filtering and scanning happened
+    upstream; the builder only carries it.
     """
 
     return RunInputs(
@@ -228,6 +237,7 @@ def build_run_inputs(
         token=token,
         emitter=emitter,
         turns=turns,
+        memory_block=memory_block,
     )
 
 

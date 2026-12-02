@@ -85,11 +85,11 @@ class AgentLoop:
 
     async def run(self, inputs: RunInputs) -> RunResult:
         """Drive one run to its terminal outcome; cancellation propagates."""
-        messages = [
-            {"role": "system", "content": inputs.instruction},
-            *inputs.turns,
-            {"role": "user", "content": inputs.question},
-        ]
+        messages = [{"role": "system", "content": inputs.instruction}]
+        if inputs.memory_block:
+            messages.append({"role": "system", "content": inputs.memory_block})
+        messages.extend(inputs.turns)
+        messages.append({"role": "user", "content": inputs.question})
         while True:
             # The budget checks precede the span: a refused dispatch
             # (step, token or fleet model-call budget spent) opens no

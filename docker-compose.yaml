@@ -1620,6 +1620,18 @@ services:
       # knobs above: an unset bound never stops a run.
       - AGENT_TURNS_MAX_MESSAGES=${AGENT_TURNS_MAX_MESSAGES:-}
       - AGENT_TURNS_MAX_CHARS=${AGENT_TURNS_MAX_CHARS:-}
+      # The agent's memory store (ADR agentic-011): DARK until the
+      # deployment declares AGENT_MEMORY_ENABLED=1 (the presence signal is
+      # the declared intent — never a knob another pillar owns). The other
+      # knobs carry shipped defaults in the service; an unset value never
+      # stops a run, and the memory leg fails soft on its own deadline.
+      - AGENT_MEMORY_ENABLED=${AGENT_MEMORY_ENABLED:-0}
+      - AGENT_MEMORY_TTL_SECONDS=${AGENT_MEMORY_TTL_SECONDS:-604800}
+      - AGENT_MEMORY_MAX_PER_SCOPE=${AGENT_MEMORY_MAX_PER_SCOPE:-100}
+      - AGENT_MEMORY_RECALL_LIMIT=${AGENT_MEMORY_RECALL_LIMIT:-10}
+      - AGENT_MEMORY_BLOCK_MAX_BYTES=${AGENT_MEMORY_BLOCK_MAX_BYTES:-4096}
+      - AGENT_MEMORY_ITEM_MAX_BYTES=${AGENT_MEMORY_ITEM_MAX_BYTES:-1024}
+      - AGENT_MEMORY_TIMEOUT_MS=${AGENT_MEMORY_TIMEOUT_MS:-2000}
       # Port-assembly knobs the run surface reads fail-closed: an unset
       # base URL (or TEI endpoint) is answered 503 with the code
       # run_surface_unconfigured naming what is missing. The shared

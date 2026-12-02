@@ -440,9 +440,28 @@ def _ok_rows(rows: dict) -> list[dict]:
 
 
 def _build_m1(anchor_report: dict, b_rows: dict) -> tuple[dict, dict]:
+    import sys
+    from pathlib import Path
+
+    eval_dir = str(Path(__file__).resolve().parent.parent / "eval")
+    if eval_dir not in sys.path:
+        sys.path.insert(0, eval_dir)
+    from anchor_report import stated_anchor_counters, unstated_anchor_counters
+
     aggregate = dict(anchor_report.get("aggregate") or {})
-    aggregate["n_missed_traces"] = anchor_report.get("n_missed_traces", 0)
-    aggregate["n_unmapped_chunk_keys"] = anchor_report.get("n_unmapped_chunk_keys", 0)
+    unstated = unstated_anchor_counters(anchor_report)
+    if unstated:
+        # A pre-contract capture states neither counter: the counts are
+        # ABSENT here, never fabricated zeros — a zero would read as a
+        # measured clean run (the silent-zero family).
+        aggregate["anchor_counters_state"] = (
+            f"not stated by the report ({', '.join(unstated)}) — absent, not zero"
+        )
+    else:
+        (
+            aggregate["n_missed_traces"],
+            aggregate["n_unmapped_chunk_keys"],
+        ) = stated_anchor_counters(anchor_report)
     # The anchor's aggregate is a RECORDED value like any other — the report
     # writes it through the same redaction as every other path.
     a = _surface_record(surface=A_M1_SURFACE, available=True, values=_redact_deep(aggregate))

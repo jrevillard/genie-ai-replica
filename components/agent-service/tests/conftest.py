@@ -814,10 +814,15 @@ def adapters_stub(*, executor=None, memory_store=None):
     """The stateless-adapters stub the assembly suites patch over the real
     ``build_stateless_adapters``: the five keys the composition root reads,
     with the executor binding's answer and the memory store as the per-test
-    knobs. The patch lambdas keep the ONE-parameter call shape the real
-    function serves (``build_stateless_adapters(env=None)`` — the app passes
-    ``env`` positionally), so a wrong call shape fails here instead of
-    hiding behind a lambda that absorbs extra arguments."""
+    knobs. The real ``StatelessAdapters`` dataclass carries two fields the
+    run surface never reads and the stub omits on purpose — ``chunks`` and
+    ``search_port`` (the per-request executor binding IS their half); a
+    future ``app.py`` read of either fails here with AttributeError naming
+    the stub, which is the signal to extend it. The patch lambdas keep the
+    ONE-parameter call shape the real function serves
+    (``build_stateless_adapters(env=None)`` — the app passes ``env``
+    positionally), so a wrong call shape fails here instead of hiding
+    behind a lambda that absorbs extra arguments."""
     return type(
         "Adapters",
         (),

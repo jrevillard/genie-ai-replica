@@ -9,7 +9,8 @@
   duration of the request* »; and the iteration-2 design spec §7 / §102 (« *the map
   deliberately contains no storage port* »)
 - **Binds**: ADR agentic-004 (the runtime port), ADR agentic-006 (pause as a run outcome),
-  ADR agentic-009 (the core knows nothing of the outside), AD-12
+  ADR agentic-009 (the core knows nothing of the outside), ADR agentic-012 (the skill layer —
+  the deployed home of the procedural layer this record keeps out of the memory), AD-12
 - **Stories**: none yet — this record is an input of the next breakdown
 - **Design**: `docs/superpowers/specs/2026-11-25-agentic-iteration-2-architecture-design.md`, §7
 
@@ -107,9 +108,10 @@ semantic memory, written by the service and read back as untrusted, scope-filter
    - *Episodic*: what happened — the run, its outcome, the tool calls, the citations.
    - *Semantic*: the facts distilled from the episodes — each carrying its provenance, so a
      reader can tell a claim from a corpus fact.
-   - The procedural layer (how the work is done) stays in the prompt, the ADRs and the tool
-     catalog. A memory that carries procedure is an unbounded instruction channel, and the
-     taint discipline has no way to bound it.
+   - The procedural layer (how the work is done) stays in deployed content: the prompt, the
+     ADRs, the tool catalog and the skill layer (ADR agentic-012 — the deployed home of the
+     procedures a run loads on demand). A memory that carries procedure is an unbounded
+     instruction channel, and the taint discipline has no way to bound it.
 
 5. **The write contract.**
    - **Who writes**: the agent-service, from the run's own recorded outcome. Never the model

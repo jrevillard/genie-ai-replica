@@ -38,22 +38,45 @@ def _kinds(collector):
 
 def _stream(runtime):
     """One governed run over the multihop script with the named runtime —
-    the model double is per-run (each runtime consumes the script)."""
+    the model double is per-run (each runtime consumes the script).
+    Returns the event kinds AND the scripted model's recorded requests
+    (the message shapes each runtime fed the model)."""
+    scripted = ScriptedLoopModel(list(multihop_turns(answer="the answer")))
     runner, collector, _monitor, _verifier = _governed_loop(
-        ScriptedLoopModel(list(multihop_turns(answer="the answer"))),
+        scripted,
         AgentFakePort(search_result=canned_search_result(), read_result=canned_read_result()),
         authorized_repos=AUTHORIZED_REPOS,
         runtime=runtime,
     )
     asyncio.run(runner.run("a question"))
-    return _kinds(collector)
+    return _kinds(collector), scripted.requests
+
+
+def roles(messages):
+    """The role sequence of one recorded request — tool-call envelopes are
+    compared by (name, id), the payload by role only (the two harnesses may
+    serialise whitespace differently; the CONTRACT is the shape)."""
+    shape = []
+    for message in messages:
+        if message.get("role") == "assistant" and message.get("tool_calls"):
+            shape.append(("assistant", tuple((c["function"]["name"], c["id"]) for c in message["tool_calls"])))
+        else:
+            shape.append((message.get("role"), None))
+    return shape
 
 
 def test_the_two_runtimes_produce_the_same_event_stream_on_a_multihop_run():
-    custom = _stream(AgentLoop())
-    spike = _stream(pydantic_ai_driver.PydanticAiLoop())
-    assert custom == spike, f"\ncustom: {custom}\nspike:  {spike}"
-    assert "run_finished" in custom
+    custom_kinds, custom_requests = _stream(AgentLoop())
+    spike_kinds, spike_requests = _stream(pydantic_ai_driver.PydanticAiLoop())
+    assert custom_kinds == spike_kinds, f"\ncustom: {custom_kinds}\nspike:  {spike_kinds}"
+    assert "run_finished" in custom_kinds
+    # The MESSAGE shapes agree too — the same role sequence with the same
+    # tool-call envelopes reaches the model whichever harness drives it
+    # (the scripted double ignores the content, so only THIS assertion
+    # pins the prompt shape).
+    custom_msgs = [m["messages"] for m in custom_requests]
+    spike_msgs = [m["messages"] for m in spike_requests]
+    assert [roles(messages) for messages in custom_msgs] == [roles(messages) for messages in spike_msgs]
 
 
 def test_both_runtimes_finish_answered_with_the_same_final_text():

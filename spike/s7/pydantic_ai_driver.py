@@ -81,7 +81,13 @@ class _CoreBoundedModel(Model):
         inputs.token.raise_if_cancelled()
         inputs.monitor.check_tokens()
         inputs.monitor.take_model_call()
+
         core_messages: list[dict] = []
+        # pydantic-ai carries the AGENT instructions here, not in the
+        # message list — the core's system messages come from them.
+        instruction_parts = getattr(model_request_parameters, "instruction_parts", None) or []
+        for part in instruction_parts:
+            core_messages.append({"role": "system", "content": str(part.content)})
         for message in messages:
             translated = _to_core_message(message)
             if isinstance(translated, list):

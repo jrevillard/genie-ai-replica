@@ -144,3 +144,22 @@ not the port.
 REMAINING: rows 8 (venue tool-calling matrix) + 9 (image deltas), the
 mutation gates on the spike tests, the simplify/test-audit round, then
 the deep-agents adapter on the same rails.
+
+## Status addendum (session 2, cont.) — the gate strengthened + mutations
+
+- The wire gate now asserts MESSAGE-SHAPE equality too (role sequences +
+  tool-call envelopes off the scripted double's recorded requests) — the
+  event stream alone could not see a prompt-shape mutation.
+- The instructions plumbing measured: pydantic-ai carries agent
+  instructions in `ModelRequestParameters.instruction_parts`, NOT in the
+  message list — the wrapper injects them as the core's system messages.
+- Mutations killed live: the instruction injection (the wire gate diverges
+  on the role sequence), `take_model_call` (the smoke's monitor count).
+- Image delta MEASURED for pydantic-ai (isolated venvs): base
+  httpx+pydantic = 11 MB; + pydantic-ai-slim = 29 MB → **~18 MB** — a
+  base-image candidate confirmed (row 9's pydantic-ai half).
+- 5/5 spike tests green (smoke 3 + wire 2).
+
+REMAINING: row 8 (the venue tool-calling matrix), row 9's deep-agents
+half (the extra + boot-refusal weight), the simplify/test-audit round on
+the spike diff, then the deep-agents adapter.

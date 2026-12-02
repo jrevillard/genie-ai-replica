@@ -314,6 +314,24 @@ deliberate — they tell you the work is not lost:
 Nothing is ever discarded on a timer: a healthy long job ends only when it
 completes or when you cancel it.
 
+## Pairing refusals (HTTP 409)
+
+When the Lab refuses to pair a suite with an evaluation context, the refusal
+is a **structured verdict**, answered before any run exists — never a generic
+server error. The response carries:
+
+| Field | Meaning |
+|---|---|
+| `error` | always `pairing_blocked` |
+| `reason` | the machine reason: `empty_carrier` (the caller may traverse no serving repository the context names), `pool_evaporated` (the context's repositories have left the serving set), `subject_missing` (the repository under test is not in the carrier) |
+| `message` | the full, human-readable refusal |
+| `details.tier` | the pairing tier — `blocked` |
+| `details.allowed_serving_count` / `details.carrier_named_count` | the two evaluated sets the refusal compared |
+
+A refusal creates **no run document** — there is nothing in the run history
+for a blocked pairing; the verdict is the answer. The server logs it at
+`warn` with the structured fields (an expected precondition, not a fault).
+
 ## Related pages
 
 - [OKF Studio](/docs/knowledge-base/okf-studio/) — the dashboard, wizard and

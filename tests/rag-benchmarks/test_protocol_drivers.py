@@ -863,6 +863,23 @@ def test_legs_refuse_an_empty_corpus_fingerprint(tmp_path, driver):
     assert not (tmp_path / "out" / f"config-{driver}.rows.json").exists()
 
 
+def test_leg_refuses_to_resume_from_another_protocol_epoch(tmp_path):
+    """Same set, same corpus, different protocol code: the shared stamp check
+    refuses the resume — the prior rows were produced under another build of
+    the protocol, and a cross-epoch merge would re-certify them under this
+    one's code (the A1 stamp's provenance is per-epoch, not overwritten;
+    epic-4-retro A3)."""
+    set_path = _b_set(tmp_path, ("c1", "c2"))
+    drivers.run_config_b(set_path, tmp_path / "out", transport=FakeBTransport(), corpus_fingerprint=CORPUS)
+    rows_path = tmp_path / "out" / "config-b.rows.json"
+    data = json.loads(rows_path.read_text(encoding="utf-8"))
+    data["capture"]["protocol_code_sha256"] = "e" * 64
+    rows_path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(drivers.DriverError) as failed:
+        drivers.run_config_b(set_path, tmp_path / "out", transport=FakeBTransport(), corpus_fingerprint=CORPUS)
+    assert "protocol_code_sha256" in str(failed.value)
+
+
 def test_config_b_refuses_to_resume_into_another_set(tmp_path):
     """Resuming B rows by case id across another set certifies set B's digest
     over set A's answers — refused, like the A capture."""

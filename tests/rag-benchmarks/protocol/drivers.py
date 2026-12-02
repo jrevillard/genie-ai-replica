@@ -560,11 +560,14 @@ def run_config_a_capture(
     does not match the manifests (a capture over another set or corpus never
     joins). The stamp lands on disk with the first written case; a converged
     resume keeps the stamp its prior file already carries. A prior rows file
-    that carries
-    cases but no stamp — or a stamp over another set or corpus — REFUSES the
-    resume: the rows file certifies the set it was captured over, and a resume
-    by case id across another set would certify one set's digest over another
-    set's answers. Rows merge into ``config-a.captured.json`` atomically after
+    that carries cases but no stamp — or a stamp over another set, corpus or
+    protocol build — REFUSES the resume: the rows file certifies the run it
+    was captured over, and a resume by case id across another run would
+    certify one run's identity over another run's answers (the protocol
+    build half is the A3 fix: without it a non-converged resume would
+    re-stamp the old rows with this run's code and the join-time reuse
+    check would read the mixed epochs as one). Rows merge into
+    ``config-a.captured.json`` atomically after
     EVERY case; resume re-runs ONLY the missing case ids (in strict turn order
     for multi-turn cases). A per-case failure is a recorded row and the run
     CONTINUES — one broken case never loses the set. The retrieval scope is
@@ -623,35 +626,20 @@ def run_config_a_capture(
         # for).
         "protocol_code_sha256": current_protocol_code_sha(),
     }
-    # The rows file certifies the SET it was captured over: resuming by case
-    # id across another set would certify set B's digest while carrying set
-    # A's answers. A prior file that carries cases MUST carry the matching
-    # stamp — an unstamped prior file (an older capture, a hand-edited file)
-    # has no provenance to resume under, so it refuses too.
-    prior_stamp = prior.get("capture") if isinstance(prior, dict) else None
-    prior_cases = prior.get("cases") or {} if isinstance(prior, dict) else {}
-    if prior_cases and not isinstance(prior_stamp, dict):
-        raise DriverError(
-            f"the capture file {rows_path} carries {len(prior_cases)} row(s) and no stamp — a"
-            " capture over one set or corpus never resumes into another; use a fresh out-dir"
-        )
-    if isinstance(prior_stamp, dict):
-        for field in ("assessment_set_sha256", "corpus_fingerprint"):
-            if prior_stamp.get(field) != stamp[field]:
-                raise DriverError(
-                    f"the capture file {rows_path} was captured over another"
-                    f" {field} ({prior_stamp.get(field)!r} vs {stamp[field]!r}) — a capture over one"
-                    " set or corpus never resumes into another; use a fresh out-dir"
-                )
+    # The rows file certifies the run it was captured under (set, corpus,
+    # protocol build): the shared stamp check refuses a prior file that
+    # carries cases but no stamp, or a stamp over another set, corpus or
+    # protocol epoch — the same certification the legs enforce.
+    _require_matching_stamp(prior, stamp, rows_path)
 
     done = set(prior.get("cases") or {})
     skips = security_skip_rows(cases)
     pending = _pending_in_order(cases, done)
 
     # The stamp rides the rows file: it lands on disk with the first written
-    # case, and a converged resume keeps the stamp its prior file already
-    # carries (a rows file without a stamp never reaches this point — it
-    # refuses above).
+    # case. Every stamp field is equality-checked above, so on a resume this
+    # merge is a no-op — the file keeps the stamp its prior rows were
+    # captured under.
     prior = _merge_rows(prior, {"cases": {}, "capture": stamp})
 
     seam = query or _default_a_query
@@ -779,30 +767,33 @@ def _leg_stamp(
 
 
 def _require_matching_stamp(prior: dict, stamp: dict, rows_path: Path) -> None:
-    """Refuse a B/C resume whose prior rows file does not certify THIS run's
+    """Refuse a resume whose prior rows file does not certify THIS run's
     identity: a prior file with cases but no stamp has no provenance to
-    resume under, and a stamped prior over another set or corpus would
-    certify the new run's identity over the old run's answers (the
-    epic-4-retro A1 hole — the legs merge by case id only, so without this
-    check a mid-run death + a re-measured reference + a re-signature would
-    certify stale rows under the new identity). ``prior`` is a
-    ``_read_rows_file`` result — always a dict."""
+    resume under, a stamped prior over another set or corpus would certify
+    the new run's identity over the old run's answers (the epic-4-retro A1
+    hole — rows merge by case id only, so without this check a mid-run
+    death + a re-measured reference + a re-signature would certify stale
+    rows under the new identity), and a prior stamped under ANOTHER
+    protocol build would be re-stamped with this one's code on the merge —
+    the join-time reuse check reads the stamp, so the rewrite would
+    certify the old rows as one epoch's evidence (the A3 hole). ``prior``
+    is a ``_read_rows_file`` result — always a dict."""
     prior_stamp = prior.get("capture")
     prior_cases = prior.get("cases") or {}
     if prior_cases and not isinstance(prior_stamp, dict):
         raise DriverError(
             f"the rows file {rows_path} carries {len(prior_cases)} row(s) and no"
-            " stamp — a leg over one set or corpus never resumes into another;"
-            " use a fresh out-dir"
+            " stamp — a capture or leg over one set or corpus never resumes"
+            " into another; use a fresh out-dir"
         )
     if isinstance(prior_stamp, dict):
-        for field in ("assessment_set_sha256", "corpus_fingerprint"):
+        for field in ("assessment_set_sha256", "corpus_fingerprint", "protocol_code_sha256"):
             if prior_stamp.get(field) != stamp[field]:
                 raise DriverError(
                     f"the rows file {rows_path} was written under another"
                     f" {field} ({prior_stamp.get(field)!r} vs {stamp[field]!r}) —"
-                    " a leg over one set or corpus never resumes into another;"
-                    " use a fresh out-dir"
+                    " a capture or leg over one set, corpus or protocol build"
+                    " never resumes into another; use a fresh out-dir"
                 )
 
 
@@ -850,10 +841,9 @@ def run_config_b(
     stamp = _leg_stamp(set_path, corpus_fingerprint, corpus_fingerprint_source)
     _require_matching_stamp(prior, stamp, rows_path)
     # The stamp rides the rows file: it lands on disk with the first written
-    # batch. The identity fields (set digest, corpus) are equality-checked
-    # above, so this merge never overwrites a DIFFERENT identity; the
-    # provenance fields (source, protocol code) refresh to THIS invocation's
-    # values — the envelope merge gives the new value priority.
+    # batch. Every stamp field (set digest, corpus, protocol code) is
+    # equality-checked above, so on a resume this merge is a no-op — the
+    # file keeps the stamp its prior rows were produced under.
     prior = _merge_rows(prior, {"cases": {}, "capture": stamp})
     # The resumed prior is redacted at load: a legacy rows file written by
     # the pre-redaction code may still carry the raw snapshot (see the
@@ -1234,10 +1224,9 @@ def run_config_c(
     stamp = _leg_stamp(set_path, corpus_fingerprint, corpus_fingerprint_source)
     _require_matching_stamp(prior, stamp, rows_path)
     # The stamp rides the rows file: it lands on disk with the first written
-    # case. The identity fields (set digest, corpus) are equality-checked
-    # above, so this merge never overwrites a DIFFERENT identity; the
-    # provenance fields (source, protocol code) refresh to THIS invocation's
-    # values — the envelope merge gives the new value priority.
+    # case. Every stamp field (set digest, corpus, protocol code) is
+    # equality-checked above, so on a resume this merge is a no-op — the
+    # file keeps the stamp its prior rows were produced under.
     prior = _merge_rows(prior, {"cases": {}, "capture": stamp})
     pending = _pending_in_order(cases, set(prior.get("cases") or {}))
 

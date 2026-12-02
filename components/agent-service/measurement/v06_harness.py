@@ -920,8 +920,13 @@ async def read_endpoint_identity(config: VllmModelConfig, transport, venue: str 
         status, body = await transport.get_json(
             url, chat_auth_headers(config.discovery_bearer), config.discovery_timeout_seconds
         )
-        if status < 400:
+        if status < 400 and body is not None:
             version_raw = json.dumps(body)[:_ERROR_PREVIEW_CHARS]
+        elif status < 400:
+            # The endpoint answered, but its payload did not decode (an HTML
+            # error page from a proxy): the record must never state a version
+            # the endpoint did not serve, and "null" is not a version.
+            version_note = "GET /version served a body that did not decode"
         else:
             version_note = f"GET /version answered {status}"
     except Exception as failed:  # noqa: BLE001 — an absent version endpoint is recorded, not fatal

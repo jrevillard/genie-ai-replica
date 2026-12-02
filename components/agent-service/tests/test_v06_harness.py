@@ -776,6 +776,22 @@ def test_an_absent_version_endpoint_is_recorded_not_fatal():
     assert identity.version_note is not None
 
 
+def test_a_version_body_that_did_not_decode_is_recorded_as_absent():
+    """The endpoint answered, but its payload did not decode (an HTML error
+    page from a proxy): the record must never state a version the endpoint
+    did not serve — and "null" is not a version. The version stays absent
+    and the note says why."""
+    transport = PreparationFakeTransport(
+        {
+            f"{ENDPOINT}/version": (200, None),
+            f"{ENDPOINT}/v1/models": (200, {"data": [{"id": "served-model"}]}),
+        }
+    )
+    identity = asyncio.run(read_endpoint_identity(verifier_config(), transport))
+    assert identity.version_raw is None
+    assert identity.version_note is not None
+
+
 def test_the_model_override_means_no_discovery_call():
     transport = _transport((200, _valid_call_body()))
     asyncio.run(read_endpoint_identity(verifier_config(), transport))

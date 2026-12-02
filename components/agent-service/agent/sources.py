@@ -505,6 +505,14 @@ def _make_search_executor(
         # ``ValidationError`` the loop feeds back as tool data — never a
         # TypeError that would kill the whole run.
         query_text = _QUERY_TEXT.validate_python(arguments.get("query"))
+        # The run's abstention state is THIS dispatch's from here (#2287):
+        # cleared at entry — before preparation, so a hop that fails before
+        # the port (an unprepared preparation, a timeout, a port raise)
+        # supersedes what an earlier hop recorded, and the terminal record
+        # never carries a reason that no longer describes the run's last
+        # state.
+        if abstention_sink is not None:
+            abstention_sink.clear()
         if preparer is None:
             # No preparation wired (the probe path): the question is English
             # by construction, so no preparation call is needed.
@@ -556,12 +564,12 @@ def _make_search_executor(
                 on_preparation_status(preparation.status.value)
             prepared = preparation.query
         # The dispatch records into a FRESH per-call list (the noagent
-        # pipeline's exact shape); afterwards the run's list is kept at
-        # THIS dispatch's reasons — cleared when the search recorded
-        # nothing, so a later successful search after an insufficient hop
-        # records no reason and the record never misattributes an earlier
-        # hop's insufficiency onto a run that answered from later
-        # evidence. The capability fires at most one reason per call.
+        # pipeline's exact shape); when the search reaches the port and
+        # records, the run's list is kept at THIS dispatch's reasons. A
+        # later successful search after an insufficient hop records no
+        # reason, and the record never misattributes an earlier hop's
+        # insufficiency onto a run that answered from later evidence. The
+        # capability fires at most one reason per call.
         sink_reasons: list[str] = []
         result = await port.search_knowledge(
             context,
@@ -570,7 +578,6 @@ def _make_search_executor(
             abstention_sink=sink_reasons.append if abstention_sink is not None else None,
         )
         if abstention_sink is not None:
-            abstention_sink.clear()
             abstention_sink.extend(sink_reasons)
         return result.model_dump(mode="json")
 

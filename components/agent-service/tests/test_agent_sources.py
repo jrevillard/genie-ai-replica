@@ -826,3 +826,85 @@ def test_the_real_factory_counts_the_preparation_translation_on_the_usage_record
     # The translated text is what reached the port.
     assert port.search_calls[0]["request"].query.text == "the english query"
     assert any(call["url"].endswith("/v1/chat/completions") for call in transport.calls)
+
+
+# ---------------------------------------------------------------------
+# The run's reason is owned by its CURRENT search dispatch (#2287)
+# ---------------------------------------------------------------------
+
+
+def _insufficient_registry(reasons, *, preparer=None, port=None):
+    """One hop's registry over the run's sink: an insufficient search that
+    records its typed reason (hop one's shape)."""
+    port = port or AgentFakePort(
+        search_result=canned_search_result(hits=(), outcome=OutcomeCode.INSUFFICIENT_EVIDENCE),
+        sink_reason="no_documents_retrieved",
+    )
+    prepared = _preparation_result(QueryPreparationStatus.TRANSLATED, "prepared")
+    return document_registry(
+        port,
+        CONTEXT,
+        orchestrator_config().operation_budget,
+        abstention_sink=reasons,
+        preparer=preparer or FakePreparer(prepared),
+    )
+
+
+def test_an_unprepared_later_dispatch_clears_the_previous_hops_reason():
+    """#2287: the run's abstention reason is owned by the run's CURRENT
+    search dispatch. A later hop whose preparation is unprepared returns
+    its envelope BEFORE the port — and must clear what an earlier hop
+    recorded, so the terminal record never carries a reason that no
+    longer describes the run's last state."""
+    reasons: list[str] = []
+    asyncio.run(_insufficient_registry(reasons).dispatch("search_knowledge", {"query": "hop one"}))
+    assert reasons == ["no_documents_retrieved"]
+
+    unprepared = FakePreparer(_preparation_result(QueryPreparationStatus.FALLBACK_TIMEOUT))
+    registry = document_registry(
+        AgentFakePort(search_result=canned_search_result()),
+        CONTEXT,
+        orchestrator_config().operation_budget,
+        abstention_sink=reasons,
+        preparer=unprepared,
+    )
+    asyncio.run(registry.dispatch("search_knowledge", {"query": "hop two"}))
+    assert reasons == []
+
+
+def test_a_preparation_timeout_later_dispatch_clears_the_previous_hops_reason():
+    """The bounded-preparation timeout: the same ownership — the failing
+    hop clears the standing reason, the record says None."""
+    reasons: list[str] = []
+    asyncio.run(_insufficient_registry(reasons).dispatch("search_knowledge", {"query": "hop one"}))
+    assert reasons == ["no_documents_retrieved"]
+
+    registry = document_registry(
+        AgentFakePort(search_result=canned_search_result()),
+        CONTEXT,
+        orchestrator_config().operation_budget,
+        abstention_sink=reasons,
+        preparer=FakePreparer(TimeoutError("the preparation outlived its dispatch bound")),
+    )
+    asyncio.run(registry.dispatch("search_knowledge", {"query": "hop two"}))
+    assert reasons == []
+
+
+def test_a_port_failure_later_dispatch_clears_the_previous_hops_reason():
+    """A port that raises mid-call: the dispatch never reaches the
+    record-keeping tail — the clear must already have happened at the
+    dispatch's entry."""
+    reasons: list[str] = []
+    asyncio.run(_insufficient_registry(reasons).dispatch("search_knowledge", {"query": "hop one"}))
+    assert reasons == ["no_documents_retrieved"]
+
+    registry = document_registry(
+        AgentFakePort(search_result=RuntimeError("the port failed")),
+        CONTEXT,
+        orchestrator_config().operation_budget,
+        abstention_sink=reasons,
+        preparer=FakePreparer(_preparation_result(QueryPreparationStatus.TRANSLATED, "prepared")),
+    )
+    with pytest.raises(RuntimeError):
+        asyncio.run(registry.dispatch("search_knowledge", {"query": "hop two"}))
+    assert reasons == []

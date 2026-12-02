@@ -478,8 +478,12 @@ class RunUsageRecord:
     FIRST search query's preparation status (the initial query's, in the
     contract's preparation vocabulary; ``None`` when no query was prepared);
     ``abstention_reason`` — the insufficiency reason the search port
-    recorded through the run's abstention sink on the run's LATEST
-    port-reaching search dispatch (the contract's typed vocabulary —
+    recorded through the run's abstention sink on the run's LAST search
+    dispatch that reached the port and recorded one: every search dispatch
+    clears the sink at its entry (a hop that fails before the port
+    supersedes a previous hop's reason), so a standing reason always
+    describes the run's last search dispatch — a hop that failed after an
+    earlier insufficiency leaves the record ``None`` (the contract's typed vocabulary —
     ``no_documents_retrieved``, ``reranker_input_too_long``,
     ``reranker_selected_nothing``, ``result_budget_exhausted``,
     ``no_resolvable_candidates``; ``None`` when no dispatch recorded one —
@@ -717,11 +721,13 @@ class RequestOrchestrator:
         # the FIRST one is the initial query's — the record carries it.
         preparation_statuses: list[str] = []
         # The insufficiency reasons land here, through the same toolset
-        # wiring: the search executor keeps this list at the LATEST search
-        # dispatch's recorded reason (a successful retry after an
-        # insufficient hop clears it), and the record carries it — the
-        # typed reason survives the executor boundary on the agent path
-        # exactly as the noagent pipeline records it on its direct call.
+        # wiring: the search executor keeps this list at the run's CURRENT
+        # search dispatch's outcome — cleared at each dispatch's entry
+        # (#2287: a hop that fails before the port supersedes an earlier
+        # hop's reason; a standing reason is the last search hop's), and
+        # the record carries it — the typed reason survives the executor
+        # boundary on the agent path exactly as the noagent pipeline
+        # records it on its direct call.
         abstention_reasons: list[str] = []
 
         def record(outcome: str, *, error: str | None) -> RunUsageRecord:

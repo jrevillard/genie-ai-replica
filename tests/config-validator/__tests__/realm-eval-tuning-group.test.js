@@ -41,10 +41,16 @@ describe('#2302 — setup provisions the eval-tuning-admins group', () => {
   });
 
   test('the seeded superadmin account is a member of the group', () => {
+    // kcc 6.5.0-26 has NO members field on GroupRepresentation (the jackson
+    // mapper rejects it — "Unrecognized field members"), and its user import
+    // carries the group reconciliation (groupsToAdd/groupsToDelete — "Add
+    // groups {} to user '{}' in realm '{}'"). Membership therefore rides the
+    // USER entry, not the group.
     const group = findGroup('eval-tuning-admins');
-    // the env placeholder — kcc substitutes it, so the member is the seeded
-    // admin whoever the deployment names
-    expect(group.members).toContain('$(env:GENIE_ADMIN_USERNAME)');
+    expect(group.members).toBeUndefined();
+    const admin = (realm.users || []).find((u) => u.username === '$(env:GENIE_ADMIN_USERNAME)');
+    expect(admin).toBeTruthy();
+    expect(admin.groups).toContain('eval-tuning-admins');
   });
 
   test('the group\u2019s purpose is stated in the provisioning file itself', () => {

@@ -735,17 +735,41 @@ _RUNFS_DELETE_DEFINITION = ToolDefinition(
 )
 
 
-def _make_runfs_executor(operation):
+_RUNFS_DEFINITIONS = {
+    definition.name: definition
+    for definition in (
+        _RUNFS_WRITE_DEFINITION,
+        _RUNFS_READ_DEFINITION,
+        _RUNFS_LS_DEFINITION,
+        _RUNFS_GLOB_DEFINITION,
+        _RUNFS_GREP_DEFINITION,
+        _RUNFS_EDIT_DEFINITION,
+        _RUNFS_DELETE_DEFINITION,
+    )
+}
+"""The module's declared tools, once — `tools()` binds the per-run state,
+the definitions rebuild nothing."""
+
+
+def _make_runfs_executor(operation, budget: OperationBudget):
     """One fs executor: the operation runs against the source's OWN state,
     its refusal surface mapped to structured tool data (the loop feeds the
     message to the model — a limit hit or a missing file is never a crash
-    out of the dispatcher)."""
+    out of the dispatcher), and the serialized RESULT clamped to the
+    tool's budget like every sibling executor — the scratch's grep can
+    match a state the model must not swallow whole."""
 
     async def execute(arguments: dict) -> dict:
         try:
-            return operation(arguments)
+            result = operation(arguments)
         except (ValueError, KeyError) as refusal:
             return {"error": str(refusal)}
+        encoded = json.dumps(result, ensure_ascii=False)
+        if len(encoded.encode("utf-8")) > budget.max_result_bytes:
+            # The MCP executor's exact clamp shape — one truncation
+            # envelope across the sources, never a second one.
+            return {"payload": byte_truncate(encoded, budget.max_result_bytes), "truncated": True}
+        return result
 
     return execute
 
@@ -814,7 +838,9 @@ class RunFilesystemToolSource:
     def tools(self, context: CallerContext, bearer: str | None) -> Sequence[tuple[ToolDefinition, ToolExecutor]]:
         """The seven filesystem tools, bound to THIS instance's state (the
         context and bearer are accepted and unused: the state is the run's
-        own, no caller identity reaches outside it)."""
+        own, no caller identity reaches outside it). The operations bind
+        the state here; the DEFINITIONS are the module's constants —
+        rebuilt per call by nothing."""
         state = self._state
         operations = {
             "runfs_write": lambda arguments: {
@@ -822,7 +848,6 @@ class RunFilesystemToolSource:
                     _RUNFS_TEXT.validate_python(arguments.get("path")),
                     _RUNFS_TEXT.validate_python(arguments.get("content")),
                 )
-                or arguments.get("path")
             },
             "runfs_read": lambda arguments: {"content": state.read(_RUNFS_TEXT.validate_python(arguments.get("path")))},
             "runfs_ls": lambda _arguments: {"files": state.ls()},
@@ -838,22 +863,12 @@ class RunFilesystemToolSource:
                     _RUNFS_TEXT.validate_python(arguments.get("old_text")),
                     _RUNFS_TEXT.validate_python(arguments.get("new_text")),
                 )
-                or arguments.get("path"),
             },
             "runfs_delete": lambda arguments: {
-                "deleted": state.delete(_RUNFS_TEXT.validate_python(arguments.get("path"))) or arguments.get("path")
+                "deleted": state.delete(_RUNFS_TEXT.validate_python(arguments.get("path")))
             },
         }
-        definitions = {
-            definition.name: definition
-            for definition in (
-                _RUNFS_WRITE_DEFINITION,
-                _RUNFS_READ_DEFINITION,
-                _RUNFS_LS_DEFINITION,
-                _RUNFS_GLOB_DEFINITION,
-                _RUNFS_GREP_DEFINITION,
-                _RUNFS_EDIT_DEFINITION,
-                _RUNFS_DELETE_DEFINITION,
-            )
-        }
-        return tuple((definitions[name], _make_runfs_executor(operation)) for name, operation in operations.items())
+        return tuple(
+            (_RUNFS_DEFINITIONS[name], _make_runfs_executor(operation, self._budget_for(name)))
+            for name, operation in operations.items()
+        )

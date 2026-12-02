@@ -213,6 +213,10 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
     # (an enabled deployment holding one endpoint is the 503 naming the
     # missing knob). ``None`` = the shipped posture, no web source declared.
     web_port = build_web_search_port(env, transport=transport)
+    # The run filesystem's intent, read ONCE here — declared_sources and
+    # the loader's approval-capable declaration below both consume THIS
+    # local (two reads of one predicate is the drift pattern).
+    run_fs_enabled = tolerant_flag(env, "AGENT_RUN_FS_ENABLED", False)
 
     def port_factory(context: CallerContext, bearer: str | None):
         # Per request: one executor binds ONE trusted context to the
@@ -252,11 +256,10 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
                     honours_open_web_egress=WebSearchToolSource.honours_open_web_egress,
                 ),
             )
-        # The run filesystem: the deployment's INTENT (AGENT_RUN_FS_ENABLED)
-        # declares the source — opt-in like the web source. The source
-        # reaches its own per-run state (no port, no I/O), so no endpoint
-        # knobs ride the declaration.
-        if tolerant_flag(env, "AGENT_RUN_FS_ENABLED", False):
+        # The run filesystem: the deployment's INTENT declares the source
+        # — opt-in like the web source. The source reaches its own per-run
+        # state (no port, no I/O), so no endpoint knobs ride it.
+        if run_fs_enabled:
             sources = sources + (
                 DeclaredSource(
                     source_id=RunFilesystemToolSource.source_id,
@@ -295,11 +298,7 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
         # entry on any other source — document, web — would register
         # UNMARKED and dispatch UNAPPROVED; the loader refuses it.
         approval_capable_sources=frozenset({McpToolSource.source_id})
-        | (
-            frozenset({RunFilesystemToolSource.source_id})
-            if tolerant_flag(env, "AGENT_RUN_FS_ENABLED", False)
-            else frozenset()
-        ),
+        | (frozenset({RunFilesystemToolSource.source_id}) if run_fs_enabled else frozenset()),
     )
     # The MCP source's record, built AFTER the loader's verdict: its
     # bindings resolve the USABLE server-scoped entries against the

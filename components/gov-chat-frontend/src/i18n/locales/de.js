@@ -2276,6 +2276,33 @@ export default {
       }
     },
     dashboard: {
+      /* #2257 wave 1 — the tip vocabulary: every dashboard term carries its explanation. */
+      tipTitle:
+        'Alle kuratierten Wissens-Repositories an einem Ort. Jede Karte steht in einer Lebenslauf-Spalte — die Spalte sagt Ihnen, ob das Repository bereits Antworten liefern kann.',
+      tipLifecycle:
+        'Der nächste Lebenslauf-Schritt für dieses Repository: Zur Prüfung einreichen, Genehmigen, Veröffentlichen (erzeugt eine Version), Aufnehmen (liefert Antworten) oder Zurückziehen (stoppt die Bereitstellung).',
+      tipTestingLab:
+        'Prüft, ob Chat-Fragen zu diesem Repository geleitet werden und ob sein Inhalt sie beantworten kann — vor der Übergabe ausführen.',
+      tipVersions:
+        'Jede eingefrorene Momentaufnahme dieses Repositorys, mit ihrem Zip-Paket und ob sie den Suchindex erreicht hat.',
+      tipExport:
+        'Lädt das Repository als Zip-Bündel herunter (Themen, Struktur, Metadaten) — für Sicherung oder Umzug in ein anderes System.',
+      tipUnpublish:
+        'Gibt ein veröffentlichtes Repository zur Korrektur in die Prüfung zurück. Es gilt nicht mehr als veröffentlicht; Zip und Versionsgeschichte bleiben erhalten.',
+      tipReingest:
+        'Indexiert nur die Themen neu, die fehlgeschlagen sind; bereits auffindbare Themen bleiben unberührt.',
+      laneTip: {
+        draft:
+          'Neue Repositories landen hier, während ihre Quelldateien in Themen umgewandelt werden. Jede Karte zeigt ihren Gesundheitsring (Werte von 0–100), ihre Themenzahl und Fortschritts-Marker. Ist der Aufbau fertig, wandert die Karte in die Überprüfung.',
+        in_review:
+          'Wartet auf einen Prüfer. Genehmigen, dann Veröffentlichen erzeugt eine eingefrorene Version der Themen. Nichts davon liefert Antworten.',
+        published:
+          'Eine Version ist erzeugt und ihr Zip gespeichert, aber sie beantwortet noch keine Anfragen. Die Aufnahme bringt sie zur Spalte Aufgenommen.',
+        ingested:
+          'Live: Chat-Antworten lesen und zitieren dieses Repository. Ein Re-Draining-Marker aktualisiert den Suchindex; ein roter Aufnahme-fehlgeschlagen-Marker bedeutet, dass einige Themen noch nicht zitierbar sind — Aufnahme wiederholen nimmt nur diese erneut auf.',
+        retracted:
+          'Absichtlich außer Betrieb — keine Anfrage erreicht es. Geschichte und Zip bleiben erhalten; Zur Prüfung einreichen startet den Kreislauf erneut.'
+      },
       health: {
         ariaNone: 'Keine Metriken',
         aria: 'Zustand: {pct} Prozent, {n} Konzepte'

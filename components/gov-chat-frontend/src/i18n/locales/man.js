@@ -2221,6 +2221,25 @@ export default {
       }
     },
     dashboard: {
+      /* #2257 wave 1 — the tip vocabulary: every dashboard term carries its explanation. */
+      tipTitle:
+        'Jikin kakwōn ko rej kōṇōono jān ņa: kāālet jān jen̄, kōm̦m̦an̄ulok wōt jen we ien — jen̄ eo ej ālktata ea jikin kakwōn ej maroň in kabūro jerkake nañinmej.',
+      tipLifecycle:
+        'Kīļō ņa jen jen̄ eļaņ: kaļalok Ivan ko ñan kōṇā, kajur (ea Ilo eļaņ), publish, ingest ko ñan jerkake, ak pull eo ñan bwe enaj jerak.',
+      tipTestingLab: 'E kōṇōono kajur ko ilo chat renālem mum̸a, kōṇōono baj e jerak ñan jikin kakwōn.',
+      tipVersions: 'Kōjjābaarok kōn keļa ea jikin kakwōn, kōn zip ko, koṇōono baj jeḷā jān index eo ñan kajur.',
+      tipExport: 'Enaj kōm̦m̦ane jikin kakwōn ilo zip — ko jān kōṇā ko, kōṇōono ko, ko jān metadata.',
+      tipUnpublish: 'Enaj kōṇōono jikin kakwōn eo likūbu ñan kajur eo ñan kōṇā jen jen̄.',
+      tipReingest: 'E jerkake bwe enaj kōṇā jen kajur ko jān likūbu; kajur ko jān kōṇōono kōṇa iien.',
+      laneTip: {
+        draft:
+          'Jikin kakwōn ko bar ko ej bwir ilo jen̄ eo ej jeḷā, eļaņ ej bōd kōṇā ko ilo konsepti ko. Kōjjābaarok e kōṇōono alhaloo ko (0–100), kōn konsepti ko, ko jān bar ko. Jen̄ eo ej kōṇā, e nañinmej ñan kajur.',
+        in_review: 'Ilo jibwe: kōṇā jen kōjparok kajur, kōṇōono jen̄ ko. Kajur eļaņ, iien eļaņ jān Ilo.',
+        published: 'Ej kōṇā jen̄ ko, zip eo kōnā: bwe enaj kōṇo̦k ņa kōṇā jen̄ ko kōn kōṇōono.',
+        ingested:
+          'Ej kōṇā jen jerkake ko ilo chat: baj in baṇ kajur ko jerak, ānelikkuṇ kajur ko jān ejerak. Eļaņ jerkake — kōṇōono ejerak.',
+        retracted: 'Ej baṇ ilo kajjen, jerak ko ij ab-eñe: ānelikkuṇ ijo jerak, bar ko eļaņ eṇṇe. Ej baṇ iien ilo baṇ.'
+      },
       health: {
         ariaNone: 'Ejjel̦o̦k metrik',
         aria: 'Menin: {pct} percent, {n} concept'

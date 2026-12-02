@@ -2252,6 +2252,32 @@ export default {
       }
     },
     dashboard: {
+      /* #2257 wave 1 — the tip vocabulary: every dashboard term carries its explanation. */
+      tipTitle:
+        'Maghala yote ya maarifa yaliyopangwa mahali pamoja. Kila kadi iko safu ya mzunguko wa maisha — safu inakuambia iwapo ghala linaweza kutoa majibu bado.',
+      tipLifecycle:
+        'Hatua inayofuata ya mzunguko wa maisha kwa ghala hili: Tuma kwa uhakiki, Idhinisha, Chapisha (hutengeneza toleo), Ingest (huifanya itoe majibu) au Kuteua (huacha kutoa).',
+      tipTestingLab:
+        'Hujaribu iwapo maswali ya gumzo yanaelekezwa kwa ghala hili na iwapo maudhui yake yanaweza kuyajibu — iendeshe kabla ya kutoa.',
+      tipVersions:
+        'Kila picha iliyogandishwa ya ghala hili, na kifurushi chake cha zip na iwapo kimefika kwenye faharasa ya utafutaji.',
+      tipExport:
+        'Hupakua ghala kama kifurushi cha zip (mada, muundo, metadata) kwa ajili ya hifadhi au kuhamisha kwenye mfumo mwingine.',
+      tipUnpublish:
+        'Huwarudu ghala lililochapishwa kwenye uhakiki kwa marekebisho. Linacha kuchapishwa; zip na historia ya matoleo hifadhiwa.',
+      tipReingest: 'Huorodhesa tena mada zilizoshindikana tu; mada tayari zinazopatikana kwenye utafutaji haziguswi.',
+      laneTip: {
+        draft:
+          'Maghala mapya huwasilisha hapa haziwa vipande vyao vya chanzo vinageuzwa mada. Kila kadi huonyesha pete yake ya afya (alama ya usafi 0–100), idadi ya mada na alama za maendeleo. Ujenzi ukikamilika, kadi huenda kwenye uhakiki.',
+        in_review:
+          'Inasubiri mkaguzi. Idhinisha, kisha Chapisha hutengeneza toleo lililogandishwa la mada. Hakuna kitu kinachotoa majibu kutoka safu hii.',
+        published:
+          'Toleo limetengenezwa na zip yake imehifadhiwa, lakini halijibu maswali bado. Ingest huhamisha kwenye safu ya Yaliyoingizwa.',
+        ingested:
+          'Moja kwa moja: majibu ya gumzo husoma na kukadiria ghala hili. Alama ya re-draining hunadhi faharasa yake ya utafutaji; alama nyekundu ya ingest imeshindikana inamaanisha baadhi ya mada bado haziwezi kutajwa — ingiza tena zilizoshindikana hujaribu hizo tu.',
+        retracted:
+          'Imetolewa kwa makusudi — swali lipisi linalifikia. Historia na zip huhifadhiwa; tuma kwa uhakiki huanza mzunguko tena.'
+      },
       health: {
         ariaNone: 'Hakuna vipimo',
         aria: 'Afya: asilimia {pct}, dhana {n}'

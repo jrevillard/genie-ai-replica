@@ -2265,6 +2265,33 @@ export default {
       }
     },
     dashboard: {
+      /* #2257 wave 1 — the tip vocabulary: every dashboard term carries its explanation. */
+      tipTitle:
+        'Dipolokelo tsohle tsa tsebo tse hlophisitsoeng sebakeng se le seng. Karolo e nngwe le e nngwe e ho mola oa bophelo — mola o bolela hore na polokelo e ka fuoa likarabo.',
+      tipLifecycle:
+        'Mohato o latelang oa bophelo bakeng sa polokelo ena: Kenyetsa hlokomelo, Amohela, Phatlalatsa (e theha mofuta), Ingest (e etsa hore e fane ka likarabo) kapa Ho khutlisa (e emisa tšebeletso).',
+      tipTestingLab:
+        'E hlahloba hore na lipotso tsa chat li kengtsoa polokelong ena le hore na sebopeho sa eona se ka araba — e sebedisa pele o fana.',
+      tipVersions:
+        'Litšoantšo tsohle tse batang tsa polokelo ena, ka sephutheloana sa zip le hore na e fihlile indexereng ea patlo.',
+      tipExport:
+        'E jarolla polokelo e le sephutheloana sa zip (lihlooho, sebopeho, metadata) bakeng sa polokelo ea tiisetso kapa ho feta sistimeng e nngwe.',
+      tipUnpublish:
+        'E khutlisa polokelo e phatlalatsoeng hlokomelong bakeng sa tokiso. Ha e sa phatlalatsoa; zip le nalane ea mofuta li bolokoa.',
+      tipReingest:
+        'E hatisa indexereng feela lihlooho tse hlolehileng; lihlooho tse seng li ka batloang ha li susumetsoa.',
+      laneTip: {
+        draft:
+          "Dipolokelo tse ncha li fihla mona ha lifaele tsa tlhahiso li fetoloa lihloohong. Karolo e bonts'a seliba sa bophelo (0–100), palo ea lihlooho le matšoao a tsoelapele. Ha aha e fedile, karolo e ea hlokomelong.",
+        in_review:
+          'E emetse mohlahlobi. Amohela, eaba u phatlalatsa e theha mofuta o tsitsitseng oa lihlooho. Ha ho lethu le faneang ka likarabo ho mola ona.',
+        published:
+          "Mofuta o thehiloe 'me zip ea ona e bolokiloe, empa ha e sa arabe lipotso. Ingest e e isa moleng oa Ingested.",
+        ingested:
+          "Ha ho pheleng: likarabo tsa chat li bala 'me li hlalosa polokelo ena. Sesefa sa re-draining se nchafatsa index ea ea patlo; sesefa se saothaleng sa ingest e hlolehileng se bolela hore lihlooho tse ling ha li sa qotha — Re-ingest e hlolehileng e leka feela tseo.",
+        retracted:
+          'Ka boomo ha e sebetse — potso e teba ha e e fihlela. Nalane le zip li bolokoa; Kenyetsa hlokomelo e qala potoloho hape.'
+      },
       health: {
         ariaNone: 'Ha ho na metrike',
         aria: 'Bophelo: {pct} lekholo, mohopolo {n}'

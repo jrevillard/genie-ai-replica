@@ -2257,6 +2257,32 @@ export default {
       }
     },
     dashboard: {
+      /* #2257 wave 1 — the tip vocabulary: every dashboard term carries its explanation. */
+      tipTitle:
+        'Semua repositori pengetahuan kurasi di satu tempat. Setiap kartu berada di jalur siklus hidup — jalur memberi tahu apakah repositori sudah bisa menyajikan jawaban.',
+      tipLifecycle:
+        'Langkah siklus hidup berikutnya untuk repositori ini: Ajukan untuk review, Setujui, Terbitkan (membuat versi), Ingest (menjadikannya menyajikan jawaban) atau Tarik (menghentikan penyajian).',
+      tipTestingLab:
+        'Menguji apakah pertanyaan chat diarahkan ke repositori ini dan apakah isinya bisa menjawabnya — jalankan sebelum serah terima.',
+      tipVersions:
+        'Setiap cuplikan beku repositori ini, beserta paket zip-nya dan apakah ia mencapai indeks pencarian.',
+      tipExport:
+        'Mengunduh repositori sebagai paket zip (topik, struktur, metadata) untuk cadangan atau pemindahan ke sistem lain.',
+      tipUnpublish:
+        'Mengembalikan repositori terbit ke review untuk perbaikan. Ia berhenti diterbitkan; zip dan riwayat versi tetap disimpan.',
+      tipReingest: 'Mengindeks ulang hanya topik yang gagal; topik yang sudah bisa dicari tidak disentuh.',
+      laneTip: {
+        draft:
+          'Repositori baru tiba di sini selagi berkas sumbernya diubah menjadi topik. Setiap kartu menampilkan cincin kesehatannya (skor kerapian 0–100), jumlah topik dan penanda kemajuan. Setelah pembangunan selesai, kartu pindah ke review.',
+        in_review:
+          'Menunggu peninjau. Setujui, lalu Terbitkan membuat versi beku dari topik. Tidak ada yang menyajikan jawaban dari jalur ini.',
+        published:
+          'Versi sudah dibuat dan zip-nya disimpan, tetapi belum menjawab pertanyaan. Ingest memindahkannya ke jalur Ter-ingest.',
+        ingested:
+          'Langsung: jawaban chat membaca dan mengutip repositori ini. Penanda re-draining menyegarkan indeks pencariannya; penanda merah ingest gagal berarti beberapa topik belum dapat dikutip — ingest ulang yang gagal mengulang hanya itu.',
+        retracted:
+          'Sengaja dinonaktifkan — tidak ada pertanyaan yang mencapainya. Riwayat dan zip disimpan; ajukan untuk review memulai siklus lagi.'
+      },
       health: {
         ariaNone: 'Tidak ada metrik',
         aria: 'Kesehatan: {pct} persen, {n} konsep'

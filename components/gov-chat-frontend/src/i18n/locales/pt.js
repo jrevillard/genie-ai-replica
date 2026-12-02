@@ -2268,6 +2268,32 @@ export default {
       }
     },
     dashboard: {
+      /* #2257 wave 1 — the tip vocabulary: every dashboard term carries its explanation. */
+      tipTitle:
+        'Todos os repositórios de conhecimento curados num só lugar. Cada cartão está numa coluna do ciclo de vida — a coluna indica se o repositório já pode servir respostas.',
+      tipLifecycle:
+        'O próximo passo do ciclo de vida deste repositório: submeter para review, aprovar, publicar (cria uma versão), ingerir (faz-o servir respostas) ou retração (deixa de servir).',
+      tipTestingLab:
+        'Testa se as perguntas do chat são encaminhadas para este repositório e se o seu conteúdo as consegue responder — execute antes da entrega.',
+      tipVersions:
+        'Cada instantâneo congelado deste repositório, com o seu pacote zip e se alcançou o índice de pesquisa.',
+      tipExport:
+        'Descarrega o repositório como um pacote zip (tópicos, estrutura, metadados) para cópia de segurança ou mudança para outro sistema.',
+      tipUnpublish:
+        'Devolve um repositório publicado à review para correções. Deixa de estar publicado; o zip e o histórico de versões são mantidos.',
+      tipReingest: 'Reindexa apenas os tópicos que falharam; os tópicos já pesquisáveis não são tocados.',
+      laneTip: {
+        draft:
+          'Os repositórios novos chegam aqui enquanto os seus ficheiros de origem são convertidos em tópicos. Cada cartão mostra o seu anel de saúde (pontuação de arrumação 0–100), a contagem de tópicos e selos de progresso. Quando a construção termina, o cartão passa para review.',
+        in_review:
+          'À espera de um revisor. Aprovar e depois publicar cria uma versão congelada dos tópicos. Nada serve respostas a partir desta coluna.',
+        published:
+          'Uma versão foi criada e o seu zip guardado, mas ainda não responde a perguntas. A ingestão move-o para a coluna Ingerido.',
+        ingested:
+          'Em direto: as respostas do chat leem e citam este repositório. Um selo de re-ingestão atualiza o seu índice de pesquisa; um selo vermelho de ingestão falhada significa que alguns tópicos ainda não são citáveis — reingerir os falhados repete apenas esses.',
+        retracted:
+          'Fora de serviço de propósito — nenhuma pergunta o alcança. O histórico e o zip são mantidos; submeter para review recomeça o ciclo.'
+      },
       health: {
         ariaNone: 'Sem métricas',
         aria: 'Saúde: {pct} por cento, {n} conceitos'

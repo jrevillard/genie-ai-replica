@@ -16,7 +16,9 @@ read is decided where the caller's set is known, never by the connector).
 
 The per-call budget travels with the call (the ``WebSearchPort`` shape):
 the same ``OperationBudget`` vocabulary every tool runs under bounds the
-store's deadline and result volume.
+call's DEADLINE. The volume bounds are per method, not the budget's
+result-count reading: ``recall`` serves at most the ``limit`` its caller
+names, ``write`` at most ``budget.max_results`` items.
 """
 
 from enum import StrEnum
@@ -89,8 +91,10 @@ class MemoryStore(Protocol):
     ``recall`` answers the items of ONE user, newest first, never more
     than ``limit`` — the storage-side partition. ``write`` persists the
     service's items and returns how many it kept; the adapter enforces the
-    TTL and the per-user cap there. The budget bounds each call's deadline
-    and result volume (the same vocabulary the tools run under).
+    TTL and the per-user cap there. The budget bounds each call's
+    deadline (the same vocabulary the tools run under); the volume bounds
+    are the method's own (``limit`` for recall, ``max_results`` for
+    write).
     """
 
     async def recall(self, user_id: str, limit: int, budget: OperationBudget) -> tuple[MemoryItem, ...]: ...

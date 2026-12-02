@@ -74,8 +74,12 @@ class ArangoMemoryStore:
         )
         # The cursor materializes OFF the event loop: past the first page
         # the driver fetches with blocking calls, and those must never run
-        # on the loop. (The fetch stays inside ``to_thread``; the deadline
-        # bounds the execute call itself.)
+        # on the loop. (The fetch sits deliberately OUTSIDE the deadline
+        # window — the execute call is what the budget bounds, and the
+        # volume bounds here keep a cursor to about one page; a stalled
+        # page-2 fetch holds the leg, fail-soft, until the driver's own
+        # timeouts. Do not "fix" this by looping under the deadline: the
+        # deadline is the execute call's, not the materialization's.)
         materialized = await asyncio.to_thread(lambda: list(rows or []))
         items: list[MemoryItem] = []
         for row in materialized:

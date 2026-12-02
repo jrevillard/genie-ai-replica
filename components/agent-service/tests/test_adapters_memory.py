@@ -13,6 +13,7 @@ import asyncio
 import threading
 from pathlib import Path
 
+import pytest
 from conftest import assert_module_aql_fakes_faithful
 
 from capabilities.adapters.memory import ArangoMemoryStore
@@ -240,7 +241,7 @@ def test_the_deadline_bounds_the_store_call():
 
     store = ArangoMemoryStore(SlowDb(), ttl_s=604800, max_per_scope=100, now=lambda: 1000.0)
     tight = OperationBudget(timeout_ms=1, max_results=8, max_result_bytes=65536)
-    with __import__("pytest").raises(TimeoutError):
+    with pytest.raises(TimeoutError):
         asyncio.run(store.recall("u-1", 10, tight))
 
 

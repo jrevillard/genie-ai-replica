@@ -271,6 +271,93 @@ def test_corpus_record_stamps_the_identity_layer(monkeypatch):
     stub = type(sys)("run_eval")
     stub.TEXT_FIELD = "chunk_text"
     monkeypatch.setitem(sys.modules, "run_eval", stub)
-    args = argparse.Namespace(corpus_collection="GRAPH_TEST_SOURCE", corpus_graph="GRAPH_TEST")
+    args = argparse.Namespace(
+        corpus_collection="GRAPH_TEST_SOURCE", corpus_graph="GRAPH_TEST", compute_fingerprint=False
+    )
     record = run_protocol._corpus_record(args, "f" * 64)
     assert record["identity_text_field"] == "chunk_text"
+
+
+def test_corpus_record_names_a_verified_source_when_the_fingerprint_is_computed(monkeypatch):
+    """A COMPUTED fingerprint was measured over the declared collection: the
+    collector's source is verified equal to the declaration (a mismatch
+    refuses the run before any hash is collected), so the corpus record
+    states the name as a VERIFIED source, not a silent claim."""
+    import argparse
+    import sys
+
+    from protocol import run_protocol
+
+    stub = type(sys)("run_eval")
+    stub.TEXT_FIELD = "chunk_text"
+    monkeypatch.setitem(sys.modules, "run_eval", stub)
+    args = argparse.Namespace(
+        corpus_collection="GRAPH_TEST_SOURCE", corpus_graph="GRAPH_TEST", compute_fingerprint=True
+    )
+    record = run_protocol._corpus_record(args, "f" * 64)
+    assert record["source_collection_provenance"] == "verified"
+
+
+def test_corpus_record_names_the_declaration_when_the_fingerprint_is_pinned():
+    """A PINNED fingerprint read no collection at all: the recorded
+    source_collection is the operator's declaration, NAMED as one — never a
+    silent fact the record cannot stand behind."""
+    import argparse
+
+    from protocol import run_protocol
+
+    args = argparse.Namespace(
+        corpus_collection="GRAPH_TEST_SOURCE", corpus_graph="GRAPH_TEST", compute_fingerprint=False
+    )
+    record = run_protocol._corpus_record(args, "f" * 64)
+    assert record["source_collection_provenance"] == "declared"
+
+
+def test_computed_fingerprint_refuses_a_declaration_the_collector_does_not_read(monkeypatch):
+    """The declaration check: the fingerprint collector reads its own
+    GRAPH_SOURCE, and the record stamps --corpus-collection. A declaration
+    naming another collection than the one measured would stamp a false
+    source into every manifest the run produces — refused, never warned."""
+    import argparse
+    import sys
+
+    from protocol import run_protocol
+
+    stub = type(sys)("run_eval")
+    stub.GRAPH_SOURCE = "GRAPH_TEST_SOURCE"
+    stub.build_key_to_content_hash = lambda: {"k1": "h1"}
+    monkeypatch.setitem(sys.modules, "run_eval", stub)
+    args = argparse.Namespace(
+        corpus_collection="GRAPH_OTHER_SOURCE",
+        corpus_graph="",
+        corpus_fingerprint=None,
+        compute_fingerprint=True,
+    )
+    with pytest.raises(SystemExit, match="GRAPH_OTHER_SOURCE"):
+        run_protocol._corpus_fingerprint(args)
+
+
+def test_computed_fingerprint_collects_over_the_declared_collection(monkeypatch):
+    """The computed path collects the hashes over the DECLARED collection
+    (the declaration and the collector's source agree — the refusal above
+    is the only other outcome) and fingerprints exactly as the pure
+    :func:`fingerprint_corpus` would over those hashes."""
+    import argparse
+    import sys
+
+    from protocol import manifest as manifest_mod
+    from protocol import run_protocol
+
+    stub = type(sys)("run_eval")
+    stub.GRAPH_SOURCE = "GRAPH_TEST_SOURCE"
+    stub.build_key_to_content_hash = lambda: {"k1": "h1", "k2": "h1"}
+    monkeypatch.setitem(sys.modules, "run_eval", stub)
+    args = argparse.Namespace(
+        corpus_collection="GRAPH_TEST_SOURCE",
+        corpus_graph="",
+        corpus_fingerprint=None,
+        compute_fingerprint=True,
+    )
+    fingerprint, source = run_protocol._corpus_fingerprint(args)
+    assert source == "computed"
+    assert fingerprint == manifest_mod.fingerprint_corpus("GRAPH_TEST_SOURCE", ["h1"])

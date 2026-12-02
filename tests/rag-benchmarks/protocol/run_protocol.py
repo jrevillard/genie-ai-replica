@@ -144,6 +144,17 @@ def _corpus_fingerprint(args: argparse.Namespace) -> tuple[str, str]:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "eval"))
     import run_eval  # local import: the live-stack collector
 
+    # The declaration check (#2268): the collector reads its own GRAPH_SOURCE,
+    # and the corpus record stamps --corpus-collection. A declaration naming
+    # another collection than the one measured would stamp a false source
+    # into every manifest the run produces — refused, never warned.
+    if args.corpus_collection != run_eval.GRAPH_SOURCE:
+        raise SystemExit(
+            f"REFUSED: --corpus-collection {args.corpus_collection!r} does not name the"
+            f" collection the fingerprint collector reads (GRAPH_SOURCE="
+            f"{run_eval.GRAPH_SOURCE!r}) — the corpus record would claim a source the"
+            " fingerprint was not measured over; align the declaration with GRAPH_SOURCE"
+        )
     hashes = sorted(set(run_eval.build_key_to_content_hash().values()))
     return fingerprint_corpus(args.corpus_collection, hashes), source
 
@@ -291,6 +302,13 @@ def _corpus_record(args: argparse.Namespace, fingerprint: str) -> dict:
 
     return {
         "source_collection": args.corpus_collection,
+        # How the recorded name relates to the fingerprint (#2268): a
+        # COMPUTED fingerprint was measured over this exact collection (the
+        # collector's source is verified equal to the declaration in
+        # _corpus_fingerprint — a mismatch refuses the run); a PINNED
+        # fingerprint read no collection at all, so the name travels as the
+        # operator's declaration, never as a verified fact.
+        "source_collection_provenance": "verified" if args.compute_fingerprint else "declared",
         "arango_graph_name": args.corpus_graph,
         "fingerprint": fingerprint,
         "identity_text_field": run_eval.TEXT_FIELD,

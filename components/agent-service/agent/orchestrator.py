@@ -66,6 +66,7 @@ from .continuation import Continuation, ResumeBody, parse_continuation, serializ
 from .events import MESSAGE_TRUNCATION, EventEmitter, EventKind, EventSink, run_started_payload
 from .governance import governed_run
 from .loop import AgentLoop
+from .memory import memory_block_for_run
 from .pause import PAUSE_PIPELINE_SIMPLE, emit_pause, mint_continuation, new_pause_id
 from .prompt import PRODUCTION_SYSTEM_PROMPT
 from .registry import build_registry
@@ -154,6 +155,13 @@ class OrchestratorConfig:
     while it is unset — the continuation is a client-held blob, and
     signing it with nothing would serve a forgeable one), so the
     operator's opt-in is what turns the pause path on.
+    The memory knobs (ADR agentic-011) are server settings with SHIPPED
+    DEFAULTS, read tolerantly like the turns bounds:
+    ``memory_recall_limit`` (``AGENT_MEMORY_RECALL_LIMIT`` 10) bounds the
+    recalled item count and ``memory_block_max_bytes``
+    (``AGENT_MEMORY_BLOCK_MAX_BYTES`` 4096) bounds the injected block —
+    the store itself is dark until the deployment builds one (the
+    presence knob lives on the adapter's wiring).
     """
 
     max_steps: int
@@ -170,6 +178,8 @@ class OrchestratorConfig:
     turns_max_chars: int
     pause_ttl_s: int = 86400
     pause_secret: str = ""
+    memory_recall_limit: int = 10
+    memory_block_max_bytes: int = 4096
 
     @classmethod
     def load(cls, env=None) -> "OrchestratorConfig":
@@ -213,6 +223,8 @@ class OrchestratorConfig:
         turns_max_chars = tolerant_positive_int(source, "AGENT_TURNS_MAX_CHARS", 12000)
         pause_ttl_s = tolerant_positive_int(source, "AGENT_PAUSE_TTL", 86400)
         pause_secret = str(source.get("AGENT_PAUSE_SECRET", "")).strip()
+        memory_recall_limit = tolerant_positive_int(source, "AGENT_MEMORY_RECALL_LIMIT", 10)
+        memory_block_max_bytes = tolerant_positive_int(source, "AGENT_MEMORY_BLOCK_MAX_BYTES", 4096)
         return cls(
             max_steps=max_steps,
             max_model_calls=max_model_calls,
@@ -230,6 +242,8 @@ class OrchestratorConfig:
             turns_max_chars=turns_max_chars,
             pause_ttl_s=pause_ttl_s,
             pause_secret=pause_secret,
+            memory_recall_limit=memory_recall_limit,
+            memory_block_max_bytes=memory_block_max_bytes,
         )
 
     def budget_for(self, deadline_ms: int) -> RunBudget:
@@ -568,6 +582,8 @@ class RequestOrchestrator:
         preparer_factory=None,
         runtime_factory=None,
         approval: Mapping[str, str | None] | None = None,
+        memory_store=None,
+        legacy_graph_name: str = "",
     ) -> None:
         self._config = config
         self._lane = lane
@@ -613,6 +629,13 @@ class RequestOrchestrator:
         # custom minimal loop; a test or a future runtime plugs its own
         # driver in here, and the governance around it stays the core's.
         self._runtime_factory = runtime_factory if runtime_factory is not None else default_runtime_factory
+        # The agent's memory store (ADR agentic-011), through the port:
+        # ``None`` keeps the memory path DARK (no recall, no write — a
+        # deployment that never builds a store runs exactly as before).
+        # The legacy graph name maps a legacy-cited episode's identity onto
+        # its corpus compartment at extraction time (the write path).
+        self._memory_store = memory_store
+        self._legacy_graph_name = legacy_graph_name
 
     @asynccontextmanager
     async def admit(self) -> AsyncIterator[None]:
@@ -781,6 +804,22 @@ class RequestOrchestrator:
                 # discovered (MCP) tool's kind is the catalog entry's.
                 kind_of=registry.kind_of,
             )
+            # The memory recall (ADR agentic-011 §6) runs AFTER the
+            # verifier exists — a hostile item's findings must reach the
+            # verdict — and BEFORE the inputs, so the block rides the run
+            # like the turns do. Fail-soft: a store outage degrades to no
+            # memory (the discipline lives in agent.memory).
+            memory_block = ""
+            if self._memory_store is not None:
+                memory_block = await memory_block_for_run(
+                    self._memory_store,
+                    context=request.context,
+                    recall_limit=self._config.memory_recall_limit,
+                    block_max_bytes=self._config.memory_block_max_bytes,
+                    budget=self._config.operation_budget,
+                    verifier=verifier,
+                    monitor=monitor,
+                )
             # The dispatcher is the core's tool dispatch: the runtime reaches
             # the corpus through it and through nothing else. The turns are
             # RE-BOUNDED here — the service's re-bound is authoritative on
@@ -801,6 +840,7 @@ class RequestOrchestrator:
                     max_messages=self._config.turns_max_messages,
                     max_chars=self._config.turns_max_chars,
                 ),
+                memory_block=memory_block,
             )
             # A resolved plan REPLACES the loop runtime: the pipeline is
             # the runtime the envelope drives (the port face — the

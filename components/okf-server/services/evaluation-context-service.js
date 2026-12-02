@@ -951,7 +951,10 @@ async function narrowCarrier(carrier, caller = {}, authority = null) {
         ? `this caller may traverse ${allowed.size} serving repository(ies) and the evaluation context ` +
             'names none of them, so the run would measure nothing this caller may read'
         : 'this caller may traverse no serving repository, so the evaluation context measures ' + 'nothing it can read',
-      403
+      403,
+      // #2275 — the evaluated sets travel with the refusal: the response is
+      // the pairing VERDICT the UI renders, not a bare message.
+      { allowed_serving_count: allowed.size, carrier_named_count: (carrier.repos || []).length }
     );
   }
   return {

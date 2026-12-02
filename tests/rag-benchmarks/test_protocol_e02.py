@@ -17,7 +17,9 @@ thresholds artifact is a synthetic SIGNED one. Proven here:
   never a breach nobody measured;
 * a bound the registry declares EXTERNALLY ENFORCED (issue #2305) is recorded
   as such — naming the enforcing surface — even when the leg's surface carries
-  the bound's metric: the annotation, not the surface, decides;
+  the bound's metric: the annotation, not the surface, decides; an unknown
+  enforcement vocabulary and an external annotation with no surface named are
+  UNINTERPRETABLE — never mechanically applied on an unreadable annotation;
 * the verdict is a B-vs-C comparison: a bound the FIXED pipeline breaks is its
   own state, a bound the AGENT breaks (or a coverage below the fixed
   pipeline's) is a regression;
@@ -109,7 +111,8 @@ def _thresholds(
     }
     if enforcement is not None:
         entry["enforcement"] = enforcement
-        entry["enforced_by"] = enforced_by
+        if enforced_by is not None:
+            entry["enforced_by"] = enforced_by
     return {
         "artifact": "evaluation-thresholds",
         "signed": True,
@@ -405,6 +408,38 @@ def test_e02_report_names_the_enforcing_surface_and_leaves_the_dimension_unasses
     assert statuses == {"externally_enforced"}
     assert report["verdict"]["state"] == "unassessable"
     assert report["verdict"]["agent_bounds_applied"] == []
+
+
+def test_e02_report_never_applies_a_bound_with_an_unknown_enforcement_vocabulary():
+    """The E02 CLI consumes the artifact JSON without re-running the registry's
+    validation, so the reader mirrors the loader's contract fail-closed: an
+    unknown vocabulary (a hand-edit, a typo) is recorded — the bound is never
+    mechanically applied on an unreadable annotation."""
+    thresholds = _thresholds(
+        scope="the E02 doc-level surface",
+        metrics={"n_rows_with_source_documents": {"operator": ">=", "threshold": 1}},
+        enforcement="enforced-externally",
+        enforced_by="a typo'd annotation",
+    )
+    report = _report(thresholds=thresholds)
+    for leg in ("B", "C"):
+        threshold = report["dimensions"]["M-1"][leg]["threshold"]
+        assert threshold["status"] == "uninterpretable"
+        assert "unknown enforcement annotation" in threshold["reason"]
+        assert "'enforced-externally'" in threshold["reason"]
+        assert threshold["bounds"] == []
+
+
+def test_e02_report_refuses_an_external_annotation_with_no_enforcing_surface():
+    thresholds = _thresholds(
+        scope="the E02 doc-level surface",
+        enforcement="externally-enforced",
+    )
+    report = _report(thresholds=thresholds)
+    threshold = report["dimensions"]["M-1"]["B"]["threshold"]
+    assert threshold["status"] == "uninterpretable"
+    assert "without an enforced_by" in threshold["reason"]
+    assert threshold["bounds"] == []
 
 
 def test_e02_report_publishes_the_same_cost_shape_on_both_legs():

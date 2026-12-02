@@ -418,11 +418,7 @@ def test_cm3_reads_a_driver_refusal_as_its_own_terminal_state():
         "c1": {
             "case_id": "c1",
             "status": "failure",
-            "error_type": "DriverRefusal",
             "driver_refusal": "corpus_bearer_missing",
-            "error": "AGENT_PROBE_BEARER is not set: the config-B leg's corpus read"
-            " is authorized",
-            "wall_ms": 1.0,
         },
         "c2": {
             "case_id": "c2",

@@ -319,8 +319,8 @@ class TerminalState(NamedTuple):
 
     ``state``/``marker`` name what the row recorded; ``is_execution`` separates
     a run from a skipped case (a skipped case has no denominator); ``hit_kind``
-    is ``limit``/``cancellation``/``failure``/None; ``answered`` says whether
-    the execution delivered an answer.
+    is ``limit``/``cancellation``/``failure``/``refusal``/None; ``answered``
+    says whether the execution delivered an answer.
     """
 
     state: str

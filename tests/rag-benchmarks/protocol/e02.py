@@ -52,6 +52,7 @@ from .counter_metrics import (
     LIMIT_MARKER_C,
     CounterMetricsRefusal,
     build_counter_metrics_report,
+    is_driver_refusal,
 )
 from .drivers import (
     OUTCOME_ADMISSION_REFUSED,
@@ -474,7 +475,13 @@ def _b_m3(b_rows: dict, entries: list[dict] | None = None) -> dict:
         "n_failure_rows": sum(
             1
             for row in b_rows.values()
-            if isinstance(row, dict) and row.get("status") == "failure" and not _b_limit_hit(row)
+            if isinstance(row, dict)
+            and row.get("status") == "failure"
+            and not _b_limit_hit(row)
+            and not is_driver_refusal(row)
+        ),
+        "n_driver_refusal_rows": sum(
+            1 for row in b_rows.values() if is_driver_refusal(row)
         ),
     }
     if entries:
@@ -972,7 +979,10 @@ def _leg_class_stats(rows: dict, config: str) -> dict:
     The vocabulary is the counter-metrics layer's terminal-state vocabulary:
     an ADMISSION REFUSAL is neither a failure nor a limit hit (the lane
     refused the run on purpose — CM-3 counts it apart), and the report must
-    not contradict its own CM-3 record.
+    not contradict its own CM-3 record. The config-B driver's OWN refusal
+    (the typed ``driver_refusal`` flag) is the same shape of honesty: the
+    pipeline never ran for the case, so it is its own state here too — the
+    same row CM-3 names ``driver_refusal`` is never called a failure.
     """
     stats = {
         "n_answered": 0,
@@ -980,6 +990,7 @@ def _leg_class_stats(rows: dict, config: str) -> dict:
         "n_admission_refused": 0,
         "n_limit_hit": 0,
         "n_failed": 0,
+        "n_driver_refused": 0,
         "n_cancelled": 0,
         "n_rows": 0,
     }
@@ -989,12 +1000,17 @@ def _leg_class_stats(rows: dict, config: str) -> dict:
         stats["n_rows"] += 1
         if config == "B":
             # The terminal states are read in the counter-metrics vocabulary's
-            # order — the limit marker first, then the failure — so the report
-            # never calls the same row two different things. The limit marker
-            # is read on BOTH shapes the vocabulary reads (the abstention
-            # reason and the resource record), and an abstention is NOT an
-            # answer: the fixed pipeline refused to answer, and counting it as
-            # one inflates its coverage and can deny the agent a measured gain.
+            # order — the driver's own refusal first (the most specific fact
+            # on the row), then the limit marker, then the failure — so the
+            # report never calls the same row two different things. The limit
+            # marker is read on BOTH shapes the vocabulary reads (the
+            # abstention reason and the resource record), and an abstention
+            # is NOT an answer: the fixed pipeline refused to answer, and
+            # counting it as one inflates its coverage and can deny the agent
+            # a measured gain.
+            if is_driver_refusal(row):
+                stats["n_driver_refused"] += 1
+                continue
             if _b_limit_hit(row):
                 stats["n_limit_hit"] += 1
                 continue

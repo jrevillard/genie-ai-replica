@@ -1399,9 +1399,13 @@ describe('POST /api/queries/stream — translation on the agentic path (the shar
     // The streaming done always carries the flag: false = no failed
     // translation (V05).
     expect(done.translationFailed).toBe(false);
-    // The V05 status lands on the persisted metadata.
+    // The V05 status lands on the persisted metadata, under the AGENTIC
+    // lane's own key — never the legacy lane's query-side key.
     expect(queryService.finalizeStreamQuery.mock.calls[0][3]).toEqual(
-      expect.objectContaining({ query_translation_status: 'translated' })
+      expect.objectContaining({ answer_translation_status: 'translated' })
+    );
+    expect(queryService.finalizeStreamQuery.mock.calls[0][3]).not.toEqual(
+      expect.objectContaining({ query_translation_status: expect.anything() })
     );
   });
 
@@ -1516,7 +1520,7 @@ describe('POST /api/queries/stream — translation on the agentic path (the shar
     expect(done.type).toBe('done');
     expect(done.translationFailed).toBe(true);
     expect(queryService.finalizeStreamQuery.mock.calls[0][3]).toEqual(
-      expect.objectContaining({ query_translation_status: 'fallback_timeout' })
+      expect.objectContaining({ answer_translation_status: 'fallback_timeout' })
     );
   });
 
@@ -1539,7 +1543,7 @@ describe('POST /api/queries/stream — translation on the agentic path (the shar
     expect(done.type).toBe('done');
     expect(done.translationFailed).toBe(false);
     expect(queryService.finalizeStreamQuery.mock.calls[0][3]).toEqual(
-      expect.objectContaining({ query_translation_status: 'passthrough_english' })
+      expect.objectContaining({ answer_translation_status: 'passthrough_english' })
     );
   });
 
@@ -2535,6 +2539,7 @@ describe('POST /api/queries/stream — the pause projection (plan-3 Task 1)', ()
     // delivered, never 'ok'.
     const finalizeArg = queryService.finalizeStreamQuery.mock.calls[0][3];
     expect(finalizeArg.translation_status).toBeUndefined();
+    expect(finalizeArg.answer_translation_status).toBeUndefined();
     expect(finalizeArg.query_translation_status).toBeUndefined();
   });
 
@@ -2576,6 +2581,7 @@ describe('POST /api/queries/stream — the pause projection (plan-3 Task 1)', ()
     // attempted for an answer). Absent on the persisted block, exactly
     // like the non-relay paused turn.
     expect(finalizeArg.translation_status).toBeUndefined();
+    expect(finalizeArg.answer_translation_status).toBeUndefined();
     expect(finalizeArg.query_translation_status).toBeUndefined();
   });
 

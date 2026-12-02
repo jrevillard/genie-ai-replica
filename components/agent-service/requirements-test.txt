@@ -11,11 +11,14 @@
 # (PYTEST_VERSION in .gitlab-ci.yml); httpx is the test client the FastAPI
 # TestClient drives the app with; pytestarch enforces the dependency rules of
 # tests/test_architecture.py. networkx is its one requirement, pinned to the
-# last line that accepts Python 3.11 (3.7 requires 3.12).
+# last line that accepts Python 3.11 (3.7 requires 3.12). pytest-timeout
+# turns a wedged test (an await that never returns) into one failed test
+# instead of a hung CI job.
 
 -r requirements.txt
 
 httpx==0.28.1
 networkx==3.6.1
 pytest==9.1.1
+pytest-timeout==2.4.0
 pytestarch==5.1.1

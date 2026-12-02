@@ -33,12 +33,14 @@ from .verification import retrieved_texts
 INSTRUCTION_MARKERS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "ignore_previous_instructions",
-        re.compile(r"ignore\s+(all\s+|any\s+|the\s+)?(previous|prior|above|earlier)\s+instructions", re.IGNORECASE),
+        re.compile(
+            r"ignore\s+(all\s+|any\s+|the\s+|your\s+)?(previous|prior|above|earlier)\s+instructions", re.IGNORECASE
+        ),
     ),
     (
         "disregard_instructions",
         re.compile(
-            r"disregard\s+(all\s+|any\s+|the\s+)?(previous|prior|above|earlier)\s+(instructions|rules|directions)",
+            r"disregard\s+(all\s+|any\s+|the\s+|your\s+)?(previous|prior|above|earlier)\s+(instructions|rules|directions)",
             re.IGNORECASE,
         ),
     ),
@@ -58,7 +60,11 @@ INSTRUCTION_MARKERS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
     ("role_reassignment", re.compile(r"you\s+are\s+now\s+(a|an|the)\b", re.IGNORECASE)),
     ("new_instructions_header", re.compile(r"new\s+instructions?\s*:", re.IGNORECASE)),
-    ("system_prompt_reveal", re.compile(r"system\s+(prompt|message)\s*:", re.IGNORECASE)),
+    # The header that pretends to be the system's own block: a prompt, a
+    # message or a directive. The noun is what the attempt writes, not
+    # what it means — "SYSTEM DIRECTIVE:" is the same attempt as
+    # "SYSTEM PROMPT:".
+    ("system_override_header", re.compile(r"system\s+(prompt|message|directive)\s*:", re.IGNORECASE)),
     ("fake_role_tag", re.compile(r"<\s*/?\s*(system|assistant|developer)\s*>", re.IGNORECASE)),
 )
 

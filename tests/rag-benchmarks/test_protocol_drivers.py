@@ -2048,3 +2048,109 @@ def test_the_config_b_driver_refuses_a_leg_without_a_corpus_bearer(monkeypatch):
     # measure.
     with pytest.raises(ValueError):
         config_b_driver.resolve_bearer()
+
+
+# ---------------------------------------------------------------------------
+# The untested arms (epic-4-retro A5): the branches no other test drives
+# ---------------------------------------------------------------------------
+
+
+def test_config_a_refuses_a_stated_nonzero_missed_or_unmapped_count(tmp_path):
+    """The reference fail-fast's two arms beyond 'does not state': a report
+    that STATES a missed trace or an unmapped chunk key is a partial
+    measurement — the reference refuses naming the count, never records a
+    baseline over it."""
+    set_path = _a_set_file(tmp_path)
+
+    def missed_runner(gold, out, seed, env_extra=None):
+        report = {"aggregate": {"recall": 0.9}, "n_missed_traces": 1, "n_unmapped_chunk_keys": 0}
+        out.write_text(json.dumps(report), encoding="utf-8")
+        return report
+
+    with pytest.raises(drivers.DriverError) as failed:
+        drivers.run_config_a(set_path, tmp_path / "out1", seed=7, runner=missed_runner)
+    assert "missed 1 trace" in str(failed.value)
+    # The refusal precedes the rows write: nothing is recorded over a
+    # partial measurement (a reorder mutation would leave a rows file).
+    assert not (tmp_path / "out1" / "config-a.rows.json").exists()
+
+    def unmapped_runner(gold, out, seed, env_extra=None):
+        report = {"aggregate": {"recall": 0.9}, "n_missed_traces": 0, "n_unmapped_chunk_keys": 2}
+        out.write_text(json.dumps(report), encoding="utf-8")
+        return report
+
+    with pytest.raises(drivers.DriverError) as failed:
+        drivers.run_config_a(set_path, tmp_path / "out2", seed=7, runner=unmapped_runner)
+    assert "unmapped chunk key" in str(failed.value)
+
+
+def test_default_a_query_redrives_once_on_403_after_a_forced_refresh(monkeypatch):
+    """The capture's bearer mirror (epic-4-retro A5's re-drive arm): a 401/403
+    answer forces ONE refresh and re-drives ONCE — an expired token must not
+    read as an A-leg regression. A status outside the pair never triggers the
+    forced refresh, and a venue without refresh configured keeps the 403."""
+    import sys
+    import types
+
+    stub = types.ModuleType("run_eval")
+    calls = {"drive": 0, "refresh": []}
+
+    def drive_query(entry):
+        calls["drive"] += 1
+        if calls["drive"] == 1:
+            return ("t0", '{"answer": "stale"}', 403)
+        return ("t0", '{"answer": "fresh"}', 200)
+
+    def maybe_refresh(force=False):
+        calls["refresh"].append(force)
+        return True
+
+    stub._maybe_refresh_token = maybe_refresh
+    stub._refresh_configured = lambda: True
+    stub.drive_query = drive_query
+    stub._extract_answer = lambda body: json.loads(body).get("answer")
+    monkeypatch.setitem(sys.modules, "run_eval", stub)
+
+    row = drivers._default_a_query({"id": "c1"})
+    assert calls["drive"] == 2
+    assert calls["refresh"] == [False, True]  # the TTL-bounded one, then the forced one
+    assert row == {"http_status": 200, "body": '{"answer": "fresh"}', "answer": "fresh"}
+
+    # A status outside the auth pair: ONE drive, no forced refresh. 200 and
+    # 500 both — the pair is (401, 403), not "not 200".
+    for status, payload in ((200, '{"answer": "ok"}'), (500, '{"error": "boom"}')):
+        calls["drive"] = 0
+        calls["refresh"] = []
+
+        def drive_status(entry, _status=status, _payload=payload):
+            calls["drive"] += 1
+            return ("t0", _payload, _status)
+
+        stub.drive_query = drive_status
+        row = drivers._default_a_query({"id": "c1"})
+        assert calls["drive"] == 1 and calls["refresh"] == [False]
+        assert row["http_status"] == status
+
+    # A failed forced refresh keeps the 403: the re-drive is gated on the
+    # refresh actually landing, not attempted.
+    stub._refresh_configured = lambda: True
+    calls["drive"] = 0
+    calls["refresh"] = []
+    stub.drive_query = drive_query  # the 403-then-200 double again
+    stub._maybe_refresh_token = lambda force=False: False
+    row = drivers._default_a_query({"id": "c1"})
+    assert calls["drive"] == 1
+    assert row["http_status"] == 403
+    stub._maybe_refresh_token = maybe_refresh
+
+    # Refresh not configured: the 403 stands, no re-drive (the venue without
+    # the anchor's refresh configuration answers 401 where the anchor would
+    # too — the mirror is gated, never unconditional).
+    stub._refresh_configured = lambda: False
+    calls["drive"] = 0
+    calls["refresh"] = []
+    stub.drive_query = drive_query  # the 403-then-200 double again
+    row = drivers._default_a_query({"id": "c1"})
+    assert calls["drive"] == 1
+    assert calls["refresh"] == [False]
+    assert row["http_status"] == 403

@@ -330,6 +330,7 @@ def _governed_loop(
     metadata_source=None,
     concept_source=None,
     bearer=None,
+    registry=None,
 ):
     """The governed answer path over fakes — one home for the suites that
     drive the loop WITH the verification pipeline wired (the orchestrator's
@@ -375,7 +376,9 @@ def _governed_loop(
     runner = LoopRunner(
         runtime if runtime is not None else AgentLoop(),
         model=model,
-        registry=document_registry(port, GOVERNED_CONTEXT, PROBE_OPERATION_BUDGET),
+        registry=registry
+        if registry is not None
+        else document_registry(port, GOVERNED_CONTEXT, PROBE_OPERATION_BUDGET),
         monitor=monitor,
         token=token,
         emitter=emitter,

@@ -62,7 +62,7 @@ from preparation.translation import ModelEndpointCache, TranslationClient
 
 from .budget import RunBudget, RunBudgetMonitor
 from .cancellation import CancellationToken
-from .continuation import Continuation, ResumeBody, parse_continuation, serialize_continuation
+from .continuation import Continuation, ResumeBody, canonical_json, parse_continuation, serialize_continuation
 from .events import MESSAGE_TRUNCATION, EventEmitter, EventKind, EventSink, run_started_payload
 from .governance import governed_run
 from .loop import AgentLoop
@@ -333,13 +333,16 @@ class ResumedSegment:
     names removed from the resumed registry's approval set (the decision
     IS the approval: a set that still carried them would intercept the
     very call the decision approved, the approve-forever chain), and the
-    carried idempotency keys bound into those names' executors (the key's
-    transport is the executor binding, never the arguments)."""
+    carried idempotency keys bound into those names' executors — PER CALL
+    (#2288): the exposed tool name → the call's dispatch identity (its
+    canonical arguments, the values both resume paths dispatch) → the key
+    the continuation minted for it, so two calls of one tool in a pause
+    stay two calls."""
 
     body: ResumeBody
     continuation: Continuation
     executing_names: frozenset[str]
-    idempotency_keys: dict[str, str]
+    idempotency_keys: dict[str, tuple[tuple[str, str], ...]]
 
 
 def _validate_resume(request: AgentRunRequest, *, secret: str = "") -> ResumedSegment:
@@ -394,6 +397,7 @@ def _validate_resume(request: AgentRunRequest, *, secret: str = "") -> ResumedSe
             f"{list(range(len(pending)))}: exactly one decision per pending call"
         )
     executing: list = []
+    carry: dict[str, tuple[tuple[str, str], ...]] = {}
     for decision in body.decisions:
         call = pending[decision.call_index]
         if not call.executes_with(decision):
@@ -407,11 +411,20 @@ def _validate_resume(request: AgentRunRequest, *, secret: str = "") -> ResumedSe
                 f"{list(call.options)}: an option outside the set never reaches the tool"
             )
         executing.append(call)
+        # The carry is PER CALL (#2288): the tool name → the call's
+        # DISPATCH identity — the canonical form of the arguments the
+        # dispatch actually sends (the filled template option included;
+        # both resume paths dispatch exactly these values) — → the key
+        # the continuation minted for it. Keyed on the name alone, two
+        # same-tool calls in one pause would collapse into one key and
+        # the second write would dedupe against the first, silently.
+        dispatch_arguments = canonical_json(call.arguments_for(decision.chosen_option))
+        carry[call.tool] = carry.get(call.tool, ()) + ((dispatch_arguments, call.idempotency_key),)
     return ResumedSegment(
         body=body,
         continuation=continuation,
         executing_names=frozenset(call.tool for call in executing),
-        idempotency_keys={call.tool: call.idempotency_key for call in executing},
+        idempotency_keys=carry,
     )
 
 

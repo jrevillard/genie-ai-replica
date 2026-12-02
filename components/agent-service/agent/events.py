@@ -130,10 +130,12 @@ def substep_owner(owner: str, depth: int) -> dict:
     them projects exactly as it always has (the frozen surface). The
     builders below refuse a substep without attribution — a misreported
     top-level step is a contract break, not a convenience."""
-    if not owner:
-        raise ValueError("a substep names its owner (the sub-graph that ran it)")
-    if depth < 1:
-        raise ValueError(f"a substep's depth counts nesting from 1 (got {depth})")
+    if not isinstance(owner, str) or not owner:
+        raise ValueError("a substep names its owner — a non-empty string (the sub-graph that ran it)")
+    if isinstance(depth, bool) or not isinstance(depth, int) or depth < 1:
+        # bool is an int's subclass: True is not a depth — the canonical
+        # type is a plain positive int.
+        raise ValueError(f"a substep's depth counts nesting from 1 as a plain int (got {depth!r})")
     return {"owner": owner, "depth": depth}
 
 

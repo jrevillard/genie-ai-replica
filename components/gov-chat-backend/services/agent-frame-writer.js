@@ -739,11 +739,12 @@ async function proxyAgentRun({
         // A SUBSTEP carries WHO ran it and HOW DEEP (`owner`/`depth` on the
         // payload — a runtime's internal machinery reports through the same
         // kinds). A top-level step's payload carries neither, and neither
-        // appears on the frame: the frozen projection stays frozen.
-        if (event.payload?.owner !== undefined) {
+        // appears on the frame: the frozen projection stays frozen. The
+        // attribution must be REAL to ride (a non-empty string owner with a
+        // numeric depth): a malformed one — null, empty, absent — degrades
+        // to the top-level shape, never half-carries onto the wire.
+        if (event.payload?.owner && Number.isFinite(event.payload?.depth)) {
           frame.owner = event.payload.owner;
-        }
-        if (event.payload?.depth !== undefined) {
           frame.depth = event.payload.depth;
         }
         writeSSEFrame(res, frame);
@@ -756,10 +757,8 @@ async function proxyAgentRun({
           status: event.payload?.status === 'failed' ? 'failed' : 'completed',
           step: event.payload?.step
         };
-        if (event.payload?.owner !== undefined) {
+        if (event.payload?.owner && Number.isFinite(event.payload?.depth)) {
           frame.owner = event.payload.owner;
-        }
-        if (event.payload?.depth !== undefined) {
           frame.depth = event.payload.depth;
         }
         if (event.payload?.reason) {

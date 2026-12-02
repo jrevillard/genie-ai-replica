@@ -36,6 +36,19 @@ def test_the_substep_finished_payload_carries_owner_and_depth_and_the_status():
     assert skipped["status"] == "skipped"
 
 
+def test_the_attribution_carries_canonical_types_only():
+    """A boolean depth is not a depth; a numeric owner is not a name —
+    the builders type-check what they mint (the payload builders are the
+    ONE home of the shape; a malformed attribution never leaves the
+    source)."""
+    with pytest.raises(ValueError):
+        step_started_payload(step="draft", plan="worker", owner="task:worker", depth=True)
+    with pytest.raises(ValueError):
+        step_started_payload(step="draft", plan="worker", owner=123, depth=1)
+    with pytest.raises(ValueError):
+        step_finished_payload(step="draft", status="finished", plan="worker", owner="task:worker", depth="1")
+
+
 def test_depth_must_be_positive_and_the_owner_non_empty():
     """A substep without attribution is a top-level step misreported —
     the builders refuse to mint one."""

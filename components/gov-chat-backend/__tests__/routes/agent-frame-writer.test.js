@@ -2399,6 +2399,36 @@ describe('POST /api/queries/stream — the step projection (S5)', () => {
     });
   });
 
+  it('a malformed attribution (null owner) degrades to a top-level frame', async () => {
+    // The BFF is the boundary for every runtime: a payload whose owner is
+    // null (or empty — anything not a non-empty string) is NOT attributed,
+    // and the frame must not carry `owner: null` onto the wire. Malformed
+    // attribution degrades to the top-level shape, never half-carries.
+    setupAgentQuery();
+    axios.post.mockResolvedValue({
+      status: 200,
+      headers: {},
+      data: seamStream([
+        envelope('run_started', { question: 'q' }, { seq: 0 }),
+        envelope('step_started', { step: 'draft', plan: 'worker', owner: null, depth: 1 }, { seq: 1 }),
+        envelope('run_finished', { outcome: 'answered' }, { seq: 2 }),
+        { usage_record: USAGE_RECORD }
+      ])
+    });
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'hello' }],
+      context: { language: 'FR' }
+    });
+
+    const frames = parseSSEEvents(response.text).filter((f) => f.type === 'agent_activity');
+    expect(frames).toHaveLength(1);
+    expect('owner' in frames[0]).toBe(false);
+    expect('depth' in frames[0]).toBe(false);
+    expect(frames[0].step).toBe('draft');
+  });
+
   it('a top-level step (no owner in the payload) projects without owner/depth (the frozen surface)', async () => {
     setupAgentQuery();
     axios.post.mockResolvedValue({

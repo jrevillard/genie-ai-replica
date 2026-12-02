@@ -24,7 +24,6 @@
 {{- $data := .Values.data | default dict -}}
 {{- $dataArangodb := $data.arangodb | default dict -}}
 {{- $okf := .Values.okf | default dict -}}
-{{- $okfServer := $okf.server | default dict -}}
 {{- $opea := .Values.opea | default dict -}}
 {{- $opeaRetriever := index $opea "retriever" | default dict -}}
 {{- $gpu := $opea.gpu | default dict -}}

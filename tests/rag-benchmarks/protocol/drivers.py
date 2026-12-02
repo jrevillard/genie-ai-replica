@@ -760,12 +760,15 @@ def _leg_stamp(
     legs do not consume. A falsy ``corpus_fingerprint`` refuses here — the
     required keyword forces PRESENCE at the signature, the builder forces
     SUBSTANCE (stamping an identity-less rows file is the certification this
-    whole mechanism exists to prevent)."""
+    whole mechanism exists to prevent). Today the stamp's only consumer is
+    the resume boundary itself (:func:`_require_matching_stamp`) — the A
+    capture's stamp is additionally join-verified by E01; join-side
+    verification of the legs' stamp is the named follow-up."""
     if not corpus_fingerprint:
         raise DriverError(
             "the leg stamps the corpus fingerprint it ran under — pass"
-            " corpus_fingerprint (the manifests and the coexistence lineage"
-            " verify it)"
+            " corpus_fingerprint (the rows file certifies it, and the resume"
+            " refuses a cross-epoch merge without it)"
         )
     return {
         "assessment_set_sha256": sha256_file(set_path),
@@ -830,8 +833,9 @@ def run_config_b(
     corpus fingerprint + protocol code) and the resume REFUSES a prior file
     that does not match it — the same certification the A capture enforces
     (:func:`_require_matching_stamp`); ``corpus_fingerprint`` is required for
-    exactly that reason (a leg that does not certify its corpus cannot be
-    joined to anything).
+    exactly that reason. Today the resume boundary is the stamp's only
+    consumer — join-side verification (the E01/E02 joins verify the A
+    capture's stamp) is the named follow-up.
 
     ``transport`` is the seam the tests fake: anything with
     ``exec_cmd(container, cmd, timeout, pass_env) -> str``.

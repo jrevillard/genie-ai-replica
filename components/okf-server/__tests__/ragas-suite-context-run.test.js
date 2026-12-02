@@ -307,4 +307,46 @@ describe('#2061 phase 3 (E-7): the RAGAS run is paired with the suite', () => {
       })
     ).rejects.toMatchObject({ code: 'CROSS_CONTEXT_BLOCKED', status: 409 });
   });
+
+  // #2274 — a benchmark run over a PRE-INGESTION carrier (declared
+  // repositories, zero serving graphs) is SKIPPED, not blocked: every
+  // question carries pool_evaporated with its remedy, the run is RECORDED,
+  // and nothing is attempted (the retrieval over an absent corpus that would
+  // false-fail every row is exactly what the skip prevents). The limitation
+  // is inherent to the benchmark — it measures retrieval over ingested
+  // chunks — not to the pairing machinery.
+  it('a run over a PRE-INGESTION carrier skips every question with pool_evaporated (no refusal)', async () => {
+    const begun = await svc.beginSuiteGeneration('r-agri', { testset_size: 2 }, { actor: { user_id: 'u1' } });
+    const suite = await begun.done;
+    await __mockDb.collection('okf_head_test_runs').replace(begun.suite_key, {
+      ...suite,
+      payload: { ...suite.payload, context: SUITE_CONTEXT }
+    });
+    const PRE_INGESTION = {
+      context: { id: 'ctx-1', name: 'group-a', version: 1, hash: 'ctxhash' },
+      repo_ids: ['r-agri'],
+      graph_names: [],
+      repos: [{ repo_id: 'r-agri', name: 'Agri', graph_name: null, serving: false }],
+      measured_hash: 'declared-hash'
+    };
+    const run = await svc.beginRunSuite(
+      'r-agri',
+      begun.suite_key,
+      { mode: 'whatif', metrics: METRICS },
+      { actor: { user_id: 'u1' }, carrier: PRE_INGESTION, keys: KEYS }
+    );
+    // The run is RECORDED with the verdict — not refused without a doc.
+    const doc = await run.done;
+    expect(doc.status).toBe('failed');
+    expect(doc.error.code).toBe('POOL_EVAPORATED');
+    expect(doc.error.reason).toBe('pool_evaporated');
+    expect(doc.error.failed_rows).toBe(0);
+    // Every question skips, with the reason and the remedy — never attempted.
+    for (const r of doc.payload.results) {
+      expect(r.error.code).toBe('SKIPPED_POOL_EVAPORATED');
+      expect(r.answer).toBe('');
+    }
+    // Nothing was attempted: no embeddings, no answer calls.
+    expect(frontmatterService.teiEmbed).not.toHaveBeenCalled();
+  });
 });

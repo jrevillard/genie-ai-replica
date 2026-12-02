@@ -1641,6 +1641,23 @@ export default {
       unknownVersion: 'versión desconocida'
     },
     debt: {
+      tip: {
+        title:
+          'Deuda de curación pendiente en todos los repositorios que puedes leer: issues de conformidad abiertos, conceptos obsoletos y hallazgos PII sin resolver — una fila por repositorio. Solo lectura: hacer clic en una fila abre ese repositorio para corregirlo.',
+        repoCount: 'Cuántos repositorios con conceptos agregó este panel — la misma vista default-deny de tu sesión.',
+        refresh: 'Relee la tabla de deuda del servidor.',
+        col: {
+          repo: 'El repositorio que debe la deuda, con su área.',
+          concepts: 'Cuántos conceptos contiene el repositorio — el denominador de las cifras de deuda al lado.',
+          issues:
+            'Issues de conformidad abiertos — hallazgos de validación aún sin corregir. Haz clic en el número para leer la lista sin salir de este panel.',
+          stale:
+            'Conceptos con etiquetas obsoletas: el repositorio cambió tras su última etiquetada; pueden no reflejar su contenido actual.',
+          pii: 'Hallazgos PII sin resolver en el contenido del repositorio. Distinto de cero = puede haber datos personales aún presentes y requieren revisión.',
+          state:
+            'El estado del ciclo de vida del repositorio — su lugar en el bucle de curación (borrador, en revisión, publicado, ingerido, retraído).'
+        }
+      },
       title: 'Deuda de conformidad',
       loading: 'Leyendo…',
       repoCount: '{n} repositorio(s) con conceptos',
@@ -1667,6 +1684,38 @@ export default {
       }
     },
     retrieval: {
+      tip: {
+        posture:
+          'Lo que muestra esta tarjeta: la postura de recuperación bajo la que corre realmente el chat, leída en vivo del servidor — no un valor por defecto guardado. Todo aquí es GLOBAL: cambia cómo se fundamentan todas las preguntas, para cada usuario.',
+        engagement:
+          'Grounding activo = los grafos OKF contribuyen a las respuestas; Sin contribución = el modo está activo pero nada utilizable sirve. La píldora refleja la vista de esta sesión y se actualiza con la tarjeta.',
+        servingCount:
+          'Cuántos grafos OKF sirven respuestas ahora mismo. El conjunto se refresca cada ~30 segundos — un publish o ingest puede tardar un minuto en aparecer.',
+        refresh:
+          'Relee la postura del servidor. Úselo tras un publish o ingest, o si las píldoras parecen desactualizadas — la tarjeta nunca adivina.',
+        provenance:
+          'De dónde viene la postura y quién la cambió por última vez: la fuente del modelo de lectura, su número de revisión, la marca de tiempo y el actor del último cambio. Fila gobernada = los valores viven en el almacén de configuración, no en un defecto.',
+        servingList:
+          'Los grafos exactos que responden consultas para tus scopes ahora mismo — repositorio, área y nombre de grafo. Lo que esta lista muestra es lo que tus preguntas pueden citar.',
+        mode: 'La postura de gobernanza de cada consulta: legacy ignora los grafos OKF, okf_only responde solo con ellos, hybrid se fundamenta primero en OKF y deja que el contexto libre contribuya. El cambio es global y surte efecto en ~30 segundos.',
+        advanced:
+          'Los topes de fan-out de la recuperación — cuán amplio busca cada pregunta en los grafos. Más alto encuentra más pero responde más lento; cada campo muestra el rango que permite el servidor.',
+        save: 'Aplica solo los campos que cambiaste, tras una confirmación antes→después. El cambio es global y surte efecto en ~30 segundos — la tarjeta releerá el servidor y mostrará su verdad, nunca una suposición.',
+        revert:
+          'Descarta tus valores de borrador y restaura lo que el servidor reportó por última vez. No se envía nada.',
+        audit:
+          'Quién cambió la postura global, cuándo y qué se movió — una pista entre todos los admins, leída del registro de auditoría del servidor.',
+        max_fanout_graphs:
+          'Cuántos grafos OKF puede buscar a la vez una sola pregunta. Más grafos = fundamentación más amplia pero respuestas más lentas y más carga en los servicios de modelos.',
+        spine_max_hops:
+          'Cuántos saltos de relación puede recorrer la recuperación por la espina temática curada de un grafo. Más saltos traen contenido más distante — y posiblemente menos pertinente.',
+        extracted_hop_cap:
+          'El tope de saltos por enlaces extraídos — conexiones minadas del contenido en vez de la espina curada. Mantiene los recorridos exploratorios acotados.',
+        candidate_cap_per_graph:
+          'El máximo de pasajes candidatos que un grafo aporta por pregunta. Evita que un grafo dominante aplaste a los demás.',
+        candidate_cap_global:
+          'El total de candidatos de todos los grafos por pregunta, antes de que el reranking elija los finales. La palanca principal de la latencia de respuesta.'
+      },
       title: 'Postura de recuperación',
       refresh: 'Actualizar',
       loading: 'Leyendo…',
@@ -2270,6 +2319,11 @@ export default {
       }
     },
     dashboard: {
+      filterTip: {
+        domain:
+          'Limita el tablero a un área. Las opciones vienen de la Knowledge Hierarchy curada — no de texto libre.',
+        search: 'Filtra el tablero por nombre de repositorio al escribir; combínalo con el filtro de área.'
+      },
       /* #2257 wave 1 — the tip vocabulary: every dashboard term carries its explanation. */
       tipTitle:
         'Todos los repositorios de conocimiento curados en un solo lugar. Cada tarjeta está en una columna del ciclo de vida — la columna indica si el repositorio ya puede servir respuestas.',
@@ -3475,6 +3529,15 @@ export default {
         open: 'Cómo funciona el Laboratorio de pruebas'
       },
       tips: {
+        explainSuggest:
+          'Pregunta al modelo por qué esta consulta pasa el head y qué etiquetas prohibidas la excluirían — filtrado por el guardrail para que nunca se proponga una etiqueta que suprima el propio tema del repositorio.',
+        rebuildRerunTest:
+          'Una reconstrucción del head y luego la misma consulta re-ejecutada — el veredicto refleja las etiquetas enseñadas. La historia de la suite queda intacta — solo se repite la sonda única.',
+        tripwireRevert:
+          'El tripwire saltó: re-ejecutar la misma suite perdió positivos. Abre el historial de guardados de frontmatter para restaurar las etiquetas previas.',
+        flipPositive:
+          'El corpus mismo responde a este negativo — voltearlo a positivo alinea la suite con la realidad. Se aplica con la próxima reconstrucción.',
+        manualQuery: 'Escribe aquí tu propia consulta sonda, elige al lado qué afirma y añádela a la suite.',
         contextPicker:
           'Nombra el contexto de evaluación (el principal congelado) para el que se acuñará la próxima suite. Una suite acuñada para un contexto se mide sobre el alcance de ese principal — nunca sobre todo el despliegue. Vacío = el contexto abierto.',
         runTest:
@@ -3592,6 +3655,21 @@ export default {
         contexts: 'Evaluation contexts'
       },
       contexts: {
+        tipCatalogue:
+          'Cada entrada es un principal congelado: sus grupos, a qué alcanza su unión, su versión y el hash de conjunto que identifica la resolución exacta. Refresh re-resuelve (sube la versión), Edit lo carga en el compositor, Delete se rechaza mientras una suite esté ligada.',
+        tipName:
+          'Un nombre visible para este principal, p. ej. ministry-a readers. NO es un usuario de Keycloak — nadie puede iniciar sesión como él; solo nombra el scope congelado en el registro de la corrida.',
+        tipMembership:
+          'Elige un grupo del realm: el contexto pasa a ser un usuario ficticio que lo porta, y la unión de los grants de los grupos es lo que resuelve. Sin membresías resuelve al despliegue entero (contexto abierto).',
+        tipPreview:
+          'Resuelve la unión ahora mismo, sin guardar: a qué repositorios llegan las membresías, más cualquier grupo ilegible. No se escribe nada.',
+        tipCreate:
+          'El servidor resuelve las membresías una vez, congela la instantánea y acuña la versión 1, auditado. En modo edición guarda los cambios y re-resuelve — sube la versión.',
+        titleRefresh: 'Re-resuelve las membresías ahora; sube la versión.',
+        titleEdit: 'Carga este contexto en el compositor.',
+        titleDelete: 'Elimina el contexto — rechazado mientras una suite esté ligada.',
+        titleRemoveMembership: 'Quita esta membresía del contexto.',
+        titleCancelEdit: 'Descarta la edición y restaura el compositor.',
         catalogue: 'Evaluation contexts',
         catalogueHint:
           'Un contexto es un principal con nombre: un conjunto de membresías de grupo, resuelto una vez y congelado. Una suite creada para un contexto se mide sobre ese contexto — nunca sobre todo el despliegue.',
@@ -3921,6 +3999,30 @@ export default {
       }
     },
     ragas: {
+      tips: {
+        tipGenerate:
+          'El modelo escribe las preguntas del benchmark desde el contenido de este repositorio — fundamentadas en los repositorios del carrier, con sondas de abstención para los excluidos. Toma minutos; el progreso se transmite abajo.',
+        tipCancelGenerate: 'Detiene la generación. No se conserva nada — Generate arranca una suite nueva.',
+        tipImportSuite:
+          'Carga una suite exportada en otro lado (preguntas, respuestas esperadas, pasajes) como nueva suite local.',
+        tipRun:
+          'Ejecuta cada pregunta de la suite cargada contra el pipeline de recuperación y puntúa las respuestas con el juez — calidad de respuesta más abstención de ruteo. La corrida queda registrada en Historial.',
+        tipExportSuite:
+          'Descarga las preguntas y referencias de la suite en un libro — portable a otro despliegue o para revisión.',
+        tipAddQuestion:
+          'Añade a la suite tu propia pregunta de benchmark, con su respuesta esperada y pasajes de referencia.',
+        tipCancelRun:
+          'Detiene el benchmark en curso. La corrida parcial se registra como fallida — el historial la conserva.',
+        tipPdf:
+          'La corrida puntuada como informe imprimible: veredictos por pregunta, medias de métricas y la declaración de comparabilidad.',
+        tipExportResults:
+          'Los resultados de la corrida por pregunta en un libro — una fila por pregunta con sus puntuaciones.',
+        tipExplain:
+          'UNA llamada del juez sobre las preguntas fallidas: nombra por qué falló cada respuesta y qué cambiar en la suite o el repositorio.',
+        titleLoadRun: 'Muestra los resultados completos de esta corrida registrada.',
+        titleDeleteRun: 'Elimina esta corrida registrada.',
+        titleRescoreRun: 'Re-puntúa las mismas respuestas con otro juez — las respuestas se reutilizan textualmente.'
+      },
       repos: {
         reason: {
           not_ingested: 'No ingerido: publícalo y deja que la ingesta termine',

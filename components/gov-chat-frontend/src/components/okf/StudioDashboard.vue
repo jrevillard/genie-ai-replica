@@ -37,7 +37,23 @@
           {{ opt.value === '' ? translate('okf.dashboard.filter.allDomains', opt.label) : opt.label }}
         </option>
       </DsSelect>
+      <DsInfoTip
+        :text="
+          translate(
+            'okf.dashboard.filterTip.domain',
+            'Narrow the board to one subject area. The options come from the curated Knowledge Hierarchy — not free text.'
+          )
+        "
+      />
       <DsInput v-model="filters.search" :placeholder="translate('okf.dashboard.search', 'Search...')" />
+      <DsInfoTip
+        :text="
+          translate(
+            'okf.dashboard.filterTip.search',
+            'Filters the board by repository name as you type; combine it with the subject-area filter.'
+          )
+        "
+      />
       <DsButton variant="ghost" small @click="refreshAll">{{ translate('common.refresh', 'Refresh') }}</DsButton>
     </div>
 

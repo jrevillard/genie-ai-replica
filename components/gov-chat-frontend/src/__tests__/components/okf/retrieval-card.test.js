@@ -123,7 +123,8 @@ const DS_STUBS = {
   },
   DsFormGroup: {
     props: ['label', 'inputId'],
-    template: '<div class="fg"><label>{{ label }}</label><slot /></div>'
+    // the label SLOT must render: the mode and per-limit tips live inside it
+    template: '<div class="fg"><label><slot name="label">{{ label }}</slot></label><slot /></div>'
   },
   // the tip is asserted through its rendered text — the stub keeps the
   // assertions about the CARD (which term carries which explanation), not

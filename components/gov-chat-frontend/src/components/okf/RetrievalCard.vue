@@ -35,6 +35,14 @@
     <header class="okf-retrieval__header">
       <h3 class="okf-retrieval__title">
         {{ translate('okf.retrieval.title', 'Retrieval posture') }}
+        <DsInfoTip
+          :text="
+            translate(
+              'okf.retrieval.tip.posture',
+              'What this card shows: the retrieval posture the chat path actually runs under, read live from the server — not a saved default. Every fact here is GLOBAL: it changes how all questions are grounded, for every user.'
+            )
+          "
+        />
       </h3>
       <span class="okf-retrieval__pills">
         <DsPill v-if="loading" variant="info">
@@ -51,13 +59,38 @@
                 : translate('okf.retrieval.notEngaged', 'Not contributing')
             }}
           </DsPill>
+          <DsInfoTip
+            :text="
+              translate(
+                'okf.retrieval.tip.engagement',
+                'Grounding active means OKF graphs contribute to answers; Not contributing means the mode is on but nothing usable is serving. The pill reflects this login\u2019s own view and refreshes with the card.'
+              )
+            "
+          />
           <DsPill variant="neutral">
             {{ translate('okf.retrieval.servingCount', '{n} serving graph(s)').replace('{n}', String(servingCount)) }}
           </DsPill>
+          <DsInfoTip
+            :text="
+              translate(
+                'okf.retrieval.tip.servingCount',
+                'How many OKF graphs currently serve answers. The set refreshes from the server about every 30 seconds, so a publish or ingest can take up to a minute to appear here.'
+              )
+            "
+          />
         </template>
         <DsButton v-if="canEdit" variant="ghost" small :disabled="loading || busy" @click="onRefresh">
           {{ translate('okf.retrieval.refresh', 'Refresh') }}
         </DsButton>
+        <DsInfoTip
+          v-if="canEdit"
+          :text="
+            translate(
+              'okf.retrieval.tip.refresh',
+              'Re-reads the posture from the server. Use it after a publish or ingest, or whenever the pills look out of date — the card never renders a guess.'
+            )
+          "
+        />
       </span>
     </header>
 
@@ -79,6 +112,14 @@
       <span v-if="posture.config.updated_by">
         {{ translate('okf.retrieval.updatedBy', 'By') }}: {{ posture.config.updated_by }}
       </span>
+      <DsInfoTip
+        :text="
+          translate(
+            'okf.retrieval.tip.provenance',
+            'Where the posture came from and who last changed it: the read-model source, its revision number, and the timestamp and actor of the last change. A governed row means the values live in the config store, not in a default.'
+          )
+        "
+      />
     </p>
 
     <!-- THE FOOT-GUN, named in the operator's own language: okf_only over
@@ -107,6 +148,14 @@
     <details v-if="posture && posture.serving_graphs && posture.serving_graphs.length" class="okf-retrieval__serving">
       <summary class="okf-retrieval__summary">
         {{ translate('okf.retrieval.servingList', 'Serving graphs') }} ({{ posture.serving_graphs.length }})
+        <DsInfoTip
+          :text="
+            translate(
+              'okf.retrieval.tip.servingList',
+              'The exact graphs answering queries for your scopes right now — repository, subject area and graph name. What this list shows is what your questions can cite.'
+            )
+          "
+        />
       </summary>
       <ul class="okf-retrieval__serving-list">
         <li v-for="g in posture.serving_graphs" :key="g.repo_id" class="okf-retrieval__serving-item">
@@ -120,7 +169,18 @@
     <!-- ADMIN CONTROLS: the mode selector + the advanced caps. Hidden
          entirely for a non-admin (no dead affordance). -->
     <div v-if="canEdit && posture" class="okf-retrieval__controls">
-      <DsFormGroup :label="translate('okf.retrieval.modeLabel', 'Mode')" input-id="okf-retrieval-mode">
+      <DsFormGroup input-id="okf-retrieval-mode">
+        <template #label>
+          {{ translate('okf.retrieval.modeLabel', 'Mode') }}
+          <DsInfoTip
+            :text="
+              translate(
+                'okf.retrieval.tip.mode',
+                'The governance posture for every query: legacy ignores OKF graphs, okf_only answers only from them, hybrid grounds in OKF first and lets free-form context still contribute. The change is global and live within about 30 seconds.'
+              )
+            "
+          />
+        </template>
         <DsSelect id="okf-retrieval-mode" v-model="draftMode" size="sm" :disabled="busy">
           <option v-for="m in modes" :key="m" :value="m">
             {{ translate('okf.retrieval.mode.' + m, m) }}
@@ -134,14 +194,21 @@
       <details class="okf-retrieval__advanced">
         <summary class="okf-retrieval__summary">
           {{ translate('okf.retrieval.advanced', 'Advanced limits') }}
+          <DsInfoTip
+            :text="
+              translate(
+                'okf.retrieval.tip.advanced',
+                'The fan-out caps of retrieval — how widely each question searches the graphs. Higher caps find more but answer slower; each field shows the range the server allows.'
+              )
+            "
+          />
         </summary>
         <div class="okf-retrieval__limits">
-          <DsFormGroup
-            v-for="field in limitFields"
-            :key="field.key"
-            :label="translate('okf.retrieval.limit.' + field.key, field.key)"
-            :input-id="'okf-retrieval-' + field.key"
-          >
+          <DsFormGroup v-for="field in limitFields" :key="field.key" :input-id="'okf-retrieval-' + field.key">
+            <template #label>
+              {{ translate('okf.retrieval.limit.' + field.key, field.key) }}
+              <DsInfoTip :text="limitTipText(field)" />
+            </template>
             <DsInput
               :id="'okf-retrieval-' + field.key"
               v-model="draftLimits[field.key]"
@@ -174,9 +241,25 @@
         >
           {{ translate('okf.retrieval.save', 'Save') }}
         </DsButton>
+        <DsInfoTip
+          :text="
+            translate(
+              'okf.retrieval.tip.save',
+              'Applies only the fields you changed, after a before\u2192after confirmation. The change is global and takes effect within about 30 seconds — the card then re-reads the server and shows its truth, never a guess.'
+            )
+          "
+        />
         <DsButton variant="ghost" small :disabled="busy || !hasChanges" @click="resetDraft">
           {{ translate('okf.retrieval.revert', 'Revert') }}
         </DsButton>
+        <DsInfoTip
+          :text="
+            translate(
+              'okf.retrieval.tip.revert',
+              'Discards your draft values and restores what the server last reported. Nothing is sent.'
+            )
+          "
+        />
       </div>
       <p v-if="saveError" class="okf-retrieval__error" role="alert">{{ saveError }}</p>
     </div>
@@ -185,6 +268,14 @@
     <details v-if="canEdit" class="okf-retrieval__audit">
       <summary class="okf-retrieval__summary">
         {{ translate('okf.retrieval.audit', 'Change history') }}
+        <DsInfoTip
+          :text="
+            translate(
+              'okf.retrieval.tip.audit',
+              'Who changed the global posture, when, and what moved — one trail across all admins, read from the server\u2019s audit log.'
+            )
+          "
+        />
       </summary>
       <p v-if="auditLoading" class="okf-retrieval__meta">
         {{ translate('okf.retrieval.auditLoading', 'Loading history…') }}
@@ -238,6 +329,7 @@
 import { mapGetters } from 'vuex';
 import translateMixin from '../../mixins/translateMixin';
 import DsButton from '../ds/Button.vue';
+import DsInfoTip from '../ds/InfoTip.vue';
 import DsDialog from '../ds/Dialog.vue';
 import DsFormGroup from '../ds/FormGroup.vue';
 import DsInput from '../ds/Input.vue';
@@ -256,6 +348,21 @@ const LIMIT_FIELDS = [
   { key: 'candidate_cap_global', min: 1, max: 1000 }
 ];
 
+/** EN fallbacks for the per-limit tips — the locale key okf.retrieval.tip.<key>
+ *  carries the translated copy (the locale-presence test pins every locale). */
+const LIMIT_TIP_FALLBACKS = {
+  max_fanout_graphs:
+    'How many OKF graphs a single question may search at once. More graphs means broader grounding but slower answers and more load on the model services.',
+  spine_max_hops:
+    'How many relationship hops the retrieval may walk along a graph\u2019s curated topic spine. More hops pull in more distant — and possibly less relevant — content.',
+  extracted_hop_cap:
+    'The cap on hops through extracted links — connections mined from the content rather than the curated spine. It keeps exploratory walks from fanning out without bound.',
+  candidate_cap_per_graph:
+    'The most candidate passages one graph may contribute per question. It stops a single dominant graph from crowding out the others.',
+  candidate_cap_global:
+    'The total candidate passages across all graphs per question, before reranking picks the final few. This is the main lever on answer latency.'
+};
+
 /**
  * The server's reason for a refusal, read from the envelope httpService
  * actually rejects with: `{ status, statusText, data, message }` — there is
@@ -272,7 +379,7 @@ function refusalReason(err) {
 
 export default {
   name: 'OkfRetrievalCard',
-  components: { DsButton, DsDialog, DsFormGroup, DsInput, DsPill, DsSelect },
+  components: { DsButton, DsDialog, DsFormGroup, DsInfoTip, DsInput, DsPill, DsSelect },
   mixins: [translateMixin],
   props: {
     /** The test handle for the Playwright surface. */
@@ -410,6 +517,11 @@ export default {
     this.onRefresh();
   },
   methods: {
+    /** The tip text for ONE limit field — the per-field key with the EN copy
+     *  as the fallback (a dynamic key cannot carry an inline literal). */
+    limitTipText(field) {
+      return this.translate('okf.retrieval.tip.' + field.key, LIMIT_TIP_FALLBACKS[field.key] || '');
+    },
     /**
      * The draft value for ONE limit field, or null when the operator has
      * left it in a state the server would refuse (empty, non-numeric, or

@@ -47,11 +47,20 @@ def _lane_config_error(path: str, exc: OSError, knob: str | None) -> LaneConfigE
     """The typed config error for one failed lane claim: names the path and
     the errno, chains the OS error as the cause, and carries the knob the
     caller names (``None`` for a host-side failure no knob can fix). The
-    reason falls back to ``os.strerror`` when the OS error carries none —
-    the operator-facing message never reads “None” where the cause should
-    be."""
-    reason = exc.strerror or os.strerror(exc.errno)
-    return LaneConfigError(f"the admission lane lock path is unusable: {path}: [Errno {exc.errno}] {reason}", knob)
+    reason falls back to ``os.strerror`` when the OS error carries none,
+    and an OS error with no errno at all degrades to a detail line instead
+    of raising — the operator-facing text never reads “None” where the
+    cause should be. The full message (path included) is the server log's
+    diagnosis; ``reason`` is the errno-class detail the HTTP body carries,
+    without the path."""
+    if exc.errno is None:
+        reason = exc.strerror or "the OS reported no error detail"
+        label = reason
+    else:
+        reason = exc.strerror or os.strerror(exc.errno)
+        label = f"[Errno {exc.errno}] {reason}"
+    message = f"the admission lane lock path is unusable: {path}: {label}"
+    return LaneConfigError(message, knob, label)
 
 
 class _SlotClaim:
@@ -123,7 +132,10 @@ class AdmissionLane:
         a configuration defect is never answered as saturation. Only the
         flock ``EWOULDBLOCK``/``EAGAIN`` contention refusal and the
         transient ``EINTR`` interruption return ``None``, the busy signal
-        ``acquire`` answers with :class:`LaneBusyError`.
+        ``acquire`` answers with :class:`LaneBusyError`. The ``EINTR`` arm
+        is belt-and-braces: PEP 475 already auto-retries an interrupted
+        syscall when the signal handler returns, and the arm exists so a
+        delivered signal can never surface as a configuration diagnosis.
         """
         path = self._slot_path(index)
         flags = os.O_WRONLY | os.O_CREAT

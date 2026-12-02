@@ -39,12 +39,16 @@ class LaneConfigError(RuntimeError):
     ``knob`` names the configuration surface the defect lives under, when
     one exists (the lock-path knob for an ``os.open`` failure). A host-side
     lock failure of another class carries none — the surface must not send
-    the operator to a knob that cannot fix it.
+    the operator to a knob that cannot fix it. ``reason`` is the errno-class
+    detail the HTTP body carries INSTEAD of the full message: the message
+    names the absolute lock path (the server log's diagnosis), the body
+    must not leak it to the caller.
     """
 
-    def __init__(self, message: str, knob: str | None = None) -> None:
+    def __init__(self, message: str, knob: str | None = None, reason: str = "") -> None:
         super().__init__(message)
         self.knob = knob
+        self.reason = reason
 
 
 class Lane(Protocol):

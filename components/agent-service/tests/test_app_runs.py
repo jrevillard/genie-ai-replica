@@ -137,9 +137,11 @@ def test_a_saturated_lane_answers_429_before_any_stream_byte(tmp_path, monkeypat
 def test_a_lane_refusal_is_transient_the_drained_lane_admits_the_next_run(tmp_path, monkeypatch):
     """The busy answer is “busy NOW, retry”: once the holder drains, the
     same surface admits the successor run — the refusal never latches
-    (#2181)."""
+    (#2181). The holder is the app's OWN lane object (the lane= injection),
+    so the refusal is a property of the admission, not of a same-path
+    coincidence between two lane instances."""
     lane = AdmissionLane(1, str(tmp_path / "lane.lock"))
-    monkeypatch.setattr(app_module, "_RUNTIME", _runtime(ScriptedLoopModel(multihop_turns()), tmp_path))
+    monkeypatch.setattr(app_module, "_RUNTIME", _runtime(ScriptedLoopModel(multihop_turns()), tmp_path, lane=lane))
 
     async def scenario():
         with TestClient(app_module.app) as client:
@@ -161,8 +163,8 @@ def test_a_lane_refusal_is_transient_the_drained_lane_admits_the_next_run(tmp_pa
 def test_an_unusable_lane_lock_path_answers_503_naming_the_knob(tmp_path, monkeypatch):
     """A lock path the OS refuses to open (the parent directory is missing)
     is a CONFIG refusal, never saturation: the surface answers the defined
-    503, naming the knob and the path — the operator chases the path, not
-    ghost load (#2278)."""
+    503 naming the knob and the errno class — and never the absolute path,
+    which stays in the server log (#2278, second review round)."""
     broken_lane = AdmissionLane(1, str(tmp_path / "no-such-dir" / "lane.lock"))
     monkeypatch.setattr(
         app_module, "_RUNTIME", _runtime(ScriptedLoopModel(multihop_turns()), tmp_path, lane=broken_lane)
@@ -176,7 +178,8 @@ def test_an_unusable_lane_lock_path_answers_503_naming_the_knob(tmp_path, monkey
     body = response.json()
     assert body["error"] == "lane_configuration_error"
     assert body["knob"] == "AGENT_LANE_LOCK_PATH"
-    assert "no-such-dir/lane.lock" in body["message"]
+    assert "Errno 2" in body["message"]
+    assert "no-such-dir" not in body["message"]
 
 
 def test_a_lane_lock_failure_that_is_not_a_path_defect_names_no_knob(tmp_path, monkeypatch):
@@ -201,6 +204,7 @@ def test_a_lane_lock_failure_that_is_not_a_path_defect_names_no_knob(tmp_path, m
     assert body["error"] == "lane_configuration_error"
     assert body["knob"] is None
     assert "No record locks available" in body["message"]
+    assert str(tmp_path) not in body["message"]
 
 
 def test_unconfigured_knobs_answer_503_naming_every_missing_knob(monkeypatch):

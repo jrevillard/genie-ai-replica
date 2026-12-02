@@ -287,6 +287,28 @@ def test_a_config_error_message_never_carries_a_none_reason(lane_dir, monkeypatc
     asyncio.run(scenario())
 
 
+def test_an_os_error_without_an_errno_still_raises_the_typed_error(lane_dir, monkeypatch):
+    """An OSError carrying neither errno nor strerror must still surface as
+    the typed config error — never as the TypeError a bare os.strerror(None)
+    would raise through the fallback (#2278 review, second flag)."""
+    import fcntl
+
+    def refuse(fd, flags):
+        raise OSError()
+
+    monkeypatch.setattr(fcntl, "flock", refuse)
+    lane = AdmissionLane(1, lane_dir)
+
+    async def scenario():
+        with pytest.raises(LaneConfigError) as excinfo:
+            async with lane.acquire():
+                pass  # never reached
+        assert "None" not in str(excinfo.value)
+        assert "no error detail" in str(excinfo.value)
+
+    asyncio.run(scenario())
+
+
 def test_lane_rejects_a_zero_slot_configuration():
     with pytest.raises(ValueError):
         AdmissionLane(0, "/tmp/whatever")

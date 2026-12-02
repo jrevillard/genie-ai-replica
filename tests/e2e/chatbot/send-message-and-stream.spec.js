@@ -105,10 +105,12 @@ const FRENCH_WORD_PATTERN = new RegExp(`\\b(${FRENCH_ONLY_WORDS.join('|')})\\b`,
 const CONTEXT_OPTIONS = { ignoreHTTPSErrors: true, bypassCSP: true };
 
 test.describe('Chatbot message sending and SSE streaming', () => {
-  // The beforeEach logs in through the browser and navigates — the
-  // budget is the login's own ceiling, derived once beside loginViaUI
-  // (#1798).
-  test.describe.configure({ timeout: LOGIN_BUDGET_TIMEOUT_MS });
+  // The per-test ceiling composes the beforeEach's login-and-navigate
+  // budget (the login's own ceiling, derived once beside loginViaUI,
+  // #1798) with the answer wait the tests carry: the answer budget is
+  // unreachable under the login ceiling alone, and a test killed by its
+  // own timeout would misattribute the failure.
+  test.describe.configure({ timeout: LOGIN_BUDGET_TIMEOUT_MS + ANSWER_BUDGET_MS });
 
   let page;
   let context;
@@ -227,7 +229,7 @@ test.describe('Chatbot message sending and SSE streaming — the French answer',
     await skipUnlessVenue(test, chatRetrievalCoversKnowledgeQuestions, knowledgeQuestionsClaimScopedReason)();
   });
 
-  test.describe.configure({ timeout: LOGIN_BUDGET_TIMEOUT_MS });
+  test.describe.configure({ timeout: LOGIN_BUDGET_TIMEOUT_MS + ANSWER_BUDGET_MS });
 
   let page;
   let context;

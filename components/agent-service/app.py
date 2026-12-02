@@ -689,14 +689,15 @@ async def runs(body: RunRequestBody):
         )
     except LaneConfigError as broken:
         # A lock-path failure is a CONFIG defect, never load (#2278): the
-        # honest answer names the path and the errno, and the knob the
-        # defect lives under when one exists (None for a host-side lock
-        # failure no knob can fix).
+        # honest answer names the errno class and the knob the defect lives
+        # under when one exists (None for a host-side lock failure no knob
+        # can fix). The absolute lock path stays in the server log — this
+        # warning line — never in the body the caller sees.
         logger.warning("run refused: %s", broken)
         return JSONResponse(
             {
                 "error": "lane_configuration_error",
-                "message": str(broken),
+                "message": broken.reason or str(broken),
                 "knob": broken.knob,
             },
             status_code=503,

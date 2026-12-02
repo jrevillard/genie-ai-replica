@@ -47,6 +47,7 @@ from agent.orchestrator import (
     build_preparer_factory,
 )
 from agent.registry import ToolDefinition
+from agent.runtimes import runtime_factory_from_env
 from agent.sources import DocumentToolSource, McpToolBinding, McpToolSource, WebSearchToolSource
 from agent.version_record import IMPLEMENTATION_VERSION
 from assembly import build_mcp_server_adapter, build_stateless_adapters, build_web_search_port, mcp_server_url_knob
@@ -309,6 +310,9 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
         concept_source=adapters.okf,
         memory_store=adapters.memory_store,
         legacy_graph_name=adapters.legacy_graph_name,
+        # The deployment's chosen runtime (AGENT_RUNTIME_ID) — resolved
+        # here so an unknown name refuses at boot, never mid-run.
+        runtime_factory=runtime_factory_from_env(env),
     )
 
 

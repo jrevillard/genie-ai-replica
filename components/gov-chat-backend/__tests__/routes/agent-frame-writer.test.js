@@ -2348,6 +2348,94 @@ describe('POST /api/queries/stream — the step projection (S5)', () => {
     });
   });
 
+  it('a substep rides the same frame carrying its owner and depth (the additive payload contract)', async () => {
+    // A runtime's INTERNAL machinery (a sub-agent's steps) reports through
+    // the SAME step kinds — the payload carries WHO ran it (`owner`) and
+    // HOW DEEP (`depth`). The frame copies both beside step/plan: the
+    // client can attribute the activity without a new frame type, and a
+    // top-level step (no owner in the payload) projects exactly as
+    // before — the existing frames are a frozen surface.
+    setupAgentQuery();
+    axios.post.mockResolvedValue({
+      status: 200,
+      headers: {},
+      data: seamStream([
+        envelope('run_started', { question: 'q' }, { seq: 0 }),
+        envelope(
+          'step_started',
+          { step: 'draft', plan: 'worker', owner: 'task:worker', depth: 1 },
+          { seq: 1 }
+        ),
+        envelope(
+          'step_finished',
+          { step: 'draft', status: 'finished', plan: 'worker', owner: 'task:worker', depth: 1 },
+          { seq: 2 }
+        ),
+        envelope('run_finished', { outcome: 'answered' }, { seq: 3 }),
+        { usage_record: USAGE_RECORD }
+      ])
+    });
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'hello' }],
+      context: { language: 'FR' }
+    });
+
+    const frames = parseSSEEvents(response.text).filter((f) => f.type === 'agent_activity');
+    expect(frames).toHaveLength(2);
+    expect(frames[0]).toEqual({
+      type: 'agent_activity',
+      version: 1,
+      status: 'started',
+      step: 'draft',
+      plan: 'worker',
+      owner: 'task:worker',
+      depth: 1
+    });
+    expect(frames[1]).toEqual({
+      type: 'agent_activity',
+      version: 1,
+      status: 'completed',
+      step: 'draft',
+      owner: 'task:worker',
+      depth: 1
+    });
+  });
+
+  it('a top-level step (no owner in the payload) projects without owner/depth (the frozen surface)', async () => {
+    setupAgentQuery();
+    axios.post.mockResolvedValue({
+      status: 200,
+      headers: {},
+      data: seamStream([
+        envelope('run_started', { question: 'q' }, { seq: 0 }),
+        envelope('step_started', { step: 'plan_queries', plan: 'extended_research' }, { seq: 1 }),
+        envelope('run_finished', { outcome: 'answered' }, { seq: 2 }),
+        { usage_record: USAGE_RECORD }
+      ])
+    });
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'hello' }],
+      context: { language: 'FR' }
+    });
+
+    const frames = parseSSEEvents(response.text).filter((f) => f.type === 'agent_activity');
+    expect(frames).toHaveLength(1);
+    // No `owner` key at all — `undefined` fields must not appear on the
+    // frame (the frozen projection: an absent field stays absent).
+    expect(frames[0]).toEqual({
+      type: 'agent_activity',
+      version: 1,
+      status: 'started',
+      step: 'plan_queries',
+      plan: 'extended_research'
+    });
+    expect('owner' in frames[0]).toBe(false);
+  });
+
   it('a skipped step reports completed + the reason (the frame status comes from the KIND)', async () => {
     setupAgentQuery();
     axios.post.mockResolvedValue({

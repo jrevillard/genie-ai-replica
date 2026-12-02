@@ -2270,6 +2270,32 @@ export default {
       }
     },
     dashboard: {
+      /* #2257 wave 1 — the tip vocabulary: every dashboard term carries its explanation. */
+      tipTitle:
+        'Todos los repositorios de conocimiento curados en un solo lugar. Cada tarjeta está en una columna del ciclo de vida — la columna indica si el repositorio ya puede servir respuestas.',
+      tipLifecycle:
+        'El siguiente paso del ciclo de vida de este repositorio: enviar a review, aprobar, publicar (crea una versión), ingerir (lo hace servir respuestas) o retirar (deja de servirlo).',
+      tipTestingLab:
+        'Comprueba si las preguntas del chat se enrutan a este repositorio y si su contenido puede responderlas — ejecútelo antes de la entrega.',
+      tipVersions:
+        'Cada instantánea congelada de este repositorio, con su paquete zip y si alcanzó el índice de búsqueda.',
+      tipExport:
+        'Descarga el repositorio como un paquete zip (temas, estructura, metadatos) para respaldo o traslado a otro sistema.',
+      tipUnpublish:
+        'Devuelve un repositorio publicado a review para correcciones. Deja de estar publicado; el zip y el historial de versiones se conservan.',
+      tipReingest: 'Reindexa solo los temas que fallaron; los temas ya consultables no se tocan.',
+      laneTip: {
+        draft:
+          'Los repositorios nuevos llegan aquí mientras sus archivos fuente se convierten en temas. Cada tarjeta muestra su anillo de salud (puntuación de orden 0–100), su número de temas y chips de progreso. Al terminar la construcción, la tarjeta pasa a review.',
+        in_review:
+          'Esperando a un revisor. Aprobar y luego publicar crea una versión congelada de los temas. Nada sirve respuestas desde esta columna.',
+        published:
+          'Hay una versión creada y su zip almacenado, pero aún no responde preguntas. Ingerir la mueve a la columna Ingerido.',
+        ingested:
+          'En vivo: las respuestas del chat leen y citan este repositorio. Un chip de reingestión actualiza su índice; un chip rojo de ingesta fallida significa que algunos temas aún no son citables — reingresar los fallidos reintenta solo esos.',
+        retracted:
+          'Fuera de servicio a propósito — ninguna pregunta lo alcanza. El historial y el zip se conservan; enviar a review inicia el ciclo de nuevo.'
+      },
       health: {
         ariaNone: 'Sin métricas',
         aria: 'Salud: {pct} por ciento, {n} conceptos'

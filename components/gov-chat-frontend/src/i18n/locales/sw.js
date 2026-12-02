@@ -3346,7 +3346,206 @@ export default {
         keyword: 'Keyword'
       }
     },
+    labGuide: {
+      title: 'Jinsi Lab ya Majaribio inavyofanya kazi',
+      intro:
+        'Lab ya Majaribio ni mzunguko wa urekebishaji kabla ya kuzindua: funga mteja-mkuu, endesha seti ya uelekezaji, soma uamuzi, rekebisha kichwa au lebo, kisha endesha tena. Sura hizi zinaeleza mpangilio, istilahi, na maana ya kila matokeo.',
+      close: 'Funga',
+      more: 'Nyaraka kamili: Lab ya Majaribio',
+      labels: {
+        do: 'Fanya hivi',
+        dont: 'Usifanye',
+        expect: 'Utakachotarajia'
+      },
+      chapters: {
+        workflow: {
+          title: 'Mpangilio wa mtiririko wa kazi',
+          intro:
+            'Lab ipo kwa ajili ya mzunguko wa urekebishaji: funga, endesha, soma, rekebisha, rudia — kabla ya corpus yoyote kuingizwa na kabla ya deployment kufunguliwa.',
+          d1: 'Funga kwanza muktadha wa tathmini (tab ya Contexts) uamuzi ukiwa unapasku kwenda kwa wigo wa mteja-mkuu fulani.',
+          d2: 'Endesha seti ya vichwa baada ya kila mabadiliko ya lebo au kichwa, na soma mashamba ya uamuzi — si tu kiwango cha mafanikio.',
+          d3: 'Rekebisha jambo moja kwa wakati — lebo, viwango-vikomo, au muktadha — ili kila mabadiliko ya uamuzi yawe na sababu moja.',
+          d4: 'Endesha tena SETI ileile baada ya mabadiliko ili ulinganishe jilio na jilio; historia inahifadhi yote mawili.',
+          x1: 'Usilinganishe runs za muktadha tofauti — run ya kuvuka muktadha hukataliwa au huwekwa alama kama jaribio.',
+          x2: 'Usisome kiwango cha mafanikio bila ulimwengu wake na taarifa yake ya uunganishaji.',
+          x3: 'Usirekebishe kwa safu ya corpus pekee — inafuatilia corpus iliyoingizwa, si vichwa vya uelekezaji.',
+          expect:
+            'Seti ndogo huendeshwa kwa sekunde hadi dakika chache; kipimo cha maendeleo kinahesabu maswali halisi. Runs Rudia za usanidi usiobadilika ni thabiti-kwa-bit.'
+        },
+        context: {
+          title: 'Muktadha wa tathmini — mteja-mkuu aliyekezwa baridi',
+          intro:
+            'Muktadha wa tathmini ni mteja-mkuu ALIYEKAZWA: picha iliyopewa jina ya uanachama wa vikundi na scopes, imetatuliwa mara moja na kamwe haitatuliwa tena kimya.',
+          d1: 'Unda muktadha kwenye tab ya Contexts kutoka scopes na marejeleo ya vikundi; hakiki inaonyesha hasa anachokeza.',
+          d2: 'Funga seti kwenye muktadha anapaswa kupima — uunganisho unataja mteja-mkuu ambao run unuwakilisha.',
+          d3: 'Onyesha upya muktadha repos zinapochapisha, kujiondoa, au kuchapisha tena; vinginevyo majina ya grafu yaliyokezwa hukuwa yaliyopitwa na wakati na carrier hukataliwa.',
+          d4: 'Superadmin anaweza kufunga muktadha wa KABLA-YA-INGESTION (repos zilizotangazwa, batch zero) na kurekebisha vichwa kabla corpus yoyote kufika.',
+          x1: 'Usitarajie muktadha kufuata mabadiliko ya uanachama ya moja-kwa-moja — yeye yamekazwa; onyesha upya kwa makusudi.',
+          x2: 'Usiondoe kizuizi cha kuvuka-muktadha bila kuzingatia — jaribio hurekodiwa na kamwe hulinganiki.',
+          x3: 'Usifunge seti kwenye muktadha ambao mwaitaji hawezi kuvuka repos zake.',
+          expect:
+            'Runs mbili zinafanana ukipima zikizwa seti na toleo za vichwa vikilingana — mashamba ya uamuzi yanayabainisha.'
+        },
+        pairing: {
+          title: 'Ngazi za pairing na uwezo wa kulinganishwa',
+          intro:
+            'Kila run unaonyesha kama anapima ile seti iliyotengenezwa kwake: ngazi ya pairing ni ok, unbound, experiment au blocked.',
+          d1: 'Soma kwanza mashamba ya uamuzi: inalinganishwa ndiyo/hapana, sababu za pairing, safu zilzoruka, na coverage ya pool.',
+          d2: 'Mkite "haulinganishwi" kama kipimo tofauti — carrier imekua, pool imepungua, au seti inayotolewa au vector za vichwa zimeleea.',
+          d3: 'Safu zilzoruka zinabeba sababu zao na huhesabiwa — run zenye kuruka kamwe hazilinganiki na zenye hakuna.',
+          d4: 'Ukataaji (blocked) haumbi run yoyote: carrier tupu, pool iliyopotea chini ya sakafu, au repo ya lengo ikosekana.',
+          x1: 'Usichanganye wastani wa runs zinaolinganishwa na zisizo.',
+          x2: '"Mpaka: haupimwi" si maana yake "mpaka umeshikilia" — null inamaanasha haupimwi kamwe.',
+          x3: 'Usionyeshe upya muktadha katikati ya ulinganisho; kuonyesha upya kunahamisha kipimo.',
+          expect:
+            'Namba za run inaolinganishwa zinaweza kulinganishwa na runs zinaolinganishwa nyingine za seti ileile — si chochotekingine.'
+        },
+        ragas: {
+          title: 'Utegemezi wa data wa benchmark ya RAGAS',
+          intro:
+            'Benchmark ya RAGAS inapima mfumo ULIOTOLEWA juu ya maudhui YALYOINGIZWA — majibu, utafutaji, na jaji huyapima.',
+          d1: 'Ingiza na kwanza weka mafuta; benchmark juu ya corpus tupu haibuni namba.',
+          d2: 'Katika deployment mpya kila swali huandika pool_evaporated na tiba yake — ndiyo kuruka kunafanya kazi, si kushindwa.',
+          d3: 'Tengeneza maswali kutoka repos za carrier; maswali kutoka repos nje ya carrier huwa yanaruka.',
+          d4: 'Soma sehemu ya coverage kando ya kila wastani — 0.87 juu ya 55 kati ya 100 ni namba nyingine.',
+          x1: 'Usiendeshe benchmarks juu ya corpus bado inakorodoka.',
+          x2: 'Usilinganishe runs za RAGAS kati ya usanidi tofauti wa huduma bila kuonyesha mabadiliko.',
+          x3: 'Usitreatie kujiepusha kama sifuri — haikupimwa kamwe.',
+          expect:
+            'Seti ya uelekezaji haihitaji corpus na inafanya kazi leo; benchmark ina maana mara maudhui yanapofika.'
+        },
+        superadmin: {
+          title: 'Uwezo wa superadmin pekee',
+          intro:
+            'Nguvu mbili ni za superadmin tu — wadhifa wa realm tools-admin au wildcard okf:*:*:admin — si kwa msimamizi wa repo kamwe.',
+          d1: 'Unda na onyesha upya muktadha wa tathmini kwa mteja-mkuu wowote; katalogi ni ya deployment nzima.',
+          d2: 'Funga muktadha kwenye repos bila maudhui yaliyoingizwa (urekebishaji wa vichwa kabla ya ingestion).',
+          d3: 'Rekodi jaribio la kuvuka-muktadha kwa makusudi (ruhusu + sababu) run ya kuvuka-muktadha inapohitajika kweli.',
+          d4: 'To na ondoa scopes za okf na vikwazo vya kila-repo kutoka paneli ya Access.',
+          x1: 'Usitarajie wasimamizi wa repo kuona tab ya Contexts — muktadha unaweza kutaja repo YOYOTE.',
+          x2: 'Usirekodi majaribio bila kuzingatia — matokeo yao kamwe hayalinganiki.',
+          x3: 'Usipanue muktadha zaidi ya mteja-mkuu unayemwakilisha.',
+          expect: 'Nguvu za superadmin ni za deployment nzima; yote mengine yanakatabika kwa repo.'
+        },
+        rerun: {
+          title: 'Kinachohitaji run tena ili kubaki linaolinganishwa',
+          intro:
+            'Uwezo wa kulinganishwa umeegemezwa kile kilichobadilika: mashamba ya uamuzi yanataja mleeo, na mabadiliko mengine YANAHITAJI run tena.',
+          d1: 'Endesha tena baada ya kujenga upya kichwa — runs za zamani zinaelezea vector ya zamani.',
+          d2: 'Endesha tena baada ya mabadiliko ya lebo — lebo zilizokatazwa huweka veto kila run.',
+          d3: 'Endesha tena baada ya mabadiliko ya viwango-vikomo au vipingamishi vya njia — run inahifadhi vipingamishi vilivyoiunda.',
+          d4: 'Endesha tena seti ileile kwa ulinganisho; tripwire inaonyesha mporomoko wa positives katika seti ileile.',
+          x1: 'Usiamini kiwango kilichopimwa kabla ya mabadiliko uliyoyafanya sasa hivi.',
+          x2: 'Usichanganye seti unapolinganisha — seti ileile, muktadha uleule.',
+          x3: 'Usisahau: mihutara ya corpus ina maana kwa kila ingestion — fanya upya uchunguzi baada ya kila re-ingestion.',
+          expect: 'Runs rudia za usanidi uleule ni thabiti-kwa-bit; tofauti yoyote ya uamuzi inataja mabadiliko halisi.'
+        }
+      }
+    },
     testingLab: {
+      guide: {
+        open: 'Jinsi Lab ya Majaribio inavyofanya kazi'
+      },
+      tips: {
+        contextPicker:
+          'Inataja muktadha wa tathmini (mteja-mkuu aliyekezwa baridi) ambao seti ijayo itatengenezwa kwake. Seti iliyotengenezwa kwa muktadha hupimwa kwa wigo wa mteja-mkuu huyo — si deployment nzima kamwe. Tupu = muktadha wazi.',
+        runTest:
+          'Swali moja dhidi ya kila kichwa katika deployment: alama za vichwa, uamuzi wa gate (Floor / Forbidden tags / Margin) na nani anashinda. Itumie kuhakiki uamuzi mmoja wa uelekezaji kabla ya kuendesha seti nzima.',
+        suiteName:
+          'Jina la kuonyesha la hiari kwa seti inayotengenezwa ijayo. Ufunguo wa seti unabaki utambulisho; jina ndilo jedwali la Saved-suites linaloonyesha.',
+        runSuite:
+          'Hupima kila swali la seti dhidi ya vichwa vinavyoshindana. Mashamba ya uamuzi (uwezo wa kulinganishwa, zilzoruka, coverage ya pool) husafiri na rekodi ya run — yasome kando ya kiwango cha mafanikio. Kujenga upya kichwa au kubadilisha lebo kunahalalisha ulinganisho wa runs za awali; endesha tena baada ya kila mabadiliko.',
+        counts:
+          'Ngapi maswali LLM huandika kwa kila darasa: positives za should-route, negatives za confusable, negatives za nasibu, meta-kelele za mfumo, na negatives za near-miss. Idadi kubwa zaidi = miito zaidi ya LLM na muda mrefu zaidi.',
+        manualKind:
+          'Swali lako lenyewe linafadhi nini: positive = inapaswa kuelekezwa hapa; madarasa ya negative = hayapaswi (near-miss, confusable, off-domain, meta).',
+        addQuery:
+          'Inaongeza swali lako kwenye seti ya sasa kama safu ya kudumu. Lime Shiriki katika kila run ijayo la seti hii.',
+        explainFailures:
+          'Miito MOJA ya modeli kwa kila safu iliyoshindwa ya run iliyopita: inapendekeza lebo zilizokatazwa zinazorekebisha mashindwa, zilizochujwa na guardrail. Inapatikana run ikiwa na negatives au positives zilizoshindwa.',
+        advisor:
+          'Advisor wa kina hubainisha simulasi kila mabadiliko ya lebo yaliyopendekezwa dhidi ya runs za hivi karibuni KABLA ya kuipendekeza — unaona athari iliyotabiriwa ya kiwango cha mafanikio. Kuomba = ujenzi-upya mmoja + run mmoja.',
+        revert:
+          'Inarejesha picha ya frontmatter iliyohifadhiwa wakati huu, kisha inatoa Rebuild & re-run. Kufuta ya mzunguko — kila hifadhi inapigwa picha upande wa server.',
+        addAll:
+          'Inaongeza lebo zote zilizopendekezwa zilizoidhinishwa na guardrail kwenye orodha ya makatazwa kwa hifadhi moja. Mapendekezo yaliyokataliwa yanaendelea kuonekana chini na sababu zao.',
+        rebuildRerun:
+          'Hujenga upya kichwa kutoka lebo zilizohifadhiwa (miito moja ya embed kwa kila shamba la lebo) na kuendesha tena swalileile. Hii ni bofya la mwisho la mzunguko wa urekebishaji — uamuzi baada yake unaonyesha lebo mpya.',
+        rebuildRerunSuite:
+          'Hujenga upya kichwa na kuendesha tena seti NZIMA, ili kiwango cha mafanikio kionyeshe mabadiliko ya lebo. TAHADHARI: ulinganisho wa runs za awali wa seti hii unahalalisha — historia inahifadhi yote mawili.',
+        advisorApply:
+          'Inatekeleza mabadiliko yote ya lebo yaliyochaguliwa kwa HIFADHI moja ya frontmatter, inajenga upya kichwa na kuendesha tena seti — mzunguko mzima wa advisor kwa bofya moja.',
+        load: 'Inavuta safu kamili za seti hii iliyohifadhiwa kama seti ya sasa. Seti ya vichwa inapakiwa hapa; seti ya RAGAS inapakiwa kwenye tab ya Benchmarks.'
+      },
+      outcome: {
+        reasonLabel: 'Kilichotokea',
+        actionLabel: 'Hatua inayofuata inayohitajika',
+        PAIRING_BLOCKED: {
+          reason:
+            'Run hii ilikataliwa: seti na carrier hawazungumzi kitu kimoja — repo inayopimwa haipo kwenye carrier, au zaidi ya nusu ya pool imepotea.',
+          action:
+            'Onyesha upya muktadha wa tathmini (tab ya Contexts), au tengeneza seti tena dhidi ya carrier kama ilivyo.'
+        },
+        CROSS_CONTEXT_BLOCKED: {
+          reason: 'Seti hii ilitengenezwa kwa muktadha wa tathmini tofauti na unaoipima run hii.',
+          action: 'Endesha seti kwenye muktadha iliotengenezwa kwake; superadmin anaweza kurekodi jaribio la makusudi.'
+        },
+        EVAL_CONTEXT_STALE: {
+          reason:
+            'Muktadha wa tathmini umekeza majina ya grafu zinazotolewa yasiyo ya sasa — repo imechapisha tena au imejiondoa baada ya picha.',
+          action:
+            'Onyesha upya muktadha wa tathmini (tab ya Contexts → Onyesha upya), kisha endesha tena. Uchapishaji unaoendelea husomeka hivi pia.'
+        },
+        CARRIER_NOT_TRAVERSABLE: {
+          reason:
+            'Mwaitaji huyu hawezi kuvuka repo yoyote inayotolewa ambayo muktadha wa tathmini unaitaja — run haitapima chochote mwaitaji huyu anachoweza kusoma.',
+          action: 'Funga seti kwenye muktadha ambao mwaitaji huyu anaweza kuvuka repos zake, au endesha bila muktadha.'
+        },
+        EMPTY_CARRIER: {
+          reason: 'Muktadha wa tathmini hautatui repo yoyote inayotolewa — hakuna cha kutolewa.',
+          action: 'Mpa muktadha repo iliyochapishwa na kukorodoka, kisha endesha tena.'
+        },
+        NO_GRAPH: {
+          reason: 'Repos zilizochaguliwa hazina grafu zilizoingizwa bado.',
+          action: 'Chapisha, subiri kukorodoka kikamilike, kisha endesha tena.'
+        },
+        POOL_EVAPORATED: {
+          reason:
+            'Hakuna kilichopimwa: corpus haijafika — repos za seti hii hazina maudhui yaliyoingizwa (pool_evaporated).',
+          action:
+            'Yatarajiwa kabla ya ingestion. Seti ya uelekezaji (tab ya Sets) haihitaji corpus na inafanya kazi tayari; benchmark ya RAGAS itapatikana mara maudhui yakiwa yameingizwa — ingiza, korodoka, endesha tena.'
+        },
+        NOTHING_MEASURED: {
+          reason: 'Hakuna swali lililopimwa — kila moja lilaruka kwa sababu repo yake haipo kwenye carrier.',
+          action: 'Onyesha upya au panua muktadha wa tathmini, kisha endesha tena.'
+        },
+        REPO_NOT_INGESTED: {
+          reason: 'Mchunguzi wa corpus hutafuta corpus ILIYOINGIZWA, na repo hii haipwa bado.',
+          action: 'Ingiza repo kwanza; mihutara ya vichwa hapo juu inabaki.'
+        },
+        SUITE_RUN_FAILED: {
+          reason: 'Run ya seti imeshindikana.',
+          action: 'Angalia kumbakumbu za huduma kwa sababu, kisha endesha seti tena.'
+        },
+        RUN_FAILED: {
+          reason: 'Run ya benchmark imeshindikana.',
+          action: 'Angalia kumbakumbu za huduma kwa sababu, kisha endesha benchmark tena.'
+        }
+      },
+      verdict: {
+        comparable: 'kipimo kinacholinganishwa',
+        notComparable: 'HAKILINGANISHWI',
+        skipped: 'zilzoruka: {n}',
+        poolCoverage: 'coverage ya pool: {pct}%'
+      },
+      pairing: {
+        unbound_suite: 'seti isiyofungwa — ilitengenezwa kabla ya muktadha (utambulisho tu)',
+        cross_context: 'run ya kuvuka-muktadha',
+        carrier_grew: 'carrier imekua — ina repos ambazo seti haikuwahi kuziona',
+        pool_not_in_carrier: 'sehemu ya pool ya seti haipo tena kwenye carrier',
+        repo_set_drift: 'seti inayotolewa imeleea tangu seti kutengenezwa',
+        head_version_drift: 'vector za vichwa zimehamia tangu seti kutengenezwa'
+      },
       title: 'Testing Lab',
       cta: 'Testing Lab',
       badge: {

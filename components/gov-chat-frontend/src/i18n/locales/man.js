@@ -3296,7 +3296,194 @@ export default {
         keyword: 'Keyword'
       }
     },
+    labGuide: {
+      title: 'Kōṃṃane an Testing Lab ewōr',
+      intro:
+        'Testing Lab ewōr an kōṃṃan ṃōñā kōjparmen ij lañōḷ ikijen kajjinjōk: kilōj juon principal, aōḷōñ_routing suite, kōmman jipañ, ṇabulhead ak ṇabul tag, im kōṃṃan baamle. Kapitel kōn kōṃṃan ṇa kōk kōṃṃan kōjjon ke kōjparman, kōṃṃan ṇa kōjmanit, im kōṃṃan kōjjoḷōk ilo juon aō ṇa result.',
+      close: 'Kōṃṃan kōjparman',
+      more: 'Kōṃṃan kōjjoḷōk: Testing Lab',
+      labels: {
+        do: 'Ṃōñā ṇa kōṃṃan',
+        dont: 'Kōj ṇa ṃōñā',
+        expect: 'Ṇa kōṃṃan'
+      },
+      chapters: {
+        workflow: {
+          title: 'Kōjparman kōn an kōṃṃan ṇa kōjjon',
+          intro:
+            'Testing Lab kajjinjōk kōjparmen: kilōj, aōḷōñ, kōmman, ṇabul, ṃōñā — kin ṇa korpus juon ingestion im kin ṇa deployment ṇa itukot.',
+          d1: 'Kilōj an evaluation context (Contexts tab) loe oktak ṇa kōjparman an result ṇa kōjparman ṇa scope an juon principal.',
+          d2: 'Aōḷōñ head suite ṃoktaoko tag ak head kōṃṃan ṇa ṃōñā, im kōmman jipañ an verdict fields — kōṃṃan pass rate kein.',
+          d3: 'Ṇabul juon ṃōñā ilo wa ke juon — tag, thresholds ak context — kōjparman juon verdict kōṃṃan juon jipañ.',
+          d4: 'Aōḷōñ SAME suite baamle ṃōñā kōjparman ṇa kōjparman; run history ṇa kōjparman kōṃṃan ṃōñā.',
+          x1: 'Kōj ṇa kōjparman runs kein kōn contexts kōttar — cross-context run ṇa kōjparman ak ṇa experiment.',
+          x2: 'Kōj ṇa kōmman pass rate nāṇnij universe im pairing statement an.',
+          x3: 'Kōj ṇa ṇabul kōn corpus column — āne probe ingested corpus, ṇa routing heads.',
+          expect:
+            'Suite kōjjabōk aōḷōñ ilo seconds ak minutes; progress bar ṇa kōjjoḷōk questions ṇa ṃōñā. Rerun kōṃṃan config kōjjabōk ṃōñā bit-stable.'
+        },
+        context: {
+          title: 'Evaluation contexts — principal kōṃṃan ṇa frozen',
+          intro:
+            'Evaluation context ewōr principal frozen: snapshot kōṃṃan ṇa memberships im scopes, resolved juon wa im ṇa kōj kōṃṃan resolve baamle.',
+          d1: 'Ṃōñā context ilo Contexts tab kōn scopes im group references; preview ṇa kōṃṃan kajjinjōk an freeze.',
+          d2: 'Kilōj suite ak context an kōṃṃan measure — binding ṇa kōjparman principal an run.',
+          d3: 'Refresh context repos kōṃṃan publish, retract ak republish; frozen graph names kōṃṃan stale im carrier kōjparman refused.',
+          d4: 'Superadmin ṇa kilōj PRE-INGESTION context (declared repos, zero batches) im ṇabul heads kin ṇa korpus juon.',
+          x1: 'Kōj ṇa expect context follow live membership changes — frozen; refresh deliberate.',
+          x2: 'Kōj ṇa lift cross-context block casual — experiment recorded ṇa comparable.',
+          x3: 'Kōj ṇa bind suite context caller ṇa kōj traverse repos.',
+          expect: 'Runs comparable loe measured set im head versions match — verdict fields ṇa.'
+        },
+        pairing: {
+          title: 'Pairing tiers im comparability',
+          intro:
+            'Run juon juon ṇa kōjparman suite measure kōṃṃan minted: pairing tier ok, unbound, experiment ak blocked.',
+          d1: 'Kōmman verdict fields an kōjparman: comparable yes/no, pairing reasons, skipped rows im pool coverage.',
+          d2: 'Ṇa "not comparable" measurement kōttar — carrier grew, pool shrank, serving set ak head vectors drifted.',
+          d3: 'Skipped rows ṇa reason im counted — run kōṃṃan skips ṇa kōj kōṃṃan comparable kōn run kōṃṃan skips.',
+          d4: 'Refusal (blocked) kōṃṃan run: carrier empty, pool evaporated below floor, subject repo ṇa kōj.',
+          x1: 'Kōj ṇa average comparable runs kōṃṃan not comparable.',
+          x2: '"Boundary: not measured" ṇa kōj "boundary held" — null ṇa never measured.',
+          x3: 'Kōj ṇa refresh context mid-comparison; refresh moves measurement.',
+          expect: 'Comparable run numbers ṇa comparable with other comparable runs same suite — nothing else.'
+        },
+        ragas: {
+          title: 'RAGAS benchmark an kōṃṃan data',
+          intro:
+            'RAGAS benchmark ṇa kōjparman SERVED system kōn INGESTED content — answers, retrieval im judge ṇa kōjparman score.',
+          d1: 'Ingest im drain kōjparman; benchmark kōn empty corpus ṇa kōj ṇa kōṃṃan numbers.',
+          d2: 'Deployment fresh juon, question juon juon ṇa pool_evaporated im remedy — skip kōṃṃan failure.',
+          d3: 'Generate questions kōn carrier repos; questions kōn repos kōttar carrier ṇa skipped.',
+          d4: 'Kōmman coverage fraction kōn mean juon juon — 0.87 kōn 55 kōn 100 ṇa kōttar number.',
+          x1: 'Kōj ṇa run benchmarks corpus still draining.',
+          x2: 'Kōj ṇa compare RAGAS runs serving configs ṇa flag change.',
+          x3: 'Kōj ṇa treat abstention zero — never judged.',
+          expect: 'Routing suite ṇa kōj corpus im runs today; benchmark meaningful kin content lands.'
+        },
+        superadmin: {
+          title: 'Superadmin-only powers',
+          intro: 'Ṃōñā powers ṇa superadmin — tools-admin realm role ak okf:*:*:admin wildcard — ṇa kōj repo admin.',
+          d1: 'Ṃōñā im refresh evaluation contexts kōn principal juon juon; catalogue deployment-wide.',
+          d2: 'Kilōj contexts repos kōṃṃan ingested content (pre-ingestion head tuning).',
+          d3: 'Record cross-context experiment deliberate (allow + reason) loe cross-context run ṇa kōṃṃan.',
+          d4: undefined,
+          x1: 'Kōj ṇa repo admins ṇa kōmman Contexts tab — context ṇa name ANY repo.',
+          x2: 'Kōj ṇa record experiments casual — results ṇa comparable.',
+          x3: 'Kōj ṇa widen context principal an.',
+          expect: 'Superadmin powers deployment-wide; kōttar repo-scoped.'
+        },
+        rerun: {
+          title: 'Ṇa ṇa rerun kōjparman comparable',
+          intro: 'Comparability ṇa kōṃṃan changed: verdict fields ṇa drift, im changes kōṃṃan REQUIRE rerun.',
+          d1: 'Rerun kin rebuild head — old runs ṇa old vector.',
+          d2: 'Rerun kin tag changes — forbidden tags veto juon wa.',
+          d3: 'Rerun kin threshold ak route-knob changes — run ṇa knobs an.',
+          d4: 'Rerun same suite ṇa comparison; tripwire ṇa same-suite positive drop.',
+          x1: 'Kōj ṇa trust pass rate measured kin change.',
+          x2: 'Kōj ṇa mix suites comparison — same suite, same context.',
+          x3: 'Kōj ṇa forget corpus probe verdicts per-ingest — re-probe kin re-ingest.',
+          expect: 'Rerun same config bit-stable; verdict ṇa kōttar ṇa real change.'
+        }
+      }
+    },
     testingLab: {
+      guide: {
+        open: 'Kōṃṃan an Testing Lab ewōr'
+      },
+      tips: {
+        contextPicker:
+          'Names evaluation context (frozen principal) next suite minted for. Suite minted for context measured over that principal scope — never whole deployment. Empty = open context.',
+        runTest:
+          'Question juon ṇa kōṃṃan head juon juon deployment: head scores, gate verdict (Floor / Forbidden tags / Margin) im ṇa win. Ṇa kōṃṃan check juon routing decision kin suite ṇa run.',
+        suiteName: 'Optional display name ṇa suite ṇa generate. Suite key ṇa identity; name ṇa Saved-suites table.',
+        runSuite:
+          'Ṇa score every suite question kōṃṃan competing heads. Verdict fields (comparability, skips, pool coverage) ṇa run record — kōmman pass rate. Rebuild head ak tag changes ṇa kōṃṃan previous comparisons; rerun kin change juon juon.',
+        counts:
+          'Ṇa questions LLM writes per class: should-route positives, confusable negatives, random negatives, meta noise im near-miss negatives. Bigger counts ṇa kōṃṃan LLM calls im time.',
+        manualKind:
+          'Question ṇa kōṃṃan: positive = ṇa route here; negative classes = ṇa (near-miss, confusable, off-domain, meta).',
+        addQuery: 'Adds question ak current suite permanent row. Runs kin suite ṇa kōṃṃan.',
+        explainFailures:
+          'ONE model call per failing row last run: proposes forbidden tags fix failures, guardrail screened. Available loe run failing negatives ak positives.',
+        advisor:
+          'Comprehensive advisor simulates proposed tag changes ṇa recent runs BEFORE recommend — predicted pass-rate effect. Apply = rebuild + run.',
+        revert:
+          'Restores frontmatter snapshot saved timestamp, ṇa offers Rebuild & re-run. Cycle undo — save ṇa snapshot server-side.',
+        addAll:
+          'Adds guardrail-approved suggested tags forbidden list one save. Rejected proposals visible below reason.',
+        rebuildRerun:
+          'Rebuilds head stored tags (embed call per tag field) im re-runs same query. Fix loop last click — verdict reflects new tags.',
+        rebuildRerunSuite:
+          'Rebuilds head im re-runs WHOLE suite — pass rate reflects tag changes. WARNING: previous comparisons invalidated — history keeps both.',
+        advisorApply:
+          'Applies selected tag changes ONE frontmatter save, rebuilds head, re-runs suite — advisor cycle one click.',
+        load: 'Pulls saved suite full rows current suite. Head suite loads here; RAGAS suite Benchmarks tab.'
+      },
+      outcome: {
+        reasonLabel: 'Ṇa kōṃṃan',
+        actionLabel: 'Next action ṇa kōjparman',
+        PAIRING_BLOCKED: {
+          reason: 'Run ṇa refused: suite im carrier ṇa kōṃṃan — repo under test ṇa kōj carrier, ak pool ṇa kōj.',
+          action: 'Refresh evaluation context (Contexts tab), ak re-mint suite kōn carrier eṇṇō.'
+        },
+        CROSS_CONTEXT_BLOCKED: {
+          reason: 'Suite ṇa minted kōn evaluation context kōttar run ṇa measure.',
+          action: 'Run suite kōn context minted; superadmin ṇa record deliberate experiment.'
+        },
+        EVAL_CONTEXT_STALE: {
+          reason:
+            'Evaluation context frozen serving graph names ṇa kōj current — repo republish ak retract kin snapshot.',
+          action: 'Refresh evaluation context (Contexts tab → Refresh), im rerun. Publish ṇa kōṃṃan eṇṇō.'
+        },
+        CARRIER_NOT_TRAVERSABLE: {
+          reason: 'Caller ṇa kōj traverse serving repos ṇa context names — run ṇa measure nothing caller ṇa kōj read.',
+          action: 'Kilōj suite context caller ṇa traverse repos, ak run kōṃṃan context.'
+        },
+        EMPTY_CARRIER: {
+          reason: 'Evaluation context ṇa resolve serving repos — ṇa kōj serve.',
+          action: 'Neha context repo published im drained, im rerun.'
+        },
+        NO_GRAPH: {
+          reason: 'Selected repos ṇa kōj ingested graphs.',
+          action: 'Publish, wait drain, im rerun.'
+        },
+        POOL_EVAPORATED: {
+          reason: 'Ṇa kōṃṃan measured: corpus ṇa kōj fika — repos suite ṇa kōj ingested content (pool_evaporated).',
+          action:
+            'Expected kin ingest. Routing suite (Sets tab) ṇa kōj corpus im ṇa run; RAGAS benchmark ṇa available kin content ingest — ingest, drain, rerun.'
+        },
+        NOTHING_MEASURED: {
+          reason: 'Ṇa questions measured — juon juon skipped repo ṇa kōj carrier.',
+          action: 'Refresh ak widen evaluation context, im rerun.'
+        },
+        REPO_NOT_INGESTED: {
+          reason: 'Corpus probe ṇa kōj INGESTED corpus, repo ṇa kōj.',
+          action: 'Ingest repo kōjparman; head verdicts ṇa kōṃṃan.'
+        },
+        SUITE_RUN_FAILED: {
+          reason: 'Suite run ṇa failed.',
+          action: 'Kōmman service logs ṇa cause, im rerun suite.'
+        },
+        RUN_FAILED: {
+          reason: 'Benchmark run ṇa failed.',
+          action: 'Kōmman service logs ṇa cause, im rerun benchmark.'
+        }
+      },
+      verdict: {
+        comparable: 'measurement comparable',
+        notComparable: 'ṆA comparable',
+        skipped: 'skipped: {n}',
+        poolCoverage: 'pool coverage: {pct}%'
+      },
+      pairing: {
+        unbound_suite: 'suite unbound — minted kin contexts (diagnostic)',
+        cross_context: 'run cross-context',
+        carrier_grew: 'carrier grew — repos suite ṇa kōj kōmman',
+        pool_not_in_carrier: 'pool suite ṇa kōj carrier',
+        repo_set_drift: 'serving set drifted kin suite minted',
+        head_version_drift: 'head vectors moved kin suite minted'
+      },
       title: 'Testing Lab',
       cta: 'Testing Lab',
       badge: {

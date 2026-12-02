@@ -169,3 +169,13 @@ their mutation evidence:
   (M6: bare `raise` reproduces exactly the langchain-core AttributeError
   the carrier exists for), the approval interrupt (M5), the budget gates
   (M7), the history order (M4b), the evidence-bytes invariant.
+
+## Status addendum (session 3, venue re-run) — parity holds with verbatim schemas
+
+The venue matrix re-ran after the schema fix (the declared function
+dicts now reach the real endpoint verbatim): dispatch AND approval rows
+EXERCISED and green across all three runtimes — the granite model
+tool-calls through the faithful schema exactly as it did through the
+degraded one, and the pre-execution pause is unchanged. Suites: spike
+16/16, core 1305/1305 (the dispatcher's read-only `registry` property
+is additive).

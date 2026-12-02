@@ -92,7 +92,7 @@ def tool_definitions(requests):
     """The sorted tool-name list the harness fed the model per request —
     a harness that leaks its own surface (filesystem, sub-agents) beside
     the declared set diverges here."""
-    return tuple(sorted(t["function"]["name"] for t in requests[0]["tools"]))
+    return tuple(sorted(t["function"]["name"] for t in requests[0]["tool_definitions"]))
 
 
 def test_the_three_runtimes_produce_the_same_event_stream_on_a_multihop_run():

@@ -33,16 +33,17 @@ for entry in (str(SERVICE_ROOT), str(SERVICE_ROOT / "tests")):
 
 import deep_agents_driver  # noqa: E402
 import pydantic_ai_driver  # noqa: E402
+from conftest import run_budget  # noqa: E402
+
 from agent.budget import RunBudgetMonitor  # noqa: E402
-from agent.loop import AgentLoop  # noqa: E402
 from agent.cancellation import CancellationToken  # noqa: E402
 from agent.dispatcher import ToolDispatcher  # noqa: E402
 from agent.events import EventEmitter  # noqa: E402
+from agent.loop import AgentLoop  # noqa: E402
 from agent.registry import ToolDefinition, ToolRegistry  # noqa: E402
 from agent.runtime import BoundedModelClient, RunInputs  # noqa: E402
 from capabilities.adapters.httpx import HttpxTransport  # noqa: E402
 from capabilities.adapters.vllm import VllmModelClient  # noqa: E402
-from conftest import run_budget  # noqa: E402
 from noagent.config import NoAgentConfig  # noqa: E402
 
 INSTRUCTION = (

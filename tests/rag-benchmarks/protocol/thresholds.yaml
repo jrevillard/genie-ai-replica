@@ -127,6 +127,14 @@ dimensions:
         ungrounded_or_partial_rate:
           operator: "<="
           threshold: 0.80
+    enforcement: externally-enforced
+    enforced_by: >-
+      the campaign's judged attribution pass over each leg's capture (the
+      judge layer — content-blind, source identities only; the rationale's
+      method note carries its record): the protocol package carries no judged
+      surface, so this bound is never mechanically applied in-package — the
+      E02 report records it not_measurable on every leg. Stated explicitly
+      rather than silently.
     absent_reason: null
     rationale: >-
       signed by the operator's consolidated signature of 2026-11-24 (issue

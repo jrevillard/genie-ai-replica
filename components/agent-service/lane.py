@@ -116,11 +116,12 @@ class AdmissionLane:
         (the dataprep lane's hardening, kept verbatim).
 
         The failure classes stay apart (#2278): an ``os.open`` failure, and
-        a ``flock`` failure of any errno other than the contention pair,
-        raise the typed :class:`LaneConfigError` naming the path and the
-        errno — a configuration defect is never answered as saturation.
-        Only the flock ``EWOULDBLOCK``/``EAGAIN`` refusal returns ``None``,
-        the busy signal ``acquire`` answers with :class:`LaneBusyError`.
+        a ``flock`` failure of any errno other than the busy pair, raise
+        the typed :class:`LaneConfigError` naming the path and the errno —
+        a configuration defect is never answered as saturation. Only the
+        flock ``EWOULDBLOCK``/``EAGAIN`` contention refusal and the
+        transient ``EINTR`` interruption return ``None``, the busy signal
+        ``acquire`` answers with :class:`LaneBusyError`.
         """
         path = self._slot_path(index)
         flags = os.O_WRONLY | os.O_CREAT

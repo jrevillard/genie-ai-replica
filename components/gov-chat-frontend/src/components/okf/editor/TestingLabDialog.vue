@@ -313,6 +313,14 @@
               <DsButton variant="secondary" small :disabled="busy !== null || explainLoading" @click="onExplainClaim">
                 {{ translate('okf.testingLab.teach.explain', 'Explain & suggest') }}
               </DsButton>
+              <DsInfoTip
+                :text="
+                  translate(
+                    'okf.testingLab.tips.explainSuggest',
+                    'Asks the model why this query passes the head and which forbidden tags would exclude it — screened by the guardrail so a tag that would suppress the repository\u2019s own subject is never proposed.'
+                  )
+                "
+              />
               <DsSpinner v-if="explainLoading" size="sm" class="okf-headtest__busy">
                 {{
                   translate('okf.testingLab.teach.explainBusy', 'Explaining — the model is proposing forbidden tags…')
@@ -380,6 +388,14 @@
                   <DsButton variant="primary" small :disabled="busy !== null" @click="onRebuildRerun">
                     {{ translate('okf.testingLab.teach.rebuildRerun', 'Rebuild head & re-run') }}
                   </DsButton>
+                  <DsInfoTip
+                    :text="
+                      translate(
+                        'okf.testingLab.tips.rebuildRerunTest',
+                        'One head rebuild, then the same query re-run, so the verdict reflects the taught tags. The suite history is untouched — this re-runs the single probe.'
+                      )
+                    "
+                  />
                   <DsSpinner
                     v-if="busy === 'save-tag' || busy === 'rebuild-rerun' || busy === 'advisor-apply'"
                     size="sm"
@@ -480,6 +496,14 @@
               <DsButton variant="primary" small :disabled="busy !== null" @click="onRebuildRerun">
                 {{ translate('okf.testingLab.teach.rebuildRerun', 'Rebuild head & re-run') }}
               </DsButton>
+              <DsInfoTip
+                :text="
+                  translate(
+                    'okf.testingLab.tips.rebuildRerunTest',
+                    'One head rebuild, then the same query re-run, so the verdict reflects the taught tags. The suite history is untouched — this re-runs the single probe.'
+                  )
+                "
+              />
             </div>
           </template>
         </div>
@@ -970,6 +994,14 @@
             <DsButton variant="secondary" small :disabled="busy !== null" @click="showRevertPanel">
               {{ translate('okf.testingLab.suites.tripwireRevert', 'View revert options') }}
             </DsButton>
+            <DsInfoTip
+              :text="
+                translate(
+                  'okf.testingLab.tips.tripwireRevert',
+                  'The tripwire fired: re-running the same suite dropped positives. Opens the frontmatter save history so the previous tags can be restored.'
+                )
+              "
+            />
           </div>
           <!-- 1-8c: BATCH advice — the anti-treadmill (David: this must
                never become a per-query full-time job). One review per run:
@@ -1128,6 +1160,14 @@
                   <DsButton variant="secondary" small :disabled="busy !== null" @click="onAdvisorFlip(ra)">
                     {{ translate('okf.testingLab.advisor.flipToPositive', 'Flip to positive') }}
                   </DsButton>
+                  <DsInfoTip
+                    :text="
+                      translate(
+                        'okf.testingLab.tips.flipPositive',
+                        'The corpus itself answers this negative — flipping it to positive makes the suite match reality. Applied with the next rebuild.'
+                      )
+                    "
+                  />
                 </li>
               </ul>
             </template>
@@ -1321,6 +1361,14 @@
                 <DsButton variant="primary" small :disabled="busy !== null" @click="onRebuildSuiteRerun">
                   {{ translate('okf.testingLab.suites.rebuildRerun', 'Rebuild head & re-run suite') }}
                 </DsButton>
+                <DsInfoTip
+                  :text="
+                    translate(
+                      'okf.testingLab.tips.rebuildRerunSuite',
+                      'Rebuilds the head and re-runs the WHOLE suite, so the pass rate reflects the tag changes. WARNING: previous run comparisons of this suite are invalidated — the run history keeps both for the record.'
+                    )
+                  "
+                />
               </div>
             </div>
             <p
@@ -1358,6 +1406,14 @@
             type="text"
             :placeholder="translate('okf.testingLab.suites.addPlaceholder', 'Your own probe query…')"
             class="okf-headtest__query-input"
+          />
+          <DsInfoTip
+            :text="
+              translate(
+                'okf.testingLab.tips.manualQuery',
+                'Type your own probe query here, pick what it asserts with the selector beside, then add it to the suite.'
+              )
+            "
           />
           <DsSelect v-model="manualKind" :options="manualKindOptions" class="okf-headtest__kind-select" />
           <DsInfoTip

@@ -1637,6 +1637,24 @@ export default {
       unknownVersion: 'versi tidak diketahui'
     },
     debt: {
+      tip: {
+        title:
+          'Utang kurasi yang belum lunas di semua repositori yang bisa Anda baca: isu kesesuaian terbuka, konsep basi, dan temuan PII belum selesai — satu baris per repositori. Hanya baca: klik baris membuka repositori itu untuk diperbaiki.',
+        repoCount:
+          'Berapa repositori berkonssep yang dirangkum panel ini — pandangan default-deny yang sama dengan login Anda.',
+        refresh: 'Membaca ulang tabel utang dari server.',
+        col: {
+          repo: 'Repositorio yang berutang, dengan areanya.',
+          concepts: 'Berapa konsep yang dipegang repositori — penyebut angka utang di sebelah.',
+          issues:
+            'Isu kesesuaian terbuka — temuan validasi yang belum diperbaiki. Klik angkanya untuk membaca daftarnya tanpa keluar dari panel.',
+          stale:
+            'Konsep dengan label basi: repositori berubah setelah pelabelan terakhirnya; bisa jadi tak mencerminkan isi terkini.',
+          pii: 'Temuan PII belum selesai dalam isi repositori. Bukan nol = data pribadi mungkin masih ada dan perlu ditinjau.',
+          state:
+            'Status siklus hidup repositori — posisinya dalam putaran kurasi (draf, ditinjau, terbit, ter-injest, ditarik).'
+        }
+      },
       title: 'Utang kesesuaian',
       loading: 'Membaca…',
       repoCount: '{n} repositori dengan konsep',
@@ -1663,6 +1681,37 @@ export default {
       }
     },
     retrieval: {
+      tip: {
+        posture:
+          'Yang ditunjukkan kartu ini: posture pengambilan yang benar-benar dipakai jalur obrolan, dibaca langsung dari server — bukan bawaan yang disimpan. Semua di sini GLOBAL: mengubah cara semua pertanyaan dipagari, bagi setiap pengguna.',
+        engagement:
+          'Grounding aktif = graf OKF berkontribusi pada jawaban; Tidak berkontribusi = mode menyala tetapi tidak ada yang bisa dipakai melayani. Pil mencerminkan pandangan login ini dan menyegarkan bersama kartu.',
+        servingCount:
+          'Berapa graf OKF yang kini melayani jawaban. Set disegarkan sekitar tiap 30 detik — publish atau ingest bisa butuh sampai satu menit untuk muncul.',
+        refresh:
+          'Membaca ulang posture dari server. Pakai setelah publish/ingest atau saat pil tampak basi — kartu tidak pernah menebak.',
+        provenance:
+          'Dari mana posture berasal dan siapa yang terakhir mengubahnya: sumber model baca, nomor revisi, serta waktu dan pelaku perubahan terakhir. Baris terkelola = nilai tinggal di penyimpanan konfigurasi, bukan pada bawaan.',
+        servingList:
+          'Graf yang persis menjawab kueri untuk scope Anda saat ini — repositori, area, dan nama graf. Yang daftar ini tunjukkan itulah yang pertanyaan Anda bisa kutip.',
+        mode: 'Posture tata kelola tiap kueri: legacy mengabaikan graf OKF, okf_only menjawab hanya dari itu, hybrid memagari di OKF dulu dan membiarkan konteks bebas berkontribusi. Perubahan global dan berlaku dalam ±30 detik.',
+        advanced:
+          'Batas fan-out pengambilan — seberapa luas tiap pertanyaan mencari di graf. Lebih tinggi menemukan lebih banyak tetapi menjawab lebih lambat; tiap bidang menampilkan rentang yang diizinkan server.',
+        save: 'Hanya menerapkan bidang yang Anda ubah, setelah konfirmasi sebelum→sesudah. Perubahan global dan berlaku dalam ±30 detik — kartu lalu membaca ulang server dan menampilkan kebenarannya, bukan tebakan.',
+        revert: 'Membuang nilai draf Anda dan mengembalikan yang terakhir dilaporkan server. Tidak ada yang dikirim.',
+        audit:
+          'Siapa mengubah posture global, kapan, dan apa yang bergerak — satu jejak lintas semua admin, dari log audit server.',
+        max_fanout_graphs:
+          'Berapa graf OKF yang boleh dicari satu pertanyaan sekaligus. Lebih banyak = pemagaran lebih luas tetapi jawaban lebih lambat dan beban layanan model lebih besar.',
+        spine_max_hops:
+          'Berapa lompatan relasi yang boleh ditempuh pengambilan sepanjang tulang punggung topik terkurasi sebuah graf. Lompatan lebih banyak menarik konten lebih jauh — dan mungkin kurang relevan.',
+        extracted_hop_cap:
+          'Batas lompatan lewat tautan ekstraksi — koneksi hasil tambang konten, bukan punggung terkurasi. Menjaga jelajah eksplorasi tetap terikat.',
+        candidate_cap_per_graph:
+          'Maksimum kandidat potongan yang boleh disumbang satu graf per pertanyaan. Mencegah satu graf dominan menindas yang lain.',
+        candidate_cap_global:
+          'Total kandidat dari semua graf per pertanyaan, sebelum peringkat-ulang memilih finalnya. Tuas utama latensi jawaban.'
+      },
       title: 'Postur retrieval',
       refresh: 'Segarkan',
       loading: 'Membaca…',
@@ -2257,6 +2306,10 @@ export default {
       }
     },
     dashboard: {
+      filterTip: {
+        domain: 'Mempersempit papan ke satu area. Opsinya dari Knowledge Hierarchy terkurasi — bukan teks bebas.',
+        search: 'Menyaring papan menurut nama repositori saat mengetik; bisa digabung dengan penyaring area.'
+      },
       /* #2257 wave 1 — the tip vocabulary: every dashboard term carries its explanation. */
       tipTitle:
         'Semua repositori pengetahuan kurasi di satu tempat. Setiap kartu berada di jalur siklus hidup — jalur memberi tahu apakah repositori sudah bisa menyajikan jawaban.',
@@ -3448,6 +3501,15 @@ export default {
         open: 'Cara kerja Testing Lab'
       },
       tips: {
+        explainSuggest:
+          'Bertanya pada model mengapa kueri ini lolos head dan tag terlarang apa yang mengecualikannya — disaring guardrail sehingga tag yang akan menekan topik repositori sendiri tak pernah diusulkan.',
+        rebuildRerunTest:
+          'Satu pembangunan-ulang head lalu kueri yang sama dijalankan lagi — verdict mencerminkan tag yang diajarkan. Riwayat suite tak tersentuh — hanya probe tunggal yang berulang.',
+        tripwireRevert:
+          'Tripwire terpicu: menjalankan-ulang suite yang sama kehilangan positif. Membuka riwayat simpan frontmatter untuk memulihkan tag sebelumnya.',
+        flipPositive:
+          'Korpusnya sendiri menjawab negatif ini — membaliknya jadi positif menyelaraskan suite dengan kenyataan. Diterapkan pada pembangunan-ulang berikutnya.',
+        manualQuery: 'Tulis kueri penyelidik Anda di sini, pilih di sebelah apa klaimnya, lalu tambahkan ke suite.',
         contextPicker:
           'Menamai evaluation context (principal yang dibekukan) tempat suite berikutnya dibuat. Suite yang dibuat untuk konteks diukur atas cakupan principal itu — tidak pernah seluruh deployment. Kosong = konteks terbuka.',
         runTest:
@@ -3564,6 +3626,21 @@ export default {
         contexts: 'Evaluation contexts'
       },
       contexts: {
+        tipCatalogue:
+          'Tiap entri adalah prinsipal beku: grup yang dipegangnya, jangkauan gabungannya, versinya, dan hash set yang menandai resolusi persisnya. Refresh me-resolve ulang (versi naik), Edit memuatnya ke penyusun, Delete ditolak selama ada suite terikat padanya.',
+        tipName:
+          'Nama tampilan untuk prinsipal ini, mis. ministry-a readers. BUKAN pengguna Keycloak — tak seorang pun bisa masuk sebagai dia; hanya menamai scope beku pada catatan run.',
+        tipMembership:
+          'Pilih grup realm: konteks menjadi pengguna fiktif pemegangnya, dan gabungan grant grup itulah yang di-resolve. Tanpa keanggotaan ia me-resolve ke seluruh deployment (konteks terbuka).',
+        tipPreview:
+          'Me-resolve gabungan sekarang, tanpa menyimpan: repositori mana yang dicapai keanggotaan, plus grup yang tak terbaca. Tak ada yang ditulis.',
+        tipCreate:
+          'Server me-resolve keanggotaan sekali, membekukan cuplikan dan mencetak versi 1, ter-audit. Dalam mode sunting ia menyimpan perubahan dan me-resolve ulang — versi naik.',
+        titleRefresh: 'Me-resolve keanggotaan sekarang; versi naik.',
+        titleEdit: 'Memuat konteks ini ke penyusun.',
+        titleDelete: 'Menghapus konteks — ditolak selama ada suite terikat.',
+        titleRemoveMembership: 'Menghapus keanggotaan ini dari konteks.',
+        titleCancelEdit: 'Membuang suntingan dan memulihkan penyusun.',
         catalogue: 'Evaluation contexts',
         catalogueHint:
           'Konteks adalah prinsipal bernama: sekumpulan keanggotaan grup, diselesaikan sekali lalu dibekukan. Suite yang dibuat untuk sebuah konteks diukur atas konteks itu — bukan atas seluruh deployment.',
@@ -3883,6 +3960,28 @@ export default {
       }
     },
     ragas: {
+      tips: {
+        tipGenerate:
+          'Model menulis pertanyaan benchmark dari isi repositori ini — dipagari pada repositori carrier, dengan probe abstensi untuk yang dikecualikan. Butuh menit; kemajuan mengalir di bawah.',
+        tipCancelGenerate: 'Menghentikan pembangkitan. Tak ada yang disimpan — Generate memulai suite baru.',
+        tipImportSuite:
+          'Memuat suite yang diekspor di tempat lain (pertanyaan, jawaban harapan, potongan) sebagai suite lokal baru.',
+        tipRun:
+          'Menjalankan tiap pertanyaan suite yang dimuat melalui pipeline pengambilan dan menilai jawabannya dengan hakim — kualitas jawaban plus abstensi perutean. Run tercatat dalam History.',
+        tipExportSuite:
+          'Mengunduh pertanyaan dan referensi suite sebagai buku kerja — portabel ke deployment lain atau untuk tinjauan.',
+        tipAddQuestion:
+          'Menambahkan pertanyaan benchmark Anda sendiri, beserta jawaban harapan dan potongan referensi, ke suite.',
+        tipCancelRun: 'Menghentikan benchmark yang berjalan. Run parsial dicatat gagal — riwayat menyimpannya.',
+        tipPdf:
+          'Run yang ternilai sebagai laporan siap cetak: putusan per pertanyaan, rata-rata metrik, dan pernyataan pembandingan.',
+        tipExportResults: 'Hasil run per pertanyaan sebagai buku kerja — satu baris per pertanyaan dengan skornya.',
+        tipExplain:
+          'SATU panggilan hakim atas pertanyaan gagal: menyebut mengapa tiap jawaban meleset dan apa yang diubah pada suite atau repositori.',
+        titleLoadRun: 'Menampilkan hasil penuh run tercatat ini.',
+        titleDeleteRun: 'Menghapus run tercatat ini.',
+        titleRescoreRun: 'Menilai-ulang jawaban yang sama dengan hakim lain — jawaban dipakai ulang apa adanya.'
+      },
       repos: {
         reason: {
           not_ingested: 'Belum diindeks — terbitkan dan biarkan prosesnya selesai',

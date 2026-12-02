@@ -40,6 +40,14 @@
     <section class="okf-evalctx__catalogue" aria-labelledby="okf-evalctx-catalogue">
       <h3 id="okf-evalctx-catalogue" class="okf-evalctx__heading">
         {{ translate('okf.testingLab.contexts.catalogue', 'Evaluation contexts') }}
+        <DsInfoTip
+          :text="
+            translate(
+              'okf.testingLab.contexts.tipCatalogue',
+              'Each entry is a frozen principal: the groups it holds, what that union reaches, its version and the set hash identifying the exact resolution. Refresh re-resolves (the version bumps), Edit loads it into the composer, Delete is refused while a suite is bound to it.'
+            )
+          "
+        />
       </h3>
       <p class="okf-evalctx__hint">
         {{
@@ -102,16 +110,41 @@
             <li v-for="m in c.principal_refs" :key="m" class="okf-evalctx__membership">{{ m }}</li>
           </ul>
           <div class="okf-evalctx__item-actions">
-            <DsButton variant="secondary" small :disabled="busy" @click="onRefresh(c)">
+            <DsButton
+              variant="secondary"
+              small
+              :disabled="busy"
+              :title="
+                translate('okf.testingLab.contexts.titleRefresh', 'Re-resolves the memberships now; the version bumps.')
+              "
+              @click="onRefresh(c)"
+            >
               {{ translate('okf.testingLab.contexts.refresh', 'Refresh') }}
             </DsButton>
-            <DsButton variant="secondary" small :disabled="busy" @click="onEdit(c)">
+            <DsButton
+              variant="secondary"
+              small
+              :disabled="busy"
+              :title="translate('okf.testingLab.contexts.titleEdit', 'Loads this context into the composer.')"
+              @click="onEdit(c)"
+            >
               {{ translate('okf.testingLab.contexts.edit', 'Edit') }}
             </DsButton>
             <!-- The delete is refused SERVER-side while any suite is bound
                  to the context — the refusal names the suites, so the
                  button is honest even when it fails. -->
-            <DsButton variant="secondary" small :disabled="busy" @click="onDelete(c)">
+            <DsButton
+              variant="secondary"
+              small
+              :disabled="busy"
+              :title="
+                translate(
+                  'okf.testingLab.contexts.titleDelete',
+                  'Removes the context — refused while a suite is bound to it.'
+                )
+              "
+              @click="onDelete(c)"
+            >
               {{ translate('okf.testingLab.contexts.delete', 'Delete') }}
             </DsButton>
           </div>
@@ -126,6 +159,14 @@
       </h3>
       <label class="okf-evalctx__label" for="okf-evalctx-name">
         {{ translate('okf.testingLab.contexts.name', 'Name') }}
+        <DsInfoTip
+          :text="
+            translate(
+              'okf.testingLab.contexts.tipName',
+              'A display name for this principal, e.g. ministry-a readers. It is NOT a Keycloak user — nothing can log in as it; it only names the frozen scope on the run record.'
+            )
+          "
+        />
       </label>
       <DsInput
         id="okf-evalctx-name"
@@ -138,6 +179,14 @@
 
       <label class="okf-evalctx__label" for="okf-evalctx-group">
         {{ translate('okf.testingLab.contexts.addMembership', 'Add a membership (a group)') }}
+        <DsInfoTip
+          :text="
+            translate(
+              'okf.testingLab.contexts.tipMembership',
+              'Pick a realm group: the context becomes a dummy user holding it, and the union of the groups\u2019 grants is what it resolves to. With no membership it resolves to the whole deployment (the open context).'
+            )
+          "
+        />
       </label>
       <DsCombobox
         id="okf-evalctx-group"
@@ -182,6 +231,9 @@
             variant="ghost"
             small
             :aria-label="translate('okf.testingLab.contexts.remove', 'Remove {n}', { n: m.name })"
+            :title="
+              translate('okf.testingLab.contexts.titleRemoveMembership', 'Remove this membership from the context.')
+            "
             @click="onRemoveMembership(m.name)"
           >
             ×
@@ -204,6 +256,14 @@
         <DsButton variant="secondary" small :disabled="busy" @click="onPreview">
           {{ translate('okf.testingLab.contexts.preview', 'Preview what this reaches') }}
         </DsButton>
+        <DsInfoTip
+          :text="
+            translate(
+              'okf.testingLab.contexts.tipPreview',
+              'Resolves the union right now, without saving: which repositories the memberships reach, plus any group that could not be read. Nothing is written.'
+            )
+          "
+        />
         <div v-if="preview" class="okf-evalctx__preview-body">
           <p class="okf-evalctx__preview-line">
             <strong>{{ translate('okf.testingLab.contexts.previewRepos', 'Reaches') }}:</strong>
@@ -244,7 +304,13 @@
             }
           )
         }}
-        <DsButton variant="ghost" small :disabled="busy" @click="onCancelEdit">
+        <DsButton
+          variant="ghost"
+          small
+          :disabled="busy"
+          :title="translate('okf.testingLab.contexts.titleCancelEdit', 'Discard the edit and restore the composer.')"
+          @click="onCancelEdit"
+        >
           {{ translate('okf.testingLab.contexts.cancelEdit', 'Cancel') }}
         </DsButton>
       </p>
@@ -262,6 +328,14 @@
               : translate('okf.testingLab.contexts.create', 'Create the context')
           }}
         </DsButton>
+        <DsInfoTip
+          :text="
+            translate(
+              'okf.testingLab.contexts.tipCreate',
+              'The server resolves the memberships once, freezes the snapshot and mints version 1, audited. In edit mode this saves the changes and re-resolves — the version bumps.'
+            )
+          "
+        />
         <DsSpinner v-if="busy" size="sm" />
       </div>
       <p v-if="error" class="okf-evalctx__error" role="alert">{{ error }}</p>
@@ -274,6 +348,7 @@
 import DsButton from '@/components/ds/Button.vue';
 import DsCombobox from '@/components/ds/Combobox.vue';
 import DsInput from '@/components/ds/Input.vue';
+import DsInfoTip from '@/components/ds/InfoTip.vue';
 import DsSpinner from '@/components/ds/Spinner.vue';
 import DsStatusTag from '@/components/ds/StatusTag.vue';
 import evalContextSurfaceMixin from '@/mixins/evalContextSurfaceMixin';
@@ -286,7 +361,7 @@ import evalContextService from '@/services/evalContextService';
  */
 export default {
   name: 'EvalContextPanel',
-  components: { DsButton, DsCombobox, DsInput, DsSpinner, DsStatusTag },
+  components: { DsButton, DsCombobox, DsInfoTip, DsInput, DsSpinner, DsStatusTag },
   mixins: [evalContextSurfaceMixin],
   data() {
     return {

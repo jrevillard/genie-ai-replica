@@ -21,15 +21,34 @@
 <template>
   <section class="okf-debt" :data-test-id="testId">
     <header class="okf-debt__header">
-      <h3 class="okf-debt__title">{{ translate('okf.debt.title', 'Conformance debt') }}</h3>
+      <h3 class="okf-debt__title">
+        {{ translate('okf.debt.title', 'Conformance debt') }}
+        <DsInfoTip
+          :text="
+            translate(
+              'okf.debt.tip.title',
+              'Outstanding curation debt across all repositories you can read: open conformance issues, stale concepts and unresolved PII hits — one row per repository. Read-only: clicking a row opens that repository to fix it.'
+            )
+          "
+        />
+      </h3>
       <span class="okf-debt__pills">
         <DsPill v-if="loading" variant="info">{{ translate('okf.debt.loading', 'Reading…') }}</DsPill>
         <DsPill v-else-if="!error && rows.length" variant="neutral">
           {{ translate('okf.debt.repoCount', '{n} repo(s) with concepts').replace('{n}', String(rows.length)) }}
         </DsPill>
+        <DsInfoTip
+          :text="
+            translate(
+              'okf.debt.tip.repoCount',
+              'How many repositories with concepts this panel aggregated — the same default-deny view of the catalog your login has.'
+            )
+          "
+        />
         <DsButton variant="ghost" small :disabled="loading" @click="onRefresh">
           {{ translate('okf.debt.refresh', 'Refresh') }}
         </DsButton>
+        <DsInfoTip :text="translate('okf.debt.tip.refresh', 'Re-reads the debt table from the server.')" />
       </span>
     </header>
 
@@ -54,12 +73,67 @@
       <table class="okf-debt__table">
         <thead>
           <tr>
-            <th scope="col">{{ translate('okf.debt.col.repo', 'Repository') }}</th>
-            <th scope="col">{{ translate('okf.debt.col.concepts', 'Concepts') }}</th>
-            <th scope="col">{{ translate('okf.debt.col.issues', 'Issues') }}</th>
-            <th scope="col">{{ translate('okf.debt.col.stale', 'Stale') }}</th>
-            <th scope="col">{{ translate('okf.debt.col.pii', 'PII hits') }}</th>
-            <th scope="col">{{ translate('okf.debt.col.state', 'State') }}</th>
+            <th scope="col">
+              {{ translate('okf.debt.col.repo', 'Repository') }}
+              <DsInfoTip
+                :text="translate('okf.debt.tip.col.repo', 'The repository that owes the debt, with its subject area.')"
+              />
+            </th>
+            <th scope="col">
+              {{ translate('okf.debt.col.concepts', 'Concepts') }}
+              <DsInfoTip
+                :text="
+                  translate(
+                    'okf.debt.tip.col.concepts',
+                    'How many concepts the repository holds — the denominator for the debt numbers beside it.'
+                  )
+                "
+              />
+            </th>
+            <th scope="col">
+              {{ translate('okf.debt.col.issues', 'Issues') }}
+              <DsInfoTip
+                :text="
+                  translate(
+                    'okf.debt.tip.col.issues',
+                    'Open conformance issues — validation findings not yet fixed. Click the number to read the actual issue list without leaving this panel.'
+                  )
+                "
+              />
+            </th>
+            <th scope="col">
+              {{ translate('okf.debt.col.stale', 'Stale') }}
+              <DsInfoTip
+                :text="
+                  translate(
+                    'okf.debt.tip.col.stale',
+                    'Concepts whose labels are stale: the repository changed after they were last labeled, so they may not reflect its current content.'
+                  )
+                "
+              />
+            </th>
+            <th scope="col">
+              {{ translate('okf.debt.col.pii', 'PII hits') }}
+              <DsInfoTip
+                :text="
+                  translate(
+                    'okf.debt.tip.col.pii',
+                    'Unresolved PII hits in the repository\u2019s content. Non-zero means personal data may still be present and needs review.'
+                  )
+                "
+              />
+            </th>
+            <th scope="col">
+              {{ translate('okf.debt.col.state', 'State') }}
+              <DsInfoTip
+                :text="
+                  translate(
+                    'okf.debt.tip.col.state',
+                    'The repository\u2019s lifecycle state — where it sits in the curation loop (draft, in review, published, ingested, retracted).'
+                  )
+                "
+              />
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -140,6 +214,7 @@
 
 <script>
 import DsButton from '../ds/Button.vue';
+import DsInfoTip from '../ds/InfoTip.vue';
 import DsDialog from '../ds/Dialog.vue';
 import DsPill from '../ds/Pill.vue';
 import translateMixin from '../../mixins/translateMixin';
@@ -158,7 +233,7 @@ function refusalMessage(err) {
 
 export default {
   name: 'OkfConformanceDebtPanel',
-  components: { DsButton, DsPill, DsDialog },
+  components: { DsButton, DsInfoTip, DsPill, DsDialog },
   mixins: [translateMixin],
   props: {
     /** The test handle for the Playwright surface. */

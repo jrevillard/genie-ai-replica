@@ -1618,6 +1618,23 @@ export default {
       unknownVersion: 'Locaa gynnydd'
     },
     debt: {
+      tip: {
+        title:
+          'Sɛnka a ɛda soɔ wɔ dɔteɛpoɔ nyinaa a wutumi kenkan mu: nsɛmmisa a ɛfa nnwuma ho a wɔabue, nsɛm a wɔagyae, ne PII a wɔanhunu — ɛwɔ dɔteɛpoɔ biara hɔ. Hwɛ kɔkɔ: klik wɔ nkyekyɛm so bue dɔteɛpoɔ no ma wɔasiw.',
+        repoCount: 'Dɔteɛpoɔ a ɛwɔ nsɛm dodow a bɔɔ no wɔ ye nkyekyɛm mu — nea wobɛhunu ne wo din a wokɔe.',
+        refresh: 'Ɔsan kan sɛnka tablɔ firi sɔftwee hɔ.',
+        col: {
+          repo: 'Dɔteɛpoɔ a ɛwɔ sɛnka no so, ne asetena nso.',
+          concepts: 'Nsɛm dodow a dɔteɛpoɔ wɔ — deɛ ɛwɔ sɛnka nkyerɛwee no ho.',
+          issues:
+            'Nsɛmmisa a ɛfa nnwuma ho a wɔabue — nhwehwɛmu a wɔansi so seisei. Klik nkontabuo hɔ kenkan nea ɛwɔ mu na wonsan ntɔkwa.',
+          stale:
+            'Nsɛm a wɔakyekyɛ ne nkyerɛwee akyi: dɔteɛpoɔ sesaa wɔ wɔn akyirekyi nsɛm no akyi; ebia ɛnnkyerɛ ne nsɛm a ɛwɔ hɔ seisei.',
+          pii: 'PII a wɔanhunu wɔ dɔteɛpoɔ nsɛm mu. Sɛ ɛnyɛ zero a, obiara nea wɔde kyerɛwfoɔ nkaeɛ bɛtumi aka ho asɛm — ɛhia hwɛ.',
+          state:
+            'Dɔteɛpoɔ nkɔsoɔ gyinapɛn — bea a ɔwɔ sɛnso nkyerɛwee mu (nsiesie, nhwehwɛmu, atintin, wɔde kɔɔ mu, wɔagyaw).'
+        }
+      },
       title: 'I janfaŋ njeng',
       loading: 'Ndeŋ…',
       repoCount: '{n} repo(ri) nie cuŋgo',
@@ -1644,6 +1661,37 @@ export default {
       }
     },
     retrieval: {
+      tip: {
+        posture:
+          'Karamu ɛ na a wɔda: ɔkwan a sɛnso nkyerɛwee fa gyina soɔ pa ampɔn mu dwuma seseRE ɛ so, kan no a ɛfiri sɔftwee no so tiaa — ɛnyɛ deɛ wɔasisie. Biara ɛwɔ ha nkyɛn nyinaa ye akeseɛ: ɛsesa sɛn amansan nsɛmmisa nyinaa gyina, obiara nkyɛn.',
+        engagement:
+          'Grounding active kyerɛ sɛ OKF mfoni ye ma mma ano; Not contributing kyerɛ sɛ ɔkwan so ye nanso biribi a wɔde bɛtumi adwuma nso nnipa. Dɔte no kyerɛ wo din a wokɔe ne nhwehwɛmu na ɛyɛ foforo ne karamu no.',
+        servingCount:
+          'OKF mfoni a ɛde mma ano besɛm dedaw pii. Nkyekyɛm no yɛ foforo bɛyɛ ɛdɔnkyɛm 30 biara — publish anaa ingest betumi atena dɔnkyɛm korɔ ansa na ɔda hɔ.',
+        refresh:
+          'Ɔsan kan gyinapɛn firi sɔftwee hɔ. Fa di dwuma wɔ publish anaa ingest akyi, anaa sɛ dɔte no ye dedaw — karamu no nsusu me da.',
+        provenance:
+          'Gyinapɛn firi he na dwan pɛɛ no sesaa no: kan ho mfiase, nkyekyɛm dodoɔ, ne bere ne obi a ɔsesaa kɔda no. governed row kyerɛ sɛ mfaso wɔ hɔ a wɔasisie mu, ɛnyɛ deɛ ɔwɔ hɔ ansa na.',
+        servingList:
+          'Mfoni pɛpɛɛpɛ a ɛgyina sɛn nsɛmmisa ma wo scopes seisei ara — dɔteɛpoɔ, asetena ne mfoni din. Dɛɛ bɔ mu nnwuma wɔ ha no ne deɛ wo nsɛmmisa bɛtumi ate aka ho.',
+        mode: 'Nkɔsoɔ gyinapɛn ma nsɛmmisa biara: legacy twa OKF mfoni mu, okf_only gyina sɛnso korɔ mu, hybrid si OKF mu kɔ mu nanso ma mmeae a wɔahu no so kɔ so. Sesa no ye amansan na ɛdi so bɛyɛ sɛkɛnd 30 mu.',
+        advanced:
+          'Nnyinasoɔ anaa fan-out akyire — nsɛmmisa biara hu fɛfɛɛfɛ a ɔhwehwɛ kɔɔ mfoni mu. Soro kye sɛ ɔhunu pii nanso ɔgya ntɛm, na biara kyerɛ bea a sɔftwee gye tom.',
+        save: 'Fa nkyerɛkyerɛ a wo sesaa nkoɔ so di dwuma, wɔ pɛn a ɛfa ansa→akyi akyi. Sesa no ye amansan na ɛdi so bɛyɛ sɛkɛnd 30 — karamu no san kan sɔftwee na ɔkyerɛ ne nokorɛ, ɛnsɛ sɛ ɔyɛ nkyerɛkyerɛ.',
+        revert: 'Tow wo mfaso a wɔabɔ no so hyɛ no hwɛ na san fa deɛ sɔftwee kyerɛe no bra. Biara nsisi so kɔ.',
+        audit:
+          'Hwan na ɔsesaa amansan gyinapɛn na bere bɛn na dɛn na ɛsɔree — akwankyerɛ baako a ɛfa amansɔɔ nyinaa so, firi sɔftwee no akwantu mu.',
+        max_fanout_graphs:
+          'Sɛn na nsɛmmisa baako tumi hwehwɛ OKF mfoni dodow pɛnkorɔ so. Mfoni pii kyerɛ sɛ gyinapɛn trɛw nanso mmuaeɛ sla kɛseɛ na nkɛntɛn so wɔ mfonini nkyerɛwdeɛ so.',
+        spine_max_hops:
+          'Sɛn abusuabɔ ananmu na sɛnso tumi nam mfoni nkyerɛwee a wɔapaw mu. Ananmu pii tu nnɛɛ a ɛwɔ akyire — na ebia ɛnyɛ deɛ ɛfata kɛseɛ — bra.',
+        extracted_hop_cap:
+          'Soro ananmu a wɔafiri mu nwoma mu — nsusuii a wɔtuu firi nsɛm mu sen wɔ a wɔapaw. Ɛma hwɛsoɔ ntɛm nkyɛn so nkyɛn.',
+        candidate_cap_per_graph:
+          'Mfoni baako tumi ma nsɛm a ɛwɔ soso dodow a ɛtumi afi nsɛmmisa biara mu. Ɛsi mfoni a ɛde no ho ma wɔn afoforo nkɔsoɔ.',
+        candidate_cap_global:
+          'Nsɛm a ɛwɔ soso nyinaa firi mfoni nyinaa mu ma nsɛmmisa biara, ansa na wɔsan hwɛ sɛ wɔbɛpaw deɛ ɛdi mu. Akwan kɛseɛ a ɛma mmuaeɛ sla.'
+      },
       title: 'Gbangbang njeng',
       refresh: 'Kurandi',
       loading: 'Ndeŋ…',
@@ -2221,6 +2269,11 @@ export default {
       }
     },
     dashboard: {
+      filterTip: {
+        domain:
+          'Ɛkyekyɛ tablɔ no ma asetena baako. Nkyerɛaseɛ firi Knowledge Hierarchy a wɔapaw mu — ɛnyɛ nsɛm a obiara bɛtumi akyerɛw.',
+        search: 'Ɛkyekyɛ tablɔ no wɔ dɔteɛpoɔ din so berɛ a worekyerɛw; ka ho asetena a wɔapaw ho.'
+      },
       /* #2257 wave 1 — the tip vocabulary: every dashboard term carries its explanation. */
       tipTitle:
         'Jikin kakwōn ko rej kōṇōono jān ņa: kāālet jān jen̄, kōm̦m̦an̄ulok wōt jen we ien — jen̄ eo ej ālktata ea jikin kakwōn ej maroň in kabūro jerkake nañinmej.',
@@ -3392,6 +3445,15 @@ export default {
         open: 'Kōṃṃan an Testing Lab ewōr'
       },
       tips: {
+        explainSuggest:
+          'Bisa mfoni sɛdeɛ nsɛmmisa yi di head so ne nkyekyɛm a wɔatwa mu a wobɛtwa mu — na wɔasiw so ne wɔɔdwera a ɛbɛtumi asɛe dɔteɛpoɔ ankasa asɛm da.',
+        rebuildRerunTest:
+          'Sɛ wɔsan sisi head pɛnkorɔ na wɔsan di nsɛmmisa koro no so dwuma akyi — nsɛm no bɛkyerɛ nkyekyɛm a wɔsua. Suite nkɔmmɔdateɛ nka ho hwee — yɛn nkɔmmɔ baako nko ara na ɛsan ba.',
+        tripwireRevert:
+          'Kɔkɔbɔ bɔɔ wɔwɔ: sɛ wɔsan di suite koro no so dwuma a, ebia wɔagu nsɛm pa. Ɛbue frontmatter nsisi ho nkyerɛwee ma wɔasan fa nkyekyɛm a ɛtwaam no bra.',
+        flipPositive:
+          'Nkyekyɛm ankasa de ma saa nsɛmmisa yi so — wobɛdane no ma ɛyɛ pa, ma suite ne nokorɛ. Wɔde bɛyɛ wɔ wɔsan sisi mu daakye.',
+        manualQuery: 'Kyerɛw wo ankasa nsɛmmisa hɔ, paw nea ɛkyerɛ ne ho, na fa kɔ suite mu.',
         contextPicker:
           'Names evaluation context (frozen principal) next suite minted for. Suite minted for context measured over that principal scope — never whole deployment. Empty = open context.',
         runTest:
@@ -3500,6 +3562,21 @@ export default {
         contexts: 'Evaluation contexts'
       },
       contexts: {
+        tipCatalogue:
+          'Nkyerɛaseɛ biara ne obi a wɔagye no ato hɔ: akuo a ɔwɔ, deɛ wɔn mu nyinaa bɛdu, ne din ne seti hash a ɛkyerɛ nea ɔbuee pɛpɛɛpɛ. Refresh san bue (din kɔ so), Edit fa no kɔ kyerɛwfoɔ hɔ, Delete yɛ tiawa berɛ a suite bi aka ne ho.',
+        tipName:
+          'Din a yɛbɛda obi no so, sɛ ministry-a readers. ƐNYƐ Keycloak obi — obiara ntumi nkɔ mu ne din; ɛkyerɛ nkoɔ sɛ bea a wɔagye no ato hɔ wɔ nsɛm a ɛdi mu no mu.',
+        tipMembership:
+          'Paw akuo bi firi realm mu: nsɛm bɛyɛ obi a onni nokorɛ dua a ɔwɔ no, na akuo tumi nyinaa ne deɛ ɔbuee. Sɛ obiara nni hɔ a, ɛbuee sɛ wɔde amansan nyinaa bɛgye.',
+        tipPreview:
+          'Ɔbuee wɔn nyinaa seisei ara, ɛnsisi hɔ: dɔteɛpoɔ bɛn na wɔatu fo bɛdu, ne akuo a wɔantumiankenkan. Biara nsisi hɔ.',
+        tipCreate:
+          'Sɔftwee bue akuo no pɛnkorɔ, gyina ne nyansapee na ɔma din baako, na wɔahwɛ so. Berɛ a woresesa mu yi no kyerɛw nea wɔsesaa na ɔsan bue — din kɔ so.',
+        titleRefresh: 'Ɔsan bue akuo seisei ara; din kɔ so.',
+        titleEdit: 'Ɔfa nsɛm yi kɔ kyerɛwfoɔ hɔ.',
+        titleDelete: 'Ɔtwa nsɛm yi — yɛ tiawa berɛ a suite bi aka ne ho.',
+        titleRemoveMembership: 'Ɔtwa akuo yi firi nsɛm yi mu.',
+        titleCancelEdit: 'Ɔtwa sesa na ɔsan fa kyerɛwfoɔ bra.',
         catalogue: 'Evaluation contexts',
         catalogueHint:
           'Kontext ye moodo min nye dina: gulu uwanama kɔlɔ, a tarandi kilin ko saaying, a be kɛ kanden ye. Kontextoo la suite minted, a test kontextoo la — wili deploymentoo ti bɛɛ.',
@@ -3815,6 +3892,29 @@ export default {
       }
     },
     ragas: {
+      tips: {
+        tipGenerate:
+          'Mfoni kyerɛw nsɛmmisa a ɛfiri dɔteɛpoɔ yi nsɛm mu — wobɛgye wɔn ato hɔ wɔ carrier dɔteɛpoɔ so, na wɔde nsusu nea wɔatwa mu ho bɛgye. Ɛgyina mmerɛ kakra; nkɔsoɔ bɛda ase.',
+        tipCancelGenerate: 'Ɔgya sɛ wɔrebɛkyerɛw. Biara nsisi hɔ — Generate bɛhyɛ suite foforɔ ase.',
+        tipImportSuite:
+          'Ɔfa suite a wɔatwa mu firi baabi (nsɛmmisa, mmuaeɛ a wɔrehwɛ, nsɛm) ma ɛyɛ suite foforɔ wɔ ha.',
+        tipRun:
+          'Ɔdi nsɛmmisa biara a ɛwɔ suite a wɔatwa mu so dwuma wɔ sɛnso nkyerɛwee so na ɔma nsɛm so wɔ jaji mu — mmuaeɛ ne sɛnso mma ano. Wɔbɛkyerɛw run no wɔ History mu.',
+        tipExportSuite:
+          'Ɔtɔn nsɛmmisa ne wɔn a wɔakyerɛw suite mu sɛ nwoma — wɔtumi de kɔɔ nsusu bea foforɔ anaa ma wɔnhwɛ so.',
+        tipAddQuestion:
+          'Ɔde wo ankasa nsɛmmisa a ɛfa ho, ne mmuaeɛ a wɔrehwɛ ne nsɛm a wɔakyerɛw, ka ho asɛm kɔ suite mu.',
+        tipCancelRun: 'Ɔgya benchmark a ɛrekɔ so. Ɛwɔ sɛ wɔbɛkyerɛw run no sɛ wɔadi mwui — nkyerɛwee no bɛkɔ so.',
+        tipPdf:
+          'Run no wɔ akontabuo sɛ atwerɛ a wɔbɛtumi atintin: nsɛmmisa biara nsɛm, nkyekyɛm mmeaeɛ ne nokorɛ a wɔtumi toto ho.',
+        tipExportResults:
+          'Run no mmuaeɛ wɔ nsɛmmisa biara so sɛ nwoma — nkyekyɛm baako ma nsɛmmisa biara ne ne mmeaeɛ.',
+        tipExplain:
+          'Jaji bi nkɔmmɔ baako wɔ nsɛmmisa a wɔadi mwui so: ɔkyerɛ sɛn na mmuaeɛ biara di mwui ne dɛn ɛsɛ sɛ wɔsesaa wɔ suite anaa dɔteɛpoɔ mu.',
+        titleLoadRun: 'Ɔda run yi mmuaeɛ nyinaa adi.',
+        titleDeleteRun: 'Ɔtwa run yi a wɔakyerɛw no fi hɔ.',
+        titleRescoreRun: 'Ɔsan ma mmuaeɛ koro no so wɔ jaji foforɔ mu — mmuaeɛ no kɔso sɛdeɛ wɔakyerɛw no.'
+      },
       repos: {
         reason: {
           not_ingested: 'ingest ndone — a publish ka, drain bɛɛ na',

@@ -56,6 +56,11 @@ const availabilityService = require('./ragas-availability-service');
 // be retried, never be counted as an error, and never be answered: the
 // summary keeps it in its own bucket, so the error count stays honest.
 const SKIPPED_DEPENDENCY_NOT_IN_CARRIER = 'SKIPPED_DEPENDENCY_NOT_IN_CARRIER';
+// #2274 — the pre-ingestion skip: the corpus has not landed, so no question
+// can be measured. The benchmark's own limitation (it measures retrieval
+// over ingested chunks), reported as skip-with-reason, never as a refusal.
+const SKIPPED_POOL_EVAPORATED = 'SKIPPED_POOL_EVAPORATED';
+const isSkipCode = (code) => code === SKIPPED_DEPENDENCY_NOT_IN_CARRIER || code === SKIPPED_POOL_EVAPORATED;
 // ONE rerank client (review !622 round 9, #78662): the private copy moved
 // to ./rerank-client verbatim — batching, pool, retry ladder and all.
 const { rerankTexts } = require('./rerank-client');
@@ -2566,15 +2571,14 @@ async function runSuite(repoId, suiteKey, opts = {}) {
     const skippedEntryIndexes = new Set(pairingResult.skipped_rows.map((r) => r.index));
     const carrierGraphNames = carrier && carrier.graph_names ? carrier.graph_names : null;
     const graphNames = serveGraphNames(carrier, await graphNamesFor(db, repoIds));
-    if (!graphNames.length) {
-      // Two different emptinesses, two different messages: a carrier that
-      // resolves NOTHING (the principal traverses no serving repository) is
-      // not a suite whose repositories are still draining.
-      const err = new Error(
-        carrier
-          ? 'the evaluation context resolves no serving repository — the principal traverses none, so there is nothing to serve'
-          : 'no ingested graphs for the selected repositories — publish and wait for the drain first'
-      );
+    // #2274 — an empty serving set over a run that HAS questions is the
+    // pre-ingestion state: the run is RECORDED, every question skips with
+    // pool_evaporated and its remedy, and nothing is attempted (retrieval
+    // over an absent corpus would false-fail every row). Only the vacuous
+    // case — no questions to skip — keeps the refusal.
+    const poolEvaporated = !graphNames.length && entries.length > 0;
+    if (!graphNames.length && !poolEvaporated) {
+      const err = new Error('no questions to measure and no ingested graphs');
       err.code = carrier ? 'EMPTY_CARRIER' : 'NO_GRAPH';
       err.status = 409;
       throw err;
@@ -2627,6 +2631,32 @@ async function runSuite(repoId, suiteKey, opts = {}) {
         const i = cursorIdx++;
         if (i >= entries.length) return;
         const e = entries[i];
+        // #2274 — the corpus has not landed: nothing is attempted, every
+        // question carries pool_evaporated with the remedy that unblocks it.
+        if (poolEvaporated) {
+          results[i] = {
+            id: e.id,
+            query: e.query,
+            contexts: [],
+            context_keys: [],
+            candidate_keys: [],
+            candidates: [],
+            answer: '',
+            abstained: false,
+            abstention_reason: '',
+            source_repo_id: e.source_repo_id || null,
+            error: {
+              code: SKIPPED_POOL_EVAPORATED,
+              status: null,
+              message: carrier
+                ? 'not attempted — the evaluation context names no ingested corpus yet (pool_evaporated): ingest and drain, then run again'
+                : 'not attempted — no ingested graphs for the selected repositories (pool_evaporated): publish and wait for the drain, then run again'
+            }
+          };
+          doneCount += 1;
+          await report(opts, { phase: 'retrieval', done: doneCount, total });
+          continue;
+        }
         // #2061 phase 3 (E-7): a question whose SOURCE repository left the
         // carrier cannot be scored over this corpus. It is skipped — with a
         // reason — and never silently dropped.
@@ -2755,7 +2785,7 @@ async function runSuite(repoId, suiteKey, opts = {}) {
     // the row's "not attempted" record with an answer, so the run doc would
     // claim a row was skipped while showing it answered.
     const erroredIdx = results.reduce(
-      (acc, r, i) => (r && r.error && r.error.code !== SKIPPED_DEPENDENCY_NOT_IN_CARRIER ? [...acc, i] : acc),
+      (acc, r, i) => (r && r.error && !isSkipCode(r.error.code) ? [...acc, i] : acc),
       []
     );
     if (erroredIdx.length && !abortErr && !userCancelledRun.has(opts.runKey)) {
@@ -2867,13 +2897,13 @@ async function runSuite(repoId, suiteKey, opts = {}) {
     // the carrier" as the CAUSE of the run, which sends the operator to the
     // wrong row: the run may have died of something else entirely, and the
     // skipped rows are not that something.
-    const isFailure = (r) => Boolean(r && r.error) && r.error.code !== SKIPPED_DEPENDENCY_NOT_IN_CARRIER;
+    const isFailure = (r) => Boolean(r && r.error) && !isSkipCode(r.error.code);
     const erroredRows = inScopeRows.filter(isFailure).length;
     // ...and the rows that were NOT ATTEMPTED. A run in which every
     // in-scope row was skipped did not fail — it measured nothing, and the
     // envelope must say THAT: "every answer failed" would point the
     // operator at a pipeline that worked perfectly.
-    const skippedRows = inScopeRows.filter((r) => r.error && r.error.code === SKIPPED_DEPENDENCY_NOT_IN_CARRIER).length;
+    const skippedRows = inScopeRows.filter((r) => r.error && isSkipCode(r.error.code)).length;
     const nothingMeasured = inScopeRows.length > 0 && skippedRows === inScopeRows.length;
     const abstainedRows = inScopeRows.filter((r) => r && r.abstained).length;
     const answeredRows = inScopeRows.filter(isAnswered).length;
@@ -2907,12 +2937,8 @@ async function runSuite(repoId, suiteKey, opts = {}) {
       // (2026-10-27: 50 refusals were judged and filed as a 0-score run).
       const abstentionOnly = abstainedRows > 0 && erroredRows === 0;
       const firstErr =
-        (
-          results.find(
-            (r) =>
-              r.error && r.error.code !== 'SKIPPED_RUN_ABORTED' && r.error.code !== SKIPPED_DEPENDENCY_NOT_IN_CARRIER
-          ) || {}
-        ).error ||
+        (results.find((r) => r.error && r.error.code !== 'SKIPPED_RUN_ABORTED' && !isSkipCode(r.error.code)) || {})
+          .error ||
         (abstentionOnly
           ? {
               code: 'MASS_ABSTENTION',
@@ -2926,12 +2952,16 @@ async function runSuite(repoId, suiteKey, opts = {}) {
                 'not a benchmark result: fix the cause the reasons name, then run again.'
             }
           : {
-              code: nothingMeasured ? 'NOTHING_MEASURED' : 'ANSWER_LEG_FAILED',
-              message: nothingMeasured
-                ? `none of the ${inScopeRows.length} in-scope rows could be measured — every one was ` +
-                  'not attempted because the repository it was minted from is not in the carrier. ' +
-                  'This is not a pipeline failure: refresh the context (or widen it) and run again.'
-                : 'every answer failed'
+              code: poolEvaporated ? 'POOL_EVAPORATED' : nothingMeasured ? 'NOTHING_MEASURED' : 'ANSWER_LEG_FAILED',
+              // #2275's verdict shape: a machine reason beside the message.
+              ...(poolEvaporated ? { reason: 'pool_evaporated' } : {}),
+              message: poolEvaporated
+                ? `none of the ${inScopeRows.length} in-scope rows could be measured — the corpus has not landed (pool_evaporated): the repositories this suite was minted from have no ingested graphs yet. Ingest and drain, then run again; the routing suite needs no corpus and runs today.`
+                : nothingMeasured
+                  ? `none of the ${inScopeRows.length} in-scope rows could be measured — every one was ` +
+                    'not attempted because the repository it was minted from is not in the carrier. ' +
+                    'This is not a pipeline failure: refresh the context (or widen it) and run again.'
+                  : 'every answer failed'
             });
       // Top-level `error` is the READ contract for failed runs — getRunSuite
       // strips a failed doc to {run_key, suite_key, status, error} and the
@@ -2940,6 +2970,7 @@ async function runSuite(repoId, suiteKey, opts = {}) {
         code: firstErr.code,
         status: firstErr.status || null,
         message: firstErr.message,
+        ...(firstErr.reason ? { reason: firstErr.reason } : {}),
         failed_rows: erroredRows,
         total,
         aborted: Boolean(abortErr)
@@ -2985,10 +3016,15 @@ async function runSuite(repoId, suiteKey, opts = {}) {
       };
       await db.collection(COLLECTION).replace(opts.runKey, failedDoc);
       span.setAttribute('okf.ragas.failed_rows', erroredRows);
-      logger.error('ragas-suite.run_failed', {
+      // #2275's ruling: an EXPECTED precondition logs WARN with the
+      // structured reason — never an error-level stack. pool_evaporated is
+      // the deployment's own pre-ingestion state, not a fault.
+      const logRunFailure = poolEvaporated ? logger.warn.bind(logger) : logger.error.bind(logger);
+      logRunFailure(poolEvaporated ? 'ragas-suite.run_pool_evaporated' : 'ragas-suite.run_failed', {
         repo_id: repoId,
         suite_key: suiteKey,
         run_key: opts.runKey,
+        reason: poolEvaporated ? 'pool_evaporated' : null,
         failed_rows: erroredRows,
         total,
         aborted: Boolean(abortErr),
@@ -3327,7 +3363,7 @@ function summarizeRun(suite, results, metrics) {
       // skipped because the repository it was minted from left the carrier.
       // It is its own bucket — "not measured", never a zero and never an
       // error, because neither claim is true of it.
-      if (r.error.code === SKIPPED_DEPENDENCY_NOT_IN_CARRIER) {
+      if (isSkipCode(r.error.code)) {
         nSkipped += 1;
         continue;
       }

@@ -9,12 +9,13 @@ path, and a cancellation never becomes a busy error.
 """
 
 import asyncio
+import errno
 import os
 
 import pytest
 
 from lane import AdmissionLane
-from noagent.lane import LaneBusyError
+from noagent.lane import LaneBusyError, LaneConfigError
 
 
 @pytest.fixture()
@@ -157,7 +158,8 @@ def test_lock_files_are_private(lane_dir):
 def test_a_planted_symlink_at_a_slot_path_is_never_followed(lane_dir):
     """O_NOFOLLOW on open (the dataprep hardening): a symlink pre-planted at
     a slot path is refused by the OS — the scan never follows it, and the
-    loud OSError propagates instead of silently locking the target."""
+    refusal is the typed config error naming the planted path (#2278),
+    never a saturation answer and never a silent lock of the target."""
     os.symlink("/etc/passwd", lane_dir + ".2")
     holder = AdmissionLane(2, lane_dir)
 
@@ -166,13 +168,145 @@ def test_a_planted_symlink_at_a_slot_path_is_never_followed(lane_dir):
         for context in contexts:
             await context.__aenter__()
         lane_three = AdmissionLane(3, lane_dir)
-        with pytest.raises(OSError):
+        with pytest.raises(LaneConfigError) as excinfo:
             async with lane_three.acquire():
                 pass
+        assert excinfo.value.__cause__.errno == errno.ELOOP
+        assert lane_dir + ".2" in str(excinfo.value)
         for context in reversed(contexts):
             await context.__aexit__(None, None, None)
 
     asyncio.run(fill())
+
+
+def test_a_missing_parent_directory_is_a_config_error_naming_the_path(lane_dir):
+    """A lock base under a directory that does not exist is a CONFIG defect:
+    the typed LaneConfigError names the path and carries the errno — the
+    operator is never told the lane is saturated for a bad
+    AGENT_LANE_LOCK_PATH (#2278)."""
+    lane = AdmissionLane(1, lane_dir + "/no-such-dir/lane.lock")
+
+    async def scenario():
+        with pytest.raises(LaneConfigError) as excinfo:
+            async with lane.acquire():
+                pass  # never reached
+        assert "no-such-dir/lane.lock" in str(excinfo.value)
+        assert excinfo.value.__cause__.errno == errno.ENOENT
+
+    asyncio.run(scenario())
+
+
+def test_an_empty_lock_path_is_a_config_error():
+    """An empty lock path is the OS refusing the setup, not a held lane."""
+    lane = AdmissionLane(1, "")
+
+    async def scenario():
+        with pytest.raises(LaneConfigError):
+            async with lane.acquire():
+                pass  # never reached
+
+    asyncio.run(scenario())
+
+
+def test_a_planted_directory_at_a_slot_path_is_a_config_error(lane_dir):
+    """A directory planted at the slot path cannot be opened O_WRONLY —
+    EISDIR is the OS refusing the setup, never the lane being busy."""
+    os.mkdir(lane_dir)
+    lane = AdmissionLane(1, lane_dir)
+
+    async def scenario():
+        with pytest.raises(LaneConfigError) as excinfo:
+            async with lane.acquire():
+                pass  # never reached
+        assert excinfo.value.__cause__.errno == errno.EISDIR
+
+    asyncio.run(scenario())
+
+
+def test_a_flock_refusal_that_is_not_contention_is_a_config_error(lane_dir, monkeypatch):
+    """A flock failure whose errno is not EWOULDBLOCK/EAGAIN is a host
+    defect, not load: it surfaces as the typed config error instead of
+    being answered as saturation (#2278)."""
+    import fcntl
+
+    def refuse(fd, flags):
+        raise OSError(errno.ENOLCK, "No record locks available")
+
+    monkeypatch.setattr(fcntl, "flock", refuse)
+    lane = AdmissionLane(1, lane_dir)
+
+    async def scenario():
+        with pytest.raises(LaneConfigError) as excinfo:
+            async with lane.acquire():
+                pass  # never reached
+        assert excinfo.value.__cause__.errno == errno.ENOLCK
+
+    asyncio.run(scenario())
+
+
+def test_a_flock_interrupt_is_a_busy_answer_not_a_config_error(lane_dir, monkeypatch):
+    """EINTR is a transient signal-delivery artifact, not a path defect
+    (#2278 review): the interrupted attempt answers the busy signal — the
+    refused run retries after Retry-After and self-corrects — never the
+    configuration error."""
+    import fcntl
+
+    def interrupted(fd, flags):
+        raise OSError(errno.EINTR, "Interrupted system call")
+
+    monkeypatch.setattr(fcntl, "flock", interrupted)
+    lane = AdmissionLane(1, lane_dir)
+
+    async def scenario():
+        with pytest.raises(LaneBusyError):
+            async with lane.acquire():
+                pass  # never reached
+
+    asyncio.run(scenario())
+
+
+def test_a_config_error_message_never_carries_a_none_reason(lane_dir, monkeypatch):
+    """An OSError whose strerror the C library did not map (None) must not
+    put a literal “None” in the operator-facing message (#2278 review): the
+    fallback names the errno through os.strerror instead."""
+    import fcntl
+
+    def refuse(fd, flags):
+        raise OSError(errno.ENOLCK, None)
+
+    monkeypatch.setattr(fcntl, "flock", refuse)
+    lane = AdmissionLane(1, lane_dir)
+
+    async def scenario():
+        with pytest.raises(LaneConfigError) as excinfo:
+            async with lane.acquire():
+                pass  # never reached
+        assert "None" not in str(excinfo.value)
+        assert os.strerror(errno.ENOLCK) in str(excinfo.value)
+
+    asyncio.run(scenario())
+
+
+def test_an_os_error_without_an_errno_still_raises_the_typed_error(lane_dir, monkeypatch):
+    """An OSError carrying neither errno nor strerror must still surface as
+    the typed config error — never as the TypeError a bare os.strerror(None)
+    would raise through the fallback (#2278 review, second flag)."""
+    import fcntl
+
+    def refuse(fd, flags):
+        raise OSError()
+
+    monkeypatch.setattr(fcntl, "flock", refuse)
+    lane = AdmissionLane(1, lane_dir)
+
+    async def scenario():
+        with pytest.raises(LaneConfigError) as excinfo:
+            async with lane.acquire():
+                pass  # never reached
+        assert "None" not in str(excinfo.value)
+        assert "no error detail" in str(excinfo.value)
+
+    asyncio.run(scenario())
 
 
 def test_lane_rejects_a_zero_slot_configuration():

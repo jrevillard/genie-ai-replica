@@ -3,6 +3,7 @@ const {
   loginViaUI,
   navigateToChatbot,
   LOGIN_BUDGET_TIMEOUT_MS,
+  ANSWER_BUDGET_MS,
   sendMessage,
   sendMessageWithPlan,
   waitForAgentPause,
@@ -98,10 +99,8 @@ const CONFIRM_VERDICT_PREFIX = '{"booked": true';
 // Real model work on a possibly loaded shared venue — an agent run's find
 // leg (tool-call turns + the pause mint), the resume leg (execute + confirm
 // dispatches through the scheduler) and the negative control's simple run
-// each get ONE hard bound; an expiry is the failure, never a tolerance.
-const PLAIN_BUDGET_MS = 120000;
-const PAUSE_BUDGET_MS = 120000;
-const RESUME_BUDGET_MS = 120000;
+// each leg gets ONE hard bound — the shared ANSWER_BUDGET_MS (sized in helpers/chatbot.js to cover the agent's MODEL_LLM_TIMEOUT_SECONDS bound).
+// An expiry is the failure, never a tolerance.
 
 test.describe('Chatbot — an errand run pauses for the choice and the decision completes the booking', () => {
   // The venue premise runs FIRST: without the agentic branch serving runs,
@@ -114,7 +113,7 @@ test.describe('Chatbot — an errand run pauses for the choice and the decision 
     // PLUS the canary's own simple run (the probe's budget). The hook runs
     // under the PROJECT's timeout otherwise, and a hook cut mid-probe
     // ERRORS the group instead of skipping it.
-    test.setTimeout(SESSION_MINT_TIMEOUT_MS + AGENT_PROBE_BUDGET_MS + 120000);
+    test.setTimeout(SESSION_MINT_TIMEOUT_MS + AGENT_PROBE_BUDGET_MS + ANSWER_BUDGET_MS);
     await skipUnlessVenue(test, agentBranchReady, agentBranchMissingReason)();
   });
 
@@ -124,7 +123,7 @@ test.describe('Chatbot — an errand run pauses for the choice and the decision 
     // The login's worst case, the plain question, the pause wait and the
     // resumed answer each carry their own bound above; the ceiling
     // composes them with margin.
-    test.setTimeout(LOGIN_BUDGET_TIMEOUT_MS + PLAIN_BUDGET_MS + PAUSE_BUDGET_MS + RESUME_BUDGET_MS + 120000);
+    test.setTimeout(LOGIN_BUDGET_TIMEOUT_MS + 3 * ANSWER_BUDGET_MS + 120000); // three answer legs + margin
 
     await loginViaUI(page);
     await navigateToChatbot(page);
@@ -134,7 +133,7 @@ test.describe('Chatbot — an errand run pauses for the choice and the decision 
     // never renders the decision surface. The turn completes first, so the
     // pause frame, had one been coming, has already landed.
     await sendMessage(page, PLAIN_QUESTION);
-    await waitForBotResponse(page, { timeout: PLAIN_BUDGET_MS });
+    await waitForBotResponse(page, { timeout: ANSWER_BUDGET_MS }); // the plain leg
     await expect(page.locator(AGENT_PAUSE_CARD), 'a plain question leaves no pause card behind').toHaveCount(0, {
       timeout: 5000
     });
@@ -144,7 +143,7 @@ test.describe('Chatbot — an errand run pauses for the choice and the decision 
     // pinned date on the real mock-scheduler; the pause mints over
     // book_slot; the agent_pause frame renders the card.
     await sendMessageWithPlan(page, ERREND_QUESTION, 'errand');
-    await waitForAgentPause(page, { timeout: PAUSE_BUDGET_MS });
+    await waitForAgentPause(page, { timeout: ANSWER_BUDGET_MS }); // the pause leg
 
     const card = page.locator(AGENT_PAUSE_CARD);
     // The decision surface is the card's own copy: the title the locale
@@ -174,7 +173,7 @@ test.describe('Chatbot — an errand run pauses for the choice and the decision 
     // book_slot dispatched with the chosen slot, the confirm step reading
     // the appointment back — and the delivery is the confirm output's
     // settled fact, verbatim.
-    await waitForBotResponse(page, { timeout: RESUME_BUDGET_MS });
+    await waitForBotResponse(page, { timeout: ANSWER_BUDGET_MS }); // the resumed-answer leg
     const resumed = await getLastBotMessage(page);
     expect(
       resumed,

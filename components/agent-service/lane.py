@@ -28,6 +28,7 @@ without it (Windows dev) the pool degrades to uncounted slots — the dev
 host runs no serving traffic.
 """
 
+import errno
 import logging
 import os
 import threading
@@ -37,9 +38,29 @@ from contextlib import asynccontextmanager
 import anyio
 
 from noagent.config import NoAgentConfig
-from noagent.lane import LaneBusyError
+from noagent.lane import LaneBusyError, LaneConfigError
 
 logger = logging.getLogger(__name__)
+
+
+def _lane_config_error(path: str, exc: OSError, knob: str | None) -> LaneConfigError:
+    """The typed config error for one failed lane claim: names the path and
+    the errno, chains the OS error as the cause, and carries the knob the
+    caller names (``None`` for a host-side failure no knob can fix). The
+    reason falls back to ``os.strerror`` when the OS error carries none,
+    and an OS error with no errno at all degrades to a detail line instead
+    of raising — the operator-facing text never reads “None” where the
+    cause should be. The full message (path included) is the server log's
+    diagnosis; ``reason`` is the errno-class detail the HTTP body carries,
+    without the path."""
+    if exc.errno is None:
+        reason = exc.strerror or "the OS reported no error detail"
+        label = reason
+    else:
+        reason = exc.strerror or os.strerror(exc.errno)
+        label = f"[Errno {exc.errno}] {reason}"
+    message = f"the admission lane lock path is unusable: {path}: {label}"
+    return LaneConfigError(message, knob, label)
 
 
 class _SlotClaim:
@@ -104,12 +125,28 @@ class AdmissionLane:
         ``O_NOFOLLOW`` keeps a pre-planted symlink in the shared lock
         directory from being followed; ``0600`` keeps the file private
         (the dataprep lane's hardening, kept verbatim).
+
+        The failure classes stay apart (#2278): an ``os.open`` failure, and
+        a ``flock`` failure of any errno other than the busy pair, raise
+        the typed :class:`LaneConfigError` naming the path and the errno —
+        a configuration defect is never answered as saturation. Only the
+        flock ``EWOULDBLOCK``/``EAGAIN`` contention refusal and the
+        transient ``EINTR`` interruption return ``None``, the busy signal
+        ``acquire`` answers with :class:`LaneBusyError`. The ``EINTR`` arm
+        is belt-and-braces: PEP 475 already auto-retries an interrupted
+        syscall when the signal handler returns, and the arm exists so a
+        delivered signal can never surface as a configuration diagnosis.
         """
         path = self._slot_path(index)
         flags = os.O_WRONLY | os.O_CREAT
         if hasattr(os, "O_NOFOLLOW"):
             flags |= os.O_NOFOLLOW
-        fd = os.open(path, flags, 0o600)
+        try:
+            fd = os.open(path, flags, 0o600)
+        except OSError as exc:
+            # An open failure IS a lock-path defect: the knob names the
+            # surface that owns the path.
+            raise _lane_config_error(path, exc, "AGENT_LANE_LOCK_PATH") from exc
         try:
             lock_file = os.fdopen(fd, "w")
         except BaseException:
@@ -126,9 +163,17 @@ class AdmissionLane:
             # No fcntl on this host (non-POSIX dev checkout): the handle is
             # the slot, single-process — return it uncounted.
             return lock_file
-        except OSError:
+        except OSError as exc:
             lock_file.close()
-            return None
+            if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EINTR):
+                # EWOULDBLOCK/EAGAIN: the one genuine contention signal — the
+                # slot is HELD. EINTR: a signal interrupted the call, a
+                # transient artifact, not a path defect — the busy answer
+                # makes the refused run retry and self-correct (#2278 review).
+                return None
+            # Any other flock errno is a host-side lock failure: the path
+            # may be perfectly fine, so the error names no knob.
+            raise _lane_config_error(path, exc, None) from exc
         except BaseException:
             # Never leak an open handle past a cancellation or any other
             # BaseException raised by the locking call itself.
@@ -144,9 +189,11 @@ class AdmissionLane:
         executor's thread pool (one ``os.open`` + ``flock`` per slot) so the
         event loop never stalls on the filesystem. When every slot is held
         the run raises :class:`LaneBusyError` — before any stage of the run
-        has started. ``asyncio.CancelledError`` raised while waiting for the
-        thread propagates untouched, and the slot the thread claimed on the
-        way out is released with it.
+        has started. A lock path the OS refuses raises
+        :class:`LaneConfigError` instead — the configuration answer, never
+        a saturation report (#2278). ``asyncio.CancelledError`` raised while
+        waiting for the thread propagates untouched, and the slot the thread
+        claimed on the way out is released with it.
         """
         claim = _SlotClaim()
         try:

@@ -56,6 +56,7 @@ from capabilities.adapters.vllm import VllmModelClient
 from capabilities.contract import CallerContext
 from lane import AdmissionLane
 from noagent.config import NoAgentConfig
+from noagent.lane import LaneConfigError
 from tool_catalog import DeclaredSource, build_tool_source_factory, load_catalog, read_catalog_json
 from tracing import setup_tracing
 
@@ -685,6 +686,21 @@ async def runs(body: RunRequestBody):
             {"error": "admission_refused", "message": str(refused)},
             status_code=429,
             headers={"Retry-After": RETRY_AFTER_SECONDS},
+        )
+    except LaneConfigError as broken:
+        # A lock-path failure is a CONFIG defect, never load (#2278): the
+        # honest answer names the errno class and the knob the defect lives
+        # under when one exists (None for a host-side lock failure no knob
+        # can fix). The absolute lock path stays in the server log — this
+        # warning line — never in the body the caller sees.
+        logger.warning("run refused: %s", broken)
+        return JSONResponse(
+            {
+                "error": "lane_configuration_error",
+                "message": broken.reason or str(broken),
+                "knob": broken.knob,
+            },
+            status_code=503,
         )
     try:
         request = AgentRunRequest(

@@ -26,17 +26,10 @@ evidences it.
 | 3 — bounded execution (V06) | `docs/baselines/v06-runtime-verification-2026-11-21.md` + the re-runnable producer `components/agent-service/measurement/v06_harness.py` | **Recorded** | — |
 | 4 — rollback demo (V08) | `docs/rollouts/v08-rollout.md`, `docs/rollouts/v08-rehearsal-runbook.md` | **Recorded** | — |
 | 1 — E01 behaviour preservation (A vs B) | `tests/rag-benchmarks/protocol/e01.py` (green, story 4.3) + the gated B leg and the E01 report on the raw-identity basis (`e02-gated-2026-12-01/e01.report.json`, digest `539fbe5a…`, 2026-12-01) | **CLOSED** | — |
-| 2 — E02 the agent's case (B vs C) | `tests/rag-benchmarks/protocol/e02.py` (green, story 4.5) + the gated B/C legs and the composed report on the raw-identity basis (`e02-campaign-2026-12-01/e02.report.json`, digest `2e1dde3e7065`, verdict `supported` with its unassessed list, 2026-12-01) | **OPEN on ONE predecessor** | W3 (the multi-hop set agreement + the re-signature onto its digest; the security-id re-match rides the same pass) |
-| 5 — coexistence criterion (NFR-3) | `tests/rag-benchmarks/protocol/coexistence.py` (green, story 4.5) | **OPEN** on two | the live venue comparison (W2) and the operator's AGREED limits artifact (D-B) |
+| 2 — E02 the agent's case (B vs C) | the W3 campaign: the agreed v2 set (71 cases, digest `a37d165960d3`, revised 2026-12-02 for the turn-context remap), the thresholds re-signed onto it (promotion ALLOWED), the gated legs (B 68/4, C 70/2, 0 corpus_absent both — B discloses what C fences), the composed report (`w3-w2-campaign-2026-12-01/e02.report.json`, verdict `supported`, digest `d2ac8841cca7`, 8 classes, 0 not covered, 2026-12-02) | **CLOSED (2026-12-02)** | — |
+| 5 — coexistence criterion (NFR-3) | the W2 live comparison: the AGREED limits (`coexistence-limits-v2-2026-12-01/legacy-limits-v2.draft.json`, revised twice, derivation guarded), control 72/72 ok, loaded 72/72 ok under a 409-request agentic load, verdict **pass** (`w3-w2-campaign-2026-12-01/coexistence.report.json`, digest `36202e1a138d`, 2026-12-02) | **CLOSED (2026-12-02)** | — |
 
-The gate is **blocked on two operator decisions (W3 and D-B), not on missing machinery**: the E01 layer, the E02 layer, the coexistence criterion and the threshold registry are delivered, green, and now EXERCISED end-to-end (both gated legs ran on the venue under the signed thresholds). Every still-closed gate names its artifact and its owner.
-
-### The two operator decisions (the gate)
-
-| ID | Decision | The artifact that carries it | Why it is the operator's |
-|---|---|---|---|
-| **D-A** | Sign the M-1..M-5 threshold proposal (one signature over one artifact) | `_bmad-output/implementation-artifacts/e01-rerun-2026-12-01/thresholds-draft-raw-2026-12-01.yaml` — the 2026-12-01 re-derivation on the raw-identity basis (supersedes `e02-thresholds-draft-2026-11-24/thresholds-draft.yaml`, whose basis proved unreproducible — kept as refusal evidence), `sign_off.signed: false`, **PRESENTED to the operator 2026-12-01** | a threshold is an **agreed value**, not a measured one. The draft proposes each bound as *the measured line plus margin* (method: `.../e01-rerun-2026-12-01/method-rerun.md`), but agreeing it is the operator's call |
-| **D-B** | Flip the coexistence limits from DRAFT to AGREED | `_bmad-output/implementation-artifacts/coexistence-limits-draft-2026-11-25/` (`legacy-limits.draft.json` + `method.md`) — absolute legacy limits and the regression tolerance, derived from the FINAL A reference | the harness refuses a draft artifact on purpose: a limit nobody agreed is not a limit |
+**The S4 gate is COMPLETE: all five checks carry their evidence, recorded off committed artifacts.** The W3/W2 campaign executed the two decisions the exit once blocked on (see the sequence below); the two operator signatures D-A and D-B stand on the agreed artifacts with their revisions recorded on the artifacts themselves.
 
 **The framing issue is already waiting on the operator:** #1729 carries
 `status::awaiting-operator` — it is the decision-tracking issue of this
@@ -49,8 +42,8 @@ initiative.
 | ID | Work | Depends on | Closes |
 |---|---|---|---|
 | **W1** | **DONE (2026-12-01, evidence: `e01-rerun-2026-12-01/`, MRs fdbe262b5 + bb52394df).** The 11-24 draft's basis proved unreproducible by re-ingest (its fingerprint `f82298c0…` hashed the SERVED column, whose contextual prefix is regenerated per ingest — 7 of 11 chunks moved on a faithful re-seed). The protocol now fingerprints the RAW `chunk_text` layer (one home, `chunk_identity.TEXT_FIELD`, `identity_text_field` stamped in the manifest); the corpus was re-seeded CONTEXTUALIZED (production-faithful — the raw pass existed only for the determinism proof: 4/4 byte-identical), fingerprint `7e452c8df115f57f…` re-ingest-stable; the set was RE-MATCHED onto the raw layer (digest `f4a2f60ca87e8f22…`, 67 cases, 0 unresolved, the 12 demo cases re-sourced from the fixture bodies). The reference re-measured on that basis: **delta-0.0 on every scored M-1 metric** (recall 1.0, retrieval_recall 1.0, recall@10 1.0, ndcg@10 1.0, passage_recall 1.0, noise 0.667); judged pass M-2 0.711 / M-3 identical to 11-24 / M-4 max 11893.3 ms. **D-A is PRESENTED**: the operator signs `thresholds-draft-raw-2026-12-01.yaml` (M-1..M-5 consolidated) | — | DONE — D-A presented |
-| **W2** | Deploy the agentic path on the venue (forge k3s) and run the live coexistence comparison: legacy-only vs legacy-under-agent-load, the agreed-limits application, the saturation response, the computed verdict | D-B (the limits artifact) | check 5's live comparison |
-| **W3** | Agree the multi-hop / ambiguous assessment set (the candidate set is a proposal: `_bmad-output/implementation-artifacts/assessment-set-candidate-2026-11-25/`) and re-sign the thresholds onto **its** digest | D-A + the set agreement | check 2's second predecessor |
+| **W2** | **DONE (2026-12-02, evidence: `w3-w2-campaign-2026-12-01/coexistence.report.json`, verdict pass, digest `36202e1a138d`).** The agentic path deployed on the venue (the run-scoped e02-verdict-agent deployment), the loaded phase measured under the concurrent agentic load (409 requests at 2 workers — strictly below the shared flock lane's slots, the constraint the load generator's docstring carries), the AGREED limits applied on the measurement lineage, the verdict pass | — | DONE — check 5 CLOSED |
+| **W3** | **DONE (2026-12-01 the agreements, 2026-12-02 the execution).** The v2 candidate set agreed via the operator-delegated party consensus (71 cases, revised 2026-12-02: the turn-context remap fix — the permission case's per-turn ids shipped dead in the first build and the B leg's first pass typ-ed both measured turns `unauthorized_disclosure` against ids no living document carries), the thresholds re-signed onto its digest (promotion ALLOWED), the legs re-run with 0 corpus_absent | — | DONE — check 2 CLOSED |
 | **W4** | **RESOLVED by design** (2026-12-01 census): the candidate set's 6 empty-gold cases are all OUTCOME-surface (4 unanswerable → `expect_abstained`, 1 failure, 1 cancellation — the protocol maps each class to its expected behaviour), and its rule is that a case on any surface but retrieval carries no gold by design. Zero retrieval-surface cases carry empty gold — the anchor driver's refusal never fires. #2238 closed resolved-by-design; #2145's refusal stays as the guard | — | check 2's third predecessor falls away — the exit is OPEN on TWO predecessors |
 | **W5** | V05 §9 items 2–5 disposition (fix or accept-with-owner), before the S3 exit is signed | — | action item `epic-1-retro-item-1` |
 | **W6** | The AQL test-double convention: every AQL test double mirrors the real `python-arango` surface. The guards exist (`conftest.assert_module_aql_fakes_faithful`, `tests/test_aql_call_shapes.py`); the action item asks for the convention to be *enforced*, not only available | — | action item `epic-1-retro-item-2` |
@@ -60,16 +53,21 @@ initiative.
 ### 3.2 The sequence
 
 ```
-W1 ──► D-A ──┬──► W3 (re-sign onto the multi-hop set digest)
-              └──► gated legs: E01 config-B, E02 B/C ──► DONE (2026-12-01, !1161
-                   — e01.report.json 539fbe5a, e02.report.json 2e1dde3e7065)
-D-B ──► W2 (live coexistence on the venue) ──► coexistence verdict
+W1 ──► D-A ──┬──► W3 ──► DONE (2026-12-01 the agreements, 2026-12-02 the
+              └──► gated legs: E01 config-B, E02 B/C ──► DONE (2026-12-01, !1161;
+                   re-run on the revised set 2026-12-02 — check 2 CLOSED, e02
+                   supported d2ac8841cca7)
+D-B ──► W2 (live coexistence on the venue) ──► DONE (2026-12-02 — check 5 CLOSED,
+         verdict pass 36202e1a138d)
 W4 (gold-less cases) ──┘ RESOLVED by design
 W5, W6, W7 ──► in parallel
 W8 ──► continuously, and again at the end
         │
         ▼
-   checks 2, 5 green ──► S4 exit ──► epic-4 done + retrospective ──► #1934 closed
+   S4 EXIT REACHED (2026-12-02 — all five checks carry their evidence)
+        │
+        ▼
+   epic-4 done + retrospective ──► #1934 closed
         │
         ▼
    !938 mergeable ──► release v3.2.0

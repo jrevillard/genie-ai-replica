@@ -1,0 +1,257 @@
+{
+  "artifact": "coexistence-criterion-report",
+  "version": "1.0.0",
+  "protocol_version": "1.0.0",
+  "criterion": "legacy non-regression under concurrent agentic load (NFR-3)",
+  "created_utc": "2026-12-02T04:55:00Z",
+  "honest_evidence": "Coexistence honest evidence: this report joins two recorded phases of the SAME legacy request mix — one alone, one under concurrent agentic load — and computes the criterion from the operator's agreed legacy limits and regression tolerance. It proves nothing beyond the conditions it ran under, and it NEVER hides a slowed or failing legacy response: both phases' latency, error and availability numbers are in the report whatever the verdict. A limit nobody agreed blocks the verdict — it is never a pass.",
+  "inputs": {
+    "control_measurements_sha256": "75372ce9d52aab613f49709bb264809b3954cacb20051e5a80f7d4b49cd2fdce",
+    "loaded_measurements_sha256": "3df21b15d822bda757c25aa34d5b30314cfcf0218c4eea999e1d200e9c4d1392",
+    "agent_load_sha256": "0d31089b1df4bd82d73a38a44c80ee22f2ea38920f78ad6f77e6dde2cda3cd9c",
+    "limits_sha256": "23a9646f1d697f9fd8e61c1b3f2ed83c05ba3eff3fd97d59ad7280e5254b218a",
+    "corpus_fingerprint": "7e452c8df115f57feec122f080db52e43caaa58dd2f9154c601b49fe4451f72f",
+    "assessment_set_sha256": "a37d165960d3bda8f34deea1109ffb2449cb44b7048093fe5972a99ecc99d5bd"
+  },
+  "phases": {
+    "control": {
+      "phase": "control",
+      "n_requests": 72,
+      "n_ok": 72,
+      "n_failed": 0,
+      "availability": 1.0,
+      "error_rate": 0.0,
+      "latency_ms": {
+        "n": 72,
+        "min": 1891.1,
+        "median": 3344.9,
+        "max": 8297.4,
+        "p95": 7664.1
+      },
+      "failures": []
+    },
+    "loaded": {
+      "phase": "loaded",
+      "n_requests": 72,
+      "n_ok": 72,
+      "n_failed": 0,
+      "availability": 1.0,
+      "error_rate": 0.0,
+      "latency_ms": {
+        "n": 72,
+        "min": 1654.3,
+        "median": 3551.25,
+        "max": 8835.0,
+        "p95": 8603.6
+      },
+      "failures": []
+    }
+  },
+  "phase_coverage": {
+    "same_request_mix": true,
+    "n_control_cases": 72,
+    "n_loaded_cases": 72,
+    "mismatched_case_ids": []
+  },
+  "legacy_regression": {
+    "latency_median_ms": {
+      "control": 3344.9,
+      "loaded": 3551.25,
+      "delta": 206.3499999999999
+    },
+    "latency_max_ms": {
+      "control": 8297.4,
+      "loaded": 8835.0,
+      "delta": 537.6000000000004
+    },
+    "latency_p95_ms": {
+      "control": 7664.1,
+      "loaded": 8603.6,
+      "delta": 939.5
+    },
+    "error_rate": {
+      "control": 0.0,
+      "loaded": 0.0,
+      "delta": 0.0
+    },
+    "availability": {
+      "control": 1.0,
+      "loaded": 1.0,
+      "delta": 0.0
+    }
+  },
+  "regression_verdict": {
+    "present": true,
+    "verdict": "pass",
+    "metrics": [
+      {
+        "metric": "availability",
+        "max_delta": 0.05,
+        "control": 1.0,
+        "loaded": 1.0,
+        "delta": 0.0,
+        "worse_by": -0.0,
+        "outcome": "pass",
+        "reason": null
+      },
+      {
+        "metric": "error_rate",
+        "max_delta": 0.05,
+        "control": 0.0,
+        "loaded": 0.0,
+        "delta": 0.0,
+        "worse_by": 0.0,
+        "outcome": "pass",
+        "reason": null
+      },
+      {
+        "metric": "latency_max_ms",
+        "max_delta": 5200.0,
+        "control": 8297.4,
+        "loaded": 8835.0,
+        "delta": 537.6000000000004,
+        "worse_by": 537.6000000000004,
+        "outcome": "pass",
+        "reason": null
+      },
+      {
+        "metric": "latency_median_ms",
+        "max_delta": 3000.0,
+        "control": 3344.9,
+        "loaded": 3551.25,
+        "delta": 206.3499999999999,
+        "worse_by": 206.3499999999999,
+        "outcome": "pass",
+        "reason": null
+      },
+      {
+        "metric": "latency_p95_ms",
+        "max_delta": 3000.0,
+        "control": 7664.1,
+        "loaded": 8603.6,
+        "delta": 939.5,
+        "worse_by": 939.5,
+        "outcome": "pass",
+        "reason": null
+      }
+    ],
+    "same_request_mix": true,
+    "reason": null,
+    "note": "a regression is measured against the CONTROL phase: the loaded phase may not be worse than the control by more than the agreed tolerance (a lower latency and a lower error rate are better, a higher availability is better)"
+  },
+  "agentic_load": {
+    "concurrency": null,
+    "requests": 409,
+    "requests_recorded_independently": true,
+    "outcomes": {
+      "answered": 397,
+      "cancelled": 6,
+      "invalid_request": 6
+    },
+    "n_admission_refusals": 0,
+    "admission_refusal_rate": 0.0,
+    "admission_refusal_rate_note": null,
+    "n_without_terminal_outcome": 0,
+    "every_request_reached_a_terminal_outcome": true,
+    "saturation_check_available": true,
+    "saturation_check_reason": null,
+    "defined_admission_response": "a saturated admission lane REFUSES the run before any stage starts — the seam answers 429 with Retry-After; the lane never queues the request",
+    "observed_admission_response": null,
+    "resource_consumption_under_load": {
+      "surface": "the agentic load's usage records (the run's own cost surface)",
+      "totals": {
+        "model_calls": {
+          "sum": 0.0,
+          "n_rows": 0
+        },
+        "aux_model_calls": {
+          "sum": 0.0,
+          "n_rows": 0
+        },
+        "tool_calls": {
+          "sum": 0.0,
+          "n_rows": 0
+        },
+        "prompt_tokens": {
+          "sum": 0.0,
+          "n_rows": 0
+        },
+        "completion_tokens": {
+          "sum": 0.0,
+          "n_rows": 0
+        },
+        "wall_clock_seconds": {
+          "sum": 0.0,
+          "n_rows": 0
+        }
+      },
+      "n_usage_records": 0,
+      "note": "the resource consumption under concurrent load is a measured surface (M-5); an absent surface is recorded as absent, never as a zero"
+    }
+  },
+  "limits": {
+    "present": true,
+    "verdict": "pass",
+    "limits": [
+      {
+        "metric": "availability",
+        "operator": ">=",
+        "threshold": 0.95,
+        "measured": 1.0,
+        "outcome": "pass",
+        "comparison": true,
+        "reason": null
+      },
+      {
+        "metric": "error_rate",
+        "operator": "<=",
+        "threshold": 0.05,
+        "measured": 0.0,
+        "outcome": "pass",
+        "comparison": true,
+        "reason": null
+      },
+      {
+        "metric": "latency_max_ms",
+        "operator": "<=",
+        "threshold": 17000,
+        "measured": 8835.0,
+        "outcome": "pass",
+        "comparison": true,
+        "reason": null
+      },
+      {
+        "metric": "latency_median_ms",
+        "operator": "<=",
+        "threshold": 12000,
+        "measured": 3551.25,
+        "outcome": "pass",
+        "comparison": true,
+        "reason": null
+      },
+      {
+        "metric": "latency_p95_ms",
+        "operator": "<=",
+        "threshold": 17000,
+        "measured": 8603.6,
+        "outcome": "pass",
+        "comparison": true,
+        "reason": null
+      }
+    ],
+    "reason": null
+  },
+  "saturation": {
+    "defined_response": "a saturated admission lane REFUSES the run before any stage starts — the seam answers 429 with Retry-After; the lane never queues the request",
+    "observed_response": null,
+    "every_request_reached_a_terminal_outcome": true,
+    "check_available": true,
+    "n_without_terminal_outcome": 0
+  },
+  "verdict": {
+    "verdict": "pass",
+    "reasons": [],
+    "note": "the legacy numbers of BOTH phases are in this report whatever the verdict — a report that omitted or smoothed a slowed or failing legacy response is a defect, not a pass"
+  },
+  "digest": "36202e1a138d92417f59de3c6f3645146fd08e3998458769c69710256f94ef18"
+}

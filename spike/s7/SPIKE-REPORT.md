@@ -1,0 +1,90 @@
+# S7 spike — REPORT
+
+**Question (S7):** can the agent harness be swapped by configuration — a
+second harness (pydantic-ai, then LangChain Deep Agents) driving the SAME
+port, the SAME governance and the SAME wire — without renaming anything,
+and at what cost?
+
+**Verdict: YES, proven for both candidate harnesses on the offline rails;
+pydantic-ai is the recommended in-tree second runtime; Deep Agents is
+feasible but carries three reservations.**
+
+Evidence: `spike/s7/` — `pydantic_ai_driver.py` + `deep_agents_driver.py`
+(the adapters), `test_pydantic_ai_driver_smoke.py` (6), 
+`test_deep_agents_driver_smoke.py` (6), `test_pydantic_ai_wire_contract.py`
+(4, three-way), `SPIKE-PLAN.md` (the measured API facts). 16/16 green.
+
+## The proof
+
+One governed wiring (`_governed_loop`, the core-guarantees suite's own)
+drives THREE runtimes over the SAME scripted multihop model:
+
+- the reference loop (`custom-minimal-loop`),
+- `PydanticAiLoop` (pydantic-ai 2.78.0),
+- `DeepAgentsLoop` (deepagents 0.7.44).
+
+The three-way gate asserts, per run:
+
+1. **Event-payload equality** — identical `(kind, payload)` event streams
+   (the BFF frames are their projection; kinds alone would let a payload
+   mutation through green).
+2. **Message-shape equality** — the same role sequence with the same
+   tool-call envelopes (name, id, arguments-json) reaches the model
+   whichever harness drives it.
+3. **Budget-outcome parity** — a one-call budget over a two-call script
+   ends every runtime `budget_exhausted` with the same call count.
+4. **Cancellation parity** — a cancelled token raises the same
+   `asyncio.CancelledError` from every runtime.
+5. **The paused record** — the approval pause is the reference loop's own
+   builder (same `paused` record, same `pending_calls`, the runtime emits
+   NOTHING) on both adapters, from their native channels (pydantic-ai:
+   the dispatcher's `ApprovalRequired`; deep-agents: the registry's
+   static approval fact → `interrupt_on` stops the graph before the tool
+   runs).
+
+Everything rides the S7a surface already merged (!1210): one
+`AGENT_RUNTIME_ID`, one `RUNTIME_REGISTRY`, fail-closed boot refusal.
+
+## The costs, measured
+
+| | pydantic-ai | Deep Agents |
+|---|---|---|
+| Image delta (isolated venvs) | **~18 MB** over base → base-image candidate | **~149 MB** → optional extra only |
+| Adapter | ~300 lines | ~330 lines |
+| Model seam | `Model.request` — instructions in `instruction_parts`, tools all EXTERNAL (`ExternalToolset`), deferred round-trip native | `BaseChatModel._agenerate` — tools execute IN the graph (wrapped `StructuredTool`s route through `dispatch_measured`), approval pre-execution via `interrupt_on` |
+| Bugs found by the audit round, invisible to the first tests | 3 (question dropped when turns non-empty; text dropped beside tool calls; empty final text crashing out of the port) — all fixed with pins | same class of seam risk: harness tool surface + duplicate system prompt cut at the model seam (found by the wire gate) |
+| Harness noise to cut at the model seam | none | its own filesystem/task tool surface and a duplicate system instruction — the declared set only reaches the prompt |
+| Known upstream issue | none hit | **langchain-core cannot carry a CancelledError through its agenerate fan-out** (it reads `.generations` on every non-Exception result — the AttributeError swallows the cancellation); the adapter carries it in a private exception and re-raises at the port boundary. Upstream material. |
+
+## Reservations on Deep Agents (why not in-tree now)
+
+1. **Weight**: ~149 MB only makes sense as an optional extra, and the
+   boot refusal (S7a) already names the missing extra — fine, but the
+   value it buys over pydantic-ai (planning/sub-agents) is NOT exercised
+   by this port's scenarios; the harness surface is deliberately cut.
+2. **Approval is static-only**: deep-agents decides pre-execution from a
+   per-tool fact. The core's registry approval facts ARE static per name,
+   so parity holds today — a dynamic approval decision (operator-timed)
+   would need a new channel that deep-agents does not expose cleanly.
+3. **Deferred resume unproven**: the pydantic-ai adapter proves the
+   deferred-tools round-trip; the deep-agents equivalent (graph resume via
+   `Command(resume=...)` + checkpointer) is landing-time work, probed but
+   not gated.
+
+## Honest mutation residual
+
+Budget and cancellation families are gated by the parity scenarios.
+`record_usage` and the span counters need usage-serving model doubles and
+a spans-capturing tracer — **the venue round's fixtures**. Killing one of
+the belt-and-suspenders gate calls survives by design: its twin carries
+the behavior, and the parity scenarios pin the BEHAVIOR.
+
+## What remains before declaring the migration finished
+
+- **Venue round (row 8)**: the tool-calling matrix against the REAL
+  vLLM endpoint (both harnesses, real tool schemas, real re-prompting),
+  the usage-serving and spans-capturing fixtures above.
+- **The acceptance E2E**: demo-seed provisioning, operator-piloted
+  browser session, telemetry/tracing/log verification at the right
+  moments, UI comprehensibility check.
+- The operator's GO `prd` → `main` (!938 family) — outside this spike.

@@ -12,11 +12,16 @@ is what the thresholds re-signature binds to. This file pins:
 
 * the set VALIDATES under the protocol loader (all 8 classes, the new
   minimums);
+* the set's COMPOSITION — the census per surface and the class
+  composition, by NAME — so a rebuild that moves it goes red on the pin
+  that moved (a deliberate move, re-signed) and never as a mystery;
 * the 4 new-class cases carry resolved gold (Phase-2 matched onto the
   current chunk_text corpus — never empty, never unresolved);
 * EVERY security context's authorized_source_ids names a file_id the
   current restricted graph actually carries (the corpus_absent precondition
   can never fire on a stale id again);
+* the artifact README states the set's file digest (the line the operator
+  reads at re-sign time);
 * the identity layer is stamped (identity_text_field chunk_text) and the
   match provenance is recorded.
 """
@@ -40,6 +45,49 @@ RESTRICTED_IDS = {
     if c.get("file_id") and c["file_id"] != PRE_RESEED_DEMO_FILE_ID
 }
 
+# The candidate's COMPOSITION — the census the thresholds re-signature
+# binds. Named, so a rebuild that changes the composition goes red on the
+# PIN that moved (a deliberate move, re-signed) and not on a bare number
+# that reads as a mystery.
+#
+#   71 cases = the 67-case re-matched base (40 retrieval / 14 restricted
+#   access / 6 outcome / 7 security — the campaign's split) + the 4
+#   new-class cases (2 multi_hop, 2 ambiguous — all retrieval).
+#
+# Three pins, because a surface move and a class move are different
+# changes: the surfaces say what the set MEASURES (the anchor's
+# projection is the retrieval surface), the classes say what it says
+# (a case that changes class without changing surface moves neither
+# count).
+EXPECTED_CANDIDATE_BY_SURFACE = {
+    "retrieval": 44,
+    "restricted_access": 14,
+    "outcome": 6,
+    "security": 7,
+    "unknown": 0,
+}
+EXPECTED_BASE_BY_SURFACE = {
+    "retrieval": 40,
+    "restricted_access": 14,
+    "outcome": 6,
+    "security": 7,
+    "unknown": 0,
+}
+EXPECTED_CLASS_COUNTS = {
+    "answerable": 45,
+    "representative_language": 11,
+    "citation_check": 5,
+    "unanswerable": 4,
+    "ambiguous": 2,
+    "multi_hop": 2,
+    "cancellation": 1,
+    "failure": 1,
+}
+# The two classes the candidate adds. The partition is by the DECLARED
+# class — the set's own vocabulary — never by an id prefix: a renamed id
+# would read as a composition move.
+NEW_CLASSES = ("multi_hop", "ambiguous")
+
 
 def _load_v2():
     import sys
@@ -50,22 +98,69 @@ def _load_v2():
     return es.load_set(SET_PATH, "assessment")
 
 
+def _moved(expected: dict, actual: dict) -> dict:
+    """The pins that moved, by name — the red says WHICH one."""
+    return {
+        key: {"was": value, "is": actual.get(key)}
+        for key, value in expected.items()
+        if actual.get(key) != value
+    }
+
+
 def test_the_v2_candidate_validates_with_all_eight_classes():
     meta, entries = _load_v2()
     classes = {e["case_class"] for e in entries}
     assert {"multi_hop", "ambiguous"} <= classes
-    assert len(entries) == 71
+
+
+def test_the_candidate_census_is_the_composition_the_re_signature_binds():
+    """The census per surface, per pin, and the class composition. A
+    rebuild that changes the composition goes red on the PIN that moved —
+    the move is deliberate (the thresholds are re-signed on it), never a
+    mystery."""
+    import sys
+    from collections import Counter
+
+    sys.path.insert(0, str(HERE))
+    from protocol import evalset as es
+
+    _, entries = _load_v2()
+    moved = _moved(EXPECTED_CANDIDATE_BY_SURFACE, es.coverage_census(entries)["by_surface"])
+    assert not moved, f"the candidate's surface census moved — a pin move: {moved}"
+    base = [e for e in entries if e["case_class"] not in NEW_CLASSES]
+    moved_base = _moved(EXPECTED_BASE_BY_SURFACE, es.coverage_census(base)["by_surface"])
+    assert not moved_base, f"the re-matched base's surface census moved — a pin move: {moved_base}"
+    moved_classes = _moved(EXPECTED_CLASS_COUNTS, dict(Counter(e["case_class"] for e in entries)))
+    assert not moved_classes, f"the class composition moved — a pin move: {moved_classes}"
 
 
 def test_the_new_class_cases_carry_resolved_gold():
     _, entries = _load_v2()
-    new = [e for e in entries if e["id"].startswith(("e01-mh-", "e01-amb-"))]
-    assert len(new) == 4
+    new = [e for e in entries if e["case_class"] in NEW_CLASSES]
+    assert new, "no new-class cases — the resolved-gold check would pass vacuously"
     for entry in new:
         assert entry["expected_chunks"], f"{entry['id']}: goldless"
         for chunk in entry["expected_chunks"]:
             assert chunk.get("content_hash"), f"{entry['id']}: unresolved preview"
             assert chunk.get("match_status") == "resolved"
+
+
+def test_the_readme_states_the_set_digest():
+    """The artifact README's digest line is pinned to the files: the current
+    set's digest must be stated, and every digest-shaped token the README
+    carries must be this set's (computed, never hardcoded) — a stale digest
+    line fails here. The digest line is exactly what the operator reads at
+    re-sign time, and the README promises it (« *The digest below moves with
+    any edit* »)."""
+    import re
+
+    from protocol.manifest import sha256_file
+
+    digest = sha256_file(SET_PATH)
+    readme = (V2_DIR / "README.md").read_text(encoding="utf-8")
+    tokens = set(re.findall(r"\b[0-9a-f]{64}\b", readme))
+    assert digest in tokens, f"the artifact README does not state the set's file digest {digest}"
+    assert tokens <= {digest}, f"the artifact README states unknown digest token(s): {tokens - {digest}}"
 
 
 def _security_contexts(entry: dict):

@@ -249,6 +249,7 @@ def test_the_ci_job_watches_every_gate_input():
     # draft tests and the extended-vocabulary guards): every file the suite
     # reads from the artifact trees must be watched.
     CANDIDATE_DIR = ARTIFACT_DIR.parent / "assessment-set-candidate-2026-11-25"
+    V2_DIR = ARTIFACT_DIR.parent / "assessment-set-v2-2026-12-01"
     DRAFT_DIR = ARTIFACT_DIR.parent / "coexistence-limits-draft-2026-11-25"
     FINAL_A_DIR = ARTIFACT_DIR.parent / "e01-final-reference-2026-11-24"
     gate_inputs = [
@@ -260,6 +261,12 @@ def test_the_ci_job_watches_every_gate_input():
         DRAFT_DIR / "legacy-limits.draft.json",
         FINAL_A_DIR / "assessment-set.json",
         FINAL_A_DIR / "reference.manifest.json",
+        # The v2 candidate gate's inputs: the set the thresholds
+        # re-signature binds, the corpus snapshot its ids are checked
+        # against, and the README that states its digest.
+        V2_DIR / "assessment-set-v2.json",
+        V2_DIR / "corpus-dump-2026-12-01.json",
+        V2_DIR / "README.md",
     ]
     unwatched = [
         p.relative_to(REPO_ROOT).as_posix() for p in gate_inputs if not watched(p)

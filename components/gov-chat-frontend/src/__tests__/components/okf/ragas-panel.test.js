@@ -2246,3 +2246,51 @@ describe('RagasPanel context carrier selection (#2201)', () => {
     expect(hint.text()).toContain('2');
   });
 });
+
+describe('RagasPanel — every action carries its tip (David, 2026-12-02)', () => {
+  test('the primary actions row carries tips for Run / Export / Add question', async () => {
+    const { mount } = require('@vue/test-utils');
+    const RagasPanel = (await import('@/components/okf/editor/RagasPanel.vue')).default;
+    const w = mount(RagasPanel, {
+      global: {
+        mocks: {
+          $i18n: { t: (k) => k, locale: 'en' },
+          $store: { dispatch: jest.fn().mockResolvedValue([]), state: {}, getters: {} }
+        },
+        stubs: {
+          DsButton: {
+            props: ['variant', 'small', 'disabled', 'tag'],
+            template: '<button :disabled="disabled"><slot /></button>'
+          },
+          DsPill: { props: ['variant'], template: '<span class="pill"><slot /></span>' },
+          DsSpinner: { props: ['size'], template: '<span class="spinner" />' },
+          DsProgress: { props: ['value', 'indeterminate'], template: '<span class="progress" />' },
+          DsStatusTag: { props: ['variant', 'small'], template: '<span class="status-tag"><slot /></span>' },
+          DsSelect: { props: ['modelValue', 'options'], template: '<select />' },
+          DsInput: { props: ['modelValue', 'type'], template: '<input />' },
+          DsCombobox: { props: ['modelValue'], template: '<input />' },
+          DsDialog: { props: ['visible'], template: '<div v-if="visible"><slot /></div>' },
+          DsInfoTip: {
+            props: ['text', 'label'],
+            template: '<span class="ds-infotip"><span class="ds-infotip__text">{{ text }}</span></span>'
+          },
+          teleport: true
+        }
+      }
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    // the benchmark actions row lives inside the v-if="suite" section — load
+    // a minimal suite into state so the row renders
+    await w.setData({ suite: { suite_key: 'bench-1', payload: {} } });
+    await new Promise((r) => setTimeout(r, 0));
+    // the panel has TWO .okf-ragas__actions rows (generate / run) — target
+    // the row that carries the benchmark actions
+    const rows = w.findAll('.okf-ragas__actions');
+    expect(rows.length).toBeGreaterThanOrEqual(1);
+    const actions = rows.find((r) => r.text().includes('Run benchmark'));
+    expect(actions).toBeTruthy();
+    expect(actions.findAll('.ds-infotip').length).toBeGreaterThanOrEqual(3);
+    expect(actions.text()).toContain('recorded in History'); // the Run tip
+    w.unmount();
+  });
+});

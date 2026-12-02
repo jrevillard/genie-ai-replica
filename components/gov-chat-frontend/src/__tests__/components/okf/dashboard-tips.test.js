@@ -101,6 +101,34 @@ async function mountDashboard() {
 const HINT_RE = (key) => new RegExp(key); // the keys already carry their colon
 
 describe('StudioDashboard — the info-icon vocabulary (#2257 wave 1)', () => {
+  it('the Expert-mode filter row carries its tips (subject-area filter + search)', async () => {
+    const store = buildStore();
+    store.state.okf.ui.expertMode = true; // the row renders only in Expert mode
+    repoOkfService.list.mockResolvedValue(REPOS);
+    await store.dispatch('okf/fetchRepos', { stage: 'all' });
+    const w = mount(StudioDashboard, {
+      global: {
+        plugins: [store],
+        stubs: {
+          teleport: true,
+          // the real DsInfoTip hides its bubble until hover — stub it so the
+          // tip copy is assertable as rendered text
+          DsInfoTip: {
+            props: ['text', 'label'],
+            template: '<span class="ds-infotip"><span class="ds-infotip__text">{{ text }}</span></span>'
+          }
+        }
+      }
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    await w.vm.$nextTick();
+    await w.vm.$nextTick();
+    const row = w.find('.s');
+    expect(row.exists()).toBe(true);
+    expect(row.findAll('.ds-infotip').length).toBe(2);
+    expect(w.text()).toContain('curated Knowledge Hierarchy');
+  });
+
   it('every lane header carries its tip, and the page title carries one', async () => {
     const w = await mountDashboard();
     const laneHeaders = w.findAll('.okf-dashboard__lane-header');

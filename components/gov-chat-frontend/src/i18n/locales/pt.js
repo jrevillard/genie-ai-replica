@@ -1643,6 +1643,23 @@ export default {
       unknownVersion: 'versão desconhecida'
     },
     debt: {
+      tip: {
+        title:
+          'Dívida de curadoria pendente em todos os repositórios que pode ler: issues de conformidade abertas, conceitos obsoletos e ocorrências PII por resolver — uma linha por repositório. Só leitura: clicar numa linha abre esse repositório para corrigir.',
+        repoCount: 'Quantos repositórios com conceitos este painel agregou — a mesma vista default-deny da sua sessão.',
+        refresh: 'Relê a tabela de dívida do servidor.',
+        col: {
+          repo: 'O repositório que deve a dívida, com a sua área.',
+          concepts: 'Quantos conceitos o repositório contém — o denominador dos números de dívida ao lado.',
+          issues:
+            'Issues de conformidade abertas — constatações de validação ainda por corrigir. Clique no número para ler a lista sem sair deste painel.',
+          stale:
+            'Conceitos com etiquetas obsoletas: o repositório mudou depois da última etiquetagem; podem não refletir o seu conteúdo atual.',
+          pii: 'Ocorrências PII por resolver no conteúdo do repositório. Diferente de zero = podem ainda existir dados pessoais e requerem revisão.',
+          state:
+            'O estado de ciclo de vida do repositório — o seu lugar no ciclo de curadoria (rascunho, em revisão, publicado, ingerido, retraído).'
+        }
+      },
       title: 'Dívida de conformidade',
       loading: 'Lendo…',
       repoCount: '{n} repositório(s) com conceitos',
@@ -1669,6 +1686,37 @@ export default {
       }
     },
     retrieval: {
+      tip: {
+        posture:
+          'O que este cartão mostra: a postura de recuperação sob a qual o chat realmente roda, lida em direto do servidor — não um padrão guardado. Tudo aqui é GLOBAL: muda como todas as perguntas são alicerçadas, para cada utilizador.',
+        engagement:
+          'Grounding ativo = os grafos OKF contribuem para as respostas; Não contribui = o modo está ligado mas nada utilizável serve. A pílula reflete a vista desta sessão e atualiza com o cartão.',
+        servingCount:
+          'Quantos grafos OKF servem respostas neste momento. O conjunto refresca a cada ~30 segundos — um publish ou ingest pode levar um minuto a aparecer.',
+        refresh:
+          'Relê a postura do servidor. Use após um publish ou ingest, ou quando as pílulas parecerem desatualizadas — o cartão nunca adivinha.',
+        provenance:
+          'De onde vem a postura e quem a alterou por último: a fonte do modelo de leitura, o número de revisão, o carimbo temporal e o ator da última alteração. Linha governada = os valores vivem no arquivo de configuração, não num padrão.',
+        servingList:
+          'Os grafos exatos que respondem às consultas para os seus scopes agora — repositório, área e nome do grafo. O que esta lista mostra é o que as suas perguntas podem citar.',
+        mode: 'A postura de governança de cada consulta: legacy ignora os grafos OKF, okf_only responde só por eles, hybrid alicerça primeiro em OKF e deixa o contexto livre contribuir. A mudança é global e surte efeito em ~30 segundos.',
+        advanced:
+          'Os tetos de fan-out da recuperação — quão largo cada pergunta procura nos grafos. Mais alto acha mais mas responde mais devagar; cada campo mostra a faixa que o servidor permite.',
+        save: 'Aplica só os campos que mudou, após uma confirmação antes→depois. A mudança é global e surte efeito em ~30 segundos — o cartão relê depois o servidor e mostra a sua verdade, nunca um palpite.',
+        revert: 'Descarta os seus valores de rascunho e restaura o que o servidor reportou por último. Nada é enviado.',
+        audit:
+          'Quem mudou a postura global, quando e o que se moveu — um trilho entre todos os admins, lido do registo de auditoria do servidor.',
+        max_fanout_graphs:
+          'Quantos grafos OKF uma única pergunta pode pesquisar de uma vez. Mais grafos = alicerçamento mais largo mas respostas mais lentas e mais carga nos serviços de modelos.',
+        spine_max_hops:
+          'Quantos saltos de relação a recuperação pode andar pela espinha temática curada de um grafo. Mais saltos trazem conteúdo mais distante — e possivelmente menos pertinente.',
+        extracted_hop_cap:
+          'O teto de saltos por ligações extraídas — conexões mineradas do conteúdo em vez da espinha curada. Mantém os percursos exploratórios dentro de limites.',
+        candidate_cap_per_graph:
+          'O máximo de passagens candidatas que um grafo contribui por pergunta. Impede que um grafo dominante esmague os outros.',
+        candidate_cap_global:
+          'O total de candidatos de todos os grafos por pergunta, antes do reranking escolher os finais. A principal alavanca da latência da resposta.'
+      },
       title: 'Postura de recuperação',
       refresh: 'Atualizar',
       loading: 'A ler…',
@@ -2268,6 +2316,10 @@ export default {
       }
     },
     dashboard: {
+      filterTip: {
+        domain: 'Limita o painel a uma área. As opções vêm da Knowledge Hierarchy curada — não de texto livre.',
+        search: 'Filtra o painel por nome de repositório ao escrever; combine com o filtro de área.'
+      },
       /* #2257 wave 1 — the tip vocabulary: every dashboard term carries its explanation. */
       tipTitle:
         'Todos os repositórios de conhecimento curados num só lugar. Cada cartão está numa coluna do ciclo de vida — a coluna indica se o repositório já pode servir respostas.',
@@ -3466,6 +3518,15 @@ export default {
         open: 'Como funciona o Laboratório de testes'
       },
       tips: {
+        explainSuggest:
+          'Pergunta ao modelo porque esta consulta passa no head e que etiquetas proibidas a excluiriam — filtrado pelo guardrail para que nunca seja proposta uma etiqueta que suprimisse o próprio assunto do repositório.',
+        rebuildRerunTest:
+          'Uma reconstrução do head e depois a mesma consulta re-corrida — o veredicto reflete as etiquetas ensinadas. O histórico da suite fica intacto — só a sonda única se repete.',
+        tripwireRevert:
+          'A tripwire disparou: re-corrida da mesma suite perdeu positivos. Abre o histórico de guardados de frontmatter para restaurar as etiquetas anteriores.',
+        flipPositive:
+          'O corpo responde ele próprio a este negativo — virá-lo a positivo alinha a suite com a realidade. Aplicado na próxima reconstrução.',
+        manualQuery: 'Escreva aqui a sua própria consulta de sonda, escolha ao lado o que afirma e adicione-a à suite.',
         contextPicker:
           'Nomeia o contexto de avaliação (o principal congelado) para o qual a próxima suite é cunhada. Uma suite cunhada para um contexto é medida sobre o âmbito desse principal — nunca sobre todo o deployment. Vazio = o contexto aberto.',
         runTest:
@@ -3584,6 +3645,21 @@ export default {
         contexts: 'Evaluation contexts'
       },
       contexts: {
+        tipCatalogue:
+          'Cada entrada é um principal congelado: os grupos que detém, o que a sua união alcança, a sua versão e o hash de conjunto que identifica a resolução exata. Refresh re-resolve (a versão sobe), Edit carrega no compositor, Delete é recusado enquanto uma suite estiver ligada.',
+        tipName:
+          'Um nome de apresentação para este principal, ex. ministry-a readers. NÃO é um utilizador Keycloak — ninguém pode iniciar sessão como ele; apenas nomeia o scope congelado no registo da corrida.',
+        tipMembership:
+          'Escolha um grupo do realm: o contexto torna-se um utilizador fictício que o detém, e a união dos grants dos grupos é o que resolve. Sem membros resolve ao deployment inteiro (contexto aberto).',
+        tipPreview:
+          'Resolve a união agora, sem guardar: a que repositórios as memberships chegam, mais qualquer grupo ilegível. Nada é escrito.',
+        tipCreate:
+          'O servidor resolve as memberships uma vez, congela o retrato e cunha a versão 1, auditado. Em modo de edição guarda as mudanças e re-resolve — a versão sobe.',
+        titleRefresh: 'Re-resolve as memberships agora; a versão sobe.',
+        titleEdit: 'Carrega este contexto no compositor.',
+        titleDelete: 'Remove o contexto — recusado enquanto uma suite estiver ligada.',
+        titleRemoveMembership: 'Remove esta membership do contexto.',
+        titleCancelEdit: 'Descarta a edição e restaura o compositor.',
         catalogue: 'Evaluation contexts',
         catalogueHint:
           'Um contexto é um principal nomeado: um conjunto de associações de grupo, resolvido uma vez e congelado. Uma suíte criada para um contexto é medida sobre esse contexto — nunca sobre toda a implantação.',
@@ -3908,6 +3984,30 @@ export default {
       }
     },
     ragas: {
+      tips: {
+        tipGenerate:
+          'O modelo escreve as perguntas do benchmark a partir do conteúdo deste repositório — alicerçadas nos repositórios do carrier, com sondas de abstenção para os excluídos. Leva minutos; o progresso transmite abaixo.',
+        tipCancelGenerate: 'Para a geração. Nada se conserva — Generate começa uma suite nova.',
+        tipImportSuite:
+          'Carrega uma suite exportada noutro lugar (perguntas, respostas esperadas, passagens) como nova suite local.',
+        tipRun:
+          'Corre cada pergunta da suite carregada contra o pipeline de recuperação e pontua as respostas com o juiz — qualidade da resposta mais abstenção de encaminhamento. A corrida fica registada no Histórico.',
+        tipExportSuite:
+          'Descarrega as perguntas e referências da suite num livro — portável para outro deployment ou para revisão.',
+        tipAddQuestion:
+          'Adiciona à suite a sua própria pergunta de benchmark, com a resposta esperada e passagens de referência.',
+        tipCancelRun:
+          'Para o benchmark em curso. A corrida parcial fica registada como falhada — o histórico guarda-a.',
+        tipPdf:
+          'A corrida pontuada como relatório imprimível: veredictos por pergunta, médias das métricas e a declaração de comparabilidade.',
+        tipExportResults:
+          'Os resultados da corrida por pergunta num livro — uma linha por pergunta com as suas pontuações.',
+        tipExplain:
+          'UMA chamada do juiz sobre as perguntas falhadas: diz porque cada resposta falhou e o que mudar na suite ou no repositório.',
+        titleLoadRun: 'Mostra os resultados completos desta corrida registada.',
+        titleDeleteRun: 'Apaga esta corrida registada.',
+        titleRescoreRun: 'Re-pontua as mesmas respostas com outro juiz — as respostas são reutilizadas verbatim.'
+      },
       repos: {
         reason: {
           not_ingested: 'Não ingerido — publique-o e deixe a ingestão terminar',

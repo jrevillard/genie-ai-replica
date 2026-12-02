@@ -123,7 +123,15 @@ const DS_STUBS = {
   },
   DsFormGroup: {
     props: ['label', 'inputId'],
-    template: '<div class="fg"><label>{{ label }}</label><slot /></div>'
+    // the label SLOT must render: the mode and per-limit tips live inside it
+    template: '<div class="fg"><label><slot name="label">{{ label }}</slot></label><slot /></div>'
+  },
+  // the tip is asserted through its rendered text — the stub keeps the
+  // assertions about the CARD (which term carries which explanation), not
+  // about DsInfoTip internals (the primitive has its own suite)
+  DsInfoTip: {
+    props: ['text', 'label'],
+    template: '<span class="ds-infotip"><span class="ds-infotip__text">{{ text }}</span></span>'
   },
   DsDialog: {
     props: ['visible', 'title', 'actions'],
@@ -522,6 +530,36 @@ describe('RetrievalCard — the bounds come from the server', () => {
       'candidate_cap_per_graph',
       'candidate_cap_global'
     ]);
+    w.unmount();
+  });
+});
+
+describe('RetrievalCard — the Expert-mode tip vocabulary (David, 2026-12-02: every term explained)', () => {
+  test('every term and control carries its tip — 16 for a tools-admin', async () => {
+    const w = mountCard({ roles: ['tools-admin'] });
+    await flush();
+    expect(w.findAll('.ds-infotip').length).toBe(16);
+    expect(w.text()).toContain('actually runs under'); // the posture tip
+    expect(w.text()).toContain('grounds in OKF first'); // the mode tip
+    w.unmount();
+  });
+
+  test('a reader without tools-admin sees the posture tips, never a control tip', async () => {
+    const w = mountCard({ roles: [] });
+    await flush();
+    // title + engagement + serving count + provenance + serving list —
+    // every CONTROL tip (refresh, mode, limits, save, revert, audit) is
+    // hidden with the controls themselves: no dead affordance, even as a tip
+    expect(w.findAll('.ds-infotip').length).toBe(5);
+    expect(w.text()).not.toContain('Applies only the fields you changed');
+    w.unmount();
+  });
+
+  test('each advanced limit carries its own explanation', async () => {
+    const w = mountCard({ roles: ['tools-admin'] });
+    await flush();
+    expect(w.text()).toContain('may search at once'); // graphs-per-query tip
+    expect(w.text()).toContain('main lever on answer latency'); // candidates-per-query tip
     w.unmount();
   });
 });

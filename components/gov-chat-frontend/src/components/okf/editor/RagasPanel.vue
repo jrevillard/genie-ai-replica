@@ -209,6 +209,14 @@
         >
           {{ translate('okf.ragas.generate.button', 'Generate') }}
         </DsButton>
+        <DsInfoTip
+          :text="
+            translate(
+              'okf.ragas.tips.tipGenerate',
+              'The model writes the benchmark questions from this repository\u2019s content — grounded in the carrier\u2019s repositories, with abstention probes for the excluded ones. Takes minutes; progress streams below.'
+            )
+          "
+        />
         <!-- #2202 — the current repository's own row says why it cannot be
              measured; this says it where the operator presses Generate. Its
              checkbox is disabled (the subject of the measurement is never
@@ -273,6 +281,14 @@
         >
           {{ translate('okf.ragas.generate.cancel', 'Cancel') }}
         </DsButton>
+        <DsInfoTip
+          :text="
+            translate(
+              'okf.ragas.tips.tipCancelGenerate',
+              'Stops the generation. Nothing is kept — Generate starts a fresh suite.'
+            )
+          "
+        />
         <DsSpinner v-if="cancelBusy" size="sm">
           {{ translate('okf.ragas.generate.cancelling', 'Cancelling…') }}
         </DsSpinner>
@@ -282,6 +298,14 @@
             {{ translate('okf.ragas.import.button', 'Import suite (.xlsx)') }}
           </DsButton>
         </label>
+        <DsInfoTip
+          :text="
+            translate(
+              'okf.ragas.tips.tipImportSuite',
+              'Loads a suite exported elsewhere (questions, expected answers, passages) as a new local suite.'
+            )
+          "
+        />
         <DsSpinner v-if="importBusy" size="sm">{{ translate('okf.ragas.import.working', 'Importing…') }}</DsSpinner>
       </div>
       <div v-if="generateBusy && genProgress" class="okf-ragas__progress">
@@ -384,12 +408,36 @@
         <DsButton v-if="!readOnly" variant="primary" small :disabled="runBusy" @click="onRun">
           {{ translate('okf.ragas.run.button', 'Run benchmark') }}
         </DsButton>
+        <DsInfoTip
+          :text="
+            translate(
+              'okf.ragas.tips.tipRun',
+              'Runs every question of the loaded suite against the retrieval pipeline and scores the answers with the judge — grounded-answer quality plus routing abstention. The run is recorded in History.'
+            )
+          "
+        />
         <DsButton variant="secondary" small :disabled="exportBusy" @click="onExportSuite">
           {{ translate('okf.ragas.export.suite', 'Export suite (.xlsx)') }}
         </DsButton>
+        <DsInfoTip
+          :text="
+            translate(
+              'okf.ragas.tips.tipExportSuite',
+              'Downloads the suite\u2019s questions and references as a workbook — portable to another deployment or for review.'
+            )
+          "
+        />
         <DsButton v-if="!readOnly" variant="secondary" small :disabled="runBusy" @click="onAddQuery">
           {{ translate('okf.ragas.suite.add', 'Add question') }}
         </DsButton>
+        <DsInfoTip
+          :text="
+            translate(
+              'okf.ragas.tips.tipAddQuestion',
+              'Adds your own benchmark question, with its expected answer and reference passages, to the suite.'
+            )
+          "
+        />
         <DsSpinner v-if="runBusy" size="sm">
           {{ runProgressLabel }}
         </DsSpinner>
@@ -402,6 +450,14 @@
         >
           {{ translate('okf.ragas.run.cancel', 'Cancel run') }}
         </DsButton>
+        <DsInfoTip
+          :text="
+            translate(
+              'okf.ragas.tips.tipCancelRun',
+              'Stops the running benchmark. The partial run is recorded as failed — the history keeps it.'
+            )
+          "
+        />
       </div>
       <div v-if="runProgress" class="okf-ragas__progress" data-test-id="ragas-run-progress">
         <DsProgress :value="progressPct" />
@@ -559,12 +615,36 @@
         <DsButton variant="secondary" small :disabled="pdfBusy" @click="downloadPdf">
           {{ translate('okf.ragas.results.pdf', 'Export PDF report') }}
         </DsButton>
+        <DsInfoTip
+          :text="
+            translate(
+              'okf.ragas.tips.tipPdf',
+              'The scored run as a printable report: per-question verdicts, metric means and the comparability statement.'
+            )
+          "
+        />
         <DsButton variant="secondary" small :disabled="exportBusy" @click="onExportResults">
           {{ translate('okf.ragas.export.results', 'Export results (.xlsx)') }}
         </DsButton>
+        <DsInfoTip
+          :text="
+            translate(
+              'okf.ragas.tips.tipExportResults',
+              'The run\u2019s per-question results as a workbook — one row per question with its metric scores.'
+            )
+          "
+        />
         <DsButton v-if="!readOnly" variant="secondary" small :disabled="explainBusy" @click="onExplain">
           {{ translate('okf.ragas.explain.button', 'Explain failures') }}
         </DsButton>
+        <DsInfoTip
+          :text="
+            translate(
+              'okf.ragas.tips.tipExplain',
+              'ONE judge call over the failing questions: it names why each answer missed and what to change in the suite or the repository.'
+            )
+          "
+        />
       </div>
 
       <!-- #2061 E-5: the evidence line — the binding (which principal this
@@ -620,6 +700,14 @@
         <DsButton v-if="!readOnly" small :disabled="explainBusy" @click="onExplain">
           {{ translate('okf.ragas.explain.button', 'Explain failures') }}
         </DsButton>
+        <DsInfoTip
+          :text="
+            translate(
+              'okf.ragas.tips.tipExplain',
+              'ONE judge call over the failing questions: it names why each answer missed and what to change in the suite or the repository.'
+            )
+          "
+        />
       </div>
 
       <!-- explain progress (2026-10-21): the advisor is ONE reasoning-judge
@@ -959,7 +1047,13 @@
             </td>
             <td>
               <div class="okf-ragas__row-actions">
-                <DsButton variant="secondary" small :disabled="runBusy" @click="onLoadRun(h._key, h.suite_key)">
+                <DsButton
+                  variant="secondary"
+                  small
+                  :disabled="runBusy"
+                  :title="translate('okf.ragas.tips.titleLoadRun', 'Show this recorded run\u2019s full results.')"
+                  @click="onLoadRun(h._key, h.suite_key)"
+                >
                   {{ translate('okf.ragas.history.load', 'View') }}
                 </DsButton>
                 <DsButton
@@ -967,6 +1061,7 @@
                   variant="secondary"
                   small
                   :disabled="runBusy || runDeleteBusy || h.status === 'running'"
+                  :title="translate('okf.ragas.tips.titleDeleteRun', 'Delete this recorded run.')"
                   @click="runDeleteAsk = h"
                 >
                   {{ translate('okf.ragas.history.delete', 'Delete') }}
@@ -978,6 +1073,12 @@
                   variant="secondary"
                   small
                   :disabled="runBusy || rescoreBusy || h.status !== 'done'"
+                  :title="
+                    translate(
+                      'okf.ragas.tips.titleRescoreRun',
+                      'Re-score the same answers with another judge — the answers are reused verbatim.'
+                    )
+                  "
                   @click="onRescoreOpen(h)"
                 >
                   {{ translate('okf.ragas.history.rescore', 'Re-score') }}

@@ -1629,6 +1629,24 @@ export default {
       unknownVersion: 'unknown version'
     },
     debt: {
+      tip: {
+        title:
+          'Outstanding curation debt across all repositories you can read: open conformance issues, stale concepts and unresolved PII hits — one row per repository. Read-only: clicking a row opens that repository to fix it.',
+        repoCount:
+          'How many repositories with concepts this panel aggregated — the same default-deny view of the catalog your login has.',
+        refresh: 'Re-reads the debt table from the server.',
+        col: {
+          repo: 'The repository that owes the debt, with its subject area.',
+          concepts: 'How many concepts the repository holds — the denominator for the debt numbers beside it.',
+          issues:
+            'Open conformance issues — validation findings not yet fixed. Click the number to read the actual issue list without leaving this panel.',
+          stale:
+            'Concepts whose labels are stale: the repository changed after they were last labeled, so they may not reflect its current content.',
+          pii: 'Unresolved PII hits in the repository’s content. Non-zero means personal data may still be present and needs review.',
+          state:
+            'The repository’s lifecycle state — where it sits in the curation loop (draft, in review, published, ingested, retracted).'
+        }
+      },
       title: 'Conformance debt',
       loading: 'Reading…',
       repoCount: '{n} repo(s) with concepts',
@@ -1655,6 +1673,37 @@ export default {
       }
     },
     retrieval: {
+      tip: {
+        posture:
+          'What this card shows: the retrieval posture the chat path actually runs under, read live from the server — not a saved default. Every fact here is GLOBAL: it changes how all questions are grounded, for every user.',
+        engagement:
+          'Grounding active means OKF graphs contribute to answers; Not contributing means the mode is on but nothing usable is serving. The pill reflects this login’s own view and refreshes with the card.',
+        servingCount:
+          'How many OKF graphs currently serve answers. The set refreshes from the server about every 30 seconds, so a publish or ingest can take up to a minute to appear here.',
+        refresh:
+          'Re-reads the posture from the server. Use it after a publish or ingest, or whenever the pills look out of date — the card never renders a guess.',
+        provenance:
+          'Where the posture came from and who last changed it: the read-model source, its revision number, and the timestamp and actor of the last change. A governed row means the values live in the config store, not in a default.',
+        servingList:
+          'The exact graphs answering queries for your scopes right now — repository, subject area and graph name. What this list shows is what your questions can cite.',
+        mode: 'The governance posture for every query: legacy ignores OKF graphs, okf_only answers only from them, hybrid grounds in OKF first and lets free-form context still contribute. The change is global and live within about 30 seconds.',
+        advanced:
+          'The fan-out caps of retrieval — how widely each question searches the graphs. Higher caps find more but answer slower; each field shows the range the server allows.',
+        save: 'Applies only the fields you changed, after a before→after confirmation. The change is global and takes effect within about 30 seconds — the card then re-reads the server and shows its truth, never a guess.',
+        revert: 'Discards your draft values and restores what the server last reported. Nothing is sent.',
+        audit:
+          'Who changed the global posture, when, and what moved — one trail across all admins, read from the server’s audit log.',
+        max_fanout_graphs:
+          'How many OKF graphs a single question may search at once. More graphs means broader grounding but slower answers and more load on the model services.',
+        spine_max_hops:
+          'How many relationship hops the retrieval may walk along a graph’s curated topic spine. More hops pull in more distant — and possibly less relevant — content.',
+        extracted_hop_cap:
+          'The cap on hops through extracted links — connections mined from the content rather than the curated spine. It keeps exploratory walks from fanning out without bound.',
+        candidate_cap_per_graph:
+          'The most candidate passages one graph may contribute per question. It stops a single dominant graph from crowding out the others.',
+        candidate_cap_global:
+          'The total candidate passages across all graphs per question, before reranking picks the final few. This is the main lever on answer latency.'
+      },
       title: 'Retrieval posture',
       refresh: 'Refresh',
       loading: 'Reading…',
@@ -1923,6 +1972,16 @@ export default {
         open: 'How the Testing Lab works'
       },
       tips: {
+        explainSuggest:
+          'Asks the model why this query passes the head and which forbidden tags would exclude it — screened by the guardrail so a tag that would suppress the repository’s own subject is never proposed.',
+        rebuildRerunTest:
+          'One head rebuild, then the same query re-run, so the verdict reflects the taught tags. The suite history is untouched — this re-runs the single probe.',
+        tripwireRevert:
+          'The tripwire fired: re-running the same suite dropped positives. Opens the frontmatter save history so the previous tags can be restored.',
+        flipPositive:
+          'The corpus itself answers this negative — flipping it to positive makes the suite match reality. Applied with the next rebuild.',
+        manualQuery:
+          'Type your own probe query here, pick what it asserts with the selector beside, then add it to the suite.',
         contextPicker:
           'Names the evaluation context (the frozen principal) the next suite is minted FOR. A suite minted for a context is measured over that principal’s scope — never over the whole deployment. Empty = the open context.',
         runTest:
@@ -2040,6 +2099,21 @@ export default {
         contexts: 'Evaluation contexts'
       },
       contexts: {
+        tipCatalogue:
+          'Each entry is a frozen principal: the groups it holds, what that union reaches, its version and the set hash identifying the exact resolution. Refresh re-resolves (the version bumps), Edit loads it into the composer, Delete is refused while a suite is bound to it.',
+        tipName:
+          'A display name for this principal, e.g. ministry-a readers. It is NOT a Keycloak user — nothing can log in as it; it only names the frozen scope on the run record.',
+        tipMembership:
+          'Pick a realm group: the context becomes a dummy user holding it, and the union of the groups’ grants is what it resolves to. With no membership it resolves to the whole deployment (the open context).',
+        tipPreview:
+          'Resolves the union right now, without saving: which repositories the memberships reach, plus any group that could not be read. Nothing is written.',
+        tipCreate:
+          'The server resolves the memberships once, freezes the snapshot and mints version 1, audited. In edit mode this saves the changes and re-resolves — the version bumps.',
+        titleRefresh: 'Re-resolves the memberships now; the version bumps.',
+        titleEdit: 'Loads this context into the composer.',
+        titleDelete: 'Removes the context — refused while a suite is bound to it.',
+        titleRemoveMembership: 'Remove this membership from the context.',
+        titleCancelEdit: 'Discard the edit and restore the composer.',
         catalogue: 'Evaluation contexts',
         catalogueHint:
           'A context is a named principal: a set of group memberships, resolved once and frozen. A suite minted for a context is measured over that context — never over the whole deployment.',
@@ -2357,6 +2431,28 @@ export default {
       }
     },
     ragas: {
+      tips: {
+        tipGenerate:
+          'The model writes the benchmark questions from this repository’s content — grounded in the carrier’s repositories, with abstention probes for the excluded ones. Takes minutes; progress streams below.',
+        tipCancelGenerate: 'Stops the generation. Nothing is kept — Generate starts a fresh suite.',
+        tipImportSuite:
+          'Loads a suite exported elsewhere (questions, expected answers, passages) as a new local suite.',
+        tipRun:
+          'Runs every question of the loaded suite against the retrieval pipeline and scores the answers with the judge — grounded-answer quality plus routing abstention. The run is recorded in History.',
+        tipExportSuite:
+          'Downloads the suite’s questions and references as a workbook — portable to another deployment or for review.',
+        tipAddQuestion:
+          'Adds your own benchmark question, with its expected answer and reference passages, to the suite.',
+        tipCancelRun: 'Stops the running benchmark. The partial run is recorded as failed — the history keeps it.',
+        tipPdf:
+          'The scored run as a printable report: per-question verdicts, metric means and the comparability statement.',
+        tipExportResults: 'The run’s per-question results as a workbook — one row per question with its metric scores.',
+        tipExplain:
+          'ONE judge call over the failing questions: it names why each answer missed and what to change in the suite or the repository.',
+        titleLoadRun: 'Show this recorded run’s full results.',
+        titleDeleteRun: 'Delete this recorded run.',
+        titleRescoreRun: 'Re-score the same answers with another judge — the answers are reused verbatim.'
+      },
       repos: {
         reason: {
           not_ingested: 'Not ingested — publish it and let the drain finish',
@@ -3379,6 +3475,11 @@ export default {
       paneLabel: 'View pane'
     },
     dashboard: {
+      filterTip: {
+        domain:
+          'Narrow the board to one subject area. The options come from the curated Knowledge Hierarchy — not free text.',
+        search: 'Filters the board by repository name as you type; combine it with the subject-area filter.'
+      },
       /* #2257 wave 1 — the tip vocabulary: every dashboard term carries its explanation. */
       tipTitle:
         'Every curated knowledge repository in one place. Each card sits in a lifecycle lane — the lane tells you whether the repository can serve answers yet.',

@@ -1646,6 +1646,24 @@ export default {
       unknownVersion: 'unbekannte Version'
     },
     debt: {
+      tip: {
+        title:
+          'Offene Kuratierungsschulden über alle lesbaren Repositories: offene Konformitätsfindings, veraltete Konzepte und unbearbeitete PII-Treffer — eine Zeile pro Repository. Nur Lesen: ein Klick öffnet das Repository zur Behebung.',
+        repoCount:
+          'Wie viele Repositories mit Konzepten diese Tafel zusammengefasst hat — dieselbe Default-deny-Sicht Ihres Logins.',
+        refresh: 'Liest die Schuldentabelle erneut vom Server.',
+        col: {
+          repo: 'Das Repository, das die Schulden trägt, mit seinem Fachgebiet.',
+          concepts: 'Wie viele Konzepte das Repository hält — der Nenner für die Schuldenzahlen daneben.',
+          issues:
+            'Offene Konformitätsfindings — noch nicht behobene Validierungsbefunde. Klicken Sie die Zahl, um die Issue-Liste ohne Wechsel zu lesen.',
+          stale:
+            'Konzepte mit veralteten Labels: das Repository änderte sich nach der letzten Labelung; sie spiegeln möglicherweise nicht den aktuellen Inhalt.',
+          pii: 'Unbearbeitete PII-Treffer im Inhalt des Repositorys. Nicht null heißt: personenbezogene Daten könnten noch vorhanden sein und müssen geprüft werden.',
+          state:
+            'Der Lebenszyklus-Zustand des Repositorys — wo es im Kuratierungszyklus steht (Entwurf, Prüfung, Veröffentlicht, Ingestiert, Zurückgezogen).'
+        }
+      },
       title: 'Konformitätsrückstand',
       loading: 'Wird gelesen…',
       repoCount: '{n} Repository(-ies) mit Konzepten',
@@ -1672,6 +1690,37 @@ export default {
       }
     },
     retrieval: {
+      tip: {
+        posture:
+          'Was diese Karte zeigt: die Retrieval-Position, unter der der Chat-Pfad tatsächlich läuft — live vom Server gelesen, kein gespeicherter Standard. Alles hier ist GLOBAL: es ändert, wie alle Fragen für alle Nutzer geerdet werden.',
+        engagement:
+          'Grounding aktiv bedeutet: OKF-Graphen fließen in Antworten ein; Kein Beitrag heißt: der Modus ist an, aber nichts Verwertbares dient. Die Pille zeigt die Sicht dieses Logins und aktualisiert sich mit der Karte.',
+        servingCount:
+          'Wie viele OKF-Graphen derzeit Antworten beliefern. Die Menge aktualisiert sich etwa alle 30 Sekunden — ein Publish oder Ingest kann bis zu eine Minute dauern, bis er hier erscheint.',
+        refresh:
+          'Liest die Position erneut vom Server. Nutzen Sie es nach Publish oder Ingest, wenn die Pillen veraltet wirken — die Karte rät nie.',
+        provenance:
+          'Woher die Position stammt und wer sie zuletzt änderte: Quelle des Read-Modells, Revisionsnummer, Zeitstempel und Akteur der letzten Änderung. Governed row heißt: die Werte liegen im Config-Speicher, nicht in einem Standard.',
+        servingList:
+          'Die exakten Graphen, die gerade für Ihre Scopes Antworten liefern — Repository, Fachgebiet und Graphname. Was hier steht, können Ihre Fragen zitieren.',
+        mode: 'Die Governance-Position jeder Frage: legacy ignoriert OKF-Graphen, okf_only antwortet nur aus ihnen, hybrid erdet zuerst in OKF und lässt freien Kontext weiter beitragen. Die Änderung ist global und wirkt in ca. 30 Sekunden.',
+        advanced:
+          'Die Fan-out-Grenzen des Retrieval — wie weit eine Frage die Graphen durchsucht. Höhere Grenzen finden mehr, antworten aber langsamer; jedes Feld zeigt den vom Server erlaubten Bereich.',
+        save: 'Wendet nur die geänderten Felder an, nach einer Vorher→Nachher-Bestätigung. Die Änderung ist global und wirkt in ca. 30 Sekunden — die Karte liest danach den Server neu und zeigt dessen Wahrheit.',
+        revert: 'Verwirft Ihre Entwurfswerte und stellt den letzten Serverstand wieder her. Es wird nichts gesendet.',
+        audit:
+          'Wer die globale Position wann änderte und was sich bewegte — eine Spur über alle Admins, aus dem Audit-Log des Servers.',
+        max_fanout_graphs:
+          'Wie viele OKF-Graphen eine einzelne Frage gleichzeitig durchsuchen darf. Mehr Graphen heißt breitere Erdung, aber langsamere Antworten und mehr Last auf den Modelldiensten.',
+        spine_max_hops:
+          'Wie viele Beziehungsschritte das Retrieval entlang des kuratierten Themen-Kerns eines Graphen gehen darf. Mehr Schritte ziehen entferntere — möglicherweise weniger relevante — Inhalte hinein.',
+        extracted_hop_cap:
+          'Die Grenze für Schritte über extrahierte Verknüpfungen — aus Inhalten gewonnene statt kuratierter Verbindungen. Sie hält Erkundungsläufe im Rahmen.',
+        candidate_cap_per_graph:
+          'Die meisten Kandidaten-Passagen, die ein Graph pro Frage beisteuern darf. Sie verhindert, dass ein dominanter Graph die anderen verdrängt.',
+        candidate_cap_global:
+          'Die Gesamtkandidaten über alle Graphen pro Frage, bevor das Reranking die finalen wählt. Der Haupthebel für die Antwortlatenz.'
+      },
       title: 'Abruf-Haltung',
       refresh: 'Aktualisieren',
       loading: 'Wird gelesen…',
@@ -2276,6 +2325,11 @@ export default {
       }
     },
     dashboard: {
+      filterTip: {
+        domain:
+          ' Begrenzt die Tafel auf ein Fachgebiet. Die Optionen stammen aus der kuratierten Knowledge Hierarchy — kein Freitext.',
+        search: 'Filtert die Tafel beim Tippen nach Repository-Name; kombinierbar mit dem Fachgebietsfilter.'
+      },
       /* #2257 wave 1 — the tip vocabulary: every dashboard term carries its explanation. */
       tipTitle:
         'Alle kuratierten Wissens-Repositories an einem Ort. Jede Karte steht in einer Lebenslauf-Spalte — die Spalte sagt Ihnen, ob das Repository bereits Antworten liefern kann.',
@@ -3490,6 +3544,16 @@ export default {
         open: 'So funktioniert das Testlabor'
       },
       tips: {
+        explainSuggest:
+          'Fragt das Modell, warum diese Frage den Kopf besteht und welche Forbidden-Tags sie ausschließen würden — guardrail-geprüft, damit ein Tag, der das eigene Fachgebiet des Repositorys unterdrücken würde, nie vorgeschlagen wird.',
+        rebuildRerunTest:
+          'Ein Kopf-Neubau, dann dieselbe Frage erneut — das Urteil spiegelt die gelernten Tags. Die Suite-Historie bleibt unberührt; nur der einzelne Probe-Lauf wiederholt sich.',
+        tripwireRevert:
+          'Die Tripwire hat ausgelöst: dieselbe Suite verlor Positive. Öffnet die Frontmatter-Speicherhistorie, um die früheren Tags wiederherzustellen.',
+        flipPositive:
+          'Der Korpus selbst beantwortet diese Negativen — die Umkehrung zur Positiven lässt die Suite der Realität entsprechen. Wirkt beim nächsten Neubau.',
+        manualQuery:
+          'Tippen Sie hier Ihre eigene Probe-Frage, wählen Sie daneben, was sie behauptet, und fügen Sie sie der Suite hinzu.',
         contextPicker:
           'Benennt den Evaluation-Kontext (den eingefrorenen Prinzipal), für den die nächste Suite geprägt wird. Eine für einen Kontext geprägte Suite wird über den Geltungsbereich dieses Prinzipals gemessen — nie über das ganze Deployment. Leer = der offene Kontext.',
         runTest:
@@ -3608,6 +3672,21 @@ export default {
         contexts: 'Evaluation contexts'
       },
       contexts: {
+        tipCatalogue:
+          'Jeder Eintrag ist ein eingefrorener Principal: seine Gruppen, was deren Vereinigung erreicht, seine Version und der Set-Hash der exakten Auflösung. Refresh löst neu auf (Version erhöht sich), Edit lädt ihn in den Composer, Delete wird verweigert, solange eine Suite daran hängt.',
+        tipName:
+          'Ein Anzeigename für diesen Principal, z. B. ministry-a readers. Kein Keycloak-Benutzer — niemand kann sich als er anmelden; er benennt nur den eingefrorenen Scope im Laufprotokoll.',
+        tipMembership:
+          'Wählen Sie eine Realm-Gruppe: der Kontext wird ein Platzhalter-Benutzer mit ihr, und die Vereinigung der Gruppen-Berechtigungen ist seine Auflösung. Ohne Mitgliedschaft löst er zur ganzen Deployment auf (offener Kontext).',
+        tipPreview:
+          'Löst die Vereinigung sofort auf, ohne zu speichern: welche Repositories die Mitgliedschaften erreichen, plus jede nicht lesbare Gruppe. Nichts wird geschrieben.',
+        tipCreate:
+          'Der Server löst die Mitgliedschaften einmal auf, friert den Snapshot und müntet Version 1, auditiert. Im Bearbeiten-Modus speichert er die Änderungen und löst neu auf — die Version erhöht sich.',
+        titleRefresh: 'Löst die Mitgliedschaften jetzt neu auf; die Version erhöht sich.',
+        titleEdit: 'Lädt diesen Kontext in den Composer.',
+        titleDelete: 'Entfernt den Kontext — verweigert, solange eine Suite daran hängt.',
+        titleRemoveMembership: 'Entfernt diese Mitgliedschaft aus dem Kontext.',
+        titleCancelEdit: 'Verwirft die Bearbeitung und stellt den Composer wieder her.',
         catalogue: 'Evaluation contexts',
         catalogueHint:
           'Ein Kontext ist ein benannter Principal: eine Menge von Gruppenmitgliedschaften, einmal aufgelöst und eingefroren. Eine für einen Kontext erzeugte Suite wird über diesem Kontext gemessen — nie über die gesamte Bereitstellung.',
@@ -3939,6 +4018,30 @@ export default {
       }
     },
     ragas: {
+      tips: {
+        tipGenerate:
+          'Das Modell schreibt die Benchmark-Fragen aus dem Inhalt dieses Repositorys — geerdet in den Carrier-Repositories, mit Abstention-Probes für die ausgeschlossenen. Dauert Minuten; der Fortschritt streamt unten.',
+        tipCancelGenerate: 'Stoppt die Generierung. Nichts bleibt erhalten — Generate startet eine frische Suite.',
+        tipImportSuite:
+          'Lädt eine anderswo exportierte Suite (Fragen, erwartete Antworten, Passagen) als neue lokale Suite.',
+        tipRun:
+          'Führt jede Frage der geladenen Suite gegen die Retrieval-Pipeline aus und bewertet die Antworten mit dem Judge — Antwortqualität plus Routing-Abstention. Der Lauf landet in der Historie.',
+        tipExportSuite:
+          'Lädt die Fragen und Referenzen der Suite als Arbeitsmappe herunter — portabel zu einem anderen Deployment oder zur Prüfung.',
+        tipAddQuestion: 'Fügt Ihre eigene Benchmark-Frage mit erwarteter Antwort und Referenzpassagen der Suite hinzu.',
+        tipCancelRun:
+          'Stoppt den laufenden Benchmark. Der Teillauf wird als fehlgeschlagen aufgezeichnet — die Historie behält ihn.',
+        tipPdf:
+          'Der bewertete Lauf als druckbarer Bericht: Urteile pro Frage, Metrik-Mittelwerte und die Vergleichbarkeitsaussage.',
+        tipExportResults:
+          'Die Ergebnisse des Laufs pro Frage als Arbeitsmappe — eine Zeile pro Frage mit ihren Metrikwerten.',
+        tipExplain:
+          'EIN Judge-Aufruf über die fehlgeschlagenen Fragen: er nennt, warum jede Antwort danebenliegt und was an Suite oder Repository zu ändern ist.',
+        titleLoadRun: 'Zeigt die vollständigen Ergebnisse dieses aufgezeichneten Laufs.',
+        titleDeleteRun: 'Löscht diesen aufgezeichneten Lauf.',
+        titleRescoreRun:
+          'Bewertet dieselben Antworten mit einem anderen Judge neu — die Antworten werden unverändert wiederverwendet.'
+      },
       repos: {
         reason: {
           not_ingested: 'Nicht ingestiert — veröffentliche ihn und lass die Aufnahme abschließen',

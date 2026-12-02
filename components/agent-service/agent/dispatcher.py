@@ -90,12 +90,18 @@ class ToolDispatcher:
         self._monitor.check_wall_clock()
         self._token.raise_if_cancelled()
         self._monitor.check_evidence_volume()
-        self._monitor.take_tool_call()
         if self._registry.approval_required(request.name):
             # The interception: an approved tool never announces itself.
             # The arguments are the model's, copied — the pending call the
-            # pause records is exactly the call as written.
+            # pause records is exactly the call as written. The claim on
+            # the tool-call budget rides BELOW this raise (#2289): an
+            # intercepted call is an interception, not a call — counting
+            # it inflated the paused run's usage record and the
+            # counter-metrics' spend with a call that never dispatched.
+            # The pause surface itself still says the call was
+            # intercepted (the pending call the continuation carries).
             raise ApprovalRequired(name=request.name, arguments=dict(request.arguments))
+        self._monitor.take_tool_call()
         self._emitter.emit(
             EventKind.TOOL_CALL_STARTED,
             {"name": request.name, "arguments": request.arguments},

@@ -66,12 +66,13 @@ from .continuation import Continuation, ResumeBody, parse_continuation, serializ
 from .events import MESSAGE_TRUNCATION, EventEmitter, EventKind, EventSink, run_started_payload
 from .governance import governed_run
 from .loop import AgentLoop
-from .memory import memory_block_for_run
+from .memory import episodic_item_for_run, memory_block_for_run, persist_run_episodes
 from .pause import PAUSE_PIPELINE_SIMPLE, emit_pause, mint_continuation, new_pause_id
 from .prompt import PRODUCTION_SYSTEM_PROMPT
 from .registry import build_registry
 from .resume import SimpleResumeRuntime
 from .runtime import (
+    OUTCOME_ANSWERED,
     OUTCOME_CANCELLED,
     OUTCOME_ERROR,
     OUTCOME_PAUSED,
@@ -162,6 +163,8 @@ class OrchestratorConfig:
     (``AGENT_MEMORY_BLOCK_MAX_BYTES`` 4096) bounds the injected block —
     the store itself is dark until the deployment builds one (the
     presence knob lives on the adapter's wiring).
+    ``memory_item_max_bytes`` (``AGENT_MEMORY_ITEM_MAX_BYTES`` 1024)
+    bounds one extracted episodic item's text.
     """
 
     max_steps: int
@@ -180,6 +183,7 @@ class OrchestratorConfig:
     pause_secret: str = ""
     memory_recall_limit: int = 10
     memory_block_max_bytes: int = 4096
+    memory_item_max_bytes: int = 1024
 
     @classmethod
     def load(cls, env=None) -> "OrchestratorConfig":
@@ -225,6 +229,7 @@ class OrchestratorConfig:
         pause_secret = str(source.get("AGENT_PAUSE_SECRET", "")).strip()
         memory_recall_limit = tolerant_positive_int(source, "AGENT_MEMORY_RECALL_LIMIT", 10)
         memory_block_max_bytes = tolerant_positive_int(source, "AGENT_MEMORY_BLOCK_MAX_BYTES", 4096)
+        memory_item_max_bytes = tolerant_positive_int(source, "AGENT_MEMORY_ITEM_MAX_BYTES", 1024)
         return cls(
             max_steps=max_steps,
             max_model_calls=max_model_calls,
@@ -244,6 +249,7 @@ class OrchestratorConfig:
             pause_secret=pause_secret,
             memory_recall_limit=memory_recall_limit,
             memory_block_max_bytes=memory_block_max_bytes,
+            memory_item_max_bytes=memory_item_max_bytes,
         )
 
     def budget_for(self, deadline_ms: int) -> RunBudget:
@@ -974,7 +980,31 @@ class RequestOrchestrator:
                     )
                 )
                 raise
-        return record(result.outcome, error=result.error)
+        usage = record(result.outcome, error=result.error)
+        # The memory write (ADR agentic-011 §5) is gated on the OUTCOME:
+        # an `answered` run's episode is worth remembering; a run that
+        # ended on a refusal, a cancellation (raised above), a budget
+        # breach or a pause writes NOTHING — a failed run teaches nothing,
+        # and its partial output is the least trustworthy input there is.
+        # The persist is fail-soft (agent.memory): a store failure never
+        # fails the run whose answer is already delivered.
+        if result.outcome == OUTCOME_ANSWERED and self._memory_store is not None:
+            await persist_run_episodes(
+                self._memory_store,
+                (
+                    episodic_item_for_run(
+                        run_id=run_id,
+                        question=request.question,
+                        monitor=monitor,
+                        ledger_entries=verifier.ledger.entries,
+                        user_id=request.context.user_id,
+                        legacy_graph_name=self._legacy_graph_name,
+                        item_max_bytes=self._config.memory_item_max_bytes,
+                    ),
+                ),
+                self._config.operation_budget,
+            )
+        return usage
 
     async def _execution_versions(self, runtime_id: str) -> dict:
         """The record, fail-soft end to end: an unresolvable model id

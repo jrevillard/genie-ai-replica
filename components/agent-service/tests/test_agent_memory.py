@@ -62,7 +62,7 @@ def _episode(text="Earlier run answered: the renewal form means the annual one",
     )
 
 
-def _memory_orchestrator(model, *, store=None, config=None, lane_dir):
+def _memory_orchestrator(model, *, store=None, config=None, lane_dir, approval=None):
     """One orchestrator over fakes, with the memory wiring the host passes."""
 
     def tool_source_factory(bundle):
@@ -75,6 +75,7 @@ def _memory_orchestrator(model, *, store=None, config=None, lane_dir):
         tool_source_factory=tool_source_factory,
         metadata_source=FakeMetadataSource(),
         concept_source=FakeConceptSource(),
+        approval=approval,
         memory_store=store,
         legacy_graph_name="GRAPH",
     )
@@ -189,3 +190,112 @@ def test_a_store_outage_degrades_to_no_block(tmp_path):
     # The outage never fails the run: the run proceeds without memory.
     assert record.outcome == "answered"
     assert len(_model_messages(model)) == 2
+
+
+# ---------------------------------------------------------------------
+# The write path
+# ---------------------------------------------------------------------
+
+
+class RaisingModel:
+    """A model whose every call fails — the refusal drive."""
+
+    requests: list = []
+
+    async def complete(self, messages, tool_definitions, *, max_output_tokens):
+        raise RuntimeError("the model is down")
+
+
+def test_an_answered_run_writes_exactly_one_episodic_item(tmp_path):
+    store = FakeMemoryStore()
+    model = ScriptedLoopModel(_ANSWER_SCRIPT)
+    orchestrator = _memory_orchestrator(model, store=store, lane_dir=tmp_path)
+    record, _events = _run(orchestrator)
+    assert record.outcome == "answered"
+    assert len(store.written) == 1
+    item = store.written[0]
+    assert item.kind == MemoryKind.EPISODIC
+    assert record.run_id in item.text
+    assert "How are complaints handled?" in item.text
+
+
+def test_the_written_item_carries_provenance_and_scope(tmp_path):
+    store = FakeMemoryStore()
+    model = ScriptedLoopModel(_ANSWER_SCRIPT)
+    orchestrator = _memory_orchestrator(model, store=store, lane_dir=tmp_path)
+    record, _events = _run(orchestrator)
+    assert record.outcome == "answered"
+    item = store.written[0]
+    # Provenance: the writing run, the dispatch count, the identities the
+    # ledger actually served (the fake port serves the legacy file f-1 on
+    # both legs — one deduplicated identity).
+    assert item.provenance.run_id == record.run_id
+    assert item.provenance.tool_calls == record.tool_calls
+    assert item.provenance.citations == ((None, "f-1"),)
+    # The facts sentence carries the run's OWN counters (the usage record
+    # and the item are two readers of the same monitor — they agree):
+    assert f"{record.steps} steps, {record.tool_calls} tool calls, 1 citations" in item.text
+    # Scope: the caller, and the legacy graph for a legacy-cited episode.
+    assert item.scope.user_id == "u-1"
+    assert item.scope.repos == ("GRAPH",)
+
+
+def test_a_refusal_writes_nothing(tmp_path):
+    store = FakeMemoryStore()
+    model = RaisingModel()
+    orchestrator = _memory_orchestrator(model, store=store, lane_dir=tmp_path)
+    record, _events = _run(orchestrator)
+    assert record.outcome == "error"
+    assert store.written == []
+
+
+def test_a_budget_exhausted_run_writes_nothing(tmp_path):
+    store = FakeMemoryStore()
+    model = ScriptedLoopModel(_ANSWER_SCRIPT)
+    config = orchestrator_config(max_model_calls=1)
+    orchestrator = _memory_orchestrator(model, store=store, config=config, lane_dir=tmp_path)
+    record, _events = _run(orchestrator)
+    assert record.outcome == "budget_exhausted"
+    assert store.written == []
+
+
+def test_a_paused_run_writes_nothing(tmp_path):
+    from capabilities.model import ModelTurn, ToolCallRequest
+
+    store = FakeMemoryStore()
+    model = ScriptedLoopModel(
+        (
+            ModelTurn(
+                tool_calls=(ToolCallRequest(call_id="call-1", name="search_knowledge", arguments={"query": "q"}),)
+            ),
+        )
+    )
+    orchestrator = _memory_orchestrator(
+        model, store=store, lane_dir=tmp_path, approval={"search_knowledge": None}
+    )
+    record, _events = _run(orchestrator)
+    assert record.outcome == "paused"
+    assert store.written == []
+
+
+def test_the_written_item_text_is_byte_bounded_and_facts_survive_the_cut(tmp_path):
+    store = FakeMemoryStore()
+    model = ScriptedLoopModel(_ANSWER_SCRIPT)
+    config = orchestrator_config(memory_item_max_bytes=48)
+    orchestrator = _memory_orchestrator(model, store=store, config=config, lane_dir=tmp_path)
+    record, _events = _run(orchestrator)
+    assert record.outcome == "answered"
+    item = store.written[0]
+    assert len(item.text.encode("utf-8")) <= 48
+    # The facts lead: the cut can never swallow what run wrote this.
+    assert item.text.startswith("Answered run ")
+
+
+def test_a_store_write_failure_does_not_fail_the_run(tmp_path):
+    store = FakeMemoryStore()
+    store.fail_write = True
+    model = ScriptedLoopModel(_ANSWER_SCRIPT)
+    orchestrator = _memory_orchestrator(model, store=store, lane_dir=tmp_path)
+    record, _events = _run(orchestrator)
+    assert record.outcome == "answered"
+    assert store.written == []

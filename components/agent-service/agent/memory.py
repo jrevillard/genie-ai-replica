@@ -12,7 +12,11 @@ document, it is less trusted (ADR §6).
 
 The read fails soft: the store's absence or outage degrades to no memory
 (a logged empty block — the run proceeds, never fails, because the memory
-leg is down), and a cancellation propagates untouched.
+leg is down), and a cancellation propagates untouched. The write is the
+same direction: the episodic extraction reads the run's own recorded
+outcome — the service writes, never the model freehand (ADR §5) — and a
+store failure is logged, never raised into the run whose episode is
+already delivered.
 """
 
 import asyncio
@@ -20,8 +24,9 @@ import logging
 
 from agent.budget import RunBudgetMonitor
 from agent.taint import scan_text
-from capabilities.contract import CallerContext, OperationBudget, byte_truncate
-from capabilities.memory import MemoryStore, scope_admits
+from capabilities.citations import provenance_identity
+from capabilities.contract import WEB_SEARCH_SOURCE, CallerContext, OperationBudget, byte_truncate
+from capabilities.memory import MemoryItem, MemoryKind, MemoryProvenance, MemoryScope, MemoryStore, scope_admits
 
 logger = logging.getLogger(__name__)
 
@@ -99,3 +104,60 @@ async def _block(
     if not lines:
         return ""
     return byte_truncate(_BLOCK_HEADER + "\n" + "\n".join(lines), block_max_bytes)
+
+
+def episodic_item_for_run(
+    *,
+    run_id: str,
+    question: str,
+    monitor: RunBudgetMonitor,
+    ledger_entries,
+    user_id: str,
+    legacy_graph_name: str,
+    item_max_bytes: int,
+) -> MemoryItem:
+    """The ONE producer this build ships: the run's episode, extracted
+    from the run's own recorded outcome — deterministically, never the
+    model freehand (ADR §5). Semantic extraction is the next breakdown's
+    business (the extraction prompt is deliberately unsettled).
+
+    The facts LEAD in the text — the byte cut can never swallow what run,
+    when and with what side effects produced the episode. The scope names
+    the corpus compartments the episode DERIVES from: a concept citation
+    names its repository, a legacy citation names the legacy graph, a web
+    citation names no corpus compartment (the caller context's own
+    vocabulary, not a platform's).
+    """
+    citations = tuple(
+        identity for identity in (provenance_identity(entry["provenance"]) for entry in ledger_entries) if identity
+    )
+    repos: list[str] = []
+    for first, second in citations:
+        if first == WEB_SEARCH_SOURCE:
+            continue
+        if first is not None:
+            repos.append(first)
+        elif second is not None and legacy_graph_name:
+            repos.append(legacy_graph_name)
+    text = byte_truncate(
+        f"Answered run {run_id}: {monitor.steps} steps, {monitor.tool_calls} tool calls, "
+        f"{len(citations)} citations. Question: {question}",
+        item_max_bytes,
+    )
+    return MemoryItem(
+        kind=MemoryKind.EPISODIC,
+        text=text,
+        provenance=MemoryProvenance(run_id=run_id, tool_calls=monitor.tool_calls, citations=citations),
+        scope=MemoryScope(user_id=user_id, repos=tuple(dict.fromkeys(repos))),
+    )
+
+
+async def persist_run_episodes(store: MemoryStore, items: tuple[MemoryItem, ...], budget: OperationBudget) -> None:
+    """The fail-soft persist: a store failure is logged, never raised into
+    the run (the episode is already delivered). A cancellation propagates."""
+    try:
+        await store.write(items, budget)
+    except asyncio.CancelledError:
+        raise
+    except Exception as failed:  # noqa: BLE001 — the write failure degrades
+        logger.warning("memory write degraded: %s: %s", type(failed).__name__, str(failed)[:200])

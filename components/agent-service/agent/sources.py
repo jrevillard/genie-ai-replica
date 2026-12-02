@@ -139,16 +139,10 @@ class ToolSourceContext:
     The host builds the sources FROM the bundle — the host declares
     WHICH sources and HOW, the core owns WHAT one request carries.
 
-    ``idempotency_keys`` is the resume's carry (ADR agentic-006 §5), PER
-    CALL (#2288): the EXPOSED tool name → the call's dispatch identity
-    (its canonical arguments — the values the dispatch actually sends) →
-    the idempotency key the continuation minted for it. The transport is
-    the executor binding itself — the closure resolves the key from the
-    dispatch arguments and passes it as the adapter call's ``meta`` — so
-    a resumed write dispatches with the CARRIED key through the same
-    dispatch path as any call (no second path, no protocol change), and
-    two calls of one tool in a pause stay two calls. Unset on every
-    non-resume run.
+    ``idempotency_keys`` is the resume's carry (ADR agentic-006 §5): per
+    call, not per tool name (#2288) — the shape, and the resolution at
+    the executor binding, live on ``ResumedSegment.idempotency_keys``
+    (agent.orchestrator). Unset on every non-resume run.
     """
 
     context: CallerContext
@@ -157,7 +151,7 @@ class ToolSourceContext:
     preparer: QueryPreparer | None = None
     on_preparation_status: Callable[[str], None] | None = None
     abstention_sink: list[str] | None = None
-    idempotency_keys: dict[str, tuple[tuple[str, str], ...]] | None = None
+    idempotency_keys: dict[str, dict[str, str]] | None = None
 
 
 class ToolSource(Protocol):
@@ -398,7 +392,7 @@ class McpToolSource:
         operation_budget: OperationBudget,
         *,
         budgets: dict[str, OperationBudget] | None = None,
-        idempotency_keys: dict[str, tuple[tuple[str, str], ...]] | None = None,
+        idempotency_keys: dict[str, dict[str, str]] | None = None,
     ) -> None:
         self._adapter_factory = adapter_factory
         self._operation_budget = operation_budget
@@ -431,7 +425,8 @@ class McpToolSource:
         """The resolved bindings, bound to THIS request's budget — and to
         the bundle's idempotency keys when the run is a resume (the
         carried keys ride the executor closure; the key RESOLVES from the
-        dispatch arguments — per call, never per name)."""
+        dispatch arguments — per call, never per name; the carry's shape:
+        ``ResumedSegment.idempotency_keys``)."""
         bindings = tuple(self._adapter_factory())
         keys = self._idempotency_keys or {}
         return tuple(
@@ -440,7 +435,7 @@ class McpToolSource:
                 _make_mcp_executor(
                     binding,
                     self._budget_for(binding.definition.name),
-                    idempotency_keys=keys.get(binding.definition.name, ()),
+                    idempotency_keys=keys.get(binding.definition.name, {}),
                 ),
             )
             for binding in bindings
@@ -448,7 +443,7 @@ class McpToolSource:
 
 
 def _make_mcp_executor(
-    binding: McpToolBinding, budget: OperationBudget, *, idempotency_keys: tuple[tuple[str, str], ...] = ()
+    binding: McpToolBinding, budget: OperationBudget, *, idempotency_keys: dict[str, str] | None = None
 ):
 
     async def execute(arguments: dict) -> dict:
@@ -462,10 +457,9 @@ def _make_mcp_executor(
         # A miss (an unbound run, or a re-emitted call whose arguments
         # changed) sends no ``_meta`` at all: a call never rides ANOTHER
         # call's key.
-        canonical = canonical_json(arguments)
-        idempotency_key = next(
-            (key for carried_arguments, key in idempotency_keys if carried_arguments == canonical), None
-        )
+        idempotency_key = None
+        if idempotency_keys:
+            idempotency_key = idempotency_keys.get(canonical_json(arguments))
         if idempotency_key is None:
             payload = await binding.adapter.call(binding.tool, arguments, budget.timeout_ms / 1000)
         else:

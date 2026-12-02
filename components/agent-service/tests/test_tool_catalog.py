@@ -630,36 +630,24 @@ def test_a_static_entry_that_declares_a_kind_is_refused(tmp_path, caplog):
 # ---------------------------------------------------------------------
 
 
-def test_an_entry_that_names_a_tool_without_its_server_is_refused(tmp_path, caplog):
-    """#2290: an entry that declares the tool but not the server is
-    malformed — keyed on ``entry.server`` alone it escaped the kind
-    refusals: with a kind it was told it was a static tool (it is not),
-    and without one it fell through and silently disappeared at the
-    binding pass (which needs BOTH halves). The refusal names the shape
-    it lacks."""
-    path = _write(
-        tmp_path,
-        [_entry(name="list_slots", source="mcp", tool="list_slots", kind="fact")],
-    )
-    with caplog.at_level(logging.ERROR, logger="tool_catalog"):
-        catalog = load_catalog(
-            path,
-            served_names={"document": SERVED["document"], "mcp": frozenset({"list_slots"})},
-            ceiling=CEILING,
-            server_scoped_sources=frozenset({"mcp"}),
-            approval_capable_sources=frozenset({"mcp"}),
-        )
-    assert catalog.entries == ()
-    assert "server" in caplog.text and "tool" in caplog.text
-
-
-def test_an_entry_that_names_a_server_without_its_tool_is_refused(tmp_path, caplog):
-    """The mirrored half: the entry names the server but not the tool —
-    the same malformed pair, refused the same way."""
-    path = _write(
-        tmp_path,
-        [_entry(name="list_slots", source="mcp", server="scheduler")],
-    )
+@pytest.mark.parametrize(
+    "half_pair_entry",
+    [
+        # The tool without its server (a kind the entry cannot carry):
+        dict(name="list_slots", source="mcp", tool="list_slots", kind="fact"),
+        # The mirrored half: the server without its tool.
+        dict(name="list_slots", source="mcp", server="scheduler"),
+    ],
+    ids=["tool-without-server", "server-without-tool"],
+)
+def test_an_entry_that_names_only_one_half_of_the_pair_is_refused(tmp_path, caplog, half_pair_entry):
+    """#2290: an entry that declares only ONE half of the pair a
+    discovered tool is addressed by is malformed — keyed on
+    ``entry.server`` alone it escaped the kind refusals: with a kind it
+    was told it was a static tool (it is not), and without one it fell
+    through and silently disappeared at the binding pass (which needs
+    BOTH halves). The refusal names the shape it lacks."""
+    path = _write(tmp_path, [_entry(**half_pair_entry)])
     with caplog.at_level(logging.ERROR, logger="tool_catalog"):
         catalog = load_catalog(
             path,

@@ -2593,3 +2593,309 @@ describe('suite generator — model-id provenance (!631 policy)', () => {
     expect(s.payload.generator).toBe('llm:frontier/tagger-stamped');
   });
 });
+
+// ============================================================================
+// #2303 — steal attribution, rival advice, sharpening, matrix ranking.
+//
+// The Advisor explained only over-suppression (veto counts) and margin kills;
+// the most common failure shape — a positive STOLEN by a rival repository —
+// produced no advice at all. The run's rows already carry the winner; the
+// advisor now reads it: classifies every lost positive, ranks the steal
+// pairs, mints guardrailed proposals FOR THE RIVAL, proposes additive
+// sharpening terms for SELF, and states when a dominant rival lies outside
+// the bound evaluation context's carrier.
+// ============================================================================
+describe('#2303 — steal attribution, rival advice, sharpening, matrix ranking', () => {
+  const RIVAL_FM = {
+    topic: ['insurance-claims'],
+    entity: ['claims-data'],
+    scope: 'social-security',
+    forbidden: ['tax'],
+    summary: 'Insurance claims processing.',
+    keyword: ['claims']
+  };
+  const SELF_FM = FM;
+
+  function stealRun(results, carrier) {
+    return {
+      _key: 'r9',
+      repo_id: 'me',
+      kind: 'run',
+      suite_key: 's1',
+      created_at: '2026-12-03T00:00:00.000Z',
+      payload: { results, carrier: carrier === undefined ? null : carrier, summary: { pass_rate: 0.4 } }
+    };
+  }
+
+  // The query router: the SELF run lookup (the pre-existing AQL) vs the
+  // RIVAL latest-run lookup (the new marker comment).
+  function routeQuery({ selfRun, rivalRuns = {} }) {
+    __mockDb.query.mockImplementation(async (aql, binds) => {
+      if (aql.includes('/* rival-latest-run */')) {
+        const doc = rivalRuns[binds && binds.rival];
+        return { all: async () => (doc ? [doc] : []) };
+      }
+      if (aql.includes('r.kind == "run"')) return { all: async () => (selfRun ? [selfRun] : []) };
+      return { all: async () => [] };
+    });
+  }
+
+  beforeEach(() => {
+    frontmatterService.readFrontmatterFromRepoDoc.mockImplementation((id) => (id === 'rival' ? RIVAL_FM : SELF_FM));
+    frontmatterService.vllmChatCompletions.mockReset();
+    frontmatterService.teiEmbed.mockReset();
+    headTestService.guardSuggestions.mockReset();
+    repositoryService.getById.mockReset();
+  });
+
+  it('classifies every lost positive: steal / veto-kill / margin-kill / no-winner, counted before advice', async () => {
+    routeQuery({
+      selfRun: stealRun(
+        [
+          // stolen by a rival (winner set, self did not win)
+          { query: 's1', kind: 'positive', head_claimed: false, winner: 'rival', winner_name: 'Rival' },
+          { query: 's2', kind: 'positive', head_claimed: false, winner: 'rival', winner_name: 'Rival' },
+          // vetoed by the repo's own forbidden tag
+          { query: 'v1', kind: 'positive', head_claimed: false, tag_veto: 'lung-cancer' },
+          // margin-killed: the gate rejected, nobody won
+          { query: 'm1', kind: 'positive', head_claimed: false },
+          // no-winner: nobody claimed and nobody won the rank
+          { query: 'n1', kind: 'positive', head_claimed: null },
+          // passing positive
+          { query: 'ok1', kind: 'positive', head_claimed: true, under_test_wins_head: true }
+        ],
+        { repo_ids: ['me'] }
+      )
+    });
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    expect(out.failure_classification).toEqual({
+      steal: 2,
+      veto_kill: 1,
+      margin_kill: 1,
+      no_winner: 1
+    });
+    // margin_killed is the TRUE margin-kill count — a stolen positive is not
+    // a margin kill (it used to be counted there, hiding the steals)
+    expect(out.positive_failures).toMatchObject({ count: 5, margin_killed: 1, veto_counts: { 'lung-cancer': 1 } });
+    // no in-carrier rival → classification only; no model leg ran
+    expect(frontmatterService.vllmChatCompletions).not.toHaveBeenCalled();
+    expect(headTestService.guardSuggestions).not.toHaveBeenCalled();
+  });
+
+  it('ranks the steal pairs by count, names the rival, lists the queries, flags the carrier', async () => {
+    routeQuery({
+      selfRun: stealRun(
+        [
+          { query: 's1', kind: 'positive', head_claimed: false, winner: 'rival', winner_name: 'Rival' },
+          { query: 's2', kind: 'positive', head_claimed: false, winner: 'rival', winner_name: 'Rival' },
+          { query: 's3', kind: 'positive', head_claimed: false, winner: 'other' }
+        ],
+        { repo_ids: ['me'] }
+      )
+    });
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    expect(out.pair_advice).toEqual([
+      {
+        by_repo: 'rival',
+        by_name: 'Rival',
+        count: 2,
+        recoverable: 2,
+        in_carrier: false,
+        queries: ['s1', 's2'],
+        note: 'rival lies outside the bound carrier — it cannot be tuned from here'
+      },
+      {
+        by_repo: 'other',
+        by_name: null,
+        count: 1,
+        recoverable: 1,
+        in_carrier: false,
+        queries: ['s3'],
+        note: 'rival lies outside the bound carrier — it cannot be tuned from here'
+      }
+    ]);
+  });
+
+  it('a dominant rival outside the bound carrier is STATED — no proposals are minted for it', async () => {
+    routeQuery({
+      selfRun: stealRun(
+        [{ query: 's1', kind: 'positive', head_claimed: false, winner: 'outsider', winner_name: 'Outsider' }],
+        { repo_ids: ['me', 'rival'] }
+      )
+    });
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    expect(out.pair_advice[0]).toMatchObject({ by_repo: 'outsider', in_carrier: false });
+    expect(out.pair_advice[0].note).toMatch(/carrier/i);
+    expect(out.pair_advice[0].proposed_tags).toBeUndefined();
+    // the whole advisor stayed read-only: no model call for an out-of-carrier rival
+    expect(frontmatterService.vllmChatCompletions).not.toHaveBeenCalled();
+    expect(headTestService.guardSuggestions).not.toHaveBeenCalled();
+    expect(out.sharpening).toBeNull();
+  });
+
+  it('mints the dominant pair\u2019s proposals FOR THE RIVAL, guardrailed against the rival\u2019s own positives', async () => {
+    const selfRun = stealRun(
+      [
+        { query: 's1', kind: 'positive', head_claimed: false, winner: 'rival', winner_name: 'Rival' },
+        { query: 's2', kind: 'positive', head_claimed: false, winner: 'rival', winner_name: 'Rival' },
+        { query: 's3', kind: 'positive', head_claimed: false, winner: 'rival', winner_name: 'Rival' },
+        { query: 'ok1', kind: 'positive', head_claimed: true, under_test_wins_head: true }
+      ],
+      { repo_ids: ['me', 'rival'] }
+    );
+    routeQuery({
+      selfRun,
+      rivalRuns: {
+        rival: {
+          _key: 'rr1',
+          repo_id: 'rival',
+          kind: 'run',
+          payload: { results: [{ query: 'rp1', kind: 'positive' }, { query: 'rp2', kind: 'positive' }] }
+        }
+      }
+    });
+    frontmatterService.vllmChatCompletions
+      .mockResolvedValueOnce(llmResponse({ tags: ['VAT Forms', 'Claims Processing'], notes: 'excludes the insurance subject' }))
+      .mockResolvedValueOnce(llmResponse({ claim_tags: ['claims-processing'], head_terms: ['settlement workflow'], notes: '' }));
+    headTestService.guardSuggestions.mockImplementation((repoId) =>
+      repoId === 'rival'
+        ? { accepted: ['vat-forms'], rejected: [{ tag: 'claims-processing', reason: "too close to the repository's own subject" }] }
+        : { accepted: ['settlement-workflow'], rejected: [] }
+    );
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    // the rival leg: the prompt is written for THE RIVAL (its scope, the stolen queries)
+    expect(frontmatterService.vllmChatCompletions).toHaveBeenCalledTimes(2);
+    const [rivalMessages] = frontmatterService.vllmChatCompletions.mock.calls[0];
+    expect(rivalMessages[0].content).toContain('insurance-claims');
+    expect(rivalMessages[0].content).toContain('Rival');
+    expect(rivalMessages[0].content).toContain('s1');
+    expect(rivalMessages[0].content).toContain('s3');
+    // the rival's guardrail sim ran against the RIVAL's own positive tests
+    expect(headTestService.guardSuggestions).toHaveBeenCalledWith('rival', ['vat-forms', 'claims-processing'], {
+      positiveQueries: ['rp1', 'rp2']
+    });
+    expect(out.pair_advice[0]).toMatchObject({
+      by_repo: 'rival',
+      by_name: 'Rival',
+      count: 3,
+      recoverable: 3,
+      in_carrier: true,
+      proposed_tags: ['vat-forms'],
+      source: 'llm'
+    });
+    expect(out.pair_advice[0].rejected).toEqual([
+      { tag: 'claims-processing', reason: "too close to the repository's own subject" }
+    ]);
+    // the sharpening leg: additive terms for SELF, guardrailed against self's positives
+    expect(headTestService.guardSuggestions).toHaveBeenCalledWith(
+      'me',
+      ['claims-processing', 'settlement-workflow'],
+      { positiveQueries: ['s1', 's2', 's3', 'ok1'] }
+    );
+    // 'settlement-workflow' is the kebab of the HEAD TERM — the channel
+    // survives the combined guard call
+    expect(out.sharpening).toMatchObject({ claim_tags: [], head_terms: ['settlement-workflow'] });
+    // persisted for the audit trail
+    const explain = Object.values(__mockDb._stores.okf_head_test_runs).find((d) => d.kind === 'explain');
+    expect(explain.payload.pair_advice[0].proposed_tags).toEqual(['vat-forms']);
+    expect(explain.payload.sharpening).toMatchObject({ head_terms: ['settlement-workflow'] });
+  });
+
+  it('a fully-screened rival proposal set lands as rejected — a poisoned chip never forms (rival side)', async () => {
+    routeQuery({
+      selfRun: stealRun(
+        [{ query: 's1', kind: 'positive', head_claimed: false, winner: 'rival', winner_name: 'Rival' }],
+        { repo_ids: ['me', 'rival'] }
+      ),
+      rivalRuns: { rival: { _key: 'rr1', repo_id: 'rival', kind: 'run', payload: { results: [] } } }
+    });
+    frontmatterService.vllmChatCompletions
+      .mockResolvedValueOnce(llmResponse({ tags: ['Claims Processing'], notes: '' }))
+      .mockResolvedValue(llmResponse({ claim_tags: [], head_terms: [], notes: '' }));
+    headTestService.guardSuggestions.mockImplementation((repoId) =>
+      repoId === 'rival'
+        ? { accepted: [], rejected: [{ tag: 'claims-processing', reason: 'would suppress 1 positive test' }] }
+        : { accepted: [], rejected: [] }
+    );
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    expect(out.pair_advice[0].proposed_tags).toEqual([]);
+    expect(out.pair_advice[0].rejected).toEqual([{ tag: 'claims-processing', reason: 'would suppress 1 positive test' }]);
+    expect(out.pair_advice[0].source).toBe('guardrail');
+  });
+
+  it('sharpening rejects a term that would poach the rival\u2019s positives', async () => {
+    routeQuery({
+      selfRun: stealRun(
+        [
+          { query: 's1', kind: 'positive', head_claimed: false, winner: 'rival', winner_name: 'Rival' },
+          { query: 'ok1', kind: 'positive', head_claimed: true, under_test_wins_head: true }
+        ],
+        { repo_ids: ['me', 'rival'] }
+      ),
+      rivalRuns: {
+        rival: {
+          _key: 'rr1',
+          repo_id: 'rival',
+          kind: 'run',
+          payload: { results: [{ query: 'rp1', kind: 'positive' }, { query: 'rp2', kind: 'positive' }] }
+        }
+      }
+    });
+    frontmatterService.vllmChatCompletions
+      .mockResolvedValueOnce(llmResponse({ tags: ['VAT Forms'], notes: '' }))
+      .mockResolvedValue(llmResponse({ claim_tags: ['near-rival-term', 'distinct-term'], head_terms: [], notes: '' }));
+    headTestService.guardSuggestions.mockResolvedValue({ accepted: ['near-rival-term', 'distinct-term'], rejected: [] });
+    // one embed call: the candidates then the rival's positives. Vectors in
+    // the same 2-D space: near-rival-term is parallel to the rival positives
+    // (cosine ~1.0 >= 0.55 — poaching); distinct-term sits at ~0.45 (below
+    // the ROUTE_FORBIDDEN_TAG_MAX default) — safe.
+    frontmatterService.teiEmbed.mockResolvedValue([
+      [1, 0.001],
+      [0.45, 0.893],
+      [1, 0],
+      [1, 0]
+    ]);
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    expect(frontmatterService.teiEmbed).toHaveBeenCalledWith(['near-rival-term', 'distinct-term', 'rp1', 'rp2']);
+    expect(out.sharpening.claim_tags).toEqual(['distinct-term']);
+    expect(out.sharpening.rejected).toEqual([
+      { term: 'near-rival-term', channel: 'claim_tag', reason: expect.stringMatching(/rival/i) }
+    ]);
+  });
+
+  it('no steals: the classification is zeros, the advice blocks are null, no model leg runs', async () => {
+    routeQuery({
+      selfRun: stealRun(
+        [
+          { query: 'ok1', kind: 'positive', head_claimed: true, under_test_wins_head: true },
+          { query: 'neg1', kind: 'negative', cls: 'forbidden', head_claimed: false }
+        ],
+        { repo_ids: ['me', 'rival'] }
+      )
+    });
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    expect(out.failure_classification).toEqual({ steal: 0, veto_kill: 0, margin_kill: 0, no_winner: 0 });
+    expect(out.pair_advice).toBeNull();
+    expect(out.sharpening).toBeNull();
+    expect(frontmatterService.vllmChatCompletions).not.toHaveBeenCalled();
+    expect(headTestService.guardSuggestions).not.toHaveBeenCalled();
+  });
+
+  it('legacy failing-negatives advice is preserved alongside the new fields', async () => {
+    routeQuery({
+      selfRun: stealRun([
+        { query: 'q1', kind: 'negative', cls: 'near-miss', head_claimed: true, head_claim: 'claim' }
+      ])
+    });
+    frontmatterService.vllmChatCompletions.mockResolvedValue(llmResponse({ tags: ['Insurance'], notes: 'n' }));
+    headTestService.guardSuggestions.mockResolvedValue({ accepted: ['insurance'], rejected: [] });
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    // the 1-8c contract, unchanged
+    expect(out.suggested_tags).toEqual(['insurance']);
+    expect(out.source).toBe('llm');
+    // ...coexisting with the honest zeros of the new accounting
+    expect(out.failure_classification).toEqual({ steal: 0, veto_kill: 0, margin_kill: 0, no_winner: 0 });
+    expect(out.pair_advice).toBeNull();
+    expect(out.sharpening).toBeNull();
+  });
+});

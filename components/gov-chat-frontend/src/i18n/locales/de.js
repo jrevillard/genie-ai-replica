@@ -3578,6 +3578,7 @@ export default {
           'Stellt den zu diesem Zeitstempel gesicherten Frontmatter-Schnappschuss wieder her und bietet anschließend Rebuild & Re-run an. Das Undo des Zyklus — jede Sicherung wird serverseitig snapshotert.',
         addAll:
           'Fügt alle vom Guardrail genehmigten vorgeschlagenen Tags mit einer Sicherung zur verbotenen Liste hinzu. Die abgelehnten Vorschläge bleiben unten mit Begründung sichtbar.',
+        rivalApply: 'Ein Klick fügt diesen Forbidden-Tag zur Forbidden-Liste des Rivalen hinzu.',
         rebuildRerun:
           'Baut den Head aus den gespeicherten Tags neu auf (ein Embed-Aufruf pro Tag-Feld) und führt dieselbe Anfrage erneut aus. Das ist der letzte Klick der Korrekturschleife — das Urteil danach spiegelt die neuen Tags.',
         rebuildRerunSuite:
@@ -3889,6 +3890,13 @@ export default {
         addAll: 'Alle hinzufügen',
         rebuildRerun: 'Head neu bauen & Suite erneut ausführen',
         positiveFailuresTitle: 'Warum die Positivfälle nicht mehr bestehen',
+        classification:
+          'Verlorene Positive: {steal} von einem Rivalen gestohlen, {veto} durch eigene Tags vetoiert, {margin} an der Marge getötet, {nowin} unbeantwortet.',
+        pairAdviceTitle: 'Gestohlene Positive — sortiert nach wiedererlangbaren Fehlern',
+        pairRecovers: 'Die Behebung dieses Paares erlangt {n} von {m} verlorenen Positive zurück',
+        sharpeningTitle: 'Additives Schärfen — Claim-Tags und Head-Begriffe für dieses Repository',
+        sharpeningRejected:
+          'Ausgesiebt — ein Begriff darf die Positive dieses Repositorys weder unterdrücken noch die des Rivalen stehlen.',
         positiveFailures:
           'In diesem Durchlauf wurde(n) {n} Positiv-Test(s) unterdrückt — die verbotenen Tags treffen über den Umfang des Repositorys hinaus zu.',
         vetoedBy: 'Veto durch',

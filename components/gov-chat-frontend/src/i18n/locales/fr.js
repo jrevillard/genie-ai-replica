@@ -3570,6 +3570,7 @@ export default {
           "Restaure l'instantané de frontmatter enregistré à cet horodatage, puis propose Reconstruire & ré-exécuter. Le retour arrière du cycle — chaque sauvegarde est instantanée côté serveur.",
         addAll:
           'Ajoute toutes les étiquettes suggérées approuvées par le garde-fou à la liste interdite en une sauvegarde. Les propositions rejetées restent visibles ci-dessous avec leur raison.',
+        rivalApply: 'Un clic ajoute ce tag interdit à la liste du dépôt rival.',
         rebuildRerun:
           "Reconstruit la tête à partir des étiquettes stockées (un appel d'embed par champ d'étiquette) et ré-exécute la même requête. C'est le dernier clic de la boucle de correction — le verdict d'après reflète les nouvelles étiquettes.",
         rebuildRerunSuite:
@@ -3878,6 +3879,12 @@ export default {
         addAll: 'Tout ajouter',
         rebuildRerun: 'Reconstruire la tête et relancer la suite',
         positiveFailuresTitle: 'Pourquoi les positifs ne passent plus',
+        classification:
+          'Positifs perdus : {steal} volés par un rival, {veto} vetos par nos propres tags, {margin} tués par la marge, {nowin} sans répondant.',
+        pairAdviceTitle: 'Positifs volés — classés par échecs récupérables',
+        pairRecovers: 'Corriger cette paire récupère {n} des {m} positifs perdus',
+        sharpeningTitle: 'Affûtage additif — tags de claim et termes de head pour ce dépôt',
+        sharpeningRejected: 'Écarté — un terme ne doit ni supprimer les positifs de ce dépôt ni voler ceux du rival.',
         positiveFailures:
           '{n} test(s) positif(s) ont été supprimés lors de cette exécution — les tags interdits englobent trop largement le périmètre du dépôt.',
         vetoedBy: 'Veto de',

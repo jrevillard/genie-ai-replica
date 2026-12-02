@@ -6,6 +6,7 @@ const {
   loginViaUI,
   navigateToChatbot,
   LOGIN_BUDGET_TIMEOUT_MS,
+  ANSWER_BUDGET_MS,
   sendMessage,
   waitForBotResponse,
   getLastBotMessage,
@@ -58,9 +59,10 @@ const normalizeTypography = (text) => text.replace(TYPOGRAPHIC_DASHES, '-');
 // Real dataprep work (ClamAV, chunking, labeling, indexing) and a real RAG
 // answer (retrieval, reranking, LLM generation, translation) each wait on a
 // possibly loaded shared venue — both waits are bounded, and an expiry is
-// the failure, never a tolerance.
+// the failure, never a tolerance. The answer bound is the shared
+// ANSWER_BUDGET_MS: the surface's budget must cover the agent's own
+// MODEL_LLM_TIMEOUT_SECONDS bound (#2181).
 const INGEST_BUDGET_MS = 240000;
-const ANSWER_BUDGET_MS = 120000;
 
 test.describe('Chatbot — a real answer cites its real source', () => {
   // The venue premise runs FIRST: without a dataprep chain that lands
@@ -76,7 +78,7 @@ test.describe('Chatbot — a real answer cites its real source', () => {
     // otherwise, and a hook cut mid-probe ERRORS the group instead of
     // skipping it — and the canary's cleanup, which sits AFTER the wait,
     // would never run: the canary would stay in the venue's corpus.
-    test.setTimeout(SESSION_MINT_TIMEOUT_MS + INGEST_PROBE_BUDGET_MS + 120000);
+    test.setTimeout(SESSION_MINT_TIMEOUT_MS + INGEST_PROBE_BUDGET_MS + ANSWER_BUDGET_MS);
     await skipUnlessVenue(test, ingestChainReady, ingestChainMissingReason)();
     // The fixture lands in the LEGACY corpus, but an OKF-enabled venue's
     // chat sessions are CLAIM-scoped: under heads-supersede the legacy

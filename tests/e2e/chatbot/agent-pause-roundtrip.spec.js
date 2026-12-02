@@ -3,6 +3,7 @@ const {
   loginViaUI,
   navigateToChatbot,
   LOGIN_BUDGET_TIMEOUT_MS,
+  ANSWER_BUDGET_MS,
   sendMessage,
   sendMessageWithPlan,
   waitForAgentPause,
@@ -99,9 +100,11 @@ const CONFIRM_VERDICT_PREFIX = '{"booked": true';
 // leg (tool-call turns + the pause mint), the resume leg (execute + confirm
 // dispatches through the scheduler) and the negative control's simple run
 // each get ONE hard bound; an expiry is the failure, never a tolerance.
-const PLAIN_BUDGET_MS = 120000;
-const PAUSE_BUDGET_MS = 120000;
-const RESUME_BUDGET_MS = 120000;
+// The bound is the shared ANSWER_BUDGET_MS: the surface's budget must cover
+// the agent's own MODEL_LLM_TIMEOUT_SECONDS bound (#2181), on every leg.
+const PLAIN_BUDGET_MS = ANSWER_BUDGET_MS;
+const PAUSE_BUDGET_MS = ANSWER_BUDGET_MS;
+const RESUME_BUDGET_MS = ANSWER_BUDGET_MS;
 
 test.describe('Chatbot — an errand run pauses for the choice and the decision completes the booking', () => {
   // The venue premise runs FIRST: without the agentic branch serving runs,
@@ -114,7 +117,7 @@ test.describe('Chatbot — an errand run pauses for the choice and the decision 
     // PLUS the canary's own simple run (the probe's budget). The hook runs
     // under the PROJECT's timeout otherwise, and a hook cut mid-probe
     // ERRORS the group instead of skipping it.
-    test.setTimeout(SESSION_MINT_TIMEOUT_MS + AGENT_PROBE_BUDGET_MS + 120000);
+    test.setTimeout(SESSION_MINT_TIMEOUT_MS + AGENT_PROBE_BUDGET_MS + ANSWER_BUDGET_MS);
     await skipUnlessVenue(test, agentBranchReady, agentBranchMissingReason)();
   });
 

@@ -3,6 +3,7 @@ const {
   loginViaUI,
   navigateToChatbot,
   LOGIN_BUDGET_TIMEOUT_MS,
+  ANSWER_BUDGET_MS,
   sendMessage,
   waitForBotResponse,
   getMessages,
@@ -138,7 +139,9 @@ test.describe('Chatbot message sending and SSE streaming', () => {
 
   test('receives a bot response carrying the stream metadata after sending a message', async () => {
     await sendMessage(page, 'Hello, what can you help me with?');
-    await waitForBotResponse(page, { timeout: 120000 });
+    // The agent-branch answer wait (ANSWER_BUDGET_MS): the surface's budget
+    // must cover the agent's own MODEL_LLM_TIMEOUT_SECONDS bound (#2181).
+    await waitForBotResponse(page, { timeout: ANSWER_BUDGET_MS });
 
     const botText = await getLastBotMessage(page);
     expect(botText.length).toBeGreaterThan(0);
@@ -199,8 +202,10 @@ test.describe('Chatbot message sending and SSE streaming — the French answer',
     // budgeted at SESSION_MINT_TIMEOUT_MS). A hook runs under the PROJECT's
     // timeout otherwise (60 s), and the probe would be cut mid-login: the
     // group would ERROR instead of skipping, which is the opposite of what
-    // the venue-skip contract is for.
-    test.setTimeout(SESSION_MINT_TIMEOUT_MS + 120000);
+    // the venue-skip contract is for. The probe's own turn wait is the
+    // shared ANSWER_BUDGET_MS — the surface's budget must cover the agent's
+    // MODEL_LLM_TIMEOUT_SECONDS bound (#2181).
+    test.setTimeout(SESSION_MINT_TIMEOUT_MS + ANSWER_BUDGET_MS);
     await skipUnlessVenue(test, frenchStreamingReady, frenchStreamingMissingReason)();
     // The question ("What is GENIE.AI?") is a knowledge question whose
     // subject the LLM may name only when retrieval does not flood the
@@ -256,7 +261,7 @@ test.describe('Chatbot message sending and SSE streaming — the French answer',
     const question = 'What is GENIE.AI?';
 
     await sendMessage(page, question);
-    await waitForBotResponse(page, { timeout: 120000 });
+    await waitForBotResponse(page, { timeout: ANSWER_BUDGET_MS });
 
     // The DOM must have PROCESSED the done frame before the answer is
     // read: the action row renders only on a completed turn (it carries

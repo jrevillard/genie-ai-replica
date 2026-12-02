@@ -28,6 +28,7 @@ without it (Windows dev) the pool degrades to uncounted slots — the dev
 host runs no serving traffic.
 """
 
+import errno
 import logging
 import os
 import threading
@@ -37,9 +38,15 @@ from contextlib import asynccontextmanager
 import anyio
 
 from noagent.config import NoAgentConfig
-from noagent.lane import LaneBusyError
+from noagent.lane import LaneBusyError, LaneConfigError
 
 logger = logging.getLogger(__name__)
+
+
+def _unusable_path_error(path: str, exc: OSError) -> LaneConfigError:
+    """The typed config error for one unusable slot path: names the path and
+    the errno, chains the OS error as the cause."""
+    return LaneConfigError(f"the admission lane lock path is unusable: {path}: [Errno {exc.errno}] {exc.strerror}")
 
 
 class _SlotClaim:
@@ -104,12 +111,22 @@ class AdmissionLane:
         ``O_NOFOLLOW`` keeps a pre-planted symlink in the shared lock
         directory from being followed; ``0600`` keeps the file private
         (the dataprep lane's hardening, kept verbatim).
+
+        The failure classes stay apart (#2278): an ``os.open`` failure, and
+        a ``flock`` failure of any errno other than the contention pair,
+        raise the typed :class:`LaneConfigError` naming the path and the
+        errno — a configuration defect is never answered as saturation.
+        Only the flock ``EWOULDBLOCK``/``EAGAIN`` refusal returns ``None``,
+        the busy signal ``acquire`` answers with :class:`LaneBusyError`.
         """
         path = self._slot_path(index)
         flags = os.O_WRONLY | os.O_CREAT
         if hasattr(os, "O_NOFOLLOW"):
             flags |= os.O_NOFOLLOW
-        fd = os.open(path, flags, 0o600)
+        try:
+            fd = os.open(path, flags, 0o600)
+        except OSError as exc:
+            raise _unusable_path_error(path, exc) from exc
         try:
             lock_file = os.fdopen(fd, "w")
         except BaseException:
@@ -126,9 +143,12 @@ class AdmissionLane:
             # No fcntl on this host (non-POSIX dev checkout): the handle is
             # the slot, single-process — return it uncounted.
             return lock_file
-        except OSError:
+        except OSError as exc:
             lock_file.close()
-            return None
+            if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
+                # The one genuine contention signal: the slot is HELD.
+                return None
+            raise _unusable_path_error(path, exc) from exc
         except BaseException:
             # Never leak an open handle past a cancellation or any other
             # BaseException raised by the locking call itself.
@@ -144,9 +164,11 @@ class AdmissionLane:
         executor's thread pool (one ``os.open`` + ``flock`` per slot) so the
         event loop never stalls on the filesystem. When every slot is held
         the run raises :class:`LaneBusyError` — before any stage of the run
-        has started. ``asyncio.CancelledError`` raised while waiting for the
-        thread propagates untouched, and the slot the thread claimed on the
-        way out is released with it.
+        has started. A lock path the OS refuses raises
+        :class:`LaneConfigError` instead — the configuration answer, never
+        a saturation report (#2278). ``asyncio.CancelledError`` raised while
+        waiting for the thread propagates untouched, and the slot the thread
+        claimed on the way out is released with it.
         """
         claim = _SlotClaim()
         try:

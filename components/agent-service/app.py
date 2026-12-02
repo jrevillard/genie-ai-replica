@@ -56,6 +56,7 @@ from capabilities.adapters.vllm import VllmModelClient
 from capabilities.contract import CallerContext
 from lane import AdmissionLane
 from noagent.config import NoAgentConfig
+from noagent.lane import LaneConfigError
 from tool_catalog import DeclaredSource, build_tool_source_factory, load_catalog, read_catalog_json
 from tracing import setup_tracing
 
@@ -685,6 +686,19 @@ async def runs(body: RunRequestBody):
             {"error": "admission_refused", "message": str(refused)},
             status_code=429,
             headers={"Retry-After": RETRY_AFTER_SECONDS},
+        )
+    except LaneConfigError as broken:
+        # A lock path the OS refuses is a CONFIG defect, never load (#2278):
+        # the honest answer names the knob and the path, so the operator
+        # chases the AGENT_LANE_LOCK_PATH instead of ghost saturation.
+        logger.warning("run refused: %s", broken)
+        return JSONResponse(
+            {
+                "error": "lane_configuration_error",
+                "message": str(broken),
+                "knob": "AGENT_LANE_LOCK_PATH",
+            },
+            status_code=503,
         )
     try:
         request = AgentRunRequest(

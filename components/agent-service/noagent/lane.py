@@ -22,6 +22,21 @@ class LaneBusyError(RuntimeError):
     """
 
 
+class LaneConfigError(RuntimeError):
+    """The lane's lock path cannot be opened or locked: a configuration or
+    OS defect, never saturation.
+
+    Raised for every lock-path failure that is NOT the flock contention
+    signal (``EWOULDBLOCK``/``EAGAIN``): a missing parent directory, an
+    unusable or pre-planted path (``ENOENT``, ``EISDIR``, ``ELOOP``,
+    ``EACCES``), a ``flock`` error of any other class. The run surface maps
+    it to the defined configuration answer (the 503 naming the knob and the
+    path) — an operator chasing a bad ``AGENT_LANE_LOCK_PATH`` must never
+    be told the lane is saturated, and a genuinely held lane must never
+    report one (#2278).
+    """
+
+
 class Lane(Protocol):
     """One slot for the duration of the block; a refusal when none is free."""
 

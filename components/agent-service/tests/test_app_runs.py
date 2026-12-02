@@ -59,10 +59,13 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def _runtime(model, tmp_path):
+def _runtime(model, tmp_path, lane=None):
     """The app under test assembled over fakes: _RUNTIME carries the
-    orchestrator itself (the module-level lazy singleton)."""
-    lane = AdmissionLane(1, str(tmp_path / "lane.lock"))
+    orchestrator itself (the module-level lazy singleton). An explicit
+    ``lane`` replaces the default per-test one (the admission-refusal and
+    lock-path tests need a lane whose state or path the test controls)."""
+    if lane is None:
+        lane = AdmissionLane(1, str(tmp_path / "lane.lock"))
     catalog = load_catalog(
         SHIPPED_CATALOG,
         served_names={DocumentToolSource.source_id: DocumentToolSource.served_tool_names},
@@ -129,6 +132,51 @@ def test_a_saturated_lane_answers_429_before_any_stream_byte(tmp_path, monkeypat
     body = response.json()
     assert body["error"] == "admission_refused"
     assert "saturated" in body["message"]
+
+
+def test_a_lane_refusal_is_transient_the_drained_lane_admits_the_next_run(tmp_path, monkeypatch):
+    """The busy answer is “busy NOW, retry”: once the holder drains, the
+    same surface admits the successor run — the refusal never latches
+    (#2181)."""
+    lane = AdmissionLane(1, str(tmp_path / "lane.lock"))
+    monkeypatch.setattr(app_module, "_RUNTIME", _runtime(ScriptedLoopModel(multihop_turns()), tmp_path))
+
+    async def scenario():
+        with TestClient(app_module.app) as client:
+            # The slot is held OUTSIDE the app's plumbing while the first
+            # POST is refused, then released: the second POST must be
+            # admitted as a stream, not refused again.
+            async with lane.acquire():
+                refused = client.post("/v1/runs", json=BODY)
+            admitted = client.post("/v1/runs", json=BODY)
+            return refused, admitted
+
+    refused, admitted = asyncio.run(scenario())
+
+    assert refused.status_code == 429
+    assert admitted.status_code == 200
+    assert admitted.headers["content-type"].startswith("text/event-stream")
+
+
+def test_an_unusable_lane_lock_path_answers_503_naming_the_knob(tmp_path, monkeypatch):
+    """A lock path the OS refuses to open (the parent directory is missing)
+    is a CONFIG refusal, never saturation: the surface answers the defined
+    503, naming the knob and the path — the operator chases the path, not
+    ghost load (#2278)."""
+    broken_lane = AdmissionLane(1, str(tmp_path / "no-such-dir" / "lane.lock"))
+    monkeypatch.setattr(
+        app_module, "_RUNTIME", _runtime(ScriptedLoopModel(multihop_turns()), tmp_path, lane=broken_lane)
+    )
+
+    with TestClient(app_module.app) as client:
+        response = client.post("/v1/runs", json=BODY)
+
+    assert response.status_code == 503
+    assert response.headers["content-type"].startswith("application/json")
+    body = response.json()
+    assert body["error"] == "lane_configuration_error"
+    assert body["knob"] == "AGENT_LANE_LOCK_PATH"
+    assert "no-such-dir/lane.lock" in body["message"]
 
 
 def test_unconfigured_knobs_answer_503_naming_every_missing_knob(monkeypatch):

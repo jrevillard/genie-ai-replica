@@ -61,12 +61,15 @@ def mint_continuation(
 
     ``pending_calls`` is the (tool, arguments) pairs the runtime recorded;
     each becomes a :class:`PendingCall` whose idempotency key is DERIVED
-    here from the turn, the call and THIS mint's nonce — a fresh uuid4
-    hex drawn once below and shared by every pending call of the pause.
-    The nonce makes two distinct pauses over the same turn derive
-    DIFFERENT keys (the pause arguments are the constant template plus
-    the same question text — a shared key would make a conforming server
-    replay the first booking); the §4.9 turn-retry dedupe that the
+    here from the turn, the call, THIS mint's nonce — a fresh uuid4 hex
+    drawn once below, shared by every pending call of the pause — and the
+    call's PENDING INDEX. The nonce makes two distinct pauses over the
+    same turn derive DIFFERENT keys (the pause arguments are the constant
+    template plus the same question text — a shared key would make a
+    conforming server replay the first booking); the index separates
+    identical same-tool siblings — two identical calls are two writes
+    (the rule lives on the derivation, :func:`derive_idempotency_key`);
+    the §4.9 turn-retry dedupe that the
     deterministic key used to buy moves to the BFF's turn identity
     (plan-3). ``lifetime_s`` is the deployment's TTL, carried at mint — the
     resume validates against the carried value, never a re-read knob.
@@ -93,11 +96,13 @@ def mint_continuation(
             label=label if label is not None else name,
             argument_summary=_bounded_summary(arguments),
             risk=risk,
-            idempotency_key=derive_idempotency_key(user_id, question, name, arguments, nonce=nonce, turn_id=turn_id),
+            idempotency_key=derive_idempotency_key(
+                user_id, question, name, arguments, nonce=nonce, turn_id=turn_id, call_index=index
+            ),
             options=options,
             template_slot=template_slot,
         )
-        for name, arguments in pending_calls
+        for index, (name, arguments) in enumerate(pending_calls)
     )
     return Continuation(
         version=1,
@@ -135,9 +140,11 @@ def emit_pause(
     opaque continuation (AD-12).
 
     The options derive from what the pause HOLDS — the first pending
-    call's declared set. The empty case is unreachable: every paused
-    producer (the loop's approval interception, the declared pause step)
-    records exactly one call, so the pair always has one to read."""
+    call's declared set (options are a PER-PAUSE fact: every call of the
+    pause carries the same tuple). The empty case is unreachable: every
+    paused producer (the loop's approval interception, the declared
+    pause step) records at least one call, so the pair always has one to
+    read."""
     options = pending_calls[0].options
     items = []
     for call in pending_calls:

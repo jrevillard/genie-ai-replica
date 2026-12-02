@@ -3076,6 +3076,17 @@ export default {
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',
       indexFailed: 'Kuorodhesha upya kumeshindwa — hariri au ugawanye upya ukurasa.',
+      dedup: {
+        title: 'Ondoa nakala kwa wingi',
+        tip: 'Nakala kamili (maandishi yaliyosawazishwa) inaweza kuondolewa kwa hatua moja — nakala moja ya kundi linahifadhiwa. Nakala inayofanana (maandishi yanayofanana) haiondolewi kwa wingi: kagua kundi kimoja kimoja ukipunguza kimoja kimoja.',
+        scan: 'Tafuta dhana zinazofanana',
+        scanning: 'Inatafuta…',
+        bulkAction: 'Ondoa nakala {n} — nakala moja ya kundi kamili linahifadhiwa',
+        bulkConfirm: 'Thibitisha — ondoa nakala {n}',
+        nearSummary:
+          'Makundi ya nakala inayofanana: {groups} — kagua kila kundi chini au kwenye kihariri; nakala inayofanana haiondolewi kwa wingi.',
+        done: 'Nakala {n} zimeondolewa.'
+      },
       indexFailedRemedy:
         'Fungua ukurasa kwenye mhariri kisha uhifadhi (kuhifadhi kunarudia uorodheshaji), au ugawanye upya hazina kutoka kwenye chanzo chake.',
       severity: {

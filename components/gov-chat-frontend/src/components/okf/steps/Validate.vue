@@ -31,6 +31,97 @@
       <p class="okf-step-validate__count">{{ summaryLine }}</p>
     </div>
 
+    <!-- BULK DE-DUPLICATION (#2258, David 2026-12-02): the obvious one-stop
+      control at the top of the step. EXACT groups prune in one action
+      (one dispatch per group — the same cascade and one-audit-row-per-group
+      contract as the editor's DedupPanel, the server's suggested keeper
+      kept). NEAR groups NEVER bulk: they render review-only. A capped scan
+      says so. -->
+    <div v-if="!frozenAt" class="okf-step-validate__dedup" data-test-id="okf-validate-dedup">
+      <p class="okf-step-validate__dedup-title">
+        {{ translate('okf.validation.dedup.title', 'Bulk de-duplication') }}
+        <DsInfoTip
+          :text="
+            translate(
+              'okf.validation.dedup.tip',
+              'Exact duplicates (identical text) can be removed in one action — one copy per group is kept. Near-duplicates (similar text) are never removed in bulk: review each group and delete individually.'
+            )
+          "
+        />
+      </p>
+      <DsButton
+        variant="secondary"
+        small
+        data-test-id="okf-validate-dedup-scan"
+        :disabled="dedupScanning || dedupPruning"
+        @click="onBulkDedupScan"
+      >
+        {{
+          dedupScanning
+            ? translate('okf.validation.dedup.scanning', 'Scanning…')
+            : translate('okf.validation.dedup.scan', 'Scan for duplicate concepts')
+        }}
+      </DsButton>
+      <p v-if="dedupError" class="okf-step-validate__dedup-error">{{ dedupError }}</p>
+      <template v-if="dedupScanned">
+        <p v-if="!dedupComplete" class="okf-step-validate__dedup-partial">
+          {{
+            translate(
+              'okf.editor.dedup.partial',
+              'The near-duplicate scan hit its comparison cap — these groups may be partial.'
+            )
+          }}
+        </p>
+        <p v-if="!dedupGroups.length" class="okf-step-validate__dedup-empty">
+          {{ translate('okf.editor.dedup.empty', 'No duplicate groups found.') }}
+        </p>
+        <template v-else>
+          <div v-for="g in exactGroups" :key="g.keeper" class="okf-step-validate__dedup-exact">
+            <DsStatusTag variant="danger" small>
+              {{ translate('okf.editor.dedup.exact', 'Exact duplicate') }}
+            </DsStatusTag>
+            <code
+              v-for="m in g.members"
+              :key="m.concept_id"
+              class="okf-step-validate__concept-chip"
+              :class="{ 'okf-step-validate__dedup-keeper': m.concept_id === g.keeper }"
+            >
+              {{ m.concept_id }}
+            </code>
+          </div>
+          <DsButton
+            v-if="exactPrunableCount"
+            variant="primary"
+            small
+            data-test-id="okf-validate-dedup-bulk"
+            :disabled="dedupPruning"
+            @click="onBulkDedupPrune"
+          >
+            {{
+              dedupArmed
+                ? translate('okf.validation.dedup.bulkConfirm', 'Confirm — remove {n} copies').replace(
+                    '{n}',
+                    String(exactPrunableCount)
+                  )
+                : translate(
+                    'okf.validation.dedup.bulkAction',
+                    'Remove {n} duplicate copies — one copy per exact group is kept'
+                  ).replace('{n}', String(exactPrunableCount))
+            }}
+          </DsButton>
+          <p v-if="dedupNote" class="okf-step-validate__dedup-note">{{ dedupNote }}</p>
+          <p class="okf-step-validate__dedup-near" data-test-id="okf-validate-dedup-near-note">
+            {{
+              translate(
+                'okf.validation.dedup.nearSummary',
+                'Near-duplicate group(s): {groups} — review each one below or in the editor; near-duplicates are never removed in bulk.'
+              ).replace('{groups}', String(nearGroups.length))
+            }}
+          </p>
+        </template>
+      </template>
+    </div>
+
     <p v-if="loadError" class="okf-step-validate__error">
       {{ translate('okf.validation.loadFailed', 'Could not load the validation report.') }}
       <DsButton variant="secondary" small @click="refresh">
@@ -470,11 +561,35 @@ export default {
       previewFor: null,
       previewBusy: null,
       previewMembers: null,
-      previewChars: PREVIEW_CHARS
+      previewChars: PREVIEW_CHARS,
+      // BULK DE-DUPLICATION (#2258): the step-level control over the #2232
+      // machinery. The prune loop iterates exactGroups — the ruling
+      // (near-duplicates are never bulk) is the shape of the loop, not a
+      // filter someone can drop later.
+      dedupScanning: false,
+      dedupScanned: false,
+      dedupPruning: false,
+      dedupArmed: false,
+      dedupComplete: true,
+      dedupGroups: [],
+      dedupError: '',
+      dedupNote: ''
     };
   },
   computed: {
     ...mapGetters('okf', ['isExpert']),
+    // #2258: the bulk offer counts EXACT groups only — the near pair is
+    // never counted, never dispatched.
+    exactGroups() {
+      return this.dedupGroups.filter((g) => g.signal === 'exact');
+    },
+    nearGroups() {
+      return this.dedupGroups.filter((g) => g.signal !== 'exact');
+    },
+    exactPrunableCount() {
+      // one keeper per exact group survives; the rest are the bulk offer
+      return this.exactGroups.reduce((n, g) => n + Math.max(0, g.members.length - 1), 0);
+    },
     expertMode() {
       return this.expert;
     },
@@ -689,6 +804,67 @@ export default {
         // "Done" state both survive. That is the !1075 fix.
         this.refresh();
       }
+    },
+    // BULK DE-DUPLICATION (#2258). The scan drives the #2232 job to
+    // completion via the same store action the editor's DedupPanel uses.
+    async onBulkDedupScan() {
+      if (this.dedupScanning || !this.repoId) return;
+      this.dedupScanning = true;
+      this.dedupScanned = true;
+      this.dedupError = '';
+      this.dedupArmed = false;
+      const res = await this.$store.dispatch('okf/dedupAnalyze', { repoId: this.repoId });
+      this.dedupScanning = false;
+      if (!res || !res.ok) {
+        this.dedupError =
+          (res && res.message) || this.translate('okf.editor.dedup.failed', 'The scan failed — try again.');
+        this.dedupGroups = [];
+        return;
+      }
+      this.dedupGroups = res.groups || [];
+      this.dedupComplete = res.near_dup_complete !== false;
+    },
+    // TWO-STEP CONFIRM (#2258): first click arms, the second runs. One
+    // dispatch per exact group; the keeper is the server's suggestion (most
+    // in-bound links, then longest, then earliest). Any failure stops the
+    // loop with the refusal named — the remaining groups stay untouched.
+    async onBulkDedupPrune() {
+      if (this.dedupPruning || !this.exactPrunableCount) return;
+      if (!this.dedupArmed) {
+        this.dedupArmed = true;
+        return;
+      }
+      this.dedupPruning = true;
+      this.dedupError = '';
+      let pruned = 0;
+      for (const g of this.exactGroups) {
+        const prune = g.members.filter((m) => m.concept_id !== g.keeper).map((m) => m.concept_id);
+        if (!prune.length) continue;
+        const res = await this.$store.dispatch('okf/dedupPrune', {
+          repoId: this.repoId,
+          group: g.members.map((m) => m.concept_id),
+          keeper: g.keeper,
+          prune
+        });
+        if (!res || !res.ok) {
+          this.dedupPruning = false;
+          this.dedupArmed = false;
+          this.dedupError =
+            (res && res.message) || this.translate('okf.editor.dedup.failed', 'The prune failed — try again.');
+          return;
+        }
+        pruned += (res.pruned && res.pruned.length) || prune.length;
+      }
+      this.dedupPruning = false;
+      this.dedupArmed = false;
+      this.dedupNote = this.translate('okf.validation.dedup.done', 'Removed {n} duplicate copies.').replace(
+        '{n}',
+        String(pruned)
+      );
+      // the corpus changed: a fresh scan and a fresh validation report —
+      // the cured issues leave the list the same way a single delete does
+      await this.onBulkDedupScan();
+      this.refresh();
     },
     // NEAR-DUPLICATE remedy: delete one member (the steward keeps the rest).
     async onDeleteConcept(conceptId) {
@@ -1484,6 +1660,55 @@ export default {
   background: var(--bg);
   border: 1px dashed var(--border);
   border-radius: var(--radius-sm);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+/* BULK DE-DUPLICATION card (#2258) — DS tokens only. */
+.okf-step-validate__dedup {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-md);
+  margin-top: var(--space-md);
+}
+.okf-step-validate__dedup-title {
+  margin: 0 0 var(--space-sm);
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+.okf-step-validate__dedup-error {
+  margin: var(--space-xs) 0 0;
+  color: var(--danger);
+  font-size: var(--text-sm);
+}
+.okf-step-validate__dedup-partial {
+  margin: var(--space-sm) 0 0;
+  padding: var(--space-sm) var(--space-md);
+  background: var(--warning-bg);
+  color: var(--fg);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+}
+.okf-step-validate__dedup-empty,
+.okf-step-validate__dedup-note {
+  margin: var(--space-sm) 0 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.okf-step-validate__dedup-exact {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  flex-wrap: wrap;
+  margin-top: var(--space-sm);
+}
+.okf-step-validate__dedup-keeper {
+  border-color: var(--success, var(--accent));
+  font-weight: 600;
+}
+.okf-step-validate__dedup-near {
+  margin: var(--space-sm) 0 0;
   color: var(--muted);
   font-size: var(--text-sm);
 }

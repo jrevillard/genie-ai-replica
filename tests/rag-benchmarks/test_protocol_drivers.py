@@ -243,23 +243,35 @@ def test_config_a_records_the_identity_of_the_anchor_input(tmp_path):
     assert rows["coverage"]["by_surface"]["retrieval"] == len(anchored)
 
 
-def test_config_a_fail_fasts_on_missed_traces(tmp_path):
+@pytest.mark.parametrize(
+    "n_missed,n_unmapped,fragment",
+    (
+        (3, 0, "3 trace(s)"),
+        (0, 2, "2 unmapped"),
+        (3, 2, "3 trace(s)"),
+    ),
+)
+def test_config_a_fail_fasts_on_a_partial_reference(tmp_path, n_missed, n_unmapped, fragment):
     """The anchor's existing behavior, reused: a reference with missed traces
-    is a zero baseline in disguise."""
+    is a zero baseline in disguise, and a reference whose chunk keys the
+    corpus map cannot convert is the silent-zero-baseline family (#2153) in
+    its other coat — the report would score queries against empty
+    selections. Both halves of the gate refuse, and the refusal names BOTH
+    counts (epic-4-retro A5: deleting either half of the condition must red
+    this test — the unmapped case reds alone, the missed-traces case reds
+    alone)."""
     set_path = _a_set_file(tmp_path)
 
-    def runner_with_misses(gold, out, seed, env_extra=None):
+    def runner(gold, out, seed, env_extra=None):
         return {
             "aggregate": {"recall": 0.0},
-            "n_missed_traces": 3,
-            "n_unmapped_chunk_keys": 0,
+            "n_missed_traces": n_missed,
+            "n_unmapped_chunk_keys": n_unmapped,
         }
 
     with pytest.raises(drivers.DriverError) as failed:
-        drivers.run_config_a(
-            set_path, tmp_path / "out", seed=7, runner=runner_with_misses
-        )
-    assert "3 trace(s)" in str(failed.value)
+        drivers.run_config_a(set_path, tmp_path / "out", seed=7, runner=runner)
+    assert fragment in str(failed.value)
 
 
 def test_config_a_uses_the_capture_machinery_subprocess_by_default(
@@ -1213,6 +1225,110 @@ def test_config_c_configuration_error_503_is_typed(tmp_path):
     )
     assert row["outcome"] == "configuration_error"
     assert row["error"]["missing_knobs"] == ["AGENT_RUN_MAX_STEPS"]
+
+
+def test_config_c_run_surface_unconfigured_503_is_typed(tmp_path):
+    """The second configuration-error code (the seam's other fail-closed
+    refusal): typed like its sibling, never a bare http_error (epic-4-retro
+    A5: dropping the code from CONFIGURATION_ERROR_CODES must red this)."""
+    stream = FakeRunStream(
+        status=503,
+        error_body={
+            "error": "run_surface_unconfigured",
+            "message": "the tool catalog path is unset",
+        },
+    )
+    row = drivers.run_one_case_c(
+        {"id": "fail-3", "query": "q", "case_class": "failure"},
+        base_url="http://agent:8000",
+        transport=FakeCTransport(stream),
+    )
+    assert row["outcome"] == "configuration_error"
+    assert row["error"]["error"] == "run_surface_unconfigured"
+
+
+def test_config_c_run_error_event_is_a_typed_terminal(tmp_path):
+    """A run_error SSE frame is an HONEST terminal (outcome error, the
+    server's code and message recorded) — not a stream_error and not a
+    fabricated answered state (epic-4-retro A5: deleting the run_error arm
+    must red this test — the row would fall to stream_error). The fixture
+    streams answer text BEFORE the error, so the "no answer" assertion
+    below pins the rule (an error terminal never publishes an answer) rather
+    than passing for free."""
+    events = [
+        {
+            "run_id": "r-1",
+            "call_id": None,
+            "seq": 0,
+            "kind": "run_started",
+            "payload": {"question": "q"},
+        },
+        {
+            "run_id": "r-1",
+            "call_id": None,
+            "seq": 1,
+            "kind": "text_message_content",
+            "payload": {"text": "partial text before the failure"},
+        },
+        {
+            "run_id": "r-1",
+            "call_id": None,
+            "seq": 2,
+            "kind": "run_error",
+            "payload": {"code": "error", "message": "the run failed"},
+        },
+    ]
+    row = drivers.run_one_case_c(
+        {"id": "err-1", "query": "q", "case_class": "failure"},
+        base_url="http://agent:8000",
+        transport=FakeCTransport(FakeRunStream(events=events)),
+    )
+    assert row["outcome"] == "error"
+    assert row["error_text"] == "error: the run failed"
+    assert "answer" not in row
+
+
+def test_config_c_captures_the_verdict_citations(tmp_path):
+    """The retrieval TUPLE of the agent path: the verdict frames' citations
+    are what the answer was composed from — the agent leg's own retrieval
+    record (the legacy anchor reads its tuple from a reranker span; the
+    agent's spans carry no chunk keys). epic-4-retro A5: deleting the
+    citations capture must red this test — the campaign's "identity C =
+    citations" lesson with a red test at last."""
+    events = _answered_events() + [
+        {
+            "run_id": "r-1",
+            "call_id": None,
+            "seq": 4,
+            "kind": "verdict",
+            "payload": {
+                # The governed path's citation entry, as the verification
+                # ledger emits it: the provenance dict + the passage text +
+                # the score (the frontend's source_documents projection
+                # reads the provenance; the judge reads the passage).
+                "citations": [
+                    {
+                        "provenance": {"file_id": "doc-7"},
+                        "text": "the cited passage",
+                        "score": 0.8,
+                    }
+                ],
+                "grounding_status": "grounded",
+            },
+        }
+    ]
+    row = drivers.run_one_case_c(
+        {"id": "v2", "query": "q", "case_class": "answerable"},
+        base_url="http://agent:8000",
+        transport=FakeCTransport(FakeRunStream(events=events)),
+    )
+    assert row["citations"] == [
+        {
+            "provenance": {"file_id": "doc-7"},
+            "text": "the cited passage",
+            "score": 0.8,
+        }
+    ]
 
 
 def test_config_c_invalid_request_422_is_typed(tmp_path):

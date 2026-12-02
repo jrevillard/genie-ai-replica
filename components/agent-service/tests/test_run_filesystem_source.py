@@ -86,3 +86,21 @@ def test_ls_glob_grep_edit_delete_roundtrip(source: RunFilesystemToolSource):
     }
     assert asyncio.run(_executor_for(source, "runfs_delete")({"path": "notes/todo.md"})) == {"deleted": "notes/todo.md"}
     assert asyncio.run(_executor_for(source, "runfs_ls")({})) == {"files": []}
+
+
+def test_an_oversized_result_is_clamped_to_the_budget(source: RunFilesystemToolSource):
+    """The scratch result clamps to the tool's budget like every sibling
+    executor's — a grep matching a large state does not swallow the
+    model's context; the truncation envelope is the MCP executor's own
+    shape."""
+    from agent.sources import _make_runfs_executor
+
+    asyncio.run(_executor_for(source, "runfs_write")({"path": "log.md", "content": "needle " + "x" * 5000}))
+    operation = lambda arguments: {  # noqa: E731 — the probe's own op, the executor wraps it
+        "hits": [list(hit) for hit in source._state.grep(arguments.get("needle"))]
+    }
+    tiny_budget = OperationBudget(timeout_ms=1000, max_results=10, max_result_bytes=64)
+    executor = _make_runfs_executor(operation, tiny_budget)
+    result = asyncio.run(executor({"needle": "needle"}))
+    assert result.get("truncated") is True
+    assert len(result["payload"].encode("utf-8")) <= 64

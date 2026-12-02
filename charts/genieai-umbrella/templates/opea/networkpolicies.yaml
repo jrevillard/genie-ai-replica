@@ -694,6 +694,15 @@ spec:
         - podSelector:
             matchLabels:
               genieai.io/component: ragas-service
+        {{- if eq true (index (.Values.agent | default dict) "enabled") }}
+        # The agent tier's run surface: the model calls the LLM, the
+        # embedder, the reranker and the translator directly. Peer half
+        # of the agent tier's egress rule - one without the other passes
+        # every render gate and silently drops the traffic.
+        - podSelector:
+            matchLabels:
+              genieai.io/component: agent-service
+        {{- end }}
       ports:
         - protocol: TCP
           port: 8000
@@ -731,6 +740,13 @@ spec:
         - podSelector:
             matchLabels:
               genieai.io/component: ragas-service
+        {{- if eq true (index (.Values.agent | default dict) "enabled") }}
+        # The agent tier's run surface (TEI_EMBEDDING_ENDPOINT) — peer
+        # half of the agent tier's egress rule.
+        - podSelector:
+            matchLabels:
+              genieai.io/component: agent-service
+        {{- end }}
       ports:
         - protocol: TCP
           port: 80
@@ -753,6 +769,13 @@ spec:
         - podSelector:
             matchLabels:
               genieai.io/component: reranker
+        {{- if eq true (index (.Values.agent | default dict) "enabled") }}
+        # The agent tier's run surface (TEI_RERANKING_ENDPOINT) — peer
+        # half of the agent tier's egress rule.
+        - podSelector:
+            matchLabels:
+              genieai.io/component: agent-service
+        {{- end }}
       ports:
         - protocol: TCP
           port: 80
@@ -785,6 +808,13 @@ spec:
         - podSelector:
             matchLabels:
               genieai.io/component: backend
+        {{- if eq true (index (.Values.agent | default dict) "enabled") }}
+        # The agent tier's query preparation (VLLM_TRANSLATION_ENDPOINT) —
+        # peer half of the agent tier's egress rule.
+        - podSelector:
+            matchLabels:
+              genieai.io/component: agent-service
+        {{- end }}
       ports:
         - protocol: TCP
           port: 9031
@@ -841,6 +871,19 @@ spec:
       ports:
         - protocol: TCP
           port: 3002
+    {{- if eq true (index (.Values.agent | default dict) "enabled") }}
+    # The agent service (AGENT_OKF_URL): the agentic run leg resolves a
+    # concept's card (its name, its labels) through the okf-server.
+    # Peer half of the agent tier's egress rule - one without the other
+    # passes every render gate and silently drops the traffic.
+    - from:
+        - podSelector:
+            matchLabels:
+              genieai.io/component: agent-service
+      ports:
+        - protocol: TCP
+          port: 3002
+    {{- end }}
   egress:
     # DNS resolution to kube-system.
     - to:

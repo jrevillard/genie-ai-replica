@@ -217,6 +217,7 @@ only the custom resources they manage.
 | Data layer (CNPG, kube-arangodb, Keycloak CR + convergence Job) | ✅ Shipped |
 | Service tier (backend + frontend + document-repository + clamav + redis-cache) | ✅ Shipped |
 | OPEA AI/ML (six orchestrators + four in-cluster models + NetworkPolicies + endpoint helpers) | ✅ Shipped |
+| Agentic tier (agent-service + its Service + the tool-catalog ConfigMap + the backend's routing rows + NetworkPolicy peers) | ✅ Shipped |
 | Observability (vmoperator + collector gateway + filelog agent + Grafana CRs) | ✅ Shipped |
 | Edge (Envoy Gateway dependency, Gateway API templates, TLS, nginx removed) | ✅ Shipped |
 | Keycloak theme at runtime (ConfigMap tarball + initContainer) | ✅ Shipped |
@@ -344,6 +345,7 @@ the current source of truth.
 | Data | `data.postgres`, `data.arangodb`, `data.keycloak` | Data-layer CRs + Keycloak convergence |
 | Services | `services.<backend\|frontend\|documentRepository\|clamav\|redisCache>` | Stateless-tier per-service config |
 | OPEA | `opea.enabled`, `opea.gpu`, `opea.<orchestrator>`, `opea.models.<llm\|reranker>.modelId`, `opea.models.cache` | AI/ML tier |
+| Agent | `agent.enabled`, `agent.server.<image\|replicas\|securityContext\|resources\|env>` | The agentic tier - the governed document-QA agent (the agent-service). Dark by default; ONE switch (`agent.enabled`) decides both the workload and the backend's routing row |
 | Dependency graph | `dependencyGraph.services`, `dependencyGraph.data` | Read by the dep-check hook |
 
 Top-level `namespace` must equal the release namespace (`-n`) — the chart
@@ -466,6 +468,61 @@ at pod start and the operator can only fix it by hand-creating it,
 defeating the chart-driven install path. The backend's `ARANGO_PASSWORD`
 is the one exception — wired via explicit `secretKeyRef`, not `envFrom`,
 to avoid duplicating the var.
+
+### The agentic tier
+
+`agent.enabled` is the tier's ONE switch, and it decides two things at
+once: whether the agent-service workload renders, and whether the backend
+routes the agentic branch to it (the backend's `AGENT_ENABLED` row is
+DERIVED from the same switch). One knob for one activation is the rule the
+architecture decision AD-9 states - two knobs for one activation is the
+half-activated deployment the decision exists to prevent, and
+`scripts/ci/chart-agent-tier-check.py` fails the pipeline when the two
+halves disagree.
+
+Dark by default, the same posture the OKF tier ships and the same posture
+the Compose file ships (`AGENT_ENABLED=0`). With the tier on, the chart
+renders:
+
+- the agent-service Deployment (single replica - its admission lane is a
+  flock slot pool inside the container, so a second replica would double
+  the concurrency the pool bounds), its Service on port 8010, and its
+  default-deny NetworkPolicy (ingress from the BFF; egress to the
+  document repository, the OKF server, ArangoDB, the model endpoints and
+  the collector);
+- the tool-catalog ConfigMap, the deployment file that decides what a run
+  may call - the bytes are the repo's own `configs/agent/tool-catalog.json`,
+  carried by the assets chart and compared against the source by the
+  `chart:lint` copy guard;
+- the backend's agentic rows (`AGENT_ENABLED`, `AGENT_SERVICE_URL`, and the
+  three budget knobs the agent leg reads).
+
+The tier needs the GPU block configured: the model endpoints are derived
+from `opea.gpu`, and the render fails BY NAME when the block is not
+(`opea.gpu.nodeHost` in external mode, `opea.gpu.mode=in-cluster` for an
+in-cluster model). An agent tier with no reachable model is exactly the
+deployment that must not come up half-configured.
+
+**The tool catalog names an MCP upstream the chart does not ship.**
+`configs/agent/tool-catalog.json` carries five tools; three of them are
+MCP entries pointing at a `scheduler` server. The chart renders no MCP
+upstream (the Compose surface's `mock-scheduler` is a demo dependency of
+the errand pipeline, dark behind `AGENT_ENABLED` exactly like the agent
+tier, and the parity gate records it as not-compared). The agent rows
+carry `AGENT_MCP_SERVER_SCHEDULER_URL` empty - the same unset default
+Compose ships - and the assembly's own rule costs the entries that name
+it: the three scheduler tools are dropped with a LOUD error naming the
+knob at startup, never a refusal (the run surface stays up; one missing
+demo server must not take a deployment's runs down). Operators who need
+the scheduler tools point `AGENT_MCP_SERVER_SCHEDULER_URL` (through
+`agent.server.env`) at a server they deploy themselves, and MUST extend
+the agent-service NetworkPolicy's egress to admit that server: the
+tier's policy is default-deny and names only the peers the run surface
+dials (the document repository, the OKF server, ArangoDB, the model
+endpoints, the collector and DNS) - on a policy-enforcing CNI a
+scheduler call to a peer the policy does not admit is dropped as a tool
+timeout, not an error naming the policy. The absence is then visible in
+the startup log; the egress gap would not be.
 
 ### document-repository image requirement
 

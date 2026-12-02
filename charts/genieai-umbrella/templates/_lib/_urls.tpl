@@ -19,6 +19,10 @@ genieai-umbrella.arangoURL — http://<arango-host>.<ns>.svc.cluster.local:8529
 genieai-umbrella.serviceURL — http://<name>.<ns>.svc.cluster.local:<port>
 for chart-internal peers (backend:80, document-repository:80, ...).
 Context keys: root (the template dot), name, port.
+
+genieai-umbrella.okfServerURL — okf.server.url, default
+http://okf-server:3002 (the in-cluster Service). The OKF tier's OFF
+posture is the caller's: the helper carries the URL only.
 */}}
 {{- define "genieai-umbrella.keycloakContextPath" -}}
 {{- /* Every block read is normalized on the way in: `| default` protects a
@@ -59,6 +63,16 @@ consumer reaches. */ -}}
 
 {{- define "genieai-umbrella.serviceURL" -}}
 {{- printf "http://%s.%s.svc.cluster.local:%s" .name .root.Values.namespace (.port | toString) -}}
+{{- end -}}
+
+{{- define "genieai-umbrella.okfServerURL" -}}
+{{- /* The OKF server's base URL: the operator's okf.server.url wins, the
+default is the in-cluster Service the chart renders when the OKF tier is
+on. The tier's OFF posture is the CALLER's decision — an empty URL row is
+the documented "pillar not deployed" signal — so this helper carries the
+URL only, and the callers keep their own gating. */ -}}
+{{- $okf := .Values.okf | default dict -}}
+{{- (index ($okf.server | default dict) "url" | default "http://okf-server:3002" | toString) -}}
 {{- end -}}
 
 {{/*

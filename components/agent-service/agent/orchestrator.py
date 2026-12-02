@@ -658,6 +658,11 @@ class RequestOrchestrator:
         # its corpus compartment at extraction time (the write path).
         self._memory_store = memory_store
         self._legacy_graph_name = legacy_graph_name
+        # The in-flight episodic persists (ADR agentic-011 §5): the run
+        # RETURNS while its persist may still be writing — the usage record
+        # must not wait on the store (the memory_timeout_ms contract). The
+        # set exists only to keep the scheduled tasks alive until they fire.
+        self._memory_persists: set[asyncio.Task] = set()
 
     @asynccontextmanager
     async def admit(self) -> AsyncIterator[None]:
@@ -1003,7 +1008,9 @@ class RequestOrchestrator:
         # breach or a pause writes NOTHING — a failed run teaches nothing,
         # and its partial output is the least trustworthy input there is.
         # The persist is fail-soft (agent.memory): a store failure never
-        # fails the run whose answer is already delivered.
+        # fails the run whose answer is already delivered. And it is
+        # SCHEDULED, not awaited: a slow-but-living store holds the persist
+        # task, not the answer's stream (the memory_timeout_ms contract).
         if result.outcome == OUTCOME_ANSWERED and self._memory_store is not None:
             episode = episodic_item_for_run(
                 run_id=run_id,
@@ -1015,7 +1022,11 @@ class RequestOrchestrator:
                 item_max_bytes=self._config.memory_item_max_bytes,
             )
             if episode is not None:
-                await persist_run_episodes(self._memory_store, episode, self._config.memory_budget())
+                persist = asyncio.create_task(
+                    persist_run_episodes(self._memory_store, episode, self._config.memory_budget())
+                )
+                self._memory_persists.add(persist)
+                persist.add_done_callback(self._memory_persists.discard)
         return usage
 
     async def _execution_versions(self, runtime_id: str) -> dict:

@@ -73,7 +73,11 @@ async def memory_block_for_run(
     findings = 0
     lines = []
     for item in admitted:
-        finding = content_finding("memory", item.text, "memory_block", (item.provenance.run_id, None))
+        # The run id rides the SECOND identity slot — the one every other
+        # finding's non-corpus identity fills (the legacy file's id): slot
+        # zero is the corpus identity a memory finding never has, and a
+        # consumer projecting identity[0] must read None, not a run id.
+        finding = content_finding("memory", item.text, "memory_block", (None, item.provenance.run_id))
         if finding:
             findings += 1
             verifier.record_finding(finding)

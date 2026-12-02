@@ -53,8 +53,8 @@ class FakeCollection:
     def indexes(self):
         return list(self.added_indexes)
 
-    def add_ttl_index(self, field=None, expireAfter=None):
-        self.added_indexes.append({"type": "ttl", "fields": [field], "expireAfter": expireAfter})
+    def add_ttl_index(self, fields=None, expiry_time=None):
+        self.added_indexes.append({"type": "ttl", "fields": list(fields), "expiry_time": expiry_time})
         return {"id": "idx1"}
 
     def add_persistent_index(self, fields=None):
@@ -140,7 +140,7 @@ def test_the_store_ensures_its_collection_and_its_indexes_exactly_once():
     assert "create_collection:agentMemories" in db.calls
     assert "collection:agentMemories" in db.calls
     assert db._collection.added_indexes == [
-        {"type": "ttl", "fields": ["expires_at"], "expireAfter": 0},
+        {"type": "ttl", "fields": ["expires_at"], "expiry_time": 0},
         {"type": "persistent", "fields": ["scope.user_id", "created_at"]},
     ]
 

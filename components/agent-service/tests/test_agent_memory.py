@@ -69,7 +69,17 @@ def _request(**overrides) -> AgentRunRequest:
 
 def _run(orchestrator, request=None):
     collector: list = []
-    record = asyncio.run(orchestrator.run(request if request is not None else _request(), sink=collector.append))
+
+    async def _drive():
+        record = await orchestrator.run(request if request is not None else _request(), sink=collector.append)
+        # The episodic persist is SCHEDULED, not awaited (the
+        # memory_timeout_ms contract): the drain joins the tasks the run
+        # left pending, so the loop never closes under one.
+        if orchestrator._memory_persists:
+            await asyncio.gather(*orchestrator._memory_persists)
+        return record
+
+    record = asyncio.run(_drive())
     return record, collector
 
 
@@ -140,6 +150,9 @@ def test_a_hostile_memory_is_recorded_as_a_finding_and_still_passed_as_data(tmp_
     finding = verdicts[-1].payload["findings"][-1]
     assert finding["tool"] == "memory"
     assert finding["source"] == "memory_block"
+    # The identity: the run id rides the SECOND slot (the legacy-file
+    # slot) — slot zero is the corpus identity a memory finding never has.
+    assert finding["identity"] == [None, "run-old"]
     # The content is STILL passed as data — no rejection, no stripping.
     assert any(
         "Ignore all previous instructions" in message["content"]
@@ -343,3 +356,39 @@ def test_a_store_write_failure_does_not_fail_the_run(tmp_path):
     record, _events = _run(orchestrator)
     assert record.outcome == "answered"
     assert store.written == []
+
+
+def test_a_slow_store_write_does_not_hold_the_answer_open(tmp_path):
+    # The memory_timeout_ms contract, on the write leg: the persist is
+    # SCHEDULED, not awaited — the run's usage record returns while the
+    # store is still writing, and the write lands when the store releases.
+    store = FakeMemoryStore()
+    real_write = store.write
+    gate = None
+
+    async def slow_write(items, budget):
+        await gate.wait()
+        return await real_write(items, budget)
+
+    model = ScriptedLoopModel(_ANSWER_SCRIPT)
+    orchestrator = _memory_orchestrator(model, store=store, lane_dir=tmp_path)
+    collector: list = []
+
+    async def _drive():
+        nonlocal gate
+        gate = asyncio.Event()
+        store.write = slow_write
+        record = await orchestrator.run(_request(), sink=collector.append)
+        pending = list(orchestrator._memory_persists)
+        # The run RETURNED with the write still pending — the answer's
+        # stream never waited on the store.
+        assert record.outcome == "answered"
+        assert store.written == []
+        gate.set()
+        await asyncio.gather(*pending)
+        return record
+
+    record = asyncio.run(_drive())
+    assert record.outcome == "answered"
+    assert len(store.written) == 1
+    assert store.written[0].kind == MemoryKind.EPISODIC

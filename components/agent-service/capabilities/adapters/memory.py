@@ -52,6 +52,11 @@ class ArangoMemoryStore:
         self._collection = _COLLECTION
         self._now = now
         self._ready = False
+        # The bootstrap's serialization: two first calls racing (the
+        # admission lane allows concurrency > 1) must not both create the
+        # collection — the loser would take the driver's collection-exists
+        # error and report a phantom store outage for no outage.
+        self._ensure_lock = asyncio.Lock()
 
     async def recall(self, user_id: str, limit: int, budget: OperationBudget) -> tuple[MemoryItem, ...]:
         """The user's unexpired items, newest first, never more than
@@ -149,25 +154,29 @@ class ArangoMemoryStore:
         filter-and-sort and the prune's filter (both stay bounded to ONE
         user's compartment instead of scanning every user's). A failed
         ensure keeps the retry flag down: the next call tries again, and
-        this call's failure propagates to the fail-soft wrapper."""
+        this call's failure propagates to the fail-soft wrapper. Concurrent
+        first calls take the ensure lock — one bootstrap, not a race."""
         if self._ready:
             return
+        async with self._ensure_lock:
+            if self._ready:
+                return
 
-        def _ensure() -> None:
-            if not self._db.has_collection(self._collection):
-                self._db.create_collection(self._collection)
-            collection = self._db.collection(self._collection)
-            existing = collection.indexes()
-            if not any(index.get("type") == "ttl" and index.get("fields") == [_TTL_FIELD] for index in existing):
-                collection.add_ttl_index(field=_TTL_FIELD, expireAfter=0)
-            if not any(
-                index.get("type") == "persistent" and index.get("fields") == ["scope.user_id", "created_at"]
-                for index in existing
-            ):
-                collection.add_persistent_index(fields=["scope.user_id", "created_at"])
+            def _ensure() -> None:
+                if not self._db.has_collection(self._collection):
+                    self._db.create_collection(self._collection)
+                collection = self._db.collection(self._collection)
+                existing = collection.indexes()
+                if not any(index.get("type") == "ttl" and index.get("fields") == [_TTL_FIELD] for index in existing):
+                    collection.add_ttl_index(fields=[_TTL_FIELD], expiry_time=0)
+                if not any(
+                    index.get("type") == "persistent" and index.get("fields") == ["scope.user_id", "created_at"]
+                    for index in existing
+                ):
+                    collection.add_persistent_index(fields=["scope.user_id", "created_at"])
 
-        await self._within_deadline(lambda: asyncio.to_thread(_ensure), budget)
-        self._ready = True
+            await self._within_deadline(lambda: asyncio.to_thread(_ensure), budget)
+            self._ready = True
 
     async def _within_deadline(self, make_work, budget: OperationBudget):
         async with asyncio.timeout(budget.timeout_ms / 1000):

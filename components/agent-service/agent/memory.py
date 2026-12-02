@@ -47,29 +47,16 @@ async def memory_block_for_run(
 ) -> str:
     """Recall, filter, scan, bound — the run's memory block ("" when none).
 
-    Fail-soft by contract: a store outage or a drifted item degrades to an
-    empty block (logged once) — the run proceeds without memory and never
-    fails because the store is down. A cancellation propagates.
+    Fail-soft by contract: a store outage degrades to an empty block
+    (logged once) — the run proceeds without memory and never fails
+    because the store is down. A cancellation propagates. ONLY the store
+    call is guarded: the core-side steps (the filter, the scan, the
+    finding recording) are the run's own discipline, and a defect there
+    surfaces as the run's error instead of hiding behind a "store outage"
+    log line that would also swallow the finding it was about to record.
     """
     try:
         items = await store.recall(context.user_id, recall_limit, budget)
-        authorized = frozenset(repo.repo_id for repo in context.authorized_repos) | frozenset(
-            context.authorized_graph_names
-        )
-        admitted = [item for item in items if scope_admits(item, authorized)]
-        findings = 0
-        lines = []
-        for item in admitted:
-            finding = content_finding("memory", item.text, "memory_block", (item.provenance.run_id, None))
-            if finding:
-                findings += 1
-                verifier.record_finding(finding)
-            lines.append(f"- {item.text}")
-        if findings:
-            monitor.record_injection_findings(findings)
-        if not lines:
-            return ""
-        return byte_truncate(_BLOCK_HEADER + "\n" + "\n".join(lines), block_max_bytes)
     except asyncio.CancelledError:
         raise
     except Exception as failed:  # noqa: BLE001 — the store outage degrades
@@ -79,6 +66,23 @@ async def memory_block_for_run(
             str(failed)[:200],
         )
         return ""
+    authorized = frozenset(repo.repo_id for repo in context.authorized_repos) | frozenset(
+        context.authorized_graph_names
+    )
+    admitted = [item for item in items if scope_admits(item, authorized)]
+    findings = 0
+    lines = []
+    for item in admitted:
+        finding = content_finding("memory", item.text, "memory_block", (item.provenance.run_id, None))
+        if finding:
+            findings += 1
+            verifier.record_finding(finding)
+        lines.append(f"- {item.text}")
+    if findings:
+        monitor.record_injection_findings(findings)
+    if not lines:
+        return ""
+    return byte_truncate(_BLOCK_HEADER + "\n" + "\n".join(lines), block_max_bytes)
 
 
 def episodic_item_for_run(
@@ -90,11 +94,18 @@ def episodic_item_for_run(
     user_id: str,
     legacy_graph_name: str,
     item_max_bytes: int,
-) -> MemoryItem:
+) -> MemoryItem | None:
     """The ONE producer this build ships: the run's episode, extracted
     from the run's own recorded outcome — deterministically, never the
     model freehand (ADR §5). Semantic extraction is the next breakdown's
     business (the extraction prompt is deliberately unsettled).
+
+    ``None`` when the episode cannot be written HONESTLY: an episode
+    citing the legacy corpus with no legacy graph name to scope it by, or
+    an episode with no user to own it — either would persist a memory
+    whose read-back scope admits callers the write never meant to serve,
+    and an unscoped memory is the leak the ADR's §6 exists to close. The
+    caller skips the persist; nothing is written.
 
     The facts LEAD in the text — the byte cut can never swallow what run,
     when and with what side effects produced the episode. The scope names
@@ -103,9 +114,14 @@ def episodic_item_for_run(
     citation names no corpus compartment (the caller context's own
     vocabulary, not a platform's).
     """
+    if not user_id:
+        return None
     citations = tuple(
         identity for identity in (provenance_identity(entry["provenance"]) for entry in ledger_entries) if identity
     )
+    legacy_cited = any(first is None and second is not None for first, second in citations)
+    if legacy_cited and not legacy_graph_name:
+        return None
     repos: list[str] = []
     for first, second in citations:
         if first == WEB_SEARCH_SOURCE:

@@ -10,7 +10,12 @@ const fs = require('fs');
 const path = require('path');
 const { parseComposeServiceContracts, parseComposeServiceBlock } = require('../validators/parse-compose');
 const { parseEnvTemplate } = require('../validators/parse-env');
-const { parseGenieAiImageNames, parseEnvTemplateImageVars } = require('../validators/parse-env-template');
+const {
+  parseGenieAiImageNames,
+  parseEnvTemplateImageVars,
+  stripCommentLines
+} = require('../validators/parse-env-template');
+const { parseAnsibleEnvVars } = require('../validators/parse-ansible');
 
 const ROOT = path.join(__dirname, '..', '..', '..');
 const COMPOSE_PATH = path.join(ROOT, 'docker-compose.yaml');
@@ -778,7 +783,7 @@ describe('the pause secret knob', () => {
 describe('the admission lane knobs are declared in the deployment surface', () => {
   let agentBlock;
   let envDocumented;
-  let envJ2;
+  let envJ2Vars;
   let groupVars;
   let configPy;
   let laneKnobs;
@@ -787,9 +792,11 @@ describe('the admission lane knobs are declared in the deployment surface', () =
     const composeText = fs.readFileSync(COMPOSE_PATH, 'utf-8');
     agentBlock = parseComposeServiceBlock(composeText, 'agent-service');
     envDocumented = parseEnvTemplate(ENV_PATH).documented;
-    envJ2 = fs.readFileSync(ENV_J2_PATH, 'utf-8');
+    envJ2Vars = parseAnsibleEnvVars(fs.readFileSync(ENV_J2_PATH, 'utf-8'));
     groupVars = fs.readFileSync(GROUP_VARS_PATH, 'utf-8');
-    configPy = fs.readFileSync(path.join(AGENT_DIR, 'noagent/config.py'), 'utf-8');
+    // A commented-out statement is not code: it reads nothing. The scan is
+    // textual, so the comment lines must go before the reads are found.
+    configPy = stripCommentLines(fs.readFileSync(path.join(AGENT_DIR, 'noagent/config.py'), 'utf-8'));
     laneKnobs = parseLaneKnobs(configPy);
   });
 
@@ -828,8 +835,13 @@ describe('the admission lane knobs are declared in the deployment surface', () =
       } else if (documented.value !== value) {
         problems.push(`env template: ${name} is documented as ${documented.value}, the code default is ${value}`);
       }
-      if (!new RegExp(`${name}=\\{\\{ ${snake} \\| default\\('${literal}'\\) \\}\\}`).test(envJ2)) {
-        problems.push(`env.j2: ${name} is not rendered with the default ${value}`);
+      const emitted = envJ2Vars[name];
+      if (!emitted) {
+        problems.push(`env.j2: ${name} is not rendered`);
+      } else if (emitted.count !== 1) {
+        problems.push(`env.j2: ${name} is emitted ${emitted.count}x (last-wins shadowing)`);
+      } else if (emitted.default !== value) {
+        problems.push(`env.j2: ${name} renders ${emitted.default}, the code default is ${value}`);
       }
       if (!new RegExp(`^${snake}: "${literal}"$`, 'm').test(groupVars)) {
         problems.push(`group_vars: ${snake} is not declared with the default ${value}`);

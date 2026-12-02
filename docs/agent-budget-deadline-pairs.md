@@ -170,7 +170,8 @@ Two rules follow, and both are measured:
   count leaves the other modes no slot to take: the W3/W2 campaign's first
   loaded phase ran 4 workers against a 4-slot lane and starved the legacy
   measurement 72/72 before any stage ran (the same venue's 2-worker
-  measurement against the same 4 slots passed).
+  measurement against the same 4 slots passed; recorded in
+  `docs/baselines/s4-exit-checklist.md`).
 - **The shipped default admits one run at a time.** `AGENT_LANE_SLOTS`
   defaults to `1` — the code's own default, so the deployment declares
   what the service does today. A deployment that runs concurrent workers

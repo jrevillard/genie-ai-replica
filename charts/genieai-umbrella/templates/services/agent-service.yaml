@@ -48,7 +48,24 @@
 {{- $services := $vals.services | default dict -}}
 {{- $servicesBackend := index $services "backend" | default dict -}}
 {{- $servicesDocRepo := index $services "documentRepository" | default dict -}}
-{{- $port := int ($agentServer.port | default 8010) -}}
+{{- /* The tier's dependency guard. The run surface's port assembly
+  REQUIRES the document repository's base URL (AGENT_DOCREPO_URL - an
+  unset value is a 503 naming the knob), and the chart renders that URL
+  from the Service this chart owns - so a tier switched on with the
+  document repository off installs cleanly and every tool call that
+  resolves a document fails at runtime with a connection error. The
+  pre-install dependency hook covers the services.* namespace; this tier
+  is not in it, so the render refuses BY NAME instead. */ -}}
+{{- if not (and (kindIs "bool" $servicesDocRepo.enabled) $servicesDocRepo.enabled) -}}
+{{- fail "agent.enabled is true but services.documentRepository.enabled is not: the agent's port assembly requires the document repository (AGENT_DOCREPO_URL) - switch the document repository on, or the agent tier off" -}}
+{{- end -}}
+{{- /* The port is the IMAGE's, not a knob: the agent image's entrypoint
+  binds 8010 unconditionally (its Dockerfile's `uvicorn app:app --port
+  8010`) and no code in the service reads PORT, so a configurable port
+  would render a Service and probes on a number nothing serves - a pod
+  that never goes Ready, looking like an application crash. The same
+  contract as the Compose service, whose healthcheck dials 8010 too. */ -}}
+{{- $port := 8010 -}}
 {{- /* The model endpoints the run surface dials. They come from the OPEA
   tier's GPU block, so the agent reaches the same models the orchestrators
   reach — one nodeHost, one set of paths, no second spelling of the GPU
@@ -118,20 +135,35 @@
 -}}
 {{- /* The tuning constants — Compose's own defaults, carried as literals:
   they are constants of the deployment shape, not facts about this
-  cluster. The translation host/port pair is the LEGACY compose-shaped
-  fallback; VLLM_TRANSLATION_ENDPOINT (derived above) takes precedence,
-  so the pair stays inert here exactly as it does in Compose. */ -}}
+  cluster. Two of them deserve their own note.
+
+  The admission lane — the flock slot pool that bounds how many runs may
+  be in flight at once, shared by every request mode (one replica = the
+  pool is the global bound; a saturated lane answers 429 with
+  Retry-After). The slot count and the lock base path are RENDERED, not
+  left to the code's own default: the pool is a deployment fact (a chart
+  that rendered a second replica against a one-slot pool would double the
+  concurrency the pool exists to bound), and the operator's own row still
+  wins over these (the rows are deduped, last one wins).
+
+  The translation host/port pair — the LEGACY compose-shaped fallback.
+  The chart's translation model is the OPEA tier's own in-cluster Service
+  (vllm-translation); Compose names vllm-translation-guardrail. The pair
+  stays INERT here, exactly as in Compose: VLLM_TRANSLATION_ENDPOINT
+  (derived above) takes precedence over it in both surfaces. */ -}}
 {{- $tuningEnv := list
     (dict "name" "LOG_LEVEL" "value" "INFO")
     (dict "name" "OTEL_SERVICE_NAME" "value" "agent-service")
-    (dict "name" "AGENT_ENABLED" "value" "1")
+    (dict "name" "AGENT_ENABLED" "value" (ternary "1" "0" (eq true (index $agent "enabled"))))
     (dict "name" "AGENT_TOOL_CATALOG_PATH" "value" "/app/config/tool-catalog.json")
     (dict "name" "AGENT_PAUSE_TTL" "value" "86400")
     (dict "name" "AGENT_WEB_SEARCH_ENABLED" "value" "")
     (dict "name" "AGENT_SEARXNG_URL" "value" "")
     (dict "name" "PII_SERVICE_URL" "value" "")
     (dict "name" "AGENT_MCP_SERVER_SCHEDULER_URL" "value" "")
-    (dict "name" "TRANSLATION_SERVICE_HOST_IP" "value" "vllm-translation-guardrail")
+    (dict "name" "AGENT_LANE_SLOTS" "value" "1")
+    (dict "name" "AGENT_LANE_LOCK_PATH" "value" "/tmp/agent-service-lane.lock")
+    (dict "name" "TRANSLATION_SERVICE_HOST_IP" "value" "vllm-translation")
     (dict "name" "TRANSLATION_SERVICE_PORT" "value" "9031")
     (dict "name" "VLLM_TRANSLATION_MODEL_ID" "value" "google/gemma-3-4b-it")
     (dict "name" "TRANSLATION_SERVICE_TIMEOUT" "value" "180")
@@ -169,9 +201,17 @@
     )
 -}}
 {{- $valsServices := $vals.services | default dict -}}
-{{- $_ := set $valsServices "agent-service" (mergeOverwrite $svcVals (index $valsServices "agent-service" | default dict)) -}}
+{{- /* The operator's surface is `agent.server.*` - and ONLY that: the
+  values are read from there into $svcVals, so a second surface
+  (`services.agentService.*`) would be an undeclared, ungated way to
+  override the tier - the values gates cannot see it and the schema
+  cannot type it. The values key is camelCase like every core service
+  (the Deployment reads `genieai-umbrella-agentservice`), while the
+  COMPONENT label stays `agent-service`: that is the label the backend's
+  pre-wired NetworkPolicy egress row selects, and the Service's name. */ -}}
+{{- $_ := set $valsServices "agentService" $svcVals -}}
 {{- $_ := set $vals "services" $valsServices -}}
-{{- $ctx := dict "name" "agent-service" "component" "agent-service" "Values" $vals "Chart" .Chart "Release" .Release -}}
+{{- $ctx := dict "name" "agentService" "component" "agent-service" "Values" $vals "Chart" .Chart "Release" .Release -}}
 {{- include "genieai-umbrella.serviceDeployment" $ctx }}
 ---
 apiVersion: v1

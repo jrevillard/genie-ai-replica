@@ -609,6 +609,7 @@
     },
     "agent": {
       "type": "object",
+      "additionalProperties": false,
       "description": "The agentic tier — the governed document-QA agent (the agent-service). Dark by default — mirrors Compose's AGENT_ENABLED=0.",
       "properties": {
         "enabled": {
@@ -617,15 +618,10 @@
         },
         "server": {
           "type": "object",
+          "additionalProperties": false,
           "properties": {
             "image": {
               "type": "object"
-            },
-            "port": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 65535,
-              "description": "The port the agent service listens on and every piece of plumbing (Service, NetworkPolicy, probes, the backend's AGENT_SERVICE_URL) dials."
             },
             "replicas": {
               "type": "integer",

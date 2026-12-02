@@ -20,8 +20,13 @@ legacy leg, or the reverse. The address is the chart's own Service
 (the compose spelling is the same one: the service name and the
 documented port). */ -}}
 {{- $agent := .Values.agent | default dict -}}
-{{- $agentServer := $agent.server | default dict -}}
-{{- $agentPort := int ($agentServer.port | default 8010) -}}
+{{- /* The agent's port is PINNED, not a knob: the agent image binds 8010
+unconditionally (`uvicorn app:app --port 8010`), and no code reads PORT.
+A values knob could name a port the image never listens on — a Service
+that publishes 9000 while the pod answers on 8010, and the backend's
+AGENT_SERVICE_URL dialing a dead port. The chart therefore states the
+port the image binds. */ -}}
+{{- $agentPort := 8010 -}}
 {{- /* The document-repository's port: bound parent-first (see the same
 note in frontend.yaml) — a cleared services.documentRepository must
 degrade this egress rule to the default port. */ -}}

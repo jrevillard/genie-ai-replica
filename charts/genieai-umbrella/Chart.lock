@@ -4,9 +4,9 @@ dependencies:
   version: 0.1.0
 - name: genieai-assets
   repository: file://../genieai-assets
-  version: 0.1.0
+  version: 0.1.1
 - name: gateway-helm
   repository: oci://docker.io/envoyproxy
   version: v1.9.2
-digest: sha256:30a39ea906be3f3626d3751a19f2d2d6634c79857db70c40a2534d2debf34c87
-generated: "2026-10-29T11:03:13.396333165+01:00"
+digest: sha256:571261896efd468f5bbcf1fae8692a718a4629c37a295ffa40cc8c8046cc35bc
+generated: "2026-12-02T16:28:23.253773143+01:00"

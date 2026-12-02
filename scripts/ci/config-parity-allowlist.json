@@ -84,6 +84,7 @@
         "OTEL_EXPORTER_OTLP_ENDPOINT": "the collector is an operator-managed instance with its own Service name",
         "TEI_EMBEDDING_ENDPOINT": "the chart reaches the embedding model through the OPEA tier's GPU block (the in-cluster Service, or the external node's path); Compose names the compose service",
         "TEI_RERANKING_ENDPOINT": "the chart reaches the reranking model through the OPEA tier's GPU block (the in-cluster Service, or the external node's path); Compose names the compose service",
+        "TRANSLATION_SERVICE_HOST_IP": "the chart's translation model is the OPEA tier's own in-cluster Service (vllm-translation); Compose names vllm-translation-guardrail. The pair is the LEGACY compose-shaped fallback and stays INERT on both surfaces - VLLM_TRANSLATION_ENDPOINT (the derived endpoint) takes precedence over it",
         "VLLM_ENDPOINT": "the chart reaches the LLM through the OPEA tier's GPU block (the in-cluster Service, or the external node's path); Compose names the compose service",
         "VLLM_TRANSLATION_ENDPOINT": "the chart reaches the translation model through the OPEA tier's GPU block (the in-cluster Service, or the external node's path); Compose names the compose service"
       },

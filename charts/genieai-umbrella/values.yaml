@@ -1244,10 +1244,6 @@ agent:
     # `imageTag` (one line to bump the whole stack); a literal tag here
     # pins this one image.
     image: { repository: genie-ai-agent-server, tag: "" }
-    # The port the agent service listens on — the documented compose
-    # port (8010). The backend's NetworkPolicy egress row admits this
-    # port by name (the row was pre-wired; this workload makes it live).
-    port: 8010
     # The agent service is SINGLE-REPLICA by contract: its admission
     # lane is a flock slot pool INSIDE the container (the compose
     # contract, the same idiom the dataprep uses), so a second replica

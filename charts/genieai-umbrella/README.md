@@ -345,7 +345,7 @@ the current source of truth.
 | Data | `data.postgres`, `data.arangodb`, `data.keycloak` | Data-layer CRs + Keycloak convergence |
 | Services | `services.<backend\|frontend\|documentRepository\|clamav\|redisCache>` | Stateless-tier per-service config |
 | OPEA | `opea.enabled`, `opea.gpu`, `opea.<orchestrator>`, `opea.models.<llm\|reranker>.modelId`, `opea.models.cache` | AI/ML tier |
-| Agent | `agent.enabled`, `agent.server.<image\|port\|replicas\|securityContext\|resources\|env>` | The agentic tier - the governed document-QA agent (the agent-service). Dark by default; ONE switch (`agent.enabled`) decides both the workload and the backend's routing row |
+| Agent | `agent.enabled`, `agent.server.<image\|replicas\|securityContext\|resources\|env>` | The agentic tier - the governed document-QA agent (the agent-service). Dark by default; ONE switch (`agent.enabled`) decides both the workload and the backend's routing row |
 | Dependency graph | `dependencyGraph.services`, `dependencyGraph.data` | Read by the dep-check hook |
 
 Top-level `namespace` must equal the release namespace (`-n`) — the chart
@@ -502,6 +502,21 @@ from `opea.gpu`, and the render fails BY NAME when the block is not
 (`opea.gpu.nodeHost` in external mode, `opea.gpu.mode=in-cluster` for an
 in-cluster model). An agent tier with no reachable model is exactly the
 deployment that must not come up half-configured.
+
+**The tool catalog names an MCP upstream the chart does not ship.**
+`configs/agent/tool-catalog.json` carries five tools; three of them are
+MCP entries pointing at a `scheduler` server. The chart renders no MCP
+upstream (the Compose surface's `mock-scheduler` is a demo dependency of
+the errand pipeline, dark behind `AGENT_ENABLED` exactly like the agent
+tier, and the parity gate records it as not-compared). The agent rows
+carry `AGENT_MCP_SERVER_SCHEDULER_URL` empty - the same unset default
+Compose ships - and the assembly's own rule costs the entries that name
+it: the three scheduler tools are dropped with a LOUD error naming the
+knob at startup, never a refusal (the run surface stays up; one missing
+demo server must not take a deployment's runs down). Operators who need
+the scheduler tools point `AGENT_MCP_SERVER_SCHEDULER_URL` (through
+`agent.server.env`) at a server they deploy themselves; the absence is
+then visible in the startup log, not silent.
 
 ### document-repository image requirement
 

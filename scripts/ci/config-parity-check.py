@@ -354,6 +354,7 @@ def chart_rendered(docs):
 # for the services where the two differ.
 VALUES_KEY_TO_COMPONENT = {
     "redisCache": "redis-cache",
+    "agentService": "agent-service",
 }
 
 

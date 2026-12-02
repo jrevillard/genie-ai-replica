@@ -5235,11 +5235,16 @@ chart:lint:
       > /tmp/rendered-prod.yaml
     # Same render with the in-cluster GPU tier: every orchestrator's
     # endpoint, model Deployment, NetworkPolicy port and model-cache PVC
-    # differs between the two modes.
+    # differs between the two modes. The agent tier is ON here too: its
+    # egress rules read the model endpoints, so the in-cluster mode is
+    # the surface where the agent's model peers are rendered as pod
+    # selectors — a render that exercises the agent only against a
+    # remote GPU node never covers those four rules.
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       $(cat charts/ci/render-full-flags)
       --set opea.gpu.mode=in-cluster
+      --set agent.enabled=true
       > /tmp/rendered-incluster.yaml
     # The tool-calling pin on the in-cluster vLLM: asserted
     # STRUCTURALLY on the parsed Deployment args, mirroring the
@@ -5402,6 +5407,7 @@ chart:lint:
         - scripts/**/*
         - configs/keycloak/**/*
         - configs/grafana/**/*
+        - configs/agent/**/*
         - .gitlab-ci.yml
     - if: '$CI_COMMIT_BRANCH'
       changes:
@@ -5409,6 +5415,7 @@ chart:lint:
         - scripts/**/*
         - configs/keycloak/**/*
         - configs/grafana/**/*
+        - configs/agent/**/*
         - .gitlab-ci.yml
 
 # Chart contract gate — proves the CHART-RENDERED observability config,
@@ -5450,8 +5457,14 @@ chart:contract:
     - install -m 0755 /tmp/linux-amd64/helm /usr/local/bin/helm
     - helm dependency update charts/genieai-umbrella
   script:
+    # The agent tier is ON in this render: the agent is an app workload
+    # that exports over OTLP like the others, so the assertion below
+    # must cover it — a workload whose SDK points at a Service that does
+    # not exist still renders green.
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
+      --set agent.enabled=true
+      --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       > /tmp/rendered.yaml
     # Extract the gateway OpenTelemetryCollector's inline config map and
     # swap the in-cluster VL endpoint for the smoke's container placeholder.
@@ -5493,7 +5506,10 @@ chart:contract:
 
       EXPECTED = 'http://genieai-collector-collector.genieai.svc.cluster.local:4318'
       # Deployments the chart owns and whose SDK exports over OTLP.
-      APPS = ('backend', 'documentrepository', 'frontend')
+      # The agent is one of them (the tier is rendered ON in this job's
+      # render): its SDK exports over OTLP like the others, so the same
+      # assertion covers it.
+      APPS = ('backend', 'documentrepository', 'frontend', 'agentservice')
 
       found = {}
       for doc in yaml.safe_load_all(open('/tmp/rendered.yaml')):
@@ -5658,7 +5674,7 @@ chart:parity:
       --set agent.enabled=true
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       > /tmp/rendered.yaml
-    # --min-compared is the floor on variables actually compared (396 —
+    # --min-compared is the floor on variables actually compared (397 —
     # the number the gate compares TODAY, with the OPEA, OKF and agent
     # tiers switched on; secretProvided, mayDiffer and
     # codeDefault rows are excluded from the count, so growing ANY of
@@ -5691,7 +5707,12 @@ chart:parity:
     # the fixes: the agent's OTEL_EXPORTER_OTLP_ENDPOINT row was counted
     # as a GAP — "absent from the chart" counts as compared — while it
     # now compares as a mayDiffer row, which the count excludes.)
-    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=396
+    # The correction pass moved it 396 → 397: the admission-lane rows
+    # (AGENT_LANE_SLOTS, AGENT_LANE_LOCK_PATH) became RENDERED rows
+    # (they compare equal and count), while the agent's
+    # TRANSLATION_SERVICE_HOST_IP became a mayDiffer row (the chart's
+    # in-cluster translation Service name) and left the count.
+    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=397
   rules:
     # The gate verifies its `notRead` claims against the APPLICATION
     # source: a commit under components/ or genie-ai-overlay/ that starts

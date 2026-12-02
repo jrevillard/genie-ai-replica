@@ -40,7 +40,6 @@ import yaml
 AGENT_COMPONENT = "agent-service"
 AGENT_SERVICE = "agent-service"
 AGENT_CATALOG = "agent-tool-catalog"
-AGENT_PORT = 8010
 CATALOG_MOUNT = "/app/config"
 
 
@@ -103,6 +102,36 @@ def backend_flag(docs):
     if backend is None:
         return None
     return env_rows(backend).get("AGENT_ENABLED")
+
+
+def backend_agent_url(docs):
+    """The backend's AGENT_SERVICE_URL row — the tier's routing address."""
+    backend = workloads(docs).get("backend")
+    if backend is None:
+        return None
+    return env_rows(backend).get("AGENT_SERVICE_URL")
+
+
+def container_ports(deployment):
+    """The container ports the agent workload declares."""
+    containers = deployment.get("spec", {}).get("template", {}).get("spec", {}).get(
+        "containers", []
+    )
+    ports = []
+    for container in containers:
+        for port in container.get("ports") or []:
+            if "containerPort" in port:
+                ports.append(port["containerPort"])
+    return ports
+
+
+def service_ports(service):
+    """{port: targetPort} — the Service's published ports."""
+    out = {}
+    for port in service.get("spec", {}).get("ports", []):
+        if "port" in port:
+            out[port["port"]] = port.get("targetPort")
+    return out
 
 
 def check_tier_off(docs, failures):
@@ -168,12 +197,35 @@ def check_tier_on(docs, failures):
     if service is None:
         failures.append(f"the agent tier is on, but the chart renders no {AGENT_SERVICE} Service")
     else:
-        ports = [port.get("port") for port in service.get("spec", {}).get("ports", [])]
-        if AGENT_PORT not in ports:
+        published = service_ports(service)
+        if not published:
             failures.append(
-                f"the {AGENT_SERVICE} Service publishes {ports}, expected {AGENT_PORT} — the "
-                "backend's AGENT_SERVICE_URL dials this port"
+                f"the {AGENT_SERVICE} Service publishes no port — the backend's "
+                "AGENT_SERVICE_URL dials it"
             )
+        else:
+            # The port is read off the RENDER, not stated here: the image
+            # binds it, the chart states it, and the Service, the workload
+            # and the backend's URL must all name the SAME one.
+            for port, target in published.items():
+                if target != port:
+                    failures.append(
+                        f"the {AGENT_SERVICE} Service publishes {port} but targets {target} — "
+                        "the backend dials the published port, the pod answers on the target"
+                    )
+                if agent is not None and port not in container_ports(agent):
+                    failures.append(
+                        f"the {AGENT_SERVICE} Service publishes {port}, but the "
+                        f"{AGENT_COMPONENT} workload declares no container port {port} — "
+                        "the Service points at a port the pod never opens"
+                    )
+                url = backend_agent_url(docs)
+                if url and not url.endswith(f":{port}"):
+                    failures.append(
+                        f"the backend's AGENT_SERVICE_URL reads {url!r}, but the "
+                        f"{AGENT_SERVICE} Service publishes {port} — the routing row and "
+                        "the Service disagree on the port"
+                    )
 
     catalog = configmaps(docs).get(AGENT_CATALOG)
     if catalog is None:

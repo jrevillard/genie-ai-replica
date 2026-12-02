@@ -5,8 +5,12 @@ orchestrator serves, and an unknown name refuses at assembly — a deployment
 that asks for a runtime the image does not carry must not boot into the
 default one silently."""
 
-import pytest
+import json
 
+import pytest
+from conftest import REQUIRED_KNOBS
+
+import app as app_module
 from agent.orchestrator import default_runtime_factory
 from agent.runtimes import RUNTIME_REGISTRY, runtime_factory_from_env
 
@@ -20,8 +24,7 @@ def test_the_registry_serves_the_custom_loop_by_default():
 
 
 def test_unset_env_selects_the_custom_loop():
-    factory = runtime_factory_from_env({})
-    assert factory().runtime_id == default_runtime_factory().runtime_id
+    assert runtime_factory_from_env({}) is default_runtime_factory
 
 
 def test_a_known_id_selects_from_the_registry():
@@ -45,11 +48,6 @@ def test_the_assembly_carries_the_env_chosen_factory(monkeypatch, tmp_path):
     stops the BOOT (the assembly raises) — never a silent default. The
     budget knobs are satisfied the way every assembly test satisfies them;
     the catalog is this test's own tmp file, never the shipped one."""
-    import json
-
-    import app as app_module
-    from conftest import REQUIRED_KNOBS
-
     catalog = tmp_path / "tool-catalog-runtimes.json"
     catalog.write_text(
         json.dumps(

@@ -16,32 +16,24 @@ exactly the runtimes that satisfied it.
 """
 
 from collections.abc import Callable
-from typing import Protocol
 
 from .orchestrator import default_runtime_factory
 from .runtime import RuntimeDriver
 
-
-class RuntimeFactory(Protocol):
-    """One per-run factory — the orchestrator calls it per run and asks the
-    port whether the product satisfies :class:`RuntimeDriver` before it
-    drives it."""
-
-    def __call__(self) -> RuntimeDriver: ...
-
+DEFAULT_RUNTIME_ID = "custom-minimal-loop"
 
 RUNTIME_REGISTRY: dict[str, Callable[[], RuntimeDriver]] = {
-    "custom-minimal-loop": default_runtime_factory,
+    DEFAULT_RUNTIME_ID: default_runtime_factory,
 }
 
 
-def runtime_factory_from_env(env: dict) -> RuntimeFactory:
+def runtime_factory_from_env(env):
     """The factory the deployment chose, or the default when the knob is
     unset or blank. An unknown name refuses naming what was asked and what
     is served."""
     requested = str(env.get("AGENT_RUNTIME_ID", "")).strip()
     if not requested:
-        return RUNTIME_REGISTRY["custom-minimal-loop"]
+        return RUNTIME_REGISTRY[DEFAULT_RUNTIME_ID]
     try:
         return RUNTIME_REGISTRY[requested]
     except KeyError:

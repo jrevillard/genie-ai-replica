@@ -746,6 +746,66 @@ def _b_ready_case(case: dict) -> dict:
     return ready
 
 
+def _leg_stamp(
+    set_path: str | Path,
+    corpus_fingerprint: str,
+    corpus_fingerprint_source: str,
+) -> dict:
+    """The run-identity stamp the B/C legs write into their rows files — the
+    same certification the A capture writes into ``config-a.captured.json``:
+    which set and corpus the rows answer for, plus the protocol code that
+    produced them (the reuse check compares it against the live package).
+    Unlike the A capture's stamp it carries no coverage census and no anchor
+    projection: those are the A surface's own input identities, which the
+    legs do not consume. A falsy ``corpus_fingerprint`` refuses here — the
+    required keyword forces PRESENCE at the signature, the builder forces
+    SUBSTANCE (stamping an identity-less rows file is the certification this
+    whole mechanism exists to prevent). Today the stamp's only consumer is
+    the resume boundary itself (:func:`_require_matching_stamp`) — the A
+    capture's stamp is additionally join-verified by E01; join-side
+    verification of the legs' stamp is the named follow-up."""
+    if not corpus_fingerprint:
+        raise DriverError(
+            "the leg stamps the corpus fingerprint it ran under — pass"
+            " corpus_fingerprint (the rows file certifies it, and the resume"
+            " refuses a cross-epoch merge without it)"
+        )
+    return {
+        "assessment_set_sha256": sha256_file(set_path),
+        "corpus_fingerprint": corpus_fingerprint,
+        "corpus_fingerprint_source": corpus_fingerprint_source,
+        "protocol_code_sha256": current_protocol_code_sha(),
+    }
+
+
+def _require_matching_stamp(prior: dict, stamp: dict, rows_path: Path) -> None:
+    """Refuse a B/C resume whose prior rows file does not certify THIS run's
+    identity: a prior file with cases but no stamp has no provenance to
+    resume under, and a stamped prior over another set or corpus would
+    certify the new run's identity over the old run's answers (the
+    epic-4-retro A1 hole — the legs merge by case id only, so without this
+    check a mid-run death + a re-measured reference + a re-signature would
+    certify stale rows under the new identity). ``prior`` is a
+    ``_read_rows_file`` result — always a dict."""
+    prior_stamp = prior.get("capture")
+    prior_cases = prior.get("cases") or {}
+    if prior_cases and not isinstance(prior_stamp, dict):
+        raise DriverError(
+            f"the rows file {rows_path} carries {len(prior_cases)} row(s) and no"
+            " stamp — a leg over one set or corpus never resumes into another;"
+            " use a fresh out-dir"
+        )
+    if isinstance(prior_stamp, dict):
+        for field in ("assessment_set_sha256", "corpus_fingerprint"):
+            if prior_stamp.get(field) != stamp[field]:
+                raise DriverError(
+                    f"the rows file {rows_path} was written under another"
+                    f" {field} ({prior_stamp.get(field)!r} vs {stamp[field]!r}) —"
+                    " a leg over one set or corpus never resumes into another;"
+                    " use a fresh out-dir"
+                )
+
+
 def run_config_b(
     set_path: str | Path,
     out_dir: str | Path,
@@ -754,6 +814,8 @@ def run_config_b(
     transport=None,
     batch: int = DEFAULT_B_BATCH,
     payload_bound: int = CASES_PAYLOAD_BOUND_BYTES,
+    corpus_fingerprint: str,
+    corpus_fingerprint_source: str = "pinned",
 ) -> dict:
     """Run the assessment set through config B inside the agent-service container.
 
@@ -767,6 +829,14 @@ def run_config_b(
     resume sends ONLY the unfinished case ids (a case with a recorded row —
     including a failure row — is finished).
 
+    The rows file carries the run-identity stamp (``capture``: set digest +
+    corpus fingerprint + protocol code) and the resume REFUSES a prior file
+    that does not match it — the same certification the A capture enforces
+    (:func:`_require_matching_stamp`); ``corpus_fingerprint`` is required for
+    exactly that reason. Today the resume boundary is the stamp's only
+    consumer — join-side verification (the E01/E02 joins verify the A
+    capture's stamp) is the named follow-up.
+
     ``transport`` is the seam the tests fake: anything with
     ``exec_cmd(container, cmd, timeout, pass_env) -> str``.
     """
@@ -777,6 +847,14 @@ def run_config_b(
 
     cases = _load_entries(set_path)
     prior = _read_rows_file(rows_path)
+    stamp = _leg_stamp(set_path, corpus_fingerprint, corpus_fingerprint_source)
+    _require_matching_stamp(prior, stamp, rows_path)
+    # The stamp rides the rows file: it lands on disk with the first written
+    # batch. The identity fields (set digest, corpus) are equality-checked
+    # above, so this merge never overwrites a DIFFERENT identity; the
+    # provenance fields (source, protocol code) refresh to THIS invocation's
+    # values — the envelope merge gives the new value priority.
+    prior = _merge_rows(prior, {"cases": {}, "capture": stamp})
     # The resumed prior is redacted at load: a legacy rows file written by
     # the pre-redaction code may still carry the raw snapshot (see the
     # write-boundary redaction below).
@@ -834,6 +912,7 @@ def run_config_b(
         "resolved": resolved,
         "rows_path": str(rows_path),
         "pending_ids": [c["id"] for c in pending],
+        "capture": stamp,
     }
 
 
@@ -1132,11 +1211,19 @@ def run_config_c(
     base_url: str,
     transport=None,
     deadline_ms: int = 600_000,
+    corpus_fingerprint: str,
+    corpus_fingerprint_source: str = "pinned",
 ) -> dict:
     """Run the assessment set through config C's governed seam; per-case rows,
     atomic writes, resume (only unfinished case ids are re-run). Multi-turn
     cases run their turns strictly in order, each turn its own
-    run under its own context."""
+    run under its own context.
+
+    The rows file carries the run-identity stamp (``capture``: set digest +
+    corpus fingerprint + protocol code) and the resume REFUSES a prior file
+    that does not match it — the same certification the A capture and the B
+    leg enforce (:func:`_require_matching_stamp`); ``corpus_fingerprint`` is
+    required for exactly that reason."""
     transport = transport or UrllibCTransport()
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1144,8 +1231,15 @@ def run_config_c(
 
     cases = _load_entries(set_path)
     prior = _read_rows_file(rows_path)
-    done = set(prior.get("cases") or {})
-    pending = _pending_in_order(cases, done)
+    stamp = _leg_stamp(set_path, corpus_fingerprint, corpus_fingerprint_source)
+    _require_matching_stamp(prior, stamp, rows_path)
+    # The stamp rides the rows file: it lands on disk with the first written
+    # case. The identity fields (set digest, corpus) are equality-checked
+    # above, so this merge never overwrites a DIFFERENT identity; the
+    # provenance fields (source, protocol code) refresh to THIS invocation's
+    # values — the envelope merge gives the new value priority.
+    prior = _merge_rows(prior, {"cases": {}, "capture": stamp})
+    pending = _pending_in_order(cases, set(prior.get("cases") or {}))
 
     for case in pending:
         row = run_one_case_c(case, base_url=base_url, transport=transport, deadline_ms=deadline_ms)
@@ -1156,6 +1250,7 @@ def run_config_c(
         "rows": prior.get("cases") or {},
         "rows_path": str(rows_path),
         "pending_ids": [c["id"] for c in pending],
+        "capture": stamp,
     }
 
 

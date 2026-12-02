@@ -95,9 +95,9 @@ def derive_idempotency_key(
 
 class PendingCall(BaseModel):
     """One call waiting for its decision. The idempotency key is DERIVED
-    (turn + call + the mint's nonce) at pause and carried in the
-    continuation: every resume is a NEW run — the key, not the run, makes
-    the write exactly-once."""
+    (turn + call + the mint's nonce + the call's pending index) at pause
+    and carried in the continuation: every resume is a NEW run — the
+    key, not the run, makes the write exactly-once."""
 
     model_config = ConfigDict(extra="forbid")
 

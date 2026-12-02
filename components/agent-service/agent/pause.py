@@ -141,9 +141,12 @@ def emit_pause(
     opaque continuation (AD-12).
 
     The options derive from what the pause HOLDS — the first pending
-    call's declared set. The empty case is unreachable: every paused
-    producer (the loop's approval interception, the declared pause step)
-    records exactly one call, so the pair always has one to read."""
+    call's declared set (options are a PER-PAUSE fact: every call of the
+    pause carries the same tuple). The empty case is unreachable: every
+    paused producer (the loop's approval interception, the declared
+    pause step) records at least one call, so the pair always has one to
+    read — and a pause MAY hold several calls: each pending call's key
+    was minted at its own pending index."""
     options = pending_calls[0].options
     items = []
     for call in pending_calls:

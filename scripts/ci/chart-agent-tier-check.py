@@ -248,7 +248,7 @@ def check_tier_on(docs, failures):
     # The ROUTE is the other half: a backend that says the tier is on but
     # carries no AGENT_SERVICE_URL row would send every agentic run to a
     # refused hop (or nowhere). The row must be PRESENT, not merely
-    # well-formed when present — that is why the port comparison below
+    # well-formed when present — that is why the port comparison above
     # guards itself with `if url and ...` and this assertion does not.
     if backend_agent_url(docs) is None:
         failures.append(

@@ -360,9 +360,10 @@ VALUES_KEY_TO_COMPONENT = {
 # namespaces `chart_declared` walks. The agent tier reads its rows from
 # `agent.server.env` (the tier's only declared surface — the template
 # writes them into the deployment itself), so its declared rows are
-# indexed here under the component label the caller looks up.
+# indexed here under the component label the caller looks up. The tuple
+# is (parent key under the tier block, component label).
 TIER_ENV_SURFACES = {
-    "agent": ("agent", "server", "agent-service"),
+    "agent": ("server", "agent-service"),
 }
 
 
@@ -401,9 +402,9 @@ def chart_declared(values):
                 for row in rows:
                     if isinstance(row, dict) and "name" in row:
                         out.setdefault(component, {})[row["name"]] = row.get("value")
-    for values_key, (parent, sub, component) in TIER_ENV_SURFACES.items():
+    for values_key, (parent, component) in TIER_ENV_SURFACES.items():
         tier = values.get(values_key) or {}
-        server = (tier.get(parent) or {}).get(sub) or {}
+        server = tier.get(parent) or {}
         rows = server.get("env")
         if not rows:
             continue

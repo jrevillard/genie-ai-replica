@@ -8,8 +8,12 @@ deployed chatqna source, the rag-benchmarks assessment set) resolves
 through ONE walk-up discovery anchored on the layout marker — never a
 fixed parent count, which a component-only checkout cannot satisfy."""
 
+from pathlib import Path
+
 import pytest
 from conftest import REPO_ROOT, _discover_repo_root
+
+from measurement.s05_pipeline_comparison import _discover_repo_root as _s05_discover_repo_root
 
 
 def test_the_discovery_walks_up_to_the_layout_marker(tmp_path):
@@ -39,3 +43,16 @@ def test_this_suite_discovers_the_repository_root():
     the ancestor carrying the marker this checkout lives under."""
     assert REPO_ROOT is not None
     assert (REPO_ROOT / "components" / "agent-service").is_dir()
+
+
+def test_the_two_discovery_copies_agree(tmp_path):
+    """The walk-up rule lives in TWO copies (the suite's conftest and the
+    s05 measurement script — the script cannot import the suite): they
+    agree on every layout, or a drift makes the suites and the measurement
+    answer the same layout question differently."""
+    component = tmp_path / "some" / "depth" / "components" / "agent-service"
+    component.mkdir(parents=True)
+    assert _discover_repo_root(component) == tmp_path / "some" / "depth"
+    assert _s05_discover_repo_root(component) == tmp_path / "some" / "depth"
+    assert _s05_discover_repo_root(component) == _discover_repo_root(component)
+    assert _s05_discover_repo_root(Path(__file__).resolve().parents[1]) == REPO_ROOT

@@ -460,27 +460,35 @@ def _make_mcp_executor(
         # changed) sends no ``_meta`` at all: a call never rides ANOTHER
         # call's key.
         idempotency_key = None
+        siblings = None
         if idempotency_keys:
             siblings = idempotency_keys.get(canonical_json(arguments))
             if siblings:
                 idempotency_key = siblings[0]
-                if len(siblings) > 1:
-                    # Positional consumption (#2307): two identical
-                    # same-tool siblings share one dispatch identity, so
-                    # the FIRST dispatch takes the FIRST sibling's key and
-                    # the next takes the next — both resume paths dispatch
-                    # the pending calls in pending order, so the list
-                    # order IS the contract. The LAST key stays: a later
-                    # dispatch of the same arguments is a re-emission of
-                    # the pause's write, and it dedupes against the last
-                    # sibling's key (§8.4) — never a keyless second write.
-                    del siblings[0]
         if idempotency_key is None:
             payload = await binding.adapter.call(binding.tool, arguments, budget.timeout_ms / 1000)
         else:
             payload = await binding.adapter.call(
                 binding.tool, arguments, budget.timeout_ms / 1000, meta={"idempotency_key": idempotency_key}
             )
+            if siblings is not None and len(siblings) > 1:
+                # Positional consumption (#2307), ON SUCCESS: two
+                # identical same-tool siblings share one dispatch
+                # identity, so the FIRST SUCCESSFUL dispatch takes the
+                # FIRST sibling's key and the next takes the next — both
+                # resume paths dispatch the pending calls in pending
+                # order, so the list order IS the contract. A FAILED
+                # dispatch consumes nothing: the retry of that write
+                # rides the SAME key and the server's dedupe absorbs it
+                # (§8.4) — consuming before the wire call would let one
+                # failed attempt move the siblings over, and the retry
+                # would land under the NEXT sibling's key while the
+                # committed write rode the first. The LAST key stays
+                # after the list drains: a later dispatch of the same
+                # arguments is a re-emission of the pause's write, and it
+                # dedupes against the last sibling's key — never a
+                # keyless second write.
+                del siblings[0]
         # The clamp rides ``contract.byte_truncate`` — the same
         # bytes-in-message discipline as the web adapter (the loop puts
         # ``json.dumps(result)`` into the tool message verbatim, so an

@@ -3996,6 +3996,17 @@ export default {
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',
       indexFailed: 'Re-index failed — edit or re-split the page.',
+      dedup: {
+        title: 'Bulk de-duplication',
+        tip: 'Exact duplicates (identical text) can be removed in one action — one copy per group is kept. Near-duplicates (similar text) are never removed in bulk: review each group and delete individually.',
+        scan: 'Scan for duplicate concepts',
+        scanning: 'Scanning…',
+        bulkAction: 'Remove {n} duplicate copies — one copy per exact group is kept',
+        bulkConfirm: 'Confirm — remove {n} copies',
+        nearSummary:
+          'Near-duplicate group(s): {groups} — review each one below or in the editor; near-duplicates are never removed in bulk.',
+        done: 'Removed {n} duplicate copies.'
+      },
       indexFailedRemedy:
         'Open the page in the editor and save it (a save re-indexes), or re-split the repository from its source.',
       severity: {

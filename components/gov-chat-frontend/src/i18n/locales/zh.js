@@ -2989,6 +2989,16 @@ export default {
       issuesTitle: '待复核问题',
       howToFix: '如何修复',
       indexFailed: '重新建立索引失败——请编辑或重新切分该页面。',
+      dedup: {
+        title: '批量去重',
+        tip: '完全重复（文本相同）可以一次操作删除——每组保留一份。近似重复（文本相似）绝不批量删除：请逐组审查并逐个删除。',
+        scan: '扫描重复概念',
+        scanning: '扫描中…',
+        bulkAction: '删除 {n} 份重复副本——每个完全重复组保留一份',
+        bulkConfirm: '确认——删除 {n} 份副本',
+        nearSummary: '近似重复组：{groups} 个——请在下方或编辑器中逐组审查；近似重复绝不批量删除。',
+        done: '已删除 {n} 份重复副本。'
+      },
       indexFailedRemedy: '在编辑器中打开该页面并保存（保存会重新建立索引），或从源文件重新切分该仓库。',
       severity: {
         blocker: '阻断',

@@ -3091,6 +3091,17 @@ export default {
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',
       indexFailed: 'Ho indexa hape ho hlolehile — fetola kapa o arole leqephe hape.',
+      dedup: {
+        title: 'Tlosa dikopxo ka bongata',
+        tip: 'E tšoanang ka ho tlala (mongolo o swanang) e ka tloswa ka ketsetso e le nngwe — kopixo e le nngwe ya sehlopha e bolokwa. E tšoanang ka ho bona (mongolo o tšoanang haholo) ga e tloswe ka bongata: hlahloba sehlopha se seng le se seng o tlose ka se seng le se seng.',
+        scan: 'Batla dikgatiso tša mabapi',
+        scanning: 'E batla…',
+        bulkAction: 'Tlosa dikopxo tše {n} — e le nngwe ya sehlopha se seng le se seng e bolokwa',
+        bulkConfirm: 'Netefatsa — tlosa tše {n}',
+        nearSummary:
+          'Dihlopha tša mabapi: {groups} — hlahloba e nngwe le e nngwe ka mo tlase kapa mo hloohong; tše tšoanang ka ho bona ga di tloswe ka bongata.',
+        done: 'Dikopxo tše {n} di tlositswe.'
+      },
       indexFailedRemedy:
         'Bula leqephe ho editor o bo boloke (poloko e indexa hape), kapa o arole repo hape ho tloha ho mohloli wa eona.',
       severity: {

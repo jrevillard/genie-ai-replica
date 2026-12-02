@@ -3107,6 +3107,17 @@ export default {
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',
       indexFailed: 'Échec de la ré-indexation — modifiez ou re-divisez la page.',
+      dedup: {
+        title: 'Dédoublonnage en masse',
+        tip: 'Les doublons exacts (texte identique) peuvent être supprimés en une action — une copie par groupe est conservée. Les doublons proches (texte similaire) ne sont jamais supprimés en masse : examinez chaque groupe et supprimez individuellement.',
+        scan: 'Rechercher les concepts en doublon',
+        scanning: 'Recherche…',
+        bulkAction: 'Supprimer {n} copies en doublon — une copie par groupe exact est conservée',
+        bulkConfirm: 'Confirmer — supprimer {n} copies',
+        nearSummary:
+          'Groupe(s) de doublons proches : {groups} — examinez chacun ci-dessous ou dans l’éditeur ; les doublons proches ne sont jamais supprimés en masse.',
+        done: '{n} copies en doublon supprimées.'
+      },
       indexFailedRemedy:
         "Ouvrez la page dans l'éditeur et enregistrez-la (un enregistrement ré-indexe), ou re-divisez le dépôt depuis sa source.",
       severity: {

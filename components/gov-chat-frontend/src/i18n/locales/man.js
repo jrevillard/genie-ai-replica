@@ -3036,6 +3036,17 @@ export default {
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',
       indexFailed: 'Re-index filita — page dada wala a farra.',
+      dedup: {
+        title: 'Šiŋmaa zeera bôyeyan',
+        tip: 'Zeero tanaofanana (boru tanaofanana) šiŋmaa ga tee ka bôye — hanse kulu ra zeero foo ga tee. Zeero kaŋ ga nda šiŋmaa (boru kaŋ ga nda šiŋmaa) šiŋmaa ga bôyeyan — hanfuna kulu ka füllaneyan ka bôye yeeti.',
+        scan: 'Konsepti zeera šiŋ',
+        scanning: 'Ga šiŋ…',
+        bulkAction: 'Zeera izni {n} bôye — hanse tanaofanana kulu ra zeero foo ga tee',
+        bulkConfirm: 'Afû — izni {n} bôye',
+        nearSummary:
+          'Hanse zeero kaŋ ga nda šiŋmaa: {groups} — fondaa ga hirey nda šiŋmaa; zeero kaŋ ga nda šiŋmaa šiŋmaa ga bôyeyan.',
+        done: 'Zeera izni {n} bôyeyan.'
+      },
       indexFailedRemedy: 'Pageoo editor kono yeeli ka mara (mara re-index ke), wala repository source kono farra.',
       severity: {
         blocker: 'Blocking',

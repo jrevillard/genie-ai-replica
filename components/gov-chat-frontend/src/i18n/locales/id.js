@@ -3078,6 +3078,17 @@ export default {
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',
       indexFailed: 'Pengindeksan ulang gagal — edit atau bagi ulang halaman.',
+      dedup: {
+        title: 'Deduplikasi massal',
+        tip: 'Duplikat persis (teks identik) dapat dihapus dalam satu tindakan — satu salinan per grup disimpan. Duplikat mirip (teks serupa) tidak pernah dihapus massal: tinjau setiap grup dan hapus satu per satu.',
+        scan: 'Pindai konsep duplikat',
+        scanning: 'Memindai…',
+        bulkAction: 'Hapus {n} salinan duplikat — satu salinan per grup persis disimpan',
+        bulkConfirm: 'Konfirmasi — hapus {n} salinan',
+        nearSummary:
+          'Grup duplikat mirip: {groups} — tinjau masing-masing di bawah atau di editor; duplikat mirip tidak pernah dihapus massal.',
+        done: '{n} salinan duplikat dihapus.'
+      },
       indexFailedRemedy:
         'Buka halaman di editor lalu simpan (penyimpanan akan mengindeks ulang), atau bagi ulang repositori dari sumbernya.',
       severity: {

@@ -156,7 +156,7 @@ in hybrid mode — MUST match the retriever's own ARANGO_GRAPH_NAME
     (dict "name" "KEYCLOAK_JWKS_URL" "value" (index ($dataKeycloak | default dict) "jwksUrl" | default "" | toString))
     (dict "name" "KEYCLOAK_BROWSER_ISSUER" "value" (index ($dataKeycloak | default dict) "browserIssuer" | default "" | toString))
     (dict "name" "OKF_ENABLED" "value" (ternary "1" "0" (eq true (index $okf "enabled"))))
-    (dict "name" "OKF_SERVER_URL" "value" (index ($okf.server | default dict) "url" | default "http://okf-server:3002" | toString))
+    (dict "name" "OKF_SERVER_URL" "value" (include "genieai-umbrella.okfServerURL" .))
     (dict "name" "OKF_RETRIEVAL_CONFIG_TTL_MS" "value" (index ($okf.retrievalConfig | default dict) "ttlMs" | default "30000" | toString))
     (dict "name" "OKF_RETRIEVAL_CONFIG_TIMEOUT_MS" "value" (index ($okf.retrievalConfig | default dict) "timeoutMs" | default "3000" | toString))
     (dict "name" "OTEL_EXPORTER_OTLP_ENDPOINT" "value" (include "genieai-umbrella.otlpEndpoint" .))

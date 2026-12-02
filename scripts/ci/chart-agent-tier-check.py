@@ -82,43 +82,40 @@ def configmaps(docs):
     }
 
 
+def containers(deployment):
+    """The pod spec's containers — the one walk of the 4-level chain."""
+    return (
+        deployment.get("spec", {})
+        .get("template", {})
+        .get("spec", {})
+        .get("containers", [])
+    )
+
+
 def env_rows(deployment):
     """{name: value} for the deployment's first container."""
-    containers = deployment.get("spec", {}).get("template", {}).get("spec", {}).get(
-        "containers", []
-    )
-    if not containers:
+    fleet = containers(deployment)
+    if not fleet:
         return {}
     rows = {}
-    for row in containers[0].get("env") or []:
+    for row in fleet[0].get("env") or []:
         if "name" in row:
             rows[row["name"]] = row.get("value")
     return rows
 
 
-def backend_flag(docs):
-    """The backend's AGENT_ENABLED row — the tier's routing decision."""
+def backend_env(docs, name):
+    """One env row of the backend's first container, or None."""
     backend = workloads(docs).get("backend")
     if backend is None:
         return None
-    return env_rows(backend).get("AGENT_ENABLED")
-
-
-def backend_agent_url(docs):
-    """The backend's AGENT_SERVICE_URL row — the tier's routing address."""
-    backend = workloads(docs).get("backend")
-    if backend is None:
-        return None
-    return env_rows(backend).get("AGENT_SERVICE_URL")
+    return env_rows(backend).get(name)
 
 
 def container_ports(deployment):
     """The container ports the agent workload declares."""
-    containers = deployment.get("spec", {}).get("template", {}).get("spec", {}).get(
-        "containers", []
-    )
     ports = []
-    for container in containers:
+    for container in containers(deployment):
         for port in container.get("ports") or []:
             if "containerPort" in port:
                 ports.append(port["containerPort"])
@@ -148,7 +145,7 @@ def check_tier_off(docs, failures):
         failures.append(
             f"the agent tier is off, but the chart still renders the {AGENT_CATALOG} ConfigMap"
         )
-    flag = backend_flag(docs)
+    flag = backend_env(docs, "AGENT_ENABLED")
     if flag != "0":
         failures.append(
             f"the agent tier is off, but the backend's AGENT_ENABLED row reads {flag!r} "
@@ -219,7 +216,7 @@ def check_tier_on(docs, failures):
                         f"{AGENT_COMPONENT} workload declares no container port {port} — "
                         "the Service points at a port the pod never opens"
                     )
-                url = backend_agent_url(docs)
+                url = backend_env(docs, "AGENT_SERVICE_URL")
                 if url and not url.endswith(f":{port}"):
                     failures.append(
                         f"the backend's AGENT_SERVICE_URL reads {url!r}, but the "
@@ -238,7 +235,7 @@ def check_tier_on(docs, failures):
             "reads the catalog under that name"
         )
 
-    flag = backend_flag(docs)
+    flag = backend_env(docs, "AGENT_ENABLED")
     if flag != "1":
         failures.append(
             f"the agent tier is on, but the backend's AGENT_ENABLED row reads {flag!r} "
@@ -250,7 +247,7 @@ def check_tier_on(docs, failures):
     # refused hop (or nowhere). The row must be PRESENT, not merely
     # well-formed when present — that is why the port comparison above
     # guards itself with `if url and ...` and this assertion does not.
-    if backend_agent_url(docs) is None:
+    if backend_env(docs, "AGENT_SERVICE_URL") is None:
         failures.append(
             "the agent tier is on, but the backend carries no AGENT_SERVICE_URL row "
             "(the routing half of the switch — a backend that names the tier on and "

@@ -21,13 +21,10 @@
 {{- $agent := .Values.agent | default dict -}}
 {{- $agentServer := $agent.server | default dict -}}
 {{- $vals := deepCopy .Values -}}
-{{- $ns := .Values.namespace -}}
 {{- $data := .Values.data | default dict -}}
 {{- $dataArangodb := $data.arangodb | default dict -}}
 {{- $okf := .Values.okf | default dict -}}
 {{- $okfServer := $okf.server | default dict -}}
-{{- $obs := .Values.observability | default dict -}}
-{{- $obsLogs := $obs.logs | default dict -}}
 {{- $opea := .Values.opea | default dict -}}
 {{- $opeaRetriever := index $opea "retriever" | default dict -}}
 {{- $gpu := $opea.gpu | default dict -}}
@@ -46,7 +43,6 @@
 {{- fail "files/agent-tool-catalog.json is missing from the assets chart; the agent service reads the tool catalog at assembly and refuses a missing file" -}}
 {{- end -}}
 {{- $services := $vals.services | default dict -}}
-{{- $servicesBackend := index $services "backend" | default dict -}}
 {{- $servicesDocRepo := index $services "documentRepository" | default dict -}}
 {{- /* The tier's dependency guard. The run surface's port assembly
   REQUIRES the document repository's base URL (AGENT_DOCREPO_URL - an
@@ -90,7 +86,7 @@
 {{- $okfEnabled := eq true (index $okf "enabled") -}}
 {{- $okfUrl := "" -}}
 {{- if $okfEnabled -}}
-{{- $okfUrl = (index $okfServer "url" | default "http://okf-server:3002" | toString) -}}
+{{- $okfUrl = (include "genieai-umbrella.okfServerURL" .) -}}
 {{- end -}}
 {{- $addressEnv := list
     (dict "name" "ARANGO_URL" "value" (include "genieai-umbrella.arangoURL" .))
@@ -154,7 +150,7 @@
 {{- $tuningEnv := list
     (dict "name" "LOG_LEVEL" "value" "INFO")
     (dict "name" "OTEL_SERVICE_NAME" "value" "agent-service")
-    (dict "name" "AGENT_ENABLED" "value" (ternary "1" "0" (eq true (index $agent "enabled"))))
+    (dict "name" "AGENT_ENABLED" "value" "1")
     (dict "name" "AGENT_TOOL_CATALOG_PATH" "value" "/app/config/tool-catalog.json")
     (dict "name" "AGENT_PAUSE_TTL" "value" "86400")
     (dict "name" "AGENT_WEB_SEARCH_ENABLED" "value" "")
@@ -200,7 +196,6 @@
       "startup" (dict "httpGet" (dict "path" "/ready" "port" $port) "periodSeconds" 10 "timeoutSeconds" 10 "failureThreshold" 30)
     )
 -}}
-{{- $valsServices := $vals.services | default dict -}}
 {{- /* The operator's surface is `agent.server.*` - and ONLY that: the
   values are read from there into $svcVals, so a second surface
   (`services.agentService.*`) would be an undeclared, ungated way to
@@ -209,8 +204,8 @@
   (the Deployment reads `genieai-umbrella-agentservice`), while the
   COMPONENT label stays `agent-service`: that is the label the backend's
   pre-wired NetworkPolicy egress row selects, and the Service's name. */ -}}
-{{- $_ := set $valsServices "agentService" $svcVals -}}
-{{- $_ := set $vals "services" $valsServices -}}
+{{- $_ := set $services "agentService" $svcVals -}}
+{{- $_ := set $vals "services" $services -}}
 {{- $ctx := dict "name" "agentService" "component" "agent-service" "Values" $vals "Chart" .Chart "Release" .Release -}}
 {{- include "genieai-umbrella.serviceDeployment" $ctx }}
 ---

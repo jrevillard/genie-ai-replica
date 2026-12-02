@@ -357,14 +357,35 @@ VALUES_KEY_TO_COMPONENT = {
 }
 
 # The tier blocks whose operator env surface is OUTSIDE the services/opea
-# namespaces `chart_declared` walks. The agent tier reads its rows from
-# `agent.server.env` (the tier's only declared surface — the template
-# writes them into the deployment itself), so its declared rows are
-# indexed here under the component label the caller looks up. The tuple
-# is (parent key under the tier block, component label).
+# namespaces `chart_declared` walks. Each entry is (values path keys,
+# component label): the tier's env map lives at values.<path...>.env and
+# its rows are indexed under the component label the caller looks up.
+# The agent tier reads agent.server.env (its only declared surface — the
+# template writes the rows into the deployment itself); the OKF tier's
+# three blocks read okf.server.env / okf.pii.env / okf.ragas.env the
+# same way.
 TIER_ENV_SURFACES = {
-    "agent": ("server", "agent-service"),
+    ("agent", "server"): "agent-service",
+    ("okf", "server"): "okf-server",
+    ("okf", "pii"): "pii-service",
+    ("okf", "ragas"): "ragas-service",
 }
+
+
+def _index_env_rows(out, component, rows):
+    """Index one env surface ({var: value} map or [{name, value}] list)
+    into `out` under the component label. ONE copy of the env-row
+    contract: every declared surface (services.*, opea.*, the tier
+    blocks) goes through this."""
+    if not rows:
+        return
+    if isinstance(rows, dict):
+        for var, value in rows.items():
+            out.setdefault(component, {})[var] = value
+    else:
+        for row in rows:
+            if isinstance(row, dict) and "name" in row:
+                out.setdefault(component, {})[row["name"]] = row.get("value")
 
 
 def chart_declared(values):
@@ -384,37 +405,23 @@ def chart_declared(values):
     got a false "absent from the chart" gap instead of a comparison.
 
     The tier blocks in TIER_ENV_SURFACES are read from their own path
-    (`agent.server.env`), not from a services.* key.
+    (`agent.server.env`, `okf.server.env`, ...), not from a services.*
+    key.
     """
     out = {}
     for section in ("services", "opea"):
         for name, block in (values.get(section) or {}).items():
             if not isinstance(block, dict):
                 continue
-            rows = block.get("env")
-            if not rows:
-                continue
-            component = VALUES_KEY_TO_COMPONENT.get(name, name)
-            if isinstance(rows, dict):
-                for var, value in rows.items():
-                    out.setdefault(component, {})[var] = value
-            else:
-                for row in rows:
-                    if isinstance(row, dict) and "name" in row:
-                        out.setdefault(component, {})[row["name"]] = row.get("value")
-    for values_key, (parent, component) in TIER_ENV_SURFACES.items():
-        tier = values.get(values_key) or {}
-        server = tier.get(parent) or {}
-        rows = server.get("env")
-        if not rows:
-            continue
-        if isinstance(rows, dict):
-            for var, value in rows.items():
-                out.setdefault(component, {})[var] = value
-        else:
-            for row in rows:
-                if isinstance(row, dict) and "name" in row:
-                    out.setdefault(component, {})[row["name"]] = row.get("value")
+            _index_env_rows(out, VALUES_KEY_TO_COMPONENT.get(name, name), block.get("env"))
+    for path, component in TIER_ENV_SURFACES.items():
+        block = values
+        for key in path:
+            if not isinstance(block, dict):
+                break
+            block = block.get(key) or {}
+        if isinstance(block, dict):
+            _index_env_rows(out, component, block.get("env"))
     return out
 
 

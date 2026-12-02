@@ -476,6 +476,19 @@ def _agent_load_summary(agent_load: dict) -> dict:
     requests_recorded = isinstance(n_requests, int) and not isinstance(n_requests, bool)
     if not requests_recorded:
         n_requests = n_terminal
+    if n_requests == 0:
+        # An empty load is not a measurement: the loaded phase exists to
+        # measure the legacy path UNDER concurrent agentic load, and a
+        # zero-request record would pass the criterion with control ==
+        # loaded — the "under load" half would be self-congratulation.
+        # (The retro finding epic4-a2; the recorded 2026-12-02 verdict
+        # carried 409 dispatch-counted requests and is unaffected.)
+        raise CoexistenceRefusal(
+            "empty_agentic_load",
+            "the agentic load record carried no request (its own numbers sum to"
+            " zero) — the loaded phase cannot certify 'under concurrent agentic"
+            " load' without a load; run the load generator before the verdict",
+        )
     elif n_terminal > n_requests:
         # The tally family is refused for fabrication in BOTH directions: a
         # record whose outcome tally exceeds its own independent request

@@ -758,3 +758,37 @@ def test_draft_limits_lineage_matches_the_final_a_reference():
     draft = _draft_limits(force_status=None)
     assert draft["corpus_fingerprint"] == manifest["corpus"]["fingerprint"]
     assert draft["assessment_set_sha256"] == manifest["sets"]["assessment"]["sha256"]
+
+
+# The retro's gate-strengthening (epic-4 A2): an empty agentic load is not a
+# measurement — the criterion's loaded phase exists to measure the legacy path
+# UNDER concurrent agentic load, and a zero-request record would pass it while
+# measuring self-congratulation
+# ---------------------------------------------------------------------------
+
+
+def test_coexistence_refuses_an_agentic_load_that_carried_no_requests():
+    """A record with a zero (or absent-tally-derivable-zero) request count
+    clears every other refusal and would PASS the criterion with control ==
+    loaded: the 'under concurrent agentic load' half would be measured
+    self-congratulation. The gate refuses the vacuous shape instead."""
+    load = _agent_load()
+    load["requests"] = 0
+    load["outcomes"] = {}
+    load["usage_records"] = []
+    with pytest.raises(CoexistenceRefusal) as failed:
+        _report(control=_control(), loaded=_control(), agent_load=load)
+    assert failed.value.reason == "empty_agentic_load"
+    assert "no request" in str(failed.value)
+
+
+def test_coexistence_refuses_an_agentic_load_whose_derived_count_is_zero():
+    """A record with no independent count whose outcome tally sums to zero is
+    the same vacuous shape arriving by the derived path — refused too."""
+    load = _agent_load()
+    del load["requests"]
+    load["outcomes"] = {}
+    load["usage_records"] = []
+    with pytest.raises(CoexistenceRefusal) as failed:
+        _report(control=_control(), loaded=_control(), agent_load=load)
+    assert failed.value.reason == "empty_agentic_load"

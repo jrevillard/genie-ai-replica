@@ -382,7 +382,11 @@ describe('POST /api/queries/stream — the agentic happy path (frame order)', ()
       outcome: 'answered',
       finished_at: expect.any(String)
     });
-    expect(metadata.responseTime).toEqual(expect.any(Number));
+    // The answer's response time rides the frame — the same contract the
+    // legacy metadata frame carries (the chat UI reads the key off the
+    // frame on BOTH lanes): an interval in ms (never NaN, never negative;
+    // 0 is a legitimate sub-millisecond turn).
+    expect(metadata.responseTime).toBeGreaterThanOrEqual(0);
     // The legacy fallback keys stay (the empty-stream base) — with ONE
     // deliberate override: an agentic turn is an ANSWER in the legacy
     // abstention vocabulary, never the "chatqna never answered" null.

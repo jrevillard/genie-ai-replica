@@ -50,9 +50,7 @@ jest.mock('@/services/repoOkfService', () => ({
 }));
 
 const OkfStudioDashboard = require('@/components/okf/StudioDashboard.vue').default;
-const OkfRepoEditor = require('@/components/okf/editor/RepoEditor.vue').default;
 const PiiReviewSummary = require('@/components/okf/editor/PiiReviewSummary.vue').default;
-const PiiRepoRescan = require('@/components/okf/editor/PiiRepoRescan.vue').default;
 
 /**
  * REAL Vuex store. Vuex getters are non-configurable, so the surfaces are set
@@ -164,74 +162,28 @@ describe('The publish dialog shows the PII verdict BEFORE the publish click', ()
   });
 });
 
-const EDITOR_STUBS = {
-  OkfConceptEditor: true,
-  FrontmatterPanel: true,
-  OkfTestingLabDialog: true,
-  DsOkfMarkdownEditor: true
-};
-
 describe('The editor reaches the repo-wide re-scan from its PII area', () => {
-  it('RepoEditor mounts the re-scan control bound to this repository', async () => {
-    const store = fakeStore();
-    seedRepo(store, REPO);
-    store.commit('okf/setConcepts', {
-      repoId: 'r1',
-      concepts: [{ concept_id: 'c1', title: 'C1', pii_state: 'error' }]
-    });
-    const w = mount(OkfRepoEditor, {
-      global: { plugins: [store] },
-      propsData: { repoId: 'r1', readOnly: false },
-      stubs: EDITOR_STUBS
-    });
-    await settle(w);
-
-    const rescan = w.findComponent(PiiRepoRescan);
-    expect(rescan.exists()).toBe(true);
-    expect(rescan.props('repoId')).toBe('r1');
-    // It lives in the editor's PII block, not behind the concept selection.
-    expect(w.find('.okf-re__pii-rescan').exists()).toBe(true);
+  // #2246 moved the control ONTO the PII panel header (the rail nobody found
+  // was the defect David reported). The placement/behavior tests live in
+  // pii-repo-rescan-placement.test.js; what is pinned HERE is the one-per-
+  // screen rule and the moved wiring:
+  it('RepoEditor no longer duplicates the control in its rail', () => {
+    const src = require('fs').readFileSync(
+      require('path').join(__dirname, '../../../components/okf/editor/RepoEditor.vue'),
+      'utf8'
+    );
+    expect(src).not.toContain('okf-re__pii-rescan');
+    expect(src).not.toContain('PiiRepoRescan');
   });
 
-  it('the editor control is NOT gated on the selected concept being flagged', async () => {
-    // The remedy must be reachable even while the curator is looking at a
-    // clean page in a repo whose OTHER page is blocked.
-    const store = fakeStore();
-    seedRepo(store, REPO);
-    store.commit('okf/setConcepts', {
-      repoId: 'r1',
-      concepts: [
-        { concept_id: 'clean1', title: 'Clean', pii_state: 'clean' },
-        { concept_id: 'blocked', title: 'Blocked', pii_state: 'error' }
-      ]
-    });
-    const w = mount(OkfRepoEditor, {
-      global: { plugins: [store] },
-      propsData: { repoId: 'r1', readOnly: false },
-      stubs: EDITOR_STUBS
-    });
-    await settle(w);
-
-    expect(w.find('.okf-re__pii-rescan').exists()).toBe(true);
-    expect(w.findComponent(PiiRepoRescan).exists()).toBe(true);
-  });
-
-  it('a successful re-scan refreshes the repository row so the badge follows', async () => {
-    const store = fakeStore();
-    seedRepo(store, REPO);
-    const w = mount(OkfRepoEditor, {
-      global: { plugins: [store] },
-      propsData: { repoId: 'r1', readOnly: false },
-      stubs: EDITOR_STUBS
-    });
-    await settle(w);
-
-    const before = store.__dispatched.filter((d) => d.type === 'okf/fetchRepos').length;
-    w.findComponent(PiiRepoRescan).vm.$emit('rescanned', { repoId: 'r1', tally: { scanned: 3 } });
-    await settle(w);
-
-    // The repo's own scan marker / ack may have moved with the run, so the
-    // cached row is re-read rather than left showing the pre-scan truth.
-    expect(store.__dispatched.filter((d) => d.type === 'okf/fetchRepos').length).toBeGreaterThan(before);
+  it('ConceptEditor carries the repo refresh wiring for the panel completion', () => {
+    const src = require('fs').readFileSync(
+      require('path').join(__dirname, '../../../components/okf/editor/ConceptEditor.vue'),
+      'utf8'
+    );
+    // The old rail handler's contract — refresh the cached repo row after a
+    // repo-scoped run — now rides the panel's repo-rescanned event.
+    expect(src).toContain('@repo-rescanned="onRepoPiiRescanned"');
+    expect(src).toContain("this.$store.dispatch('okf/fetchRepos')");
   });
 });

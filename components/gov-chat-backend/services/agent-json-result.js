@@ -620,10 +620,13 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
       pause: metadata.agent_run.pause
     };
   }
-  // The leg's V05 status rides the persisted metadata (presence-keyed, like
-  // the legacy passthrough: absent when no translation was asked for).
+  // The leg's V05 status rides the persisted metadata (presence-keyed:
+  // absent when no translation was asked for), under the AGENTIC lane's own
+  // key — `query_translation_status` is the legacy lane's persisted key for
+  // the QUERY-side fact, and the two must never share a name in the stored
+  // docs (the streaming lane's twin rule).
   if (translationStatus) {
-    metadata.query_translation_status = translationStatus;
+    metadata.answer_translation_status = translationStatus;
   }
   // The delivery mode rides it too — the streaming path annotates it on the
   // verdict frame, and this entry has no frames: the metadata IS the

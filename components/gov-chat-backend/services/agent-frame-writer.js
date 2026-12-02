@@ -729,13 +729,24 @@ async function proxyAgentRun({
         // (it would emit a value outside the frame's started/completed
         // vocabulary); a skipped step surfaces through `reason` on the
         // finished frame.
-        writeSSEFrame(res, {
+        const frame = {
           type: 'agent_activity',
           version: 1,
           status: 'started',
           step: event.payload?.step,
           plan: event.payload?.plan
-        });
+        };
+        // A SUBSTEP carries WHO ran it and HOW DEEP (`owner`/`depth` on the
+        // payload — a runtime's internal machinery reports through the same
+        // kinds). A top-level step's payload carries neither, and neither
+        // appears on the frame: the frozen projection stays frozen.
+        if (event.payload?.owner !== undefined) {
+          frame.owner = event.payload.owner;
+        }
+        if (event.payload?.depth !== undefined) {
+          frame.depth = event.payload.depth;
+        }
+        writeSSEFrame(res, frame);
         break;
       }
       case 'step_finished': {
@@ -745,6 +756,12 @@ async function proxyAgentRun({
           status: event.payload?.status === 'failed' ? 'failed' : 'completed',
           step: event.payload?.step
         };
+        if (event.payload?.owner !== undefined) {
+          frame.owner = event.payload.owner;
+        }
+        if (event.payload?.depth !== undefined) {
+          frame.depth = event.payload.depth;
+        }
         if (event.payload?.reason) {
           frame.reason = event.payload.reason;
         }

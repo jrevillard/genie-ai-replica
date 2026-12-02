@@ -39,6 +39,15 @@ const { CORS_HEADERS, STREAM_PATH, STREAM_ROUTE, sseBody, sseFrame, sseFulfill }
 // a stack that stalls or rejects, and the retry is what recovers from that.
 const AUTH_BUDGET_MS = 30000;
 
+// The answer wait must cover the agent's OWN model-call budget, not just an
+// idle venue: the agent's generation call is bounded by
+// MODEL_LLM_TIMEOUT_SECONDS (default 180 s — components/agent-service/
+// noagent/config.py), so a surface budget under it lets the CLIENT give up
+// first on a busy venue and abandons a run that was still inside its own
+// bounds (#2181). 240 s = the model budget plus the retrieval, rerank and
+// translation stages and the UI render on top of them.
+const ANSWER_BUDGET_MS = 240000;
+
 // The retry catches a partially recovered stack: a token exchange that
 // completed just after the first wait expired, or a slow identity
 // provider that recovered mid-attempt. The retry budget is therefore
@@ -725,6 +734,7 @@ module.exports = {
   loginViaUI,
   navigateToChatbot,
   LOGIN_BUDGET_TIMEOUT_MS,
+  ANSWER_BUDGET_MS,
   sendMessage,
   sendMessageWithPlan,
   waitForAgentPause,

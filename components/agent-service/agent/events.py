@@ -84,6 +84,13 @@ class EventKind(StrEnum):
     # (ADR agentic-006): pipeline progress, emitted by the pipeline
     # runner (core code). Not a BFF frame name — the BFF projects both
     # onto agent_activity's optional `step` field (agent-frame-writer.js).
+    # A RUNTIME'S INTERNAL MACHINERY (its sub-agents, its summarization
+    # legs) reports through these SAME kinds — the payload then carries
+    # the attribution (`owner`, `depth`; the builders are this module's
+    # ``step_started_payload``/``step_finished_payload``), and the BFF
+    # frame copies it beside step/plan. A payload without the attribution
+    # is a TOP-LEVEL step and projects exactly as it always has: the
+    # runner's own payloads stay without it, frozen.
     STEP_STARTED = "step_started"
     STEP_FINISHED = "step_finished"
 
@@ -112,6 +119,43 @@ def terminal_kinds() -> frozenset[EventKind]:
     OUTCOMES through its own ``_CORE_OUTCOMES`` vocabulary and the driver
     returns results — neither reads this helper."""
     return frozenset({EventKind.RUN_FINISHED, EventKind.RUN_ERROR, EventKind.RUN_PAUSED})
+
+
+def substep_owner(owner: str, depth: int) -> dict:
+    """The attribution half of a SUBSTEP payload — WHO ran it and HOW
+    DEEP. One shape: a runtime's internal machinery (its sub-agents, its
+    summarization legs) reports through the SAME step kinds the pipeline
+    runner uses, with these two fields added; the BFF projects them onto
+    the agent_activity frame beside `step`/`plan`, and a payload without
+    them projects exactly as it always has (the frozen surface). The
+    builders below refuse a substep without attribution — a misreported
+    top-level step is a contract break, not a convenience."""
+    if not owner:
+        raise ValueError("a substep names its owner (the sub-graph that ran it)")
+    if depth < 1:
+        raise ValueError(f"a substep's depth counts nesting from 1 (got {depth})")
+    return {"owner": owner, "depth": depth}
+
+
+def step_started_payload(step: str, plan: str, *, owner: str, depth: int) -> dict:
+    """A substep's ``step_started`` payload — the runner's shape
+    (``{step, plan}``) plus the attribution."""
+    payload: dict = {"step": step, "plan": plan}
+    payload.update(substep_owner(owner, depth))
+    return payload
+
+
+def step_finished_payload(
+    step: str, status: str, plan: str, *, owner: str, depth: int, reason: str | None = None
+) -> dict:
+    """A substep's ``step_finished`` payload — the runner's shape
+    (``{step, status, plan}`` plus the optional ``reason``) plus the
+    attribution."""
+    payload: dict = {"step": step, "status": status, "plan": plan}
+    if reason is not None:
+        payload["reason"] = reason
+    payload.update(substep_owner(owner, depth))
+    return payload
 
 
 def run_started_payload(question: str, execution_versions: dict | None) -> dict:

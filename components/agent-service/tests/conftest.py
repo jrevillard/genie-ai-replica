@@ -836,6 +836,32 @@ def fake_port() -> AgentFakePort:
     return AgentFakePort(search_result=canned_search_result(), read_result=canned_read_result())
 
 
+def adapters_stub(*, executor=None, memory_store=None):
+    """The stateless-adapters stub the assembly suites patch over the real
+    ``build_stateless_adapters``: the five keys the composition root reads,
+    with the executor binding's answer and the memory store as the per-test
+    knobs. The real ``StatelessAdapters`` dataclass carries two fields the
+    run surface never reads and the stub omits on purpose — ``chunks`` and
+    ``search_port`` (the per-request executor binding IS their half); a
+    future ``app.py`` read of either fails here with AttributeError naming
+    the stub, which is the signal to extend it. The patch lambdas keep the
+    ONE-parameter call shape the real function serves
+    (``build_stateless_adapters(env=None)`` — the app passes ``env``
+    positionally), so a wrong call shape fails here instead of hiding
+    behind a lambda that absorbs extra arguments."""
+    return type(
+        "Adapters",
+        (),
+        {
+            "bind_executor": staticmethod(lambda context, bearer: executor),
+            "docrepo": FakeMetadataSource(),
+            "okf": FakeConceptSource(),
+            "legacy_graph_name": "GRAPH",
+            "memory_store": memory_store,
+        },
+    )()
+
+
 # --- the mock-scheduler wire fixture (shared: the source suite and the
 # assembly suite both boot the same subprocess; the mock component's own
 # suite keeps its copy — separate component, separate CI lane) ----------

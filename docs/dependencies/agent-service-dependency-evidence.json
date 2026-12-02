@@ -644,6 +644,19 @@
       }
     },
     {
+      "name": "pytest-timeout",
+      "version": "2.4.0",
+      "license": "MIT",
+      "license_source": "artifact:pytest_timeout-2.4.0.tar.gz#licence:pytest_timeout-2.4.0/LICENSE sha256:1e66470a1b2dbf6395b236bb2c14a4fbd563812101447558d317d2cd4281cece",
+      "verified": true,
+      "status": "stable",
+      "risk_acceptance": null,
+      "defaults": {
+        "telemetry": "none - the package performs no telemetry of its own",
+        "cloud_export": "none - the package contacts no external service"
+      }
+    },
+    {
       "name": "pytestarch",
       "version": "5.1.1",
       "license": "Apache-2.0",

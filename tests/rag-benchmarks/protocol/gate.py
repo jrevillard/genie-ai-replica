@@ -200,22 +200,25 @@ def check_gated_run(
     # artifact the operator may not have meant is the failure this exists to
     # prevent.
     def _signed_on(data: dict) -> str:
-        """The file's signature date — ISO-validated before it can order
-        anything: the order compares DATES, and a non-ISO value ("2026-1-5")
-        sorts above a correct one by string, binding an older artifact as
-        "newest"."""
+        """The file's signature date — canonical-ISO-validated before it can
+        order anything: the order compares DATES, and any other spelling
+        orders by string (an unpadded "2026-1-5" can sort above
+        "2026-02-01"; the compact "20261201" sorts above "2026-12-02"),
+        binding an older artifact as "newest"."""
         sign_off = data.get("sign_off")
         value = sign_off.get("signed_on") if isinstance(sign_off, dict) else None
         if isinstance(value, str) and value.strip():
             try:
-                datetime.date.fromisoformat(value)
+                canonical = datetime.date.fromisoformat(value).isoformat()
             except ValueError:
+                canonical = None
+            if canonical != value:
                 raise GateRefusal(
                     "thresholds_malformed",
                     f"gated run refused (config {config}): a matching signed thresholds file"
                     f" ({manifest_digest(data)[:12]}) carries a signature date {value!r} that is"
-                    " not an ISO date (YYYY-MM-DD) — the binding order (newest"
-                    " sign_off.signed_on) compares dates, and a non-ISO value would order by"
+                    " not a canonical ISO date (YYYY-MM-DD) — the binding order (newest"
+                    " sign_off.signed_on) compares dates, and any other spelling would order by"
                     " string instead. Fix the file or remove it from the out-dir.",
                 ) from None
             return value

@@ -190,19 +190,37 @@ def test_two_matching_thresholds_without_signature_dates_refuse(tmp_path):
 
 
 def test_a_malformed_signature_date_refuses_instead_of_misordering(tmp_path):
-    """The binding order compares signature DATES, not strings: a
-    non-ISO signed_on ("2026-1-5") sorts above a correct ISO date
-    lexicographically — comparing raw strings would bind the OLDER artifact
-    as "newest", silently and exactly against #2281's point. The gate
-    refuses naming the file and the value instead."""
+    """The binding order compares signature DATES, not strings. An
+    unpadded date ("2026-1-5") can sort ABOVE a correct ISO one
+    ("2026-02-01" — January sorting above February), and a compact ISO form
+    ("20261201") sorts above "2026-12-02" outright: comparing raw strings
+    would bind the OLDER artifact as "newest", silently and exactly against
+    #2281's point. The gate refuses any matching file whose signed_on is
+    not the canonical YYYY-MM-DD shape, naming the file and the value."""
     reference = _reference(tmp_path, "reference.manifest.json")
-    good = _thresholds(tmp_path, "a-thresholds.json", reference, signed_on="2026-12-02")
-    malformed = _thresholds(tmp_path, "z-thresholds.json", reference, signed_on="2026-1-5")
+    good = _thresholds(tmp_path, "a-thresholds.json", reference, signed_on="2026-02-01")
+    unpadded = _thresholds(tmp_path, "z-thresholds.json", reference, signed_on="2026-1-5")
     with pytest.raises(gate.GateRefusal) as failed:
         _check(tmp_path)
     assert failed.value.reason == "thresholds_malformed"
     assert "2026-1-5" in str(failed.value)
-    assert manifest_digest(malformed)[:12] in str(failed.value)
+    assert manifest_digest(unpadded)[:12] in str(failed.value)
+    assert manifest_digest(good)[:12] not in str(failed.value)
+
+
+def test_a_compact_iso_signature_date_refuses_too(tmp_path):
+    """date.fromisoformat accepts the compact basic form ("20261201"),
+    which sorts above "2026-12-02" and would bind the older file — the
+    exact failure the order exists to prevent. Only the canonical
+    YYYY-MM-DD spelling may order a binding."""
+    reference = _reference(tmp_path, "reference.manifest.json")
+    good = _thresholds(tmp_path, "a-thresholds.json", reference, signed_on="2026-12-02")
+    compact = _thresholds(tmp_path, "z-thresholds.json", reference, signed_on="20261201")
+    with pytest.raises(gate.GateRefusal) as failed:
+        _check(tmp_path)
+    assert failed.value.reason == "thresholds_malformed"
+    assert "20261201" in str(failed.value)
+    assert manifest_digest(compact)[:12] in str(failed.value)
     assert manifest_digest(good)[:12] not in str(failed.value)
 
 

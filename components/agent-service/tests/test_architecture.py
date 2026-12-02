@@ -94,6 +94,7 @@ SERVICE_LAYOUT = Layout(
         "capabilities.identifiers",
         "capabilities.retrieval",
         "capabilities.model",
+        "capabilities.memory",
         "capabilities.sources",
     ),
     leaf_adapters="capabilities.adapters",
@@ -110,6 +111,7 @@ PORTS = (
     "capabilities.identifiers",
     "capabilities.model",
     "capabilities.retrieval",
+    "capabilities.memory",
     "capabilities.sources",
 )
 # The import names a core module never imports. The list names PACKAGES, so

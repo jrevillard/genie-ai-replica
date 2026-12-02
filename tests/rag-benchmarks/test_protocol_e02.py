@@ -1360,3 +1360,24 @@ def test_e02_m3_b_joins_a_turn_indexed_row_through_the_base_case_id():
     # the gains census agrees on the same rows' class membership
     assert report["gains"]["per_class"]["multi_hop"]["B"]["n_rows"] == 2
     assert report["gains"]["per_class"]["multi_hop"]["B"]["n_answered"] == 1  # the turn row abstains
+
+
+def test_e02_verdict_is_unassessable_when_no_class_gained_even_with_clean_bounds():
+    """The retro's A4 pin: the verdict's final else — bounds applied to C,
+    no bound failure, coverage held, ZERO classes gained — must read
+    `unassessable`, never `supported`. Flipping the gain comparison `> 0`
+    to `>= 0` would classify this exact state as supported; this fixture
+    is the state that mutation would betray."""
+    thresholds = _thresholds(
+        scope="the E02 doc-level surface",
+        metrics={"n_rows_with_source_documents": {"operator": ">=", "threshold": 1}},
+    )
+    c_rows = _c_rows()
+    # c2 (the unanswerable class) is where the default fixture's gain lives
+    # — B abstains, C answers. A cancelled C terminal leaves the class delta
+    # at zero, so NO class gains: the state the final else must classify.
+    c_rows["c2"] = dict(c_rows["c2"], outcome="cancelled")
+    report = _report(thresholds=thresholds, c_rows=c_rows)
+    assert report["verdict"]["classes_with_a_gain"] == []
+    assert report["verdict"]["coverage"]["delta"] >= 0
+    assert report["verdict"]["state"] == "unassessable"

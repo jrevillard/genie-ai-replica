@@ -15,6 +15,7 @@ requires-python = ">=3.11"
 # only; it does not carry the runtime tree (requirements.txt does).
 test = [
     "pytest==9.1.1",
+    "pytest-timeout==2.4.0",
     "httpx==0.28.1",
     "pytestarch==5.1.1",
     "networkx==3.6.1",
@@ -33,6 +34,16 @@ packages = []
 # `tracing`) whether it is started as `pytest tests/` or as
 # `python -m pytest tests/`.
 pythonpath = ["."]
+# A per-test timeout so a wedged defect (an await that never returns —
+# the awaited-persist class) fails one test red instead of hanging the
+# whole CI job. The signal method interrupts the awaited call in the
+# main thread and lets the suite continue; the thread method would end
+# the process (os._exit) after its stack dump. 60 s against the observed
+# slowest test (~1.2 s — the mock-scheduler subprocess boots): ~50x the
+# observed max, generous CI-variance headroom that still bounds a wedge
+# to one clean red minute.
+timeout = 60
+timeout_method = "signal"
 
 [tool.ruff]
 target-version = "py311"

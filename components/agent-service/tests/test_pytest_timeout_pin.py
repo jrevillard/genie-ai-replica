@@ -1,0 +1,104 @@
+# Copyright (C) 2026 International Telecommunication Union (ITU)
+# SPDX-License-Identifier: Apache-2.0
+"""The suite fails a wedged defect RED instead of hanging the CI job.
+
+The awaited-persist defect class wedges ``asyncio.run`` — a gate that
+never opens and a suite that never ends. ``pytest-timeout`` is the
+dependency that turns that wedge into one failed test; the pin proves
+BOTH halves:
+
+- the shipped configuration declares the timeout (and the signal method —
+  SIGALRM interrupts the awaited call in the main thread and lets the
+  suite continue; the thread method would end the process after its
+  stack dump, losing every test after the wedge), and
+- the mechanism actually fires: a never-opened gate awaited under
+  ``asyncio.run`` comes back as a failed test whose timeout reason names
+  the wedged await.
+
+The mechanism half runs the wedge in a SUBPROCESS so the pin itself
+cannot wedge the suite — the subprocess's outer timeout is the second
+line of defence and fails the pin cleanly if the mechanism breaks.
+"""
+
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+COMPONENT_DIR = Path(__file__).resolve().parents[1]
+
+# The wedge, as the awaited-persist defect shapes it: a gate that never
+# opens, awaited under asyncio.run — the run never returns. The file
+# imports nothing from the component (the subprocess runs hermetic, with
+# the tmp path as its cwd, so no component ini or conftest applies).
+WEDGE_TEST = """\
+import asyncio
+
+GATE = None
+
+
+async def the_wedged_await():
+    await GATE.wait()
+
+
+def test_the_wedge_never_returns():
+    global GATE
+    GATE = asyncio.Event()
+    asyncio.run(the_wedged_await())
+"""
+
+
+def _shipped_settings() -> tuple[int, str]:
+    """The timeout and method the shipped pyproject declares."""
+    config = tomllib.loads((COMPONENT_DIR / "pyproject.toml").read_text(encoding="utf-8"))
+    options = config["tool"]["pytest"]["ini_options"]
+    return int(options["timeout"]), options["timeout_method"]
+
+
+def test_the_shipped_config_declares_a_generous_per_test_timeout():
+    """The ini carries the timeout AND the method: the observed slowest
+    test is ~1.2 s (the mock-scheduler subprocess boots), so a 30 s floor
+    is ~25x headroom for CI variance — and a wedge still costs one clean
+    red minute instead of a hung job."""
+    timeout, method = _shipped_settings()
+    assert timeout >= 30
+    assert method == "signal"
+
+
+def test_a_wedged_await_fails_red_naming_the_wait_not_hanging(tmp_path):
+    """The mechanism, live: the wedged subprocess fails (its timeout
+    reason names the wedged await), and it fails WITHIN the pin's own
+    outer bound — a hang here means pytest-timeout did not fire, which
+    is exactly the defect this pin exists to keep red."""
+    timeout, method = _shipped_settings()
+    wedge = tmp_path / "test_wedged_await.py"
+    wedge.write_text(WEDGE_TEST, encoding="utf-8")
+    try:
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                str(wedge),
+                "-p",
+                "no:cacheprovider",
+                "-o",
+                f"timeout={min(timeout, 2)}",
+                "-o",
+                f"timeout_method={method}",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            cwd=str(tmp_path),
+        )
+    except subprocess.TimeoutExpired as expired:
+        raise AssertionError(
+            "the wedged subprocess hit the pin's own outer bound: "
+            "pytest-timeout did not fire (the suite would hang this way)"
+        ) from expired
+    output = result.stdout + result.stderr
+    assert result.returncode != 0
+    assert "Failed: Timeout (" in output
+    assert "test_the_wedge_never_returns" in output
+    assert "the_wedged_await" in output

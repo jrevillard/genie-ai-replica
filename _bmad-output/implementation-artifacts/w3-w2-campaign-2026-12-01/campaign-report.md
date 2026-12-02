@@ -78,3 +78,20 @@ findings ride as refusal evidence.
 - The superseded artifacts (the 11-24 basis, the 11-25 draft limits, the
   21826c59 set, the 4-worker starved pass, the dead-trace anchor report)
   stay as refusal evidence, named in the artifacts that supersede them.
+
+## Cleanup verification (the ghost check, 2026-12-02)
+
+- the agentic path: `deploy/e02-verdict-agent`, `svc/e02-verdict-agent-hl`
+  and `networkpolicy/e02-verdict-agent-egress` deleted;
+- the chatqna deployment restored to its baseline env (the observability
+  flag and the OTLP endpoint removed, rollout green) — the shared stack
+  runs exactly what the chart declares without the campaign's overrides;
+- the run-scoped observability: `otelcol genieai-collector` +
+  `vtsingle vtraces` CRs deleted, the `e2148-chatqna-vt-egress` netpol
+  deleted, the collector/vtsingle pods terminated, the
+  `vtsingle-vtraces` PVC deleted explicitly (the CR delete does not
+  cascade it);
+- every port-forward killed: 18529, 18084, 8099 — zero listeners remain;
+- the ghost check: no collector/vtsingle/agent pods, no run-scoped CRs,
+  no run-scoped PVCs in the namespace. The shared stack carries nothing
+  of this campaign.

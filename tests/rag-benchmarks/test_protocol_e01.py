@@ -1624,11 +1624,12 @@ def test_capture_a_refuses_to_resume_into_another_corpus(tmp_path):
 
 def test_capture_a_refuses_to_resume_from_another_protocol_epoch(tmp_path):
     """Same set, same corpus, different protocol code: the prior rows were
-    produced under another build of the protocol. A non-converged resume
-    would re-stamp them with THIS run's code — the reuse check at the join
-    compares the stamp against the live package, so the rewritten stamp
-    would certify the old rows as one epoch's evidence. The resume refuses
-    instead (epic-4-retro A3)."""
+    produced under another build of the protocol. The resume re-stamps them
+    with THIS run's code on its envelope merge — regardless of pending, so
+    the CONVERGED prior below is the exact reproduction — and the reuse
+    check at the join compares the stamp against the live package, so the
+    rewritten stamp would certify the old rows as one epoch's evidence. The
+    resume refuses instead (epic-4-retro A3)."""
     set_path = _set_file(tmp_path, extra_answerable=("c1", "c2"))
     seam, _ = _seam({"c1": "a1"})
     drivers.run_config_a_capture(set_path, tmp_path / "out", query=seam, corpus_fingerprint=CORPUS)

@@ -866,9 +866,9 @@ def test_legs_refuse_an_empty_corpus_fingerprint(tmp_path, driver):
 def test_leg_refuses_to_resume_from_another_protocol_epoch(tmp_path):
     """Same set, same corpus, different protocol code: the shared stamp check
     refuses the resume — the prior rows were produced under another build of
-    the protocol, and a cross-epoch merge would re-certify them under this
-    one's code (the A1 stamp's provenance is per-epoch, not overwritten;
-    epic-4-retro A3)."""
+    the protocol, and the envelope merge would re-certify them under this
+    one's code regardless of pending, so the CONVERGED prior below is the
+    exact reproduction (epic-4-retro A3)."""
     set_path = _b_set(tmp_path, ("c1", "c2"))
     drivers.run_config_b(set_path, tmp_path / "out", transport=FakeBTransport(), corpus_fingerprint=CORPUS)
     rows_path = tmp_path / "out" / "config-b.rows.json"

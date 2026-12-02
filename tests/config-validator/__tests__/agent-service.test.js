@@ -833,7 +833,7 @@ describe('the admission lane knobs are declared in the deployment surface', () =
     for (const [name, value] of laneKnobs) {
       const snake = name.toLowerCase();
       const literal = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      if (!new RegExp(`^\\s*- ${name}=\\$\\{${name}:-${literal}\\}$`, 'm').test(agentEnvRows)) {
+      if (!new RegExp(`^\\s*- ${name}=\\$\\{${name}:-${literal}\\}\\s*(?:#.*)?$`, 'm').test(agentEnvRows)) {
         problems.push(`compose: the agent-service block does not pass ${name} with the default ${value}`);
       }
       const documented = envDocumented.find((entry) => entry.name === name);
@@ -850,7 +850,7 @@ describe('the admission lane knobs are declared in the deployment surface', () =
       } else if (emitted.default !== value) {
         problems.push(`env.j2: ${name} renders ${emitted.default}, the code default is ${value}`);
       }
-      if (!new RegExp(`^${snake}: "${literal}"$`, 'm').test(groupVars)) {
+      if (!new RegExp(`^${snake}: "${literal}"\\s*(?:#.*)?$`, 'm').test(groupVars)) {
         problems.push(`group_vars: ${snake} is not declared with the default ${value}`);
       }
     }

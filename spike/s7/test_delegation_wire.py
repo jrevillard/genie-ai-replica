@@ -22,8 +22,6 @@ for entry in (str(SERVICE_ROOT), str(SERVICE_ROOT / "tests")):
         sys.path.insert(0, entry)
 
 import deep_agents_driver  # noqa: E402
-from capabilities.contract import AuthorizedRepo  # noqa: E402
-from capabilities.model import ModelTurn, ToolCallRequest  # noqa: E402
 from conftest import (  # noqa: E402
     AgentFakePort,
     ScriptedLoopModel,
@@ -33,6 +31,8 @@ from conftest import (  # noqa: E402
 )
 
 from agent.loop import AgentLoop  # noqa: E402
+from capabilities.contract import AuthorizedRepo  # noqa: E402
+from capabilities.model import ModelTurn, ToolCallRequest  # noqa: E402
 
 AUTHORIZED_REPOS = (AuthorizedRepo(repo_id="r-1", graph_name="G"),)
 WORKER = {

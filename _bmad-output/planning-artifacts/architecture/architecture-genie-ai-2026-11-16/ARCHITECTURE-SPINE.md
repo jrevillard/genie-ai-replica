@@ -7,7 +7,7 @@ paradigm: 'hexagonal (ports & adapters) behind a protocol-owning edge'
 scope: 'The agentic request path: one governed document-QA agent (SC-01) over a GENIE-owned document capability contract, its OPEA-free implementation, chat integration, activation/rollback, and the evaluation configurations. The legacy OPEA RAG path is out of scope and stays unchanged.'
 status: final
 created: '2026-11-16'
-updated: '2026-11-17'
+updated: '2026-12-02'
 binds: [FG-1, FG-2, FG-3, FG-4, FG-5, SC-01]
 sources:
   - _bmad-output/planning-artifacts/prds/prd-genie-ai-2026-11-16/prd.md
@@ -458,6 +458,15 @@ Deployment shape (both venues: Swarm compose and k3s chart):
   healthcheck (Python urllib pattern), `cap_drop`/`no-new-privileges`,
   replicas gated by the activation flag; placement with the genieai (non-GPU)
   pool.
+- The CHART's rendering of that shape (chart 0.2.190): the same invariants
+  (internal-only port 8010, the readiness/liveness probes, the
+  `cap_drop`/`no-new-privileges` identity, the activation-gated replicas)
+  and the compose-only clauses dropped — the chart has no `genieai_network`
+  (the Service replaces it), no fluentd anchor (the collector carries the
+  logs) and no node-pool placement (the chart's app tier is not placed on
+  labelled pools). One switch drives the whole tier on both venues
+  (`AGENT_ENABLED` in Compose, `agent.enabled` in the chart) and the BFF's
+  routing row is DERIVED from it, so neither venue can be half-activated.
 - No new host ports, no new external providers, no new stores. GPU services
   (vLLM, TEI) shared and unchanged.
 

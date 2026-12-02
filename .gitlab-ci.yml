@@ -5141,6 +5141,12 @@ chart:lint:
     # the compose image. They must stay byte-identical or the two
     # delivery paths deploy different realms.
     - cmp -s charts/genieai-assets/files/genie-realm.yaml configs/keycloak/genie-realm.yaml || { echo "realm file drift between the chart copy and the compose copy - update both"; exit 1; }
+    # The agent tool catalog is duplicated for the same reason: the chart's
+    # agent-service mounts it from the assets chart (the ConfigMap the
+    # agent pod reads at assembly), the Compose service mounts it from the
+    # repo tree. The two must stay byte-identical or the two deployment
+    # surfaces decide what a run may call differently.
+    - cmp -s charts/genieai-assets/files/agent-tool-catalog.json configs/agent/tool-catalog.json || { echo "tool catalog drift between the chart copy and the compose copy - update both"; exit 1; }
     # Same contract for the Keycloak theme tarball, content-compared:
     # regenerate to a temp file and hash the member listing + the
     # concatenated member contents. Byte-comparing the .tgz itself would
@@ -5188,10 +5194,15 @@ chart:lint:
     # opea.enabled / observability.metrics / traces / grafana are all OFF,
     # so ~half the templates never render and a typo in any of them
     # merges green. This is the gate that catches the class of defect the
-    # base render cannot see.
+    # base render cannot see. The agent tier is switched ON here for the
+    # same reason: the agent-service template renders only when the tier
+    # is enabled, and the NetworkPolicy cross-check below reads the
+    # agent's flows out of this render (the doc-repo ingress peer, the
+    # model peers, the backend's pre-wired egress row).
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       $(cat charts/ci/render-full-flags)
+      --set agent.enabled=true
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       > /tmp/rendered-full.yaml
     # Production topology render. The GPU node host is the SAME in every
@@ -5224,11 +5235,16 @@ chart:lint:
       > /tmp/rendered-prod.yaml
     # Same render with the in-cluster GPU tier: every orchestrator's
     # endpoint, model Deployment, NetworkPolicy port and model-cache PVC
-    # differs between the two modes.
+    # differs between the two modes. The agent tier is ON here too: its
+    # egress rules read the model endpoints, so the in-cluster mode is
+    # the surface where the agent's model peers are rendered as pod
+    # selectors — a render that exercises the agent only against a
+    # remote GPU node never covers those four rules.
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       $(cat charts/ci/render-full-flags)
       --set opea.gpu.mode=in-cluster
+      --set agent.enabled=true
       > /tmp/rendered-incluster.yaml
     # The tool-calling pin on the in-cluster vLLM: asserted
     # STRUCTURALLY on the parsed Deployment args, mirroring the
@@ -5261,19 +5277,19 @@ chart:lint:
     # environment variables, not image tags.
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
-      --set opea.enabled=true --set okf.enabled=true
+      --set opea.enabled=true --set okf.enabled=true --set agent.enabled=true
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       --set imageTag=v2.1.0
       > /tmp/rendered-tag-global.yaml
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
-      --set opea.enabled=true --set okf.enabled=true
+      --set opea.enabled=true --set okf.enabled=true --set agent.enabled=true
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       --set imageTag=v2.1.0 --set opea.imageTagSuffix=-slim
       > /tmp/rendered-tag-variant.yaml
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
-      --set opea.enabled=true --set okf.enabled=true
+      --set opea.enabled=true --set okf.enabled=true --set agent.enabled=true
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       --set imageTag=v2.1.0 --set opea.imageTagSuffix=-slim
       --set services.backend.image.tag=v1.9.8
@@ -5286,7 +5302,7 @@ chart:lint:
       > /tmp/rendered-tag-pinned.yaml
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
-      --set opea.enabled=true --set okf.enabled=true
+      --set opea.enabled=true --set okf.enabled=true --set agent.enabled=true
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       --set imageTag=main --set opea.imageTagSuffix=-slim
       > /tmp/rendered-tag-mutable.yaml
@@ -5310,6 +5326,13 @@ chart:lint:
     # kind CNIs store the objects and drop them, so a laptop cluster looks
     # healthy while carrying a broken egress graph).
     - python3 scripts/ci/networkpolicy-crosscheck.py /tmp/rendered.yaml /tmp/rendered-full.yaml /tmp/rendered-prod.yaml /tmp/rendered-incluster.yaml
+    # The agent tier's own contract (scripts/ci/chart-agent-tier-check.py):
+    # the tier renders whole when it is on, renders nothing when it is off,
+    # and ONE switch drives both the workload and the backend's routing
+    # row. The half-activated deployment — the agent running while the
+    # BFF still answers with the legacy leg, or the reverse — is what the
+    # activation flag exists to prevent, and no other gate reads it.
+    - python3 scripts/ci/chart-agent-tier-check.py /tmp/rendered.yaml /tmp/rendered-full.yaml
     # The schema types every boolean leaf of values.yaml so a wrongly-typed
     # knob fails with the operator's path instead of "wrong type for value;
     # expected bool". This check keeps the two lists from drifting.
@@ -5384,6 +5407,7 @@ chart:lint:
         - scripts/**/*
         - configs/keycloak/**/*
         - configs/grafana/**/*
+        - configs/agent/**/*
         - .gitlab-ci.yml
     - if: '$CI_COMMIT_BRANCH'
       changes:
@@ -5391,6 +5415,7 @@ chart:lint:
         - scripts/**/*
         - configs/keycloak/**/*
         - configs/grafana/**/*
+        - configs/agent/**/*
         - .gitlab-ci.yml
 
 # Chart contract gate — proves the CHART-RENDERED observability config,
@@ -5432,8 +5457,14 @@ chart:contract:
     - install -m 0755 /tmp/linux-amd64/helm /usr/local/bin/helm
     - helm dependency update charts/genieai-umbrella
   script:
+    # The agent tier is ON in this render: the agent is an app workload
+    # that exports over OTLP like the others, so the assertion below
+    # must cover it — a workload whose SDK points at a Service that does
+    # not exist still renders green.
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
+      --set agent.enabled=true
+      --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       > /tmp/rendered.yaml
     # Extract the gateway OpenTelemetryCollector's inline config map and
     # swap the in-cluster VL endpoint for the smoke's container placeholder.
@@ -5475,7 +5506,10 @@ chart:contract:
 
       EXPECTED = 'http://genieai-collector-collector.genieai.svc.cluster.local:4318'
       # Deployments the chart owns and whose SDK exports over OTLP.
-      APPS = ('backend', 'documentrepository', 'frontend')
+      # The agent is one of them (the tier is rendered ON in this job's
+      # render): its SDK exports over OTLP like the others, so the same
+      # assertion covers it.
+      APPS = ('backend', 'documentrepository', 'frontend', 'agentservice')
 
       found = {}
       for doc in yaml.safe_load_all(open('/tmp/rendered.yaml')):
@@ -5629,16 +5663,20 @@ chart:parity:
   script:
     # The OPEA tier must be ON: the gate compares the AI services too, and
     # they only exist when the tier is enabled. A GPU node host is needed
-    # because the external mode refuses to render without one.
+    # because the external mode refuses to render without one. The agent
+    # tier is ON for the same reason: the chart renders the agent-service
+    # only when the tier is switched on, and an unrendered tier is not
+    # compared at all.
     - >
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       --set opea.enabled=true
       --set okf.enabled=true
+      --set agent.enabled=true
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       > /tmp/rendered.yaml
-    # --min-compared is the floor on variables actually compared (327 —
-    # the number the gate compares TODAY, with the OPEA and OKF tiers
-    # switched on; secretProvided, mayDiffer and
+    # --min-compared is the floor on variables actually compared (404 —
+    # the number the gate compares TODAY, with the OPEA, OKF and agent
+    # tiers switched on; secretProvided, mayDiffer and
     # codeDefault rows are excluded from the count, so growing ANY of
     # those categories drops the number and trips the floor instead of
     # quietly greening the gate). The floor equals the count, not one
@@ -5659,7 +5697,26 @@ chart:parity:
     # four mayDiffer rows. Eight reclassifications, eight fewer
     # variables in the compared set (the 325 above was the previous
     # FLOOR, not the count it was measured against).
-    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=327
+    # The agent tier took it 327 → 396: the agent-service became a
+    # PAIRED service (it was unpaired while the chart carried no agent
+    # workload), so its rows are compared for the first time, and the
+    # backend's five AGENT_* rows left composeOnly — four of them now
+    # compare equal on both surfaces (the chart renders the same
+    # values), the fifth (AGENT_ENABLED) follows the tier's switch and
+    # is a mayDiffer row. (One row fewer than the 397 measured before
+    # the fixes: the agent's OTEL_EXPORTER_OTLP_ENDPOINT row was counted
+    # as a GAP — "absent from the chart" counts as compared — while it
+    # now compares as a mayDiffer row, which the count excludes.)
+    # The correction pass moved it 396 → 397: the admission-lane rows
+    # (AGENT_LANE_SLOTS, AGENT_LANE_LOCK_PATH) became RENDERED rows
+    # (they compare equal and count), while the agent's
+    # TRANSLATION_SERVICE_HOST_IP became a mayDiffer row (the chart's
+    # in-cluster translation Service name) and left the count.
+    # The rebase onto the memory port (!1202) moved it 397 → 404: the
+    # seven AGENT_MEMORY_* rows the merged Compose block carries are
+    # RENDERED by the chart now (the shipped defaults, dark until
+    # AGENT_MEMORY_ENABLED=1), so they compare equal and count.
+    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=404
   rules:
     # The gate verifies its `notRead` claims against the APPLICATION
     # source: a commit under components/ or genie-ai-overlay/ that starts

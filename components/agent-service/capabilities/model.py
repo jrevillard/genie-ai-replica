@@ -119,7 +119,9 @@ class ModelTransport(Protocol):
 
     The client names this Protocol, never a transport library — the
     production transport is the httpx adapter, and the tests answer it with
-    a fake.
+    a fake. The body is ``None`` when the payload did not decode: a
+    gateway's HTML error page must reach the client as its STATUS, not as
+    a decode crash that takes the status with it.
     """
 
     async def get_json(self, url: str, headers: dict, timeout_s: float) -> tuple[int, Any]: ...

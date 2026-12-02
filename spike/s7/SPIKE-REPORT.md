@@ -94,6 +94,28 @@ a spans-capturing tracer — **the venue round's fixtures**. Killing one of
 the belt-and-suspenders gate calls survives by design: its twin carries
 the behavior, and the parity scenarios pin the BEHAVIOR.
 
+## The parity roadmap — the operator's directive (2026-12-02)
+
+The architecture must match Deep Agents' capability set, integrated
+cleanly into the core contract — "play in the same league". The
+capability grid, each row with its clean-integration path:
+
+| Deep-agents capability | Core state | Clean integration path | Size |
+|---|---|---|---|
+| Virtual filesystem (`ls`/`read_file`/`write_file`/`edit_file`/`delete`/`glob`/`grep`, StateBackend) | none | register the fs surface IN the core `ToolRegistry` — definitions + executors delegating to the backend; budget/approval/events come free | story |
+| Permissions (`interrupt_on`) | DONE | already integrated: registry approval facts → pre-execution pause (this spike, venue-green) | done |
+| Provider/harness profiles (`register_harness_profile`) | DONE | the S7a runtime registry (`AGENT_RUNTIME_ID`, fail-closed boot) is the same shape | done |
+| Memory middleware | MemoryStore exists (recall/write, budgeted) | align the memory leg's surface with deep-agents' semantics where a scenario needs it | small |
+| Summarization middleware (auto context compaction) | `run_compacted` exists on the BFF side | align the compaction trigger/thresholds with the harness's; the envelope stays the core's | small |
+| Skills | none | a registry-registered tool family with a skills catalog file (the tool catalog pattern already exists) | story |
+| Sub-agent delegation (`task`, `SubAgentMiddleware`) | none | THE league entry: (a) a sub-step event channel in the runtime port (the wire reports child progress), (b) child tools execute through the core dispatcher (governance inherited), (c) an in-child approval decision. Needs LangChain callback instrumentation on the deep-agents side. | the real work |
+
+Order: filesystem first (governance comes free, proves the pattern),
+then the sub-step event channel (a port extension, contract-sized),
+then governed delegation. Compaction/memory alignment rides along.
+The end state: deep-agents mounts on the port WITH its full surface
+governed — same league, same rules.
+
 ## What remains before declaring the migration finished
 
 - **Venue round (row 8)**: the tool-calling matrix against the REAL

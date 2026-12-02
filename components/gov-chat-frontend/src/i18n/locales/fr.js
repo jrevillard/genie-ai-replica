@@ -2275,6 +2275,32 @@ export default {
       }
     },
     dashboard: {
+      /* #2257 wave 1 — the tip vocabulary: every dashboard term carries its explanation. */
+      tipTitle:
+        'Tous les référentiels de connaissance curés au même endroit. Chaque carte se trouve dans une colonne de cycle de vie — la colonne indique si le référentiel peut déjà servir des réponses.',
+      tipLifecycle:
+        'L’étape suivante du cycle de vie de ce référentiel : soumettre pour review, approuver, publier (crée une version), ingérer (le fait répondre aux questions) ou retirer (arrête la desserte).',
+      tipTestingLab:
+        'Vérifie si les questions du chat sont routées vers ce référentiel et si son contenu peut y répondre — à lancer avant la remise.',
+      tipVersions:
+        'Chaque capture figée de ce référentiel, avec son paquet zip et l’indication si elle a atteint l’index de recherche.',
+      tipExport:
+        'Télécharge le référentiel sous forme d’archive zip (sujets, structure, métadonnées) pour sauvegarde ou transfert vers un autre système.',
+      tipUnpublish:
+        'Renvoie un référentiel publié en review pour corrections. Il cesse d’être publié ; le zip et l’historique des versions sont conservés.',
+      tipReingest: 'Réindexe uniquement les sujets qui ont échoué ; les sujets déjà consultables ne sont pas touchés.',
+      laneTip: {
+        draft:
+          'Les nouveaux référentiels arrivent ici pendant la conversion de leurs fichiers sources en sujets. Chaque carte montre son anneau de santé (score de propreté 0–100), son nombre de sujets et ses jetons de progression. Une fois la construction finie, la carte passe en review.',
+        in_review:
+          'En attente d’un relecteur. Approuver, puis publier crée une version figée des sujets. Rien ne sert des réponses depuis cette colonne.',
+        published:
+          'Une version est créée et son zip stocké, mais elle ne répond pas encore aux questions. L’ingestion la déplace vers la colonne Ingesté.',
+        ingested:
+          'En direct : les réponses du chat lisent et citent ce référentiel. Un jeton re-draining actualise son index de recherche ; un jeton rouge ingestion échouée signifie que certains sujets ne sont pas encore citables — ré-ingérer les échoués ne reprend qu’eux.',
+        retracted:
+          'Hors service volontairement — aucune question ne l’atteint. L’historique et le zip sont conservés ; soumettre pour review relance le cycle.'
+      },
       health: {
         ariaNone: 'Aucune métrique',
         aria: 'Santé : {pct} pour cent, {n} concepts'

@@ -3178,6 +3178,32 @@ export default {
       paneLabel: 'View pane'
     },
     dashboard: {
+      /* #2257 wave 1 — the tip vocabulary: every dashboard term carries its explanation. */
+      tipTitle:
+        'Every curated knowledge repository in one place. Each card sits in a lifecycle lane — the lane tells you whether the repository can serve answers yet.',
+      tipLifecycle:
+        'The next lifecycle step for this repository: Submit for review, Approve, Publish (mints a version), Ingest (makes it serve answers) or Retract (stops serving).',
+      tipTestingLab:
+        'Tests whether chat questions route to this repository and whether its content can answer them — run it before hand-off.',
+      tipVersions:
+        'Every frozen snapshot of this repository, with its zip package and whether it reached the search index.',
+      tipExport:
+        'Downloads the repository as a zip bundle (topics, structure, metadata) for backup or moving to another system.',
+      tipUnpublish:
+        'Returns a published repository to In review for fixes. It stops being published; the zip and version history are kept.',
+      tipReingest: 'Retries indexing for only the topics that failed; already-searchable topics are untouched.',
+      laneTip: {
+        draft:
+          'New repositories land here while their source files are converted into topics. Each card shows its health ring (a 0–100 tidiness score), its topic count and progress chips. When building finishes, the card moves to In review.',
+        in_review:
+          'Waiting for a reviewer. Approve, then Publish mints a frozen version of the topics. Nothing serves to answers from this lane.',
+        published:
+          'A version is minted and its zip stored, but it does not answer queries yet. Ingest moves it to the Ingested lane.',
+        ingested:
+          'Live: chat answers read and cite this repository. A Re-draining chip refreshes its search index; a red Ingest failed chip means some topics are not citable yet — Re-ingest failed retries only those.',
+        retracted:
+          'Out of service on purpose — no query reaches it. History and the zip are kept; Submit for review starts the loop again.'
+      },
       health: {
         ariaNone: 'No metrics',
         aria: 'Health: {pct} percent, {n} concepts'

@@ -217,7 +217,11 @@ async function runAnalysis(job, repo_id) {
     });
     job.progress = { phase: 'analyze', done: rows.length, total: rows.length };
     await yieldNow();
-    const analysis = withSpan('okf.dedup.analyze', async () => groupDuplicates(rows));
+    // AWAIT the wrapper: withSpan (which wraps an async fn) returns a promise —
+    // reading .groups off it un-awaited built the envelope from undefined and the
+    // done-log threw "Cannot read properties of undefined (reading 'length')":
+    // every uncached analysis died (live finding 2026-12-02, #2263).
+    const analysis = await withSpan('okf.dedup.analyze', async () => groupDuplicates(rows));
     const result = {
       repo_id,
       version,

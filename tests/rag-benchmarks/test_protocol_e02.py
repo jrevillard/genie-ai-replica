@@ -111,8 +111,8 @@ def _thresholds(
     }
     if enforcement is not None:
         entry["enforcement"] = enforcement
-        if enforced_by is not None:
-            entry["enforced_by"] = enforced_by
+    if enforced_by is not None:
+        entry["enforced_by"] = enforced_by
     return {
         "artifact": "evaluation-thresholds",
         "signed": True,
@@ -440,6 +440,23 @@ def test_e02_report_refuses_an_external_annotation_with_no_enforcing_surface():
     assert threshold["status"] == "uninterpretable"
     assert "without an enforced_by" in threshold["reason"]
     assert threshold["bounds"] == []
+
+
+def test_e02_report_never_applies_a_bound_with_an_orphan_enforcing_surface():
+    """The loader's first annotation rule, mirrored: an enforced_by with no
+    enforcement annotation never rides alone — and never reaches mechanical
+    application on a surface that carries the metric."""
+    thresholds = _thresholds(
+        scope="the E02 doc-level surface",
+        metrics={"n_rows_with_source_documents": {"operator": ">=", "threshold": 1}},
+        enforced_by="a surface named without the annotation it names",
+    )
+    report = _report(thresholds=thresholds)
+    for leg in ("B", "C"):
+        threshold = report["dimensions"]["M-1"][leg]["threshold"]
+        assert threshold["status"] == "uninterpretable"
+        assert "never rides alone" in threshold["reason"]
+        assert threshold["bounds"] == []
 
 
 def test_e02_report_publishes_the_same_cost_shape_on_both_legs():

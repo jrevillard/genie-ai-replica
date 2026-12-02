@@ -866,10 +866,23 @@ def _apply_threshold(thresholds: dict | None, code: str, surface: dict, config: 
     # bound; today's not_measurable outcome coincided only because no
     # mechanical surface carried the metric. The E02 CLI consumes the
     # artifact JSON without re-running the registry's validation, so the
-    # reader mirrors the loader's contract fail-closed: an unknown vocabulary
-    # and an external annotation whose surface is unnamed are both recorded,
-    # never mechanically applied on an unreadable annotation.
+    # reader mirrors the loader's annotation contract fail-closed — the three
+    # rules of thresholds.py's validation, each refusing mechanical
+    # application of an unreadable annotation:
+    #   1. an enforced_by with no enforcement annotation (it never rides alone);
+    #   2. an unknown enforcement vocabulary;
+    #   3. an external annotation whose enforcing surface is unnamed.
     enforcement = entry.get("enforcement")
+    if entry.get("enforced_by") is not None and enforcement is None:
+        return {
+            "status": THRESHOLD_UNINTERPRETABLE,
+            "scope": scope,
+            "reason": (
+                f"the signed entry for {code} carries an enforced_by but no enforcement"
+                " annotation — the enforcing surface names an enforcement, it never rides alone"
+            ),
+            "bounds": [],
+        }
     if enforcement is not None and enforcement != ENFORCEMENT_EXTERNAL:
         return {
             "status": THRESHOLD_UNINTERPRETABLE,

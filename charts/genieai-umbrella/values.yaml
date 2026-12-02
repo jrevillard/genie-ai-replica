@@ -1226,6 +1226,46 @@ okf:
   ragasCacheSize: "5Gi"
   ragasCacheStorageClassName: ""  # "" = inherit pluggable.storageClassName ("" itself = cluster default)
 
+# The agentic tier — the governed document-QA agent (the agent-service).
+# Dark by default, the same posture the OKF tier ships: the workload
+# renders only when the tier is switched on, and the BFF's routing seam
+# stays on the legacy leg while it is off.
+#
+# ONE knob activates the tier on this surface (`agent.enabled`), the same
+# rule the Compose surface follows with AGENT_ENABLED: the flag decides
+# BOTH whether the agent workload runs and whether the backend routes the
+# agentic branch to it (AD-9). Two knobs for one activation is the
+# half-activated deployment that decision forbids — the backend's
+# AGENT_ENABLED row is DERIVED from this one, never a second switch.
+agent:
+  enabled: false
+  server:
+    # The image this service runs. The tag is the chart's global
+    # `imageTag` (one line to bump the whole stack); a literal tag here
+    # pins this one image.
+    image: { repository: genie-ai-agent-server, tag: "" }
+    # The port the agent service listens on — the documented compose
+    # port (8010). The backend's NetworkPolicy egress row admits this
+    # port by name (the row was pre-wired; this workload makes it live).
+    port: 8010
+    # The agent service is SINGLE-REPLICA by contract: its admission
+    # lane is a flock slot pool INSIDE the container (the compose
+    # contract, the same idiom the dataprep uses), so a second replica
+    # would double the concurrency the pool exists to bound. Pinned, not
+    # inherited from the cluster profile.
+    replicas: 1
+    # The image's runtime user is `agentsvc` (uid 10001) — the same
+    # non-root identity the Compose service runs as.
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 10001
+      allowPrivilegeEscalation: false
+      capabilities: { drop: ["ALL"] }
+    resources: { requests: { cpu: 200m, memory: 512Mi }, limits: { cpu: 2, memory: 2Gi } }
+    # opea-style env override map — rows here win over the template's
+    # derived rows of the same name.
+    env: {}
+
 # OPEA AI/ML tier. Disabled by default; enabling renders the six
 # OPEA services (chatqna, retriever, dataprep, reranker, embedding,
 # translation). The per-service templates carry the defaults for

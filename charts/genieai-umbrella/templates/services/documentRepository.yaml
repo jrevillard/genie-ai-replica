@@ -214,6 +214,20 @@ spec:
       ports:
         - protocol: TCP
           port: {{ $servicesDocumentRepository.port | default 3001 }}
+  {{- if eq true (index (.Values.agent | default dict) "enabled") }}
+  # The agent service (AGENT_DOCREPO_URL): the agentic run leg resolves a
+  # legacy file id to the document's own record (its name, its labels)
+  # through the doc-repo. Peer half of the agent tier's egress rule - one
+  # without the other passes every render gate and silently drops the
+  # traffic.
+    - from:
+        - podSelector:
+            matchLabels:
+              genieai.io/component: agent-service
+      ports:
+        - protocol: TCP
+          port: {{ $servicesDocumentRepository.port | default 3001 }}
+  {{- end }}
   {{- if eq true (index (.Values.okf | default dict) "enabled") }}
   # The OKF server (DOCUMENT_REPOSITORY_URL, app default
   # http://document-repository:3001): its ingest worker POSTs bundles

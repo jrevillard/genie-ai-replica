@@ -32,8 +32,10 @@ The refusal is typed (:class:`GateRefusal`) with a machine-readable ``reason``:
   order DOES discriminate, the newest signature binds and the lineage
   records the choice (``thresholds_binding``: how many matched, the stated
   order, the digests passed over);
-* ``thresholds_malformed`` — a matching file's signature date is not an
-  ISO date, so the binding order could silently compare strings.
+* ``thresholds_malformed`` — a matching file's signature date is not a
+  canonical ISO date (YYYY-MM-DD), so the binding order could silently
+  compare strings (an unpadded or compact ISO spelling orders by string,
+  not by date).
 
 The gate verifies presence, integrity and lineage. It never reads the
 thresholds' numbers and never invents defaults — the numbers are the

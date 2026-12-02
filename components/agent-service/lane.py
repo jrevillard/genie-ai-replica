@@ -45,8 +45,11 @@ logger = logging.getLogger(__name__)
 
 def _unusable_path_error(path: str, exc: OSError) -> LaneConfigError:
     """The typed config error for one unusable slot path: names the path and
-    the errno, chains the OS error as the cause."""
-    return LaneConfigError(f"the admission lane lock path is unusable: {path}: [Errno {exc.errno}] {exc.strerror}")
+    the errno, chains the OS error as the cause. The reason falls back to
+    ``os.strerror`` when the OS error carries none — the operator-facing
+    message never reads “None” where the cause should be."""
+    reason = exc.strerror or os.strerror(exc.errno)
+    return LaneConfigError(f"the admission lane lock path is unusable: {path}: [Errno {exc.errno}] {reason}")
 
 
 class _SlotClaim:
@@ -145,8 +148,11 @@ class AdmissionLane:
             return lock_file
         except OSError as exc:
             lock_file.close()
-            if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
-                # The one genuine contention signal: the slot is HELD.
+            if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EINTR):
+                # EWOULDBLOCK/EAGAIN: the one genuine contention signal — the
+                # slot is HELD. EINTR: a signal interrupted the call, a
+                # transient artifact, not a path defect — the busy answer
+                # makes the refused run retry and self-correct (#2278 review).
                 return None
             raise _unusable_path_error(path, exc) from exc
         except BaseException:

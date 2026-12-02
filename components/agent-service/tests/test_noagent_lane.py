@@ -244,6 +244,49 @@ def test_a_flock_refusal_that_is_not_contention_is_a_config_error(lane_dir, monk
     asyncio.run(scenario())
 
 
+def test_a_flock_interrupt_is_a_busy_answer_not_a_config_error(lane_dir, monkeypatch):
+    """EINTR is a transient signal-delivery artifact, not a path defect
+    (#2278 review): the interrupted attempt answers the busy signal — the
+    refused run retries after Retry-After and self-corrects — never the
+    configuration error."""
+    import fcntl
+
+    def interrupted(fd, flags):
+        raise OSError(errno.EINTR, "Interrupted system call")
+
+    monkeypatch.setattr(fcntl, "flock", interrupted)
+    lane = AdmissionLane(1, lane_dir)
+
+    async def scenario():
+        with pytest.raises(LaneBusyError):
+            async with lane.acquire():
+                pass  # never reached
+
+    asyncio.run(scenario())
+
+
+def test_a_config_error_message_never_carries_a_none_reason(lane_dir, monkeypatch):
+    """An OSError whose strerror the C library did not map (None) must not
+    put a literal “None” in the operator-facing message (#2278 review): the
+    fallback names the errno through os.strerror instead."""
+    import fcntl
+
+    def refuse(fd, flags):
+        raise OSError(errno.ENOLCK, None)
+
+    monkeypatch.setattr(fcntl, "flock", refuse)
+    lane = AdmissionLane(1, lane_dir)
+
+    async def scenario():
+        with pytest.raises(LaneConfigError) as excinfo:
+            async with lane.acquire():
+                pass  # never reached
+        assert "None" not in str(excinfo.value)
+        assert os.strerror(errno.ENOLCK) in str(excinfo.value)
+
+    asyncio.run(scenario())
+
+
 def test_lane_rejects_a_zero_slot_configuration():
     with pytest.raises(ValueError):
         AdmissionLane(0, "/tmp/whatever")

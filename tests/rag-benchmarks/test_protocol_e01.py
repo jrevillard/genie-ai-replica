@@ -1622,6 +1622,29 @@ def test_capture_a_refuses_to_resume_into_another_corpus(tmp_path):
     assert "corpus" in str(failed.value)
 
 
+def test_capture_a_refuses_to_resume_from_another_protocol_epoch(tmp_path):
+    """Same set, same corpus, different protocol code: the prior rows were
+    produced under another build of the protocol. The resume re-stamps them
+    with THIS run's code on its envelope merge — regardless of pending, so
+    the CONVERGED prior below is the exact reproduction — and the reuse
+    check at the join compares the stamp against the live package, so the
+    rewritten stamp would certify the old rows as one epoch's evidence. The
+    resume refuses instead (epic-4-retro A3)."""
+    set_path = _set_file(tmp_path, extra_answerable=("c1", "c2"))
+    seam, _ = _seam({"c1": "a1"})
+    drivers.run_config_a_capture(set_path, tmp_path / "out", query=seam, corpus_fingerprint=CORPUS)
+    rows_path = tmp_path / "out" / "config-a.captured.json"
+    data = json.loads(rows_path.read_text(encoding="utf-8"))
+    data["capture"]["protocol_code_sha256"] = "e" * 64
+    rows_path.write_text(json.dumps(data), encoding="utf-8")
+    # The narrow expectation: a KeyError crash would carry the field name in
+    # its str() and false-pass the substring below — only the typed refusal
+    # counts.
+    with pytest.raises(drivers.DriverError) as failed:
+        drivers.run_config_a_capture(set_path, tmp_path / "out", query=seam, corpus_fingerprint=CORPUS)
+    assert "protocol_code_sha256" in str(failed.value)
+
+
 def test_capture_a_refuses_to_resume_into_an_unstamped_rows_file(tmp_path):
     """A rows file that carries cases but no stamp has no provenance to resume
     under — the resume refuses instead of certifying a new set's digest over

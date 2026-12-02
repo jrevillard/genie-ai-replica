@@ -27,6 +27,7 @@ import asyncio
 import json
 from typing import Any
 
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
@@ -36,6 +37,7 @@ from pydantic import PrivateAttr, create_model
 import tracing  # the core's tracing facade — the loop imports it the same way
 from agent.cancellation import run_cancellable
 from agent.dispatcher import dispatch_measured
+from agent.events import MESSAGE_TRUNCATION, EventKind, step_finished_payload, step_started_payload
 from agent.loop import AgentLoop
 from agent.registry import ApprovalRequired
 from agent.runtime import OUTCOME_ERROR, RunInputs
@@ -205,13 +207,106 @@ def _history_from_inputs(inputs: RunInputs) -> list[BaseMessage]:
     return history
 
 
+class _SubstepCallback(BaseCallbackHandler):
+    """LangChain's callback protocol over the run's emitter: the graph
+    hierarchy reconstructed from the run events, every model turn that
+    runs INSIDE a delegated sub-graph reported as a step event carrying
+    the attribution — the wire reports child progress through the same
+    vocabulary the pipeline runner uses, and the top-level turns stay
+    attribution-free (the frozen surface).
+
+    The reconstruction: every chain run's depth = its parent's + 1 (the
+    root graph is depth 0, its nodes depth 1, a delegated sub-graph depth
+    2); a chat-model run whose parent chain sits at depth >= 2 is the
+    sub-graph's turn. The owner is the NAME of the depth-2 chain on the
+    model's ancestry — the sub-graph's own name ('worker', for a task
+    delegated to the worker sub-agent).
+    """
+
+    def __init__(self, emitter):
+        self._emitter = emitter
+        self._depths: dict = {}  # run_id → chain depth (root = 0)
+        self._names: dict = {}  # run_id → the chain's own name
+        self._parents: dict = {}  # run_id → parent run_id
+        self._open: dict = {}  # model run_id → (owner, depth)
+
+    def _ancestor_owner(self, parent_run_id):
+        """The name of the depth-2 chain on this run's ancestry — the
+        sub-graph the model turn belongs to."""
+        cursor = parent_run_id
+        seen = 0
+        while cursor is not None and cursor in self._depths and seen < 64:
+            if self._depths[cursor] == 2:
+                return self._names.get(cursor, "subgraph")
+            cursor = self._parents.get(cursor)
+            seen += 1
+        return "subgraph"
+
+    def on_chain_start(self, serialized, inputs, *, run_id, parent_run_id=None, name=None, **kwargs):
+        # The ROOT graph is depth 0 (no parent). A chain whose parent run
+        # is unknown to this handler is a NEW top-level graph: its parent
+        # is a TOOL run (a delegated sub-graph launches from the task
+        # tool's execution — the tool's own run never reaches
+        # on_chain_start), so the chain enters at depth 1 and its
+        # machinery counts from 2.
+        parent_depth = self._depths.get(parent_run_id, 1) if parent_run_id is not None else -1
+        self._depths[run_id] = parent_depth + 1
+        self._names[run_id] = name
+        self._parents[run_id] = parent_run_id
+
+    def on_chat_model_start(self, serialized, messages, *, run_id, parent_run_id=None, **kwargs):
+        chain_depth = self._depths.get(parent_run_id, 1) if parent_run_id is not None else 1
+        if chain_depth >= 2:
+            # The WIRE depth counts graph nesting: 1 = the first delegated
+            # sub-graph (the root's own nodes are top-level and carry no
+            # attribution — chain depth 1 stays silent).
+            wire_depth = chain_depth - 2
+            owner = self._ancestor_owner(parent_run_id)
+            self._open[run_id] = (owner, wire_depth)
+            self._emitter.emit(
+                EventKind.STEP_STARTED,
+                step_started_payload(step="model_call", plan=owner, owner=owner, depth=wire_depth),
+            )
+
+    def on_llm_end(self, response, *, run_id, **kwargs):
+        attribution = self._open.pop(run_id, None)
+        if attribution is not None:
+            owner, wire_depth = attribution
+            self._emitter.emit(
+                EventKind.STEP_FINISHED,
+                step_finished_payload(step="model_call", status="finished", plan=owner, owner=owner, depth=wire_depth),
+            )
+
+    def on_llm_error(self, error, *, run_id, **kwargs):
+        attribution = self._open.pop(run_id, None)
+        if attribution is not None:
+            owner, wire_depth = attribution
+            self._emitter.emit(
+                EventKind.STEP_FINISHED,
+                step_finished_payload(
+                    step="model_call",
+                    status="failed",
+                    plan=owner,
+                    owner=owner,
+                    depth=wire_depth,
+                    reason=f"{type(error).__name__}: {str(error)[:MESSAGE_TRUNCATION]}",
+                ),
+            )
+
+
 class DeepAgentsLoop(AgentLoop):
     """The deep-agents driver. ``runtime_id`` rides the execution version
     record; the answered/paused/failed terminals are the reference loop's
-    own builders (one pause shape, one answered shape)."""
+    own builders (one pause shape, one answered shape). ``subagents``
+    declares the delegated workers the harness may spawn (the tests hand
+    theirs in; a deployment's own delegation surface is landing work —
+    the governed-delegation issue)."""
 
     runtime_id = "deep-agents"
     delivers_declared_output = False
+
+    def __init__(self, subagents: tuple = ()):
+        self._subagents = subagents
 
     async def run(self, inputs: RunInputs):
         from deepagents import create_deep_agent
@@ -258,6 +353,7 @@ class DeepAgentsLoop(AgentLoop):
             model=model,
             tools=wrapped,
             system_prompt=inputs.instruction,
+            subagents=list(self._subagents) or None,
             interrupt_on={name: {"allowed_decisions": ["approve", "reject"]} for name in approval_names} or None,
         )
 
@@ -269,8 +365,15 @@ class DeepAgentsLoop(AgentLoop):
         messages.extend(_history_from_inputs(inputs))
         messages.append(HumanMessage(content=inputs.question))
 
+        # The substep channel: the callback reconstructs the graph
+        # hierarchy from LangChain's run events and reports every model
+        # turn the graph ran INSIDE a delegated sub-graph as a step event
+        # carrying the attribution (`owner` = the sub-graph's name,
+        # `depth` = the graph nesting). The top-level turns carry neither.
+        callback = _SubstepCallback(inputs.emitter)
+
         try:
-            state = await agent.ainvoke({"messages": messages})
+            state = await agent.ainvoke({"messages": messages}, config={"callbacks": [callback]})
         except ValueError as anomaly:
             # The model-path boundary's protocol anomaly — the honest
             # ERROR record, never a crash out of the port. Cancellation

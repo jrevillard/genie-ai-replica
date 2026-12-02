@@ -126,3 +126,27 @@ def test_real_engine_detects_person():
     assert r.status_code == 200
     types = r.json()["results"][0]["counts_by_type"]
     assert "PERSON" in types
+
+def test_url_entity_in_default_entities():
+    """#2247 (GDPR Art 4(1) online identifiers): URL is scanned. presidio's
+    UrlRecognizer ships in the image; if the entity ever leaves the default
+    set, person-identifying URLs pass the authoritative gate as 'clean'."""
+    assert "URL" in app_module.DEFAULT_ENTITIES
+
+
+@pytest.mark.skipif(
+    importlib.util.find_spec("en_core_web_md") is None,
+    reason="spaCy model not installed locally — CI installs it",
+)
+def test_real_engine_detects_url():
+    """The real recognizer fires on a person-identifying profile URL."""
+    app_module.analyzer = None  # force real lazy load
+    client = TestClient(app)
+    r = client.post(
+        "/v1/pii/scan",
+        json={"texts": [{"id": "u", "text": "Profile at https://e-pasluga.by/users/fordendk for contact"}]},
+    )
+    assert r.status_code == 200
+    types = r.json()["results"][0]["counts_by_type"]
+    assert "URL" in types
+

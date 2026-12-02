@@ -62,7 +62,7 @@ from preparation.translation import ModelEndpointCache, TranslationClient
 
 from .budget import RunBudget, RunBudgetMonitor
 from .cancellation import CancellationToken
-from .continuation import Continuation, ResumeBody, parse_continuation, serialize_continuation
+from .continuation import Continuation, ResumeBody, canonical_json, parse_continuation, serialize_continuation
 from .events import MESSAGE_TRUNCATION, EventEmitter, EventKind, EventSink, run_started_payload
 from .governance import governed_run
 from .loop import AgentLoop
@@ -333,13 +333,18 @@ class ResumedSegment:
     names removed from the resumed registry's approval set (the decision
     IS the approval: a set that still carried them would intercept the
     very call the decision approved, the approve-forever chain), and the
-    carried idempotency keys bound into those names' executors (the key's
-    transport is the executor binding, never the arguments)."""
+    carried idempotency keys — PER CALL (#2288): the exposed tool name →
+    the call's dispatch identity (the canonical form of the arguments the
+    dispatch actually sends — the filled template option included; both
+    resume paths dispatch exactly these values) → the key the
+    continuation minted for it. The executor binding resolves the key
+    from its dispatch arguments, so two calls of one tool in a pause stay
+    two calls."""
 
     body: ResumeBody
     continuation: Continuation
     executing_names: frozenset[str]
-    idempotency_keys: dict[str, str]
+    idempotency_keys: dict[str, dict[str, str]]
 
 
 def _validate_resume(request: AgentRunRequest, *, secret: str = "") -> ResumedSegment:
@@ -394,6 +399,7 @@ def _validate_resume(request: AgentRunRequest, *, secret: str = "") -> ResumedSe
             f"{list(range(len(pending)))}: exactly one decision per pending call"
         )
     executing: list = []
+    carry: dict[str, dict[str, str]] = {}
     for decision in body.decisions:
         call = pending[decision.call_index]
         if not call.executes_with(decision):
@@ -407,11 +413,17 @@ def _validate_resume(request: AgentRunRequest, *, secret: str = "") -> ResumedSe
                 f"{list(call.options)}: an option outside the set never reaches the tool"
             )
         executing.append(call)
+        # The per-call map's unique fact: keyed on the tool name ALONE,
+        # two same-tool calls in one pause would collapse into one key and
+        # the second write would dedupe against the first, silently. The
+        # carry's shape and resolution: ResumedSegment.idempotency_keys.
+        dispatch_arguments = canonical_json(call.arguments_for(decision.chosen_option))
+        carry.setdefault(call.tool, {})[dispatch_arguments] = call.idempotency_key
     return ResumedSegment(
         body=body,
         continuation=continuation,
         executing_names=frozenset(call.tool for call in executing),
-        idempotency_keys={call.tool: call.idempotency_key for call in executing},
+        idempotency_keys=carry,
     )
 
 
@@ -478,16 +490,19 @@ class RunUsageRecord:
     FIRST search query's preparation status (the initial query's, in the
     contract's preparation vocabulary; ``None`` when no query was prepared);
     ``abstention_reason`` — the insufficiency reason the search port
-    recorded through the run's abstention sink on the run's LATEST
-    port-reaching search dispatch (the contract's typed vocabulary —
-    ``no_documents_retrieved``, ``reranker_input_too_long``,
-    ``reranker_selected_nothing``, ``result_budget_exhausted``,
-    ``no_resolvable_candidates``; ``None`` when no dispatch recorded one —
-    a run that answered from later evidence after an insufficient hop
-    carries none, and neither the executor's own authorization refusals
-    (authorization outcomes, not retrieval insufficiencies) nor the
-    preparation-driven insufficiencies (whose fact rides
-    ``preparation_status``) record through it);
+    recorded through the run's abstention sink, held only while it is the
+    run's CURRENT state: every search dispatch clears the sink at its
+    entry and re-records when it reaches the port, so a dispatch that
+    fails before the port — or reaches it and records nothing — leaves
+    the record ``None`` even after an earlier insufficiency (a run that
+    answered from later evidence carries none the same way). The
+    contract's typed vocabulary — ``no_documents_retrieved``,
+    ``reranker_input_too_long``, ``reranker_selected_nothing``,
+    ``result_budget_exhausted``, ``no_resolvable_candidates``. Neither
+    the executor's own authorization refusals (authorization outcomes,
+    not retrieval insufficiencies) nor the preparation-driven
+    insufficiencies (whose fact rides ``preparation_status``) record
+    through it;
     ``injection_findings`` — how many injection attempts the run's taint
     scan recorded (an attempt is a counted finding, the content
     still passed as data); ``pipeline_id`` — the plan the request named
@@ -717,11 +732,11 @@ class RequestOrchestrator:
         # the FIRST one is the initial query's — the record carries it.
         preparation_statuses: list[str] = []
         # The insufficiency reasons land here, through the same toolset
-        # wiring: the search executor keeps this list at the LATEST search
-        # dispatch's recorded reason (a successful retry after an
-        # insufficient hop clears it), and the record carries it — the
-        # typed reason survives the executor boundary on the agent path
-        # exactly as the noagent pipeline records it on its direct call.
+        # wiring; the list is kept at the run's CURRENT search dispatch's
+        # outcome (the executor clears it at each dispatch's entry — the
+        # semantics live on RunUsageRecord.abstention_reason). The typed
+        # reason survives the executor boundary on the agent path exactly
+        # as the noagent pipeline records it on its direct call.
         abstention_reasons: list[str] = []
 
         def record(outcome: str, *, error: str | None) -> RunUsageRecord:

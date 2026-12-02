@@ -60,6 +60,7 @@ from preparation.detection import detect_language
 from preparation.prepare import QueryPreparer
 from preparation.translation import TranslationInputTooLongError
 
+from .continuation import canonical_json
 from .registry import ToolDefinition, ToolExecutor
 
 # The search query argument, validated on BOTH executor paths (probe and
@@ -138,13 +139,10 @@ class ToolSourceContext:
     The host builds the sources FROM the bundle — the host declares
     WHICH sources and HOW, the core owns WHAT one request carries.
 
-    ``idempotency_keys`` is the resume's carry (ADR agentic-006 §5): the
-    EXPOSED tool name → the idempotency key the continuation recorded for
-    it, bound into that tool's executor at construction. The transport is
-    the executor binding itself — the closure passes the key as the
-    adapter call's ``meta`` — so a resumed write dispatches with the
-    CARRIED key through the same dispatch path as any call (no second
-    path, no protocol change). Unset on every non-resume run.
+    ``idempotency_keys`` is the resume's carry (ADR agentic-006 §5): per
+    call, not per tool name (#2288) — the shape, and the resolution at
+    the executor binding, live on ``ResumedSegment.idempotency_keys``
+    (agent.orchestrator). Unset on every non-resume run.
     """
 
     context: CallerContext
@@ -153,7 +151,7 @@ class ToolSourceContext:
     preparer: QueryPreparer | None = None
     on_preparation_status: Callable[[str], None] | None = None
     abstention_sink: list[str] | None = None
-    idempotency_keys: dict[str, str] | None = None
+    idempotency_keys: dict[str, dict[str, str]] | None = None
 
 
 class ToolSource(Protocol):
@@ -394,7 +392,7 @@ class McpToolSource:
         operation_budget: OperationBudget,
         *,
         budgets: dict[str, OperationBudget] | None = None,
-        idempotency_keys: dict[str, str] | None = None,
+        idempotency_keys: dict[str, dict[str, str]] | None = None,
     ) -> None:
         self._adapter_factory = adapter_factory
         self._operation_budget = operation_budget
@@ -420,13 +418,15 @@ class McpToolSource:
         keyword. The bundle carries no preparation leg and no sinks here —
         an MCP tool is called as the model wrote it, bounded by the
         budget. The bundle's idempotency keys (a resume's carry) forward:
-        the executors for those names bind the carried key."""
+        the executors for those names resolve the carried key per call."""
         return cls(adapter_factory, bundle.operation_budget, budgets=budgets, idempotency_keys=bundle.idempotency_keys)
 
     def tools(self, context: CallerContext, bearer: str | None) -> Sequence[tuple[ToolDefinition, ToolExecutor]]:
         """The resolved bindings, bound to THIS request's budget — and to
         the bundle's idempotency keys when the run is a resume (the
-        carried key rides the executor closure, not the arguments)."""
+        carried keys ride the executor closure; the key RESOLVES from the
+        dispatch arguments — per call, never per name; the carry's shape:
+        ``ResumedSegment.idempotency_keys``)."""
         bindings = tuple(self._adapter_factory())
         keys = self._idempotency_keys or {}
         return tuple(
@@ -435,23 +435,31 @@ class McpToolSource:
                 _make_mcp_executor(
                     binding,
                     self._budget_for(binding.definition.name),
-                    idempotency_key=keys.get(binding.definition.name),
+                    idempotency_keys=keys.get(binding.definition.name, {}),
                 ),
             )
             for binding in bindings
         )
 
 
-def _make_mcp_executor(binding: McpToolBinding, budget: OperationBudget, *, idempotency_key: str | None = None):
+def _make_mcp_executor(
+    binding: McpToolBinding, budget: OperationBudget, *, idempotency_keys: dict[str, str] | None = None
+):
 
     async def execute(arguments: dict) -> dict:
         # The bound is the budget's: the wire call cannot outlive the
         # dispatch's timeout (ADR agentic-005 §4). The arguments are the
         # model's, validated by the SERVED schema on the server — its
-        # refusal comes back as the structured transient envelope. A bound
-        # idempotency key (the resume's carry) rides the request's
-        # ``_meta`` — the mock's dedupe contract reads it there; an
-        # unbound call sends no ``_meta`` at all.
+        # refusal comes back as the structured transient envelope. A
+        # carried idempotency key (the resume's carry, per call) resolves
+        # from the dispatch arguments' canonical form and rides the
+        # request's ``_meta`` — the mock's dedupe contract reads it there.
+        # A miss (an unbound run, or a re-emitted call whose arguments
+        # changed) sends no ``_meta`` at all: a call never rides ANOTHER
+        # call's key.
+        idempotency_key = None
+        if idempotency_keys:
+            idempotency_key = idempotency_keys.get(canonical_json(arguments))
         if idempotency_key is None:
             payload = await binding.adapter.call(binding.tool, arguments, budget.timeout_ms / 1000)
         else:
@@ -500,6 +508,15 @@ def _make_search_executor(
         ).model_dump(mode="json")
 
     async def execute(arguments: dict) -> dict:
+        # The run's abstention state is THIS dispatch's from its FIRST
+        # gate (#2287): cleared at entry — before validation and
+        # preparation, so a hop that fails before the port (a rejected
+        # argument, an unprepared preparation, a timeout, a port raise)
+        # supersedes what an earlier hop recorded, and the terminal
+        # record never carries a reason that no longer describes the
+        # run's last state.
+        if abstention_sink is not None:
+            abstention_sink.clear()
         # BOTH paths validate the argument the same way, BEFORE anything
         # runs: a missing, non-string or blank query raises the structured
         # ``ValidationError`` the loop feeds back as tool data — never a
@@ -556,12 +573,12 @@ def _make_search_executor(
                 on_preparation_status(preparation.status.value)
             prepared = preparation.query
         # The dispatch records into a FRESH per-call list (the noagent
-        # pipeline's exact shape); afterwards the run's list is kept at
-        # THIS dispatch's reasons — cleared when the search recorded
-        # nothing, so a later successful search after an insufficient hop
-        # records no reason and the record never misattributes an earlier
-        # hop's insufficiency onto a run that answered from later
-        # evidence. The capability fires at most one reason per call.
+        # pipeline's exact shape); when the search reaches the port and
+        # records, the run's list is kept at THIS dispatch's reasons. A
+        # later successful search after an insufficient hop records no
+        # reason, and the record never misattributes an earlier hop's
+        # insufficiency onto a run that answered from later evidence. The
+        # capability fires at most one reason per call.
         sink_reasons: list[str] = []
         result = await port.search_knowledge(
             context,
@@ -570,7 +587,6 @@ def _make_search_executor(
             abstention_sink=sink_reasons.append if abstention_sink is not None else None,
         )
         if abstention_sink is not None:
-            abstention_sink.clear()
             abstention_sink.extend(sink_reasons)
         return result.model_dump(mode="json")
 

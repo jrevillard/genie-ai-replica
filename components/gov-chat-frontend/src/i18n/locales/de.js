@@ -3111,6 +3111,17 @@ export default {
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',
       indexFailed: 'Erneute Indizierung fehlgeschlagen — Seite bearbeiten oder neu aufteilen.',
+      dedup: {
+        title: 'Massen-Deduplizierung',
+        tip: 'Exakte Dubletten (identischer Text) lassen sich in einer Aktion entfernen — pro Gruppe bleibt eine Kopie erhalten. Nahe Dubletten (ähnlicher Text) werden niemals massenweise entfernt: jede Gruppe einzeln prüfen und einzeln löschen.',
+        scan: 'Nach doppelten Konzepten suchen',
+        scanning: 'Suche läuft…',
+        bulkAction: '{n} doppelte Kopien entfernen — pro exakter Gruppe bleibt eine Kopie erhalten',
+        bulkConfirm: 'Bestätigen — {n} Kopien entfernen',
+        nearSummary:
+          'Nahe-Dubletten-Gruppe(n): {groups} — jede einzeln prüfen (unten oder im Editor); nahe Dubletten werden niemals massenweise entfernt.',
+        done: '{n} doppelte Kopien entfernt.'
+      },
       indexFailedRemedy:
         'Öffnen Sie die Seite im Editor und speichern Sie sie (ein Speichern indiziert neu), oder teilen Sie das Repository aus seiner Quelle neu auf.',
       severity: {

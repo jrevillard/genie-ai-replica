@@ -19,8 +19,9 @@ use case (a run meets a task it has no procedure for: the deployment ships a pro
   -> requirement (operator constraint: the agentic framework needs a skill layer; the
      procedure is deployed content, never the agent's own writing)
     -> decision (this record: the format is the Agent Skills standard's SKILL.md; the bytes
-       are the deployment's; the load is a catalogued tool; the body enters the run as a
-       message, outside the evidence channel; the audit records which procedure ran)
+       are the deployment's; the three disclosure tiers land on a catalogued activation
+       tool and a catalogued, directory-confined resource read; the body enters the run as
+       a message, outside the evidence channel; the audit records what the run loaded)
       -> investigation (the seven integration points every harness shares, and where they
          diverge — the cross-harness survey of 2026-12-02)
         -> merge request (the ADR MR, on the PRD branch)
@@ -63,8 +64,8 @@ platforms … have integrated Agent Skills … 1 million skills have been publis
 The format is `SKILL.md` with a YAML frontmatter and optional `scripts/`, `references/` and
 `assets/` directories.
 
-So the format is **not** the decision. The decision is the seven integration points, which
-every harness shares — and therefore the points at which our own architecture must answer.
+So the format is **not** the decision. The decision is the **progressive disclosure** the
+standard defines — the three tiers — and the integration points each tier lands on.
 
 ### The trust constraint (ADR agentic-011)
 
@@ -77,9 +78,22 @@ persistent injection surface ADR agentic-011 closes.
 
 ## Decision
 
-**The skill layer follows the Agent Skills standard's format, keeps the deployment as the
-owner of the bytes, loads through a catalogued tool, and enters the run as a message
-outside the evidence channel.**
+**The skill layer follows the Agent Skills standard's format and its three-tier progressive
+disclosure, keeps the deployment as the owner of the bytes, and loads through two catalogued
+tools.**
+
+### The three tiers, and where each lands
+
+The standard's core principle is progressive disclosure: « *Every skills-compatible agent
+follows the same three-tier loading strategy* » — the catalogue at session start, the
+instructions when the skill is activated, the resources when the instructions reference them
+([the client-implementation guide](https://github.com/agentskills/agentskills/blob/main/docs/client-implementation/adding-skills-support.mdx)).
+
+| Tier | What is loaded | When | The standard's cost | Our landing |
+|---|---|---|---|---|
+| 1 | the catalogue: `name` + `description` | every run | ~50–100 tokens per skill | the **activation tool's description**, assembled by the host at assembly |
+| 2 | the `SKILL.md` body | when the model activates the skill | < 5 000 tokens (recommended) | the **activation tool's result**, wrapped in the standard's identifying tags |
+| 3 | the resources (`scripts/`, `references/`, `assets/`) | when the body references them | varies | a **second catalogued tool**, confined to the activated skill's directory |
 
 1. **The format is the standard's.** `SKILL.md` with the specification's frontmatter
    (`name`, `description`, `license`, `compatibility`, `metadata`, `allowed-tools`) and the
@@ -89,72 +103,90 @@ outside the evidence channel.**
 
 2. **The bytes are the deployment's.** A versioned directory shipped in the image, read by
    the **host** at assembly — the same discipline as the tool catalog: the core never
-   learns what a skill is. The deployment owns the review of the procedure; the runtime
-   trusts what the deployment deployed.
+   learns what a skill is. The directory is **read-only at runtime**: the model reads
+   skills, it never writes one.
 
-3. **The load is a catalogued tool.** The seam each integration point lands on:
+3. **Tier 1 — the catalogue rides the activation tool's description.** The host assembles
+   it at assembly from the deployment's skill directory: the behavioural block (the
+   standard's « *when a task matches a skill's description, call the activation tool* »
+   wording) plus the served skills' names and descriptions. The **deployed prompt stays
+   byte-stable** — the catalogue is per-deployment, and the prompt is a single artifact
+   every deployment shares.
+   The standard's filtering rule applies: a skill the deployment will not serve is
+   **hidden entirely** from the catalogue, not listed and blocked at activation time
+   (« *this prevents the model from wasting turns attempting to load skills it can't
+   use* »). And when the deployment serves no skill at all, **no catalogue and no tool**:
+   an empty catalogue confuses the model.
 
-   | # | Integration point | Our landing |
-   |---|---|---|
-   | 1 | discovery | the host reads the deployment's skill directory at assembly |
-   | 2 | the catalogue in context | the catalogued tool's `name` + `description` — the registry the model already reads |
-   | 3 | the load action | the model calls the catalogued tool; the host answers with the body |
-   | 4 | the injection point | a **message** in the run's conversation |
-   | 5 | the budget | the run's token budget, plus a per-skill ceiling |
-   | 6 | the governance | the catalog gate, and the approval pause for a write |
-   | 7 | the audit | the run's usage record and its events |
+4. **Tier 2 — one activation tool, its name parameter constrained to the served set.** The
+   standard's two activation patterns are a file read or a dedicated tool; ours is the
+   dedicated tool, because the model cannot read files directly and because the tool is
+   where the permissions and the audit live. The standard's tip is binding here: « *constrain
+   the `name` parameter to the set of valid skill names (e.g., as an enum in the tool
+   schema). This prevents the model from hallucinating nonexistent skill names* » — the
+   tool's schema carries the served names, and **the executor refuses a name outside them**
+   (the schema is the hint; the executor is the enforcement).
+   The result is the standard's **structured wrapping** — the body inside identifying tags
+   naming the skill, its directory (« *relative paths in this skill are relative to the
+   skill directory* ») and the `<skill_resources>` listing. The listing **surfaces the
+   resources without reading them** (« *it should not eagerly read them* »), and the
+   frontmatter is stripped, as most implementations do.
 
-4. **The body enters as a message, never as a privileged channel.** No harness puts a skill
-   body in the system prompt (the survey: the body is a message, a tool result, or a
-   dedicated `HumanMessage`). Ours is a tool result: the run's conversation carries it, the
-   model's own discipline (the deployed prompt) stays intact, and the body cannot outrank
-   it.
+5. **Tier 3 — a second catalogued tool, confined to the skill's directory.** The model
+   reads a resource when the body references it. The read is **confined**: the resolved path
+   must stay inside the activated skill's directory; an escaping path is refused
+   (fail-closed). This is our version of the standard's permission allowlisting (« *allowlist
+   skill directories so the model can read bundled resources without triggering user
+   confirmation prompts* ») — the confinement replaces the prompt.
 
-5. **A procedure is not evidence.** The retrieved-content channel is extracted **per tool
-   name** (`agent/verification.py`: the search and web hits, and the read path's content).
-   A skill load is neither, so the skill body enters **neither the ledger's citation
-   candidates nor the taint scan** — the seam already exists, and the consequence is
-   explicit: **the deployment is the trust boundary for a skill's content**, the runtime is
-   not. The consequence is deliberate: a skill is reviewed when it is deployed, once,
-   by a human — not scanned on every run.
+6. **A skill adds guidance, never capability.** The standard's `scripts/` are **read, never
+   run**: the deployment's tool catalog remains the only executable surface (ADR
+   agentic-005). A skill can tell the model how to use the deployment's capabilities; it
+   cannot introduce one. The model's write tools stay the deployment's.
 
-6. **The budget holds the body.** The standard's client guide caps the catalogue entry at
-   roughly 50–100 tokens per skill and the body under 5 000; Claude Code re-attaches the
-   loaded skills after a compaction under a combined 25 000-token budget, 5 000 per skill.
-   Ours: the body's tokens count against the **run's** token budget (the same counter the
-   campaign measured), and a skill that would breach the run's budget is refused —
-   **fail-closed**, like the other limits.
+7. **The budget holds every tier.** The catalogue is resident on every run (the standard's
+   ~50–100 tokens per skill), a body costs the standard's recommended < 5 000, and the
+   resources cost what they cost. All of it counts against the **run's** token budget — the
+   same counter the campaign measured — and a load that would breach the budget is refused
+   (**fail-closed**, like the other limits).
 
-7. **The catalog is the grant.** A skill is loadable only if the deployment's catalog says
-   so. The frontmatter's `allowed-tools` is a **declaration** of what the procedure needs,
-   not a grant: the deployment's catalog decides what may be called. (This is a deliberate
-   difference from Claude Code, where `allowed-tools` *is* the grant — two different
-   meanings under a similar name, and the confusion is a known trap across harnesses.)
+8. **The context over time.** The standard asks implementations to exempt skill content
+   from compaction and to deduplicate activations. Ours has no compaction — the budget
+   refuses rather than pruning — so the exemption is true by construction; the
+   **deduplication is real**: a skill already in the run's context is not injected twice.
 
-8. **The run says which procedure it used.** The usage record and the events carry the
-   loaded skill, its size and when it was loaded: a run's story must name the procedure
-   that shaped it, exactly as it names its tools and its citations.
+9. **The governance.** The served set is the deployment's; the catalogue hides what is not
+   served; the executor refuses an unserved name; the resource read is confined; and the
+   frontmatter's `allowed-tools` is a **declaration** of what the procedure needs, not a
+   grant — the deployment's catalog decides what may be called. (A deliberate difference
+   from Claude Code, where `allowed-tools` *is* the grant — two different meanings under a
+   similar name, and the confusion is a known trap across harnesses.)
 
-9. **The refusals** — the points where the survey shows the platforms diverging and this
-   service decides otherwise:
-   - **The agent never writes a skill.** Letta lets an agent author skills into its own
-     memory repository; Zep compiles them from traces. Both are refused: the procedural
-     layer stays deployed content.
-   - **The body never enters the system prompt**, and the skill layer never touches the
-     memory store (ADR agentic-011): two tiers, two trust levels.
-   - **No MCP skills server yet.** The MCP Skills extension (SEP-2640) is Final and would
-     add a distribution channel, but its activation clause keeps the governance ours — « *the
-     host routes the read through its skill-loading path, which verifies the content and
-     applies any required user approval before loading it into model context* ». A source is
-     an addition to the catalog, not a new trust model; it is a later step, not this one.
+10. **The audit.** The usage record and the events carry the served catalogue, each
+    activation and each resource read: a run's story must name the procedures that shaped
+    it, exactly as it names its tools and its citations.
+
+11. **The refusals** — the points where the survey shows the platforms diverging and this
+    service decides otherwise:
+    - **The agent never writes a skill** (nor one of its resources). Letta lets an agent
+      author skills into its own memory repository; Zep compiles them from traces. Both are
+      refused: the procedural layer stays deployed content.
+    - **The body never enters the system prompt**, and the skill layer never touches the
+      memory store (ADR agentic-011): two tiers, two trust levels.
+    - **The scripts are not executed** (§6).
+    - **No MCP skills server yet.** The MCP Skills extension (SEP-2640) is Final and would
+      add a distribution channel, but its activation clause keeps the governance ours — « *the
+      host routes the read through its skill-loading path, which verifies the content and
+      applies any required user approval before loading it into model context* ». A source is
+      an addition to the catalog, not a new trust model; it is a later step, not this one.
 
 ### What this record does NOT settle
 
 The skill set itself, the authoring workflow, the versioning policy (per deployment or per
 release), the interaction with the pipelines (a pipeline step may declare the procedure it
 needs), and the MCP distribution. Those are the next breakdown's business. What is settled
-is the format, the owner, the load path, the injection point, the budget, the governance,
-the audit — and the refusals.
+is the format, the owner, the three tiers and their landing points, the budget, the
+governance, the audit — and the refusals.
 
 ## Alternatives considered
 
@@ -164,6 +196,8 @@ the audit — and the refusals.
 | Adopt LangChain v1's middleware as the skill layer | Deferred | there is no first-class skills object (the upstream issue is open); the middleware extension point exists, but the layer would still be ours to write |
 | Letta's memory model (blocks, recall, archival) for the procedural tier | Rejected | Letta Code implements the standard's `SKILL.md`, so the format was never the blocker; the server's memory model is a memory shape, not a procedure shape |
 | A skills server over MCP (SEP-2640) now | Deferred | the extension is Final and the distribution is the standard's next step, but the activation clause keeps the governance ours either way |
+| One tool per skill (the catalogue as N tools) | Rejected | the standard's dedicated-tool pattern with a **constrained name parameter** serves the same purpose with one tool; N tools would put N schemas in every run's tool list, and the catalogue would then be paid twice (as tool schemas and as a catalogue) |
+| File-read activation (the model reads `SKILL.md` through a file-read tool) | Rejected | the model has no filesystem access here, and a file-read tool would put the deployment's filesystem behind the model — the confinement of §5 is the whole point |
 | Keep the procedures in the pipelines only | Rejected | it is today's state: the procedure is caller-selected and static, and the model cannot pick one |
 | Let the model write its own skills | Rejected | it moves the procedural layer into the self-written trust tier — the injection surface ADR agentic-011 closes |
 | A skill layer inside the memory store | Rejected | the memory store is the self-written tier; a procedure there would be unversioned, unreviewed and un-auditable |
@@ -172,27 +206,33 @@ the audit — and the refusals.
 
 - Positive: the format is portable (the standard's ecosystem, 70+ platforms); the harness,
   the governance and the audit stay ours; a procedure is deployed content with a human
-  review, not a runtime guess.
-- Negative: a new context surface (a skill's body competes with the passages for the run's
-  budget); a skill load invalidates the provider's prompt cache for that run; the
-  deployment acquires a new artifact to maintain and review.
-- Neutral: revisit triggers — (a) a skill that cannot be expressed as a `SKILL.md` (an
-  executable procedure, a stateful tool) means the layer's shape is wrong; (b) a harness
+  review, not a runtime guess; a skill adds guidance without adding capability.
+- Negative: a new context surface (the catalogue is resident on every run, and a body
+  competes with the passages for the budget); a skill load invalidates the provider's
+  prompt cache for that run; the deployment acquires a new artifact to maintain and review.
+- Neutral: revisit triggers — (a) a skill that cannot be expressed as a `SKILL.md` (a
+  procedure needing a state of its own) means the layer's shape is wrong; (b) a harness
   adoption (ADR agentic-004 reopened) re-opens this record, and the standard's format makes
   it a mapping; (c) if the skills are served from a repository rather than deployed with
-  the image, the trust boundary moves and this record's §5 must be re-decided.
+  the image, the trust boundary moves and §5's confinement must be re-decided; (d) if the
+  deployment needs a skill that must be **executed** rather than read, the layer's shape
+  changes and the executable surface moves — which is a decision for the operator, not a
+  default.
 
 ## References
 
 - Agent Skills specification: <https://agentskills.io/specification> — repository
-  <https://github.com/agentskills/agentskills>, client-implementation guide
+  <https://github.com/agentskills/agentskills>, client-implementation guide (the three
+  tiers, the activation patterns, the structured wrapping, the permission allowlisting,
+  the context management):
   <https://github.com/agentskills/agentskills/blob/main/docs/client-implementation/adding-skills-support.mdx>
 - MCP Skills extension (SEP-2640, Final):
   <https://modelcontextprotocol.io/seps/2640-skills-extension.md> — overview
   <https://modelcontextprotocol.io/extensions/skills/overview>
 - Claude Code skills: <https://code.claude.com/docs/en/skills> — Anthropic platform
   overview: <https://platform.claude.com/docs/en/agents-and-tools/agent-skills/overview>
-- Deep Agents skills: <https://docs.langchain.com/oss/python/deepagents/skills> —
+- Deep Agents skills (the three levels, L1/L2/L3):
+  <https://docs.langchain.com/oss/python/deepagents/skills> —
   middleware reference: <https://reference.langchain.com/python/deepagents/middleware/skills>
 - LangChain v1 skills pattern (no first-class object):
   <https://docs.langchain.com/oss/python/langchain/multi-agent/skills> — upstream issue

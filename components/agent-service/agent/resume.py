@@ -28,7 +28,7 @@ from dataclasses import replace
 
 from capabilities.model import ToolCallRequest
 
-from .continuation import Continuation, PauseDecision
+from .continuation import Continuation, PauseDecision, in_pending_order
 from .dispatcher import dispatch_measured
 from .runtime import RunInputs, RunResult, RuntimeDriver
 
@@ -73,7 +73,7 @@ class SimpleResumeRuntime:
         wrapped runtime over the question plus the results as prior
         context."""
         notes: list[dict] = []
-        ordered = sorted(self._decisions, key=lambda decision: decision.call_index)
+        ordered = in_pending_order(self._decisions)
         for index, decision in enumerate(ordered):
             notes.append({"role": "user", "content": await self._dispatch_note(index, decision, inputs)})
         return await self._runtime.run(replace(inputs, turns=inputs.turns + tuple(notes)))

@@ -32,6 +32,7 @@ from functools import partial
 
 import pytest
 
+from agent.continuation import canonical_json
 from agent.registry import ToolDefinition, build_registry
 from agent.sources import McpToolBinding, McpToolSource, ToolSourceContext
 from capabilities.adapters import mcp as mcp_adapter_module
@@ -234,6 +235,45 @@ def test_the_operation_budget_is_the_default_wire_bound():
     registry = build_registry(source.tools(CONTEXT, None))
     asyncio.run(registry.dispatch("list_slots", {}))
     assert adapter.calls[0]["timeout"] == CEILING.timeout_ms / 1000
+
+
+def test_a_failed_dispatch_consumes_no_sibling_key():
+    """A dispatch that FAILS (the timeout-after-commit shape: the server
+    may have committed) burns no sibling key — the retry of that write
+    rides the SAME key and the server's dedupe absorbs it (§8.4), and the
+    SECOND sibling's dispatch still takes the NEXT key. Consuming the key
+    before the wire call meant a failed attempt silently moved the
+    siblings over: the retry landed under key_b while the committed write
+    rode key_a — a conforming server would book the slot twice, the
+    double-write the key exists to prevent."""
+    calls: list = []
+
+    class FlakyAdapter:
+        """Fails once, then serves — recording every call's meta."""
+
+        async def call(self, tool_name, arguments, timeout, *, meta=None):
+            calls.append(meta)
+            if len(calls) == 1:
+                raise TransientError("the wire call failed: the server did not answer within 1.0s")
+            return {"ok": True}
+
+    key_a, key_b = ("a" * 32, "b" * 32)
+    identity = canonical_json({"slot_id": "s1"})
+    source = McpToolSource(
+        lambda: (_binding("book_slot", adapter=FlakyAdapter()),),
+        CEILING,
+        idempotency_keys={"book_slot": {identity: [key_a, key_b]}},
+    )
+    [(_definition, executor)] = source.tools(CONTEXT, None)
+
+    with pytest.raises(TransientError):
+        asyncio.run(executor({"slot_id": "s1"}))  # the failed dispatch
+    asyncio.run(executor({"slot_id": "s1"}))  # the retry of the failed write
+    asyncio.run(executor({"slot_id": "s1"}))  # the SECOND sibling's dispatch
+
+    assert calls[0] == {"idempotency_key": key_a}
+    assert calls[1] == {"idempotency_key": key_a}  # the retry rides the SAME key
+    assert calls[2] == {"idempotency_key": key_b}  # the sibling's dispatch takes the NEXT key
 
 
 def test_a_fat_payload_comes_back_clamped():

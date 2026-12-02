@@ -62,7 +62,14 @@ from preparation.translation import ModelEndpointCache, TranslationClient
 
 from .budget import RunBudget, RunBudgetMonitor
 from .cancellation import CancellationToken
-from .continuation import Continuation, ResumeBody, canonical_json, parse_continuation, serialize_continuation
+from .continuation import (
+    Continuation,
+    ResumeBody,
+    canonical_json,
+    in_pending_order,
+    parse_continuation,
+    serialize_continuation,
+)
 from .events import MESSAGE_TRUNCATION, EventEmitter, EventKind, EventSink, run_started_payload
 from .governance import governed_run
 from .loop import AgentLoop
@@ -333,18 +340,20 @@ class ResumedSegment:
     names removed from the resumed registry's approval set (the decision
     IS the approval: a set that still carried them would intercept the
     very call the decision approved, the approve-forever chain), and the
-    carried idempotency keys — PER CALL (#2288): the exposed tool name →
-    the call's dispatch identity (the canonical form of the arguments the
-    dispatch actually sends — the filled template option included; both
-    resume paths dispatch exactly these values) → the key the
-    continuation minted for it. The executor binding resolves the key
-    from its dispatch arguments, so two calls of one tool in a pause stay
-    two calls."""
+    carried idempotency keys — PER CALL (#2288), PER SIBLING (#2307): the
+    exposed tool name → the call's dispatch identity (the canonical form
+    of the arguments the dispatch actually sends — the filled template
+    option included; both resume paths dispatch exactly these values) →
+    the keys the continuation minted, IN PENDING ORDER. The mint derives
+    one key per pending index, so two identical same-tool siblings stay
+    two entries; the executor binding resolves them positionally (the
+    first dispatch takes the first sibling's key), so two calls of one
+    tool in a pause stay two calls."""
 
     body: ResumeBody
     continuation: Continuation
     executing_names: frozenset[str]
-    idempotency_keys: dict[str, dict[str, str]]
+    idempotency_keys: dict[str, dict[str, list[str]]]
 
 
 def _validate_resume(request: AgentRunRequest, *, secret: str = "") -> ResumedSegment:
@@ -392,15 +401,20 @@ def _validate_resume(request: AgentRunRequest, *, secret: str = "") -> ResumedSe
             "the resume is bound to the pipeline that paused"
         )
     pending = continuation.pending_calls
-    indices = [decision.call_index for decision in body.decisions]
-    if sorted(indices) != list(range(len(pending))):
+    # ONE sort serves both the coverage check and the carry build: the
+    # decisions iterate in PENDING order (the body's order is the
+    # caller's), so the carried keys append positionally and the
+    # consumer's positional resolution hands each sibling ITS minted key.
+    ordered = in_pending_order(body.decisions)
+    indices = sorted(decision.call_index for decision in ordered)
+    if indices != list(range(len(pending))):
         raise RuntimeError(
-            f"the resume decisions cover call indices {sorted(indices)} but the pending calls are "
+            f"the resume decisions cover call indices {indices} but the pending calls are "
             f"{list(range(len(pending)))}: exactly one decision per pending call"
         )
     executing: list = []
-    carry: dict[str, dict[str, str]] = {}
-    for decision in body.decisions:
+    carry: dict[str, dict[str, list[str]]] = {}
+    for decision in ordered:
         call = pending[decision.call_index]
         if not call.executes_with(decision):
             # Refused: nothing executes — the runtime tells the model as
@@ -413,12 +427,14 @@ def _validate_resume(request: AgentRunRequest, *, secret: str = "") -> ResumedSe
                 f"{list(call.options)}: an option outside the set never reaches the tool"
             )
         executing.append(call)
-        # The per-call map's unique fact: keyed on the tool name ALONE,
-        # two same-tool calls in one pause would collapse into one key and
-        # the second write would dedupe against the first, silently. The
-        # carry's shape and resolution: ResumedSegment.idempotency_keys.
+        # The per-call carry's unique fact: keyed on the tool name and the
+        # dispatch identity, with the minted keys LISTED per identity in
+        # pending order — two identical same-tool siblings share one
+        # identity, so a bare map would collapse them onto one key and the
+        # second write would dedupe against the first, silently (#2307).
+        # The carry's shape and resolution: ResumedSegment.idempotency_keys.
         dispatch_arguments = canonical_json(call.arguments_for(decision.chosen_option))
-        carry.setdefault(call.tool, {})[dispatch_arguments] = call.idempotency_key
+        carry.setdefault(call.tool, {}).setdefault(dispatch_arguments, []).append(call.idempotency_key)
     return ResumedSegment(
         body=body,
         continuation=continuation,
@@ -440,7 +456,7 @@ def _pipeline_resume(pipeline, resumed: ResumedSegment) -> PipelineResume:
         spec.name: output
         for spec, output in zip(pipeline.steps[: continuation.step_index], continuation.step_outputs, strict=False)
     }
-    ordered = sorted(resumed.body.decisions, key=lambda decision: decision.call_index)
+    ordered = in_pending_order(resumed.body.decisions)
     pending: list[dict] = []
     for decision in ordered:
         call = continuation.pending_calls[decision.call_index]
@@ -948,14 +964,15 @@ class RequestOrchestrator:
             # deployment's pause secret (the resume verifies it), the TTL
             # carried at mint, the trigger's mint channel
             # (an input pause's kind/options/slot/label, the finished
-            # steps' outputs) and the paused tool's DECLARED risk read off
-            # the run's registry (the one approval fact channel — a
-            # risk-declared tool mints its true risk) — then the pair
+            # steps' outputs) and each pending call's DECLARED risk read
+            # off the run's registry (the one approval fact channel — a
+            # risk-declared tool mints its true risk; #2308: PER CALL, so
+            # a multi-call pause never displays the first tool's risk on
+            # the others) — then the pair
             # rides the run's own emitter, in order: pause_requested then
             # run_paused (terminal). The usage record's outcome stays the
             # core's `paused`.
             trigger = result.paused
-            paused_tool = next((name for name, _ in result.pending_calls), None)
             # The mint is fail-closed on the signing secret: the
             # continuation is a client-held blob, and an unset
             # AGENT_PAUSE_SECRET would emit one a forger can craft. The
@@ -983,7 +1000,7 @@ class RequestOrchestrator:
                 run_id=run_id,
                 lifetime_s=self._config.pause_ttl_s,
                 kind=trigger.kind,
-                risk=registry.risk_of(paused_tool),
+                risks=tuple(registry.risk_of(name) for name, _ in result.pending_calls),
                 options=trigger.options,
                 template_slot=trigger.template_slot,
                 label=trigger.label,

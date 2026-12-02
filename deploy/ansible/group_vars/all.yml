@@ -104,6 +104,16 @@ agent_run_max_wall_clock_seconds: ""
 agent_tool_timeout_ms: ""
 agent_tool_max_results: ""
 agent_tool_max_result_bytes: ""
+# The admission lane's slot count — the flock slot pool that bounds how many
+# runs may be in flight at once, shared by every request mode. The shipped
+# default (one slot) admits ONE run at a time; size it against the
+# concurrent workers, which stay STRICTLY BELOW the slot count. Sizing
+# guidance: docs/agent-budget-deadline-pairs.md.
+agent_lane_slots: "1"
+# The pool's base path: the slot files live under it (slot 0 keeps the base
+# name, slot i adds ".i"). The default keeps the pool inside the container's
+# /tmp, which the one-replica contract makes sufficient.
+agent_lane_lock_path: "/tmp/agent-service-lane.lock"
 # The tool catalog's path inside the container. The deployment seeds the
 # file itself (configs/agent/tool-catalog.json) on the node — the bind
 # mount's source has to exist there.

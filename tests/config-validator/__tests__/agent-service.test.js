@@ -752,3 +752,60 @@ describe('the pause secret knob', () => {
     expect(groupVars).toMatch(/^agent_pause_secret: ""$/m);
   });
 });
+
+describe('the admission lane knobs are declared in the deployment surface', () => {
+  let agentBlock;
+  let envDocumented;
+  let envJ2;
+  let groupVars;
+
+  beforeAll(() => {
+    const composeText = fs.readFileSync(COMPOSE_PATH, 'utf-8');
+    agentBlock = parseComposeServiceBlock(composeText, 'agent-service');
+    envDocumented = parseEnvTemplate(ENV_PATH).documented;
+    envJ2 = fs.readFileSync(ENV_J2_PATH, 'utf-8');
+    groupVars = fs.readFileSync(GROUP_VARS_PATH, 'utf-8');
+  });
+
+  test('the port config reads exactly the two lane knobs', () => {
+    // The knob SET comes from the THIRD artifact — the port's own config
+    // module — never from a hand-written list: a knob the code reads but
+    // no deployment file declares runs the code default with no way for an
+    // operator to size it out-of-band (#2271). Deriving the set means a
+    // lane knob added to the code fails this gate until the deployment
+    // declares it.
+    const configPy = fs.readFileSync(path.join(AGENT_DIR, 'noagent/config.py'), 'utf-8');
+    const read = [
+      ...new Set([...configPy.matchAll(/['"](AGENT_LANE_[A-Z_]+)['"]/g)].map((match) => match[1]))
+    ].sort();
+    expect(read).toEqual(['AGENT_LANE_LOCK_PATH', 'AGENT_LANE_SLOTS']);
+  });
+
+  test('AGENT_LANE_SLOTS reaches the container and carries the documentation-channel coverage', () => {
+    // The four deployment channels move TOGETHER (the pause-knob pattern):
+    // a knob half-wired on one channel is a deployment whose channels
+    // disagree about how many runs may be admitted at once. The shipped
+    // default is the code's own (one slot) — the deployment declares what
+    // the service does today, and the operator sizes the lane where the
+    // lane is configured.
+    expect(agentBlock).toMatch(/- AGENT_LANE_SLOTS=\$\{AGENT_LANE_SLOTS:-1\}/);
+    const documented = envDocumented.find((entry) => entry.name === 'AGENT_LANE_SLOTS');
+    expect(documented).toBeDefined();
+    expect(documented.value).toBe('1');
+    expect(envJ2).toMatch(/AGENT_LANE_SLOTS=\{\{ agent_lane_slots \| default\('1'\) \}\}/);
+    expect(groupVars).toMatch(/^agent_lane_slots: "1"$/m);
+  });
+
+  test('AGENT_LANE_LOCK_PATH reaches the container and carries the documentation-channel coverage', () => {
+    // The pool's base path: the slot files live under it, so a deployment
+    // that moves the pool off the container's /tmp names that path here.
+    expect(agentBlock).toMatch(/- AGENT_LANE_LOCK_PATH=\$\{AGENT_LANE_LOCK_PATH:-\/tmp\/agent-service-lane\.lock\}/);
+    const documented = envDocumented.find((entry) => entry.name === 'AGENT_LANE_LOCK_PATH');
+    expect(documented).toBeDefined();
+    expect(documented.value).toBe('/tmp/agent-service-lane.lock');
+    expect(envJ2).toMatch(
+      /AGENT_LANE_LOCK_PATH=\{\{ agent_lane_lock_path \| default\('\/tmp\/agent-service-lane\.lock'\) \}\}/
+    );
+    expect(groupVars).toMatch(/^agent_lane_lock_path: "\/tmp\/agent-service-lane\.lock"$/m);
+  });
+});

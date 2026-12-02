@@ -53,7 +53,7 @@ numeric default exists anywhere in the enforcement path.
 | `AGENT_TOOL_MAX_RESULTS` | per-operation result count (the port's `OperationBudget.max_results`) |
 | `AGENT_TOOL_MAX_RESULT_BYTES` | per-operation result size, truncate-and-flag (the port's `OperationBudget.max_result_bytes`) |
 | `AGENT_RUN_SYSTEM_PROMPT` | optional two-tier prompt override; empty = the governed default |
-| `AGENT_LANE_SLOTS`, `AGENT_LANE_LOCK_PATH` | the admission lane (already deployed; shared by every request mode) |
+| `AGENT_LANE_SLOTS`, `AGENT_LANE_LOCK_PATH` | the admission lane: the slot count, and the base path the slot files live under (declared by the deployment — compose, the `env` template, ansible; shared by every request mode) |
 
 Everything counts on the enforcing side: retries, tool calls and
 auxiliary model calls all claim the same monitor, and a refused dispatch
@@ -156,6 +156,29 @@ now". A caller retries on the `Retry-After` hint.
 Scaling beyond one replica requires an explicitly shared coordination
 mechanism with failure/lease semantics (deferred per AD-6) — a second
 replica today would silently double the pool.
+
+**Sizing the lane.** The pool is sized by the deployment: both knobs are
+declared in the four deployment channels (`docker-compose.yaml`, the `env`
+template, `deploy/ansible/templates/env.j2`, the ansible `group_vars`),
+so an operator sizes the lane where the lane is configured.
+`AGENT_LANE_SLOTS` is the slot count; `AGENT_LANE_LOCK_PATH` is the base
+path the slot files live under (slot 0 keeps the base name, slot `i` adds
+`.i`).
+
+Two rules follow, and both are measured:
+
+- **The concurrent workers stay strictly below the slot count.** The pool
+  is shared by every request mode, so a worker fleet sized AT the slot
+  count leaves the other modes no slot to take: the W3/W2 campaign's first
+  loaded phase ran 4 workers against a 4-slot lane and starved the legacy
+  measurement 72/72 before any stage ran (the same venue's 2-worker
+  measurement against the same 4 slots passed).
+- **The shipped default admits one run at a time.** `AGENT_LANE_SLOTS`
+  defaults to `1` — the code's own default, so the deployment declares
+  what the service does today. One slot means one run in flight across
+  every request mode: a second concurrent request is refused with the 429
+  above, never queued. A deployment that runs concurrent workers raises
+  the count and keeps the workers strictly below it.
 
 ## The usage record — the shared counters
 

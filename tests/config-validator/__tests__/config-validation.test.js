@@ -2469,6 +2469,30 @@ describe('Configuration Validation Suite', () => {
   });
 });
 
+// --- compose service blocks declare each variable once (#2272) ---
+// A variable declared twice in ONE service's environment block is a
+// last-wins shadow: YAML keeps the LAST occurrence, so editing the FIRST
+// row leaves the effective value where the second row is — and a reader of
+// the first row believes the deployment says something else. The agent
+// service's ARANGO_GRAPH_NAME was declared twice with the same default:
+// same value today, two rows to keep in sync tomorrow.
+describe('the compose service blocks declare each variable once (#2272)', () => {
+  test('no service block declares the same environment variable twice', () => {
+    const contracts = parseComposeServiceContracts(COMPOSE_FILE);
+    const duplicates = [];
+    for (const contract of contracts) {
+      const seen = new Set();
+      for (const name of contract.envVars) {
+        if (seen.has(name)) {
+          duplicates.push(`${contract.service}: ${name}`);
+        }
+        seen.add(name);
+      }
+    }
+    expect(duplicates).toEqual([]);
+  });
+});
+
 // Section of the CI file from a top-level key to the next one. The boundary
 // matches a top-level KEY line only — a column-0 comment inside the job body
 // is valid YAML there and must not truncate the section. Comment lines are

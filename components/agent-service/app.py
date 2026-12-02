@@ -576,11 +576,15 @@ async def _run_stream(orchestrator: RequestOrchestrator, request: AgentRunReques
     events: asyncio.Queue[AgentEvent] = asyncio.Queue()
     run_task = asyncio.ensure_future(orchestrator.run(request, sink=events.put_nowait))
     getter = asyncio.ensure_future(events.get())
+    # The run id, read off the envelope: it is the key of the run's usage
+    # record (the seam takes it when the run ends on a refusal).
+    run_id: str | None = None
     try:
         while True:
             done, _ = await asyncio.wait({run_task, getter}, return_when=asyncio.FIRST_COMPLETED)
             if getter in done:
                 event = getter.result()
+                run_id = event.run_id or run_id
                 yield _sse_frame(event)
                 if event.kind in _TERMINAL_EVENT_KINDS:
                     break
@@ -595,7 +599,21 @@ async def _run_stream(orchestrator: RequestOrchestrator, request: AgentRunReques
                 while not events.empty():
                     yield _sse_frame(events.get_nowait())
                 break
-        record = await run_task
+        try:
+            record = await run_task
+        except Exception:
+            # The run failed without a terminal event. A run that ended on a
+            # refusal still owes the client its usage record (the cost the
+            # run spent is real, and the counter-metrics must see it): the
+            # record rides the stream BEFORE the failure travels. A failure
+            # with no registered record (a cancelled run, a defective one)
+            # has nothing to emit.
+            usage = orchestrator.take_usage_record(run_id) if run_id else None
+            if usage is not None:
+                yield _usage_frame(usage)
+            raise
+        # The normal terminal: the record comes back through the return
+        # value — nothing was registered for this run.
         yield _usage_frame(record)
     finally:
         # The admission claim covers the run's whole teardown: the slot is
@@ -603,6 +621,14 @@ async def _run_stream(orchestrator: RequestOrchestrator, request: AgentRunReques
         # freeing it earlier would admit the successor run while the dying
         # run's work is still in flight.
         await cancel_and_join(run_task)
+        # A refusal record nobody took (a client that disconnected mid-
+        # stream closes the generator — GeneratorExit, not an Exception,
+        # so the failure path never ran) would sit in the registry
+        # forever: the orchestrator is a process-lifetime singleton. The
+        # run is over now (the teardown above joined it), so the entry
+        # can go.
+        if run_id:
+            orchestrator.take_usage_record(run_id)
         # The getter future: cancelled here too, or a client disconnect
         # mid-stream (GeneratorExit at the yield while a re-armed getter
         # still awaits the queue) leaves the pending task on the loop

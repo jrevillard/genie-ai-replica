@@ -80,7 +80,7 @@ from .manifest import (
     sha256_json,
 )
 from .redaction import redact_deep
-from .thresholds import bound_fields, numeric_bound
+from .thresholds import ENFORCEMENT_EXTERNAL, bound_fields, numeric_bound
 from .thresholds import compare_bound as _compare
 
 E02_REPORT_VERSION = "1.0.0"
@@ -137,6 +137,7 @@ THRESHOLD_ABSENT = "absent"
 THRESHOLD_NOT_MEASURABLE = "not_measurable"
 THRESHOLD_NOT_APPLICABLE = "not_applicable"
 THRESHOLD_UNINTERPRETABLE = "uninterpretable"
+THRESHOLD_EXTERNAL = "externally_enforced"
 
 # The comparison outcomes.
 COMPARISON_PASS = "pass"
@@ -829,8 +830,11 @@ def _apply_threshold(thresholds: dict | None, code: str, surface: dict, config: 
     and the result is pass/fail), ``absent`` (nobody agreed a bound — the
     blocking reason is recorded), ``not_applicable`` (the bound is scoped to
     another configuration), ``not_measurable`` (the surface does not carry the
-    metric) and ``uninterpretable`` (the signed bound carries no comparable
-    direction or threshold — it blocks, it never passes and never fails).
+    metric), ``uninterpretable`` (the signed bound carries no comparable
+    direction or threshold — it blocks, it never passes and never fails) and
+    ``externally_enforced`` (the registry declares the bound enforced outside
+    this package — the enforcing surface is named, the bound is never
+    mechanically applied here).
     """
     if thresholds is None:
         return {
@@ -853,6 +857,22 @@ def _apply_threshold(thresholds: dict | None, code: str, surface: dict, config: 
         }
     value = entry.get("value")
     scope = value.get("scope") if isinstance(value, dict) else None
+    # The enforcement annotation (issue #2305): a bound the registry declares
+    # externally enforced is never mechanically applied in-package — the
+    # annotation, not the surface, decides. The record names the enforcing
+    # surface instead of silently applying (or silently not-measuring) the
+    # bound; today's not_measurable outcome coincided only because no
+    # mechanical surface carried the metric.
+    if entry.get("enforcement") == ENFORCEMENT_EXTERNAL:
+        return {
+            "status": THRESHOLD_EXTERNAL,
+            "scope": scope,
+            "reason": (
+                f"the signed bound for {code} is externally enforced and is never mechanically"
+                f" applied in-package — the enforcing surface: {entry.get('enforced_by')}"
+            ),
+            "bounds": [],
+        }
     records = _bound_records(value)
     if not records:
         return {

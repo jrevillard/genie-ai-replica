@@ -27,6 +27,7 @@ from conftest import (
     HangingLoopModel,
     ScriptedLoopModel,
     SlowUnwindLoopModel,
+    adapters_stub,
     fake_port,
     multihop_turns,
     orchestrator_config,
@@ -410,21 +411,9 @@ def test_the_app_assembly_wires_preparation_into_the_run_surface(tmp_path, monke
     monkeypatch.setattr(
         app_module,
         "build_stateless_adapters",
-        lambda config, env=None: type(
-            "Adapters",
-            (),
-            {
-                "bind_executor": staticmethod(lambda context, bearer: port),
-                # The document repository, through the port: the citation
-                # cards carry the documents' names.
-                "docrepo": FakeMetadataSource(),
-                # The OKF server, through ITS port: the citation cards
-                # carry the concepts' names.
-                "okf": FakeConceptSource(),
-                "legacy_graph_name": "GRAPH",
-                "memory_store": None,
-            },
-        )(),
+        # The document repository and the OKF server, through their ports:
+        # the citation cards carry the documents' and the concepts' names.
+        lambda env=None: adapters_stub(executor=port),
     )
     monkeypatch.setattr(
         app_module,
@@ -699,17 +688,7 @@ def _assembled_app(monkeypatch, tmp_path, *, web_pair=False):
     monkeypatch.setattr(
         app_module,
         "build_stateless_adapters",
-        lambda config, env=None: type(
-            "Adapters",
-            (),
-            {
-                "bind_executor": staticmethod(lambda context, bearer: fake_port()),
-                "docrepo": FakeMetadataSource(),
-                "okf": FakeConceptSource(),
-                "legacy_graph_name": "GRAPH",
-                "memory_store": None,
-            },
-        )(),
+        lambda env=None: adapters_stub(executor=fake_port()),
     )
     monkeypatch.setattr(
         app_module,
@@ -767,17 +746,7 @@ def test_a_half_wired_web_pair_answers_503_naming_the_missing_knob(monkeypatch):
     monkeypatch.setattr(
         app_module,
         "build_stateless_adapters",
-        lambda config, env=None: type(
-            "Adapters",
-            (),
-            {
-                "bind_executor": staticmethod(lambda context, bearer: fake_port()),
-                "docrepo": FakeMetadataSource(),
-                "okf": FakeConceptSource(),
-                "legacy_graph_name": "GRAPH",
-                "memory_store": None,
-            },
-        )(),
+        lambda env=None: adapters_stub(executor=fake_port()),
     )
     monkeypatch.setattr(app_module, "_RUNTIME", None)
     with TestClient(app_module.app) as client:

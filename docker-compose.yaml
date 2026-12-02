@@ -668,7 +668,7 @@ services:
       - no-new-privileges:true
     logging: *fluent-logging
     restart: unless-stopped
-    image: redis:7-alpine
+    image: redis:7.2-alpine
     # Internal only - no host port mapping needed
     # ports:
     #   - "${TRANSLATION_CACHE_PORT:-6379}:6379"
@@ -1776,7 +1776,7 @@ services:
     # arangodb user and a root-owned data dir, so arango-vector-db-init chowns
     # the named volume to 999 before this service starts.
     user: "999:999"
-    image: arangodb/arangodb:3.12.4
+    image: library/arangodb:3.12.14
     ports:
       - target: 8529
         published: ${ARANGO_PORT:-8529}

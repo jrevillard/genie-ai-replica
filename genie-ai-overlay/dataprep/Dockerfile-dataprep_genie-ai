@@ -227,6 +227,19 @@ RUN python /tmp/unstructured_html_pi_patch.py && rm -f /tmp/unstructured_html_pi
 COPY genie-ai-overlay/build-patches/comps_dataprep_utils_logging_patch.py /tmp/comps_dataprep_utils_logging_patch.py
 RUN python /tmp/comps_dataprep_utils_logging_patch.py && rm -f /tmp/comps_dataprep_utils_logging_patch.py
 
+# Step E.7: Rewrite the vendored comps utils.py PDF path from PyMuPDF onto
+# pypdf (issue #2241). Upstream imports fitz (PyMuPDF, dual AGPL-3.0 /
+# Artifex commercial) at module level and the repo's genieai_dataprep_utils.py
+# imports that module at boot — with PyMuPDF removed from the shipped locks
+# the vendored import would crash the service instead of fixing the licence.
+# The patcher applies the same fitz->pypdf mapping the repo's own extractor
+# made; the vendored file is not in this repository, so the rewrite happens
+# here, at build time. Same fail-loud contract as the sibling patchers: a
+# drifted upstream file aborts the BUILD rather than shipping an image that
+# imports PyMuPDF (or half-rewrites it).
+COPY genie-ai-overlay/build-patches/comps_dataprep_utils_pymupdf_patch.py /tmp/comps_dataprep_utils_pymupdf_patch.py
+RUN python /tmp/comps_dataprep_utils_pymupdf_patch.py && rm -f /tmp/comps_dataprep_utils_pymupdf_patch.py
+
 # EasyOCR models from the builder stage (served from /home/user/.EasyOCR at runtime)
 RUN mkdir -p /home/user/.EasyOCR
 COPY --from=deps_builder /opt/easyocr/model /home/user/.EasyOCR/model

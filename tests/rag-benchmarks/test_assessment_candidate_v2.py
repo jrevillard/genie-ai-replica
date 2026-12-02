@@ -223,6 +223,25 @@ def test_the_permission_turn_contexts_carry_no_top_level_duplicate():
     ), "t2 must carry the narrowed (post-revocation) authorized set"
 
 
+def test_the_committed_dump_still_carries_the_pre_reseed_demo_file():
+    """#2294: the id-set premise (RESTRICTED_IDS = the committed dump minus
+    the pre-re-seed demo file) rests on a named id nothing checked — a dump
+    rebuilt without that file would silently exclude nothing, and its
+    reappearal would silently drop a live id. The pin reads as a pin move
+    (a deliberate move, re-signed), never as a bare AssertionError."""
+    all_ids = {c["file_id"] for c in CORPUS if c.get("file_id")}
+    excluded = all_ids - RESTRICTED_IDS
+    assert PRE_RESEED_DEMO_FILE_ID in all_ids, (
+        "the pre-re-seed demo pin moved — a deliberate move, re-signed: the "
+        f"committed dump no longer carries {PRE_RESEED_DEMO_FILE_ID!r}, so the "
+        "exclusion excludes nothing and RESTRICTED_IDS silently grew"
+    )
+    assert excluded == {PRE_RESEED_DEMO_FILE_ID}, (
+        "the pre-re-seed demo exclusion is not exactly one file — a deliberate "
+        f"move, re-signed: the exclusion now removes {sorted(excluded)}"
+    )
+
+
 def test_the_set_stamps_its_identity_layer_and_match_provenance():
     data = json.loads(SET_PATH.read_text(encoding="utf-8"))
     match = data["match_run"]

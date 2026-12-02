@@ -33,19 +33,32 @@
     >
       <option v-for="c in contexts" :key="c._key" :value="c._key">{{ label(c) }}</option>
     </DsSelect>
+    <DsInfoTip
+      :text="
+        translate(
+          'okf.testingLab.tips.contextPicker',
+          'Names the evaluation context (the frozen principal) the next suite is minted FOR. A suite minted for a context is measured over that principal scope — never over the whole deployment. Empty = the open context.'
+        )
+      "
+    />
     <p v-if="error" class="okf-evalctx-picker__error" role="alert">{{ error }}</p>
   </div>
 </template>
 
 <script>
 import DsSelect from '@/components/ds/Select.vue';
+import DsInfoTip from '@/components/ds/InfoTip.vue';
 import evalContextSurfaceMixin from '@/mixins/evalContextSurfaceMixin';
+import translateMixin from '@/mixins/translateMixin';
 import evalContextService from '@/services/evalContextService';
 
 export default {
   name: 'EvalContextPicker',
-  components: { DsSelect },
-  mixins: [evalContextSurfaceMixin],
+  components: {
+    DsInfoTip,
+    DsSelect
+  },
+  mixins: [evalContextSurfaceMixin, translateMixin],
   props: {
     modelValue: {
       type: String,

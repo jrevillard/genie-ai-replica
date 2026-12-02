@@ -3364,7 +3364,210 @@ export default {
         keyword: 'Keyword'
       }
     },
+    labGuide: {
+      title: 'Como funciona o Laboratório de testes',
+      intro:
+        'O Laboratório de testes é o ciclo de afinação antes do lançamento: vincular um principal, executar a suite de encaminhamento, ler o veredicto, ajustar a cabeça ou as etiquetas, e voltar a executar. Estes capítulos cobrem a ordem, o vocabulário e o significado de cada resultado.',
+      close: 'Fechar',
+      more: 'Documentação completa: o Laboratório de testes',
+      labels: {
+        do: 'Faça isto',
+        dont: 'Não faça',
+        expect: 'O que esperar'
+      },
+      chapters: {
+        workflow: {
+          title: 'A ordem do fluxo de trabalho',
+          intro:
+            'O Laboratório existe para o ciclo de afinação: vincular, executar, ler, ajustar, repetir — antes de ingerir qualquer corpus e antes de o deployment abrir.',
+          d1: 'Vincule primeiro um contexto de avaliação (separador Contextos) quando o resultado tiver de valer para o âmbito de um principal.',
+          d2: 'Execute a suite de cabeças após cada alteração de etiqueta ou cabeça e leia os campos do veredicto, não só a taxa de sucesso.',
+          d3: 'Ajuste uma coisa de cada vez — etiquetas, limiares ou contexto — para que uma alteração de veredicto tenha uma só causa.',
+          d4: 'Volte a executar a MESMA suite após uma alteração para comparar o comparável; o histórico guarda ambas as execuções.',
+          x1: 'Não compare execuções de contextos diferentes — uma execução entre contextos é recusada ou marcada como experiência.',
+          x2: 'Não leia uma taxa de sucesso sem o seu universo e a sua declaração de emparelhamento.',
+          x3: 'Não afine apenas pela coluna de corpus — ela sonda o corpus ingerido, não as cabeças de encaminhamento.',
+          expect:
+            'Uma suite pequena executa em segundos a poucos minutos; a barra de progresso conta perguntas reais. As re-execuções de uma configuração inalterada são bit-estáveis.'
+        },
+        context: {
+          title: 'Contextos de avaliação — o principal congelado',
+          intro:
+            'Um contexto de avaliação é um principal CONGELADO: um instantâneo nomeado de pertenças a grupos e âmbitos, resolvido uma vez e nunca re-resolvido em silêncio.',
+          d1: 'Componha o contexto no separador Contextos a partir de âmbitos e referências de grupos; a pré-visualização mostra exatamente o que congela.',
+          d2: 'Vincule uma suite ao contexto que deve medir — a vinculação nomeia o principal que o resultado representa.',
+          d3: 'Atualize o contexto quando repositórios publicarem, se retraírem ou voltarem a publicar; os nomes de grafos congelados ficam obsoletos e o portador é recusado.',
+          d4: 'Um superadmin pode vincular um contexto PRÉ-INGESTÃO (repositórios declarados, zero lotes) e afinar cabeças antes de chegar qualquer corpus.',
+          x1: 'Não espere que um contexto siga alterações de pertença em vivo — está congelado; atualize-o deliberadamente.',
+          x2: 'Não levante um bloqueio entre contextos levianamente — a experiência fica registada e nunca é comparável.',
+          x3: 'Não vincule uma suite a um contexto cujos repositórios o chamante não pode atravessar.',
+          expect:
+            'Duas execuções são comparáveis quando o conjunto medido e as versões de cabeça coincidem — os campos do veredicto dizem qual.'
+        },
+        pairing: {
+          title: 'Níveis de emparelhamento e comparabilidade',
+          intro:
+            'Cada execução indica se mede aquilo para que a suite foi cunhada: o nível de emparelhamento é ok, unbound, experiment ou blocked.',
+          d1: 'Leia primeiro os campos do veredicto: comparável sim/não, as razões do emparelhamento, as linhas ignoradas e a cobertura do conjunto.',
+          d2: 'Trate «não comparável» como uma medição diferente — o portador cresceu, o conjunto encolheu, ou o set de serviço ou os vetores de cabeça derivaram.',
+          d3: 'As linhas ignoradas trazem a sua razão e são contadas — uma execução com ignoradas nunca é comparável a uma sem.',
+          d4: 'Uma recusa (blocked) não cria qualquer execução: portador vazio, conjunto evaporado abaixo do mínimo, ou o repositório sujeito em falta.',
+          x1: 'Não faça médias de execuções comparáveis com não comparáveis.',
+          x2: '«Fronteira: não medida» não significa «a fronteira segurou» — null significa que nunca foi medida.',
+          x3: 'Não atualize o contexto a meio da comparação; a atualização move a medição.',
+          expect:
+            'Os números de uma execução comparável podem comparar-se com os das outras execuções comparáveis da mesma suite — com nada mais.'
+        },
+        ragas: {
+          title: 'A dependência de dados do benchmark RAGAS',
+          intro:
+            'O benchmark RAGAS mede o sistema SERVIDO sobre conteúdo INGERIDO — as respostas, a recuperação e o juiz pontuam-nas.',
+          d1: 'Ingerir e drenar primeiro; um benchmark sobre um corpus vazio não inventa números.',
+          d2: 'Num deployment novo, cada pergunta registra pool_evaporated com o seu remédio — esse é o salto a funcionar, não uma falha.',
+          d3: 'Gere perguntas a partir dos repositórios do portador; perguntas de repositórios fora do portador são ignoradas.',
+          d4: 'Leia a fração de cobertura ao lado de cada média — 0,87 sobre 55 de 100 linhas é outro número.',
+          x1: 'Não execute benchmarks sobre um corpus que ainda está a drenar.',
+          x2: 'Não compare execuções RAGAS entre configurações de serviço diferentes sem sinalizar a alteração.',
+          x3: 'Não trate uma abstenção como um zero — nunca foi julgada.',
+          expect:
+            'A suite de encaminhamento não precisa de corpus e já funciona hoje; o benchmark ganha sentido assim que o conteúdo chega.'
+        },
+        superadmin: {
+          title: 'Capacidades exclusivas do superadmin',
+          intro:
+            'Dois poderes pertencem só aos superadmins — a função de reino tools-admin ou um curinga okf:*:*:admin — nunca a um administrador de repositório.',
+          d1: 'Componha e atualize contextos de avaliação para qualquer principal; o catálogo é de alcance do deployment.',
+          d2: 'Vincule contextos a repositórios sem conteúdo ingerido (afinação de cabeças pré-ingestão).',
+          d3: 'Registe uma experiência deliberada entre contextos (permitir + uma razão) quando uma execução entre contextos for realmente necessária.',
+          d4: 'Conceda e revogue âmbitos okf e a restrição por repositório no painel Access.',
+          x1: 'Não espere que os administradores de repositório vejam o separador Contextos — um contexto pode nomear QUALQUER repositório.',
+          x2: 'Não registe experiências levianamente — os seus resultados nunca são comparáveis.',
+          x3: 'Não alargue um contexto para além do principal que representa.',
+          expect: 'Os poderes do superadmin são os de alcance do deployment; tudo o resto é delimitado ao repositório.'
+        },
+        rerun: {
+          title: 'O que exige uma re-execução para se manter comparável',
+          intro:
+            'A comparabilidade está ancorada no que mudou: os campos do veredicto nomeiam a deriva, e algumas alterações EXIGEM uma re-execução.',
+          d1: 'Re-execute após reconstruir a cabeça — as execuções antigas descrevem o vetor antigo.',
+          d2: 'Re-execute após alterações de etiquetas — as etiquetas proibidas vetam em cada execução.',
+          d3: 'Re-execute após alterações de limiares ou de controles de rota — a execução guarda que controles a produziram.',
+          d4: 'Re-execute a mesma suite para a comparação; o tripwire sinaliza uma queda de positivos na mesma suite.',
+          x1: 'Não confie numa taxa medida antes da alteração que acaba de fazer.',
+          x2: 'Não misture suites ao comparar — mesma suite, mesmo contexto.',
+          x3: 'Não esqueça: os veredictos de sonda de corpus valem por ingestão — volte a sondar após cada re-ingestão.',
+          expect:
+            'As re-execuções da mesma configuração são bit-estáveis; qualquer diferença de veredicto nomeia uma alteração real.'
+        }
+      }
+    },
     testingLab: {
+      guide: {
+        open: 'Como funciona o Laboratório de testes'
+      },
+      tips: {
+        contextPicker:
+          'Nomeia o contexto de avaliação (o principal congelado) para o qual a próxima suite é cunhada. Uma suite cunhada para um contexto é medida sobre o âmbito desse principal — nunca sobre todo o deployment. Vazio = o contexto aberto.',
+        runTest:
+          'Uma consulta contra cada cabeça do deployment: as pontuações de cabeça, o veredicto da porta (Floor / Forbidden tags / Margin) e quem ganha. Use para verificar uma única decisão de encaminhamento antes de executar uma suite inteira.',
+        suiteName:
+          'Um nome de exibição opcional para a próxima suite gerada. A chave da suite continua sendo a identidade; o nome é o que a tabela de suites guardadas mostra.',
+        runSuite:
+          'Pontua cada consulta da suite contra as cabeças concorrentes. Os campos do veredicto (comparabilidade, ignoradas, cobertura do conjunto) viajam com o registro da execução — leia-os junto à taxa de sucesso. Reconstruir a cabeça ou alterar etiquetas invalida comparações de execuções anteriores; re-execute após cada alteração.',
+        counts:
+          'Quantas consultas o LLM escreve por classe: positivos devem-encaminhar, negativos confundíveis, negativos aleatórios, meta-ruído do sistema e negativos quase-acerto. Números maiores custam mais chamadas ao LLM e demoram mais.',
+        manualKind:
+          'O que a sua própria consulta afirma: positivo = deve encaminhar para aqui; classes negativas = NÃO deve (quase-acerto, confundível, fora-de-domínio, meta).',
+        addQuery:
+          'Adiciona a sua própria consulta à suite atual como linha permanente. Participa em cada execução futura desta suite.',
+        explainFailures:
+          'UMA chamada de modelo por cada linha falhada da última execução: propõe etiquetas proibidas que corrigem as falhas, filtradas pela salvaguarda. Disponível quando a execução tem negativos ou positivos falhados.',
+        advisor:
+          'O advisor completo simula cada alteração de etiqueta proposta contra execuções recentes ANTES de a recomendar — vê o efeito previsto na taxa de sucesso. Aplicar é uma reconstrução + uma execução.',
+        revert:
+          'Restaura o instantâneo de frontmatter guardado nessa marca de tempo e depois oferece Reconstruir & re-executar. O desfazer do ciclo — cada gravação é instantânea no servidor.',
+        addAll:
+          'Adiciona todas as etiquetas sugeridas aprovadas pela salvaguarda à lista proibida numa só gravação. As propostas rejeitadas continuam visíveis abaixo com a sua razão.',
+        rebuildRerun:
+          'Reconstrói a cabeça a partir das etiquetas armazenadas (uma chamada de embed por campo de etiqueta) e re-executa a mesma consulta. É o último clique do ciclo de correção — o veredicto seguinte reflete as novas etiquetas.',
+        rebuildRerunSuite:
+          'Reconstrói a cabeça e re-executa a suite INTEIRA, para que a taxa de sucesso reflita as alterações de etiquetas. ATENÇÃO: comparações de execuções anteriores desta suite ficam invalidadas — o histórico guarda ambas.',
+        advisorApply:
+          'Aplica todas as alterações de etiquetas selecionadas numa ÚNICA gravação de frontmatter, reconstrói a cabeça e re-executa a suite — o ciclo completo do advisor num clique.',
+        load: 'Traz as linhas completas desta suite guardada como a suite atual. Uma suite de cabeças carrega aqui; uma suite RAGAS carrega no separador Benchmarks.'
+      },
+      outcome: {
+        reasonLabel: 'O que aconteceu',
+        actionLabel: 'Ação seguinte necessária',
+        PAIRING_BLOCKED: {
+          reason:
+            'Esta execução foi recusada: a suite e o portador não falam do mesmo — o repositório sob teste falta no portador, ou mais de metade do conjunto desapareceu.',
+          action:
+            'Atualize o contexto de avaliação (separador Contextos) ou cunhe de novo a suite contra o portador tal como está.'
+        },
+        CROSS_CONTEXT_BLOCKED: {
+          reason: 'Esta suite foi cunhada para outro contexto de avaliação diferente daquele que esta execução mede.',
+          action:
+            'Execute a suite sobre o contexto para que foi cunhada; um superadmin pode registar uma experiência deliberada.'
+        },
+        EVAL_CONTEXT_STALE: {
+          reason:
+            'O contexto de avaliação congelou nomes de grafos servidos que já não são atuais — um repositório voltou a publicar ou retraís-se após a captura.',
+          action:
+            'Atualize o contexto de avaliação (separador Contextos → Atualizar) e volte a executar. Uma publicação em curso lê-se da mesma forma.'
+        },
+        CARRIER_NOT_TRAVERSABLE: {
+          reason:
+            'Este chamante não pode atravessar qualquer repositório servido que o contexto de avaliação nomeie — a execução não mediria nada que este chamante possa ler.',
+          action:
+            'Vincule a suite a um contexto cujos repositórios este chamante possa atravessar, ou execute sem contexto.'
+        },
+        EMPTY_CARRIER: {
+          reason: 'O contexto de avaliação não resolve nenhum repositório servido — não há nada para servir.',
+          action: 'Dê ao contexto um repositório publicado e drenado, e volte a executar.'
+        },
+        NO_GRAPH: {
+          reason: 'Os repositórios selecionados ainda não têm grafos ingeridos.',
+          action: 'Publique, aguarde o fim da drenagem e volte a executar.'
+        },
+        POOL_EVAPORATED: {
+          reason:
+            'Nada foi medido: o corpus não chegou — os repositórios desta suite não têm conteúdo ingerido (pool_evaporated).',
+          action:
+            'Esperado antes da ingestão. A suite de encaminhamento (separador Suites) não precisa de corpus e já funciona; o benchmark RAGAS fica disponível assim que o conteúdo for ingerido — ingira, drene, re-execute.'
+        },
+        NOTHING_MEASURED: {
+          reason:
+            'Nenhuma pergunta pôde ser medida — cada uma foi ignorada porque o seu repositório não está no portador.',
+          action: 'Atualize ou alargue o contexto de avaliação e volte a executar.'
+        },
+        REPO_NOT_INGESTED: {
+          reason: 'A sonda de corpus procura no corpus INGERIDO, e este repositório ainda não tem.',
+          action: 'Ingerir primeiro o repositório; os veredictos de cabeça acima mantêm-se.'
+        },
+        SUITE_RUN_FAILED: {
+          reason: 'A execução da suite falhou.',
+          action: 'Consulte os registos do serviço para a causa e volte a executar a suite.'
+        },
+        RUN_FAILED: {
+          reason: 'A execução do benchmark falhou.',
+          action: 'Consulte os registos do serviço para a causa e volte a executar o benchmark.'
+        }
+      },
+      verdict: {
+        comparable: 'medição comparável',
+        notComparable: 'NÃO comparável',
+        skipped: 'ignoradas: {n}',
+        poolCoverage: 'cobertura do conjunto: {pct}%'
+      },
+      pairing: {
+        unbound_suite: 'suite não vinculada — cunhada antes dos contextos (apenas diagnóstico)',
+        cross_context: 'execução entre contextos',
+        carrier_grew: 'o portador cresceu — contém repositórios que a suite nunca viu',
+        pool_not_in_carrier: 'parte do conjunto da suite já não está no portador',
+        repo_set_drift: 'o set de serviço derivou desde que a suite foi cunhada',
+        head_version_drift: 'os vetores de cabeça moveram-se desde que a suite foi cunhada'
+      },
       title: 'Testing Lab',
       cta: 'Testing Lab',
       badge: {

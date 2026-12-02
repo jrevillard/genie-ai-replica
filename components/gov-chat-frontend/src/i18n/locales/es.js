@@ -3097,6 +3097,17 @@ export default {
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',
       indexFailed: 'Falló la reindexación — edite o redivida la página.',
+      dedup: {
+        title: 'Desduplicación masiva',
+        tip: 'Los duplicados exactos (texto idéntico) se pueden eliminar en una sola acción — se conserva una copia por grupo. Los duplicados cercanos (texto similar) nunca se eliminan en masa: revise cada grupo y elimine individualmente.',
+        scan: 'Buscar conceptos duplicados',
+        scanning: 'Buscando…',
+        bulkAction: 'Eliminar {n} copias duplicadas — se conserva una copia por grupo exacto',
+        bulkConfirm: 'Confirmar — eliminar {n} copias',
+        nearSummary:
+          'Grupo(s) de duplicados cercanos: {groups} — revise cada uno abajo o en el editor; los duplicados cercanos nunca se eliminan en masa.',
+        done: '{n} copias duplicadas eliminadas.'
+      },
       indexFailedRemedy:
         'Abra la página en el editor y guárdela (al guardar se reindexa), o redivida el repositorio desde su origen.',
       severity: {

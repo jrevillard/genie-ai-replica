@@ -145,6 +145,48 @@ def test_the_store_ensures_its_collection_and_its_indexes_exactly_once():
     ]
 
 
+def test_concurrent_first_calls_bootstrap_once_not_one_outage_each():
+    # The serialization pin (agent.memory review): two first calls racing
+    # on a fresh store (the admission lane allows concurrency > 1) take
+    # the ensure lock — at most ONE caller is ever inside the bootstrap
+    # window, so the loser waits instead of racing it to
+    # create_collection and reporting a phantom store outage. The probe
+    # counts concurrent `_within_deadline` entries: the bootstrap's work
+    # runs in a thread (it always yields the loop), so a deleted lock
+    # deterministically shows two callers inside at once and this pin red.
+    db = FakeDb()
+    store = ArangoMemoryStore(db, ttl_s=604800, max_per_scope=100, now=lambda: 1000.0)
+    inside = 0
+    max_inside = 0
+    real_within = store._within_deadline
+
+    async def counted(make_work, budget):
+        # Only the BOOTSTRAP windows count (entered while ``_ready`` is
+        # still False): the queries' deadline windows overlap by design —
+        # the concurrency the admission lane allows — and the lock exists
+        # for the bootstrap alone.
+        nonlocal inside, max_inside
+        bootstrap_window = not store._ready
+        if bootstrap_window:
+            inside += 1
+            max_inside = max(max_inside, inside)
+        try:
+            return await real_within(make_work, budget)
+        finally:
+            if bootstrap_window:
+                inside -= 1
+
+    store._within_deadline = counted
+
+    async def _race():
+        return await asyncio.gather(store.recall("u-1", 10, _BUDGET), store.recall("u-2", 10, _BUDGET))
+
+    items = asyncio.run(_race())
+    assert items == [(), ()]
+    assert max_inside == 1
+    assert db.calls.count("create_collection:agentMemories") == 1
+
+
 # ---------------------------------------------------------------------
 # The write side
 # ---------------------------------------------------------------------

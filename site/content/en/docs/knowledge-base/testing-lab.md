@@ -314,6 +314,33 @@ deliberate — they tell you the work is not lost:
 Nothing is ever discarded on a timer: a healthy long job ends only when it
 completes or when you cancel it.
 
+## Pre-ingestion head tuning (superadmin)
+
+Heads compile from repository frontmatter alone — no corpus is required — and
+the routing test suite is head arithmetic, so the tuning loop (author head →
+run suite → read verdict → tune → re-run) works **before any corpus is
+ingested** and before the deployment opens to end users.
+
+A **superadmin** principal (the `tools-admin` realm role or the
+`okf:*:*:admin` wildcard) binds an evaluation context whose carrier is the
+context's **declared repository set**, regardless of serving state and
+ingestion state: a repository in `review` with a compiled head and zero
+ingested batches binds, and its routing suite runs end-to-end. The snapshot
+freezes declared-unserved repositories with `serving: false`; a repository
+whose serving graph was RENAMED after the freeze is still refused (the corpus
+moved — refresh the context).
+
+Two boundaries keep the rest of the model intact:
+
+- **Repo-scoped callers are unchanged.** Their carrier is still the serving
+  set narrowed to what they may traverse; a repository that stopped serving
+  after the freeze still refuses their carrier as stale.
+- **Only the RAGAS benchmark skips.** It measures retrieval over ingested
+  chunks, so on a corpus that has not landed every question is recorded
+  `pool_evaporated` with its remedy (ingest and drain, then re-run) — the
+  run is recorded, nothing is attempted, and the routing suite beside it
+  needs no corpus and already runs.
+
 ## Pairing refusals (HTTP 409)
 
 When the Lab refuses to pair a suite with an evaluation context, the refusal
@@ -323,7 +350,7 @@ server error. The response carries:
 | Field | Meaning |
 |---|---|
 | `error` | always `pairing_blocked` |
-| `reason` | the machine reason: `empty_carrier` (the caller may traverse no serving repository the context names), `pool_evaporated` (the context's repositories have left the serving set), `subject_missing` (the repository under test is not in the carrier) |
+| `reason` | the machine reason: `empty_carrier` (the caller may traverse no serving repository the context names), `pool_evaporated` (the context’s repositories have left the serving set), `subject_missing` (the repository under test is not in the carrier) |
 | `message` | the full, human-readable refusal |
 | `details.tier` | the pairing tier — `blocked` |
 | `details.allowed_serving_count` / `details.carrier_named_count` | the two evaluated sets the refusal compared |

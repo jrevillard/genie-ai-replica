@@ -549,14 +549,19 @@ describe('#2061 E-1/E-2: a STALE carrier is refused (the frozen graph name is go
     expect(error.message).toMatch(/refresh/i);
   });
 
-  test('a repository that no longer serves at all is stale too', async () => {
+  test('a repository that no longer serves at all is stale too (for a repo-scoped caller)', async () => {
+    // #2274 re-homed the caller class: a RETRACTED repository is admitted for
+    // a superadmin (the declared set is measurable regardless of serving
+    // state), but for a repo-scoped caller the retraction still refuses the
+    // carrier — their measured set is the serving set, and the corpus it
+    // froze is gone.
     seedServing([servingRow({ repo_id: 'r-a', name: 'alpha', version: 1 })]);
     const ctx = await evalCtx.createContext(
       { name: 'analysts', principal_refs: [] },
       { actor: { user_id: 'admin-1' } }
     );
     seedServing([]); // the repo was retracted
-    await expect(evalCtx.carrierFor(ctx._key, { okfScopes: [], isSuperAdmin: true })).rejects.toThrow(
+    await expect(evalCtx.carrierFor(ctx._key, { okfScopes: [], isSuperAdmin: false })).rejects.toThrow(
       /no longer current/i
     );
   });
@@ -745,5 +750,138 @@ describe('#2061 phase 3 (E-7): the BINDING — the measured set, the excluded se
     // The scoped admin may not traverse r-b, so the abstention probe that
     // would have leaked it is never minted.
     expect(binding.out_set).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// #2274 — the superadmin binds a PRE-INGESTION context. Heads compile from
+// frontmatter alone and the routing suite is head arithmetic: neither needs
+// an ingested corpus. The pre-launch tuning loop (author head → run suite →
+// read verdict → tune → re-run) is the entire point of evaluation contexts,
+// and it must work BEFORE any corpus lands. For a superadmin principal the
+// carrier equals the context's DECLARED repository set — regardless of
+// serving state and ingestion state. A repo-scoped caller's rules are
+// unchanged.
+// ---------------------------------------------------------------------------
+
+/** Route the db queries: the serving scan FIRST (its AQL carries BOTH
+ *  needles), then the declared-set scan ('deleted_at' only), then heads. */
+function routeDeclared(routes) {
+  mockDb.query.mockImplementation(async (q) => {
+    const text = typeof q === 'string' ? q : String((q && q.query) || '');
+    for (const [needle, rows] of routes) {
+      if (text.includes(needle)) return { all: async () => rows.map((r) => ({ ...r })) };
+    }
+    return { all: async () => [] };
+  });
+}
+
+/** A declared-but-not-serving repository row, as the declared-set scan reads
+ *  it: in review, never published, zero ingested batches. */
+function declaredRow(overrides = {}) {
+  const row = Object.assign(
+    { repo_id: 'r-a', name: null, domain: 'gov', version: 1, lifecycle_state: 'review', acl: null },
+    overrides
+  );
+  if (!row.name) row.name = row.repo_id.replace(/^r-/, '');
+  return row;
+}
+
+describe('#2274: the superadmin binds a PRE-INGESTION context — the declared set is measurable', () => {
+  beforeEach(() => {
+    mockDb._reset();
+    retrievalConfigService._resetServingCache();
+    keycloakAccess.groupRealmRoles.mockClear();
+    writeAudit.mockClear();
+    delete process.env.OKF_SCOPE_MODE;
+  });
+
+  test('a superadmin binds a context to a repository in review with zero batches — the binding succeeds', async () => {
+    // NOTHING serves: a fresh deployment. The repo under test is in review,
+    // never published, zero ingested batches — but its head is compiled.
+    routeDeclared([
+      ['lifecycle_state', []],
+      ['deleted_at', [declaredRow()]],
+      ['head_version', [{ repo_id: 'r-a', head_version: 2 }]]
+    ]);
+    const ctx = await evalCtx.createContext(
+      { name: 'pre-ingest', scopes: ['okf:t:r-a:read'], principal_refs: [] },
+      { actor: { user_id: 'admin-1' } }
+    );
+    // The snapshot DECLARES the repository, frozen unserved.
+    const binding = await evalCtx.bindingFor(ctx._key, { okfScopes: ['okf:t:r-a:read'], isSuperAdmin: true });
+    expect(binding.carrier.repo_ids).toEqual(['r-a']);
+    expect(binding.carrier.repos[0]).toEqual(
+      expect.objectContaining({ repo_id: 'r-a', graph_name: null, serving: false })
+    );
+    // The head leg has its race key even pre-ingestion.
+    expect(binding.repos[0].head_version).toBe(2);
+    expect(binding.repo_set_hash).toHaveLength(32);
+    // Nothing else serves, so the excluded set is empty — abstention probes
+    // have no source, and the run simply carries none.
+    expect(binding.out_set).toEqual([]);
+  });
+
+  test('a NON-superadmin caller still cannot traverse the pre-ingestion repository', async () => {
+    routeDeclared([
+      ['lifecycle_state', []],
+      ['deleted_at', [declaredRow()]],
+      ['head_version', []]
+    ]);
+    const ctx = await evalCtx.createContext(
+      { name: 'pre-ingest', scopes: ['okf:t:r-a:read'], principal_refs: [] },
+      { actor: { user_id: 'admin-1' } }
+    );
+    await expect(
+      evalCtx.bindingFor(ctx._key, { okfScopes: ['okf:t:r-a:read'], isSuperAdmin: false })
+    ).rejects.toMatchObject({ name: 'EvalContextError', code: 'CARRIER_NOT_TRAVERSABLE' });
+  });
+
+  test('a RENAMED serving graph is still STALE for the superadmin — only the never-served state is admitted', async () => {
+    // The context froze OKF_beta_v1; the repository has since been
+    // re-published and now serves OKF_beta_v2. The corpus MOVED — the
+    // fail-closed staleness gate keeps refusing, superadmin or not.
+    routeDeclared([
+      ['lifecycle_state', [servingRow({ repo_id: 'r-b', version: 1 })]],
+      ['deleted_at', []],
+      ['head_version', []]
+    ]);
+    const ctx = await evalCtx.createContext(
+      { name: 'v1-bound', scopes: ['okf:t:r-b:read'], principal_refs: [] },
+      { actor: { user_id: 'admin-1' } }
+    );
+    routeDeclared([
+      ['lifecycle_state', [servingRow({ repo_id: 'r-b', version: 2 })]],
+      ['deleted_at', []],
+      ['head_version', []]
+    ]);
+    retrievalConfigService._resetServingCache(); // the 30s serving memo
+    await expect(
+      evalCtx.bindingFor(ctx._key, { okfScopes: ['okf:t:r-b:read'], isSuperAdmin: true })
+    ).rejects.toMatchObject({ name: 'EvalContextError', code: 'EVAL_CONTEXT_STALE' });
+  });
+
+  test('a RETRACTED repository is admitted for the superadmin — the declared set is measurable regardless of serving state', async () => {
+    // The context froze the repository while it served; the repository has
+    // since been retracted. The HEAD is still compiled and the routing suite
+    // is head arithmetic — the tuning loop measures what exists.
+    routeDeclared([
+      ['lifecycle_state', [servingRow({ repo_id: 'r-a', version: 1 })]],
+      ['deleted_at', []],
+      ['head_version', [{ repo_id: 'r-a', head_version: 1 }]]
+    ]);
+    const ctx = await evalCtx.createContext(
+      { name: 'then-served', scopes: ['okf:t:r-a:read'], principal_refs: [] },
+      { actor: { user_id: 'admin-1' } }
+    );
+    routeDeclared([
+      ['lifecycle_state', []],
+      ['deleted_at', []],
+      ['head_version', [{ repo_id: 'r-a', head_version: 1 }]]
+    ]);
+    retrievalConfigService._resetServingCache(); // the 30s serving memo
+    const binding = await evalCtx.bindingFor(ctx._key, { okfScopes: ['okf:t:r-a:read'], isSuperAdmin: true });
+    expect(binding.carrier.repo_ids).toEqual(['r-a']);
+    expect(binding.repos[0].head_version).toBe(1);
   });
 });

@@ -1566,6 +1566,23 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 # absent = the service defaults (8 messages / 12000 chars).
 # AGENT_TURNS_MAX_MESSAGES=8
 # AGENT_TURNS_MAX_CHARS=12000
+# The agent's memory store (ADR agentic-011): DARK until the deployment
+# declares it (0 = the memory path never opens; 1 = the store builds on the
+# deployment's own database, creating its collection and TTL index at the
+# first call). Every other knob carries a shipped default in the service:
+# the memory TTL (seconds — nobody-recalled episodes expire), the cap on one
+# user's timeline (a scope cannot grow without bound), the recalled item
+# count injected beside the turns, the injected block's byte bound, one
+# extracted episodic item's byte bound, and the memory leg's own deadline
+# (ms — recall and write fail soft under it, never holding the answer's
+# stream open on a slow store).
+# AGENT_MEMORY_ENABLED=0
+# AGENT_MEMORY_TTL_SECONDS=604800
+# AGENT_MEMORY_MAX_PER_SCOPE=100
+# AGENT_MEMORY_RECALL_LIMIT=10
+# AGENT_MEMORY_BLOCK_MAX_BYTES=4096
+# AGENT_MEMORY_ITEM_MAX_BYTES=1024
+# AGENT_MEMORY_TIMEOUT_MS=2000
 # Port-assembly knobs the run surface reads fail-closed: an unset base URL
 # is answered 503 with the code run_surface_unconfigured naming what is
 # missing. Deliberate scope: the corpus/model knob set the full assembly

@@ -23,6 +23,7 @@ from capabilities.adapters.env_config import (
 )
 from capabilities.adapters.httpx import HttpxTransport
 from capabilities.adapters.mcp import McpServerAdapter
+from capabilities.adapters.memory import ArangoMemoryStore
 from capabilities.adapters.okf import OkfAdapter
 from capabilities.adapters.tei_embedding import TeiEmbeddingAdapter
 from capabilities.adapters.tei_reranking import TeiRerankingAdapter
@@ -31,6 +32,7 @@ from capabilities.contract import CallerContext, DocumentCapabilityPort, Operati
 from capabilities.executor import AuthorizedExecutor
 from capabilities.search_knowledge import SearchKnowledgeCapability
 from capabilities.sources import ConceptSource
+from noagent.config import tolerant_flag, tolerant_positive_int
 
 
 @dataclass(frozen=True)
@@ -44,6 +46,7 @@ class StatelessAdapters:
     chunks: LegacyChunkAdapter
     search_port: DocumentCapabilityPort
     legacy_graph_name: str
+    memory_store: ArangoMemoryStore | None = None
 
     def bind_executor(self, context: CallerContext, bearer: str | None) -> AuthorizedExecutor:
         """The per-request executor: one trusted context bound to the five
@@ -243,6 +246,29 @@ def build_mcp_server_adapter(env=None, *, server_name: str) -> McpServerAdapter 
     return McpServerAdapter(server_name, url, MCP_DISCOVERY_TIMEOUT_SECONDS)
 
 
+def build_memory_store(env=None, *, db_factory) -> ArangoMemoryStore | None:
+    """The agent's memory store (ADR agentic-011), or ``None`` when the
+    deployment runs none.
+
+    The PRESENCE signal is the deployment's own intent
+    (``AGENT_MEMORY_ENABLED`` — the web-search lesson: a knob another
+    pillar owns is not a presence signal, and the database URL is such a
+    knob). The TTL and the per-user cap are the store's own settings, read
+    tolerantly with SHIPPED DEFAULTS (``AGENT_MEMORY_TTL_SECONDS`` 7 days,
+    ``AGENT_MEMORY_MAX_PER_SCOPE`` 100); the handle comes from the SAME
+    db factory the corpus adapters share — one client, one database.
+    """
+    source = os.environ if env is None else env
+    # The same tolerant reader family every core config reads with — one
+    # implementation per reading rule, never a second (the flag vocabulary
+    # is ``0``/``1``/``true``/``false``, malformed values warn).
+    if not tolerant_flag(source, "AGENT_MEMORY_ENABLED", "0"):
+        return None
+    ttl_s = tolerant_positive_int(source, "AGENT_MEMORY_TTL_SECONDS", 604800)
+    max_per_scope = tolerant_positive_int(source, "AGENT_MEMORY_MAX_PER_SCOPE", 100)
+    return ArangoMemoryStore(db_factory(), ttl_s=ttl_s, max_per_scope=max_per_scope)
+
+
 def build_stateless_adapters(env=None) -> StatelessAdapters:
     """Assemble the stateless adapters from the environment.
 
@@ -274,6 +300,11 @@ def build_stateless_adapters(env=None) -> StatelessAdapters:
     # The RESOLVED environment, not the raw argument: inside one assembly
     # the ``env`` argument means one thing — the mapping the adapters read.
     search = build_search_capability(source, db_factory=db_factory, arango_config=arango_config)
+    # The agent's memory store (ADR agentic-011): built ONLY when the
+    # deployment declares it (``AGENT_MEMORY_ENABLED=1`` — the presence
+    # signal is the declared intent, never a knob another pillar owns);
+    # ``None`` keeps the memory path dark.
+    memory_store = build_memory_store(source, db_factory=db_factory)
 
     return StatelessAdapters(
         docrepo=docrepo,
@@ -281,6 +312,7 @@ def build_stateless_adapters(env=None) -> StatelessAdapters:
         chunks=LegacyChunkAdapter(db_factory),
         search_port=search,
         legacy_graph_name=arango_config.graph_name,
+        memory_store=memory_store,
     )
 
 

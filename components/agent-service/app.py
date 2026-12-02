@@ -307,6 +307,8 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
         preparer_factory=preparer_factory,
         metadata_source=adapters.docrepo,
         concept_source=adapters.okf,
+        memory_store=adapters.memory_store,
+        legacy_graph_name=adapters.legacy_graph_name,
     )
 
 

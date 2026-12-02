@@ -132,7 +132,9 @@ def seeded_langdetect():
 
 def assert_module_aql_fakes_faithful(module_path: Path) -> None:
     """Every test double named ``execute`` that carries a ``bind_vars``
-    parameter must take it where the real driver defines it.
+    parameter must take it where the real driver defines it, and every
+    ``add_ttl_index`` double must take ``fields`` / ``expiry_time`` the
+    same way.
 
     python-arango's ``AQL.execute`` signature is ``(query, count,
     batch_size, ttl, bind_vars, ...)``: a positional bind dict binds to
@@ -140,33 +142,52 @@ def assert_module_aql_fakes_faithful(module_path: Path) -> None:
     second parameter is ``bind_vars`` would accept that same positional
     dict as bind-vars — the exact production defect class the chunk-adapter
     fix closed (a positional call looked correct in tests and broke on the
-    first real read) — and stay green. The real signature itself is
-    anchored: a driver release that reorders these parameters reddens every
-    suite that calls this helper, forcing a re-check of both sides.
+    first real read) — and stay green. The same class bites the
+    collection-admin surface: the real ``Collection.add_ttl_index`` takes
+    ``(fields, expiry_time)``, and a double shaped after an older driver
+    (``field`` / ``expireAfter``) accepts the adapter's wrong keyword call
+    and masks a TypeError on the first real bootstrap. The real signatures
+    themselves are anchored: a driver release that reorders these
+    parameters reddens every suite that calls this helper, forcing a
+    re-check of both sides.
     """
     import ast
     import inspect
 
     from arango.aql import AQL
+    from arango.collection import Collection
 
     real = list(inspect.signature(AQL.execute).parameters)[1:6]
     assert real == ["query", "count", "batch_size", "ttl", "bind_vars"], (
         "the pinned driver's AQL.execute parameter order changed — re-check "
         "every fake aql double against the new signature before proceeding"
     )
+    real_ttl = list(inspect.signature(Collection.add_ttl_index).parameters)[1:3]
+    assert real_ttl == ["fields", "expiry_time"], (
+        "the pinned driver's Collection.add_ttl_index parameter order changed — "
+        "re-check every fake add_ttl_index double against the new signature before proceeding"
+    )
     unfaithful = []
+
+    def _positional(node):
+        """The double's parameter names, self/cls stripped."""
+        args = [a.arg for a in node.args.args]
+        return args[1:] if args and args[0] in ("self", "cls") else args
+
     for node in ast.walk(ast.parse(module_path.read_text(encoding="utf-8"))):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "execute":
-            args = [a.arg for a in node.args.args]
-            if args and args[0] in ("self", "cls"):
-                args = args[1:]
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if node.name == "execute":
+            args = _positional(node)
             if "bind_vars" not in args:
                 continue  # not an AQL double carrying bind vars
             if args[:5] != ["query", "count", "batch_size", "ttl", "bind_vars"]:
                 unfaithful.append(f"line {node.lineno}: {args}")
-    assert not unfaithful, (
-        f"fake aql.execute double(s) would mask a positional bind_vars regression: {'; '.join(unfaithful)}"
-    )
+        if node.name == "add_ttl_index":
+            args = _positional(node)
+            if args[:2] != ["fields", "expiry_time"]:
+                unfaithful.append(f"line {node.lineno}: add_ttl_index {args}")
+    assert not unfaithful, f"fake driver double(s) would mask a call-shape regression: {'; '.join(unfaithful)}"
 
 
 def assert_no_positional_aql_execute(package_dir: Path) -> None:
@@ -468,6 +489,33 @@ class FakeWebSearchPort:
     async def search(self, query, budget):
         self.calls.append({"query": query, "budget": budget})
         return self.result
+
+
+class FakeMemoryStore:
+    """The ``MemoryStore`` double: a canned recall, recorded writes and
+    recall calls. The budget's timeout rides every record — the memory
+    leg's own budget is a pin target. ``fail_recall`` / ``fail_write``
+    drive the outage pins."""
+
+    def __init__(self, items=()):
+        self.items = tuple(items)
+        self.written: list = []
+        self.recall_calls: list[tuple] = []
+        self.write_timeouts: list[int] = []
+        self.fail_recall = False
+        self.fail_write = False
+
+    async def recall(self, user_id, limit, budget):
+        self.recall_calls.append((user_id, limit, budget.timeout_ms))
+        if self.fail_recall:
+            raise RuntimeError("the store is down")
+        return self.items[:limit]
+
+    async def write(self, items, budget):
+        self.write_timeouts.append(budget.timeout_ms)
+        if self.fail_write:
+            raise RuntimeError("the store is down")
+        self.written.extend(items)
 
 
 def canned_web_result():

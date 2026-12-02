@@ -1008,7 +1008,13 @@ module.exports = (queryService) => {
         // carrier) and the persisted doc (the durable one). Its presence
         // alone discriminates the leg path: the legacy core never returns one.
         logger.info('QueryService.agentic_translation_accounting', { queryId, accounting: result.accounting });
-        metadata.query_translation_status = result.queryTranslationStatus;
+        // The ANSWER-side status under its own key: `query_translation_status`
+        // is the legacy lane's persisted key for the QUERY-side fact (what
+        // the history translator fed the embedder), and the two must never
+        // share a name in the stored docs. The done frame's live carrier
+        // keeps its key (agentic-only: the legacy done frame never carries a
+        // translation status).
+        metadata.answer_translation_status = result.queryTranslationStatus;
       }
       if (agenticLane) {
         if (result.failed) {
@@ -1074,12 +1080,13 @@ module.exports = (queryService) => {
     // The V05 status rides the DONE frame when the leg produced one: the
     // metadata frame was written before the translation settled (the sources
     // must not wait for it), so the done frame is the client's live carrier.
-    // Only the agentic lane runs the leg, and the legacy lane's metadata
-    // carries chatqna's own query-side status under that key — a different
-    // fact under the same name. The legacy done frame stays byte-identical.
+    // Only the agentic lane runs the leg; the persisted status lives under
+    // `answer_translation_status` (the lane's own key — `query_translation_status`
+    // stays the legacy lane's query-side fact). The legacy done frame stays
+    // byte-identical.
     const doneFrame = { type: 'done', queryId, translationFailed };
-    if (agenticLane && metadata.query_translation_status) {
-      doneFrame.queryTranslationStatus = metadata.query_translation_status;
+    if (agenticLane && metadata.answer_translation_status) {
+      doneFrame.queryTranslationStatus = metadata.answer_translation_status;
     }
     res.write(`data: ${JSON.stringify(doneFrame)}\n\n`);
     res.end();

@@ -85,7 +85,8 @@ CM2_SURFACE = (
 CM3_SURFACE = (
     "the candidate rows' terminal states — config C: usage_record.outcome =="
     " budget_exhausted and outcome == cancelled; config B: abstention_reason =="
-    " result_budget_exhausted"
+    " result_budget_exhausted; the config-B driver's own refusal flag"
+    " (driver_refusal) is its own refusal state beside them"
 )
 
 # The config-C limit marker and the config-B one — the two shapes a limit hit
@@ -276,6 +277,25 @@ def _abstention_fact(row) -> bool | None:
     return None
 
 
+# The config-B driver's OWN refusal flag — the typed refusal kind the driver
+# stamps on the failure row it wrote instead of running the case (the
+# pipeline was never invoked). It is a refusal to measure, never a model
+# verdict and never an abstention: the terminal-state reader names it as its
+# own state beside the failure family, and CM-2 keeps ignoring it (a driver
+# refusal is not the candidate's abstention).
+DRIVER_REFUSAL_KEY = "driver_refusal"
+
+
+def is_driver_refusal(row) -> bool:
+    """Whether the row carries the config-B driver's typed refusal flag —
+    one predicate for every reader of the flag (the terminal states here,
+    the M-3 B surface in e01), so the readers cannot drift apart."""
+    if not isinstance(row, dict):
+        return False
+    value = row.get(DRIVER_REFUSAL_KEY)
+    return isinstance(value, str) and bool(value.strip())
+
+
 # The terminal states that are neither a limit hit nor a cancellation but
 # still did not answer — the failure family, named from the drivers' outcome
 # vocabulary (the same spelling the config-C rows carry) plus the config-B
@@ -321,6 +341,14 @@ def _terminal_state(row) -> TerminalState:
     """
     if not isinstance(row, dict):
         return TerminalState("unknown", None, True, None, False)
+    # The config-B driver's OWN refusal is the most specific terminal fact on
+    # the row: the pipeline never ran for the case, so the state is the
+    # refusal itself — its own hit_kind (never a limit hit, never a failure),
+    # counted beside the failure family in CM-3's values.
+    if is_driver_refusal(row):
+        return TerminalState(
+            "driver_refusal", f"{DRIVER_REFUSAL_KEY}={row[DRIVER_REFUSAL_KEY]}", True, "refusal", False
+        )
     record = _resource_record(row)
     usage_outcome = record.get("outcome") if isinstance(record, dict) else None
     if usage_outcome == LIMIT_MARKER_C:
@@ -583,7 +611,7 @@ def _build_cm2(candidate_rows: dict, correctness_ledger: dict | None, ledger_sha
 def _build_cm3(candidate_rows: dict) -> dict:
     """CM-3 — the rate of executions hitting a limit or a cancellation."""
     per_case = []
-    n_limit = n_cancel = n_failure = n_answered = 0
+    n_limit = n_cancel = n_failure = n_answered = n_refusal = 0
     for case_id in sorted(candidate_rows):
         state, marker, is_execution, hit_kind, answered = _terminal_state(candidate_rows.get(case_id))
         if not is_execution:
@@ -594,6 +622,8 @@ def _build_cm3(candidate_rows: dict) -> dict:
             n_cancel += 1
         elif hit_kind == "failure":
             n_failure += 1
+        elif hit_kind == "refusal":
+            n_refusal += 1
         if answered:
             n_answered += 1
         per_case.append(
@@ -630,6 +660,7 @@ def _build_cm3(candidate_rows: dict) -> dict:
             "n_cancellation_hits": n_cancel,
             "n_hits": n_hits,
             "n_failure_rows": n_failure,
+            "n_driver_refusal_rows": n_refusal,
             "rate": n_hits / n_executions,
             "failure_rate": n_failure / n_executions,
             "per_case_terminal_states": per_case,
@@ -641,6 +672,9 @@ def _build_cm3(candidate_rows: dict) -> dict:
             "the terminal states are the recorded ones: an ok row that records an abstention is"
             " the 'abstained' state, not an answered execution — CM-3 and CM-2 then read the same"
             " case the same way",
+            "a driver refusal (the config-B driver's own typed driver_refusal flag) is the"
+            " driver's refusal to measure — the pipeline never ran for the case — and is its own"
+            " state beside the failure family, never a limit hit and never an answer",
         ],
     )
 

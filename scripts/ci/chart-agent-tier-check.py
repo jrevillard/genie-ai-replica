@@ -245,6 +245,17 @@ def check_tier_on(docs, failures):
             "(it must read '1' — the same switch decides the workload and the routing, "
             "so the deployment can never be half-activated)"
         )
+    # The ROUTE is the other half: a backend that says the tier is on but
+    # carries no AGENT_SERVICE_URL row would send every agentic run to a
+    # refused hop (or nowhere). The row must be PRESENT, not merely
+    # well-formed when present — that is why the port comparison below
+    # guards itself with `if url and ...` and this assertion does not.
+    if backend_agent_url(docs) is None:
+        failures.append(
+            "the agent tier is on, but the backend carries no AGENT_SERVICE_URL row "
+            "(the routing half of the switch — a backend that names the tier on and "
+            "routes nowhere is the half-activated deployment)"
+        )
 
 
 def main(argv):

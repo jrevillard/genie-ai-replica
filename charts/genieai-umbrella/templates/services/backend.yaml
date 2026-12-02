@@ -454,8 +454,9 @@ spec:
     # and a missing row on a rejecting CNI is an ECONNREFUSED with no
     # error naming the policy. A ClusterIP Service is enough once the row
     # exists (the port is admitted regardless of the Service shape). The
-    # port follows the agent tier's own knob (agent.server.port), the
-    # same knob the Service and the probes read.
+    # port is the IMAGE's, pinned at 8010: the agent's entrypoint binds it
+    # unconditionally, and the Service, the probes and this row all state
+    # the same number.
     - to:
         - podSelector:
             matchLabels:

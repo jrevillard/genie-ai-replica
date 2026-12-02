@@ -354,7 +354,15 @@ def chart_rendered(docs):
 # for the services where the two differ.
 VALUES_KEY_TO_COMPONENT = {
     "redisCache": "redis-cache",
-    "agentService": "agent-service",
+}
+
+# The tier blocks whose operator env surface is OUTSIDE the services/opea
+# namespaces `chart_declared` walks. The agent tier reads its rows from
+# `agent.server.env` (the tier's only declared surface — the template
+# writes them into the deployment itself), so its declared rows are
+# indexed here under the component label the caller looks up.
+TIER_ENV_SURFACES = {
+    "agent": ("agent", "server", "agent-service"),
 }
 
 
@@ -373,6 +381,9 @@ def chart_declared(values):
     the mapping below the lookup always came up empty for that service,
     so its declared rows were unreachable and an operator setting one
     got a false "absent from the chart" gap instead of a comparison.
+
+    The tier blocks in TIER_ENV_SURFACES are read from their own path
+    (`agent.server.env`), not from a services.* key.
     """
     out = {}
     for section in ("services", "opea"):
@@ -390,6 +401,19 @@ def chart_declared(values):
                 for row in rows:
                     if isinstance(row, dict) and "name" in row:
                         out.setdefault(component, {})[row["name"]] = row.get("value")
+    for values_key, (parent, sub, component) in TIER_ENV_SURFACES.items():
+        tier = values.get(values_key) or {}
+        server = (tier.get(parent) or {}).get(sub) or {}
+        rows = server.get("env")
+        if not rows:
+            continue
+        if isinstance(rows, dict):
+            for var, value in rows.items():
+                out.setdefault(component, {})[var] = value
+        else:
+            for row in rows:
+                if isinstance(row, dict) and "name" in row:
+                    out.setdefault(component, {})[row["name"]] = row.get("value")
     return out
 
 

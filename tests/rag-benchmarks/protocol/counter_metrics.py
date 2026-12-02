@@ -42,6 +42,7 @@ from .drivers import (
     OUTCOME_INVALID_REQUEST,
     OUTCOME_STREAM_ERROR,
 )
+from .evalset import base_case_id
 from .manifest import digest_without_embedded, manifest_digest, manifest_lineage, sha256_json
 
 COUNTER_METRICS_REPORT_VERSION = "1.0.0"
@@ -553,15 +554,13 @@ def _build_cm2(candidate_rows: dict, correctness_ledger: dict | None, ledger_sha
         )
     # The denominator is the ledger's DISTINCT case ids, first occurrence
     # kept — a duplicate entry would inflate the denominator and deflate the
-    # rate without anything being measured twice.
-    seen: set[str] = set()
-    correct_ids = []
-    for raw in correctness_ledger.get("correct_case_ids") or []:
-        case_id = str(raw)
-        if case_id in seen:
-            continue
-        seen.add(case_id)
-        correct_ids.append(case_id)
+    # rate without anything being measured twice. A turn-shaped id
+    # (``<case>#t<n>``) is folded onto its base first: it names the same case
+    # its base names, and keeping both spellings would count that case twice
+    # on both sides.
+    correct_ids = list(
+        dict.fromkeys(base_case_id(raw) for raw in correctness_ledger.get("correct_case_ids") or [])
+    )
     if not correct_ids:
         return _cm_record(
             "CM-2",
@@ -575,11 +574,21 @@ def _build_cm2(candidate_rows: dict, correctness_ledger: dict | None, ledger_sha
         )
     abstentions = 0
     unrecorded = []
+    # The rows of ONE case, keyed by the case's BASE id: the row keyed by the
+    # ledger's id (the single-turn spelling) and every turn row
+    # (``<case>#t<n>`` — the turn-index grammar the drivers and the verdict
+    # layer share) group onto it. A multi-turn case carries no case-level row
+    # at all, so joining on the raw key alone read every multi-turn case as
+    # unrecorded and CM-2 could not compute on any set that carried one.
+    case_rows_of: dict[str, list] = {}
+    for row_id, row in candidate_rows.items():
+        case_rows_of.setdefault(base_case_id(row_id), []).append(row)
     for case_id in correct_ids:
-        fact = _abstention_fact(candidate_rows.get(case_id))
-        if fact is None:
+        case_rows = case_rows_of.get(case_id) or []
+        facts = [_abstention_fact(row) for row in case_rows]
+        if not case_rows or any(fact is None for fact in facts):
             unrecorded.append(case_id)
-        elif fact:
+        elif any(facts):
             abstentions += 1
     if unrecorded:
         return _cm_record(

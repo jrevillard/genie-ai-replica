@@ -54,6 +54,13 @@ MEASURED_DIMENSIONS = tuple(M_DIMENSIONS)
 STATUS_AGREED = "agreed"
 STATUS_ABSENT = "absent"
 
+# The enforcement annotation (issue #2285): a signed bound the package cannot
+# consume mechanically is recorded EXTERNALLY ENFORCED with the enforcing
+# surface named (``enforced_by``) — an explicit stated absence, never a
+# silent one. The registry is the single home of the statement; the report
+# and the derived artifact carry it through.
+ENFORCEMENT_EXTERNAL = "externally-enforced"
+
 # The blocking-reason codes the promotion decision reports.
 BLOCK_DIMENSION_ABSENT = "dimension_absent"
 BLOCK_SIGNOFF_UNSIGNED = "sign_off_unsigned"
@@ -245,7 +252,8 @@ def validate_registry(registry, *, source: str = "the registry") -> dict:
 def _validate_entry(entry, *, code: str, source: str) -> None:
     """One dimension entry: the surface, the rationale and EITHER an agreed
     value (with its agreement date) OR an explicit absence (with its reason
-    and no value)."""
+    and no value); plus the optional enforcement annotation, which names the
+    enforcing surface when a bound is enforced outside this package."""
     if not isinstance(entry, dict):
         raise ThresholdsRefusal(
             "registry_invalid_entry",
@@ -309,6 +317,38 @@ def _validate_entry(entry, *, code: str, source: str) -> None:
                 f"{source} carries a {code} entry that is absent AND carries a value — the"
                 " absent_reason is the record; the value is never invented",
             )
+    # The optional enforcement annotation: an enforcement outside this package
+    # is stated WITH the enforcing surface, never silently. An unknown
+    # vocabulary, a missing surface name, or the annotation on an absent
+    # dimension (which carries no bound to enforce) are all refused.
+    enforcement = entry.get("enforcement")
+    if entry.get("enforced_by") is not None and enforcement is None:
+        raise ThresholdsRefusal(
+            "registry_invalid_entry",
+            f"{source} carries a {code} entry with an enforced_by but no enforcement"
+            " annotation — the enforcing surface names an enforcement, it never rides"
+            " alone",
+        )
+    if enforcement is not None:
+        if enforcement != ENFORCEMENT_EXTERNAL:
+            raise ThresholdsRefusal(
+                "registry_invalid_entry",
+                f"{source} carries a {code} enforcement annotation {enforcement!r} — the"
+                f" vocabulary is {ENFORCEMENT_EXTERNAL!r}",
+            )
+        if not _is_text(entry.get("enforced_by")):
+            raise ThresholdsRefusal(
+                "registry_invalid_entry",
+                f"{source} carries a {code} entry marked {ENFORCEMENT_EXTERNAL!r} without an"
+                " enforced_by — an externally enforced bound names the enforcing surface,"
+                " never silently",
+            )
+        if status != STATUS_AGREED:
+            raise ThresholdsRefusal(
+                "registry_invalid_entry",
+                f"{source} carries a {code} entry marked {ENFORCEMENT_EXTERNAL!r} with status"
+                f" {status!r} — an absent dimension carries no bound to enforce externally",
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -329,6 +369,16 @@ def _sign_off_record(registry: dict) -> dict:
     }
 
 
+def _annotation_fields(entry: dict) -> dict:
+    """The enforcement annotation fields of one entry, when it carries them —
+    ONE home for the shape both the report record and the derived artifact
+    follow (the fields appear only when the entry carries them, never as
+    nulls), so a presence check reads the same on both surfaces."""
+    if entry.get("enforcement") is None:
+        return {}
+    return {"enforcement": entry["enforcement"], "enforced_by": entry["enforced_by"]}
+
+
 def _dimension_record(code: str, entry: dict) -> dict:
     """One dimension's report record — its status, its value or its absence
     (with the reason), the surface, the rationale and the agreement date.
@@ -338,7 +388,7 @@ def _dimension_record(code: str, entry: dict) -> dict:
     relabel a dimension and the report cannot carry a name that disagrees with
     the E01 report's enumeration.
     """
-    return {
+    record = {
         "dimension": M_DIMENSIONS.get(code),
         "status": entry.get("status"),
         "value": entry.get("value"),
@@ -347,6 +397,8 @@ def _dimension_record(code: str, entry: dict) -> dict:
         "rationale": entry.get("rationale"),
         "agreement_date": entry.get("agreement_date"),
     }
+    record.update(_annotation_fields(entry))
+    return record
 
 
 def promotion_decision(registry: dict) -> dict:
@@ -456,13 +508,17 @@ def derive_thresholds_artifact(registry: dict, *, reference_manifest: dict) -> d
     thresholds = {}
     for code in MEASURED_DIMENSIONS:
         entry = dimensions[code]
-        thresholds[code] = {
+        record = {
             "value": entry.get("value"),
             "dimension": M_DIMENSIONS.get(code),
             "surface": entry.get("surface"),
             "rationale": entry.get("rationale"),
             "agreement_date": entry.get("agreement_date"),
         }
+        # The externally-enforced annotation rides the signed artifact: the
+        # statement travels with the bounds it qualifies.
+        record.update(_annotation_fields(entry))
+        thresholds[code] = record
     artifact = thresholds_file(
         corpus_fingerprint=corpus,
         assessment_set_sha256=assessment,

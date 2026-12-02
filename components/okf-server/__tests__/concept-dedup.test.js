@@ -182,3 +182,43 @@ describe('pruneDuplicates (#2232 — the cascade, one audit row per group)', () 
     expect(deleteConcept).not.toHaveBeenCalled();
   });
 });
+
+describe('runAnalysis — the job carries the analysis result (live finding 2026-12-02)', () => {
+  // The wrap of the analysis in withSpan went out WITHOUT an await: the
+  // envelope then read .groups off a PROMISE, the done-log threw
+  // "Cannot read properties of undefined (reading 'length')", and EVERY
+  // uncached analysis died — on every repository (found live on the step-7
+  // bulk-dedup card). groupDuplicates itself always passed; the job flow
+  // around it had no test at all. This is that regression test: through
+  // startAnalysis, against the mocked db, the terminal job must be done
+  // WITH a populated result envelope.
+  test('a completed analysis job is done with a populated result envelope', async () => {
+    const { getConnection } = require('../shared-lib/db-connection-service');
+    const q = jest.fn();
+    getConnection.mockResolvedValue({ query: q });
+    // first query = the repo version stamp; the rest = paged row loads
+    // (a page shorter than PAGE 400 ends the load loop)
+    q.mockImplementation(async (query) => {
+      if (query.startsWith('LET n')) {
+        return { all: async () => [{ count: 2, stamp: '2026-11-01T00:00:00.000Z' }] };
+      }
+      return { all: async () => [row('a', PARA), row('b', PARA)] };
+    });
+
+    const job = service.startAnalysis('repo-live');
+    let snap = service.getAnalysisJob(job.job_id);
+    for (let i = 0; i < 100 && snap && snap.status === 'running'; i += 1) {
+      await new Promise((r) => setTimeout(r, 5));
+      snap = service.getAnalysisJob(job.job_id);
+    }
+
+    expect(snap).not.toBeNull();
+    expect(snap.status).toBe('done');
+    expect(snap.error).toBeUndefined();
+    expect(Array.isArray(snap.result.groups)).toBe(true);
+    expect(snap.result.groups).toHaveLength(1);
+    expect(snap.result.groups[0].members.map((m) => m.concept_id).sort()).toEqual(['a', 'b']);
+    expect(snap.result.near_dup_complete).toBe(true);
+    expect(snap.result.concept_count).toBe(2);
+  });
+});

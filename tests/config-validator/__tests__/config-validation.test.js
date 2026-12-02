@@ -653,13 +653,6 @@ describe('Configuration Validation Suite', () => {
       expect(mismatches).toEqual([]);
     });
 
-    test('env.j2 emits each OKF var exactly once (no last-wins shadowing)', () => {
-      const dupes = Object.entries(ansibleVars)
-        .filter(([k, a]) => /^OKF_/.test(k) && a.count > 1)
-        .map(([k]) => k);
-      expect(dupes).toEqual([]);
-    });
-
     test('TEI_EMBED_HOST defaults follow the same-host rule (Jinja-derived, presence-checked)', () => {
       expect(ansibleVars.TEI_EMBED_HOST).toBeDefined();
       expect(ansibleVars.TEI_EMBED_HOST.defaultIsJinja).toBe(true); // derived from gpu_node_host

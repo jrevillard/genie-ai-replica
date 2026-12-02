@@ -48,14 +48,20 @@ from agent.orchestrator import (
 )
 from agent.registry import ToolDefinition
 from agent.runtimes import runtime_factory_from_env
-from agent.sources import DocumentToolSource, McpToolBinding, McpToolSource, WebSearchToolSource
+from agent.sources import (
+    DocumentToolSource,
+    McpToolBinding,
+    McpToolSource,
+    RunFilesystemToolSource,
+    WebSearchToolSource,
+)
 from agent.version_record import IMPLEMENTATION_VERSION
 from assembly import build_mcp_server_adapter, build_stateless_adapters, build_web_search_port, mcp_server_url_knob
 from capabilities.adapters.httpx import HttpxTransport
 from capabilities.adapters.vllm import VllmModelClient
 from capabilities.contract import CallerContext
 from lane import AdmissionLane
-from noagent.config import NoAgentConfig
+from noagent.config import NoAgentConfig, tolerant_flag
 from tool_catalog import DeclaredSource, build_tool_source_factory, load_catalog, read_catalog_json
 from tracing import setup_tracing
 
@@ -245,6 +251,18 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
                     honours_open_web_egress=WebSearchToolSource.honours_open_web_egress,
                 ),
             )
+        # The run filesystem: the deployment's INTENT (AGENT_RUN_FS_ENABLED)
+        # declares the source — opt-in like the web source. The source
+        # reaches its own per-run state (no port, no I/O), so no endpoint
+        # knobs ride the declaration.
+        if tolerant_flag(env, "AGENT_RUN_FS_ENABLED", False):
+            sources = sources + (
+                DeclaredSource(
+                    source_id=RunFilesystemToolSource.source_id,
+                    served_tool_names=RunFilesystemToolSource.served_tool_names,
+                    build=RunFilesystemToolSource.from_bundle,
+                ),
+            )
         return sources
 
     sources = declared_sources(port_factory)
@@ -269,10 +287,18 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
         # The same declaration pattern for the approval fact: the MCP
         # source's bindings are the approval ROUTE (the binding carries
         # requires_approval onto the registration, the host's approval map
-        # below derives from them), so an approval entry on any other
-        # source — document, web — would register UNMARKED and dispatch
-        # UNAPPROVED; the loader refuses it.
-        approval_capable_sources=frozenset({McpToolSource.source_id}),
+        # below derives from them), and the run filesystem's catalog
+        # entries are the other one — its write family DECLARes the
+        # approval fact per entry (a run_fs write entry without it is the
+        # loader's refusal, same as an MCP binding's), so an approval
+        # entry on any other source — document, web — would register
+        # UNMARKED and dispatch UNAPPROVED; the loader refuses it.
+        approval_capable_sources=frozenset({McpToolSource.source_id})
+        | (
+            frozenset({RunFilesystemToolSource.source_id})
+            if tolerant_flag(env, "AGENT_RUN_FS_ENABLED", False)
+            else frozenset()
+        ),
     )
     # The MCP source's record, built AFTER the loader's verdict: its
     # bindings resolve the USABLE server-scoped entries against the
@@ -298,6 +324,15 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
     # map on the one assembly path; a write without an approval never
     # loads (the loader refuses it upstream).
     approval = {binding.definition.name: binding.risk for binding in bindings if binding.requires_approval}
+    # The run filesystem's write family joins the SAME map from the
+    # catalog's own declaration: an entry that requires approval carries
+    # the fact onto its registration (build_registry marks it), so the
+    # dispatcher intercepts a runfs write BEFORE its started event — the
+    # pre-execution pause the reference loop already owns.
+    for fs_name in RunFilesystemToolSource.served_tool_names:
+        fs_entry = catalog.entry(fs_name)
+        if fs_entry is not None and fs_entry.requires_approval:
+            approval.setdefault(fs_name, fs_entry.risk)
 
     return RequestOrchestrator(
         config=orchestrator_config,

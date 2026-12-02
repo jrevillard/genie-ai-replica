@@ -1822,7 +1822,208 @@ export default {
       empty: 'No model configurations yet — the deployment default (env) model is in use.',
       adminOnly: 'Model configurations require the platform admin role.'
     },
+    labGuide: {
+      title: 'How the Testing Lab works',
+      intro:
+        'The Testing Lab is the pre-launch tuning loop: bind a principal, run the routing suite, read the verdict, tune the head or tags, and re-run. These chapters cover the order, the vocabulary, and what each outcome means.',
+      close: 'Close',
+      more: 'Full documentation: the Testing Lab',
+      labels: {
+        do: 'Do this',
+        dont: "Don't",
+        expect: 'What to expect'
+      },
+      chapters: {
+        workflow: {
+          title: 'The workflow order',
+          intro:
+            'The Lab exists for the tuning loop: bind, run, read, tune, re-run — before any corpus is ingested and before the deployment opens.',
+          d1: 'Bind an evaluation context first (Contexts tab) when the run must stand for a principal’s scope.',
+          d2: 'Run the head suite after every tag or head change and read the verdict fields, not just the pass rate.',
+          d3: 'Tune one thing at a time — tags, thresholds or context — so a verdict change has one cause.',
+          d4: 'Re-run the SAME suite after a change to compare like with like; the run history keeps both.',
+          x1: 'Don’t compare runs across different contexts — a cross-context run is refused or flagged as an experiment.',
+          x2: 'Don’t read a pass rate without its universe and pairing statement.',
+          x3: 'Don’t tune from the corpus column alone — it probes the ingested corpus, not the routing heads.',
+          expect:
+            'A small suite runs in seconds to a couple of minutes; the progress bar counts real queries. Re-runs of an unchanged configuration are bit-stable.'
+        },
+        context: {
+          title: 'Evaluation contexts — the frozen principal',
+          intro:
+            'An evaluation context is a FROZEN principal: a named snapshot of group memberships and scopes, resolved once and never silently re-resolved.',
+          d1: 'Compose the context in the Contexts tab from scopes and group references; the preview shows exactly what it freezes.',
+          d2: 'Bind a suite to the context it must measure — binding names the principal the run stands for.',
+          d3: 'Refresh the context when repositories publish, retract or re-publish; frozen graph names otherwise go stale and the carrier is refused.',
+          d4: 'A superadmin can bind a PRE-INGESTION context (declared repositories, zero batches) and tune heads before any corpus lands.',
+          x1: 'Don’t expect a context to follow live membership changes — it is frozen; refresh it deliberately.',
+          x2: 'Don’t lift a cross-context block casually — the experiment is recorded and is never comparable.',
+          x3: 'Don’t bind a suite to a context whose repositories the run’s caller cannot traverse.',
+          expect:
+            'Two runs are comparable when the measured set and the head versions match — the verdict fields say which.'
+        },
+        pairing: {
+          title: 'Pairing tiers and comparability',
+          intro:
+            'Every run states whether it measures what the suite was minted for: the pairing tier is ok, unbound, experiment or blocked.',
+          d1: 'Read the verdict fields first: comparable yes/no, the pairing reasons, the skipped rows and the pool coverage.',
+          d2: 'Treat comparable: false as a different measurement — the carrier grew, the pool shrank, or the serving set or head vectors drifted.',
+          d3: 'Skipped rows carry their reason and are counted — a run with skips is never comparable to one without.',
+          d4: 'A refusal (blocked) creates no run: empty carrier, pool evaporated past the floor, or the subject repository missing.',
+          x1: 'Don’t average a comparable run with a not-comparable one.',
+          x2: 'Don’t read “boundary: not measured” as “the scope held” — null means it was never measured.',
+          x3: 'Don’t refresh the context mid-comparison; the refresh moves the measurement.',
+          expect:
+            'A comparable run’s numbers can be compared with the same suite’s other comparable runs — nothing else.'
+        },
+        ragas: {
+          title: 'The RAGAS benchmark’s data dependency',
+          intro:
+            'The RAGAS benchmark measures the SERVED system over INGESTED content — answers, retrieval and the judge score them.',
+          d1: 'Ingest and drain first; a benchmark over an empty corpus refuses to invent numbers.',
+          d2: 'On a fresh deployment every question records pool_evaporated with its remedy — that is the skip working, not a failure.',
+          d3: 'Generate questions from the carrier’s repositories; questions minted from repositories outside the carrier are skipped.',
+          d4: 'Read the coverage fraction beside every mean — 0.87 over 55 of 100 rows is a different number.',
+          x1: 'Don’t run benchmarks against a corpus that is still draining.',
+          x2: 'Don’t compare RAGAS runs across different serving configurations without flagging the change.',
+          x3: 'Don’t treat an abstention as a zero — it was never judged.',
+          expect:
+            'The routing suite needs no corpus and runs today; the benchmark becomes meaningful the moment content lands.'
+        },
+        superadmin: {
+          title: 'Superadmin-only capabilities',
+          intro:
+            'Two powers belong to superadmins only — the tools-admin realm role or an okf:*:*:admin wildcard — never to a repo-scoped admin.',
+          d1: 'Compose and refresh evaluation contexts for any principal; the catalogue is deployment-wide.',
+          d2: 'Bind contexts to repositories with no ingested content (pre-ingestion head tuning).',
+          d3: 'Record a deliberate cross-context experiment (allow + a reason) when a cross-context run is genuinely needed.',
+          d4: 'Grant and revoke okf scopes and per-repository restriction from the Access panel.',
+          x1: 'Don’t expect repo-scoped admins to see the Contexts tab — a context may name ANY repository.',
+          x2: 'Don’t record experiments casually — their results are never comparable.',
+          x3: 'Don’t widen a context beyond the principal it stands for.',
+          expect: 'The superadmin powers are the deployment-wide ones; everything else is repo-scoped.'
+        },
+        rerun: {
+          title: 'What requires a re-run to stay comparable',
+          intro:
+            'Comparability is anchored to what changed: the verdict fields name the drift, and some changes REQUIRE a re-run to mean anything.',
+          d1: 'Re-run after rebuilding the head — old runs describe the old vector.',
+          d2: 'Re-run after tag changes — the forbidden tags veto at run time.',
+          d3: 'Re-run after threshold or route-knob changes — the run stores which knobs produced it.',
+          d4: 'Re-run the same suite for the comparison; the tripwire flags a same-suite positive drop.',
+          x1: 'Don’t trust a pass rate measured before the change you just made.',
+          x2: 'Don’t mix suites when comparing — same suite, same context.',
+          x3: 'Don’t forget the corpus probe verdicts are per-ingest — re-probe after re-ingesting.',
+          expect: 'Same-configuration re-runs are bit-stable; any verdict difference across them names a real change.'
+        }
+      }
+    },
     testingLab: {
+      guide: {
+        open: 'How the Testing Lab works'
+      },
+      tips: {
+        contextPicker:
+          'Names the evaluation context (the frozen principal) the next suite is minted FOR. A suite minted for a context is measured over that principal’s scope — never over the whole deployment. Empty = the open context.',
+        runTest:
+          'One query against every head in the deployment: the head scores, the gate verdict (Floor / Forbidden tags / Margin) and who wins. Use it to sanity-check one routing decision before running a whole suite.',
+        suiteName:
+          'An optional display name for the next generated suite. The suite key stays the identity; the name is what the Saved-suites table shows.',
+        runSuite:
+          'Scores every suite query against the competing heads. The verdict fields (comparability, skips, pool coverage) ride the run record — read them beside the pass rate. Rebuilding the head or changing tags invalidates previous run comparisons; re-run after every change.',
+        counts:
+          'How many queries the LLM writes per class: should-route positives, confusable negatives, random negatives, system-noise meta queries and near-miss negatives. Larger counts cost more LLM calls and take longer.',
+        manualKind:
+          'What your own query asserts: positive = should route here; negative classes = should NOT (near-miss, confusable, off-domain, meta).',
+        addQuery:
+          'Adds your own query to the current suite as a permanent row. It participates in every later run of this suite.',
+        explainFailures:
+          'ONE model call for every failing row of the last run: it proposes forbidden tags that fix the failures, screened by the guardrail. Available when the run has failing negatives or positives.',
+        advisor:
+          'The comprehensive advisor simulates every proposed tag change against recent runs BEFORE recommending it, so you see the predicted pass-rate effect. Apply is one rebuild + one re-run.',
+        revert:
+          "Restores the frontmatter snapshot saved at this timestamp, then offers Rebuild & re-run. The cycle's undo — every save is snapshotted server-side.",
+        addAll:
+          'Adds every guardrail-approved suggested tag to the forbidden list in one save. The rejected proposals stay visible below with their reason.',
+        rebuildRerun:
+          "Rebuilds the head from the stored tags (one embed call per tag field) and re-runs the same query. This is the fix loop's last click — the verdict after it reflects the new tags.",
+        rebuildRerunSuite:
+          'Rebuilds the head and re-runs the WHOLE suite, so the pass rate reflects the tag changes. WARNING: previous run comparisons of this suite are invalidated — the run history keeps both for the record.',
+        advisorApply:
+          'Applies every selected tag change in ONE frontmatter save, rebuilds the head and re-runs the suite — the whole advisor cycle in one click.',
+        load: "Pulls this saved suite's full rows back as the current suite. A head suite loads here; a RAGAS suite loads in the Benchmarks tab."
+      },
+      outcome: {
+        reasonLabel: 'What happened',
+        actionLabel: 'Required next action',
+        PAIRING_BLOCKED: {
+          reason:
+            'This run was refused: the suite and the carrier are not about the same thing — the repository under test is missing from the carrier, or more than half of the pool the suite was minted for is gone.',
+          action:
+            'Refresh the evaluation context (Contexts tab), or mint the suite again against the carrier as it stands.'
+        },
+        CROSS_CONTEXT_BLOCKED: {
+          reason: 'This suite was minted for a different evaluation context than the one this run measures over.',
+          action:
+            'Run the suite against the context it was minted for; a superadmin may record a deliberate cross-context experiment.'
+        },
+        EVAL_CONTEXT_STALE: {
+          reason:
+            'The evaluation context froze serving graph names that are no longer current — a repository re-published or retracted after the freeze.',
+          action:
+            'Refresh the evaluation context (Contexts tab → Refresh), then run again. A publish in progress also reads this way.'
+        },
+        CARRIER_NOT_TRAVERSABLE: {
+          reason:
+            'This caller may traverse no serving repository the evaluation context names — the run would measure nothing this caller may read.',
+          action: 'Bind the suite to a context whose repositories this caller may traverse, or run without a context.'
+        },
+        EMPTY_CARRIER: {
+          reason: 'The evaluation context resolves no serving repository — there is nothing to serve.',
+          action: 'Grant the context a repository that is published and drained, then run again.'
+        },
+        NO_GRAPH: {
+          reason: 'The selected repositories have no ingested graphs yet.',
+          action: 'Publish and wait for the drain to finish, then run again.'
+        },
+        POOL_EVAPORATED: {
+          reason:
+            'Nothing was measured: the corpus has not landed — the repositories this suite was minted from have no ingested content (pool_evaporated).',
+          action:
+            'Expected before ingest. The routing suite (Suites tab) needs no corpus and already runs; the RAGAS benchmark becomes available once content is ingested — ingest and drain, then re-run.'
+        },
+        NOTHING_MEASURED: {
+          reason:
+            'None of the questions could be measured — every one was skipped because its repository is not in the carrier.',
+          action: 'Refresh or widen the evaluation context, then run again.'
+        },
+        REPO_NOT_INGESTED: {
+          reason: 'The corpus probe searches the INGESTED corpus, and this repository has none yet.',
+          action: 'Ingest the repository first; the head verdicts above still stand.'
+        },
+        SUITE_RUN_FAILED: {
+          reason: 'The suite run failed.',
+          action: 'Check the service logs for the cause, then re-run the suite.'
+        },
+        RUN_FAILED: {
+          reason: 'The benchmark run failed.',
+          action: 'Check the service logs for the cause, then re-run the benchmark.'
+        }
+      },
+      verdict: {
+        comparable: 'comparable measurement',
+        notComparable: 'NOT comparable',
+        skipped: 'skipped: {n}',
+        poolCoverage: 'pool coverage: {pct}%'
+      },
+      pairing: {
+        unbound_suite: 'unbound suite — minted before contexts existed (diagnostic only)',
+        cross_context: 'cross-context run',
+        carrier_grew: 'the carrier grew — it holds repositories the suite never saw',
+        pool_not_in_carrier: 'part of the suite pool is no longer in the carrier',
+        repo_set_drift: 'the serving set drifted since the suite was minted',
+        head_version_drift: 'the head vectors moved since the suite was minted'
+      },
       title: 'Testing Lab',
       cta: 'Testing Lab',
       badge: {

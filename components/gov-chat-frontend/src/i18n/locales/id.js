@@ -3349,7 +3349,205 @@ export default {
         keyword: 'Keyword'
       }
     },
+    labGuide: {
+      title: 'Cara kerja Testing Lab',
+      intro:
+        'Testing Lab adalah siklus penyetelan pra-peluncuran: ikatkan sebuah principal, jalankan suite perutean, baca putusan, setel ulang head atau tag, lalu jalankan lagi. Bab-bab ini mencakup urutan, kosakata, dan arti setiap hasil.',
+      close: 'Tutup',
+      more: 'Dokumentasi lengkap: Testing Lab',
+      labels: {
+        do: 'Lakukan ini',
+        dont: 'Jangan lakukan',
+        expect: 'Yang diharapkan'
+      },
+      chapters: {
+        workflow: {
+          title: 'Urutan alur kerja',
+          intro:
+            'Testing Lab ada untuk siklus penyetelan: ikat, jalankan, baca, setel, ulangi — sebelum korpus mana pun di-ingest dan sebelum deployment dibuka.',
+          d1: 'Ikatkan dulu sebuah evaluation context (tab Contexts) bila hasil harus berlaku untuk cakupan sebuah principal.',
+          d2: 'Jalankan head suite setelah setiap perubahan tag atau head, dan baca field putusan — bukan hanya tingkat kelulusan.',
+          d3: 'Setel satu hal dalam satu waktu — tag, ambang, atau konteks — agar setiap perubahan putusan punya satu sebab.',
+          d4: 'Jalankan lagi suite YANG SAMA setelah perubahan untuk membandingkan seperti dengan seperti; riwayat menyimpan keduanya.',
+          x1: 'Jangan bandingkan run dari konteks berbeda — run lintas-konteks ditolak atau ditandai sebagai eksperimen.',
+          x2: 'Jangan baca tingkat kelulusan tanpa universum dan pernyataan pasangannya.',
+          x3: 'Jangan menyetel hanya dari kolom korpus — ia memprobe korpus yang di-ingest, bukan head perutean.',
+          expect:
+            'Suite kecil berjalan dalam hitungan detik sampai menit; bilah kemajuan menghitung pertanyaan sungguhan. Ulangan run konfigurasi tanpa perubahan stabil bit-per-bit.'
+        },
+        context: {
+          title: 'Evaluation context — principal yang dibekukan',
+          intro:
+            'Evaluation context adalah principal yang DIBEKUKAN: potret keanggotaan grup dan scope yang dinamai, diselesaikan sekali dan tak pernah diulang diam-diam.',
+          d1: 'Susun konteks di tab Contexts dari scope dan referensi grup; pratinjau menunjukkan persis apa yang ia bekukan.',
+          d2: 'Ikatkan suite ke konteks yang harus ia ukur — pengikatan menamai principal yang diwakili run.',
+          d3: 'Segarkan konteks ketika repo publish, ditarik, atau publish ulang; jika tidak, nama graf yang dibekukan menjadi usang dan carrier ditolak.',
+          d4: 'Superadmin bisa mengikat konteks PRA-INGEST (repo yang dideklarasikan, nol batch) dan menyetel head sebelum korpus mana pun tiba.',
+          x1: 'Jangan harap konteks mengikuti perubahan keanggotaan langsung — ia dibekukan; segarkan dengan sengaja.',
+          x2: 'Jangan angkat blok lintas-konteks sembarangan — eksperimen terekam dan tak pernah sebanding.',
+          x3: 'Jangan ikatkan suite ke konteks yang repo-reponya tak bisa dilintasi pemanggil.',
+          expect: 'Dua run sebanding bila set yang diukur dan versi head cocok — field putusan yang mengatakannya.'
+        },
+        pairing: {
+          title: 'Tingkat pasangan dan kesebandingan',
+          intro:
+            'Setiap run menyatakan apakah ia mengukur apa yang suite itu dibuat untuk: tingkat pasangan ok, unbound, experiment, atau blocked.',
+          d1: 'Baca dulu field putusan: sebanding ya/tidak, alasan pasangan, baris yang dilewati, dan cakupan pool.',
+          d2: 'Perlakukan "tidak sebanding" sebagai pengukuran berbeda — carrier tumbuh, pool menyusut, atau set penyajian maupun vektor head bergeser.',
+          d3: 'Baris yang dilewati membawa alasannya dan dihitung — run dengan lewatan tak pernah sebanding dengan yang tanpa.',
+          d4: 'Penolakan (blocked) tidak menciptakan run apa pun: carrier kosong, pool menguap di bawah lantai, atau repo subjek absen.',
+          x1: 'Jangan rata-ratakan run sebanding dengan yang tidak sebanding.',
+          x2: '"Batas: tidak diukur" bukan berarti "batas bertahan" — null berarti tak pernah diukur.',
+          x3: 'Jangan segarkan konteks di tengah perbandingan; penyegaran memindahkan pengukuran itu sendiri.',
+          expect:
+            'Angka run sebanding hanya boleh dibandingkan dengan run sebanding lain dari suite yang sama — bukan yang lain.'
+        },
+        ragas: {
+          title: 'Ketergantungan data benchmark RAGAS',
+          intro:
+            'Benchmark RAGAS mengukur sistem yang DISAJIKAN di atas konten yang DI-INGEST — jawaban, retrieval, dan hakim menilainya.',
+          d1: 'Ingest dan drain dulu; benchmark di atas korpus kosong tidak mengarang angka.',
+          d2: 'Pada deployment baru, setiap pertanyaan mencatat pool_evaporated beserta obatnya — itulah skip berfungsi, bukan kegagalan.',
+          d3: 'Buat pertanyaan dari repo-repo carrier; pertanyaan dari repo di luar carrier dilewati.',
+          d4: 'Baca pecahan cakupan di samping setiap rerata — 0,87 atas 55 dari 100 baris adalah angka lain.',
+          x1: 'Jangan jalankan benchmark di atas korpus yang masih menyalur.',
+          x2: 'Jangan bandingkan run RAGAS antar konfigurasi penyajian tanpa menandai perubahannya.',
+          x3: 'Jangan perlakukan abstain sebagai nol — ia tak pernah dihakimi.',
+          expect: 'Suite perutean tak butuh korpus dan sudah berjalan hari ini; benchmark bermakna begitu konten tiba.'
+        },
+        superadmin: {
+          title: 'Kemampuan khusus superadmin',
+          intro:
+            'Dua kekuatan hanya milik superadmin — peran realm tools-admin atau wildcard okf:*:*:admin — tak pernah milik admin repo.',
+          d1: 'Susun dan segarkan evaluation context untuk principal mana pun; katalog berlaku deployment-lebar.',
+          d2: 'Ikatkan konteks ke repo tanpa konten ter-ingest (penyetelan head pra-ingest).',
+          d3: 'Rekam eksperimen lintas-konteks yang disengaja (izinkan + alasan) saat run lintas-konteks benar-benar diperlukan.',
+          d4: 'Beri dan cabut scope okf serta pembatasan per-repo dari panel Access.',
+          x1: 'Jangan harap admin repo melihat tab Contexts — sebuah konteks bisa menamai repo MANA PUN.',
+          x2: 'Jangan rekam eksperimen sembarangan — hasilnya tak pernah sebanding.',
+          x3: 'Jangan perluas konteks melampaui principal yang diwakilinya.',
+          expect: 'Kekuatan superadmin adalah yang deployment-lebar; sisanya terbatas per-repo.'
+        },
+        rerun: {
+          title: 'Apa yang menuntut run ulang agar tetap sebanding',
+          intro:
+            'Kesebandingan berangkat dari apa yang berubah: field putusan menamai gesernya, dan beberapa perubahan MENUNTUT run ulang.',
+          d1: 'Run ulang setelah membangun ulang head — run lama menggambarkan vektor lama.',
+          d2: 'Run ulang setelah perubahan tag — tag terlarang memveto di setiap run.',
+          d3: 'Run ulang setelah perubahan ambang atau knob rute — run menyimpan knob mana yang menghasilkannya.',
+          d4: 'Run ulang suite yang sama untuk perbandingan; tripwire menandai penurunan positif dalam suite yang sama.',
+          x1: 'Jangan percaya tingkat yang diukur sebelum perubahan yang baru saja Anda buat.',
+          x2: 'Jangan campur suite saat membandingkan — suite yang sama, konteks yang sama.',
+          x3: 'Jangan lupa: putusan probe korpus berlaku per-ingest — probe ulang setelah tiap ingest ulang.',
+          expect: 'Run ulang konfigurasi yang sama stabil bit-per-bit; setiap beda putusan menamai perubahan nyata.'
+        }
+      }
+    },
     testingLab: {
+      guide: {
+        open: 'Cara kerja Testing Lab'
+      },
+      tips: {
+        contextPicker:
+          'Menamai evaluation context (principal yang dibekukan) tempat suite berikutnya dibuat. Suite yang dibuat untuk konteks diukur atas cakupan principal itu — tidak pernah seluruh deployment. Kosong = konteks terbuka.',
+        runTest:
+          'Satu kueri melawan setiap head di deployment: skor head, putusan gate (Floor / Forbidden tags / Margin) dan siapa menang. Gunakan untuk mengecek satu keputusan perutean sebelum menjalankan seluruh suite.',
+        suiteName:
+          'Nama tampilan opsional untuk suite yang dihasilkan berikutnya. Kunci suite tetap menjadi identitas; namanya yang ditampilkan tabel Saved-suites.',
+        runSuite:
+          'Mem biayai setiap kueri suite melawan head-head pesaing. Field putusan (kesebandingan, lewatan, cakupan pool) menempel pada rekam run — baca di samping tingkat kelulusan. Membangun ulang head atau mengubah tag membatalkan perbandingan run sebelumnya; jalankan ulang setelah setiap perubahan.',
+        counts:
+          'Berapa banyak kueri yang LLM tulis per kelas: positif harus-rute, negatif membingungkan, negatif acak, meta-derau sistem, dan negatif hampir-tepat. Angka lebih besar = panggilan LLM lebih banyak dan lebih lama.',
+        manualKind:
+          'Apa yang kueri Anda sendiri klaim: positif = seharusnya rute ke sini; kelas negatif = seharusnya TIDAK (hampir-tepat, membingungkan, luar-domain, meta).',
+        addQuery:
+          'Menambahkan kueri Anda sendiri ke suite saat ini sebagai baris permanen. Ia ikut dalam setiap run berikutnya dari suite ini.',
+        explainFailures:
+          'SATU panggilan model untuk setiap baris gagal pada run terakhir: ia mengusulkan tag terlarang yang memperbaiki kegagalan, disaring guardrail. Tersedia saat run punya negatif atau positif yang gagal.',
+        advisor:
+          'Advisor komprehensif mensimulasikan setiap perubahan tag yang diusulkan terhadap run terbaru SEBELUM merekomendasikannya — Anda melihat efek yang diprediksi pada tingkat kelulusan. Apply = satu rebuild + satu run.',
+        revert:
+          'Memulihkan potret frontmatter yang disimpan pada timestamp itu, lalu menawarkan Rebuild & re-run. Undo siklus — setiap simpan dipotretkan di sisi server.',
+        addAll:
+          'Menambahkan semua tag usulan yang disetujui guardrail ke daftar terlarang dalam satu simpan. Usulan yang ditolak tetap terlihat di bawah beserta alasannya.',
+        rebuildRerun:
+          'Membangun ulang head dari tag tersimpan (satu panggilan embed per field tag) dan menjalankan ulang kueri yang sama. Ini klik terakhir lingkar perbaikan — putusan setelahnya mencerminkan tag baru.',
+        rebuildRerunSuite:
+          'Membangun ulang head dan menjalankan ulang SELURUH suite, agar tingkat kelulusan mencerminkan perubahan tag. PERINGATAN: perbandingan run sebelumnya pada suite ini batal — riwayat menyimpan keduanya.',
+        advisorApply:
+          'Menerapkan semua perubahan tag terpilih dalam SATU simpan frontmatter, membangun ulang head, dan menjalankan ulang suite — seluruh siklus advisor dalam satu klik.',
+        load: 'Menarik baris lengkap suite tersimpan ini sebagai suite saat ini. Suite head dimuat di sini; suite RAGAS dimuat di tab Benchmarks.'
+      },
+      outcome: {
+        reasonLabel: 'Apa yang terjadi',
+        actionLabel: 'Langkah berikutnya yang wajib',
+        PAIRING_BLOCKED: {
+          reason:
+            'Run ini ditolak: suite dan carrier tidak membicarakan hal yang sama — repo yang diuji tak ada di carrier, atau lebih dari separuh pool hilang.',
+          action:
+            'Segarkan evaluation context (tab Contexts), atau buat ulang suite terhadap carrier sebagaimana adanya.'
+        },
+        CROSS_CONTEXT_BLOCKED: {
+          reason: 'Suite ini dibuat untuk evaluation context yang berbeda dari yang diukur run ini.',
+          action: 'Jalankan suite pada konteks tempat ia dibuat; superadmin bisa merekam eksperimen yang disengaja.'
+        },
+        EVAL_CONTEXT_STALE: {
+          reason:
+            'Evaluation context membekukan nama graf penyajian yang tak lagi mutakhir — sebuah repo publish ulang atau ditarik setelah potret.',
+          action:
+            'Segarkan evaluation context (tab Contexts → Refresh), lalu jalankan lagi. Publish yang sedang berjalan terbaca sama.'
+        },
+        CARRIER_NOT_TRAVERSABLE: {
+          reason:
+            'Pemanggil ini tak bisa melintasi satu pun repo penyajian yang dinamai evaluation context — run tak akan mengukur apa pun yang boleh dibaca pemanggil ini.',
+          action:
+            'Ikatkan suite ke konteks yang repo-reponya bisa dilintasi pemanggil ini, atau jalankan tanpa konteks.'
+        },
+        EMPTY_CARRIER: {
+          reason: 'Evaluation context tak menyelesaikan repo penyajian mana pun — tak ada yang bisa disajikan.',
+          action: 'Beri konteks sebuah repo yang publish dan selesai drain, lalu jalankan lagi.'
+        },
+        NO_GRAPH: {
+          reason: 'Repo terpilih belum memiliki graf ter-ingest.',
+          action: 'Publish dan tunggu drain selesai, lalu jalankan lagi.'
+        },
+        POOL_EVAPORATED: {
+          reason:
+            'Tak ada yang terukur: korpus belum tiba — repo-repo suite ini tak punya konten ter-ingest (pool_evaporated).',
+          action:
+            'Wajar sebelum ingest. Suite perutean (tab Suites) tak butuh korpus dan sudah berjalan; benchmark RAGAS tersedia begitu konten di-ingest — ingest, drain, jalankan ulang.'
+        },
+        NOTHING_MEASURED: {
+          reason: 'Tak ada pertanyaan yang bisa diukur — semuanya dilewati karena repo-nya tak ada di carrier.',
+          action: 'Segarkan atau perluas evaluation context, lalu jalankan lagi.'
+        },
+        REPO_NOT_INGESTED: {
+          reason: 'Probe korpus mencari di korpus TER-INGEST, dan repo ini belum punya.',
+          action: 'Ingest repo dulu; putusan head di atas tetap berlaku.'
+        },
+        SUITE_RUN_FAILED: {
+          reason: 'Run suite gagal.',
+          action: 'Periksa log layanan untuk sebabnya, lalu jalankan suite lagi.'
+        },
+        RUN_FAILED: {
+          reason: 'Run benchmark gagal.',
+          action: 'Periksa log layanan untuk sebabnya, lalu jalankan benchmark lagi.'
+        }
+      },
+      verdict: {
+        comparable: 'pengukuran sebanding',
+        notComparable: 'TIDAK sebanding',
+        skipped: 'dilewati: {n}',
+        poolCoverage: 'cakupan pool: {pct}%'
+      },
+      pairing: {
+        unbound_suite: 'suite tak terikat — dibuat sebelum ada konteks (diagnostik saja)',
+        cross_context: 'run lintas-konteks',
+        carrier_grew: 'carrier bertumbuh — memuat repo yang tak pernah dilihat suite',
+        pool_not_in_carrier: 'sebagian pool suite tak lagi ada di carrier',
+        repo_set_drift: 'set penyajian bergeser sejak suite dibuat',
+        head_version_drift: 'vektor head bergerak sejak suite dibuat'
+      },
       title: 'Testing Lab',
       cta: 'Testing Lab',
       badge: {

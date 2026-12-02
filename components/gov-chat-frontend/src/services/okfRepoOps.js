@@ -593,6 +593,169 @@ export function translateLabError(text, translate) {
   return text;
 }
 
+/**
+ * #2276 Req3 — the machine refusal/run codes the Lab can surface, each mapped
+ * to a variant + the i18n keys for its PLAIN-LANGUAGE REASON and its REQUIRED
+ * NEXT ACTION. Unknown codes answer null: the caller keeps the plain error
+ * line. The producer-returns-keys shape is the okf.labErrors.* contract —
+ * the component resolves them through translate() so a locale gap degrades
+ * to the English default, never to a blank line.
+ */
+const LAB_OUTCOMES = {
+  PAIRING_BLOCKED: {
+    variant: 'danger',
+    reasonKey: 'okf.testingLab.outcome.PAIRING_BLOCKED.reason',
+    actionKey: 'okf.testingLab.outcome.PAIRING_BLOCKED.action'
+  },
+  CROSS_CONTEXT_BLOCKED: {
+    variant: 'danger',
+    reasonKey: 'okf.testingLab.outcome.CROSS_CONTEXT_BLOCKED.reason',
+    actionKey: 'okf.testingLab.outcome.CROSS_CONTEXT_BLOCKED.action'
+  },
+  EVAL_CONTEXT_STALE: {
+    variant: 'warning',
+    reasonKey: 'okf.testingLab.outcome.EVAL_CONTEXT_STALE.reason',
+    actionKey: 'okf.testingLab.outcome.EVAL_CONTEXT_STALE.action'
+  },
+  CARRIER_NOT_TRAVERSABLE: {
+    variant: 'warning',
+    reasonKey: 'okf.testingLab.outcome.CARRIER_NOT_TRAVERSABLE.reason',
+    actionKey: 'okf.testingLab.outcome.CARRIER_NOT_TRAVERSABLE.action'
+  },
+  EMPTY_CARRIER: {
+    variant: 'warning',
+    reasonKey: 'okf.testingLab.outcome.EMPTY_CARRIER.reason',
+    actionKey: 'okf.testingLab.outcome.EMPTY_CARRIER.action'
+  },
+  NO_GRAPH: {
+    variant: 'warning',
+    reasonKey: 'okf.testingLab.outcome.NO_GRAPH.reason',
+    actionKey: 'okf.testingLab.outcome.NO_GRAPH.action'
+  },
+  POOL_EVAPORATED: {
+    variant: 'warning',
+    reasonKey: 'okf.testingLab.outcome.POOL_EVAPORATED.reason',
+    actionKey: 'okf.testingLab.outcome.POOL_EVAPORATED.action'
+  },
+  NOTHING_MEASURED: {
+    variant: 'warning',
+    reasonKey: 'okf.testingLab.outcome.NOTHING_MEASURED.reason',
+    actionKey: 'okf.testingLab.outcome.NOTHING_MEASURED.action'
+  },
+  REPO_NOT_INGESTED: {
+    variant: 'warning',
+    reasonKey: 'okf.testingLab.outcome.REPO_NOT_INGESTED.reason',
+    actionKey: 'okf.testingLab.outcome.REPO_NOT_INGESTED.action'
+  },
+  SUITE_RUN_FAILED: {
+    variant: 'danger',
+    reasonKey: 'okf.testingLab.outcome.SUITE_RUN_FAILED.reason',
+    actionKey: 'okf.testingLab.outcome.SUITE_RUN_FAILED.action'
+  },
+  RUN_FAILED: {
+    variant: 'danger',
+    reasonKey: 'okf.testingLab.outcome.RUN_FAILED.reason',
+    actionKey: 'okf.testingLab.outcome.RUN_FAILED.action'
+  }
+};
+
+function labOutcomeFor(code) {
+  return LAB_OUTCOMES[code] || null;
+}
+
+// #2276: the English copy for every mapped outcome — the translate()
+// fallback, so a locale gap degrades to these, never to a code or a blank.
+// SHARED by the Testing Lab dialog and the RAGAS panel (single source).
+const OUTCOME_EN = {
+  PAIRING_BLOCKED: {
+    reason:
+      'This run was refused: the suite and the carrier are not about the same thing — the repository under test is missing from the carrier, or more than half of the pool the suite was minted for is gone.',
+    action: 'Refresh the evaluation context (Contexts tab), or mint the suite again against the carrier as it stands.'
+  },
+  CROSS_CONTEXT_BLOCKED: {
+    reason: 'This suite was minted for a different evaluation context than the one this run measures over.',
+    action:
+      'Run the suite against the context it was minted for; a superadmin may record a deliberate cross-context experiment.'
+  },
+  EVAL_CONTEXT_STALE: {
+    reason:
+      'The evaluation context froze serving graph names that are no longer current — a repository re-published or retracted after the freeze.',
+    action:
+      'Refresh the evaluation context (Contexts tab → Refresh), then run again. A publish in progress also reads this way.'
+  },
+  CARRIER_NOT_TRAVERSABLE: {
+    reason:
+      'This caller may traverse no serving repository the evaluation context names — the run would measure nothing this caller may read.',
+    action: 'Bind the suite to a context whose repositories this caller may traverse, or run without a context.'
+  },
+  EMPTY_CARRIER: {
+    reason: 'The evaluation context resolves no serving repository — there is nothing to serve.',
+    action: 'Grant the context a repository that is published and drained, then run again.'
+  },
+  NO_GRAPH: {
+    reason: 'The selected repositories have no ingested graphs yet.',
+    action: 'Publish and wait for the drain to finish, then run again.'
+  },
+  POOL_EVAPORATED: {
+    reason:
+      'Nothing was measured: the corpus has not landed — the repositories this suite was minted from have no ingested content (pool_evaporated).',
+    action:
+      'Expected before ingest. The routing suite (Suites tab) needs no corpus and already runs; the RAGAS benchmark becomes available once content is ingested — ingest and drain, then re-run.'
+  },
+  NOTHING_MEASURED: {
+    reason:
+      'None of the questions could be measured — every one was skipped because its repository is not in the carrier.',
+    action: 'Refresh or widen the evaluation context, then run again.'
+  },
+  REPO_NOT_INGESTED: {
+    reason: 'The corpus probe searches the INGESTED corpus, and this repository has none yet.',
+    action: 'Ingest the repository first; the head verdicts above still stand.'
+  },
+  SUITE_RUN_FAILED: {
+    reason: 'The suite run failed.',
+    action: 'Check the service logs for the cause, then re-run the suite.'
+  },
+  RUN_FAILED: {
+    reason: 'The benchmark run failed.',
+    action: 'Check the service logs for the cause, then re-run the benchmark.'
+  }
+};
+
+/**
+ * #2276 Req3 — resolve a machine code to the STRUCTURED outcome strings the
+ * panels render: {variant, reason, action} with the plain-language reason
+ * and the REQUIRED NEXT ACTION. Unknown codes answer null (the caller keeps
+ * the plain error line). The 'translate' arg is the component's translate
+ * mixin method; the EN strings are the fallbacks.
+ */
+function labOutcomeText(code, translate) {
+  const o = labOutcomeFor(code);
+  if (!o) return null;
+  const en = OUTCOME_EN[code] || {};
+  const t = typeof translate === 'function' ? translate : (k, f) => f;
+  return {
+    code,
+    variant: o.variant,
+    reason: t(o.reasonKey, en.reason || code),
+    action: t(o.actionKey, en.action || '')
+  };
+}
+
+/** #2276 Req3: a pairing reason, in plain admin language (EN fallback). */
+const PAIRING_REASON_EN = {
+  unbound_suite: 'unbound suite — minted before contexts existed (diagnostic only)',
+  cross_context: 'cross-context run',
+  carrier_grew: 'the carrier grew — it holds repositories the suite never saw',
+  pool_not_in_carrier: 'part of the suite pool is no longer in the carrier',
+  repo_set_drift: 'the serving set drifted since the suite was minted',
+  head_version_drift: 'the head vectors moved since the suite was minted'
+};
+
+function pairingReasonText(reason, translate) {
+  const t = typeof translate === 'function' ? translate : (k, f) => f;
+  return t('okf.testingLab.pairing.' + reason, PAIRING_REASON_EN[reason] || reason);
+}
+
 /** Steward PII acknowledgement (audited server-side; waives the PII hit gate). */
 export function acknowledgePii(repoId, acknowledge = true, actor = {}) {
   return repoOkfService.acknowledgePii(repoId, acknowledge, actor);
@@ -606,7 +769,12 @@ export function lifecycle(repoId, action, actor = {}) {
 
 /** Default export: the same surface, importable either way (RepoEditor.vue
  * imports the default binding; tests import named members). */
+export { labOutcomeFor, labOutcomeText, pairingReasonText };
+
 export default {
+  labOutcomeFor,
+  labOutcomeText,
+  pairingReasonText,
   slugifyConcept,
   loadSubjectAreaOptions,
   labelOptionsForDomain,

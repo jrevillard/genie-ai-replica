@@ -513,6 +513,26 @@
            result. It used to render as normal-looking zeros (or as an
            "all passing" pill) — the admin read a broken run as a failing
            system. The banner states the truth before any number is shown. -->
+      <!-- #2276 Req3: the PERSISTENT outcome band — the run envelope's
+           machine reason (pool_evaporated, NOTHING_MEASURED, pairing
+           refusals) in plain admin language with the REQUIRED NEXT ACTION,
+           rendered above any numbers and never as a toast-only surface. -->
+      <div
+        v-if="runEnvelopeOutcome"
+        class="okf-headtest__outcome"
+        :class="'okf-headtest__outcome--' + runOutcome.variant"
+        data-test-id="okf-ragas-outcome"
+        role="alert"
+      >
+        <div class="okf-headtest__outcome-line">
+          <strong>{{ translate('okf.testingLab.outcome.reasonLabel', 'What happened') }}</strong>
+          {{ runEnvelopeOutcome.reason }}
+        </div>
+        <div class="okf-headtest__outcome-line">
+          <strong>{{ translate('okf.testingLab.outcome.actionLabel', 'Required next action') }}</strong>
+          {{ runEnvelopeOutcome.action }}
+        </div>
+      </div>
       <div v-if="invalidRunReason" class="okf-ragas__invalid-run">
         <strong>{{ translate('okf.ragas.results.invalidTitle', 'This run is not a valid measurement') }}</strong>
         <span>{{ invalidRunReason }}</span>
@@ -555,6 +575,41 @@
         <span v-if="runAttribution" class="okf-ragas__attribution">
           {{ translate('okf.ragas.results.attributionBy', 'Answered by') }}: {{ attributionByLabel }} ·
           {{ attributionOutsideLabel }}
+        </span>
+      </div>
+      <!-- #2276 Req3: the VERDICT FIELDS of the completed run — the
+           comparability statement, its pairing reasons, the skipped rows and
+           the pool coverage — rendered beside the scores, never folded into
+           them. -->
+      <div v-if="runPairing" class="okf-headtest__verdict-fields" data-test-id="okf-ragas-verdict">
+        <DsPill :variant="runPairing.comparable ? 'success' : 'warning'">
+          {{
+            runPairing.comparable
+              ? translate('okf.testingLab.verdict.comparable', 'comparable measurement')
+              : translate('okf.testingLab.verdict.notComparable', 'NOT comparable')
+          }}
+        </DsPill>
+        <span v-for="reason in runPairing.reasons || []" :key="reason" class="okf-headtest__muted">
+          {{ pairingReasonLabel(reason) }}
+        </span>
+        <span v-if="runDoc.payload.summary && runDoc.payload.summary.n_skipped" class="okf-headtest__muted">
+          {{
+            translate('okf.testingLab.verdict.skipped', 'skipped: {n}').replace(
+              '{n}',
+              String(runDoc.payload.summary.n_skipped)
+            )
+          }}
+        </span>
+        <span
+          v-if="runPairing.pool_coverage !== null && runPairing.pool_coverage !== undefined"
+          class="okf-headtest__muted"
+        >
+          {{
+            translate('okf.testingLab.verdict.poolCoverage', 'pool coverage: {pct}%').replace(
+              '{pct}',
+              String(Math.round((runPairing.pool_coverage || 0) * 100))
+            )
+          }}
         </span>
       </div>
 
@@ -1028,7 +1083,7 @@ import RagasGuideDialog from './RagasGuideDialog.vue';
 import EvalContextPicker from './EvalContextPicker.vue';
 import translateMixin from '../../../mixins/translateMixin';
 import evalContextSurfaceMixin from '../../../mixins/evalContextSurfaceMixin';
-import { translateLabError } from '../../../services/okfRepoOps';
+import { translateLabError, labOutcomeText, pairingReasonText } from '../../../services/okfRepoOps';
 import { useChartTheme } from '@/composables/useChartTheme';
 
 const DEFAULT_METRICS = ['faithfulness', 'context_precision', 'context_recall', 'answer_relevancy'];
@@ -1776,6 +1831,20 @@ export default {
      *   - the judge measured only part of the suite (a judge that died on
      *     some rows) → the mean is over the survivors.
      */
+    /** #2276 Req3: the structured outcome of the run envelope — machine
+     * reason + required action (null when the doc carries no mapped code). */
+    runEnvelopeOutcome() {
+      const code = this.runDoc && this.runDoc.error && this.runDoc.error.code;
+      return code ? labOutcomeText(code, this.translate) : null;
+    },
+    /** #2276 Req3: the pairing of the adopted run — comparability, reasons,
+     * skips, pool coverage. */
+    runPairing() {
+      return (this.runDoc && this.runDoc.payload && this.runDoc.payload.pairing) || null;
+    },
+    pairingReasonLabel(reason) {
+      return pairingReasonText(reason, this.translate);
+    },
     invalidRunReason() {
       const p = this.runDoc && this.runDoc.payload;
       if (!p) return '';
@@ -3686,5 +3755,38 @@ export default {
   font-size: 10px;
   text-transform: uppercase;
   color: var(--muted);
+}
+/* #2276: the outcome band + verdict fields (same vocabulary as the
+   Testing Lab dialog — the classes are duplicated because both components
+   style them SCOPED). */
+.okf-headtest__outcome {
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--warning);
+  border-radius: var(--radius-sm, 4px);
+  padding: var(--space-sm) var(--space-md);
+  margin: var(--space-xs) 0 var(--space-sm);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+.okf-headtest__outcome--danger {
+  border-left-color: var(--danger);
+}
+.okf-headtest__outcome--info {
+  border-left-color: var(--info, var(--accent));
+}
+.okf-headtest__outcome-line {
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+.okf-headtest__outcome-line strong {
+  margin-right: var(--space-xs);
+}
+.okf-headtest__verdict-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  margin-top: var(--space-xs);
 }
 </style>

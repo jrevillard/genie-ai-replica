@@ -26,9 +26,22 @@ I/O (positional argv, matching the eval toolchain's convention)::
 with turn-indexed ids ``<case_id>#t<n>`` and a ``turn`` field;
 the driver runs each entry as the single case it is)
 ``rows.json``  — ``{"cases": {case_id: row}, "resolved": {...}}`` written
-ATOMICALLY (tmp + ``os.replace``) after EVERY case, so a mid-run kill leaves
-the completed rows on disk and the harness's resume re-runs only the
-unfinished case ids.
+ATOMICALLY (tmp + ``os.replace``) ONCE, at the end of the driver's pass.
+The DURABILITY lives one level up: the harness merges the driver's rows
+into the stable rows file after every SUB-BATCH (atomically, the same
+tmp + ``os.replace``), so the write granularity is the BATCH — a kill
+inside a batch loses that batch's rows and the harness's resume re-runs
+those case ids, while the completed batches stay on disk. A per-case
+write is NOT implemented: the harness reads the rows file back only after
+a successful exec, so a per-case write would buy nothing without a new
+failure path of its own.
+
+A per-case failure (lane busy, transport refused, any exception) becomes a
+typed failure row and the run CONTINUES — one broken case never loses the
+set. A BATCH-level failure (the exec dying, the container gone) is NOT a
+typed row: the harness's exec raises and that batch's cases stay pending
+for the resume. The typed failure vocabulary covers the per-case failures
+the driver catches, not the container's death.
 
 A row carries the ``NoAgentResult`` fields unchanged (answer, abstained,
 abstention_reason, source_documents, metadata) plus the wall time. A per-case

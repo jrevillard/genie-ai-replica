@@ -66,7 +66,9 @@ class ArangoMemoryStore:
                 # The stored doc is the item's fields PLUS the two storage
                 # stamps; the item validates its OWN fields, and a doc
                 # missing one of them skips (the drift case).
-                items.append(MemoryItem.model_validate({key: row[key] for key in ("kind", "text", "provenance", "scope")}))
+                items.append(
+                    MemoryItem.model_validate({key: row[key] for key in ("kind", "text", "provenance", "scope")})
+                )
             except Exception:  # noqa: BLE001 — one drifted doc skips, recall lives
                 continue
         return tuple(items)

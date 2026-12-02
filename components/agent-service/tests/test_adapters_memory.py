@@ -13,8 +13,8 @@ import asyncio
 from pathlib import Path
 
 import pytest
-
 from conftest import assert_module_aql_fakes_faithful
+
 from capabilities.adapters.memory import ArangoMemoryStore
 from capabilities.contract import OperationBudget
 from capabilities.memory import MemoryItem, MemoryKind, MemoryProvenance, MemoryScope
@@ -202,11 +202,11 @@ def test_the_composition_root_wires_the_store_into_the_orchestrator(monkeypatch,
     """The real `_build_orchestrator` carries the deployment's store: a run
     through the assembled orchestrator recalls AND writes through it."""
     import json
-    import logging
+
+    from conftest import GOVERNED_CONTEXT, REQUIRED_KNOBS, FakeConceptSource, FakeMetadataSource
 
     import app as app_module
     from agent.orchestrator import AgentRunRequest
-    from conftest import REQUIRED_KNOBS, GOVERNED_CONTEXT, FakeConceptSource, FakeMetadataSource
 
     for knob in REQUIRED_KNOBS:
         monkeypatch.setenv(knob, "5000")
@@ -249,6 +249,7 @@ def test_the_composition_root_wires_the_store_into_the_orchestrator(monkeypatch,
     # The model client is the harness's scripted double (the real client
     # would dial the endpoint at first use): one answer, one judge turn.
     from conftest import ScriptedLoopModel
+
     from capabilities.model import ModelTurn
 
     scripted = ScriptedLoopModel((ModelTurn(content="the answer"), ModelTurn(content='{"verdict": "grounded"}')))

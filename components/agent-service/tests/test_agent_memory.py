@@ -12,20 +12,21 @@ against the real verification wiring.
 
 import asyncio
 
-from agent.events import EventKind
-from agent.orchestrator import AgentRunRequest, RequestOrchestrator
 from conftest import (
     GOVERNED_CONTEXT,
     FakeConceptSource,
     FakeMetadataSource,
     ScriptedLoopModel,
-    fake_port,
     document_source_factory,
+    fake_port,
     multihop_turns,
     orchestrator_config,
 )
-from lane import AdmissionLane
+
+from agent.events import EventKind
+from agent.orchestrator import AgentRunRequest, RequestOrchestrator
 from capabilities.memory import MemoryItem, MemoryKind, MemoryProvenance, MemoryScope
+from lane import AdmissionLane
 
 _ANSWER_SCRIPT = multihop_turns(answer="the answer", judge_reply='{"verdict": "grounded"}')
 
@@ -264,15 +265,9 @@ def test_a_paused_run_writes_nothing(tmp_path):
 
     store = FakeMemoryStore()
     model = ScriptedLoopModel(
-        (
-            ModelTurn(
-                tool_calls=(ToolCallRequest(call_id="call-1", name="search_knowledge", arguments={"query": "q"}),)
-            ),
-        )
+        (ModelTurn(tool_calls=(ToolCallRequest(call_id="call-1", name="search_knowledge", arguments={"query": "q"}),)),)
     )
-    orchestrator = _memory_orchestrator(
-        model, store=store, lane_dir=tmp_path, approval={"search_knowledge": None}
-    )
+    orchestrator = _memory_orchestrator(model, store=store, lane_dir=tmp_path, approval={"search_knowledge": None})
     record, _events = _run(orchestrator)
     assert record.outcome == "paused"
     assert store.written == []

@@ -33,6 +33,16 @@ from pydantic import BaseModel, Field
 SPACY_MODEL = "en_core_web_md"  # NER-capable, ~50MB; lg is a config swap
 DEFAULT_SCORE_THRESHOLD = 0.35  # presidio default; tunable per request
 
+# The scanned entity set — GDPR Article 4(1) "personal data": any information
+# relating to an identified or identifiable natural person. NAME (PERSON),
+# LOCATION, ONLINE IDENTIFIERS (EMAIL_ADDRESS, IP_ADDRESS, URL — Recital 30),
+# IDENTIFICATION NUMBERS (PHONE_NUMBER, CREDIT_CARD, IBAN_CODE, the
+# NATIONAL_ID_PATTERNS registry below), DATE_TIME (identification data —
+# birth dates), NRP (nationality/race/ethnicity — an Art 9-adjacent category
+# the steward review, not a regex, adjudicates). URL added for #2247: presidio's
+# UrlRecognizer ships in the image and crawl corpora embed person-identifying
+# URLs (profile paths, user pages) constantly; it was the one Art 4(1) online
+# identifier the set did not cover.
 DEFAULT_ENTITIES = [
     "PERSON",
     "LOCATION",
@@ -41,6 +51,7 @@ DEFAULT_ENTITIES = [
     "CREDIT_CARD",
     "IBAN_CODE",
     "IP_ADDRESS",
+    "URL",
     "DATE_TIME",
     "NRP",
 ]

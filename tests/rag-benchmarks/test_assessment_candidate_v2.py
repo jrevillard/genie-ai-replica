@@ -40,6 +40,26 @@ RESTRICTED_IDS = {
     if c.get("file_id") and c["file_id"] != PRE_RESEED_DEMO_FILE_ID
 }
 
+# The candidate's COMPOSITION — the census the thresholds re-signature
+# binds. Named, so a rebuild that changes the composition goes red on the
+# PIN that moved (a deliberate move, re-signed) and not on a bare number
+# that reads as a mystery:
+#
+#   71 cases = the 67-case re-matched base (40 retrieval / 14 restricted
+#   access / 6 outcome / 7 security — the campaign's split) + the 4
+#   new-class cases (2 multi_hop, 2 ambiguous — all retrieval).
+EXPECTED_CANDIDATE_CASES = 71
+EXPECTED_BASE_CASES = 67
+EXPECTED_BASE_BY_SURFACE = {
+    "retrieval": 40,
+    "restricted_access": 14,
+    "outcome": 6,
+    "security": 7,
+    "unknown": 0,
+}
+EXPECTED_NEW_CLASS_CASES = {"multi_hop": 2, "ambiguous": 2}
+NEW_CLASS_ID_PREFIXES = ("e01-mh-", "e01-amb-")
+
 
 def _load_v2():
     import sys
@@ -54,13 +74,39 @@ def test_the_v2_candidate_validates_with_all_eight_classes():
     meta, entries = _load_v2()
     classes = {e["case_class"] for e in entries}
     assert {"multi_hop", "ambiguous"} <= classes
-    assert len(entries) == 71
+
+
+def test_the_candidate_census_is_the_composition_the_re_signature_binds():
+    """The census per surface, per pin. A rebuild that changes the
+    composition goes red on the PIN that moved — the move is deliberate
+    (the thresholds are re-signed on it), never a mystery."""
+    import sys
+    from collections import Counter
+
+    sys.path.insert(0, str(HERE))
+    from protocol import evalset as es
+
+    _, entries = _load_v2()
+    census = es.coverage_census(entries)
+    assert census["n_set_cases"] == EXPECTED_CANDIDATE_CASES, (
+        "the candidate's case count moved — a pin move (the re-signature "
+        "binds this composition), not a mystery"
+    )
+    base = [e for e in entries if not e["id"].startswith(NEW_CLASS_ID_PREFIXES)]
+    assert len(base) == EXPECTED_BASE_CASES, "the re-matched base's case count moved — a pin move"
+    assert es.coverage_census(base)["by_surface"] == EXPECTED_BASE_BY_SURFACE, (
+        "the base's per-surface composition moved — a pin move"
+    )
+    new = [e for e in entries if e["id"].startswith(NEW_CLASS_ID_PREFIXES)]
+    assert dict(Counter(e["case_class"] for e in new)) == EXPECTED_NEW_CLASS_CASES, (
+        "the new-class cases' counts moved — a pin move"
+    )
 
 
 def test_the_new_class_cases_carry_resolved_gold():
     _, entries = _load_v2()
-    new = [e for e in entries if e["id"].startswith(("e01-mh-", "e01-amb-"))]
-    assert len(new) == 4
+    new = [e for e in entries if e["id"].startswith(NEW_CLASS_ID_PREFIXES)]
+    assert new, "no new-class cases — the resolved-gold check would pass vacuously"
     for entry in new:
         assert entry["expected_chunks"], f"{entry['id']}: goldless"
         for chunk in entry["expected_chunks"]:

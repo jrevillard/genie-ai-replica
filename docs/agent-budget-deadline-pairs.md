@@ -158,12 +158,10 @@ mechanism with failure/lease semantics (deferred per AD-6) — a second
 replica today would silently double the pool.
 
 **Sizing the lane.** The pool is sized by the deployment: both knobs are
-declared in the four deployment channels (`docker-compose.yaml`, the `env`
-template, `deploy/ansible/templates/env.j2`, the ansible `group_vars`),
-so an operator sizes the lane where the lane is configured.
-`AGENT_LANE_SLOTS` is the slot count; `AGENT_LANE_LOCK_PATH` is the base
-path the slot files live under (slot 0 keeps the base name, slot `i` adds
-`.i`).
+declared in every deployment channel, so an operator sizes the lane where
+the lane is configured (`AGENT_LANE_SLOTS` the slot count,
+`AGENT_LANE_LOCK_PATH` the base path the slot files live under — slot 0
+keeps the base name, slot `i` adds `.i`).
 
 Two rules follow, and both are measured:
 
@@ -175,10 +173,8 @@ Two rules follow, and both are measured:
   measurement against the same 4 slots passed).
 - **The shipped default admits one run at a time.** `AGENT_LANE_SLOTS`
   defaults to `1` — the code's own default, so the deployment declares
-  what the service does today. One slot means one run in flight across
-  every request mode: a second concurrent request is refused with the 429
-  above, never queued. A deployment that runs concurrent workers raises
-  the count and keeps the workers strictly below it.
+  what the service does today. A deployment that runs concurrent workers
+  raises the count and keeps the workers strictly below it.
 
 ## The usage record — the shared counters
 

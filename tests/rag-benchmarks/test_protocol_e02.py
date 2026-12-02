@@ -1380,4 +1380,8 @@ def test_e02_verdict_is_unassessable_when_no_class_gained_even_with_clean_bounds
     report = _report(thresholds=thresholds, c_rows=c_rows)
     assert report["verdict"]["classes_with_a_gain"] == []
     assert report["verdict"]["coverage"]["delta"] >= 0
+    # Self-containedness (the audit's note): the final else requires the
+    # bounds applied — a routing break into the earlier elif would also read
+    # unassessable, so the pin asserts the premise itself.
+    assert report["verdict"]["agent_bounds_applied"]
     assert report["verdict"]["state"] == "unassessable"

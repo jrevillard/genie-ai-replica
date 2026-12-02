@@ -481,8 +481,7 @@ def _agent_load_summary(agent_load: dict) -> dict:
         # measure the legacy path UNDER concurrent agentic load, and a
         # zero-request record would pass the criterion with control ==
         # loaded — the "under load" half would be self-congratulation.
-        # (The retro finding epic4-a2; the recorded 2026-12-02 verdict
-        # carried 409 dispatch-counted requests and is unaffected.)
+        # (The retro finding epic4-a2.)
         raise CoexistenceRefusal(
             "empty_agentic_load",
             "the agentic load record carried no request (its own numbers sum to"

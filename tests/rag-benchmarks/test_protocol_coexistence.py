@@ -760,10 +760,7 @@ def test_draft_limits_lineage_matches_the_final_a_reference():
     assert draft["assessment_set_sha256"] == manifest["sets"]["assessment"]["sha256"]
 
 
-# The retro's gate-strengthening (epic-4 A2): an empty agentic load is not a
-# measurement — the criterion's loaded phase exists to measure the legacy path
-# UNDER concurrent agentic load, and a zero-request record would pass it while
-# measuring self-congratulation
+# The retro's gate-strengthening (epic-4 A2) — the docstrings own the rationale
 # ---------------------------------------------------------------------------
 
 
@@ -789,6 +786,20 @@ def test_coexistence_refuses_an_agentic_load_whose_derived_count_is_zero():
     del load["requests"]
     load["outcomes"] = {}
     load["usage_records"] = []
+    with pytest.raises(CoexistenceRefusal) as failed:
+        _report(control=_control(), loaded=_control(), agent_load=load)
+    assert failed.value.reason == "empty_agentic_load"
+
+
+def test_coexistence_zero_check_outranks_the_tally_exceeds_check():
+    """The audit's order-gap follow-up: a record declaring requests = 0 with
+    a NON-zero tally is self-contradictory AND vacuous — it must land on
+    'empty_agentic_load' (the zero-check runs first), never on the
+    tally-exceeds refusal a falsy-or rewrite of the resolution would
+    produce. Pins the check order itself."""
+    load = _agent_load()
+    load["requests"] = 0
+    load["outcomes"] = {"answered": 4}
     with pytest.raises(CoexistenceRefusal) as failed:
         _report(control=_control(), loaded=_control(), agent_load=load)
     assert failed.value.reason == "empty_agentic_load"

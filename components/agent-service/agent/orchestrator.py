@@ -589,6 +589,13 @@ class RequestOrchestrator:
         # the map mints NO risk claim (no claim beats a wrong claim — the
         # emitted item omits the key).
         self._approval = dict(approval) if approval else {}
+        # The records of the runs that ended WITHOUT a terminal event (the
+        # refusal paths that owe the counter-metrics their cost). Only
+        # those register here — a run whose record travels back through
+        # its return value registers nothing. The seam TAKES them (one
+        # run, one take): taking removes the entry, so a run whose record
+        # nobody took leaves no trace behind.
+        self._usage_records: dict[str, RunUsageRecord] = {}
         # The document repository, through the port: the verdict's citation
         # cards carry the documents' names (ADR agentic-009, F5).
         self._metadata_source = metadata_source
@@ -622,6 +629,17 @@ class RequestOrchestrator:
                 yield
         except LaneBusyError as busy:
             raise AdmissionRefused(str(busy)) from busy
+
+    def take_usage_record(self, run_id: str) -> RunUsageRecord | None:
+        """Take the usage record of a run that ended without a terminal
+        event — the refusal paths (the pause path's unsigned-mint refusal,
+        a sink that refuses the pause pair) still owe the counter-metrics
+        the cost the run spent. Taking REMOVES the entry: one run, one
+        take, and a record nobody took leaves no trace behind.
+
+        The seam calls this after a run failed, and the record rides the
+        stream BEFORE the failure reaches the client."""
+        return self._usage_records.pop(run_id, None)
 
     async def run(self, request: AgentRunRequest, sink: EventSink | None = None) -> RunUsageRecord:
         """One governed run to its terminal usage record; cancellation propagates.
@@ -864,10 +882,16 @@ class RequestOrchestrator:
             # operator sets it.
             secret = self._config.pause_secret
             if not secret:
-                raise RuntimeError(
+                message = (
                     "AGENT_PAUSE_SECRET is unset: the pause would mint an unsigned continuation — "
                     "the mint is refused (set the knob to serve the pause path)"
                 )
+                # The refusal keeps propagating (no unsigned continuation, no
+                # terminal event) — but the run's usage record is REGISTERED:
+                # the run spent what it spent, and a failure that swallowed
+                # the record would hide that cost from the counter-metrics.
+                self._register_usage_record(record(OUTCOME_ERROR, error=message))
+                raise RuntimeError(message)
             continuation = mint_continuation(
                 pipeline=request.plan or PAUSE_PIPELINE_SIMPLE,
                 step_index=trigger.step_index,
@@ -884,15 +908,32 @@ class RequestOrchestrator:
                 step_outputs=trigger.step_outputs,
                 turn_id=request.turn_id,
             )
-            emit_pause(
-                emitter,
-                pause_id=new_pause_id(),
-                kind=trigger.kind,
-                pending_calls=continuation.pending_calls,
-                continuation_raw=serialize_continuation(continuation, secret=secret),
-                minted_at=continuation.minted_at,
-                lifetime_s=continuation.lifetime_s,
-            )
+            try:
+                emit_pause(
+                    emitter,
+                    pause_id=new_pause_id(),
+                    kind=trigger.kind,
+                    pending_calls=continuation.pending_calls,
+                    continuation_raw=serialize_continuation(continuation, secret=secret),
+                    minted_at=continuation.minted_at,
+                    lifetime_s=continuation.lifetime_s,
+                )
+            except Exception as failed:  # noqa: BLE001 — a sink that refuses the pair
+                # The sink refused the pause pair: the failure propagates (no
+                # terminal is fabricated — ADR agentic-006 §3), the sink's OWN
+                # failure travels unwrapped and unreworded (the caller sees
+                # the sink's raise), and the run's usage record is
+                # REGISTERED so the cost of the run that got that far is not
+                # invisible.
+                self._register_usage_record(
+                    record(
+                        OUTCOME_ERROR,
+                        error=(
+                            f"the pause emission failed: {type(failed).__name__}: {str(failed)[:MESSAGE_TRUNCATION]}"
+                        ),
+                    )
+                )
+                raise
         return record(result.outcome, error=result.error)
 
     async def _execution_versions(self, runtime_id: str) -> dict:
@@ -964,3 +1005,14 @@ class RequestOrchestrator:
             injection_findings=monitor.injection_findings,
             pipeline_id=request.plan,
         )
+
+    def _register_usage_record(self, record: RunUsageRecord) -> None:
+        """Register a record that NO return value will carry.
+
+        Only the refusal paths need this: their run ends without a
+        terminal event, so nothing hands the record back — the seam takes
+        it from here. Every other record travels through the run's return
+        value, and registering those would leave a residue per run on a
+        long-lived orchestrator (a cancelled run's record is never taken:
+        the cancellation bypasses the seam's failure path)."""
+        self._usage_records[record.run_id] = record

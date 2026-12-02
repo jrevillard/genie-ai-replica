@@ -971,6 +971,120 @@ def test_an_unset_pause_secret_refuses_the_mint_naming_the_knob(tmp_path):
     assert not any(event.kind.value == "pause_requested" for event in events)
 
 
+def test_an_unset_pause_secret_still_records_the_runs_cost(tmp_path):
+    """The refusal is fail-closed and must not fabricate a terminal event —
+    but the run's COST is real, and a run that ends with no usage record is
+    a run the counter-metrics never see (the CM-1 cost surface). The
+    refusal therefore REGISTERS the run's usage record: the outcome is an
+    error, the counters are the monitor's, and the error text names the
+    knob."""
+    model = ScriptedLoopModel(
+        (ModelTurn(tool_calls=(ToolCallRequest(call_id="call-1", name="search_knowledge", arguments={"query": "q"}),)),)
+    )
+    orchestrator, _, _ = _orchestrator(
+        model,
+        fake_port(),
+        tmp_path,
+        config=replace(orchestrator_config(), pause_secret=""),
+        approval={"search_knowledge": None},
+    )
+    events: list[AgentEvent] = []
+
+    with pytest.raises(RuntimeError) as refused:
+        asyncio.run(orchestrator.run(_request(), sink=events.append))
+
+    assert "AGENT_PAUSE_SECRET" in str(refused.value)
+    run_id = next((e.run_id for e in events if e.run_id), None)
+    record = orchestrator.take_usage_record(run_id) if run_id else None
+    assert record is not None, "the refusal registered no usage record — the run's cost vanished"
+    assert record.outcome == "error"
+    assert "AGENT_PAUSE_SECRET" in (record.error or "")
+    assert record.model_calls >= 1
+
+
+def test_a_sink_that_refuses_the_pause_pair_still_records_the_runs_cost(tmp_path):
+    """The sink refused the pause pair: the failure propagates and NO
+    terminal event is fabricated (ADR agentic-006 §3 — a sink that refuses
+    the pair must never re-announce the handshake) — but the run's usage
+    record is registered, so the cost of the run that got that far is not
+    invisible."""
+    model = ScriptedLoopModel(
+        (ModelTurn(tool_calls=(ToolCallRequest(call_id="call-1", name="search_knowledge", arguments={"query": "q"}),)),)
+    )
+    orchestrator, _, _ = _orchestrator(
+        model,
+        fake_port(),
+        tmp_path,
+        config=replace(orchestrator_config(), pause_secret=PAUSE_SECRET),
+        approval={"search_knowledge": None},
+    )
+    events: list[AgentEvent] = []
+
+    def refusing_sink(event):
+        if event.kind.value == "pause_requested":
+            raise ValueError("the sink refuses the pause pair")
+        events.append(event)
+
+    with pytest.raises(ValueError):
+        asyncio.run(orchestrator.run(_request(), sink=refusing_sink))
+
+    run_id = next((e.run_id for e in events if e.run_id), None)
+    record = orchestrator.take_usage_record(run_id) if run_id else None
+    assert record is not None, "the sink failure registered no usage record — the run's cost vanished"
+    assert record.outcome == "error"
+    assert "the sink refuses the pause pair" in (record.error or "")
+
+
+def test_a_cancelled_run_leaves_no_usage_record_behind(tmp_path):
+    """A cancelled run's record is never taken: the cancellation raises
+    ``CancelledError``, which is not an ``Exception``, so the seam's
+    failure path never runs. A registry that stored EVERY record would
+    therefore keep one entry per cancelled run — unbounded on the
+    process-lifetime orchestrator. Only the refusal paths register (they
+    have no return value to carry the record)."""
+    recorder: dict = {}
+    orchestrator, _, lane = _orchestrator(HangingLoopModel(recorder), None, tmp_path / "lane.lock")
+    events: list[AgentEvent] = []
+
+    async def scenario():
+        async with orchestrator.admit():
+            task = asyncio.ensure_future(orchestrator.run(_request(), sink=events.append))
+            while "started" not in recorder:
+                await asyncio.sleep(0.01)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+    asyncio.run(scenario())
+    run_id = next((e.run_id for e in events if e.run_id), None)
+    assert run_id is not None, "the cancelled run streamed no event carrying its run id"
+    assert orchestrator.take_usage_record(run_id) is None, "the cancelled run left its record behind"
+
+
+def test_a_refused_runs_record_is_taken_once_and_only_once(tmp_path):
+    """One run, one take: the take REMOVES the entry, so the registry
+    cannot accumulate a second copy of the same run's cost."""
+    model = ScriptedLoopModel(
+        (ModelTurn(tool_calls=(ToolCallRequest(call_id="call-1", name="search_knowledge", arguments={"query": "q"}),)),)
+    )
+    orchestrator, _, _ = _orchestrator(
+        model,
+        fake_port(),
+        tmp_path,
+        config=replace(orchestrator_config(), pause_secret=""),
+        approval={"search_knowledge": None},
+    )
+    events: list[AgentEvent] = []
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(orchestrator.run(_request(), sink=events.append))
+
+    run_id = next((e.run_id for e in events if e.run_id), None)
+    assert run_id is not None
+    assert orchestrator.take_usage_record(run_id) is not None
+    assert orchestrator.take_usage_record(run_id) is None, "the take did not remove the entry"
+
+
 def test_an_unset_pause_secret_refuses_the_resume_as_one_more_ordered_refusal(tmp_path):
     """The resume under an empty AGENT_PAUSE_SECRET is one more ordered
     refusal — the honest run_error terminal names the knob, and nothing

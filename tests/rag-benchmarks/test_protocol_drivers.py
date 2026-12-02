@@ -495,7 +495,7 @@ def _main_ids(cases_seen):
 def test_config_b_ships_the_driver_and_consumes_rows(tmp_path):
     set_path = _b_set(tmp_path, ("c1", "c2"))
     transport = FakeBTransport()
-    result = drivers.run_config_b(set_path, tmp_path / "out", transport=transport)
+    result = drivers.run_config_b(set_path, tmp_path / "out", transport=transport, corpus_fingerprint=CORPUS)
     # The shipped driver IS protocol/config_b_driver.py — the in-container
     # script, not a re-implementation.
     driver_source = (Path(drivers.__file__).parent / "config_b_driver.py").read_bytes()
@@ -521,7 +521,7 @@ def test_config_b_redacts_credential_named_keys_at_the_rows_write(tmp_path):
     transport = FakeBTransport(
         resolved_env={"AGENT_X": "1", "VLLM_API_KEY": "raw-venue-key"}
     )
-    result = drivers.run_config_b(set_path, tmp_path / "out", transport=transport)
+    result = drivers.run_config_b(set_path, tmp_path / "out", transport=transport, corpus_fingerprint=CORPUS)
     assert result["resolved"]["env"]["AGENT_X"] == "1"
     assert "VLLM_API_KEY" not in result["resolved"]["env"]
     written = json.loads(
@@ -559,10 +559,15 @@ def test_config_b_resume_redacts_a_legacy_rows_snapshot_at_load(tmp_path):
             "model_id": "granite-4.1-8b",
             "env": {"VLLM_API_KEY": "raw-venue-key"},
         },
+        # Stamped (this set, this corpus) but pre-redaction: the window
+        # between the stamp landing and the redaction boundary. Unstamped
+        # rows refuse the resume outright (the stamp tests), so this is the
+        # only file shape that still reaches the load-boundary redaction.
+        "capture": drivers._leg_stamp(set_path, CORPUS, "pinned"),
     }
     (out / "config-b.rows.json").write_text(json.dumps(legacy), encoding="utf-8")
     transport = FakeBTransport()
-    result = drivers.run_config_b(set_path, out, transport=transport)
+    result = drivers.run_config_b(set_path, out, transport=transport, corpus_fingerprint=CORPUS)
     assert transport.cmds == []  # the converged premise, enforced not assumed
     assert "VLLM_API_KEY" not in result["resolved"]["env"]
 
@@ -645,7 +650,7 @@ def test_config_b_driver_helpers_consume_a_result_verbatim(tmp_path, monkeypatch
 def test_config_b_per_case_failure_rows_and_run_continues(tmp_path):
     set_path = _b_set(tmp_path, ("c1", "c2"))
     transport = FakeBTransport(failure_ids={"c1"})
-    result = drivers.run_config_b(set_path, tmp_path / "out", transport=transport)
+    result = drivers.run_config_b(set_path, tmp_path / "out", transport=transport, corpus_fingerprint=CORPUS)
     assert result["rows"]["c1"]["status"] == "failure"
     assert result["rows"]["c1"]["error_type"] == "LaneBusyError"
     assert result["rows"]["c2"]["status"] == "ok"
@@ -654,7 +659,7 @@ def test_config_b_per_case_failure_rows_and_run_continues(tmp_path):
 def test_config_b_resume_reruns_only_unfinished_ids(tmp_path):
     set_path = _b_set(tmp_path, ("c1", "c2", "c3"))
     transport = FakeBTransport()
-    first = drivers.run_config_b(set_path, tmp_path / "out", transport=transport)
+    first = drivers.run_config_b(set_path, tmp_path / "out", transport=transport, corpus_fingerprint=CORPUS)
     assert [i for i in sorted(first["rows"]) if not i.startswith("_")] == [
         "c1",
         "c2",
@@ -663,24 +668,26 @@ def test_config_b_resume_reruns_only_unfinished_ids(tmp_path):
     # Second invocation: every case has a recorded row (failure rows count as
     # finished outcomes) — nothing is re-run and NO container round-trip happens.
     converged = FakeBTransport()
-    second = drivers.run_config_b(set_path, tmp_path / "out", transport=converged)
+    second = drivers.run_config_b(set_path, tmp_path / "out", transport=converged, corpus_fingerprint=CORPUS)
     assert second["pending_ids"] == []
     assert converged.cmds == []
     # And a partial rows file: only the missing ids are shipped.
     (tmp_path / "out2").mkdir()
     transport2 = FakeBTransport()
-    (tmp_path / "out2" / "config-b.rows.json").write_text(
-        json.dumps({"cases": {"c1": {"case_id": "c1", "status": "ok"}}}),
-        encoding="utf-8",
+    _stamped_rows(
+        tmp_path / "out2" / "config-b.rows.json",
+        set_path,
+        CORPUS,
+        {"c1": {"case_id": "c1", "status": "ok"}},
     )
-    drivers.run_config_b(set_path, tmp_path / "out2", transport=transport2)
+    drivers.run_config_b(set_path, tmp_path / "out2", transport=transport2, corpus_fingerprint=CORPUS)
     assert _main_ids(transport2.cases_seen) == [["c2", "c3"]]
 
 
 def test_config_b_batches_container_invocations(tmp_path):
     set_path = _b_set(tmp_path, ("c1", "c2", "c3"))
     transport = FakeBTransport()
-    drivers.run_config_b(set_path, tmp_path / "out", transport=transport, batch=2)
+    drivers.run_config_b(set_path, tmp_path / "out", transport=transport, batch=2, corpus_fingerprint=CORPUS)
     assert _main_ids(transport.cases_seen) == [["c1", "c2"], ["c3"]]
     # The driver script ships ONCE; each sub-batch ships its own cases exec —
     # one python3 exec per batch (the set's 10 cases at a 2-case ceiling = 5).
@@ -702,7 +709,7 @@ def test_config_b_splits_the_payload_by_bytes_before_the_argv_cap(tmp_path):
     set_path.write_text(json.dumps(data), encoding="utf-8")
     transport = FakeBTransport()
     result = drivers.run_config_b(
-        set_path, tmp_path / "out", transport=transport, payload_bound=300
+        set_path, tmp_path / "out", transport=transport, payload_bound=300, corpus_fingerprint=CORPUS
     )
     # Each fat case's payload exceeds the bound alone → one case per exec
     # (the filler cases are small and batch among themselves).
@@ -758,7 +765,7 @@ def test_config_b_multiturn_ships_turn_entries_in_order(tmp_path):
     the rows come back keyed `case#t{n}` with the turn index recorded."""
     set_path = _multiturn_set(tmp_path)
     transport = FakeBTransport()
-    result = drivers.run_config_b(set_path, tmp_path / "out", transport=transport)
+    result = drivers.run_config_b(set_path, tmp_path / "out", transport=transport, corpus_fingerprint=CORPUS)
     shipped = [
         case_id
         for batch in transport.cases_seen
@@ -771,18 +778,30 @@ def test_config_b_multiturn_ships_turn_entries_in_order(tmp_path):
     assert result["rows"]["perm-1#t2"]["turn"] == 2
 
 
+def _stamped_rows(rows_path: Path, set_path: Path, corpus: str, rows: dict) -> None:
+    """A prior rows file the resume accepts: the given rows under a stamp
+    over THIS set and corpus (the production builder builds it — the
+    refusal tests assert its fields independently)."""
+    rows_path.write_text(
+        json.dumps({"cases": rows, "capture": drivers._leg_stamp(set_path, corpus, "pinned")}),
+        encoding="utf-8",
+    )
+
+
 def test_config_b_multiturn_resume_reruns_from_the_first_missing_turn(tmp_path):
     """Strict turn order on resume: a turn-2-only prior row is stale — the
     run restarts the case at turn 1 and re-runs the tail."""
     set_path = _multiturn_set(tmp_path)
     out = tmp_path / "out"
     out.mkdir()
-    (out / "config-b.rows.json").write_text(
-        json.dumps({"cases": {"perm-1#t2": {"case_id": "perm-1#t2", "status": "ok"}}}),
-        encoding="utf-8",
+    _stamped_rows(
+        out / "config-b.rows.json",
+        set_path,
+        CORPUS,
+        {"perm-1#t2": {"case_id": "perm-1#t2", "status": "ok"}},
     )
     transport = FakeBTransport()
-    result = drivers.run_config_b(set_path, out, transport=transport)
+    result = drivers.run_config_b(set_path, out, transport=transport, corpus_fingerprint=CORPUS)
     shipped = [
         case_id
         for batch in transport.cases_seen
@@ -793,13 +812,183 @@ def test_config_b_multiturn_resume_reruns_from_the_first_missing_turn(tmp_path):
     assert result["rows"]["perm-1#t1"]["status"] == "ok"
 
 
+# ---------------------------------------------------------------------------
+# The B/C rows stamp — the legs certify the run identity like the A capture
+# ---------------------------------------------------------------------------
+
+
+def test_config_b_stamps_the_rows_file_with_the_run_identity(tmp_path):
+    """The B rows file certifies the set and corpus it ran under (the stamp
+    mechanism the A capture has): set digest + corpus fingerprint + protocol
+    code, so a resume can never join rows across epochs."""
+    set_path = _b_set(tmp_path, ("c1", "c2"))
+    transport = FakeBTransport()
+    result = drivers.run_config_b(
+        set_path, tmp_path / "out", transport=transport, corpus_fingerprint=CORPUS
+    )
+    stamp = result["capture"]
+    assert stamp["assessment_set_sha256"] == drivers.sha256_file(set_path)
+    assert stamp["corpus_fingerprint"] == CORPUS
+    assert stamp["corpus_fingerprint_source"] == "pinned"
+    assert stamp["protocol_code_sha256"] == drivers.current_protocol_code_sha()
+    written = json.loads(
+        (tmp_path / "out" / "config-b.rows.json").read_text(encoding="utf-8")
+    )
+    assert written["capture"] == stamp
+
+
+@pytest.mark.parametrize("driver", ["b", "c"])
+def test_legs_refuse_an_empty_corpus_fingerprint(tmp_path, driver):
+    """A falsy corpus fingerprint would stamp an identity-less rows file —
+    the certification the whole mechanism exists for — so the legs refuse it
+    loudly instead of stamping nothing (the required keyword already forces
+    PRESENCE; this forces substance)."""
+    set_path = _b_set(tmp_path, ("c1",))
+    kwargs = {"corpus_fingerprint": ""}
+    if driver == "b":
+        with pytest.raises(drivers.DriverError) as failed:
+            drivers.run_config_b(
+                set_path, tmp_path / "out", transport=FakeBTransport(), **kwargs
+            )
+    else:
+        with pytest.raises(drivers.DriverError) as failed:
+            drivers.run_config_c(
+                set_path,
+                tmp_path / "out",
+                base_url="http://agent:8000",
+                transport=FakeCTransport(FakeRunStream(events=_answered_events())),
+                **kwargs,
+            )
+    assert "corpus" in str(failed.value)
+    assert not (tmp_path / "out" / f"config-{driver}.rows.json").exists()
+
+
+def test_config_b_refuses_to_resume_into_another_set(tmp_path):
+    """Resuming B rows by case id across another set certifies set B's digest
+    over set A's answers — refused, like the A capture."""
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    set_a = _b_set(tmp_path / "a", ("c1", "c2"))
+    set_b = _b_set(tmp_path / "b", ("c1", "c2", "c3"))
+    drivers.run_config_b(set_a, tmp_path / "out", transport=FakeBTransport(), corpus_fingerprint=CORPUS)
+    with pytest.raises(drivers.DriverError) as failed:
+        drivers.run_config_b(
+            set_b, tmp_path / "out", transport=FakeBTransport(), corpus_fingerprint=CORPUS
+        )
+    # The field name discriminates: the corpus refusals name corpus_fingerprint.
+    assert "assessment_set_sha256" in str(failed.value)
+
+
+def test_config_b_refuses_to_resume_into_another_corpus(tmp_path):
+    """The corpus half of the B resume refusal."""
+    set_path = _b_set(tmp_path, ("c1", "c2"))
+    drivers.run_config_b(set_path, tmp_path / "out", transport=FakeBTransport(), corpus_fingerprint=CORPUS)
+    with pytest.raises(drivers.DriverError) as failed:
+        drivers.run_config_b(
+            set_path, tmp_path / "out", transport=FakeBTransport(), corpus_fingerprint="9" * 64
+        )
+    assert "corpus" in str(failed.value)
+
+
+def test_config_b_refuses_to_resume_into_an_unstamped_rows_file(tmp_path):
+    """B rows without a stamp have no provenance to resume under."""
+    set_path = _b_set(tmp_path, ("c1", "c2"))
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "config-b.rows.json").write_text(
+        json.dumps({"cases": {"c1": {"case_id": "c1", "status": "ok"}}}),
+        encoding="utf-8",
+    )
+    with pytest.raises(drivers.DriverError) as failed:
+        drivers.run_config_b(set_path, out, transport=FakeBTransport(), corpus_fingerprint=CORPUS)
+    assert "stamp" in str(failed.value)
+
+
+def test_config_c_stamps_the_rows_file_with_the_run_identity(tmp_path):
+    """The C rows file certifies the set and corpus it ran under, exactly
+    like the B leg and the A capture."""
+    set_path = _b_set(tmp_path, ("c1", "c2"))
+    transport = FakeCTransport(FakeRunStream(events=_answered_events()))
+    result = drivers.run_config_c(
+        set_path,
+        tmp_path / "out",
+        base_url="http://agent:8000",
+        transport=transport,
+        corpus_fingerprint=CORPUS,
+    )
+    stamp = result["capture"]
+    assert stamp["assessment_set_sha256"] == drivers.sha256_file(set_path)
+    assert stamp["corpus_fingerprint"] == CORPUS
+    assert stamp["corpus_fingerprint_source"] == "pinned"
+    assert stamp["protocol_code_sha256"] == drivers.current_protocol_code_sha()
+    written = json.loads(
+        (tmp_path / "out" / "config-c.rows.json").read_text(encoding="utf-8")
+    )
+    assert written["capture"] == stamp
+
+
+def test_config_c_refuses_to_resume_into_another_set(tmp_path):
+    """Resuming C rows by case id across another set certifies set B's digest
+    over set A's answers — refused."""
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    set_a = _b_set(tmp_path / "a", ("c1", "c2"))
+    set_b = _b_set(tmp_path / "b", ("c1", "c2", "c3"))
+    stream = FakeRunStream(events=_answered_events())
+    drivers.run_config_c(
+        set_a, tmp_path / "out", base_url="http://agent:8000", transport=FakeCTransport(stream),
+        corpus_fingerprint=CORPUS,
+    )
+    with pytest.raises(drivers.DriverError) as failed:
+        drivers.run_config_c(
+            set_b, tmp_path / "out", base_url="http://agent:8000",
+            transport=FakeCTransport(stream), corpus_fingerprint=CORPUS,
+        )
+    # The field name discriminates: the corpus refusals name corpus_fingerprint.
+    assert "assessment_set_sha256" in str(failed.value)
+
+
+def test_config_c_refuses_to_resume_into_another_corpus(tmp_path):
+    """The corpus half of the C resume refusal."""
+    set_path = _b_set(tmp_path, ("c1", "c2"))
+    stream = FakeRunStream(events=_answered_events())
+    drivers.run_config_c(
+        set_path, tmp_path / "out", base_url="http://agent:8000", transport=FakeCTransport(stream),
+        corpus_fingerprint=CORPUS,
+    )
+    with pytest.raises(drivers.DriverError) as failed:
+        drivers.run_config_c(
+            set_path, tmp_path / "out", base_url="http://agent:8000",
+            transport=FakeCTransport(stream), corpus_fingerprint="9" * 64,
+        )
+    assert "corpus" in str(failed.value)
+
+
+def test_config_c_refuses_to_resume_into_an_unstamped_rows_file(tmp_path):
+    """C rows without a stamp have no provenance to resume under."""
+    set_path = _b_set(tmp_path, ("c1", "c2"))
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "config-c.rows.json").write_text(
+        json.dumps({"cases": {"c1": {"case_id": "c1", "outcome": "answered"}}}),
+        encoding="utf-8",
+    )
+    with pytest.raises(drivers.DriverError) as failed:
+        drivers.run_config_c(
+            set_path, out, base_url="http://agent:8000",
+            transport=FakeCTransport(FakeRunStream(events=_answered_events())),
+            corpus_fingerprint=CORPUS,
+        )
+    assert "stamp" in str(failed.value)
+
+
 def test_config_c_multiturn_runs_sequential_per_turn_contexts(tmp_path):
     """Each turn is a separate /v1/runs request under its own context, in
     order; the rows carry the turn-indexed ids and the turn index."""
     set_path = _multiturn_set(tmp_path)
     transport = FakeCTransport(FakeRunStream(events=_answered_events()))
     result = drivers.run_config_c(
-        set_path, tmp_path / "out", base_url="http://agent:8000", transport=transport
+        set_path, tmp_path / "out", base_url="http://agent:8000", transport=transport, corpus_fingerprint=CORPUS
     )
     questions = [r["payload"]["question"] for r in transport.requests]
     assert questions.count("summarize wide") == 1
@@ -1069,7 +1258,7 @@ def test_config_c_venue_down_is_a_typed_row_and_the_run_continues(tmp_path):
     set_path = _b_set(tmp_path, ("c1", "c2"))
     transport = VenueDownTransport()
     result = drivers.run_config_c(
-        set_path, tmp_path / "out", base_url="http://agent:8000", transport=transport
+        set_path, tmp_path / "out", base_url="http://agent:8000", transport=transport, corpus_fingerprint=CORPUS
     )
     n_entries = sum(
         len(turn_entries(case))
@@ -1097,13 +1286,10 @@ def test_config_c_run_resumes_by_case_id(tmp_path):
     set_path = _b_set(tmp_path, ("c1", "c2"))
     done = tmp_path / "out" / "config-c.rows.json"
     done.parent.mkdir(parents=True)
-    done.write_text(
-        json.dumps({"cases": {"c1": {"case_id": "c1", "outcome": "answered"}}}),
-        encoding="utf-8",
-    )
+    _stamped_rows(done, set_path, CORPUS, {"c1": {"case_id": "c1", "outcome": "answered"}})
     transport = FakeCTransport(FakeRunStream(events=_answered_events()))
     result = drivers.run_config_c(
-        set_path, tmp_path / "out", base_url="http://agent:8000", transport=transport
+        set_path, tmp_path / "out", base_url="http://agent:8000", transport=transport, corpus_fingerprint=CORPUS
     )
     assert [
         r["payload"]["question"]
@@ -1242,7 +1428,10 @@ def test_gated_run_with_complete_lineage_runs_and_chains_the_manifest(
     reference, thresholds = _write_reference_and_thresholds(out_dir, set_path)
     recorded = {}
 
-    def fake_run_config_c(set_path_arg, out_dir_arg, base_url=None, deadline_ms=None):
+    def fake_run_config_c(
+        set_path_arg, out_dir_arg, base_url=None, deadline_ms=None,
+        corpus_fingerprint=None, corpus_fingerprint_source=None,
+    ):
         recorded["set"] = str(set_path_arg)
         rows_path = Path(out_dir_arg) / "config-c.rows.json"
         rows_path.write_text(
@@ -1285,7 +1474,10 @@ def test_gated_config_b_maps_to_pair_e01(tmp_path, monkeypatch, capsys):
     out_dir.mkdir()
     _write_reference_and_thresholds(out_dir, set_path)
 
-    def fake_run_config_b(set_path_arg, out_dir_arg, container=None):
+    def fake_run_config_b(
+        set_path_arg, out_dir_arg, container=None,
+        corpus_fingerprint=None, corpus_fingerprint_source=None,
+    ):
         rows_path = Path(out_dir_arg) / "config-b.rows.json"
         rows = {
             # status-based rows (config B): the ok row must not count, the

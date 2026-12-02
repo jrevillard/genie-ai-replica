@@ -467,7 +467,7 @@ def test_the_b_driver_ships_the_coerced_label_scope(tmp_path):
     _patch_case(set_path, "c1", context={"requested_labels": "Forestry", "user_id": "u"})
 
     transport = FakeBTransport()
-    drivers.run_config_b(set_path, tmp_path / "out-b", transport=transport)
+    drivers.run_config_b(set_path, tmp_path / "out-b", transport=transport, corpus_fingerprint=CORPUS)
     shipped = [case for case in transport.shipped_cases if case["id"] == "c1"]
     assert shipped, "the case never shipped to the container"
     assert shipped[0]["context"]["requested_labels"] == ["Forestry"]

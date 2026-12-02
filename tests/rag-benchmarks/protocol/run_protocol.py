@@ -127,12 +127,15 @@ def cmd_validate_set(args: argparse.Namespace) -> int:
     return 0
 
 
-def _corpus_fingerprint(args: argparse.Namespace) -> str:
-    """The corpus fingerprint: --compute-fingerprint collects the source
-    collection's content hashes live (the anchor machinery's collector),
-    --corpus-fingerprint pins an explicit one."""
+def _corpus_fingerprint(args: argparse.Namespace) -> tuple[str, str]:
+    """The corpus fingerprint and HOW it was established ("computed" =
+    collected from the source collection's content hashes live (the anchor
+    machinery's collector), "pinned" = the operator's --corpus-fingerprint).
+    Every artifact that stamps the corpus records both, so this one helper
+    owns the fact pair."""
+    source = "computed" if args.compute_fingerprint else "pinned"
     if args.corpus_fingerprint:
-        return args.corpus_fingerprint
+        return args.corpus_fingerprint, source
     if not args.compute_fingerprint:
         raise SystemExit(
             "one of --corpus-fingerprint / --compute-fingerprint is required "
@@ -142,7 +145,7 @@ def _corpus_fingerprint(args: argparse.Namespace) -> str:
     import run_eval  # local import: the live-stack collector
 
     hashes = sorted(set(run_eval.build_key_to_content_hash().values()))
-    return fingerprint_corpus(args.corpus_collection, hashes)
+    return fingerprint_corpus(args.corpus_collection, hashes), source
 
 
 def _add_security_corpus_args(p: argparse.ArgumentParser) -> None:
@@ -310,7 +313,7 @@ def cmd_reference(args: argparse.Namespace) -> int:
     entries = _validated_entries(args)
     if entries is None:
         return 1
-    fingerprint = _corpus_fingerprint(args)
+    fingerprint, _fingerprint_source = _corpus_fingerprint(args)
     try:
         configuration = _resolved_configuration(args, "A")
     except (RuntimeError, OSError, ValueError) as failed:
@@ -377,7 +380,7 @@ def cmd_assess(args: argparse.Namespace) -> int:
         except (OSError, ValueError) as failed:
             print(f"REFUSED: {args.resolved_env}: {failed}", file=sys.stderr)
             return 1
-    fingerprint = _corpus_fingerprint(args)
+    fingerprint, fingerprint_source = _corpus_fingerprint(args)
     set_sha256 = sha256_file(args.set_path)
     # THE GATE — before any query runs.
     try:
@@ -395,13 +398,26 @@ def cmd_assess(args: argparse.Namespace) -> int:
         f"thresholds {lineage['thresholds_sha256'][:12]}"
     )
     if config == "B":
-        result = run_config_b(args.set_path, args.out_dir, container=args.container)
+        result = run_config_b(
+            args.set_path,
+            args.out_dir,
+            container=args.container,
+            corpus_fingerprint=fingerprint,
+            corpus_fingerprint_source=fingerprint_source,
+        )
         rows = result["rows"]
     else:
         if not args.base_url:
             print("--base-url is required for a config C assess run", file=sys.stderr)
             return 2
-        result = run_config_c(args.set_path, args.out_dir, base_url=args.base_url, deadline_ms=args.deadline_ms)
+        result = run_config_c(
+            args.set_path,
+            args.out_dir,
+            base_url=args.base_url,
+            deadline_ms=args.deadline_ms,
+            corpus_fingerprint=fingerprint,
+            corpus_fingerprint_source=fingerprint_source,
+        )
         rows = result["rows"]
     configuration = _resolved_configuration(args, config, result.get("resolved"))
     model_ids = _model_ids(args)
@@ -533,12 +549,13 @@ def cmd_capture_a(args: argparse.Namespace) -> int:
     entries = _validated_entries(args)
     if entries is None:
         return 1
+    fingerprint, fingerprint_source = _corpus_fingerprint(args)
     result = run_config_a_capture(
         args.set_path,
         args.out_dir,
         entries=entries,
-        corpus_fingerprint=_corpus_fingerprint(args),
-        corpus_fingerprint_source="computed" if args.compute_fingerprint else "pinned",
+        corpus_fingerprint=fingerprint,
+        corpus_fingerprint_source=fingerprint_source,
     )
     rows = result["rows"]
     n_ok = sum(1 for row in rows.values() if row.get("status") == "ok")

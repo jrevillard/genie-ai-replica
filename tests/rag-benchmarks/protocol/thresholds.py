@@ -318,25 +318,28 @@ def _validate_entry(entry, *, code: str, source: str) -> None:
                 " absent_reason is the record; the value is never invented",
             )
     # The optional enforcement annotation: an enforcement outside this package
-    # is stated WITH the enforcing surface, never silently. An unknown
-    # vocabulary, a missing surface name, or the annotation on an absent
-    # dimension (which carries no bound to enforce) are all refused.
-    enforcement = entry.get("enforcement")
-    if entry.get("enforced_by") is not None and enforcement is None:
+    # is stated WITH the enforcing surface, never silently. The decision is
+    # `annotation_defect` — one home shared with the E02 reader (issue
+    # #2305) — and the refusal renders it with this registry's context. The
+    # fourth rule (the annotation on an absent dimension, which carries no
+    # bound to enforce) is loader-only: it needs the entry's status.
+    defect = annotation_defect(entry)
+    if defect == "orphan_surface":
         raise ThresholdsRefusal(
             "registry_invalid_entry",
             f"{source} carries a {code} entry with an enforced_by but no enforcement"
             " annotation — the enforcing surface names an enforcement, it never rides"
             " alone",
         )
-    if enforcement is not None:
-        if enforcement != ENFORCEMENT_EXTERNAL:
+    if entry.get("enforcement") is not None:
+        if defect == "unknown_vocabulary":
             raise ThresholdsRefusal(
                 "registry_invalid_entry",
-                f"{source} carries a {code} enforcement annotation {enforcement!r} — the"
+                f"{source} carries a {code} enforcement annotation"
+                f" {entry.get('enforcement')!r} — the"
                 f" vocabulary is {ENFORCEMENT_EXTERNAL!r}",
             )
-        if not _is_text(entry.get("enforced_by")):
+        if defect == "unnamed_surface":
             raise ThresholdsRefusal(
                 "registry_invalid_entry",
                 f"{source} carries a {code} entry marked {ENFORCEMENT_EXTERNAL!r} without an"
@@ -377,6 +380,33 @@ def _annotation_fields(entry: dict) -> dict:
     if entry.get("enforcement") is None:
         return {}
     return {"enforcement": entry["enforcement"], "enforced_by": entry["enforced_by"]}
+
+
+def annotation_defect(entry: dict) -> str | None:
+    """The violated enforcement-annotation rule of one entry, as a short kind —
+    None when the annotation is readable and whole.
+
+    ONE home for the decision both surfaces share: the registry loader
+    refuses on it, and the E02 threshold reader — which consumes the derived
+    artifact WITHOUT re-running the loader — maps it to an uninterpretable
+    record, so the two interpreters of a signed entry cannot drift. The
+    kinds: ``orphan_surface`` (an enforced_by with no annotation — the
+    enforcing surface never rides alone), ``unknown_vocabulary`` (only
+    ``externally-enforced`` is legal) and ``unnamed_surface`` (an external
+    annotation names its enforcing surface). The loader's FOURTH rule — the
+    annotation on an absent entry, which carries no bound to enforce —
+    stays in the caller: only it knows the entry's status.
+    """
+    enforcement = entry.get("enforcement")
+    if entry.get("enforced_by") is not None and enforcement is None:
+        return "orphan_surface"
+    if enforcement is None:
+        return None
+    if enforcement != ENFORCEMENT_EXTERNAL:
+        return "unknown_vocabulary"
+    if not _is_text(entry.get("enforced_by")):
+        return "unnamed_surface"
+    return None
 
 
 def _dimension_record(code: str, entry: dict) -> dict:

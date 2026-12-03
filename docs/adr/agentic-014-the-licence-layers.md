@@ -69,7 +69,10 @@ the tree the retired gate was the only cover for.**
    69 components (the base tree's pins, and the variant's), and the project's dependency report
    ingests the BRANCH pipeline's report — the mechanism the OPEA slim locks' entries already
    use — so the tree's licences join the project's list when the branch's pipeline runs on
-   `main`.
+   `main`. (Measured: the lanes report their components in every pipeline — 64 and 69 — but
+   the project's dependency LIST is fed by the branch pipeline's report: the trees in that
+   list came from branch pipelines, and the merge-request pipeline's SBOM did not enter
+   it.)
 
 3. **The evidence record survives as the disclosure.** Every pin of every tree carries a row:
    the licence for that EXACT version, the source of the identification, the release channel and
@@ -105,7 +108,10 @@ the tree the retired gate was the only cover for.**
   what the approver reads — it carries the licence each package's publisher DECLARES for
   that exact version, which is the answer the package database lacks. The first ingestion of
   the agent service's tree therefore raises a licence approval rather than passing silently,
-  and that is the layer doing its job.
+  and that is the layer doing its job. *Measured:* three pins of that tree are in the class
+  this instance's database does not resolve — `cryptography` 50.0.2 (Apache-2.0 OR
+  BSD-3-Clause), `numpy` 1.26.4 (BSD-2-Clause) and `packaging` 26.3 (Apache-2.0 OR
+  BSD-3-Clause) — so the approval will name three packages, all permissive.
 - **The defaults audit is now a review, not a gate.** A story that adds a dependency writes
   the human verdicts; nothing fails the pipeline when one is missing. This is the accepted
   cost of the retirement, and it is the cost the operator decided on.

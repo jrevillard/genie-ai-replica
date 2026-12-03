@@ -75,8 +75,7 @@ def _run(orchestrator, request=None):
         # The episodic persist is SCHEDULED, not awaited (the
         # memory_timeout_ms contract): the drain joins the tasks the run
         # left pending, so the loop never closes under one.
-        if orchestrator._memory_persists:
-            await asyncio.gather(*orchestrator._memory_persists)
+        await orchestrator.drain_memory_persists()
         return record
 
     record = asyncio.run(_drive())
@@ -395,13 +394,12 @@ def test_a_slow_store_write_does_not_hold_the_answer_open(tmp_path):
         gate = asyncio.Event()
         store.write = slow_write
         record = await orchestrator.run(_request(), sink=collector.append)
-        pending = list(orchestrator._memory_persists)
         # The run RETURNED with the write still pending — the answer's
         # stream never waited on the store.
         assert record.outcome == "answered"
         assert store.written == []
         gate.set()
-        await asyncio.gather(*pending)
+        await orchestrator.drain_memory_persists()
         return record
 
     record = asyncio.run(_drive())

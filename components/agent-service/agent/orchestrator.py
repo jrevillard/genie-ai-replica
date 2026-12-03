@@ -1061,6 +1061,27 @@ class RequestOrchestrator:
                 persist.add_done_callback(self._memory_persists.discard)
         return usage
 
+    async def drain_memory_persists(self) -> None:
+        """Join the episodic persists this orchestrator left pending.
+
+        The persist is SCHEDULED, not awaited: the run's answer must not
+        wait on the store (the memory_timeout_ms contract). The pending
+        tasks are held here, and this is the seam that joins them — the
+        surface calls it when the process stops, so a write already in
+        flight gets its budget's time instead of being cancelled with the
+        loop.
+
+        Each persist is bounded by the memory budget's own deadline, so
+        the drain cannot wait forever. A persist that failed was already
+        logged by its own leg (the write is fail-soft), and a cancelled
+        persist is swallowed here: a shutdown drain is best-effort by
+        nature — but the drain's OWN cancellation still travels.
+        """
+        pending = tuple(self._memory_persists)
+        if not pending:
+            return
+        await asyncio.gather(*pending, return_exceptions=True)
+
     async def _execution_versions(self, runtime_id: str) -> dict:
         """The record, fail-soft end to end: an unresolvable model id
         (the endpoint unreachable at assembly) degrades to the unresolved

@@ -69,10 +69,10 @@ the tree the retired gate was the only cover for.**
    69 components (the base tree's pins, and the variant's), and the project's dependency report
    ingests the BRANCH pipeline's report — the mechanism the OPEA slim locks' entries already
    use — so the tree's licences join the project's list when the branch's pipeline runs on
-   `main`. (Measured: the lanes report their components in every pipeline — 64 and 69 — but
-   the project's dependency LIST is fed by the branch pipeline's report: the trees in that
-   list came from branch pipelines, and the merge-request pipeline's SBOM did not enter
-   it.)
+   `main`. (Measured: the lanes report their components in every pipeline that RUNS them —
+   64 and 69 — but the project's dependency LIST is fed by the branch pipeline's report:
+   the trees in that list came from branch pipelines, and the merge-request pipeline's SBOM
+   did not enter it.)
 
 3. **The evidence record survives as the disclosure.** Every pin of every tree carries a row:
    the licence for that EXACT version, the source of the identification, the release channel and
@@ -113,7 +113,11 @@ the tree the retired gate was the only cover for.**
   and that is the layer doing its job. *Measured:* three pins of that tree are in the class
   this instance's database does not resolve — `cryptography` 50.0.2 (Apache-2.0 OR
   BSD-3-Clause), `numpy` 1.26.4 (BSD-2-Clause) and `packaging` 26.3 (Apache-2.0 OR
-  BSD-3-Clause) — so the approval will name three packages, all permissive.
+  BSD-2-Clause) — all permissive. *What is measured, and what is predicted:* the
+  instance's dependency list carries `cryptography` 50.0.2 itself as `unknown`; the two
+  others are the same packages the database does not resolve AT OTHER VERSIONS (numpy
+  2.4.6, packaging 26.4), because the agent service's tree has not been ingested yet —
+  so the approval naming all three is a PREDICTION, not a measurement.
 - **The defaults audit is now a review, not a gate.** A story that adds a dependency writes
   the human verdicts; nothing fails the pipeline when one is missing. This is the accepted
   cost of the retirement, and it is the cost the operator decided on.

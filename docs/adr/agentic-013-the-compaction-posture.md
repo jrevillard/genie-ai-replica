@@ -71,8 +71,8 @@ BFF pin already tolerates.**
 5. **The budget needs no compaction field.** The per-call accounting is already honest about
    a shrunken context: the next call's measured `prompt_tokens` reflects it, and the usage
    record carries the measured values. When the event lands, the audit adds the record of the
-   swap beside it (the usage record's rule: a run's story names what shaped it) — a field
-   added WITH the producer, never before.
+   swap beside it (ADR agentic-012 §10's rule, extended: a run's story names what shaped it) —
+   a field added WITH the producer, never before.
 
 ## Alternatives considered
 

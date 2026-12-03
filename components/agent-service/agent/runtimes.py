@@ -22,10 +22,11 @@ the next takes the next (§8.4), and the executor serializes one
 identity's read-call-consume so the keys go out in order even under a
 concurrent dispatcher. The runtime-side half of the contract: each
 pending call is dispatched EXACTLY ONCE per resume — a runtime that
-re-emits a pending call beyond a retry of its own failure rides the last
-sibling's key by design (the re-emission dedupes against it), and a
-runtime that drops a pending call leaves a key unconsumed (harmless, but
-the write the caller approved never happened).
+re-emits a pending call beyond a retry of its own failure rides the
+then-current head key by design — once the legitimate dispatches drain
+the list, that is the last sibling's, and the re-emission dedupes
+against it — and a runtime that drops a pending call leaves a key
+unconsumed (harmless, but the write the caller approved never happened).
 """
 
 from collections.abc import Callable

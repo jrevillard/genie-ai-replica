@@ -794,7 +794,13 @@ const actions = {
       let definitive = true; // a cache hit (a meta row or a pinned null) is terminal
       if (meta === undefined) {
         try {
-          meta = await fetchOkfConcept(row.repoId, row.id);
+          // The restored row's citation version pins the read too (#2113)
+          // — the same surface as the live resolver, mirrored.
+          if (row.bundleVersion) {
+            meta = await fetchOkfConcept(row.repoId, row.id, { bundleVersion: row.bundleVersion });
+          } else {
+            meta = await fetchOkfConcept(row.repoId, row.id);
+          }
           okfTitleCache.set(cacheKey, meta);
         } catch (err) {
           meta = null;

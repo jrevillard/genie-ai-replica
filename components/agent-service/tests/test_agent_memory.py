@@ -23,9 +23,12 @@ from conftest import (
     fake_port,
     multihop_turns,
     orchestrator_config,
+    run_budget,
 )
 
+from agent.budget import RunBudgetMonitor
 from agent.events import EventKind
+from agent.memory import episodic_item_for_run, memory_block_for_run
 from agent.orchestrator import AgentRunRequest, RequestOrchestrator
 from capabilities.contract import AuthorizedRepo, CallerContext
 from capabilities.memory import MemoryItem, MemoryKind, MemoryProvenance, MemoryScope
@@ -34,12 +37,16 @@ from lane import AdmissionLane
 _ANSWER_SCRIPT = multihop_turns(answer="the answer", judge_reply='{"verdict": "grounded"}')
 
 
-def _episode(text="Earlier run answered: the renewal form means the annual one", repos=("GRAPH",)):
+def _episode(
+    text="Earlier run answered: the renewal form means the annual one",
+    repo_ids=(),
+    graph_names=("GRAPH",),
+):
     return MemoryItem(
         kind=MemoryKind.EPISODIC,
         text=text,
         provenance=MemoryProvenance(run_id="run-old", tool_calls=2, citations=(("repo-a", "c-1"),)),
-        scope=MemoryScope(user_id="u-1", repos=repos),
+        scope=MemoryScope(user_id="u-1", repo_ids=repo_ids, graph_names=graph_names),
     )
 
 
@@ -125,7 +132,7 @@ def test_no_store_no_memory_message(tmp_path):
 def test_an_out_of_scope_memory_is_not_returned(tmp_path):
     # The item names a repository the caller's authorized set does not
     # carry: the recall HAPPENED, but the block carries nothing.
-    store = FakeMemoryStore([_episode(repos=("repo-unknown",))])
+    store = FakeMemoryStore([_episode(repo_ids=("repo-unknown",))])
     model = ScriptedLoopModel(_ANSWER_SCRIPT)
     orchestrator = _memory_orchestrator(model, store=store, lane_dir=tmp_path)
     record, _events = _run(orchestrator)
@@ -135,11 +142,11 @@ def test_an_out_of_scope_memory_is_not_returned(tmp_path):
 
 
 def test_a_repository_scoped_memory_is_admitted(tmp_path):
-    # The scope filter admits against the UNION of the caller's authorized
-    # repositories and graphs: an item scoped by an authorized repository id
-    # comes back, exactly as one scoped by the legacy graph does. The union
-    # is the filter's reading — the executor keeps the two apart.
-    store = FakeMemoryStore([_episode(repos=("repo-a",))])
+    # The compartments are NAMED: an item's repository ids are checked
+    # against the caller's authorized REPOSITORIES, its graph names
+    # against the authorized GRAPHS — neither namespace answers for the
+    # other, the same split the retrieval executor enforces.
+    store = FakeMemoryStore([_episode(repo_ids=("repo-a",))])
     model = ScriptedLoopModel(_ANSWER_SCRIPT)
     orchestrator = _memory_orchestrator(model, store=store, lane_dir=tmp_path)
     context = CallerContext(
@@ -150,6 +157,40 @@ def test_a_repository_scoped_memory_is_admitted(tmp_path):
     record, _events = _run(orchestrator, _request(context=context))
     assert record.outcome == "answered"
     assert len(_model_messages(model)) == 3
+
+
+def test_a_legacy_graph_scoped_memory_never_rides_a_repository_id_collision(tmp_path):
+    """The leak #2329 names, pinned in BOTH directions: a caller
+    authorized for a repository whose ID equals the legacy graph name
+    (and for a different graph) reads a repository-scoped memory and is
+    refused the legacy-cited one — a scope entry is checked against its
+    OWN namespace, so the string a repository id and a graph name share
+    admits nothing across the boundary (the executor refuses that
+    caller the legacy corpus too; the memory block agrees). The two
+    REFUSAL directions this context cannot reach (a repo id the set
+    does not carry, a graph it does) live at the predicate's own pin —
+    test_memory_port.test_a_shared_string_never_crosses_the_namespace_boundary."""
+    store = FakeMemoryStore(
+        [
+            _episode(text="the repo-scoped fact", repo_ids=("GRAPH",), graph_names=()),
+            _episode(text="the legacy-cited fact", repo_ids=(), graph_names=("GRAPH",)),
+        ]
+    )
+    model = ScriptedLoopModel(_ANSWER_SCRIPT)
+    orchestrator = _memory_orchestrator(model, store=store, lane_dir=tmp_path)
+    context = CallerContext(
+        user_id="u-1",
+        authorized_graph_names=("OKF-a-v1",),
+        authorized_repos=(AuthorizedRepo(repo_id="GRAPH", graph_name="OKF-a-v1"),),
+    )
+    record, _events = _run(orchestrator, _request(context=context))
+    assert record.outcome == "answered"
+    block = _model_messages(model)[1]["content"]
+    # The repository-scoped item (repo 'GRAPH' authorized) is admitted;
+    # the legacy-cited one (graph 'GRAPH' NOT in the authorized graphs)
+    # is refused — the shared string crossed no boundary.
+    assert "repo-scoped fact" in block
+    assert "legacy-cited fact" not in block
 
 
 def test_a_hostile_memory_is_recorded_as_a_finding_and_still_passed_as_data(tmp_path):
@@ -212,7 +253,6 @@ def test_only_the_store_call_is_fail_soft():
     # A defect in the run's OWN discipline (the filter, the scan, the
     # finding recording) surfaces — it is never logged as a "store
     # outage" that would also swallow the finding it was about to record.
-    from agent.memory import memory_block_for_run
 
     class RecordingVerifier:
         def record_finding(self, finding):
@@ -239,7 +279,6 @@ def test_only_the_store_call_is_fail_soft():
 
 def test_a_store_outage_still_degrades_to_no_block():
     # The narrowed guard kept its promise: the store call alone degrades.
-    from agent.memory import memory_block_for_run
 
     store = FakeMemoryStore([_episode()])
     store.fail_recall = True
@@ -289,9 +328,12 @@ def test_an_answered_run_writes_exactly_one_episodic_item(tmp_path):
     # The facts sentence carries the run's OWN counters (the usage record
     # and the item are two readers of the same monitor — they agree):
     assert f"{record.steps} steps, {record.tool_calls} tool calls, 1 citations" in item.text
-    # Scope: the caller, and the legacy graph for a legacy-cited episode.
+    # Scope: the caller, the legacy graph in ITS namespace for a
+    # legacy-cited episode (the compartments are named — the graph name
+    # never lands in the repository-ids tuple).
     assert item.scope.user_id == "u-1"
-    assert item.scope.repos == ("GRAPH",)
+    assert item.scope.repo_ids == ()
+    assert item.scope.graph_names == ("GRAPH",)
 
 
 def test_a_legacy_cited_episode_without_a_graph_name_is_not_written(tmp_path):
@@ -371,6 +413,30 @@ def test_a_store_write_failure_does_not_fail_the_run(tmp_path):
     record, _events = _run(orchestrator)
     assert record.outcome == "answered"
     assert store.written == []
+
+
+def test_the_writer_scopes_each_citation_namespace_apart():
+    """The CONCEPT branch of the writer, pinned at the function's own
+    boundary (the answered-run pin above drives a legacy-cited episode
+    only): a concept citation lands in ``repo_ids``, a legacy citation
+    in ``graph_names``, a web citation in neither — the mixed episode
+    never produces an ambiguous tuple."""
+    item = episodic_item_for_run(
+        run_id="run-mixed",
+        question="mixed citations",
+        monitor=RunBudgetMonitor(budget=run_budget()),
+        ledger_entries=[
+            {"provenance": {"source": "okf-concept", "concept_id": "c-1", "repo_id": "r-1", "bundle_version": 3}},
+            {"provenance": {"file_id": "f-1"}},
+            {"provenance": {"source": "web", "url": "https://example.invalid/a"}},
+        ],
+        user_id="u-1",
+        legacy_graph_name="GRAPH",
+        item_max_bytes=10_000,
+    )
+    assert item is not None
+    assert item.scope.repo_ids == ("r-1",)
+    assert item.scope.graph_names == ("GRAPH",)
 
 
 def test_the_drain_terminates_when_a_persist_is_already_done(tmp_path):

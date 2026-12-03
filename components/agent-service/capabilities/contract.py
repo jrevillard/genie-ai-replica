@@ -208,26 +208,15 @@ class AuthorizedIdentities:
     An OKF concept is authorized by its repository id and the legacy corpus
     by its graph name: two namespaces, two decisions. Merged into one set
     they answer for each other — a caller's repository id would then admit
-    the legacy corpus — so the parts stay named and :attr:`union` is the
-    reading a scope filter admits against (an item's scope may name
-    either namespace).
+    the legacy corpus — so every consumer reads the parts BY NAME: the
+    memory scope filter checks a scope's ``repo_ids`` against
+    :attr:`repo_ids` and its ``graph_names`` against :attr:`graph_names`
+    (the scope's compartments carry the same names), and the executor
+    judges a provenance by its type. No reading merges the namespaces.
     """
 
     repo_ids: frozenset[str]
     graph_names: frozenset[str]
-
-    @property
-    def union(self) -> frozenset[str]:
-        """Both namespaces together — what a scope filter admits against.
-
-        The one reading that MERGES the namespaces: a compartment that
-        equals an authorized repository id is admitted even when it names
-        the legacy graph, and the reverse — a filter that admits against
-        the union cannot tell a repository compartment from a legacy-graph
-        one. The executor never reads this; it judges a provenance by its
-        type.
-        """
-        return self.repo_ids | self.graph_names
 
 
 class CallerContext(BaseModel):
@@ -266,9 +255,11 @@ class CallerContext(BaseModel):
     def authorized_identities(self) -> AuthorizedIdentities:
         """The identities the caller may read — the ONE derivation of them.
 
-        The namespaces' split-and-union contract — what an executor may
-        do with the parts and what a scope filter admits against — is
-        stated on :class:`AuthorizedIdentities`.
+        The namespaces' by-name contract — every consumer reads
+        :attr:`AuthorizedIdentities.repo_ids` and
+        :attr:`AuthorizedIdentities.graph_names` each against its own
+        compartment, nothing merges them — is stated on
+        :class:`AuthorizedIdentities`.
         """
         return AuthorizedIdentities(
             repo_ids=authorized_repo_ids(self.authorized_repos),

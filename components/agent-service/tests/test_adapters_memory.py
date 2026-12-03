@@ -105,12 +105,12 @@ class LazyRows:
         return self._rows.pop(0)
 
 
-def _item(user_id="u-1", repos=(), run_id="run-1", text="Answered run run-1: 1 steps, 0 tool calls, 0 citations."):
+def _item(user_id="u-1", repo_ids=(), run_id="run-1", text="Answered run run-1: 1 steps, 0 tool calls, 0 citations."):
     return MemoryItem(
         kind=MemoryKind.EPISODIC,
         text=text,
         provenance=MemoryProvenance(run_id=run_id, tool_calls=0, citations=()),
-        scope=MemoryScope(user_id=user_id, repos=repos),
+        scope=MemoryScope(user_id=user_id, repo_ids=repo_ids),
     )
 
 
@@ -119,7 +119,7 @@ def _row(**overrides):
         "kind": "episodic",
         "text": "an earlier episode",
         "provenance": {"run_id": "run-old", "tool_calls": 1, "citations": []},
-        "scope": {"user_id": "u-1", "repos": []},
+        "scope": {"user_id": "u-1", "repo_ids": [], "graph_names": []},
         "created_at": 1.0,
         "expires_at": 2.0,
     }
@@ -202,7 +202,7 @@ def test_write_persists_the_item_with_its_expiry():
     assert len(insert_queries) == 1
     query, bind = insert_queries[0]
     assert "FOR d IN @docs INSERT d INTO" in query
-    assert bind["docs"][0]["scope"] == {"user_id": "u-1", "repos": []}
+    assert bind["docs"][0]["scope"] == {"user_id": "u-1", "repo_ids": [], "graph_names": []}
     assert bind["docs"][0]["text"] == _item().text
     assert bind["docs"][0]["created_at"] == 1000.0
     assert bind["docs"][0]["expires_at"] == 1000.0 + 604800
@@ -273,10 +273,20 @@ def test_recall_materializes_the_cursor_off_the_event_loop():
 
 
 def test_recall_skips_a_drifted_doc():
-    db = FakeDb(rows=[_row(kind="mystery"), _row(text="the honest one")])
+    """One rule, two drift causes: a doc whose fields no longer validate
+    skips. The pre-rename scope shape (a single ``repos`` tuple mixing
+    the two namespaces) rides the same rule — no store ever carried it,
+    the skip is belt-and-suspenders."""
+    db = FakeDb(
+        rows=[
+            _row(),
+            _row(kind="mystery", text="the honest one"),
+            _row(scope={"user_id": "u-1", "repos": ["GRAPH"]}, text="the pre-rename one"),
+        ]
+    )
     store = ArangoMemoryStore(db, ttl_s=604800, max_per_scope=100, now=lambda: 1000.0)
     items = asyncio.run(store.recall("u-1", 10, _BUDGET))
-    assert [item.text for item in items] == ["the honest one"]
+    assert [item.text for item in items] == ["an earlier episode"]
 
 
 def test_the_deadline_bounds_the_store_call():

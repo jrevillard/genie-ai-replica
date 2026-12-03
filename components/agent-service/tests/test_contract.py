@@ -229,13 +229,13 @@ def test_the_caller_context_rejects_an_unknown_field():
 def test_the_authorized_set_keeps_its_two_namespaces_apart():
     """The caller's authorized identities are TWO sets: a repository id and a
     graph name answer for different corpora, so neither answers for the
-    other. The union is composed from the two parts — a scope filter reads
-    it, an executor does not."""
+    other. Nothing composes them into one set anymore — the memory scope
+    filter reads each part BY NAME (the scope's compartments carry the
+    same names), an executor judges by provenance type."""
     identities = a_caller_context().authorized_identities
 
     assert identities.repo_ids == frozenset({OKF_REPO_ID})
     assert identities.graph_names == frozenset({"GRAPH", OKF_GRAPH_NAME})
-    assert identities.union == frozenset({OKF_REPO_ID, "GRAPH", OKF_GRAPH_NAME})
 
 
 # --- the inputs ------------------------------------------------------------

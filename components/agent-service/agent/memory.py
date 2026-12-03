@@ -81,8 +81,7 @@ async def memory_block_for_run(
     # items, no admission work, the same "" the full walk would return.
     if not items:
         return ""
-    authorized = context.authorized_identities.union
-    admitted = [item for item in items if scope_admits(item, authorized)]
+    admitted = [item for item in items if scope_admits(item, context.authorized_identities)]
     findings = 0
     lines = []
     for item in admitted:
@@ -126,9 +125,12 @@ def episodic_item_for_run(
 
     The facts LEAD in the text — the byte cut can never swallow what run,
     when and with what side effects produced the episode. The scope names
-    the corpus compartments the episode DERIVES from: a concept citation
-    names its repository, a legacy citation names the legacy graph, a web
-    citation names no corpus compartment (the caller context's own
+    the corpus compartments the episode DERIVES from, EACH IN ITS OWN
+    NAMESPACE: a concept citation lands in ``repo_ids``, a legacy
+    citation in ``graph_names`` — the named compartments the read-time
+    predicate checks separately, so the write can never mix the two
+    namespaces into one ambiguous tuple (the leak this shape closes).
+    A web citation names no corpus compartment (the caller context's own
     vocabulary, not a platform's).
     """
     if not user_id:
@@ -136,7 +138,8 @@ def episodic_item_for_run(
     citations = tuple(
         identity for identity in (provenance_identity(entry["provenance"]) for entry in ledger_entries) if identity
     )
-    repos: list[str] = []
+    repo_ids: list[str] = []
+    graph_names: list[str] = []
     legacy_cited = False
     for first, second in citations:
         if first is None and second is not None:
@@ -144,9 +147,9 @@ def episodic_item_for_run(
         if first == WEB_SEARCH_SOURCE:
             continue
         if first is not None:
-            repos.append(first)
+            repo_ids.append(first)
         elif second is not None and legacy_graph_name:
-            repos.append(legacy_graph_name)
+            graph_names.append(legacy_graph_name)
     if legacy_cited and not legacy_graph_name:
         return None
     text = byte_truncate(
@@ -158,7 +161,11 @@ def episodic_item_for_run(
         kind=MemoryKind.EPISODIC,
         text=text,
         provenance=MemoryProvenance(run_id=run_id, tool_calls=monitor.tool_calls, citations=citations),
-        scope=MemoryScope(user_id=user_id, repos=tuple(dict.fromkeys(repos))),
+        scope=MemoryScope(
+            user_id=user_id,
+            repo_ids=tuple(dict.fromkeys(repo_ids)),
+            graph_names=tuple(dict.fromkeys(graph_names)),
+        ),
     )
 
 

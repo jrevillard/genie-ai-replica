@@ -21,6 +21,7 @@ default; the choice never changes by accident.
 | Runtime id | What it is | Ships in |
 |---|---|---|
 | `custom-minimal-loop` | The reference loop: model call → dispatcher → the drafted text. The default. | the base image |
+| `deep-agents` | The deep-agents harness, adapted to the seam. Its harness packages (deepagents, langchain) live in the component's TEST tree — serving this runtime from an image is a separate slice. | not in an image yet |
 | `pydantic-ai` | The pydantic-ai harness, adapted to the seam. The model is reached only through the core's bounded client; the tool calls are external and come back as deferred requests the core's dispatcher measures. | the `runtime-pydantic-ai` image (the second build target of the agent service's Dockerfile) |
 
 The selection is **fail-closed**, in two steps:
@@ -33,7 +34,8 @@ The selection is **fail-closed**, in two steps:
   install the pydantic-ai runtime's dependency (the base image's weight
   stays untouched), so a base image asked for `pydantic-ai` refuses with a
   message naming `pydantic_ai` — it never half-serves the run on a
-  harness it does not have.
+  harness it does not have. The deep-agents harness refuses the same way,
+  when its driver is built.
 
 To serve the pydantic-ai runtime, run an image built from the
 `runtime-pydantic-ai` target — the base runtime plus the runtime's own
@@ -77,5 +79,7 @@ Updates happen **on need** — a CVE in the tree, a feature the driver
 requires, an end-of-life. Each bump costs the full cycle above, on
 purpose.
 
-**The variants are independent.** The deep-agents runtime's lock is a
-separate tree; a pydantic-ai bump never touches it.
+**The variants are independent.** The deep-agents harness's packages live
+in the test tree (`requirements-test.txt`); the pydantic-ai runtime's
+dependency lives in its own lock (`requirements-pydantic.txt`). A bump of
+one never moves the other.

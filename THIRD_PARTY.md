@@ -723,7 +723,7 @@ the procedure that produced it is
 ---
 
 ### Pydantic AI (agent service runtime)
-**Component Type:** Agent harness — the second `AGENT_RUNTIME_ID` option
+**Component Type:** Agent harness — the third `AGENT_RUNTIME_ID` option
 **Version:** pydantic-ai-slim 2.78.0 (with pydantic-graph 2.78.0,
   genai-prices 0.2.5, griffelib 2.4.1 and logfire-api 6.1.0)
 **Repository:** https://github.com/pydantic/pydantic-ai
@@ -732,7 +732,7 @@ the procedure that produced it is
   version
 **License URL:** `docs/dependencies/agent-service-dependency-evidence.json`
 
-**Usage:** The harness behind the agent service's second runtime
+**Usage:** The harness behind the agent service's third runtime
 (`components/agent-service/agent/runtimes/pydantic_ai.py`). It reaches the
 model ONLY through the core's bounded client, so the budget, cancellation and
 tracing gates keep their single home; its tool calls are external and come

@@ -27,19 +27,37 @@ def test_the_deep_agents_factory_imports_lazily():
     """The heavy harness deps (langchain, deepagents) load only when the
     factory is INVOKED — resolving the id imports nothing, so an
     environment that never runs the driver never pays for the imports and
-    the default runtime boots without them installed."""
-    import sys
+    the default runtime boots without them installed.
 
-    saved = {
-        name: sys.modules.pop(name)
-        for name in list(sys.modules)
-        if name == "agent.deep_agents_driver" or name.startswith(("deepagents", "langchain"))
-    }
-    try:
-        runtime_factory_from_env({"AGENT_RUNTIME_ID": "deep-agents"})
-        assert "agent.deep_agents_driver" not in sys.modules
-    finally:
-        sys.modules.update(saved)
+    The proof runs in a FRESH interpreter: in-process pop-then-assert is
+    blind to an eager top-level import, because the import already ran at
+    collection time and the pop only erases the evidence — an eager
+    ``from .deep_agents_driver import ...`` at ``agent/runtimes.py``
+    module scope passes that shape identically."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    service_root = Path(__file__).resolve().parents[1]
+    probe = (
+        "import sys\n"
+        "import agent.runtimes\n"
+        "agent.runtimes.runtime_factory_from_env({'AGENT_RUNTIME_ID': 'deep-agents'})\n"
+        "loaded = [\n"
+        "    name for name in sys.modules\n"
+        "    if name == 'agent.deep_agents_driver'\n"
+        "    or name.startswith(('deepagents', 'langchain'))\n"
+        "]\n"
+        "sys.exit(f'harness modules imported at resolve time: {loaded}' if loaded else 0)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", probe],
+        capture_output=True,
+        text=True,
+        cwd=service_root,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr or result.stdout
 
 
 def test_unset_env_selects_the_custom_loop():

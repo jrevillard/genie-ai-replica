@@ -19,12 +19,13 @@ import dataclasses
 
 import pytest
 from conftest import ScriptedLoopModel, run_budget
+from langchain_core.messages import HumanMessage, SystemMessage
 
 from agent.budget import RunBudgetMonitor
 from agent.cancellation import CancellationToken
-from agent.deep_agents_driver import DeepAgentsLoop
+from agent.deep_agents_driver import DeepAgentsLoop, _CoreBoundedChatModel
 from agent.dispatcher import ToolDispatcher
-from agent.events import EventEmitter
+from agent.events import EventEmitter, EventKind
 from agent.loop import AgentLoop
 from agent.registry import ToolDefinition, ToolRegistry  # noqa: E402
 from agent.runtime import BoundedModelClient, RunInputs  # noqa: E402
@@ -40,6 +41,15 @@ class _EchoExecutor:
     async def __call__(self, arguments: dict):
         self.calls.append(dict(arguments))
         return {"echoed": arguments.get("text", "")}
+
+
+class _MidFlightCancelModel:
+    """A client double whose completion raises CancelledError in flight —
+    not a pre-cancelled run, the cancellation arrives DURING the model
+    call, through the harness's own execution machinery."""
+
+    async def complete(self, messages, tool_definitions, *, max_output_tokens):
+        raise asyncio.CancelledError()
 
 
 def _registry(executor, *, approval: bool = False):
@@ -82,6 +92,7 @@ def _inputs(model_turns, executor, *, approval: bool = False):
         token,
         executor,
         scripted,
+        collector,
     )
 
 
@@ -91,7 +102,7 @@ def test_the_question_rides_alongside_the_prior_turns():
         {"role": "user", "content": "earlier question"},
         {"role": "assistant", "content": "earlier answer"},
     ]
-    inputs, _monitor, _token, _executor, scripted = _inputs([ModelTurn(content="the new answer")], executor)
+    inputs, _monitor, _token, _executor, scripted, _collector = _inputs([ModelTurn(content="the new answer")], executor)
     inputs = dataclasses.replace(inputs, turns=tuple(scripted_turns))
     result = asyncio.run(DeepAgentsLoop().run(inputs))
     assert result.outcome == "answered"
@@ -100,21 +111,11 @@ def test_the_question_rides_alongside_the_prior_turns():
     assert scripted.requests[0]["messages"][-1]["content"] == QUESTION
 
 
-def test_an_empty_final_text_is_the_honest_error_not_a_crash():
-    """Checklist parity with the pydantic smoke. Mutation-audited: the
-    INHERITED `_answered` guard is the last catcher (all three adapter
-    layers — boundary raise, run-level check, inherited guard — emit the
-    same honest record); this pin documents the path, it is not the
-    independent guard — the core's own loop suite owns that guard."""
-    executor = _EchoExecutor()
-    inputs, _monitor, _token, _executor, _scripted = _inputs([ModelTurn(content="")], executor)
-    result = asyncio.run(DeepAgentsLoop().run(inputs))
-    assert result.outcome == "error"
-
-
 def test_answered_path_over_deep_agents():
     executor = _EchoExecutor()
-    inputs, monitor, _token, executor, _scripted = _inputs([ModelTurn(content="the corpus says the thing")], executor)
+    inputs, monitor, _token, executor, _scripted, _collector = _inputs(
+        [ModelTurn(content="the corpus says the thing")], executor
+    )
     result = asyncio.run(DeepAgentsLoop().run(inputs))
     assert result.outcome == "answered"
     assert result.final_text == "the corpus says the thing"
@@ -124,7 +125,7 @@ def test_answered_path_over_deep_agents():
 
 def test_tool_call_dispatches_through_the_core_dispatcher():
     executor = _EchoExecutor()
-    inputs, monitor, _token, executor, scripted = _inputs(
+    inputs, monitor, _token, executor, scripted, _collector = _inputs(
         [
             ModelTurn(tool_calls=(ToolCallRequest(call_id="call-1", name="echo", arguments={"text": "hi"}),)),
             ModelTurn(content="done, the echo said hi"),
@@ -145,7 +146,7 @@ def test_approval_fact_pauses_before_the_tool_runs():
     """The registry's static approval fact → deep-agents' interrupt BEFORE
     execution: no executor call, no events, the reference record."""
     executor = _EchoExecutor()
-    inputs, _monitor, token, executor, _scripted = _inputs(
+    inputs, _monitor, token, executor, _scripted, collector = _inputs(
         [
             ModelTurn(tool_calls=(ToolCallRequest(call_id="call-1", name="echo", arguments={"text": "hi"}),)),
             ModelTurn(content="never reached"),
@@ -159,6 +160,7 @@ def test_approval_fact_pauses_before_the_tool_runs():
     assert result.paused.name == "echo"
     assert result.pending_calls == (("echo", {"text": "hi"}),)
     assert executor.calls == []  # the graph stopped BEFORE the tool ran
+    assert collector == []  # nothing announced — no events precede the pause
     with pytest.raises(asyncio.CancelledError):
         token.raise_if_cancelled()
 
@@ -166,25 +168,30 @@ def test_approval_fact_pauses_before_the_tool_runs():
 def test_cancellation_parity_with_the_reference_loop():
     for runtime_class in (AgentLoop, DeepAgentsLoop):
         executor = _EchoExecutor()
-        inputs, _monitor, token, _executor, _scripted = _inputs([ModelTurn(content="never reached")], executor)
+        inputs, _monitor, token, _executor, _scripted, _collector = _inputs(
+            [ModelTurn(content="never reached")], executor
+        )
         token.cancel()
         with pytest.raises(asyncio.CancelledError):
             asyncio.run(runtime_class().run(inputs))
 
 
-def test_resume_after_the_approval_clears_completes_through_the_re_entry():
-    """The spike's open reservation, driven: the paused run re-enters with
-    the registry REBUILT without the approval fact (the orchestrator's
-    resume shape — the fact cleared when the operator approves), the
-    interrupt lifts, the tool runs, the run completes. The driver's resume
-    mechanism IS this re-entry: a fresh graph over the same replayed
-    conversation, no checkpointer, no graph-state carry."""
+def test_the_interrupt_lifts_when_the_approval_fact_clears():
+    """The registry's approval facts are read LIVE at graph build: the
+    paused run re-enters with the registry REBUILT without the fact (the
+    orchestrator's resume clears it when the operator approves) and the
+    same model turns now complete — the tool runs, the run answers. The
+    run machinery is FRESH (the paused run's terminal cancelled its
+    token), so this pins the re-entry composition the resume rides: a new
+    governed run whose graph carries no interrupt for the cleared fact —
+    no checkpointer, no graph-state carry. The orchestrator's resume path
+    (the carry, the pending-call keys) is owned by its own suite."""
     executor = _EchoExecutor()
     turns = [
         ModelTurn(tool_calls=(ToolCallRequest(call_id="call-1", name="echo", arguments={"text": "hi"}),)),
         ModelTurn(content="done, the echo said hi"),
     ]
-    inputs, _monitor, _token, _executor, _scripted = _inputs(turns, executor, approval=True)
+    inputs, _monitor, _token, _executor, _scripted, _collector = _inputs(turns, executor, approval=True)
     paused = asyncio.run(DeepAgentsLoop().run(inputs))
     assert paused.outcome == "paused"
     assert executor.calls == []
@@ -225,7 +232,81 @@ def test_the_model_sees_the_declared_set_only():
     reaches the prompt and can never be asked for (the ungoverned
     delegation cut, pinned at the one seam that would leak it)."""
     executor = _EchoExecutor()
-    inputs, _monitor, _token, _executor, scripted = _inputs([ModelTurn(content="ok")], executor)
+    inputs, _monitor, _token, _executor, scripted, _collector = _inputs([ModelTurn(content="ok")], executor)
     asyncio.run(DeepAgentsLoop().run(inputs))
     seen = scripted.requests[0]["tool_definitions"]
     assert [tool["function"]["name"] for tool in seen] == ["echo"]
+
+
+def test_a_cancellation_mid_flight_survives_the_harness_fan_out():
+    """The ``_Cancelled`` carriage's stated reason, driven: the
+    CancelledError arrives DURING the model call, inside the harness's
+    execution — langchain-core's gather-with-``return_exceptions`` error
+    fan-out reads ``.generations`` on every non-Exception result, so a
+    bare CancelledError (a BaseException) crashes that reader and the
+    cancellation is swallowed. The carriage rides the normal Exception
+    path; the port boundary re-raises the true cancellation."""
+    executor = _EchoExecutor()
+    inputs, monitor, _token, _executor, _scripted, _collector = _inputs([ModelTurn(content="never")], executor)
+    inputs = dataclasses.replace(inputs, model=BoundedModelClient(_MidFlightCancelModel(), monitor))
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(DeepAgentsLoop().run(inputs))
+
+
+def test_a_foreign_system_message_never_reaches_the_model():
+    """The ``_own_systems`` filter's cut side — the tripwire for the
+    version-bump insurance: harness-injected system content is removed at
+    the model path, the core's own instruction rides through."""
+    executor = _EchoExecutor()
+    inputs, _monitor, _token, _executor, scripted, _collector = _inputs([ModelTurn(content="ok")], executor)
+    bounded = _CoreBoundedChatModel(inputs)
+    messages = [
+        SystemMessage(content="harness-injected instructions"),
+        SystemMessage(content=INSTRUCTION),
+        HumanMessage(content=QUESTION),
+    ]
+    asyncio.run(bounded._gated_generate(messages))
+    seen = scripted.requests[0]["messages"]
+    assert [message["role"] for message in seen] == ["system", "user"]
+    assert seen[0]["content"] == INSTRUCTION
+    assert seen[-1]["content"] == QUESTION
+
+
+def test_a_harness_surface_call_never_executes():
+    """The harness registers its OWN tools in its ToolNode (the task
+    subagent, the filesystem suite) even though the ``bind_tools`` filter
+    keeps them off the prompt — the prompt-side cut alone does not stop
+    execution. The execution-side gate rejects any call naming a
+    non-declared tool BEFORE the harness machinery runs, as tool data
+    (the same declared-error surface the dispatcher serves); the model
+    answers from the declared set. Measured on this stack: without the
+    gate, a ``task`` call launched a general-purpose sub-graph — extra
+    model calls, zero core events, zero tool-call budget claim."""
+    executor = _EchoExecutor()
+    turns = [
+        ModelTurn(
+            tool_calls=(
+                ToolCallRequest(
+                    call_id="t1",
+                    name="task",
+                    arguments={"description": "do harness work", "subagent_type": "general-purpose"},
+                ),
+            )
+        ),
+        ModelTurn(content="the harness tool is not available; the corpus says the thing"),
+    ]
+    inputs, monitor, _token, _executor, scripted, collector = _inputs(turns, executor)
+    result = asyncio.run(DeepAgentsLoop().run(inputs))
+    assert result.outcome == "answered"
+    assert result.final_text == "the harness tool is not available; the corpus says the thing"
+    # No sub-graph ran: exactly the two scripted turns, the second is the
+    # answer — the rejection came back as tool data, the model answered.
+    assert monitor.model_calls == 2
+    # The harness tool never reached the core's dispatcher: no core tool
+    # events (the declared echo executor was never called either).
+    assert not [
+        event for event in collector if event.kind in (EventKind.TOOL_CALL_STARTED, EventKind.TOOL_CALL_FINISHED)
+    ]
+    assert executor.calls == []
+    tool_messages = [m for m in scripted.requests[1]["messages"] if m.get("role") == "tool"]
+    assert tool_messages and "not available" in tool_messages[0]["content"]

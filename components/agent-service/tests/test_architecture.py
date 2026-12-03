@@ -105,6 +105,9 @@ SERVICE_LAYOUT = Layout(
 # The telemetry facade: the one module of the host the core may import, and
 # the only one allowed to import the telemetry SDK.
 TELEMETRY_FACADE = "tracing"
+# The one core module that adapts the second external harness — the only
+# importer the whitelist's harness libraries are legalized for.
+DEEP_AGENTS_DRIVER = "agent.deep_agents_driver"
 # What the core and the adapters exchange.
 PORTS = (
     "capabilities.contract",
@@ -158,7 +161,7 @@ TELEMETRY_SDK = "opentelemetry"
 # langchain_core + deepagents = the deep-agents runtime driver (the ONE
 # core module that adapts the second external harness; every other module
 # stays harness-free).
-CORE_ALLOWED_LIBRARIES = ("anyio", "fastapi", "langdetect", "pydantic", "langchain_core", "deepagents")
+CORE_ALLOWED_LIBRARIES = ("anyio", "fastapi", "langdetect", "pydantic", "langchain", "langchain_core", "deepagents")
 
 # The standard-library modules a core module imports today. The list is
 # explicit: the standard library is a closed set for the pinned Python
@@ -541,6 +544,22 @@ def test_the_measurement_layers_edges_are_declared(internal: EvaluableArchitectu
 def test_the_telemetry_sdk_is_imported_by_the_tracing_module_only(with_libraries: EvaluableArchitecture) -> None:
     modules = [module for module in _modules(with_libraries, SERVICE.name) if module != TELEMETRY_FACADE]
     assert _io_violations(SERVICE.name, modules, with_libraries, (TELEMETRY_SDK,)) == set()
+
+
+def test_the_harness_libraries_are_imported_by_the_deep_agents_driver_only(
+    with_libraries: EvaluableArchitecture,
+) -> None:
+    """The whitelist's single-importer ratchet: ``CORE_ALLOWED_LIBRARIES``
+    legalizes ``langchain_core``/``deepagents`` so the deep-agents driver
+    can exist, but the whitelist alone would legalize them for EVERY core
+    module — this pin names the one importer, so a second core module
+    reaching for the harness turns red (the same shape the telemetry
+    single-importer pin above carries)."""
+    harness_libraries = ("langchain", "langchain_core", "deepagents")
+    modules = [
+        module for module in _leaf_modules(_modules(with_libraries, SERVICE.name)) if module != DEEP_AGENTS_DRIVER
+    ]
+    assert _io_violations(SERVICE.name, modules, with_libraries, harness_libraries) == set()
 
 
 def _docstring_lines(source: str) -> set[int]:

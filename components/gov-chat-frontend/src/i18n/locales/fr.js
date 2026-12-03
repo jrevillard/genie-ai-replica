@@ -1400,6 +1400,8 @@ export default {
     okfBrowser: {
       title: 'Parcourir le dépôt',
       currentNotice: 'Affiche ce qui est indexé actuellement — pas nécessairement la version citée.',
+      versionDrift:
+        'Ce concept a été republié depuis sa citation — vous lisez la version {served}, la citation portait {requested}.',
       filter: 'Filtrer les concepts…',
       concepts: '{n} concepts',
       loading: 'Chargement de {done} sur {total}…',

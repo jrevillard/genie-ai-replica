@@ -30,7 +30,27 @@
          REPO-LEVEL open (the Studio dashboard's Browse — nothing was cited)
          drops the citation clause instead of asserting a relationship that
          cannot apply there. -->
-    <p v-if="!unavailable && startConceptId" class="okf-browser__notice" data-testid="okf-browser-current-notice">
+    <p
+      v-if="!unavailable && versionDrift"
+      class="okf-browser__notice okf-browser__drift"
+      data-testid="okf-browser-version-drift"
+    >
+      {{
+        translate(
+          'chatbot.okfBrowser.versionDrift',
+          'This concept was re-published since it was cited — you are reading version {served}, the citation carried {requested}.',
+          {
+            requested: versionDrift.requested,
+            // A versionless served row (the route's designed-for shape):
+            // the interpolation must never see a null token — it renders
+            // the raw {served}. The card's own version is the fallback,
+            // the dash the last resort.
+            served: versionDrift.served ?? selectedConcept.bundle_version ?? '—'
+          }
+        )
+      }}
+    </p>
+    <p v-else-if="!unavailable && startConceptId" class="okf-browser__notice" data-testid="okf-browser-current-notice">
       {{
         translate(
           'chatbot.okfBrowser.currentNotice',
@@ -238,6 +258,12 @@ export default {
     selectedConcept() {
       return this.browser.selectedConcept || null;
     },
+    /** The pinned read's verdict (#2113): a non-null mismatch = the
+     * repository moved past the cited version — the drift banner speaks. */
+    versionDrift() {
+      const c = this.selectedConcept;
+      return (c && c.bundle_version_mismatch) || null;
+    },
     selectedLoading() {
       return !!this.browser.selectedLoading;
     },
@@ -384,6 +410,15 @@ export default {
   margin: 0 0 var(--space-sm);
   font-size: var(--text-xs);
   color: var(--muted);
+}
+/* The drift banner (#2113): a WARNING tint over the notice shape — the
+   reader must see "this is not the cited text" as an alert, not as the
+   soft informational line it escalates. */
+.okf-browser__drift {
+  color: var(--warning);
+  background: var(--warning-bg);
+  border-radius: var(--radius-sm);
+  padding: var(--space-xs) var(--space-sm);
 }
 .okf-browser__unavailable {
   margin: var(--space-sm) 0;

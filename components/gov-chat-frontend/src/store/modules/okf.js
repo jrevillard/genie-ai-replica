@@ -2616,14 +2616,18 @@ const actions = {
    * state is the invitation, and the history starts empty until the first
    * visit (the openBrowser mutation already handles a null seed).
    */
-  openConceptBrowser({ commit, dispatch }, { repoId, conceptId } = {}) {
+  openConceptBrowser({ commit, dispatch }, { repoId, conceptId, bundleVersion } = {}) {
     if (!repoId || (conceptId !== undefined && !conceptId)) return { ok: false, code: 'VALIDATION_ERROR' };
     commit('openBrowser', { repoId, conceptId });
     // Both runs own their stale guards independently; neither blocks the
     // other — the list is usable from the first committed page, the detail
     // pane as soon as the CAP-2 card lands.
     dispatch('fetchConceptTree', { repoId });
-    if (conceptId) dispatch('browserLoadConcept', { repoId, conceptId });
+    // The citation's version rides as the pin (#2113): the detail pane's
+    // read flags the drift when the repository moved past the citation.
+    if (conceptId) {
+      dispatch('browserLoadConcept', bundleVersion ? { repoId, conceptId, bundleVersion } : { repoId, conceptId });
+    }
     return { ok: true };
   },
 
@@ -2724,13 +2728,15 @@ const actions = {
    * link or a generic error). A hop dispatched for a superseded repo is
    * dropped.
    */
-  async browserLoadConcept({ commit, state }, { repoId, conceptId } = {}) {
+  async browserLoadConcept({ commit, state }, { repoId, conceptId, bundleVersion } = {}) {
     if (!repoId || !conceptId) return { ok: false, code: 'VALIDATION_ERROR' };
     if (state.browser.repoId !== repoId) return { ok: false, code: 'STALE' };
     commit('setBrowserSelected', { conceptId, concept: null });
     commit('setBrowserSelectedLoading', true);
     try {
-      const meta = await documentOpener.fetchOkfConcept(repoId, conceptId);
+      const meta = bundleVersion
+        ? await documentOpener.fetchOkfConcept(repoId, conceptId, { bundleVersion })
+        : await documentOpener.fetchOkfConcept(repoId, conceptId);
       if (state.browser.repoId !== repoId) return { ok: false, code: 'STALE' };
       // Same-repo sequence guard (review r0): a NEWER hop was dispatched
       // while this one was in flight — the slower earlier fetch must not

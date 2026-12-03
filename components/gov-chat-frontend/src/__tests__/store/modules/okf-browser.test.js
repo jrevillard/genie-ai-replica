@@ -239,6 +239,28 @@ describe('okf store — browser slice (W9 concept tree browse)', () => {
     expect(store.state.okf.browser.error).toBe('network down');
   });
 
+  test('browserLoadConcept forwards the citation version as the pin (#2113)', async () => {
+    mockTreePage.mockImplementation(async (_r, { offset }) => page(2, offset, 2));
+    mockFetchConcept.mockResolvedValue({ concept_id: 'c1', title: 'C1', body: '# body', links: [] });
+    const store = buildStore();
+    await store.dispatch('okf/openConceptBrowser', { repoId: 'r1', conceptId: 'c1', bundleVersion: 'bv-3' });
+    await store.dispatch('okf/browserLoadConcept', { repoId: 'r1', conceptId: 'c1', bundleVersion: 'bv-3' });
+    expect(mockFetchConcept).toHaveBeenLastCalledWith('r1', 'c1', { bundleVersion: 'bv-3' });
+    // The flag the pinned read returns rides the stored card untouched.
+    mockFetchConcept.mockResolvedValueOnce({
+      concept_id: 'c1',
+      title: 'C1',
+      body: '# body',
+      links: [],
+      bundle_version_mismatch: { requested: 'bv-3', served: 'bv-7' }
+    });
+    await store.dispatch('okf/browserLoadConcept', { repoId: 'r1', conceptId: 'c1', bundleVersion: 'bv-3' });
+    expect(store.state.okf.browser.selectedConcept.bundle_version_mismatch).toEqual({
+      requested: 'bv-3',
+      served: 'bv-7'
+    });
+  });
+
   test('a hop for a superseded repo is dropped (STALE)', async () => {
     const store = buildStore();
     await store.dispatch('okf/openConceptBrowser', { repoId: 'r1', conceptId: 'c1' });

@@ -1390,6 +1390,8 @@ export default {
     okfBrowser: {
       title: 'Jelajahi repositori',
       currentNotice: 'Menampilkan yang terindeks saat ini — belum tentu versi yang dikutip.',
+      versionDrift:
+        'Konsep ini dipublikasikan ulang setelah dikutip — Anda membaca versi {served}, kutipan membawa {requested}.',
       filter: 'Saring konsep…',
       concepts: '{n} konsep',
       loading: 'Memuat {done} dari {total}…',

@@ -20,7 +20,7 @@ from agent.cancellation import CancellationToken
 from agent.dispatcher import ToolDispatcher
 from agent.events import EventEmitter
 from agent.loop import AgentLoop
-from agent.registry import ApprovalRequired, ToolRegistry, UnregisteredToolError
+from agent.registry import ApprovalRequired, ToolDefinition, ToolRegistry, UnregisteredToolError
 from agent.runtime import (
     BoundedModelClient,
     RunInputs,
@@ -48,8 +48,6 @@ class _EchoExecutor:
 
 
 def _registry(executor):
-    from agent.registry import ToolDefinition
-
     registry = ToolRegistry()
     registry.register(
         ToolDefinition(

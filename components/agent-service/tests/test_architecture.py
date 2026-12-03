@@ -564,41 +564,31 @@ def test_the_telemetry_sdk_is_imported_by_the_tracing_module_only(with_libraries
     assert _io_violations(SERVICE.name, modules, with_libraries, (TELEMETRY_SDK,)) == set()
 
 
-def test_the_harness_libraries_are_imported_by_the_deep_agents_driver_only(
-    with_libraries: EvaluableArchitecture,
+@pytest.mark.parametrize(
+    ("harness_libraries", "driver_module"),
+    [
+        pytest.param(("langchain", "langchain_core", "deepagents"), DEEP_AGENTS_DRIVER, id="deep-agents"),
+        pytest.param(("pydantic_ai",), PYDANTIC_AI_DRIVER, id="pydantic-ai"),
+    ],
+)
+def test_harness_libraries_are_imported_by_their_one_driver_only(
+    with_libraries: EvaluableArchitecture, harness_libraries, driver_module
 ) -> None:
     """The whitelist's single-importer ratchet: ``CORE_ALLOWED_LIBRARIES``
-    legalizes ``langchain_core``/``deepagents`` so the deep-agents driver
-    can exist, but the whitelist alone would legalize them for EVERY core
-    module — this pin names the one importer, so a second core module
-    reaching for the harness turns red (the same shape the telemetry
-    single-importer pin above carries)."""
-    harness_libraries = ("langchain", "langchain_core", "deepagents")
-    modules = [
-        module for module in _leaf_modules(_modules(with_libraries, SERVICE.name)) if module != DEEP_AGENTS_DRIVER
-    ]
+    legalizes each harness's libraries so ITS driver can exist, but the
+    whitelist alone would legalize them for EVERY core module — this pin
+    names the one importer per harness, so a second core module reaching
+    for a harness turns red (the same shape the telemetry single-importer
+    pin above carries).
+
+    The ratchet reads STATIC imports only: a dynamic ``importlib`` use of
+    a harness library is INVISIBLE to it. The seam's one dynamic lookup is
+    the registry's dependency probe (``agent/runtimes/__init__.py``'s
+    ``_require_dependency``), which only PROBES for what
+    ``RUNTIME_DEPENDENCIES`` names (``find_spec`` — it imports nothing);
+    keep any dynamic import of a harness out of the core."""
+    modules = [module for module in _leaf_modules(_modules(with_libraries, SERVICE.name)) if module != driver_module]
     assert _io_violations(SERVICE.name, modules, with_libraries, harness_libraries) == set()
-
-
-def test_the_pydantic_ai_library_is_imported_by_the_pydantic_ai_driver_only(
-    with_libraries: EvaluableArchitecture,
-) -> None:
-    """The same single-importer ratchet for the SECOND harness:
-    ``CORE_ALLOWED_LIBRARIES`` legalizes ``pydantic_ai`` for the
-    pydantic-ai driver, and the whitelist alone would legalize it for
-    EVERY core module — this pin names the one importer, so a second core
-    module reaching for the harness turns red.
-
-    The ratchet reads STATIC imports only: a dynamic
-    ``importlib.import_module`` of a harness library is INVISIBLE to it.
-    The one dynamic import the seam carries is the registry's own
-    dependency probe (``agent/runtimes/__init__.py``'s
-    ``_require_dependency``, which imports exactly what
-    ``RUNTIME_DEPENDENCIES`` names); keep that the only one."""
-    modules = [
-        module for module in _leaf_modules(_modules(with_libraries, SERVICE.name)) if module != PYDANTIC_AI_DRIVER
-    ]
-    assert _io_violations(SERVICE.name, modules, with_libraries, ("pydantic_ai",)) == set()
 
 
 def _docstring_lines(source: str) -> set[int]:

@@ -134,17 +134,6 @@ class AgentLoop:
         this: a gate added here applies to every runtime the seam
         serves, and none of them can reorder or skip it.
         """
-        return await AgentLoop._gated_model_call(inputs, lambda: inputs.model.complete(messages, tools))
-
-    @staticmethod
-    async def _gated_model_call(inputs: RunInputs, call) -> ModelTurn:
-        """The gate block ALONE — the budget checks, the span and the usage
-        record — for a driver whose model call is its OWN (a harness
-        adapter translates its messages into the core's shape and calls
-        the core's bounded client itself). The gate stays one home: the
-        adapter reaches the model through it, so a harness cannot
-        reorder or skip the budget.
-        """
         # The budget checks precede the span: a refused dispatch
         # (step, token or fleet model-call budget spent) opens no
         # span — the model_call span covers DISPATCHED calls only.
@@ -156,7 +145,7 @@ class AgentLoop:
             # The token bound rides the request, capped by the core's
             # bounded client — the runtime never passes it, so it cannot
             # forget it.
-            turn = await run_cancellable(inputs.token, call())
+            turn = await run_cancellable(inputs.token, inputs.model.complete(messages, tools))
             AgentLoop._model_span_counters(model_span, turn)
         inputs.monitor.record_usage(turn.prompt_tokens, turn.completion_tokens)
         return turn

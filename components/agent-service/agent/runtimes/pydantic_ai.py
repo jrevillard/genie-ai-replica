@@ -90,23 +90,28 @@ class _CoreBoundedModel(Model):
         instruction_parts = model_request_parameters.instruction_parts or []
         for part in instruction_parts:
             core_messages.append({"role": "system", "content": str(part.content)})
-        registered = {tool["function"]["name"] for tool in inputs.tools}
         for message in messages:
-            translated = _to_core_message(message, registered)
+            translated = _to_core_message(message)
             if isinstance(translated, list):
                 core_messages.extend(translated)
             else:
                 core_messages.append(translated)
         tools = _core_tool_definitions(model_request_parameters)
-        # The gate is the loop's OWN home (``AgentLoop._gated_model_call``):
-        # the budget checks, the span and the usage record live there, so
-        # this adapter cannot reorder or skip them — only the model call
-        # is its own, because the messages and the tools travel in
-        # pydantic-ai's shape.
-        turn = await AgentLoop._gated_model_call(
-            inputs,
-            lambda: inputs.model.complete(core_messages, tools),
-        )
+        # The gate is the loop's OWN home (``AgentLoop._gated_model_turn`` —
+        # the same call the reference loop's while-site and the deep-agents
+        # driver make): the budget checks, the span and the usage record
+        # live there, so this adapter cannot reorder or skip them.
+        turn = await AgentLoop._gated_model_turn(inputs, core_messages, tools)
+        for ask in turn.tool_calls:
+            if ask.name not in {tool["function"]["name"] for tool in inputs.tools}:
+                # The PORT owns the refusal of an unregistered name, at the
+                # turn boundary, BEFORE the harness sees the ask: pydantic-ai
+                # would answer the model with a retryable tool result (a
+                # message it could talk its way past) — raising here ends the
+                # run the way it ends it for every other runtime
+                # (``UnregisteredToolError`` out of the run), and the model is
+                # never handed that message.
+                raise UnregisteredToolError(ask.name)
         if not turn.tool_calls and not (isinstance(turn.content, str) and turn.content.strip()):
             # The protocol anomaly AT the model-path boundary: pydantic-ai
             # cannot be handed this turn (an empty parts list or an empty
@@ -118,18 +123,13 @@ class _CoreBoundedModel(Model):
         return _to_model_response(turn, model_request_parameters)
 
 
-def _to_core_message(message: ModelMessage, registered: set[str]) -> dict:
+def _to_core_message(message: ModelMessage) -> dict:
     """One pydantic-ai history entry → the core's OpenAI-shape message.
 
-    A tool result for a tool the registry does NOT carry is the harness's
-    own refusal of a name the model hallucinated: pydantic-ai's toolset
-    holds the registered tools only, so an unknown name never reaches the
-    adapter — the harness answers the model with a retryable tool result
-    instead. The PORT owns that refusal, so the driver maps it back to the
-    core's own exception, at the boundary, before the model sees it: the
-    refusal ends the run the way it ends it for every other runtime
-    (``UnregisteredToolError`` out of the run), and the model is never
-    handed a message it could talk its way past.
+    PURE translation: every refusal the port owns fires at the turn
+    boundary in ``request()`` (the hallucinated-name check) or in ``run()``
+    — nothing here decides, so the refusal never depends on which part
+    type the harness manufactures for its own internal retries.
     """
     parts = getattr(message, "parts", [])
     system_texts = [p.content for p in parts if isinstance(p, SystemPromptPart)]
@@ -140,9 +140,6 @@ def _to_core_message(message: ModelMessage, registered: set[str]) -> dict:
     if system_texts:
         return {"role": "system", "content": "\n\n".join(str(c) for c in system_texts)}
     if tool_returns:
-        for part in tool_returns:
-            if part.tool_name not in registered:
-                raise UnregisteredToolError(part.tool_name)
         # One OpenAI tool message PER return part — the reference loop
         # emits one per dispatched call.
         return [
@@ -336,10 +333,9 @@ class PydanticAiLoop(AgentLoop):
                     results.calls[call.tool_call_id] = result_json
                 history = outcome.all_messages()
                 continue
-            text = outcome.output if isinstance(outcome.output, str) else None
-            if text is None or not text.strip():
-                # Neither tool calls nor a final text is the protocol
-                # anomaly — the honest ERROR record (the reference loop's
-                # `_answered` guard), never a crash out of the port.
-                return self._failed(OUTCOME_ERROR, "the model returned neither a tool call nor a final text", inputs)
-            return self._answered(ModelTurn(content=text), inputs)
+            # The final text is the inherited `_answered`'s to judge: its
+            # guard owns the empty-or-missing-text anomaly (the honest
+            # ERROR record), so the refusal lives in ONE place for every
+            # runtime.
+            final_text = outcome.output if isinstance(outcome.output, str) else None
+            return self._answered(ModelTurn(content=final_text), inputs)

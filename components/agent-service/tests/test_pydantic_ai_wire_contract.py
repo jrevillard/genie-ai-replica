@@ -8,10 +8,11 @@ projections, so equal event sequences = equal wire. Driven through the same
 governed wiring the core-guarantees suite uses.
 
 Ported from the S7 spike (``spike/s7/test_pydantic_ai_wire_contract.py``),
-which proved the gate over THREE runtimes. The deep-agents LEG stays
-spike-side — that runtime is not in the tree (issue #2323's non-goal), and a
-gate over a runtime nobody serves would be a gate over a fiction. When the
-deep-agents runtime lands in the tree, this gate grows its third leg.
+which proved the gate over THREE runtimes. The deep-agents leg is NOT here
+yet: its wire parity rides its own landing's evidence (the contract suite
+drives it through C1-C5 in-tree); growing this gate's third leg is that
+slice's follow-up, and this docstring's admission condition — the runtime
+in ``RUNTIME_REGISTRY`` — already holds.
 """
 
 import asyncio
@@ -55,10 +56,6 @@ def _stream(runtime):
     )
     asyncio.run(runner.run("a question"))
     return [(event.kind.value, event.payload) for event in collector], scripted.requests
-
-
-def _kinds_only(events):
-    return [kind for kind, _payload in events]
 
 
 def roles(messages):

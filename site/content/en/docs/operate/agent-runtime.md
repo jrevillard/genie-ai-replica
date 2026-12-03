@@ -34,8 +34,10 @@ The selection is **fail-closed**, in two steps:
   the pydantic-ai runtime's dependency (the base image's weight stays
   untouched), so a base image asked for `pydantic-ai` refuses with a
   message naming `pydantic_ai` — it never half-serves the run on a
-  harness it does not have. The deep-agents harness refuses the same way,
-  when its driver is built.
+  harness it does not have. The deep-agents harness refuses the same way —
+  every runtime that declares a dependency is refused at the selection when
+  the image does not carry it, by the same mechanism; only a dependency
+  that is PRESENT but broken reaches the harness's own factory refusal.
 
 **When** the refusal lands is the service's own shape: the orchestrator is
 built lazily, on the first run request (the infra-only surface —

@@ -73,16 +73,18 @@ def pins(path: Path) -> dict[str, str]:
 
 def extra_pin(path: Path, extra: str) -> str | None:
     """The version the pyproject's extra declares, or None when the extra or
-    the declaration is missing."""
-    text = path.read_text(encoding="utf-8")
-    block = re.search(rf"^{re.escape(extra)}\s*=\s*\[(.*?)\]", text, re.MULTILINE | re.DOTALL)
-    if not block:
-        return None
-    match = re.search(
-        rf'"{re.escape(RUNTIME_DISTRIBUTION)}\s*==\s*([A-Za-z0-9._+!-]+)"',
-        block.group(1),
-    )
-    return match.group(1) if match else None
+    the declaration is missing. Parsed with tomllib (the checker's runtime
+    is 3.11+): format-proof — quoting style and pin-list layout cannot turn
+    a correct declaration into a false miss."""
+    import tomllib
+
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    pins = data.get("project", {}).get("optional-dependencies", {}).get(extra, [])
+    for pin in pins:
+        name, _, version = pin.partition("==")
+        if name.strip().lower().replace("_", "-") == RUNTIME_DISTRIBUTION:
+            return version.strip()
+    return None
 
 
 def main(argv=None) -> int:

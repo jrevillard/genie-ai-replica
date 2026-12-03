@@ -20,21 +20,23 @@ The harness drivers live in this package — one module per harness
 so a reader of the tree sees where the harnesses are.
 
 A runtime that needs a THIRD-PARTY dependency declares it in
-:data:`RUNTIME_DEPENDENCIES`. The base image does not install the
-pydantic-ai runtime's dependency — the operator ruling of 2026-12-03 keeps
-the base image's weight untouched — so a base image asked for that runtime
+:data:`RUNTIME_DEPENDENCIES`, and the selection refuses its ABSENCE — for
+every runtime that declares one, by the same mechanism
+(:func:`_require_dependency`). The base image does not install either
+harness's dependency — the operator ruling of 2026-12-03 keeps the base
+image's weight untouched — so a base image asked for either runtime
 refuses at the SELECTION, naming the dependency it does not carry. The
-fail-closed contract descends from the runtime id to the dependency: both
-refuse, and each names what it did not get.
+check PROBES for the package (``importlib.util.find_spec``) and does not
+import it: an environment that never selects a harness never pays for its
+imports, and the fresh-interpreter laziness each driver's suite pins stays
+true.
 
-The deep-agents harness keeps its OWN refusal shape (its landing's): the
-driver is imported lazily, and an image without the harness packages
-refuses with the missing dependency named when the driver is BUILT — inside
-the run, where the core turns the wiring failure into the run's honest
-error terminal. The two shapes differ in WHEN they fire — the pydantic-ai
-check fires at the selection, the deep-agents one when its driver is
-BUILT — and neither fires in a deployment that never selects that harness:
-the heavy imports are paid only by the deployment that asked for them.
+A dependency that is PRESENT but BROKEN (a transitive that raises at
+import, a bad wheel) passes the probe and refuses at the FACTORY, when the
+driver is built: the factory's lazy import is the second line, and its
+refusal names the cause. The fail-closed contract descends from the
+runtime id to the dependency; both lines refuse, and each names what it
+did not get.
 
 An adapter lands here only with the evidence the port demands (the wire
 contract's byte-identical stream gate, the budget/cancellation hooks, the
@@ -56,7 +58,7 @@ against it — and a runtime that drops a pending call leaves a key
 unconsumed (harmless, but the write the caller approved never happened).
 """
 
-import importlib
+import importlib.util
 from collections.abc import Callable
 
 from ..orchestrator import default_runtime_factory
@@ -70,10 +72,11 @@ PYDANTIC_AI_RUNTIME_ID = "pydantic-ai"
 def deep_agents_runtime_factory() -> RuntimeDriver:
     """The deep-agents driver, imported lazily: its langchain/deep-agents
     imports are heavy and optional — an environment that never selects
-    this id never pays for them. One that selects it on an image without
-    the package gets the refusal naming the knob and the missing
-    dependency — a transitive ``ModuleNotFoundError`` naming neither is
-    the failure an operator cannot act on."""
+    this id never pays for them. A dependency that is present but BROKEN
+    (it passed the selection's presence probe and fails to import) gets
+    the refusal naming the knob and the failing import — a transitive
+    ``ModuleNotFoundError`` naming neither is the failure an operator
+    cannot act on."""
     try:
         from .deep_agents import DeepAgentsLoop
     except ImportError as missing:
@@ -91,8 +94,9 @@ def pydantic_ai_runtime_factory() -> RuntimeDriver:
     The dependency is imported HERE and not at this module's top: the base
     image does not install it, so importing the driver eagerly would be
     what breaks a base image — and the registry must import cleanly on
-    every image. An image without the package gets the refusal naming the
-    knob and the missing dependency, the same shape the deep-agents
+    every image. A dependency that is present but BROKEN (it passed the
+    selection's presence probe and fails to import) gets the refusal
+    naming the knob and the failing import, the same shape the deep-agents
     factory refuses with — a bare ``ModuleNotFoundError`` naming neither
     is the failure an operator cannot act on.
     """
@@ -115,8 +119,13 @@ RUNTIME_REGISTRY: dict[str, Callable[[], RuntimeDriver]] = {
 }
 
 # The importable module a runtime needs, per runtime id. A runtime with no
-# entry needs nothing beyond the base tree.
+# entry needs nothing beyond the base tree. The SELECTION probes each
+# declared dependency for presence (never importing it — the heavy imports
+# are paid only by a deployment that asked for the harness); the FACTORY
+# owns the import, so a present-but-broken dependency refuses there, with
+# the cause named.
 RUNTIME_DEPENDENCIES: dict[str, str] = {
+    DEEP_AGENTS_RUNTIME_ID: "deepagents",
     PYDANTIC_AI_RUNTIME_ID: "pydantic_ai",
 }
 
@@ -124,27 +133,28 @@ RUNTIME_DEPENDENCIES: dict[str, str] = {
 def _require_dependency(runtime_id: str) -> None:
     """Refuse a runtime whose dependency this image does not carry.
 
-    The check IMPORTS the dependency rather than asking the package
-    metadata: an image that does not install it raises here, and the
-    refusal names the dependency instead of surfacing a bare ImportError
-    from deep inside the driver.
+    The check PROBES for the package (``importlib.util.find_spec``) and
+    does NOT import it: absence refuses here — naming the dependency
+    instead of surfacing a bare ImportError from deep inside the driver —
+    while the heavy imports stay paid only by a deployment that selected
+    the harness (the laziness each driver's suite pins).
     """
 
     module = RUNTIME_DEPENDENCIES.get(runtime_id)
     if module is None:
         return
     try:
-        importlib.import_module(module)
-    except Exception as error:
-        # The CAUSE is kept, and ANY import-time failure is a refusal, not
-        # a crash: a package that is missing raises ImportError, one that
-        # is installed but BROKEN (a transitive that raises at import,
-        # a bad wheel) raises whatever it raises — the operator must see
-        # WHY the runtime cannot be served in both cases.
+        present = importlib.util.find_spec(module) is not None
+    except (ImportError, AttributeError, ValueError):
+        # A sys.modules entry that is not a module (a None sentinel, a
+        # broken parent package) is absence for this purpose: the probe
+        # refuses rather than guessing.
+        present = False
+    if not present:
         raise ValueError(
             f"AGENT_RUNTIME_ID={runtime_id!r} needs the {module!r} package, which"
             " this image does not install — the runtime cannot be served here"
-        ) from error
+        )
 
 
 def runtime_factory_from_env(env):

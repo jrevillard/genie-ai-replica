@@ -24,13 +24,13 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from agent.budget import RunBudgetMonitor
 from agent.cancellation import CancellationToken
 from agent.continuation import Continuation, PauseDecision, PendingCall
-from agent.runtimes.deep_agents import DeepAgentsLoop, _CoreBoundedChatModel
 from agent.dispatcher import ToolDispatcher
 from agent.events import EventEmitter, EventKind
 from agent.loop import AgentLoop
 from agent.registry import ToolDefinition, ToolRegistry, UnregisteredToolError  # noqa: E402
 from agent.resume import SimpleResumeRuntime
 from agent.runtime import BoundedModelClient, RunInputs  # noqa: E402
+from agent.runtimes.deep_agents import DeepAgentsLoop, _CoreBoundedChatModel
 from capabilities.model import ModelTurn, ToolCallRequest  # noqa: E402
 
 

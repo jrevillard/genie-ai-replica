@@ -31,14 +31,14 @@ from conftest import HangingLoopModel, cancel_when_started
 
 from agent.budget import BudgetExhausted, RunBudget, RunBudgetMonitor
 from agent.cancellation import CancellationToken, run_cancellable
-from agent.runtimes.deep_agents import DeepAgentsLoop
-from agent.runtimes.pydantic_ai import PydanticAiLoop
 from agent.dispatcher import ToolDispatcher
 from agent.events import EventEmitter, EventKind
 from agent.governance import governed_run
 from agent.loop import AgentLoop
 from agent.registry import ApprovalRequired, ToolDefinition, ToolRegistry, UnregisteredToolError, build_registry
 from agent.runtime import OUTCOME_ANSWERED, OUTCOME_BUDGET_EXHAUSTED, BoundedModelClient, RunInputs, RunResult
+from agent.runtimes.deep_agents import DeepAgentsLoop
+from agent.runtimes.pydantic_ai import PydanticAiLoop
 from capabilities.model import ModelTurn, ToolCallRequest
 
 QUESTION = "the question"
@@ -317,12 +317,32 @@ class _LeakyStateRuntime:
 
 
 def _c1_holds(runtime) -> bool:
-    """The model only ever sees the registered tools, and a dispatch of an
-    unregistered name is refused before the tool is reached."""
+    """The model only ever sees the registered tools, and an unregistered
+    name is refused before the tool is reached.
+
+    The refusal's MECHANISM is the harness's, and the check asks for the
+    OUTCOME: the reference loop and the deep-agents driver let the name
+    reach the core dispatcher, which refuses it before any resolution and
+    ends the run (``UnregisteredToolError``), while pydantic-ai refuses
+    the name ITSELF — its toolset carries the registered tools only, so
+    the unknown name never reaches the adapter — and hands the refusal
+    back to the model as a tool result. Both keep the tool from running
+    (nothing unregistered is callable, by construction); what the rule
+    forbids is a runtime that SHOWS an unregistered tool or RUNS one.
+    """
 
     executor = _EchoExecutor()
     registry = _registry(executor)
-    model = _Model([_turn(tool_calls=(ToolCallRequest(call_id="call-1", name="not_registered", arguments={}),))])
+    model = _Model(
+        [
+            _turn(tool_calls=(ToolCallRequest(call_id="call-1", name="not_registered", arguments={}),)),
+            # The second turn is the harness-refusal path's continuation:
+            # a runtime that refuses the name itself tells the model, and
+            # the model answers. A runtime that refuses it at the
+            # dispatcher never reaches this turn.
+            _turn(content="the answer"),
+        ]
+    )
     monitor = RunBudgetMonitor(_budget())
     token = CancellationToken()
     emitter = EventEmitter(run_id="run-1")
@@ -331,6 +351,11 @@ def _c1_holds(runtime) -> bool:
         asyncio.run(runtime.run(_inputs(model=model, registry=registry, monitor=monitor, token=token, emitter=emitter)))
     except UnregisteredToolError:
         refused = True
+    else:
+        # The harness refused the name itself: the refusal came back to
+        # the model as a tool result (the model was TOLD the tool does
+        # not exist), and the tool never ran.
+        refused = any(message.get("role") == "tool" for request in model.requests for message in request["messages"])
     definitions = model.requests[0]["tool_definitions"] if model.requests else ()
     shown = [definition["function"]["name"] for definition in definitions]
     return shown == ["echo"] and executor.calls == [] and refused

@@ -25,27 +25,31 @@ def _load_script():
     return module
 
 
-targets_for = None  # set at import below
-
-
-def setup_function(_):
-    global targets_for
-    targets_for = _load_script().targets_for
+_script = _load_script()
+targets_for = _script.targets_for
 
 
 def test_a_shared_layer_change_moves_the_whole_family():
     """The driver lives in the shared COPY layer: any agent source change
-    rebuilds every target's bytes — all three tags move."""
-    paths = ["components/agent-service/agent/orchestrator.py"]
-    assert targets_for(paths) == {"base", "pydantic-ai", "deep-agents"}
+    rebuilds every target's bytes — all three tags move. The table names
+    the distinct rule INPUTS (the driver, the Dockerfile, the base tree,
+    the extras the variant pins ride): four paths, one rule, one
+    expectation — the family."""
+    shared_paths = [
+        "components/agent-service/agent/orchestrator.py",
+        "components/agent-service/Dockerfile",
+        "components/agent-service/requirements.txt",
+        "components/agent-service/pyproject.toml",
+    ]
+    for path in shared_paths:
+        assert targets_for([path]) == {"base", "pydantic-ai", "deep-agents"}, path
 
 
-def test_the_dockerfile_moves_the_whole_family():
-    assert targets_for(["components/agent-service/Dockerfile"]) == {
-        "base",
-        "pydantic-ai",
-        "deep-agents",
-    }
+def test_the_base_tree_is_not_a_variant_dep():
+    """requirements.txt is NOT in the variant-deps map: a copy-paste that
+    scoped it to one variant would hand the other two images a version
+    they do not carry — this pin stays family-wide."""
+    assert "components/agent-service/requirements.txt" not in _script.VARIANT_DEPS
 
 
 def test_a_base_dependency_bump_moves_the_whole_family():
@@ -83,8 +87,45 @@ def test_a_variant_driver_source_moves_its_target_and_the_family():
     assert targets_for(paths) == {"base", "pydantic-ai", "deep-agents"}
 
 
+def test_a_test_tree_bump_moves_nothing():
+    """The test lock composes the variant locks and the tools: its bytes
+    ride no registry tag — its churn is not a release event."""
+    assert targets_for(["components/agent-service/requirements-test.txt"]) == set()
+    assert targets_for(["components/agent-service/requirements-test.in"]) == set()
+
+
+def test_a_mixed_diff_moves_the_union():
+    """One diff carrying a dep-only bump AND a shared change: the union —
+    the variant moved AND the family's bytes moved, so everything moves."""
+    assert targets_for(
+        [
+            "components/agent-service/requirements-deep-agents.txt",
+            "components/agent-service/agent/orchestrator.py",
+        ]
+    ) == {"base", "pydantic-ai", "deep-agents"}
+
+
+def test_the_ci_file_itself_moves_nothing():
+    """The source-changes anchor names .gitlab-ci.yml (an edit there must
+    run the lanes) — but a CI-file change ships no image bytes."""
+    assert targets_for([".gitlab-ci.yml"]) == set()
+
+
 def test_paths_outside_the_agent_service_move_nothing():
+    # The prefix carries its trailing slash: a sibling directory that
+    # shares the name's stem ("agent-service-extra") is not the service.
     assert targets_for(["components/gov-chat-backend/index.js"]) == set()
+    assert targets_for(["components/agent-service-extra/x"]) == set()
+
+
+def test_the_cli_prints_the_affected_set_one_per_line(capsys):
+    """The promote lanes substring-match this stdout — the format IS the
+    contract: sorted, one target per line, nothing else. A format
+    regression (space-joined, a renamed target) silently flips lanes to
+    always-skip. The CLI consumes git's repo-relative diff paths."""
+    code = _script.main(["agent-release-targets.py", "components/agent-service/requirements-pydantic.txt"])
+    assert capsys.readouterr().out == "pydantic-ai\n"
+    assert code == 0
 
 
 def test_an_empty_diff_moves_nothing():
@@ -92,13 +133,3 @@ def test_an_empty_diff_moves_nothing():
     lane skips with its printed reason instead of re-pushing bytes that
     did not move."""
     assert targets_for([]) == set()
-
-
-def test_the_pyproject_moves_the_family():
-    """The extras carry the variant pins the images install: a pyproject
-    change is a family change (it may widen the base contract)."""
-    assert targets_for(["components/agent-service/pyproject.toml"]) == {
-        "base",
-        "pydantic-ai",
-        "deep-agents",
-    }

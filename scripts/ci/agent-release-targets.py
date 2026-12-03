@@ -30,6 +30,13 @@ VARIANT_DEPS = {
     "components/agent-service/requirements-deep-agents.txt": "deep-agents",
     "components/agent-service/requirements-deep-agents.in": "deep-agents",
 }
+# Paths that feed NO image: the test lock composes the variant locks and
+# the test tools — its bytes ride no registry tag, so its churn moves no
+# target (checked BEFORE the shared-prefix match).
+NO_TARGET_PATHS = {
+    "components/agent-service/requirements-test.txt",
+    "components/agent-service/requirements-test.in",
+}
 
 TARGETS = ("base", "pydantic-ai", "deep-agents")
 
@@ -38,6 +45,8 @@ def targets_for(paths) -> set:
     """The affected target set for the release diff's changed paths."""
     affected: set = set()
     for path in paths:
+        if path in NO_TARGET_PATHS:
+            continue
         if path in VARIANT_DEPS:
             # A variant lock's change: that variant alone. The lock is
             # the base tree PLUS the runtime — the base pins it carries

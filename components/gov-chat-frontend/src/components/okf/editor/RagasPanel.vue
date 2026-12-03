@@ -210,6 +210,7 @@
           {{ translate('okf.ragas.generate.button', 'Generate') }}
         </DsButton>
         <DsInfoTip
+          v-if="!readOnly"
           :text="
             translate(
               'okf.ragas.tips.tipGenerate',
@@ -282,6 +283,7 @@
           {{ translate('okf.ragas.generate.cancel', 'Cancel') }}
         </DsButton>
         <DsInfoTip
+          v-if="generateBusy && generatingKey"
           :text="
             translate(
               'okf.ragas.tips.tipCancelGenerate',
@@ -299,6 +301,7 @@
           </DsButton>
         </label>
         <DsInfoTip
+          v-if="!readOnly"
           :text="
             translate(
               'okf.ragas.tips.tipImportSuite',
@@ -409,6 +412,7 @@
           {{ translate('okf.ragas.run.button', 'Run benchmark') }}
         </DsButton>
         <DsInfoTip
+          v-if="!readOnly"
           :text="
             translate(
               'okf.ragas.tips.tipRun',
@@ -431,6 +435,7 @@
           {{ translate('okf.ragas.suite.add', 'Add question') }}
         </DsButton>
         <DsInfoTip
+          v-if="!readOnly"
           :text="
             translate(
               'okf.ragas.tips.tipAddQuestion',
@@ -451,6 +456,7 @@
           {{ translate('okf.ragas.run.cancel', 'Cancel run') }}
         </DsButton>
         <DsInfoTip
+          v-if="runBusy && runningRunKey"
           :text="
             translate(
               'okf.ragas.tips.tipCancelRun',
@@ -638,6 +644,7 @@
           {{ translate('okf.ragas.explain.button', 'Explain failures') }}
         </DsButton>
         <DsInfoTip
+          v-if="!readOnly"
           :text="
             translate(
               'okf.ragas.tips.tipExplain',
@@ -701,6 +708,7 @@
           {{ translate('okf.ragas.explain.button', 'Explain failures') }}
         </DsButton>
         <DsInfoTip
+          v-if="!readOnly"
           :text="
             translate(
               'okf.ragas.tips.tipExplain',

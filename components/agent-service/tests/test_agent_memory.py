@@ -27,7 +27,7 @@ from conftest import (
 
 from agent.events import EventKind
 from agent.orchestrator import AgentRunRequest, RequestOrchestrator
-from capabilities.contract import CallerContext
+from capabilities.contract import AuthorizedRepo, CallerContext
 from capabilities.memory import MemoryItem, MemoryKind, MemoryProvenance, MemoryScope
 from lane import AdmissionLane
 
@@ -133,6 +133,24 @@ def test_an_out_of_scope_memory_is_not_returned(tmp_path):
     assert record.outcome == "answered"
     assert store.recall_calls == [("u-1", orchestrator_config().memory_recall_limit, 2000)]
     assert len(_model_messages(model)) == 2
+
+
+def test_a_repository_scoped_memory_is_admitted(tmp_path):
+    # The scope filter admits against the UNION of the caller's authorized
+    # repositories and graphs: an item scoped by an authorized repository id
+    # comes back, exactly as one scoped by the legacy graph does. The union
+    # is the filter's reading — the executor keeps the two apart.
+    store = FakeMemoryStore([_episode(repos=("repo-a",))])
+    model = ScriptedLoopModel(_ANSWER_SCRIPT)
+    orchestrator = _memory_orchestrator(model, store=store, lane_dir=tmp_path)
+    context = CallerContext(
+        user_id="u-1",
+        authorized_graph_names=("GRAPH",),
+        authorized_repos=(AuthorizedRepo(repo_id="repo-a", graph_name="GRAPH"),),
+    )
+    record, _events = _run(orchestrator, _request(context=context))
+    assert record.outcome == "answered"
+    assert len(_model_messages(model)) == 3
 
 
 def test_a_hostile_memory_is_recorded_as_a_finding_and_still_passed_as_data(tmp_path):

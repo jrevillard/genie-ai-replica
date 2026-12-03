@@ -93,6 +93,7 @@ from capabilities.citations import (
     resolve_source_records,
     source_documents_from_citations,
 )
+from capabilities.contract import authorized_repo_ids
 
 from .budget import BudgetExhausted, RunBudgetMonitor
 
@@ -581,7 +582,7 @@ class VerificationPipeline:
         # authority on what a tool IS (the classifier fails closed without
         # it — see RetrievalLedger).
         self.ledger = RetrievalLedger(kind_of=kind_of)
-        self._authorized_repos = frozenset(repo.repo_id for repo in authorized_repos)
+        self._authorized_repos = authorized_repo_ids(authorized_repos)
         # The document repository and the OKF server, through their OWN
         # ports, and the caller's token: the citation cards carry each
         # source's NAME, resolved per answer (the deployed path's

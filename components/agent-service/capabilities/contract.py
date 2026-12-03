@@ -31,6 +31,12 @@ What the contract fixes, and why:
 * **Limits are declared, not valued.** Every operation declares what a timeout,
   a result-size budget and a cancellation mean for it. The numbers come from the
   orchestrator's budget; the thresholds themselves are a deployment decision.
+* **Two rules are shared, so they live here.** The budget's deadline
+  (`run_within_deadline`) and the caller's authorized identities
+  (`CallerContext.authorized_identities`) are read by several deciding
+  modules: one owner each, so neither can drift between them. The deadline
+  helper owns the DEADLINE only — what a breach CARRIES stays with the
+  caller, because that choice differs by leg.
 
 The contract *declares* these obligations; the executor *enforces* them. The
 re-validation of every target against the authorized set, and the refusal of a
@@ -38,11 +44,12 @@ target that is outside it, belong to the authorization executor — a contract
 type cannot enforce them, and this module says so rather than pretending.
 """
 
+import asyncio
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Literal, Protocol
+from typing import Literal, Protocol, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -182,6 +189,37 @@ class AuthorizedRepo(BaseModel):
     graph_name: str
 
 
+def authorized_repo_ids(authorized_repos: Iterable[AuthorizedRepo]) -> frozenset[str]:
+    """The repository ids of an authorized set — ONE derivation of them.
+
+    An ``AuthorizedRepo`` is unhashable, so the ids are what a membership
+    test can hold; this is where that projection happens, so every reader
+    of an authorized set derives the same ids the same way.
+    """
+    return frozenset(repo.repo_id for repo in authorized_repos)
+
+
+@dataclass(frozen=True)
+class AuthorizedIdentities:
+    """The identities a caller may read — the two namespaces, kept apart.
+
+    An OKF concept is authorized by its repository id and the legacy corpus
+    by its graph name: two namespaces, two decisions. Merged into one set
+    they answer for each other — a caller's repository id would then admit
+    the legacy corpus — so the parts stay named and :attr:`union` is the
+    reading a scope filter admits against (an item's scope may name
+    either namespace).
+    """
+
+    repo_ids: frozenset[str]
+    graph_names: frozenset[str]
+
+    @property
+    def union(self) -> frozenset[str]:
+        """Both namespaces together — what a scope filter admits against."""
+        return self.repo_ids | self.graph_names
+
+
 class CallerContext(BaseModel):
     """The trusted caller context — assembled server-side, never by the model.
 
@@ -213,6 +251,20 @@ class CallerContext(BaseModel):
         if outside:
             raise ValueError(f"an authorized repository may not name a graph outside the authorized set: {outside}")
         return self
+
+    @property
+    def authorized_identities(self) -> AuthorizedIdentities:
+        """The identities the caller may read — the ONE derivation of them.
+
+        The two namespaces stay separate here: the executor judges a
+        provenance by its type (a repository id never answers for a graph
+        name), while the scope filter reads :attr:`AuthorizedIdentities.union`
+        — the union is the only reading a scope admits against.
+        """
+        return AuthorizedIdentities(
+            repo_ids=authorized_repo_ids(self.authorized_repos),
+            graph_names=frozenset(self.authorized_graph_names),
+        )
 
 
 class QueryPreparationStatus(StrEnum):
@@ -500,6 +552,35 @@ class OperationBudget(BaseModel):
     timeout_ms: int = Field(gt=0)
     max_results: int = Field(gt=0)
     max_result_bytes: int = Field(gt=0)
+
+
+_T = TypeVar("_T")
+
+
+async def run_within_deadline(work: Callable[[], Awaitable[_T]], budget: OperationBudget) -> _T:
+    """Run one operation under the budget's deadline — the ONE owner of it.
+
+    The DEADLINE is this function's whole job: the budget's ``timeout_ms``,
+    applied as ``asyncio.timeout``. Every operation that runs under a
+    budget runs it through here, so the derivation of the deadline cannot
+    drift between the executor and the adapters.
+
+    The CARRIER of a breach is the CALLER's, and that is deliberate: the
+    executor maps it to ``TransientError`` (a document operation that ran
+    out of time is a transient failure), while the memory adapter lets the
+    ``TimeoutError`` travel unchanged — its leg fails soft one level up, in
+    ``agent/memory.py``. A carrier flag would make that choice invisible
+    at the call, so the difference is made at the call instead.
+
+    Bound note: ``asyncio.timeout`` cancels the await, not the worker —
+    the sync drivers run in ``asyncio.to_thread``, whose work is
+    uncancellable and outlives a breached deadline. The real bound on
+    that work is each adapter's own per-call timeout (10 s by default),
+    which is what keeps a burst of deadline breaches from pinning worker
+    threads indefinitely.
+    """
+    async with asyncio.timeout(budget.timeout_ms / 1000):
+        return await work()
 
 
 def byte_truncate(text: str, limit: int) -> str:

@@ -28,7 +28,7 @@ import asyncio
 import time
 from collections.abc import Callable
 
-from capabilities.contract import OperationBudget
+from capabilities.contract import OperationBudget, run_within_deadline
 from capabilities.memory import MemoryItem
 
 _COLLECTION = "agentMemories"
@@ -179,5 +179,12 @@ class ArangoMemoryStore:
             self._ready = True
 
     async def _within_deadline(self, make_work, budget: OperationBudget):
-        async with asyncio.timeout(budget.timeout_ms / 1000):
-            return await make_work()
+        """The store's call under the budget's deadline.
+
+        The DEADLINE is the contract's (``run_within_deadline``); the
+        CARRIER is this adapter's: a breach travels as a plain
+        ``TimeoutError``, NOT as a transient failure — the memory leg
+        fails soft one level up, in ``agent/memory.py``, where the recall
+        degrades to no memory and the write is logged, never raised.
+        """
+        return await run_within_deadline(make_work, budget)

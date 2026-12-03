@@ -6,6 +6,7 @@ Every assertion here is a contract obligation. A test that cannot fail is a
 test that proves nothing, so each one states the behaviour it pins.
 """
 
+import asyncio
 import dataclasses
 import inspect
 import typing
@@ -37,6 +38,7 @@ from capabilities.contract import (
     TransientError,
     byte_truncate,
     is_compatible,
+    run_within_deadline,
 )
 
 LEGACY_FILE_ID = "5f2c9a1e4b7d8c0a1b2c3d4e5f60718"
@@ -222,6 +224,18 @@ def test_the_caller_context_carries_the_authorized_set_and_the_repo_mapping():
 def test_the_caller_context_rejects_an_unknown_field():
     with pytest.raises(ValidationError):
         CallerContext(user_id="user-1", authorized_graph_names=(), role="admin")
+
+
+def test_the_authorized_set_keeps_its_two_namespaces_apart():
+    """The caller's authorized identities are TWO sets: a repository id and a
+    graph name answer for different corpora, so neither answers for the
+    other. The union is composed from the two parts — a scope filter reads
+    it, an executor does not."""
+    identities = a_caller_context().authorized_identities
+
+    assert identities.repo_ids == frozenset({OKF_REPO_ID})
+    assert identities.graph_names == frozenset({"GRAPH", OKF_GRAPH_NAME})
+    assert identities.union == frozenset({OKF_REPO_ID, "GRAPH", OKF_GRAPH_NAME})
 
 
 # --- the inputs ------------------------------------------------------------
@@ -664,3 +678,21 @@ def test_the_byte_cut_never_splits_a_code_point():
     assert cut == "é" * 25  # 25 chars = 50 bytes; the 51st byte dangles, dropped
     # under the limit the text returns verbatim — no cut, no surprise
     assert byte_truncate(text, 200) == text
+
+
+def test_the_budget_drives_the_deadline():
+    """``run_within_deadline`` takes the deadline from the BUDGET and
+    nothing else: the same work runs out under a tight budget and returns
+    under a loose one. The breach is the raw ``TimeoutError`` — the CARRIER
+    is the caller's (the executor maps it to a transient failure, the memory
+    adapter lets it travel), so the helper itself never picks one."""
+    budget = OperationBudget(timeout_ms=20, max_results=5, max_result_bytes=1_000)
+    loose = OperationBudget(timeout_ms=1_000, max_results=5, max_result_bytes=1_000)
+
+    async def work():
+        await asyncio.sleep(0.2)
+        return "the result"
+
+    with pytest.raises(TimeoutError):
+        asyncio.run(run_within_deadline(work, budget))
+    assert asyncio.run(run_within_deadline(work, loose)) == "the result"

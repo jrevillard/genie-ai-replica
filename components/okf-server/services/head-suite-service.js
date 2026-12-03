@@ -79,6 +79,10 @@ const { rerankTexts } = require('./rerank-client');
 // #2322 — the suite xlsx legs ride the SAME sidecar client as the ragas
 // service (one egress guard, one typed-unavailable mapping).
 const { sidecar } = require('./ragas-sidecar-client');
+// #2334 WI-3 — the deterministic forbidden-collision detector (pure; no
+// LLM, no DB): token/lemma overlap between a repo's forbidden tags and
+// its queries, with the run's measured forbidden_cosine as evidence.
+const { detectForbiddenCollisions, lostPositive } = require('./forbidden-collision-detector');
 
 const HEAD_TEST_RUNS_COLLECTION = 'okf_head_test_runs';
 // Story 1-8f — per-class generation ceilings ("any number of tests for any
@@ -3194,6 +3198,82 @@ function advisoryCosine(a, b) {
   return dot / Math.sqrt(na * nb);
 }
 
+/**
+ * #2334 WI-3 — the standalone forbidden-collision repo card. The same
+ * detector the explain payload rides (pure, no LLM), driven by the
+ * repo's LATEST run (or a named one). Read-shaped: a named run_key
+ * resolves only when pinned to THIS repo — a key from another repo is
+ * the family's anti-enumeration 404. NO run at all is 200 with
+ * cards: [] + a note: nothing measured is not the claim "no collisions".
+ */
+async function forbiddenCollisionCards(repoId, opts = {}) {
+  const db = await dbService.getConnection();
+  await ensureCollection(db);
+  // #2334 — the family pre-flight: getById THROWS the canonical
+  // REPO_NOT_FOUND 404 for missing/soft-deleted/out-of-authz repos (no
+  // null path exists), and the caller's authz rides the read like every
+  // sibling.
+  await repositoryService.getById(repoId, { authz: opts.authz });
+  // #2334 /simplify (efficiency) — the run query and the frontmatter read
+  // are independent; they ride one Promise.all.
+  const runRows = opts.runKey
+    ? (
+        await db.query(
+          'FOR r IN okf_head_test_runs FILTER r._key == @rk && r.kind == "run" /* collision-named-run */ RETURN r',
+          { rk: opts.runKey }
+        )
+      ).all()
+    : (
+        await db.query(
+          'FOR r IN okf_head_test_runs FILTER r.repo_id == @k && r.kind == "run" /* collision-latest-run */ ' +
+            'SORT r.created_at DESC LIMIT 1 RETURN r',
+          { k: repoId }
+        )
+      ).all();
+  const [rows, fm] = await Promise.all([runRows, frontmatterService.readFrontmatterFromRepoDoc(repoId)]);
+  const run = rows[0];
+  if (opts.runKey && (!run || run.repo_id !== repoId)) {
+    // A key from another repo is "not found", not 403 (anti-enumeration).
+    const e = new Error(`run ${opts.runKey} not found`);
+    e.code = 'RUN_NOT_FOUND';
+    e.status = 404;
+    throw e;
+  }
+  const forbidden = (fm && Array.isArray(fm.forbidden) && fm.forbidden) || [];
+  if (!run) {
+    return {
+      repo_id: repoId,
+      run_key: null,
+      run_created_at: null,
+      cards: [],
+      forbidden_count: forbidden.length,
+      note: 'no run found for this repository — nothing measured yet; the forbidden-collision card needs a run'
+    };
+  }
+  let cards = [];
+  try {
+    cards = detectForbiddenCollisions((run.payload && run.payload.results) || [], forbidden);
+  } catch (e) {
+    logger.warn('head-suite.collision_cards.detector_failed', {
+      repo_id: repoId,
+      run_key: run._key,
+      error: e.message
+    });
+  }
+  logger.info('head-suite.collision_cards', {
+    repo_id: repoId,
+    run_key: run._key,
+    forbidden: forbidden.length,
+    cards: cards.length
+  });
+  return {
+    repo_id: repoId,
+    run_key: run._key,
+    run_created_at: run.created_at,
+    cards,
+    forbidden_count: forbidden.length
+  };
+}
 async function explainSuiteFailures(repoId, suiteKey, opts = {}) {
   return withSpan('okf.headsuite.explain_failures', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
@@ -3217,18 +3297,10 @@ async function explainSuiteFailures(repoId, suiteKey, opts = {}) {
     // Story 1-8d — the loop must see BOTH failure kinds. Killed positives
     // are the over-suppression signature: aggregate their veto attribution
     // so the advice is tag REMOVAL (one-click in the Lab), not addition.
-    const positiveKills = (run.payload.results || []).filter(
-      (q) =>
-        q &&
-        q.kind === 'positive' &&
-        !q.error &&
-        // #2303: a positive is LOST when the under-test did not win it —
-        // gate-era rows carry under_test_wins_head; legacy rows (the field
-        // absent) are lost when the gate did not claim them. A claimed row
-        // the gate let through and a rival outranked is lost too — that is
-        // the steal the old head_claimed-only filter never saw.
-        (q.under_test_wins_head === false || (q.under_test_wins_head === undefined && q.head_claimed !== true))
-    );
+    // #2334 /simplify — ONE #2303 lost-positive predicate: the detector
+    // module owns it (the cards and this accounting must agree on what
+    // "lost" means), the filter just calls it.
+    const positiveKills = (run.payload.results || []).filter((q) => q && lostPositive(q));
     const vetoCounts = {};
     const marginKilled = [];
     // #2303 — every lost positive is CLASSIFIED before any advice: a steal
@@ -3259,6 +3331,22 @@ async function explainSuiteFailures(repoId, suiteKey, opts = {}) {
       .map(([tag, killed]) => ({ tag, killed }))
       .sort((a, b) => b.killed - a.killed);
     const fm = await frontmatterService.readFrontmatterFromRepoDoc(repoId);
+    // #2334 WI-3 — the deterministic forbidden-collision cards (no LLM):
+    // token/lemma overlap between this repo's own forbidden tags and its
+    // queries. Computed BEFORE the empty-run early return — a clean run
+    // with a latent collision is the early warning the card exists for.
+    // Fail-soft like every leg: a detector throw degrades to [], never a
+    // broken explain.
+    let collisionCards = [];
+    try {
+      collisionCards = detectForbiddenCollisions(run.payload.results || [], fm.forbidden || []);
+    } catch (e) {
+      logger.warn('head-suite.explain.collision_detector_failed', {
+        repo_id: repoId,
+        suite_key: suiteKey,
+        error: e.message
+      });
+    }
     const out = {
       suite_key: suiteKey,
       run_key: run._key || run.suite_key,
@@ -3280,6 +3368,9 @@ async function explainSuiteFailures(repoId, suiteKey, opts = {}) {
       // stays null when there were no positives at all: the accounting was
       // not measured, which is not the same claim as "nothing was stolen".
       failure_classification: failureClassification,
+      // #2334 WI-3 — the deterministic collision cards (early warning on
+      // PASSING queries too, not only the killed ones).
+      forbidden_collision_cards: collisionCards,
       pair_advice: null,
       sharpening: null
     };
@@ -4493,6 +4584,7 @@ module.exports = {
   listRuns,
   explainSuiteFailures,
   beginExplainFailures,
+  forbiddenCollisionCards,
   getExplainFailures,
   recommendTagSet,
   beginRecommendTagSet,

@@ -3236,3 +3236,216 @@ describe('#2322: exportSuiteXlsx + importSuiteXlsx', () => {
     expect(out.duplicates_dropped).toBe(1);
   });
 });
+
+// ---------- #2334 WI-3: the forbidden-collision cards ride the explain ----
+
+// #2334 /simplify — ONE run-doc builder for both WI-3 describes.
+function makeRunDoc(key, results, extra = {}) {
+  return {
+    _key: key,
+    repo_id: 'me',
+    kind: 'run',
+    suite_key: 's1',
+    created_at: '2026-12-03T00:00:00.000Z',
+    payload: { results, ...extra }
+  };
+}
+
+describe('explainSuiteFailures (#2334 WI-3 — forbidden_collision_cards)', () => {
+  const seedWi3Run = (results, key = 'wi3r1') => makeRunDoc(key, results, { summary: { pass_rate: 0.75 } });
+  const WI3_ROWS = [
+    {
+      query: 'Nutrition guidelines for school meals',
+      kind: 'positive',
+      under_test_wins_head: true,
+      forbidden_cosine: 0.58,
+      tag_veto: null
+    },
+    {
+      query: 'National nutrition surveillance report',
+      kind: 'positive',
+      under_test_wins_head: true,
+      forbidden_cosine: 0.49,
+      tag_veto: null
+    },
+    {
+      query: 'Community nutrition programme data',
+      kind: 'positive',
+      under_test_wins_head: true,
+      forbidden_cosine: null,
+      tag_veto: null
+    },
+    { query: 'Capital of France', kind: 'negative', cls: 'off-domain', head_claimed: false, head_claim: 'floor' }
+  ];
+
+  it('the explain payload carries the deterministic cards computed from THIS run (no LLM leg)', async () => {
+    __mockDb.query.mockImplementation(async (aql) => {
+      if (aql.includes('r.kind == "run"')) return { all: async () => [seedWi3Run(WI3_ROWS)] };
+      return { all: async () => [] };
+    });
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    expect(Array.isArray(out.forbidden_collision_cards)).toBe(true);
+    expect(out.forbidden_collision_cards).toHaveLength(1); // FM forbidden: mental-health/nutrition/exercise — only nutrition collides
+    const c = out.forbidden_collision_cards[0];
+    expect(c.forbidden_tag).toBe('nutrition');
+    expect(c.colliding_queries).toHaveLength(3);
+    expect(c.colliding_queries.every((q) => q.lost === false)).toBe(true);
+    expect(c.max_cosine).toBe(0.58); // the issue's number, measured from the run rows
+  });
+
+  it('a run with no lexical collisions carries an empty card list — never undefined', async () => {
+    __mockDb.query.mockImplementation(async (aql) => {
+      if (aql.includes('r.kind == "run"')) {
+        return {
+          all: async () => [
+            seedWi3Run([
+              {
+                query: 'Unrelated query about whales',
+                kind: 'positive',
+                under_test_wins_head: true,
+                forbidden_cosine: 0.01
+              }
+            ])
+          ]
+        };
+      }
+      return { all: async () => [] };
+    });
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    expect(out.forbidden_collision_cards).toEqual([]);
+  });
+
+  it('the cards compute BEFORE the empty-run early return — a clean run with a latent collision still warns', async () => {
+    // No failing negatives, no lost positives: the explainer used to stop
+    // at the early return; the card is the early warning on PASSING queries.
+    __mockDb.query.mockImplementation(async (aql) => {
+      if (aql.includes('r.kind == "run"')) {
+        return {
+          all: async () => [
+            seedWi3Run([
+              {
+                query: 'Nutrition guidelines for school meals',
+                kind: 'positive',
+                under_test_wins_head: true,
+                forbidden_cosine: 0.58,
+                tag_veto: null
+              }
+            ])
+          ]
+        };
+      }
+      return { all: async () => [] };
+    });
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    expect(out.note).toContain('no failures');
+    expect(out.forbidden_collision_cards).toHaveLength(1);
+    expect(out.forbidden_collision_cards[0].forbidden_tag).toBe('nutrition');
+  });
+});
+
+// ---------- #2334 WI-3: the standalone forbidden-collision repo card -------
+
+describe('forbiddenCollisionCards (#2334 WI-3 — the standalone repo card)', () => {
+  const seedCardRun = (key, results) => makeRunDoc(key, results);
+
+  it('latest run: cards computed with measured cosines + forbidden count', async () => {
+    __mockDb.query.mockImplementation(async (aql) => {
+      if (aql.includes('r.kind == "run"')) {
+        return {
+          all: async () => [
+            seedCardRun('cr1', [
+              {
+                query: 'Nutrition guidelines for schools',
+                kind: 'positive',
+                under_test_wins_head: true,
+                forbidden_cosine: 0.58,
+                tag_veto: null
+              },
+              {
+                query: 'Whale migration map',
+                kind: 'positive',
+                under_test_wins_head: true,
+                forbidden_cosine: 0.02,
+                tag_veto: null
+              }
+            ])
+          ]
+        };
+      }
+      return { all: async () => [] };
+    });
+    const out = await svc.forbiddenCollisionCards('me', {});
+    expect(out).toMatchObject({ repo_id: 'me', run_key: 'cr1', forbidden_count: 3 });
+    expect(out.cards).toHaveLength(1);
+    expect(out.cards[0]).toMatchObject({ forbidden_tag: 'nutrition', max_cosine: 0.58 });
+    expect(out.cards[0].colliding_queries).toHaveLength(1);
+  });
+
+  it('named run_key: resolved for the owning repo', async () => {
+    __mockDb.query.mockImplementation(async (aql) => {
+      if (aql.includes('@rk')) {
+        return {
+          all: async () => [
+            seedCardRun('n1', [
+              {
+                query: 'Exercise safety for seniors',
+                kind: 'positive',
+                under_test_wins_head: true,
+                forbidden_cosine: 0.57,
+                tag_veto: null
+              }
+            ])
+          ]
+        };
+      }
+      return { all: async () => [] };
+    });
+    const out = await svc.forbiddenCollisionCards('me', { runKey: 'n1' });
+    expect(out).toMatchObject({ repo_id: 'me', run_key: 'n1' });
+    expect(out.cards).toHaveLength(1);
+    expect(out.cards[0].forbidden_tag).toBe('exercise');
+  });
+
+  it('a named run from ANOTHER repo is RUN_NOT_FOUND 404 (anti-enumeration)', async () => {
+    __mockDb.query.mockImplementation(async (aql) => {
+      if (aql.includes('@rk')) {
+        return {
+          all: async () => [
+            { _key: 'n2', repo_id: 'OTHER', kind: 'run', suite_key: 'zz', created_at: 'T', payload: { results: [] } }
+          ]
+        };
+      }
+      return { all: async () => [] };
+    });
+    await expect(svc.forbiddenCollisionCards('me', { runKey: 'n2' })).rejects.toMatchObject({
+      code: 'RUN_NOT_FOUND',
+      status: 404
+    });
+  });
+
+  it('no run at all: empty cards + honest note — nothing measured is not "no collisions"', async () => {
+    __mockDb.query.mockImplementation(async () => ({ all: async () => [] }));
+    const out = await svc.forbiddenCollisionCards('me', {});
+    expect(out).toMatchObject({ repo_id: 'me', run_key: null, cards: [], forbidden_count: 3 });
+    expect(out.note).toBeTruthy();
+  });
+});
+
+describe('forbiddenCollisionCards (#2334 fix round — the repo pre-flight)', () => {
+  it('a nonexistent repo is REPO_NOT_FOUND 404 — never a 200 empty card list', async () => {
+    repositoryService.getById.mockRejectedValue(
+      Object.assign(new Error('Repository ghost not found'), { code: 'REPO_NOT_FOUND', status: 404 })
+    );
+    await expect(svc.forbiddenCollisionCards('ghost', {})).rejects.toMatchObject({
+      code: 'REPO_NOT_FOUND',
+      status: 404
+    });
+  });
+
+  it('the caller authz rides the pre-flight getById (the family invariant)', async () => {
+    __mockDb.query.mockImplementation(async () => ({ all: async () => [] }));
+    const authz = { scopes: ['okf:t:r:read'], isSuperAdmin: false };
+    await svc.forbiddenCollisionCards('me', { authz });
+    expect(repositoryService.getById).toHaveBeenCalledWith('me', { authz });
+  });
+});

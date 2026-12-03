@@ -79,7 +79,7 @@
           {{ translate('okf.stealMatrix.drawer.queries', 'Stolen queries') }} ({{ openRow.stolen_queries.length }})
         </h4>
         <ul class="okf-steal__queries" data-test-id="steal-matrix-drawer-queries">
-          <li v-for="q in openRow.stolen_queries" :key="q">{{ q }}</li>
+          <li v-for="(q, qi) in openRow.stolen_queries" :key="qi">{{ q }}</li>
         </ul>
         <div class="okf-steal__scopes">
           <div class="okf-steal__scope">
@@ -104,6 +104,9 @@
                   'This rival is outside your access — its scope is not shown.'
                 )
               }}
+            </p>
+            <p v-else-if="rivalError" class="okf-steal__empty" data-test-id="steal-matrix-rival-error">
+              {{ translate('okf.stealMatrix.drawer.scopeError', "The rival's scope could not be loaded — try again.") }}
             </p>
             <ul v-else-if="rivalFields" class="okf-steal__scope-list">
               <li v-for="f in rivalFields" :key="f.key">
@@ -154,6 +157,7 @@ export default {
       openRow: null,
       rivalScopeLoading: false,
       rivalRestricted: false,
+      rivalError: false,
       rivalRepo: null,
       rivalName: null,
       rivalFm: null
@@ -230,13 +234,23 @@ export default {
       this.rivalName = row.rival_name;
       this.rivalFm = null;
       this.rivalRestricted = false;
+      this.rivalError = false;
       this.rivalScopeLoading = true;
       const out = await this.$store.dispatch('okf/headRivalScope', { repoId: row.rival_repo });
-      this.rivalScopeLoading = false;
-      // the drawer may have been closed (or another row opened) mid-flight
+      // A STALE response (the drawer closed or another row opened
+      // mid-flight) drops out BEFORE touching any state — it must not
+      // flip the newer request's spinner off.
       if (!this.openRow || this.rivalRepo !== row.rival_repo) return;
+      this.rivalScopeLoading = false;
       if (!out || !out.ok) {
-        this.rivalRestricted = true; // REPO_NOT_FOUND — the fence held; say so honestly
+        // REPO_NOT_FOUND — the fence held; the restricted note is the
+        // honest answer. ANY other failure is a retryable error: showing
+        // "outside your access" for a blip would be a lie.
+        if (out && out.code === 'REPO_NOT_FOUND') {
+          this.rivalRestricted = true;
+        } else {
+          this.rivalError = true;
+        }
         return;
       }
       this.rivalName = (out.result && out.result.name) || this.rivalName;
@@ -246,6 +260,7 @@ export default {
       this.openRow = null;
       this.rivalFm = null;
       this.rivalRestricted = false;
+      this.rivalError = false;
     },
     fieldsOf(fm) {
       return SCOPE_FIELDS.map((f) => ({

@@ -4028,6 +4028,7 @@ export default {
         queries: 'Dipotso tse utsoitsweng ({n})',
         victimScope: 'Boholo ba polokelo ena',
         rivalScope: 'Boholo ba {rival}',
+        scopeError: 'Boholo ba rival ha bo jarolloa — leka hape.',
         restricted: 'Rival ena e ka ntle ho phihlello ea hau — boholo ba eona ha bo bontšoe.',
         loadingScope: 'E kenya boholo ba rival…'
       },

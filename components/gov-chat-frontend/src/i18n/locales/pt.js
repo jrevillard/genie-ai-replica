@@ -4027,6 +4027,7 @@ export default {
         queries: 'Consultas roubadas ({n})',
         victimScope: 'Âmbito deste repositório',
         rivalScope: 'Âmbito de {rival}',
+        scopeError: 'Não foi possível carregar o âmbito do rival — tente novamente.',
         restricted: 'Este rival está fora do seu acesso — o seu âmbito não é mostrado.',
         loadingScope: 'Carregando o âmbito do rival…'
       },

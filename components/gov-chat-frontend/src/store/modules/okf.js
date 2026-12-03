@@ -1890,7 +1890,7 @@ const actions = {
     } catch (err) {
       return {
         ok: false,
-        code: (err && (err.code || (err.data && err.data.error))) || 'REPO_NOT_FOUND',
+        code: (err && (err.code || (err.data && err.data.error))) || 'RIVAL_SCOPE_FAILED',
         message: err.message
       };
     }

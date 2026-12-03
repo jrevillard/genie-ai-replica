@@ -2406,6 +2406,9 @@ function suiteRunRunning(suiteKey, runKey) {
 }
 
 async function beginRunSuite(repoId, suiteKey, opts = {}) {
+  // #2332 review round — the family pre-flight: the begin paths minted
+  // work for soft-deleted/out-of-authz repos the readers already 404'd.
+  await repositoryService.getById(repoId, { authz: opts.authz });
   const db = await dbService.getConnection();
   await ensureCollection(db);
   // validate the suite BEFORE minting (sync 404/409 — no phantom keys)
@@ -2562,6 +2565,16 @@ async function getRunSuite(repoId, suiteKey, runKey, opts = {}) {
   }
   if (doc.status === 'failed') {
     return { run_key: runKey, suite_key: suiteKey, status: 'failed', error: doc.error || null };
+  }
+  // #2332 review round (Important): the RUN poll serves BOTH kinds. An
+  // explain doc returned raw leaked the rival-authored fields past the
+  // getExplainFailures redaction through this path — the same caller, the
+  // same scope, one reader. Run docs carry no pair_advice and pass through
+  // untouched (the kind guard IS the discriminator).
+  if (doc.kind === 'explain') {
+    const payload = doc.payload || {};
+    await redactPairAdvice(payload, opts);
+    return { ...doc, payload };
   }
   return doc;
 }
@@ -2884,9 +2897,18 @@ function summarizeRun(results, ctx = {}) {
   const stealMap = new Map();
   const stealNames = new Map();
   let lostNoWinner = 0;
+  let lostSelfKills = 0;
   for (const r of positives) {
     if (r.under_test_wins_head) continue;
-    if (r.winner) {
+    if (r.winner === repoId) {
+      // #2332 review round (Important): the under-test lost its own gate
+      // but still ranked first — a SELF margin-kill, not a steal. The
+      // steal matrix and the explain classification exclude self-kills;
+      // counting them here minted a "stolen by itself" entry and made the
+      // drift law (total_stolen == sum(summary.steals)) false on any run
+      // that carried one.
+      lostSelfKills += 1;
+    } else if (r.winner) {
       stealMap.set(r.winner, (stealMap.get(r.winner) || 0) + 1);
       // The display name, resolved against the FULL sibling list — the
       // per-row `winner_name` was looked up in the TRUNCATED one, so a
@@ -2951,6 +2973,11 @@ function summarizeRun(results, ctx = {}) {
       : null,
     // Positives the run lost with no winner at all.
     lost_no_winner: lostNoWinner,
+    // #2332 review round: positives the under-test lost while still
+    // ranking first — a self margin-kill. Counted APART, never as a
+    // steal (the drift law sums steals only, and the matrix excludes
+    // self-kills by construction).
+    lost_self_kills: lostSelfKills,
     // Negatives the under-test correctly refused that a sibling claimed
     // anyway — the wrong repo answered.
     negative_wrongly_claimed: negWronglyClaimed,
@@ -3027,6 +3054,8 @@ const explainInFlight = new Map();
  * mistakes stay instant 404s rather than becoming a 202 that fails later.
  */
 async function beginExplainFailures(repoId, suiteKey, opts = {}) {
+  // #2332 review round — the family pre-flight (same as the readers).
+  await repositoryService.getById(repoId, { authz: opts.authz });
   const db = await dbService.getConnection();
   await ensureCollection(db);
   const suite = await loadSuiteDoc(db, repoId, suiteKey);
@@ -3121,6 +3150,46 @@ async function beginExplainFailures(repoId, suiteKey, opts = {}) {
  * 1-8g-y — the async explain's poll. `{status:'running'}` keep waiting,
  * `{status:'failed', error}`, or the finished advice in `payload`.
  */
+/**
+ * #2332 review round — the explain redaction, extracted so BOTH readers
+ * that hand back an explain payload apply it. getExplainFailures applies
+ * it on its own path; getRunSuite applies it when the polled doc is an
+ * explain doc (the run-poll endpoint serves both kinds, and the raw
+ * `return doc;` let the rival-authored fields through the run path).
+ * Fail-closed: any traversal error strips the rival-authored fields and
+ * keeps identity + counts + the victim's own queries.
+ */
+async function redactPairAdvice(payload, opts = {}) {
+  if (!Array.isArray(payload.pair_advice)) return;
+  const redacted = [];
+  for (const pair of payload.pair_advice) {
+    if (pair && pair.by_repo) {
+      try {
+        await repositoryService.getById(pair.by_repo, { authz: opts.authz });
+        redacted.push(pair);
+        continue;
+      } catch (err) {
+        // The redaction is fail-closed, but it is never SILENT — a fence
+        // that fires tells the log which rival and why (verbose logging).
+        logger.warn('head-suite.explain.redaction_failed', {
+          by_repo: pair.by_repo,
+          code: (err && (err.code || err.errorNum || err.statusCode)) || null
+        });
+        const keep = { ...pair };
+        delete keep.proposed_tags;
+        delete keep.rejected;
+        delete keep.llm_note;
+        delete keep.source;
+        keep.note = keep.note || 'the rival is outside your access — counts and your own queries only';
+        redacted.push(keep);
+        continue;
+      }
+    }
+    redacted.push(pair);
+  }
+  payload.pair_advice = redacted;
+}
+
 async function getExplainFailures(repoId, suiteKey, runKey, opts = {}) {
   // #2332 baseline round — the family pre-flight (soft-deleted repos
   // must 404 here like everywhere else).
@@ -3165,30 +3234,7 @@ async function getExplainFailures(repoId, suiteKey, runKey, opts = {}) {
   // authz; null authz keeps the full view, the same superadmin posture
   // getById applies).
   const payload = doc.payload || {};
-  if (Array.isArray(payload.pair_advice)) {
-    const redacted = [];
-    for (const pair of payload.pair_advice) {
-      if (pair && pair.by_repo) {
-        try {
-          await repositoryService.getById(pair.by_repo, { authz: opts.authz });
-          redacted.push(pair);
-          continue;
-        } catch {
-          const keep = { ...pair };
-          delete keep.proposed_tags;
-          delete keep.rejected;
-          delete keep.llm_note;
-          delete keep.source;
-          keep.note =
-            keep.note || 'the rival is outside your access — counts and your own queries only';
-          redacted.push(keep);
-          continue;
-        }
-      }
-      redacted.push(pair);
-    }
-    payload.pair_advice = redacted;
-  }
+  await redactPairAdvice(payload, opts);
   return {
     run_key: doc._key,
     kind: 'explain',
@@ -3335,17 +3381,20 @@ async function stealMatrix(repoId, opts = {}) {
   // the family pre-flight: getById throws the canonical REPO_NOT_FOUND 404
   // (missing/soft-deleted/out-of-authz); the caller's authz rides the read.
   await repositoryService.getById(repoId, { authz: opts.authz });
-  const runRows =
-    opts.runKey
-      ? (await db.query(
+  const runRows = opts.runKey
+    ? (
+        await db.query(
           'FOR r IN okf_head_test_runs FILTER r._key == @rk && r.kind == "run" /* steal-named-run */ RETURN r',
           { rk: opts.runKey }
-        )).all()
-      : (await db.query(
+        )
+      ).all()
+    : (
+        await db.query(
           'FOR r IN okf_head_test_runs FILTER r.repo_id == @k && r.kind == "run" /* steal-latest-run */ ' +
             'SORT r.created_at DESC LIMIT 1 RETURN r',
           { k: repoId }
-        )).all();
+        )
+      ).all();
   const run = (await runRows)[0];
   if (opts.runKey && (!run || run.repo_id !== repoId)) {
     // A key from another repo is "not found", not 403 (anti-enumeration).
@@ -3366,8 +3415,7 @@ async function stealMatrix(repoId, opts = {}) {
     };
   }
   const payload = run.payload || {};
-  const carrierIds =
-    payload.carrier && Array.isArray(payload.carrier.repo_ids) ? payload.carrier.repo_ids : null;
+  const carrierIds = payload.carrier && Array.isArray(payload.carrier.repo_ids) ? payload.carrier.repo_ids : null;
   // Rival display names the run already resolved against the FULL sibling
   // list (summary.steals[].by_name) — the per-row winner_name came from the
   // TRUNCATED list and can be null exactly when the winner sat outside it.

@@ -4003,6 +4003,7 @@ export default {
         queries: 'Maswali yaliyoibwa ({n})',
         victimScope: 'Wigo wa hifadhi hii',
         rivalScope: 'Wigo wa {rival}',
+        scopeError: 'Wigo wa mshindani haukupakiwa — jaribu tena.',
         restricted: 'Mshindani huyu yupo nje ya ufikiaji wako — wigo wake haonyeshwi.',
         loadingScope: 'Inapakia wigo wa mshindani…'
       },

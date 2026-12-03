@@ -4061,6 +4061,7 @@ export default {
         queries: 'Gestohlene Abfragen ({n})',
         victimScope: 'Umfang dieses Repositorys',
         rivalScope: 'Umfang von {rival}',
+        scopeError: 'Der Umfang des Rivalen konnte nicht geladen werden — bitte erneut versuchen.',
         restricted: 'Dieser Rivale liegt außerhalb Ihres Zugriffs — sein Umfang wird nicht angezeigt.',
         loadingScope: 'Rivalen-Umfang wird geladen…'
       },

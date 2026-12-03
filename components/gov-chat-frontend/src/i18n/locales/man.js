@@ -3934,6 +3934,7 @@ export default {
         queries: 'Suwoo query lu ({n})',
         victimScope: 'Repositoryoo scope',
         rivalScope: '{rival} scope',
+        scopeError: 'Rival scope te jibiya — try again.',
         restricted: 'Rival teŋ i yeŋ la — a scope te jibiya.',
         loadingScope: 'Rival scope loading…'
       },

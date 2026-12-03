@@ -2604,4 +2604,43 @@ describe('#2332 WI-1 — the steal matrix tab', () => {
     const stealCalls = dispatch.mock.calls.filter(([a]) => a === 'okf/headStealMatrix');
     expect(stealCalls).toHaveLength(0);
   });
+
+  it('a rival-scope failure that is NOT the fence (500, network) is a retryable error — never "outside your access"', async () => {
+    dispatch.mockImplementation(async (action) => {
+      if (action === 'okf/headStealMatrix') return MATRIX;
+      if (action === 'okf/headRivalScope') return { ok: false, code: 'RIVAL_SCOPE_FAILED', message: 'upstream 500' };
+      return { ok: true, runs: [] };
+    });
+    const w = mountDialog({ initialTab: 'steal' });
+    await flushes(w);
+    await w.find('[data-test-id="steal-matrix-row-rival-1"]').trigger('click');
+    await flushes(w);
+    expect(w.find('[data-test-id="steal-matrix-rival-restricted"]').exists()).toBe(false);
+    expect(w.find('[data-test-id="steal-matrix-rival-error"]').exists()).toBe(true);
+  });
+
+  it("a STALE rival-scope response never flips the newer request's spinner off (guard runs before the reset)", async () => {
+    const pending = [];
+    dispatch.mockImplementation(async (action) => {
+      if (action === 'okf/headStealMatrix') return MATRIX;
+      if (action === 'okf/headRivalScope') return new Promise((resolve) => pending.push(resolve));
+      return { ok: true, runs: [] };
+    });
+    const w = mountDialog({ initialTab: 'steal' });
+    await flushes(w);
+    const panel = w.findComponent({ name: 'StealMatrixPanel' });
+    await panel.find('[data-test-id="steal-matrix-row-rival-1"]').trigger('click');
+    await flushes(w);
+    await panel.find('[data-test-id="steal-matrix-row-rival-out"]').trigger('click');
+    await flushes(w);
+    expect(pending).toHaveLength(2); // two requests in flight: A then B
+    pending[0]({ ok: true, result: { name: 'Rival One', frontmatter: {} } }); // A resolves LAST-in-order
+    await flushes(w);
+    expect(panel.vm.rivalScopeLoading).toBe(true); // the stale answer reset nothing
+    expect(panel.vm.rivalRepo).toBe('rival-out'); // B is the drawer's row
+    pending[1]({ ok: true, result: { name: 'Rival Out', frontmatter: {} } });
+    await flushes(w);
+    expect(panel.vm.rivalScopeLoading).toBe(false);
+    expect(panel.vm.rivalRepo).toBe('rival-out');
+  });
 });

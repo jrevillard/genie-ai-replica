@@ -4003,6 +4003,7 @@ export default {
         queries: 'Kueri yang dicuri ({n})',
         victimScope: 'Cakupan repositori ini',
         rivalScope: 'Cakupan {rival}',
+        scopeError: 'Cakupan rival tidak dapat dimuat — coba lagi.',
         restricted: 'Rival ini di luar akses Anda — cakupannya tidak ditampilkan.',
         loadingScope: 'Memuat cakupan rival…'
       },

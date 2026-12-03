@@ -2309,7 +2309,13 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
 
   it('a failing worker writes status:"failed" with a STRING code and the MINT created_at, and clears the lock', async () => {
     const suite = await seedSuite({ positive: 1 });
-    repositoryService.getById.mockRejectedValue(new Error('db exploded mid-run'));
+    // the failure seam is getById — but only from its SECOND call on: the
+    // family pre-flight consumes the first (the #2332 review-round
+    // contract), and the worker's own getById call explodes the run the
+    // way it always did
+    repositoryService.getById
+      .mockResolvedValueOnce({ _key: 'me', name: 'NCD Information', version: 3, head: { version: 42 } })
+      .mockRejectedValue(new Error('db exploded mid-run'));
     const handle = runHandle();
     const savesAfterSeed = handle.save.mock.calls.length;
     const { run_key, done } = await svc.beginRunSuite('me', suite._key, {});
@@ -3478,11 +3484,46 @@ describe('stealMatrix (#2332 WI-1 — who stole what, carrier-wide)', () => {
     };
   }
   const STEAL_ROWS = [
-    { query: 'Victim query alpha one', kind: 'positive', under_test_wins_head: false, winner: 'rival-1', winner_name: 'Rival One', margin: 0.12 },
-    { query: 'Victim query alpha two', kind: 'positive', under_test_wins_head: false, winner: 'rival-1', winner_name: 'Rival One', margin: 0.05 },
-    { query: 'Victim query beta', kind: 'positive', under_test_wins_head: false, winner: 'rival-2', winner_name: 'Rival Two', margin: null },
-    { query: 'Victim query gamma three', kind: 'positive', under_test_wins_head: false, winner: 'rival-3', winner_name: null, margin: 0.2 },
-    { query: 'Victim query delta', kind: 'positive', under_test_wins_head: false, winner: 'rival-out', winner_name: 'Rival Out', margin: 0.3 },
+    {
+      query: 'Victim query alpha one',
+      kind: 'positive',
+      under_test_wins_head: false,
+      winner: 'rival-1',
+      winner_name: 'Rival One',
+      margin: 0.12
+    },
+    {
+      query: 'Victim query alpha two',
+      kind: 'positive',
+      under_test_wins_head: false,
+      winner: 'rival-1',
+      winner_name: 'Rival One',
+      margin: 0.05
+    },
+    {
+      query: 'Victim query beta',
+      kind: 'positive',
+      under_test_wins_head: false,
+      winner: 'rival-2',
+      winner_name: 'Rival Two',
+      margin: null
+    },
+    {
+      query: 'Victim query gamma three',
+      kind: 'positive',
+      under_test_wins_head: false,
+      winner: 'rival-3',
+      winner_name: null,
+      margin: 0.2
+    },
+    {
+      query: 'Victim query delta',
+      kind: 'positive',
+      under_test_wins_head: false,
+      winner: 'rival-out',
+      winner_name: 'Rival Out',
+      margin: 0.3
+    },
     { query: 'Own winner query', kind: 'positive', under_test_wins_head: true, margin: 0.4 },
     { query: 'Failing negative', kind: 'negative', head_claimed: false, head_claim: 'floor' },
     { query: 'Self margin kill', kind: 'positive', under_test_wins_head: false, winner: 'me', margin: 0.1 },
@@ -3496,11 +3537,28 @@ describe('stealMatrix (#2332 WI-1 — who stole what, carrier-wide)', () => {
     const out = await svc.stealMatrix('me', {});
     expect(out.repo_id).toBe('me');
     expect(out.run_key).toBe('sm1');
-    // THE DRIFT LAW — the matrix never disagrees with the summary it rode in on
-    const summaryTotal = seedStealRun('sm1', STEAL_ROWS).payload.summary.steals.reduce(
-      (a, s) => a + s.count,
-      0
-    );
+    // THE DRIFT LAW — the matrix never disagrees with the summary it rode
+    // in on. summaryTotal is DERIVED through the real producer
+    // (summarizeRun over the same rows), not hand-seeded: a producer that
+    // counted a self margin-kill as a steal breaks this line — exactly the
+    // bug the review round caught.
+    const real = svc._internals.summarizeRun(STEAL_ROWS, {
+      repo_id: 'me',
+      repo_name: 'Me',
+      siblings: [
+        { repo_id: 'rival-1', name: 'Rival One' },
+        { repo_id: 'rival-2', name: 'Rival Two' },
+        { repo_id: 'rival-3', name: 'Rival Three' },
+        { repo_id: 'rival-out', name: 'Rival Out' },
+        { repo_id: 'sibling-x', name: 'Sibling X' }
+      ],
+      skipped: 0,
+      knobs: {}
+    });
+    const summaryTotal = (real.steals || []).reduce((a, s) => a + s.count, 0);
+    expect(summaryTotal).toBe(5); // the real producer already excludes self-kills
+    expect((real.steals || []).some((s) => s.by_repo === 'me')).toBe(false);
+    expect(real.lost_self_kills).toBe(1);
     expect(out.total_stolen).toBe(summaryTotal);
     expect(out.total_stolen).toBe(5);
     expect(out.total_stolen).toBe(out.rows.reduce((a, r) => a + r.stolen_count, 0));
@@ -3540,7 +3598,11 @@ describe('stealMatrix (#2332 WI-1 — who stole what, carrier-wide)', () => {
   it('a run with no lost positives answers an EMPTY matrix — 200, honest zero', async () => {
     __mockDb.query.mockImplementation(async (aql) =>
       aql.includes('r.kind == "run"')
-        ? { all: async () => [seedStealRun('sm2', [{ query: 'Own winner', kind: 'positive', under_test_wins_head: true }])]}
+        ? {
+            all: async () => [
+              seedStealRun('sm2', [{ query: 'Own winner', kind: 'positive', under_test_wins_head: true }])
+            ]
+          }
         : { all: async () => [] }
     );
     const out = await svc.stealMatrix('me', {});
@@ -3558,7 +3620,11 @@ describe('stealMatrix (#2332 WI-1 — who stole what, carrier-wide)', () => {
   it('a named run from ANOTHER repo is RUN_NOT_FOUND 404 (anti-enumeration)', async () => {
     __mockDb.query.mockImplementation(async (aql) =>
       aql.includes('@rk')
-        ? { all: async () => [{ _key: 'x1', repo_id: 'OTHER', kind: 'run', suite_key: 'zz', created_at: 'T', payload: { results: [] } }] }
+        ? {
+            all: async () => [
+              { _key: 'x1', repo_id: 'OTHER', kind: 'run', suite_key: 'zz', created_at: 'T', payload: { results: [] } }
+            ]
+          }
         : { all: async () => [] }
     );
     await expect(svc.stealMatrix('me', { runKey: 'x1' })).rejects.toMatchObject({
@@ -3618,7 +3684,12 @@ describe('#2332 baseline round — pre-flights + read-time rival redaction', () 
       in_carrier: true,
       queries: ['Victim q one', 'Victim q two'],
       proposed_tags: ['locked-subject'],
-      rejected: [{ tag: 'locked-subject', reason: 'too close to the rival own subject — closest own tag: topic "secret-tag" (0.91)' }],
+      rejected: [
+        {
+          tag: 'locked-subject',
+          reason: 'too close to the rival own subject — closest own tag: topic "secret-tag" (0.91)'
+        }
+      ],
       llm_note: 'derived from the locked rival frontmatter',
       source: 'llm'
     },
@@ -3641,7 +3712,10 @@ describe('#2332 baseline round — pre-flights + read-time rival redaction', () 
       if (id === 'rival-locked') throw LOCK_ERR();
       return { _key: id };
     });
-    seedExplainDoc('x1', PAIRS.map((p) => JSON.parse(JSON.stringify(p))));
+    seedExplainDoc(
+      'x1',
+      PAIRS.map((p) => JSON.parse(JSON.stringify(p)))
+    );
     const authz = { scopes: ['okf:t:me:read'], isSuperAdmin: false };
     const out = await svc.getExplainFailures('me', 's1', 'x1', { authz });
     const locked = out.payload.pair_advice.find((p) => p.by_repo === 'rival-locked');
@@ -3682,5 +3756,125 @@ describe('#2332 baseline round — pre-flights + read-time rival redaction', () 
     const out = await svc.getExplainFailures('me', 's1', 'x3', {});
     expect(out.payload.failure_classification).toBeTruthy();
     expect(out.payload.pair_advice).toBeUndefined();
+  });
+});
+
+// ---------- #2332 fix round (/code-review high) — the run-poll redaction
+// hole, the drift law's producer, the begin pre-flights, the redaction log.
+
+describe('#2332 fix round — run-poll redaction, drift producer, begin pre-flights', () => {
+  const LOCK_ERR = () =>
+    Object.assign(new Error('Repository rival-locked not found'), {
+      code: 'REPO_NOT_FOUND',
+      status: 404
+    });
+
+  function seedExplain(key, pairAdvice) {
+    if (!__mockDb._stores.okf_head_test_runs) __mockDb._stores.okf_head_test_runs = {};
+    __mockDb._stores.okf_head_test_runs[key] = {
+      _key: key,
+      repo_id: 'me',
+      kind: 'explain',
+      suite_key: 's1',
+      status: 'done',
+      created_at: '2026-12-03T10:00:00.000Z',
+      updated_at: '2026-12-03T10:05:00.000Z',
+      payload: { pair_advice: pairAdvice }
+    };
+  }
+  const LOCKED_PAIR = [
+    {
+      by_repo: 'rival-locked',
+      by_name: 'Locked Rival',
+      count: 1,
+      recoverable: 1,
+      in_carrier: true,
+      queries: ['Victim q'],
+      proposed_tags: ['locked-subject'],
+      rejected: [{ tag: 'locked-subject', reason: 'closest own tag: topic "secret-tag" (0.91)' }],
+      llm_note: 'rival-derived note',
+      source: 'llm'
+    }
+  ];
+
+  it('IMPORTANT — the RUN poll redacts explain docs too: getRunSuite strips rival-authored fields for a locked rival', async () => {
+    repositoryService.getById.mockImplementation(async (id) => {
+      if (id === 'rival-locked') throw LOCK_ERR();
+      return { _key: id };
+    });
+    seedExplain('x9', JSON.parse(JSON.stringify(LOCKED_PAIR)));
+    const authz = { scopes: ['okf:t:me:read'], isSuperAdmin: false };
+    const out = await svc.getRunSuite('me', 's1', 'x9', { authz });
+    const pair = out.payload.pair_advice[0];
+    expect(pair.by_repo).toBe('rival-locked'); // identity stays
+    expect(pair.queries).toEqual(['Victim q']); // the victim's own queries stay
+    expect(pair.proposed_tags).toBeUndefined();
+    expect(pair.rejected).toBeUndefined();
+    expect(pair.llm_note).toBeUndefined();
+    expect(pair.note).toBe('the rival is outside your access — counts and your own queries only');
+  });
+
+  it('the RUN poll passes RUN DOCS through untouched (a run doc with a locked rival keeps its payload)', async () => {
+    repositoryService.getById.mockImplementation(async (id) => {
+      if (id === 'rival-locked') throw LOCK_ERR();
+      return { _key: id };
+    });
+    if (!__mockDb._stores.okf_head_test_runs) __mockDb._stores.okf_head_test_runs = {};
+    __mockDb._stores.okf_head_test_runs['r9'] = {
+      _key: 'r9',
+      repo_id: 'me',
+      kind: 'run',
+      suite_key: 's1',
+      status: 'done',
+      created_at: 'T',
+      payload: { results: [{ query: 'q', kind: 'positive' }] }
+    };
+    const out = await svc.getRunSuite('me', 's1', 'r9', {});
+    expect(out.kind).toBe('run');
+    expect(out.payload.results).toEqual([{ query: 'q', kind: 'positive' }]);
+    expect(out.payload.pair_advice).toBeUndefined(); // no explain redaction invented content
+  });
+
+  it('IMPORTANT — the DRIFT producer: summarizeRun counts a self margin-kill as NOT a steal (lost_self_kills)', async () => {
+    const rows = [
+      { query: 'Self gate kill', kind: 'positive', under_test_wins_head: false, winner: 'me', margin: 0.1 },
+      { query: 'Truly stolen', kind: 'positive', under_test_wins_head: false, winner: 'rival-1', margin: 0.2 },
+      { query: 'Own win', kind: 'positive', under_test_wins_head: true },
+      { query: 'No winner', kind: 'positive', under_test_wins_head: false, winner: null }
+    ];
+    const summary = svc._internals.summarizeRun(rows, {
+      repo_id: 'me',
+      repo_name: 'Me',
+      siblings: [{ repo_id: 'rival-1', name: 'Rival One' }],
+      skipped: 0,
+      knobs: {}
+    });
+    const stealTotal = (summary.steals || []).reduce((a, s) => a + s.count, 0);
+    expect(stealTotal).toBe(1); // the true steal only
+    expect((summary.steals || []).some((s) => s.by_repo === 'me')).toBe(false);
+    expect(summary.lost_self_kills).toBe(1);
+    expect(summary.lost_no_winner).toBe(1);
+  });
+
+  it('the BEGIN paths carry the family pre-flight: a soft-deleted repo 404s before any work starts', async () => {
+    repositoryService.getById.mockRejectedValue(
+      Object.assign(new Error('Repository me not found'), { code: 'REPO_NOT_FOUND', status: 404 })
+    );
+    await expect(svc.beginRunSuite('me', 's1', {})).rejects.toMatchObject({ code: 'REPO_NOT_FOUND' });
+    await expect(svc.beginExplainFailures('me', 's1', {})).rejects.toMatchObject({ code: 'REPO_NOT_FOUND' });
+    expect(repositoryService.getById).toHaveBeenCalledWith('me', { authz: undefined });
+  });
+
+  it('the redaction logs its redactions (verbose logging law) — a locked rival leaves a warn line naming it', async () => {
+    const { logger } = require('../shared-lib/logger');
+    repositoryService.getById.mockImplementation(async (id) => {
+      if (id === 'rival-locked') throw LOCK_ERR();
+      return { _key: id };
+    });
+    seedExplain('x10', JSON.parse(JSON.stringify(LOCKED_PAIR)));
+    await svc.getExplainFailures('me', 's1', 'x10', {});
+    const warnCalls = logger.warn.mock.calls.filter(([evt]) => evt === 'head-suite.explain.redaction_failed');
+    expect(warnCalls.length).toBeGreaterThanOrEqual(1);
+    expect(warnCalls[0][1]).toMatchObject({ by_repo: 'rival-locked' });
   });
 });

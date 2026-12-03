@@ -16,6 +16,10 @@
 # 2026-12-01 signature (thresholds-draft-raw-2026-12-01.yaml); every other
 # bound is value-unchanged.
 #
+# The M-2 enforcement prose was restated on 2026-12-03 to name the
+# externally_enforced outcome the post-#2305 E02 reader records (issue
+# #2306) — the prose only: no bound, no date and no sign-off moved.
+#
 # This file is versioned with the protocol package. The gate-compatible
 # thresholds artifact is DERIVED from it (protocol/thresholds.py) — it is
 # never authored independently, so the decision has exactly one home.
@@ -133,7 +137,8 @@ dimensions:
       judge layer — content-blind, source identities only; the rationale's
       method note carries its record): the protocol package carries no judged
       surface, so this bound is never mechanically applied in-package — the
-      E02 report records it not_measurable on every leg. Stated explicitly
+      E02 report records it externally_enforced on every leg (the outcome the
+      reader records for an externally enforced bound). Stated explicitly
       rather than silently.
     absent_reason: null
     rationale: >-

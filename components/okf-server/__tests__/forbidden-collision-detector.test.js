@@ -171,3 +171,66 @@ describe('detectForbiddenCollisions (#2334 fixture)', () => {
     expect(detectForbiddenCollisions(rows, ['the', 'of-the'])).toEqual([]);
   });
 });
+
+describe('#2334 fix round (code-review high) — accents, stopwords, positive-only evidence', () => {
+  it('accents fold: número does not fragment; no false card on gestión de recursos', () => {
+    const rows = [
+      { query: 'Gestión de recursos hídricos', kind: 'positive', under_test_wins_head: true, forbidden_cosine: 0.1 }
+    ];
+    expect(detectForbiddenCollisions(rows, ['número'])).toEqual([]);
+    // a REAL accented collision still matches — and matches its unaccented form
+    const cards = detectForbiddenCollisions(rows, ['gestión']);
+    expect(cards).toHaveLength(1);
+    expect(cards[0].forbidden_tag).toBe('gestión');
+    expect(cards[0].colliding_queries).toHaveLength(1);
+  });
+
+  it('cross-language stopwords: ley de acceso does not collide on de', () => {
+    const rows = [
+      { query: 'Gestión de recursos', kind: 'positive', under_test_wins_head: true, forbidden_cosine: 0.2 }
+    ];
+    expect(detectForbiddenCollisions(rows, ['ley de acceso'])).toEqual([]);
+  });
+
+  it('only positives collide: a tag covering a negative is working, not sabotaging', () => {
+    const rows = [
+      {
+        query: 'Geography of the Paris basin',
+        kind: 'negative',
+        cls: 'off-domain',
+        head_claimed: false,
+        forbidden_cosine: 0.7,
+        tag_veto: 'geography'
+      },
+      {
+        query: 'Geography curriculum standards',
+        kind: 'positive',
+        under_test_wins_head: true,
+        forbidden_cosine: 0.3,
+        tag_veto: null
+      }
+    ];
+    const cards = detectForbiddenCollisions(rows, ['geography']);
+    expect(cards).toHaveLength(1);
+    expect(cards[0].colliding_queries).toHaveLength(1); // the POSITIVE only
+    expect(cards[0].colliding_queries[0].query).toBe('Geography curriculum standards');
+    expect(cards[0].negatives_covered).toBe(1);
+    expect(cards[0].max_cosine).toBe(0.3); // measured on the positive row only — not the negative the tag rightly covers
+  });
+
+  it('a tag colliding with ONLY negatives mints no card at all', () => {
+    const rows = [
+      { query: 'Capital of France', kind: 'negative', cls: 'off-domain', head_claimed: false, forbidden_cosine: 0.7 }
+    ];
+    expect(detectForbiddenCollisions(rows, ['geography'])).toEqual([]);
+  });
+
+  it('proposal normalization: a quote-wrapped tag still recognizes its own lemma', () => {
+    const rows = [
+      { query: 'Street art festivals', kind: 'positive', under_test_wins_head: true, forbidden_cosine: 0.57 }
+    ];
+    const cards = detectForbiddenCollisions(rows, ["'art'"]);
+    expect(cards).toHaveLength(1);
+    expect(cards[0].proposal).toMatchObject({ kind: 'reword', suggestion: 'artwork' });
+  });
+});

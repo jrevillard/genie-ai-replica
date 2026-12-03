@@ -3436,3 +3436,20 @@ describe('forbiddenCollisionCards (#2334 WI-3 — the standalone repo card)', ()
     expect(out.note).toBeTruthy();
   });
 });
+
+describe('forbiddenCollisionCards (#2334 fix round — the repo pre-flight)', () => {
+  it('a nonexistent repo is REPO_NOT_FOUND 404 — never a 200 empty card list', async () => {
+    repositoryService.getById.mockResolvedValue(null);
+    await expect(svc.forbiddenCollisionCards('ghost', {})).rejects.toMatchObject({
+      code: 'REPO_NOT_FOUND',
+      status: 404
+    });
+  });
+
+  it('the caller authz rides the pre-flight getById (the family invariant)', async () => {
+    __mockDb.query.mockImplementation(async () => ({ all: async () => [] }));
+    const authz = { scopes: ['okf:t:r:read'], isSuperAdmin: false };
+    await svc.forbiddenCollisionCards('me', { authz });
+    expect(repositoryService.getById).toHaveBeenCalledWith('me', { authz });
+  });
+});

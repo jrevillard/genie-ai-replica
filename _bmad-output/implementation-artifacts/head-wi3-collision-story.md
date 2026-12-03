@@ -91,3 +91,34 @@ on the full branch diff after implementation.
 - CHANGELOG under [Unreleased]/Added.
 - MR `feat/okf-head-collision-detector` → main, `Closes #2334`, squash via
   merge-mr.js at merge time. Local build deploy + smoke before merge (standing).
+
+## Fix round (2026-12-03 — /code-review high + CI lint)
+
+/code-review (high) returned 2 Important + 2 nits; CI lint failed on one
+`no-useless-assignment`. All four findings FIXED (each RED-first), plus the
+lint fix:
+
+1. **Important — unknown repo answered 200 empty**: `forbiddenCollisionCards`
+   now runs the family's `getById(repoId, { authz })` pre-flight; a missing
+   repo is `REPO_NOT_FOUND` 404 like every sibling, and the caller's authz
+   rides the read. Test: ghost repo rejects 404; getById receives `{ authz }`.
+2. **Important — non-ASCII fragmentation minted false cards**: `tokenize`
+   now diacritic-folds (NFD + strip combining marks + ß→ss) and drops
+   single-character fragments ('número' no longer becomes ['n','mero']); the
+   stopword set gained the highest-frequency true function words of the other
+   first-class locales (es/pt/fr/de) — 'ley de acceso' can no longer collide
+   on 'de'. Real accented collisions still match ('gestión' ↔ 'Gestión de…').
+3. **Nit promoted to contract — only positives collide**: a tag covering
+   failing NEGATIVES is the tag WORKING (the advisor proposed it for exactly
+   those rows). `colliding_queries` is positive-only, `max_cosine` is measured
+   over positive rows only, and the negatives a tag rightly covers ride as
+   `negatives_covered`. A tag colliding with only negatives mints NO card.
+4. **Nit — proposal normalization**: `proposalFor` now derives words with
+   tokenize's apostrophe-edge strip, so a quote-wrapped tag still recognizes
+   its own lemma and rewords ('art' quoted → 'artwork').
+5. **CI lint** — `no-useless-assignment` on `let run = null` (every path
+   overwrote before read): dead initializer dropped.
+
+Re-verified: detector 16/16, head-suite-service 132/132, surface 100/100;
+full okf-server 2811/2811 (melt exclusion unchanged, environmental); coverage
+89.25/76.72/90.48/90.68 — above baseline; prettier clean.

@@ -3209,7 +3209,17 @@ function advisoryCosine(a, b) {
 async function forbiddenCollisionCards(repoId, opts = {}) {
   const db = await dbService.getConnection();
   await ensureCollection(db);
-  let run = null;
+  // #2334 fix round (code-review high): the family's getById pre-flight —
+  // an unknown repo is REPO_NOT_FOUND 404, never a 200 empty card list;
+  // the caller's authz rides the read (like every sibling).
+  const repo = await repositoryService.getById(repoId, { authz: opts.authz });
+  if (!repo) {
+    const e = new Error(`repository ${repoId} not found`);
+    e.code = 'REPO_NOT_FOUND';
+    e.status = 404;
+    throw e;
+  }
+  let run;
   if (opts.runKey) {
     const named = await (
       await db.query(

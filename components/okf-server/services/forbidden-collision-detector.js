@@ -8,7 +8,7 @@
 // (or nearly vetoes) the very queries the repo should win (shape: forbidden
 // cosine ~0.58 against queries that should pass). The advisor only sees the
 // veto AFTER the kill; this detector warns BEFORE it — token/lemma overlap
-// between each forbidden tag and the repo's own queries, with the run's
+// between each forbidden tag and the repo's POSITIVE queries, with the run's
 // MEASURED forbidden_cosine as the evidence.
 //
 // Pure functions only: no DB, no LLM, no clock. The fail-soft law holds
@@ -16,10 +16,15 @@
 // TOKEN-to-TOKEN after normalization, never substring: "art" does not
 // match "start" or "partly".
 
-// A compact English stopword set: tags like 'law-of-the-sea' must not
-// collide with ordinary queries on 'of'/'the' alone — that would mint
-// false cards on perfectly clean repos.
+// A compact stopword set: tags like 'law-of-the-sea' must not collide with
+// ordinary queries on function words alone — that would mint false cards on
+// perfectly clean repos. English core plus the highest-frequency true
+// function words of the deployment's other first-class locales (es/pt/fr/de):
+// words that never carry content in ANY of them. Deliberately NO 'die'/'est'
+// (they are content words in the other languages) and no short words that
+// carry meaning in English.
 const STOPWORDS = new Set([
+  // English
   'a',
   'an',
   'and',
@@ -45,7 +50,52 @@ const STOPWORDS = new Set([
   'was',
   'were',
   'will',
-  'with'
+  'with',
+  // es / pt
+  'de',
+  'del',
+  'al',
+  'el',
+  'los',
+  'las',
+  'los',
+  'na',
+  'da',
+  'do',
+  'das',
+  'dos',
+  'em',
+  'um',
+  'uma',
+  'por',
+  'para',
+  'con',
+  'y',
+  'o',
+  'e',
+  // fr
+  'le',
+  'la',
+  'les',
+  'des',
+  'du',
+  'un',
+  'une',
+  'et',
+  'ou',
+  // de
+  'der',
+  'den',
+  'dem',
+  'ein',
+  'eine',
+  'und',
+  'oder',
+  'auf',
+  'für',
+  'mit',
+  'von',
+  'zu'
 ]);
 
 // The reword dictionary (#2334: "reword from fixed dictionary (e.g.
@@ -66,15 +116,29 @@ const NOUN_VARIANTS = {
 };
 
 /**
- * Lowercase, split on non-alphanumerics (apostrophes survive inside a
- * token), drop stopwords and empties. Deterministic; null/undefined → [].
+ * Diacritic fold (NFD + strip combining marks + ß→ss): accented corpora
+ * must not fragment into junk tokens ('número' is one token, not
+ * ['n','mero'] — the fragment 'n' once cross-matched unrelated words and
+ * minted false cards).
+ */
+function foldDiacritics(text) {
+  return String(text || '')
+    .normalize('NFD')
+    .replace(/\p{M}+/gu, '')
+    .replace(/ß/g, 'ss');
+}
+
+/**
+ * Lowercase, fold diacritics, split on non-alphanumerics (apostrophes
+ * survive inside a token), drop stopwords, empties and single-character
+ * fragments. Deterministic; null/undefined → [].
  */
 function tokenize(text) {
-  return String(text || '')
+  return foldDiacritics(text)
     .toLowerCase()
     .split(/[^a-z0-9']+/)
     .map((t) => t.replace(/^'+|'+$/g, ''))
-    .filter((t) => t && !STOPWORDS.has(t));
+    .filter((t) => t && t.length > 1 && !STOPWORDS.has(t));
 }
 
 /**
@@ -110,12 +174,15 @@ function lostPositive(row) {
 /**
  * The card's proposal: reword (every colliding lemma of the tag has a
  * dictionary variant — swap each and name the swaps) or flag (a human
- * decision). One proposal per card; the tag is the remedy's subject.
+ * decision). One proposal per card; the tag is the remedy's subject. The
+ * word split carries tokenize's apostrophe-edge normalization so the tag
+ * always recognizes its own tokens.
  */
 function proposalFor(tag, tagLemmas) {
-  const words = String(tag || '')
+  const words = foldDiacritics(String(tag || ''))
     .toLowerCase()
     .split(/[^a-z0-9']+/)
+    .map((w) => w.replace(/^'+|'+$/g, ''))
     .filter(Boolean);
   const swaps = [];
   const missing = [];
@@ -152,6 +219,12 @@ function proposalFor(tag, tagLemmas) {
 /**
  * Detect forbidden-tag collisions against a run's rows.
  *
+ * Only POSITIVE rows can collide: a forbidden tag matching the repo's
+ * failing NEGATIVES is the tag WORKING (the advisor proposed it to cover
+ * exactly those rows) — counting it would manufacture a self-sabotage
+ * signal that does not exist. Negatives a card's tag covers are counted
+ * read-only in `negatives_covered`.
+ *
  * @param {Array} rows — a run's payload.results[] (query/kind/
  *   under_test_wins_head/head_claimed/error/forbidden_cosine/tag_veto);
  *   junk rows are skipped, everything is tolerant.
@@ -159,10 +232,11 @@ function proposalFor(tag, tagLemmas) {
  *   tag list to test); junk entries are skipped.
  * @returns {Array} cards — one per colliding tag:
  *   { forbidden_tag, colliding_queries: [{query, kind, lost,
- *     forbidden_cosine, tag_veto}], max_cosine, proposal }.
- *   max_cosine is MEASURED (the max forbidden_cosine the run recorded on
- *   the colliding rows), null when no row carried one. Cards appear in tag
- *   order, colliding queries in row order — deterministic.
+ *     forbidden_cosine, tag_veto}], negatives_covered, max_cosine,
+ *     proposal }. max_cosine is MEASURED (the max forbidden_cosine the run
+ *   recorded on the colliding POSITIVE rows), null when no row carried
+ *   one. Cards appear in tag order, colliding queries in row order —
+ *   deterministic.
  */
 function detectForbiddenCollisions(rows, forbiddenTags) {
   const list = (Array.isArray(rows) ? rows : []).filter((r) => r && typeof r.query === 'string' && r.query);
@@ -174,23 +248,29 @@ function detectForbiddenCollisions(rows, forbiddenTags) {
   for (const tag of tags) {
     const tagLemmas = [...new Set(tokenize(tag).map(lemmatize))];
     if (!tagLemmas.length) continue;
-    const colliding = [];
+    const positives = [];
+    let negativesCovered = 0;
     list.forEach((r, i) => {
       const set = rowLemmas[i];
       if (!tagLemmas.some((l) => set.has(l))) return; // token equality, never substring
-      colliding.push({
-        query: r.query,
-        kind: r.kind || null,
-        lost: lostPositive(r),
-        forbidden_cosine: typeof r.forbidden_cosine === 'number' ? r.forbidden_cosine : null,
-        tag_veto: r.tag_veto || null
-      });
+      if (r.kind === 'positive') {
+        positives.push({
+          query: r.query,
+          kind: r.kind,
+          lost: lostPositive(r),
+          forbidden_cosine: typeof r.forbidden_cosine === 'number' ? r.forbidden_cosine : null,
+          tag_veto: r.tag_veto || null
+        });
+      } else {
+        negativesCovered += 1;
+      }
     });
-    if (!colliding.length) continue;
-    const measured = colliding.map((c) => c.forbidden_cosine).filter((c) => c !== null);
+    if (!positives.length) continue; // the tag covering only negatives is working, not sabotaging
+    const measured = positives.map((c) => c.forbidden_cosine).filter((c) => c !== null);
     cards.push({
       forbidden_tag: tag,
-      colliding_queries: colliding,
+      colliding_queries: positives,
+      negatives_covered: negativesCovered,
       max_cosine: measured.length ? Math.max(...measured) : null,
       proposal: proposalFor(tag, tagLemmas)
     });

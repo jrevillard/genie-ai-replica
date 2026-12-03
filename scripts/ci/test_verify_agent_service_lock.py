@@ -64,8 +64,18 @@ def _base_tree(*overrides):
 
 
 def _variant_tree(*overrides):
-    """The variant lock: every base pin, unchanged, plus the runtime's."""
-    pins = {"anyio": "4.16.0", "httpx": "0.28.1", "pydantic": "2.14.4", RUNTIME_DISTRIBUTION: "2.78.0"}
+    """The variant lock: every base pin, unchanged, plus the runtime's own
+    dependency and its accounted transitive tree."""
+    pins = {
+        "anyio": "4.16.0",
+        "httpx": "0.28.1",
+        "pydantic": "2.14.4",
+        RUNTIME_DISTRIBUTION: "2.78.0",
+        "genai-prices": "0.2.5",
+        "griffelib": "2.4.1",
+        "logfire-api": "6.1.0",
+        "pydantic-graph": "2.78.0",
+    }
     pins.update(dict(overrides))
     return [f"{name}=={version}" for name, version in pins.items()]
 
@@ -210,6 +220,44 @@ def test_a_pyproject_without_the_extra_fails(tmp_path, capsys):
     )
 
 
+def test_an_unaccounted_variant_pin_fails(tmp_path, capsys):
+    """Check 5: a variant pin that is neither a base pin, nor the runtime's
+    declared dependency, nor one of its known transitives is a FAILURE
+    naming it — a hand-added lock line must not ship in the variant image
+    while the success line claims the lock is 'the base tree plus the
+    runtime'."""
+    service = _component(
+        tmp_path,
+        base=_base_tree(),
+        variant=_variant_tree() + ["somepkg==1.0"],
+        compile_input=_compile_input(),
+    )
+    code, problems = _run(service, capsys)
+    assert code == 1
+    assert any("cannot account for" in problem and "somepkg" in problem for problem in problems)
+
+
+def test_an_incomplete_runtime_tree_fails(tmp_path, capsys):
+    """Check 5's other half: a known transitive missing from the variant
+    lock is a FAILURE naming it — the lock the compile produced must still
+    be the runtime's whole accounted tree."""
+    service = _component(
+        tmp_path,
+        base=_base_tree(),
+        variant=_variant_tree(),
+        compile_input=_compile_input(),
+    )
+    lines = [
+        line
+        for line in (service / "requirements-pydantic.txt").read_text(encoding="utf-8").splitlines()
+        if not line.startswith("pydantic-graph==")
+    ]
+    (service / "requirements-pydantic.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    code, problems = _run(service, capsys)
+    assert code == 1
+    assert any("known transitive tree is incomplete" in problem and "pydantic-graph" in problem for problem in problems)
+
+
 def test_a_marker_bearing_pin_still_enters_the_compared_maps(tmp_path, capsys):
     """A pin carrying an environment marker or a trailing comment is still
     a pin: the checker reads it, compares it, and stays green when base and
@@ -238,7 +286,7 @@ def test_a_pin_the_checker_cannot_read_is_a_failure_not_a_skip(tmp_path, capsys)
     )
     with pytest.raises(SystemExit) as refusal:
         checker.main(["verify-agent-service-lock.py", str(service)])
-    assert "cannot read" in str(refusal.value)
+    assert "cannot compare" in str(refusal.value)
 
 
 def test_a_marker_only_line_that_is_not_a_pin_is_ignored(tmp_path, capsys):

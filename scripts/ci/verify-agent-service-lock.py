@@ -38,6 +38,17 @@ from pathlib import Path
 # the distribution that carries it.
 RUNTIME_PACKAGE = "pydantic_ai"
 RUNTIME_DISTRIBUTION = "pydantic-ai-slim"
+# Every harness distribution the registry's RUNTIME_DEPENDENCIES names —
+# the base image must carry none of them (check 1), and everything the
+# variant lock carries BEYOND the base tree and this set must be the
+# runtime's own transitive tree (check 5).
+HARNESS_DISTRIBUTIONS = ("pydantic-ai-slim", "deepagents")
+# pydantic-ai-slim 2.78.0's transitive tree, as the variant lock resolves
+# it: the pins that are neither base pins nor the declared runtime pin. A
+# bump of the runtime pin that changes this tree updates THIS constant in
+# the same commit — the gate refusing until it does is the accounting
+# being done, not a bug.
+KNOWN_RUNTIME_TREE = frozenset({"genai-prices", "griffelib", "logfire-api", "pydantic-graph"})
 
 # A pin is `name==version` optionally followed by an environment marker or
 # a trailing comment — `pkg==1.0 ; python_version<'3.12'` or
@@ -63,10 +74,14 @@ def pins(path: Path) -> dict[str, str]:
         match = PIN.match(stripped)
         if match:
             found[match.group(1).lower().replace("_", "-")] = match.group(2)
-        elif "==" in stripped:
+        else:
+            # Any requirement line that is not a pin (`foo>=1.0`, `foo~=1`,
+            # a malformed `foo==`) is a refusal, not a silent skip: a range
+            # is not an exact pin, and a line the checker cannot read is a
+            # pin checks 2 and 3 silently stop covering.
             raise SystemExit(
-                f"FAIL: {path}: the line {stripped!r} looks like a pin this checker cannot read "
-                "(a pin it cannot read is a pin it does not compare)"
+                f"FAIL: {path}: the line {stripped!r} is not an exact pin this checker can compare "
+                "(a pin it cannot compare is a pin it does not)"
             )
     return found
 
@@ -106,9 +121,11 @@ def main(argv=None) -> int:
     variant = pins(VARIANT_REQUIREMENTS)
     declared = pins(COMPILE_INPUT)
 
-    # 1. The base tree carries neither the runtime's package nor its
-    #    distribution.
-    for name in (RUNTIME_PACKAGE.replace("_", "-"), RUNTIME_DISTRIBUTION):
+    # 1. The base tree carries no HARNESS distribution — the packages the
+    #    registry's RUNTIME_DEPENDENCIES map names (and the runtime's own
+    #    distribution). Keep this list in step with that map when a harness
+    #    lands: the fail-closed weight contract is only as wide as it.
+    for name in HARNESS_DISTRIBUTIONS:
         if name in base:
             failures.append(
                 f"the base tree pins {name} — the base image's weight must stay untouched "
@@ -133,6 +150,27 @@ def main(argv=None) -> int:
                 f"{variant.get(name) or 'nothing'} — re-compile the lock"
             )
 
+    # 5. Every variant pin beyond the base tree is ACCOUNTED for: it is
+    #    either the runtime's own distribution or a pin of its known
+    #    transitive tree. A hand-added lock line (or an undeclared extra)
+    #    would otherwise ship in the variant image while the success line
+    #    claims the lock is "the base tree plus the runtime".
+    extras = set(variant) - set(base) - {RUNTIME_DISTRIBUTION}
+    unknown = extras - KNOWN_RUNTIME_TREE
+    missing = KNOWN_RUNTIME_TREE - extras
+    if unknown:
+        failures.append(
+            "the variant lock carries pin(s) the base tree does not and this checker cannot account for: "
+            + ", ".join(sorted(unknown))
+            + " — a variant pin must be the runtime's declared dependency or one of its known transitives"
+        )
+    if missing:
+        failures.append(
+            "the runtime's known transitive tree is incomplete in the variant lock: "
+            + ", ".join(sorted(missing))
+            + " — re-compile the lock, or update KNOWN_RUNTIME_TREE if the runtime's own tree changed"
+        )
+
     # 4. The two declarations of the runtime's pin agree.
     input_version = declared.get(RUNTIME_DISTRIBUTION)
     extra_version = extra_pin(PROJECT, "runtime-pydantic-ai")
@@ -154,7 +192,9 @@ def main(argv=None) -> int:
 
     print(
         f"the variant lock is the base tree ({len(base)} pins) plus the runtime's dependency "
-        f"({RUNTIME_DISTRIBUTION}=={input_version})"
+        f"({RUNTIME_DISTRIBUTION}=={input_version}) and its accounted tree ({len(extras)}: "
+        + ", ".join(sorted(extras))
+        + ")"
     )
     return 0
 

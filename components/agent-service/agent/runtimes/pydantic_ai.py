@@ -170,7 +170,11 @@ def _to_core_message(message: ModelMessage) -> dict:
         return {"role": "assistant", "content": "\n".join(str(c) for c in texts)}
     if user_texts:
         return {"role": "user", "content": "\n".join(str(c) for c in user_texts)}
-    raise _ModelProtocolAnomaly(f"untranslatable pydantic-ai message: {message!r}")
+    # The refusal is STATIC: naming the part KINDS seen (never the content)
+    # — governance forwards the error text onto the wire, and a repr would
+    # carry any user or model text inside it to the client's error surface.
+    kinds = ", ".join(sorted({type(part).__name__ for part in parts}) or ["no parts"])
+    raise _ModelProtocolAnomaly(f"untranslatable pydantic-ai history entry: no translatable part in [{kinds}]")
 
 
 def _core_tool_definitions(parameters: ModelRequestParameters) -> tuple[dict, ...]:

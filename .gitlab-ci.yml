@@ -1460,7 +1460,10 @@ container_scanning:
       # carries variants must name the one it publishes — otherwise the
       # published image is the variant and the base image's weight is not
       # what the base tree says. Unset (every other image): no --target at
-      # all, exactly as before.
+      # all, exactly as before. The SLIM invocation rides the same variable:
+      # it builds the SAME Dockerfile, so a variant stage added to a slim
+      # image's Dockerfile would otherwise take the last stage silently —
+      # the same escape this variable closed for the agent-service lane.
       TARGET_ARGS=""
       if [ -n "${BUILD_TARGET:-}" ]; then
         TARGET_ARGS="--target ${BUILD_TARGET}"
@@ -1559,6 +1562,7 @@ container_scanning:
           --push \
           -t "$SLIM_REF" \
           -f "$DOCKERFILE" \
+          $TARGET_ARGS \
           "$@" \
           --cache-from "type=registry,ref=$SLIM_CACHE_REF" \
           --cache-to "type=registry,ref=$SLIM_CACHE_REF,mode=max" \

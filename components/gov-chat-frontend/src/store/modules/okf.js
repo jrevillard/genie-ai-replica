@@ -155,6 +155,11 @@ function initialBrowserState() {
     // semantic); browserGo moves the index. Seeded with startConceptId on
     // open; cleared by every openBrowser reset.
     history: [],
+    // #2326: the pin each entry was visited with, index-parallel to
+    // `history` — the CITATION's version for the seeded entry, null for a
+    // free tree tap. The history hop replays the entry's pin: without it
+    // the hop re-reads unpinned and the drift verdict vanishes on Back.
+    historyBundleVersions: [],
     historyIndex: -1
   };
 }
@@ -393,7 +398,7 @@ const mutations = {
    * CITED concept (conceptId seeds the history) or REPO-LEVEL (no
    * conceptId — the Studio dashboard's Browse; the detail pane shows the
    * select hint and the history starts empty until the first visit). */
-  openBrowser(state, { repoId, conceptId } = {}) {
+  openBrowser(state, { repoId, conceptId, bundleVersion } = {}) {
     state.browser = {
       ...initialBrowserState(),
       visible: true,
@@ -401,6 +406,9 @@ const mutations = {
       startConceptId: conceptId || null,
       // The entry concept seeds the history (issue #1836 back/forward).
       history: conceptId ? [conceptId] : [],
+      // The seed entry carries the CITATION's version (#2326): the reader
+      // stepping back to it must get the same drift verdict the open gave.
+      historyBundleVersions: conceptId ? [bundleVersion || null] : [],
       historyIndex: conceptId ? 0 : -1
     };
   },
@@ -441,7 +449,10 @@ const mutations = {
     const b = state.browser;
     if (!conceptId || b.history[b.historyIndex] === conceptId) return;
     const history = b.history.slice(0, b.historyIndex + 1).concat(conceptId);
-    state.browser = { ...b, history, historyIndex: history.length - 1 };
+    // The visited entry is a FREE tree tap: no pin (null) — the reader
+    // browsing freely reads the repository as it is now (#2326).
+    const historyBundleVersions = b.historyBundleVersions.slice(0, b.historyIndex + 1).concat([null]);
+    state.browser = { ...b, history, historyBundleVersions, historyIndex: history.length - 1 };
   },
   /** #1836 — move along the existing history (delta -1 back / +1 forward),
    * clamped to the ends: a boundary call is a no-op, never a wrap. The
@@ -2618,7 +2629,7 @@ const actions = {
    */
   openConceptBrowser({ commit, dispatch }, { repoId, conceptId, bundleVersion } = {}) {
     if (!repoId || (conceptId !== undefined && !conceptId)) return { ok: false, code: 'VALIDATION_ERROR' };
-    commit('openBrowser', { repoId, conceptId });
+    commit('openBrowser', { repoId, conceptId, bundleVersion });
     // Both runs own their stale guards independently; neither blocks the
     // other — the list is usable from the first committed page, the detail
     // pane as soon as the CAP-2 card lands.
@@ -2780,7 +2791,7 @@ const actions = {
     const b = state.browser;
     if (b.historyIndex <= 0) return { ok: false, code: 'BOUNDARY' };
     commit('browserGo', -1);
-    return dispatch('browserLoadConcept', { repoId: state.browser.repoId, conceptId: state.browser.selectedConceptId });
+    return dispatch('browserLoadConcept', historyEntryLoad(state.browser));
   },
 
   /** #1836 — one step FORWARD (after a back); boundary no-op. Reads the
@@ -2789,9 +2800,24 @@ const actions = {
     const b = state.browser;
     if (b.historyIndex >= b.history.length - 1) return { ok: false, code: 'BOUNDARY' };
     commit('browserGo', 1);
-    return dispatch('browserLoadConcept', { repoId: state.browser.repoId, conceptId: state.browser.selectedConceptId });
+    return dispatch('browserLoadConcept', historyEntryLoad(state.browser));
   }
 };
+
+/**
+ * The load payload of a HISTORY entry: the concept it names plus the pin
+ * it was visited with (#2326). The pin is the CITATION's version for a
+ * cited entry and null for a free tree tap — the free read stays unpinned
+ * (the reader browsing freely reads the repository as it is now), and the
+ * cited entry keeps the drift verdict the open gave it. The unpinned shape
+ * is the TWO-argument one: the pinned call carries the options object, and
+ * a versionless entry never grows a third argument.
+ */
+function historyEntryLoad(browser) {
+  const conceptId = browser.selectedConceptId;
+  const bundleVersion = browser.historyBundleVersions?.[browser.historyIndex];
+  return bundleVersion ? { repoId: browser.repoId, conceptId, bundleVersion } : { repoId: browser.repoId, conceptId };
+}
 
 // Lazy require so the module loads in test environments without the services.
 let studioService;

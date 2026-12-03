@@ -390,11 +390,14 @@ describe('okf store — browser history (issue #1836: the browser has back/forwa
     b = store.state.okf.browser;
     expect(b.history).toEqual(['a', 'd']);
     expect(b.historyIndex).toBe(1);
-    // The pin array stays index-parallel with the history AND keeps the
-    // survivors' pins: the truncated tail's pins die with it, the fresh
-    // free entry carries none (a desynced array would replay the wrong
-    // entry's version — or the citation's stale one).
-    expect(b.historyBundleVersions).toEqual(['bv-3', null]);
+    // The OWNER-boundary proof of the truncation: stepping back to the
+    // surviving entry replays ITS pin (the tail's pins died with it), and
+    // stepping forward to the fresh free entry reads unpinned.
+    mockFetchConcept.mockClear();
+    await store.dispatch('okf/browserBack');
+    expect(mockFetchConcept).toHaveBeenCalledWith('r1', 'a', { bundleVersion: 'bv-3' });
+    await store.dispatch('okf/browserForward');
+    expect(mockFetchConcept).toHaveBeenLastCalledWith('r1', 'd');
   });
 
   test('a repeat visit of the CURRENT entry does not grow the stack', async () => {
@@ -442,7 +445,7 @@ describe('okf store — browser history (issue #1836: the browser has back/forwa
     expect(store.state.okf.browser.history).toEqual(['a']);
   });
 
-  test('the history hop keeps the cited pin — the drift verdict survives Back (#2326)', async () => {
+  test('the back hop replays the seed entry citation pin (#2326)', async () => {
     mockTreePage.mockImplementation(async (_r, { offset }) => page(1, offset, 1));
     mockFetchConcept.mockResolvedValue({ concept_id: 'x', title: 'X', body: 'b' });
     const store = buildStore();
@@ -469,11 +472,12 @@ describe('okf store — browser history (issue #1836: the browser has back/forwa
     expect(mockFetchConcept).toHaveBeenCalledWith('r1', 'b');
   });
 
-  test('re-tapping the CURRENT cited entry keeps its pin — the verdict must not vanish', async () => {
+  test('a repeat visit of the CURRENT cited entry replays its pin', async () => {
     // The tree row of the cited concept is tappable while it is selected.
     // The visit no-ops (the entry is already the current one), so the read
-    // must replay the ENTRY's pin — an unpinned read would drop the drift
-    // verdict while the history still records the citation's version.
+    // must replay the ENTRY's recorded pin — an unpinned read would drop
+    // the drift verdict while the history still records the citation's
+    // version.
     mockTreePage.mockImplementation(async (_r, { offset }) => page(1, offset, 1));
     mockFetchConcept.mockResolvedValue({ concept_id: 'x', title: 'X', body: 'b' });
     const store = buildStore();
@@ -481,8 +485,24 @@ describe('okf store — browser history (issue #1836: the browser has back/forwa
     mockFetchConcept.mockClear();
     await store.dispatch('okf/browserVisitConcept', { repoId: 'r1', conceptId: 'a' });
     expect(mockFetchConcept).toHaveBeenCalledWith('r1', 'a', { bundleVersion: 'bv-3' });
-    // The history did not grow (the entry was already current).
-    expect(store.state.okf.browser.history).toEqual(['a']);
+  });
+
+  test('re-tapping a PREVIOUSLY cited entry after a detour is a free read', async () => {
+    // The documented free-read contract: a TREE tap reads the repository
+    // as it is now — wherever the concept was cited before. Only the
+    // history hops (back/forward, and the repeat of the current entry)
+    // replay a pin. Pinned here: after the detour, tapping 'a' appends a
+    // NEW unpinned entry (the tail semantic) and reads two-argument.
+    mockTreePage.mockImplementation(async (_r, { offset }) => page(1, offset, 1));
+    mockFetchConcept.mockResolvedValue({ concept_id: 'x', title: 'X', body: 'b' });
+    const store = buildStore();
+    await store.dispatch('okf/openConceptBrowser', { repoId: 'r1', conceptId: 'a', bundleVersion: 'bv-3' });
+    await store.dispatch('okf/browserVisitConcept', { repoId: 'r1', conceptId: 'b' });
+    mockFetchConcept.mockClear();
+    await store.dispatch('okf/browserVisitConcept', { repoId: 'r1', conceptId: 'a' });
+    expect(mockFetchConcept).toHaveBeenCalledWith('r1', 'a');
+    expect(store.state.okf.browser.history).toEqual(['a', 'b', 'a']);
+    expect(store.state.okf.browser.historyIndex).toBe(2);
   });
 
   test('back-to-list clears the selection but the history SURVIVES (a fresh click continues the session)', async () => {

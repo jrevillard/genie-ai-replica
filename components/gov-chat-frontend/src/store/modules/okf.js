@@ -2627,7 +2627,7 @@ const actions = {
    * state is the invitation, and the history starts empty until the first
    * visit (the openBrowser mutation already handles a null seed).
    */
-  openConceptBrowser({ commit, dispatch }, { repoId, conceptId, bundleVersion } = {}) {
+  openConceptBrowser({ commit, dispatch, state }, { repoId, conceptId, bundleVersion } = {}) {
     if (!repoId || (conceptId !== undefined && !conceptId)) return { ok: false, code: 'VALIDATION_ERROR' };
     commit('openBrowser', { repoId, conceptId, bundleVersion });
     // Both runs own their stale guards independently; neither blocks the
@@ -2636,8 +2636,10 @@ const actions = {
     dispatch('fetchConceptTree', { repoId });
     // The citation's version rides as the pin (#2113): the detail pane's
     // read flags the drift when the repository moved past the citation.
+    // The SEED entry already carries the pin, so the load payload comes
+    // from the same helper the history hops use — one owner for the shape.
     if (conceptId) {
-      dispatch('browserLoadConcept', bundleVersion ? { repoId, conceptId, bundleVersion } : { repoId, conceptId });
+      dispatch('browserLoadConcept', historyEntryLoad(state.browser));
     }
     return { ok: true };
   },
@@ -2784,7 +2786,7 @@ const actions = {
     // is now), and a REPEAT of the current entry — the mutation no-ops
     // then — keeps the entry's recorded pin, so re-tapping the cited row
     // does not silently drop the drift verdict.
-    return dispatch('browserLoadConcept', historyEntryLoad(state.browser, conceptId));
+    return dispatch('browserLoadConcept', historyEntryLoad(state.browser));
   },
 
   /** #1836 — one step BACK through the visited concepts; loads the entry's
@@ -2812,18 +2814,20 @@ const actions = {
 /**
  * The load payload of a HISTORY entry: the concept it names plus the pin
  * it was visited with (#2326). The pin is the CITATION's version for a
- * cited entry and null for a free tree tap — the free read stays unpinned
- * (the reader browsing freely reads the repository as it is now), and the
- * cited entry keeps the drift verdict the open gave it. The unpinned shape
- * is the TWO-argument one: the pinned call carries the options object, and
- * a versionless entry never grows a third argument.
+ * cited entry and undefined for a free tree tap — the free read stays
+ * unpinned (the reader browsing freely reads the repository as it is
+ * now), and the cited entry keeps the drift verdict the open gave it.
+ * The entry id reads from the history itself: every caller lands here
+ * AFTER its commit moved the index, so the current entry IS the concept
+ * to load. `browserLoadConcept` picks the fetch arity — a falsy pin
+ * yields the shipped two-argument read.
  */
-function historyEntryLoad(browser, conceptId) {
-  const id = conceptId || browser.selectedConceptId;
-  const bundleVersion = browser.historyBundleVersions?.[browser.historyIndex];
-  return bundleVersion
-    ? { repoId: browser.repoId, conceptId: id, bundleVersion }
-    : { repoId: browser.repoId, conceptId: id };
+function historyEntryLoad(browser) {
+  return {
+    repoId: browser.repoId,
+    conceptId: browser.history[browser.historyIndex],
+    bundleVersion: browser.historyBundleVersions?.[browser.historyIndex]
+  };
 }
 
 // Lazy require so the module loads in test environments without the services.

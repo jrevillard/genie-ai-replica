@@ -610,11 +610,15 @@
     "agent": {
       "type": "object",
       "additionalProperties": false,
-      "description": "The agentic tier — the governed document-QA agent (the agent-service). Dark by default — mirrors Compose's AGENT_ENABLED=0.",
+      "description": "The agentic tier \u2014 the governed document-QA agent (the agent-service). Dark by default \u2014 mirrors Compose's AGENT_ENABLED=0.",
       "properties": {
         "enabled": {
           "type": "boolean",
           "description": "THE activation switch of the tier: it decides both whether the agent workload renders and whether the backend routes the agentic branch to it (one flag, AD-9)."
+        },
+        "imageTagSuffix": {
+          "type": "string",
+          "description": "The VARIANT suffix for the agent-server image's tag \u2014 the runtime variant the CI publishes per harness: \"\" (the default build), \"-pydantic-ai\", \"-deep-agents\". Applies to this ONE image; a per-service pin (agent.server.image.tag) names the exact tag and never receives it. The pull policy judges the BASE tag."
         },
         "server": {
           "type": "object",

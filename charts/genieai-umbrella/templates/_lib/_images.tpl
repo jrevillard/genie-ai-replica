@@ -83,3 +83,31 @@ suffix resolves to "" instead of crashing the template engine. */ -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+genieai-umbrella.agentImageTag — the tag the agent-server image is
+pulled with: the version tag, plus the VARIANT suffix for the runtime
+variant the CI publishes per harness (agent.imageTagSuffix — the
+"-pydantic-ai" / "-deep-agents" builds).
+
+The same three rules the opeaImageTag helper enforces, on the agent
+tier's own values knob: the per-service pin (agent.server.image.tag)
+names the EXACT tag and is therefore never given the suffix; the knob
+applies to the ONE agent image (a build fact — the CI publishes a
+variant build for exactly one); the suffix composes onto the version
+tag, and the pull policy keeps judging the BASE tag.
+*/}}
+{{- define "genieai-umbrella.agentImageTag" -}}
+{{- $root := .root -}}
+{{- $serviceTag := .serviceTag | default "" -}}
+{{- if $serviceTag -}}
+{{- $serviceTag -}}
+{{- else -}}
+{{- $tag := include "genieai-umbrella.imageTag" (dict "root" $root "serviceTag" "") -}}
+{{- /* Parent-first: a CLEARED `agent` (null) reads as an empty map, so
+the suffix resolves to "" instead of crashing the template engine. */ -}}
+{{- $agentVals := $root.Values.agent | default dict -}}
+{{- $suffix := $agentVals.imageTagSuffix | default "" -}}
+{{- printf "%s%s" $tag $suffix -}}
+{{- end -}}
+{{- end -}}

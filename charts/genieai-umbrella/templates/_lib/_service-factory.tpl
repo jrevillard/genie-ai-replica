@@ -99,8 +99,14 @@ spec:
       {{- /* The pull policy judges MUTABILITY, and the variant suffix must
       not change it: "main-slim" is as mutable as "main", "v2.1.0-slim" as
       immutable as "v2.1.0". The policy therefore reads the BASE tag. */}}
+      {{- /* The strip tries EACH tier's suffix (the caller context's,
+      then the OPEA tier's): imageTagBase strips only when the tag
+      actually carries it, so every combination resolves — a service
+      never carries both at once, and a caller that passes no suffix
+      changes nothing. */}}
       {{- $opeaVals := $ctx.Values.opea | default dict }}
-      {{- $baseTag := include "genieai-umbrella.imageTagBase" (dict "tag" $imgTag "suffix" ($opeaVals.imageTagSuffix | default "")) }}
+      {{- $baseTag := include "genieai-umbrella.imageTagBase" (dict "tag" $imgTag "suffix" ($ctx.imageTagSuffix | default "")) }}
+      {{- $baseTag := include "genieai-umbrella.imageTagBase" (dict "tag" $baseTag "suffix" ($opeaVals.imageTagSuffix | default "")) }}
       containers:
         - name: {{ $objectName }}
           image: {{- if $registry }} {{ $registry }}/{{ $svc.image.repository }}{{ else }} {{ $svc.image.repository }}{{ end }}:{{ $imgTag }}

@@ -337,3 +337,43 @@ def test_results_workbook_stays_legacy_six():
     header2 = [run.cell(row=2, column=c).value for c in range(1, 10)]
     assert header2[:6] == xlsx_io.SUITE_HEADERS_BASE
     assert header2[6] == "gold_recall"  # his NEW_COLS follow the base six
+
+
+# --- the fill-in template ---------------------------------------------------
+
+
+def test_template_carries_readme_and_example():
+    data = xlsx_io.write_template_workbook()
+    wb = load_workbook(io.BytesIO(data))
+    assert wb.sheetnames == ["Read me", "Test Dataset"]
+    # the Read me documents every column and the full class vocabulary
+    text = " ".join(str(v) for row in wb["Read me"].iter_rows(values_only=True) for v in row if v)
+    for col in ("id", "difficulty", "query", "answer", "passages", "source", "class", "expected_repo", "reason"):
+        assert col in text, col
+    for cls in xlsx_io.SUITE_CLASSES:
+        assert cls in text, cls
+    assert "N/A" in text  # the out-of-scope marker convention
+
+
+def test_template_dataset_row_imports_as_one_example_entry():
+    data = xlsx_io.write_template_workbook()
+    parsed = xlsx_io.read_suite_workbook(data)
+    entries = parsed["entries"]
+    assert len(entries) == 1
+    # the EXAMPLE id is a non-numeric string — it passes the reader's new-N
+    # spine through unchanged (the admin sees exactly what they downloaded)
+    assert entries[0]["id"] == "EXAMPLE"
+    assert entries[0]["query"]
+    assert entries[0]["cls"] == ""
+    assert parsed["n_skipped_no_query"] == 0
+
+
+def test_template_example_row_is_clearly_marked():
+    wb = load_workbook(io.BytesIO(xlsx_io.write_template_workbook()))
+    ws = wb["Test Dataset"]
+    assert [ws.cell(row=1, column=c).value for c in range(1, 10)] == xlsx_io.SUITE_HEADERS
+    assert ws.cell(row=2, column=1).value == "EXAMPLE"
+    assert ws.cell(row=2, column=3).value  # a real query the admin replaces
+    # everything else in the example row is blank — the admin fills it
+    assert not ws.cell(row=2, column=4).value
+    assert not ws.cell(row=2, column=5).value

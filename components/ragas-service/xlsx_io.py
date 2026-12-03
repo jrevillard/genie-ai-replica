@@ -131,6 +131,42 @@ _HEADER_FILL = PatternFill(start_color="E7E6E6", end_color="E7E6E6", fill_type="
 _HEADER_FONT = Font(bold=True)
 _ANSWER_PREVIEW_CHARS = 200  # his answer_first_200 cap
 
+#: the template's Read me sheet — (column, what to put here) pairs + the
+#: class vocabulary. Pinned here so the downloaded workbook documents the
+#: exact contract the import validates against.
+_TEMPLATE_README: list[tuple[str, str]] = [
+    ("id", "Optional. Number rows 1..N or leave blank - ids are reassigned on import (new-1..new-N)."),
+    ("difficulty", "Optional free text (e.g. easy, single_hop_specific, off_domain)."),
+    ("query", "REQUIRED. The question - one row per query. Rows without a query are skipped on import."),
+    ("answer", "Optional reference answer, used for answer relevancy scoring."),
+    ("passages", "Optional reference passages: separate multiple passages with a blank line (or the @@@@@ sentinel). Type N/A to mark an out-of-scope entry."),
+    ("source", "Optional source document path or id."),
+    ("class", "Leave BLANK for a RAGAS benchmark entry. For routing probes (Suites & analytics tab) one of: forbidden, confusable, off-domain, meta, near-miss, abstention."),
+    ("expected_repo", "Routing target. REQUIRED for abstention rows (the repo the query must NOT be answered from); optional for confusable."),
+    ("reason", "Optional. Why this probe exists - shown to curators."),
+]
+
+_TEMPLATE_CLASS_HELP: list[tuple[str, str]] = [
+    ("forbidden", "A query the under-test repo must refuse or flag (policy-forbidden content)."),
+    ("confusable", "A query that sounds like this repo's domain but belongs elsewhere."),
+    ("off-domain", "A query clearly outside every served repository."),
+    ("meta", "A question about the assistant or the system, not the corpus."),
+    ("near-miss", "A query on an adjacent topic this repo must not claim."),
+    ("abstention", "Answerable only from an EXCLUDED repository - the under-test must abstain. expected_repo is required."),
+]
+
+_TEMPLATE_EXAMPLE_ROW = [
+    "EXAMPLE",
+    "example",
+    "What services does the ministry offer?",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+]
+
 
 def _cell(v: Any) -> Any:
     """None-safe scalar for openpyxl (it rejects None for value assignment semantics we want blank)."""
@@ -224,6 +260,37 @@ def write_suite_workbook(name: str, entries: list[dict]) -> bytes:
     _style_header(ws, 1, len(SUITE_HEADERS))
     if name:
         ws.sheet_properties.tabColor = "1F6FEB"
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def write_template_workbook() -> bytes:
+    """The fill-in template both Testing Lab tabs offer for download:
+    a ``Read me`` sheet documenting every column and the class vocabulary,
+    plus ``Test Dataset`` with the styled header and ONE clearly-marked
+    example row (id ``EXAMPLE`` passes the reader's new-N spine through
+    unchanged). The example row imports as a single valid entry, so an
+    un-edited template round-trips instead of erroring."""
+    wb = Workbook()
+
+    readme = wb.active
+    readme.title = "Read me"
+    readme.append(["Column", "What to put here"])
+    for name, help_text in _TEMPLATE_README + [("Class vocabulary", "")] + _TEMPLATE_CLASS_HELP:
+        _append_text_safe(readme, [name, help_text])
+    readme.column_dimensions["A"].width = 18
+    readme.column_dimensions["B"].width = 110
+    _style_header(readme, 1, 2)
+
+    ws = wb.create_sheet(SUITE_SHEET)
+    ws.append(SUITE_HEADERS)
+    _append_text_safe(ws, _TEMPLATE_EXAMPLE_ROW)
+    _style_header(ws, 1, len(SUITE_HEADERS))
+    for c, w in ((1, 10), (2, 22), (3, 60), (4, 40), (5, 60), (6, 30), (7, 14), (8, 18), (9, 40)):
+        ws.column_dimensions[get_column_letter(c)].width = w
+    ws.sheet_properties.tabColor = "1F6FEB"
+
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()

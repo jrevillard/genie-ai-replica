@@ -724,6 +724,15 @@ def test_the_shutdown_drains_the_pending_persists(monkeypatch):
 
     monkeypatch.setattr(app_module, "_RUNTIME", _DrainingRuntime())
 
+    async def _no_discovery(env):
+        return {}
+
+    # The lifespan's startup discovers MCP servers from the process
+    # environment: stubbed here so the pin never dials a server a
+    # developer's exported knobs name, and never disturbs the discovery
+    # cache the rest of the suite reads.
+    monkeypatch.setattr(app_module, "_discover_mcp_servers", _no_discovery)
+
     async def scenario():
         async with app_module.lifespan(app_module.app):
             pass

@@ -58,7 +58,6 @@ const STOPWORDS = new Set([
   'el',
   'los',
   'las',
-  'los',
   'na',
   'da',
   'do',
@@ -129,16 +128,27 @@ function foldDiacritics(text) {
 }
 
 /**
- * Lowercase, fold diacritics, split on non-alphanumerics (apostrophes
- * survive inside a token), drop stopwords, empties and single-character
- * fragments. Deterministic; null/undefined → [].
+ * The ONE word pipeline every consumer shares (#2334 /simplify — the
+ * drift class that already bit once): fold → lowercase → split on
+ * non-alphanumerics (apostrophes survive inside a token) → strip edge
+ * apostrophes → drop empties. tokenize adds the stopword/length law on
+ * top; proposalFor needs the raw words so the reword suggestion can
+ * rebuild the original tag.
  */
-function tokenize(text) {
+function splitWords(text) {
   return foldDiacritics(text)
     .toLowerCase()
     .split(/[^a-z0-9']+/)
     .map((t) => t.replace(/^'+|'+$/g, ''))
-    .filter((t) => t && t.length > 1 && !STOPWORDS.has(t));
+    .filter(Boolean);
+}
+
+/**
+ * Lowercase, fold diacritics, split on non-alphanumerics, drop stopwords,
+ * empties and single-character fragments. Deterministic; null/undefined → [].
+ */
+function tokenize(text) {
+  return splitWords(text).filter((t) => t.length > 1 && !STOPWORDS.has(t));
 }
 
 /**
@@ -158,11 +168,13 @@ function lemmatize(token) {
 }
 
 /**
- * The #2303 lost-positive predicate, restricted to positives: a row is
- * lost when the under-test did not win it. Gate-era rows carry
- * under_test_wins_head; legacy rows (the field absent) are lost when the
- * gate did not claim them. Error rows never count lost. Non-positives
- * (negatives/meta) are not lost by definition.
+ * THE #2303 lost-positive predicate — one definition for the family
+ * (#2334 /simplify: the cards and the explain payload's failure
+ * classification must agree on what "lost" means, so the detector owns it
+ * and explainSuiteFailures calls it). A positive is lost when the
+ * under-test did not win it: gate-era rows carry under_test_wins_head;
+ * legacy rows (the field absent) are lost when the gate did not claim
+ * them. Error rows never count lost. Non-positives are not lost.
  */
 function lostPositive(row) {
   if (row.kind !== 'positive' || row.error) return false;
@@ -174,16 +186,12 @@ function lostPositive(row) {
 /**
  * The card's proposal: reword (every colliding lemma of the tag has a
  * dictionary variant — swap each and name the swaps) or flag (a human
- * decision). One proposal per card; the tag is the remedy's subject. The
- * word split carries tokenize's apostrophe-edge normalization so the tag
- * always recognizes its own tokens.
+ * decision). One proposal per card; the tag is the remedy's subject.
+ * Words come from splitWords, so a tag always recognizes its own tokens
+ * by construction.
  */
 function proposalFor(tag, tagLemmas) {
-  const words = foldDiacritics(String(tag || ''))
-    .toLowerCase()
-    .split(/[^a-z0-9']+/)
-    .map((w) => w.replace(/^'+|'+$/g, ''))
-    .filter(Boolean);
+  const words = splitWords(tag);
   const swaps = [];
   const missing = [];
   for (const word of words) {
@@ -193,15 +201,14 @@ function proposalFor(tag, tagLemmas) {
     if (variant) swaps.push([word, variant]);
     else missing.push(word);
   }
+  // A minted card guarantees non-empty tagLemmas, and every tag lemma
+  // traces to a word present in `words` — so this branch always carries
+  // the missing names when it fires.
   if (missing.length || !swaps.length) {
-    const names = missing.length ? missing : words.filter((w) => tagLemmas.includes(lemmatize(w)));
     return {
       kind: 'flag',
       tag,
-      note:
-        'no dictionary variant for ' +
-        (names.length ? `"${names.join('", "')}"` : 'the colliding lemma') +
-        ' — needs a human decision'
+      note: 'no dictionary variant for "' + missing.join('", "') + '" — needs a human decision'
     };
   }
   const suggestion = words.map((w) => {
@@ -239,9 +246,12 @@ function proposalFor(tag, tagLemmas) {
  *   deterministic.
  */
 function detectForbiddenCollisions(rows, forbiddenTags) {
-  const list = (Array.isArray(rows) ? rows : []).filter((r) => r && typeof r.query === 'string' && r.query);
+  // the tags guard first — the common empty-forbidden case must not pay
+  // the O(rows) filter just to produce [].
   const tags = (Array.isArray(forbiddenTags) ? forbiddenTags : []).filter((t) => typeof t === 'string' && t.trim());
-  if (!list.length || !tags.length) return [];
+  if (!tags.length) return [];
+  const list = (Array.isArray(rows) ? rows : []).filter((r) => r && typeof r.query === 'string' && r.query);
+  if (!list.length) return [];
   // per-row lemma sets, computed once — the rows are the big side.
   const rowLemmas = list.map((r) => new Set(tokenize(r.query).map(lemmatize)));
   const cards = [];
@@ -278,4 +288,4 @@ function detectForbiddenCollisions(rows, forbiddenTags) {
   return cards;
 }
 
-module.exports = { tokenize, lemmatize, detectForbiddenCollisions };
+module.exports = { tokenize, lemmatize, lostPositive, detectForbiddenCollisions };

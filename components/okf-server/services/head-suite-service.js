@@ -82,7 +82,7 @@ const { sidecar } = require('./ragas-sidecar-client');
 // #2334 WI-3 — the deterministic forbidden-collision detector (pure; no
 // LLM, no DB): token/lemma overlap between a repo's forbidden tags and
 // its queries, with the run's measured forbidden_cosine as evidence.
-const { detectForbiddenCollisions } = require('./forbidden-collision-detector');
+const { detectForbiddenCollisions, lostPositive } = require('./forbidden-collision-detector');
 
 const HEAD_TEST_RUNS_COLLECTION = 'okf_head_test_runs';
 // Story 1-8f — per-class generation ceilings ("any number of tests for any
@@ -3209,43 +3209,36 @@ function advisoryCosine(a, b) {
 async function forbiddenCollisionCards(repoId, opts = {}) {
   const db = await dbService.getConnection();
   await ensureCollection(db);
-  // #2334 fix round (code-review high): the family's getById pre-flight —
-  // an unknown repo is REPO_NOT_FOUND 404, never a 200 empty card list;
-  // the caller's authz rides the read (like every sibling).
-  const repo = await repositoryService.getById(repoId, { authz: opts.authz });
-  if (!repo) {
-    const e = new Error(`repository ${repoId} not found`);
-    e.code = 'REPO_NOT_FOUND';
+  // #2334 — the family pre-flight: getById THROWS the canonical
+  // REPO_NOT_FOUND 404 for missing/soft-deleted/out-of-authz repos (no
+  // null path exists), and the caller's authz rides the read like every
+  // sibling.
+  await repositoryService.getById(repoId, { authz: opts.authz });
+  // #2334 /simplify (efficiency) — the run query and the frontmatter read
+  // are independent; they ride one Promise.all.
+  const runRows = opts.runKey
+    ? (
+        await db.query(
+          'FOR r IN okf_head_test_runs FILTER r._key == @rk && r.kind == "run" /* collision-named-run */ RETURN r',
+          { rk: opts.runKey }
+        )
+      ).all()
+    : (
+        await db.query(
+          'FOR r IN okf_head_test_runs FILTER r.repo_id == @k && r.kind == "run" /* collision-latest-run */ ' +
+            'SORT r.created_at DESC LIMIT 1 RETURN r',
+          { k: repoId }
+        )
+      ).all();
+  const [rows, fm] = await Promise.all([runRows, frontmatterService.readFrontmatterFromRepoDoc(repoId)]);
+  const run = rows[0];
+  if (opts.runKey && (!run || run.repo_id !== repoId)) {
+    // A key from another repo is "not found", not 403 (anti-enumeration).
+    const e = new Error(`run ${opts.runKey} not found`);
+    e.code = 'RUN_NOT_FOUND';
     e.status = 404;
     throw e;
   }
-  let run;
-  if (opts.runKey) {
-    const named = await (
-      await db.query(
-        'FOR r IN okf_head_test_runs FILTER r._key == @rk && r.kind == "run" /* collision-named-run */ ' +
-          'SORT r.created_at DESC LIMIT 1 RETURN r',
-        { rk: opts.runKey }
-      )
-    ).all();
-    run = named[0];
-    if (!run || run.repo_id !== repoId) {
-      const e = new Error(`run ${opts.runKey} not found`);
-      e.code = 'RUN_NOT_FOUND';
-      e.status = 404;
-      throw e;
-    }
-  } else {
-    const latest = await (
-      await db.query(
-        'FOR r IN okf_head_test_runs FILTER r.repo_id == @k && r.kind == "run" /* collision-latest-run */ ' +
-          'SORT r.created_at DESC LIMIT 1 RETURN r',
-        { k: repoId }
-      )
-    ).all();
-    run = latest[0];
-  }
-  const fm = await frontmatterService.readFrontmatterFromRepoDoc(repoId);
   const forbidden = (fm && Array.isArray(fm.forbidden) && fm.forbidden) || [];
   if (!run) {
     return {
@@ -3281,7 +3274,6 @@ async function forbiddenCollisionCards(repoId, opts = {}) {
     forbidden_count: forbidden.length
   };
 }
-
 async function explainSuiteFailures(repoId, suiteKey, opts = {}) {
   return withSpan('okf.headsuite.explain_failures', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
@@ -3305,18 +3297,10 @@ async function explainSuiteFailures(repoId, suiteKey, opts = {}) {
     // Story 1-8d — the loop must see BOTH failure kinds. Killed positives
     // are the over-suppression signature: aggregate their veto attribution
     // so the advice is tag REMOVAL (one-click in the Lab), not addition.
-    const positiveKills = (run.payload.results || []).filter(
-      (q) =>
-        q &&
-        q.kind === 'positive' &&
-        !q.error &&
-        // #2303: a positive is LOST when the under-test did not win it —
-        // gate-era rows carry under_test_wins_head; legacy rows (the field
-        // absent) are lost when the gate did not claim them. A claimed row
-        // the gate let through and a rival outranked is lost too — that is
-        // the steal the old head_claimed-only filter never saw.
-        (q.under_test_wins_head === false || (q.under_test_wins_head === undefined && q.head_claimed !== true))
-    );
+    // #2334 /simplify — ONE #2303 lost-positive predicate: the detector
+    // module owns it (the cards and this accounting must agree on what
+    // "lost" means), the filter just calls it.
+    const positiveKills = (run.payload.results || []).filter((q) => q && lostPositive(q));
     const vetoCounts = {};
     const marginKilled = [];
     // #2303 — every lost positive is CLASSIFIED before any advice: a steal

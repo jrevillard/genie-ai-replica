@@ -122,3 +122,31 @@ lint fix:
 Re-verified: detector 16/16, head-suite-service 132/132, surface 100/100;
 full okf-server 2811/2811 (melt exclusion unchanged, environmental); coverage
 89.25/76.72/90.48/90.68 — above baseline; prettier clean.
+
+## /simplify round (2026-12-03 — 4 angles, 8 applied, 1 skipped)
+
+Applied (behavior-preserving, suites re-verified green after every step):
+- ONE `splitWords` primitive — tokenize and proposalFor shared a
+  hand-copied fold/split/strip pipeline whose drift already bit once (fix
+  round #4); the invariant now holds by construction.
+- ONE `lostPositive` predicate — the detector module OWNS the #2303
+  lost-positive rule and explainSuiteFailures's positiveKills filter calls
+  it; the cards and the failure classification can no longer disagree on
+  what "lost" means.
+- The family's bare `getById(repoId, { authz })` pre-flight — reuse
+  verified getById THROWS the canonical REPO_NOT_FOUND 404 and never
+  resolves null, so the added null-guard was a dead branch kept green by a
+  mock; the ghost test now mocks the throw itself.
+- `Promise.all` for the independent run-query + frontmatter read (one
+  round-trip of latency per card request); dead `SORT/LIMIT` off the
+  named-run query (a key equality matches at most one doc); the dead
+  fallback arm in proposalFor's flag branch dropped (proof: a minted card
+  guarantees every tag lemma traces to a word); the tags guard runs before
+  the O(rows) filter; the duplicated 'los' stopword removed; the two test
+  seed builders delegate to ONE makeRunDoc.
+
+Skipped (out-of-diff, deferred to WI-1): extracting latestRun/loadRunDoc
+helpers — the consolidation touches three PRE-EXISTING call sites
+(loadRivalLatestPositives, beginRecommendTagSet, the advisor list); WI-1
+adds steal-matrix queries of the same shape and consolidates the trio
+there.

@@ -3239,17 +3239,20 @@ describe('#2322: exportSuiteXlsx + importSuiteXlsx', () => {
 
 // ---------- #2334 WI-3: the forbidden-collision cards ride the explain ----
 
+// #2334 /simplify — ONE run-doc builder for both WI-3 describes.
+function makeRunDoc(key, results, extra = {}) {
+  return {
+    _key: key,
+    repo_id: 'me',
+    kind: 'run',
+    suite_key: 's1',
+    created_at: '2026-12-03T00:00:00.000Z',
+    payload: { results, ...extra }
+  };
+}
+
 describe('explainSuiteFailures (#2334 WI-3 — forbidden_collision_cards)', () => {
-  function seedWi3Run(results, key = 'wi3r1') {
-    return {
-      _key: key,
-      repo_id: 'me',
-      kind: 'run',
-      suite_key: 's1',
-      created_at: '2026-12-03T00:00:00.000Z',
-      payload: { results, summary: { pass_rate: 0.75 } }
-    };
-  }
+  const seedWi3Run = (results, key = 'wi3r1') => makeRunDoc(key, results, { summary: { pass_rate: 0.75 } });
   const WI3_ROWS = [
     {
       query: 'Nutrition guidelines for school meals',
@@ -3343,16 +3346,7 @@ describe('explainSuiteFailures (#2334 WI-3 — forbidden_collision_cards)', () =
 // ---------- #2334 WI-3: the standalone forbidden-collision repo card -------
 
 describe('forbiddenCollisionCards (#2334 WI-3 — the standalone repo card)', () => {
-  function seedCardRun(key, results) {
-    return {
-      _key: key,
-      repo_id: 'me',
-      kind: 'run',
-      suite_key: 's1',
-      created_at: '2026-12-03T00:00:00.000Z',
-      payload: { results }
-    };
-  }
+  const seedCardRun = (key, results) => makeRunDoc(key, results);
 
   it('latest run: cards computed with measured cosines + forbidden count', async () => {
     __mockDb.query.mockImplementation(async (aql) => {
@@ -3439,7 +3433,9 @@ describe('forbiddenCollisionCards (#2334 WI-3 — the standalone repo card)', ()
 
 describe('forbiddenCollisionCards (#2334 fix round — the repo pre-flight)', () => {
   it('a nonexistent repo is REPO_NOT_FOUND 404 — never a 200 empty card list', async () => {
-    repositoryService.getById.mockResolvedValue(null);
+    repositoryService.getById.mockRejectedValue(
+      Object.assign(new Error('Repository ghost not found'), { code: 'REPO_NOT_FOUND', status: 404 })
+    );
     await expect(svc.forbiddenCollisionCards('ghost', {})).rejects.toMatchObject({
       code: 'REPO_NOT_FOUND',
       status: 404

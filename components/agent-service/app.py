@@ -29,6 +29,7 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from functools import partial
+from pathlib import Path
 from typing import Literal
 
 import fastapi
@@ -48,6 +49,7 @@ from agent.orchestrator import (
 )
 from agent.registry import ToolDefinition
 from agent.runtimes import runtime_factory_from_env
+from agent.skills import SkillToolSource
 from agent.sources import (
     DocumentToolSource,
     McpToolBinding,
@@ -63,6 +65,7 @@ from capabilities.contract import CallerContext
 from lane import AdmissionLane
 from noagent.config import NoAgentConfig, tolerant_flag
 from noagent.lane import LaneConfigError
+from skills_catalog import load_skills, skills_catalogue_text
 from tool_catalog import DeclaredSource, build_tool_source_factory, load_catalog, read_catalog_json
 from tracing import setup_tracing
 
@@ -217,6 +220,16 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
     # the loader's approval-capable declaration below both consume THIS
     # local (two reads of one predicate is the drift pattern).
     run_fs_enabled = tolerant_flag(env, "AGENT_RUN_FS_ENABLED", False)
+    # The skill layer's intent (AGENT_SKILLS_DIR, ADR agentic-012): the
+    # deployment's skill directory, read ONCE here — the bytes are image
+    # content, static for the process. An unset or empty knob, a missing
+    # directory, or a directory whose every skill failed the host reader
+    # declares NO source (the ADR's empty-catalogue rule: no catalogue and
+    # no tool). The catalogue text rides the activation tool's description
+    # (tier 1); the served skills join the core's source (tier 2/3).
+    skills_dir = str(env.get("AGENT_SKILLS_DIR", "")).strip()
+    deployed_skills = load_skills(Path(skills_dir)) if skills_dir else ()
+    skill_catalogue = skills_catalogue_text(deployed_skills)
 
     def port_factory(context: CallerContext, bearer: str | None):
         # Per request: one executor binds ONE trusted context to the
@@ -265,6 +278,14 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
                     source_id=RunFilesystemToolSource.source_id,
                     served_tool_names=RunFilesystemToolSource.served_tool_names,
                     build=RunFilesystemToolSource.from_bundle,
+                ),
+            )
+        if deployed_skills:
+            sources = sources + (
+                DeclaredSource(
+                    source_id=SkillToolSource.source_id,
+                    served_tool_names=SkillToolSource.served_tool_names,
+                    build=partial(SkillToolSource.from_bundle, skills=deployed_skills, catalogue_text=skill_catalogue),
                 ),
             )
         return sources

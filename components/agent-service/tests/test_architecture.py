@@ -155,13 +155,17 @@ TELEMETRY_SDK = "opentelemetry"
 # list above names the ones it may NOT import; a library in neither list is
 # a leak the ratchet would not see — this whitelist is what makes the hole
 # visible.
-CORE_ALLOWED_LIBRARIES = ("anyio", "fastapi", "langdetect", "pydantic")
+# langchain_core + deepagents = the deep-agents runtime driver (the ONE
+# core module that adapts the second external harness; every other module
+# stays harness-free).
+CORE_ALLOWED_LIBRARIES = ("anyio", "fastapi", "langdetect", "pydantic", "langchain_core", "deepagents")
 
 # The standard-library modules a core module imports today. The list is
 # explicit: the standard library is a closed set for the pinned Python
 # (3.11), and naming it is what makes a NEW import (smtplib, ftplib, a
 # socket's own module) visible instead of invisible.
 CORE_ALLOWED_STDLIB = (
+    "__future__",
     "asyncio",
     "collections",
     "contextlib",

@@ -70,6 +70,15 @@ class ToolDispatcher:
         self._emitter = emitter
         self._verifier = verifier
 
+    def approval_required(self, name: str) -> bool:
+        """The registry's static approval fact for one tool — the question
+        a driver that lets the HARNESS execute tools must ask before
+        declaring the harness's own pause surface (deep-agents'
+        ``interrupt_on`` stops the graph BEFORE the tool runs, so the
+        driver must know in advance which tools the dispatcher would
+        pause)."""
+        return self._registry.approval_required(name)
+
     async def dispatch(self, request: ToolCallRequest) -> dict:
         """One tool call: budget and token checks, lifecycle events, registry dispatch.
 

@@ -13,10 +13,13 @@
 # tests/test_architecture.py. networkx is its one requirement, pinned to the
 # last line that accepts Python 3.11 (3.7 requires 3.12). pytest-timeout
 # turns a wedged test (an await that never returns) into one failed test
-# instead of a hung CI job.
+# instead of a hung CI job. deepagents is the S7 second harness's test tree —
+# the contract suite drives the deep-agents driver through the port; the
+# runtime tree never carries it (the variant image ships its own extra).
 
 -r requirements.txt
 
+deepagents==0.7.44
 httpx==0.28.1
 networkx==3.6.1
 pytest==9.1.1

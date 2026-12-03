@@ -16,11 +16,30 @@ from agent.runtimes import RUNTIME_REGISTRY, runtime_factory_from_env
 
 
 def test_the_registry_serves_the_custom_loop_by_default():
-    """The shipped registry carries exactly the shipped runtime — the s05
+    """The shipped registry carries exactly the shipped runtimes — the s05
     pipeline probe asserts the same identity, so a new entry lands only
     with an adapter that satisfies the port."""
-    assert list(RUNTIME_REGISTRY) == ["custom-minimal-loop"]
+    assert list(RUNTIME_REGISTRY) == ["custom-minimal-loop", "deep-agents"]
     assert RUNTIME_REGISTRY["custom-minimal-loop"] is default_runtime_factory
+
+
+def test_the_deep_agents_factory_imports_lazily():
+    """The heavy harness deps (langchain, deepagents) load only when the
+    factory is INVOKED — resolving the id imports nothing, so an
+    environment that never runs the driver never pays for the imports and
+    the default runtime boots without them installed."""
+    import sys
+
+    saved = {
+        name: sys.modules.pop(name)
+        for name in list(sys.modules)
+        if name == "agent.deep_agents_driver" or name.startswith(("deepagents", "langchain"))
+    }
+    try:
+        runtime_factory_from_env({"AGENT_RUNTIME_ID": "deep-agents"})
+        assert "agent.deep_agents_driver" not in sys.modules
+    finally:
+        sys.modules.update(saved)
 
 
 def test_unset_env_selects_the_custom_loop():

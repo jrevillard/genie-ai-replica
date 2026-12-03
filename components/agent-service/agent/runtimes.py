@@ -36,8 +36,22 @@ from .runtime import RuntimeDriver
 
 DEFAULT_RUNTIME_ID = "custom-minimal-loop"
 
+DEEP_AGENTS_RUNTIME_ID = "deep-agents"
+
+
+def deep_agents_runtime_factory() -> RuntimeDriver:
+    """The deep-agents driver, imported lazily: its langchain/deep-agents
+    imports are heavy and optional — an environment that never selects
+    this id never pays for them, and one that does gets the honest
+    ImportError at selection time."""
+    from .deep_agents_driver import DeepAgentsLoop
+
+    return DeepAgentsLoop()
+
+
 RUNTIME_REGISTRY: dict[str, Callable[[], RuntimeDriver]] = {
     DEFAULT_RUNTIME_ID: default_runtime_factory,
+    DEEP_AGENTS_RUNTIME_ID: deep_agents_runtime_factory,
 }
 
 

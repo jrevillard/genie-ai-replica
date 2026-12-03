@@ -50,7 +50,7 @@ from capabilities.model import ModelTurn, ToolCallRequest
 
 from ..dispatcher import dispatch_measured
 from ..loop import AgentLoop
-from ..registry import ApprovalRequired
+from ..registry import ApprovalRequired, UnregisteredToolError
 from ..runtime import OUTCOME_ERROR, RunInputs
 
 
@@ -82,8 +82,9 @@ class _CoreBoundedModel(Model):
         instruction_parts = model_request_parameters.instruction_parts or []
         for part in instruction_parts:
             core_messages.append({"role": "system", "content": str(part.content)})
+        registered = {tool["function"]["name"] for tool in inputs.tools}
         for message in messages:
-            translated = _to_core_message(message)
+            translated = _to_core_message(message, registered)
             if isinstance(translated, list):
                 core_messages.extend(translated)
             else:
@@ -109,8 +110,19 @@ class _CoreBoundedModel(Model):
         return _to_model_response(turn, model_request_parameters)
 
 
-def _to_core_message(message: ModelMessage) -> dict:
-    """One pydantic-ai history entry → the core's OpenAI-shape message."""
+def _to_core_message(message: ModelMessage, registered: set[str]) -> dict:
+    """One pydantic-ai history entry → the core's OpenAI-shape message.
+
+    A tool result for a tool the registry does NOT carry is the harness's
+    own refusal of a name the model hallucinated: pydantic-ai's toolset
+    holds the registered tools only, so an unknown name never reaches the
+    adapter — the harness answers the model with a retryable tool result
+    instead. The PORT owns that refusal, so the driver maps it back to the
+    core's own exception, at the boundary, before the model sees it: the
+    refusal ends the run the way it ends it for every other runtime
+    (``UnregisteredToolError`` out of the run), and the model is never
+    handed a message it could talk its way past.
+    """
     parts = getattr(message, "parts", [])
     system_texts = [p.content for p in parts if isinstance(p, SystemPromptPart)]
     user_texts = [p.content for p in parts if isinstance(p, UserPromptPart)]
@@ -120,6 +132,9 @@ def _to_core_message(message: ModelMessage) -> dict:
     if system_texts:
         return {"role": "system", "content": "\n\n".join(str(c) for c in system_texts)}
     if tool_returns:
+        for part in tool_returns:
+            if part.tool_name not in registered:
+                raise UnregisteredToolError(part.tool_name)
         # One OpenAI tool message PER return part — the reference loop
         # emits one per dispatched call.
         return [

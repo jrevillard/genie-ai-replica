@@ -20,7 +20,7 @@ from agent.cancellation import CancellationToken
 from agent.dispatcher import ToolDispatcher
 from agent.events import EventEmitter
 from agent.loop import AgentLoop
-from agent.registry import ApprovalRequired, ToolRegistry
+from agent.registry import ApprovalRequired, ToolRegistry, UnregisteredToolError
 from agent.runtime import (
     BoundedModelClient,
     RunInputs,
@@ -89,6 +89,29 @@ def _inputs(model_turns, executor):
         executor,
         scripted,
     )
+
+
+def test_a_hallucinated_tool_name_is_refused_at_the_port_boundary():
+    """The port owns the refusal of an unregistered name.
+
+    pydantic-ai's toolset carries the REGISTERED tools only, so a name the
+    model hallucinates never reaches the adapter: the harness answers the
+    model with a retryable tool result — a message the model could talk its
+    way past (only the budget would end it). The driver maps that back to
+    the core's own exception at the boundary, BEFORE the model sees it: the
+    run ends with the refusal, no tool result answers the model, and the
+    tool never ran."""
+    executor = _EchoExecutor()
+    inputs, _monitor, _token, _executor, scripted = _inputs(
+        [ModelTurn(tool_calls=(ToolCallRequest(call_id="call-1", name="task", arguments={}),))],
+        executor,
+    )
+    with pytest.raises(UnregisteredToolError):
+        asyncio.run(PydanticAiLoop().run(inputs))
+    # The model was asked ONCE: the refusal never became a message the
+    # model could answer around.
+    assert len(scripted.requests) == 1
+    assert executor.calls == []
 
 
 def test_the_runtime_id_is_the_one_the_registry_serves():

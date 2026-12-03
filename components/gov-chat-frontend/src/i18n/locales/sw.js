@@ -3533,6 +3533,7 @@ export default {
           'Inarejesha picha ya frontmatter iliyohifadhiwa wakati huu, kisha inatoa Rebuild & re-run. Kufuta ya mzunguko — kila hifadhi inapigwa picha upande wa server.',
         addAll:
           'Inaongeza lebo zote zilizopendekezwa zilizoidhinishwa na guardrail kwenye orodha ya makatazwa kwa hifadhi moja. Mapendekezo yaliyokataliwa yanaendelea kuonekana chini na sababu zao.',
+        rivalApply: 'Bofya moja linaongeza tag hii iliyokatazwa kwenye orodha ya hifadhi ya mdhibiti.',
         rebuildRerun:
           'Hujenga upya kichwa kutoka lebo zilizohifadhiwa (miito moja ya embed kwa kila shamba la lebo) na kuendesha tena swalileile. Hii ni bofya la mwisho la mzunguko wa urekebishaji — uamuzi baada yake unaonyesha lebo mpya.',
         rebuildRerunSuite:
@@ -3837,6 +3838,12 @@ export default {
         addAll: 'Ongeza zote',
         rebuildRerun: 'Jenga upya kichwa & endesha tena mtihani',
         positiveFailuresTitle: 'Kwa nini chanya zimeacha kupita',
+        classification:
+          'Positive zilizopotea: {steal} ziliba na mdhibiti, {veto} zilikataliwa na v tags vyenyewe, {margin} zilifufuliwa na margin, {nowin} hakuna mdaai.',
+        pairAdviceTitle: 'Positive ziliba — zimetungwa kwa ajili za zinarudishwa',
+        pairRecovers: 'Kurekebisha jozi hii inarudisha {n} kati ya {m} positive zilizopotea',
+        sharpeningTitle: 'Kunoa kwa kuongeza — tags za claim na maneno ya head kwa hifadhi hii',
+        sharpeningRejected: 'Imechujwa — neno halipasi kuficha positive za hifadhi hii wala kuiba za mdhibiti.',
         positiveFailures:
           '{n} jaribio chanya vimezuiwa katika uendeshaji huu — lebo zilizozuiwa zinalingana zaidi na wigo wa hifadhi.',
         vetoedBy: 'Imezuiwa na',

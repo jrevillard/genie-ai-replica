@@ -1371,8 +1371,138 @@
                 />
               </div>
             </div>
+            <!-- #2303: the Advisor names the thief — the four-way
+                 accounting of the lost positives, the ranked steal pairs
+                 (the dominant rival's proposals are ONE-CLICK applicable
+                 to THAT rival's forbidden list), and the additive
+                 sharpening terms. -->
+            <div v-if="failureClassification" class="okf-headtest__classification">
+              <p class="okf-headtest__teach-text okf-headtest__empty">
+                {{
+                  translate(
+                    'okf.testingLab.suites.classification',
+                    'Lost positives: {steal} stolen by a rival, {veto} vetoed by own tags, {margin} margin-killed, {nowin} unclaimed.'
+                  )
+                    .replace('{steal}', String(failureClassification.steal))
+                    .replace('{veto}', String(failureClassification.veto_kill))
+                    .replace('{margin}', String(failureClassification.margin_kill))
+                    .replace('{nowin}', String(failureClassification.no_winner))
+                }}
+              </p>
+            </div>
+            <div v-if="pairAdvice.length" class="okf-headtest__pairs">
+              <p class="okf-headtest__teach-text okf-headtest__empty">
+                {{
+                  translate(
+                    'okf.testingLab.suites.pairAdviceTitle',
+                    'Stolen positives — ranked by recoverable failures'
+                  )
+                }}
+              </p>
+              <div v-for="pair in pairAdvice" :key="'pair-' + pair.by_repo" class="okf-headtest__pair">
+                <p class="okf-headtest__teach-text">
+                  {{
+                    translate(
+                      'okf.testingLab.suites.pairRecovers',
+                      'Fixing this pair recovers {n} of {m} lost positives'
+                    )
+                      .replace('{n}', String(pair.recoverable))
+                      .replace('{m}', String(classificationStealTotal))
+                  }}
+                  — {{ pair.by_name || pair.by_repo }}
+                  <span v-if="!pair.in_carrier">{{ pair.note }}</span>
+                </p>
+                <div v-if="pair.proposed_tags && pair.proposed_tags.length" class="okf-headtest__chips">
+                  <DsTag
+                    v-for="t in pair.proposed_tags"
+                    :key="'rival-' + pair.by_repo + '-' + t"
+                    :variant="isRivalTaught(pair.by_repo, t) ? 'success' : 'accent'"
+                    class="okf-headtest__rival-chip"
+                    role="button"
+                    :title="
+                      translate(
+                        'okf.testingLab.tips.rivalApply',
+                        'One click adds this forbidden tag to the rival repository’s forbidden list.'
+                      )
+                    "
+                    @click="onTeachRivalTag(t, pair)"
+                  >
+                    {{ isRivalTaught(pair.by_repo, t) ? '✓' : '+' }} {{ t }}
+                  </DsTag>
+                </div>
+                <div v-if="pair.rejected && pair.rejected.length" class="okf-headtest__chips">
+                  <DsTag
+                    v-for="r in pair.rejected"
+                    :key="'rivalrej-' + pair.by_repo + '-' + r.tag"
+                    variant="neutral"
+                    class="okf-headtest__rejected-chip"
+                    :title="r.reason"
+                  >
+                    ✕ {{ r.tag }}<span v-if="r.reason" class="okf-headtest__rejected-reason"> — {{ r.reason }}</span>
+                  </DsTag>
+                </div>
+              </div>
+            </div>
+            <div v-if="sharpening" class="okf-headtest__sharpening">
+              <p class="okf-headtest__teach-text okf-headtest__empty">
+                {{
+                  translate(
+                    'okf.testingLab.suites.sharpeningTitle',
+                    'Additive sharpening — claim tags and head terms for this repository'
+                  )
+                }}
+              </p>
+              <div v-if="sharpening.claim_tags && sharpening.claim_tags.length" class="okf-headtest__chips">
+                <DsTag
+                  v-for="t in sharpening.claim_tags"
+                  :key="'shp-' + t"
+                  variant="accent"
+                  class="okf-headtest__rejected-chip"
+                >
+                  {{ t }}
+                </DsTag>
+              </div>
+              <div v-if="sharpening.head_terms && sharpening.head_terms.length" class="okf-headtest__chips">
+                <DsTag
+                  v-for="t in sharpening.head_terms"
+                  :key="'sht-' + t"
+                  variant="accent"
+                  class="okf-headtest__rejected-chip"
+                >
+                  {{ t }}
+                </DsTag>
+              </div>
+              <div v-if="sharpening.rejected && sharpening.rejected.length" class="okf-headtest__chips">
+                <DsTag
+                  v-for="r in sharpening.rejected"
+                  :key="'shr-' + r.term"
+                  variant="neutral"
+                  class="okf-headtest__rejected-chip"
+                  :title="r.reason"
+                >
+                  ✕ {{ r.term }}<span v-if="r.reason" class="okf-headtest__rejected-reason"> — {{ r.reason }}</span>
+                </DsTag>
+              </div>
+              <p
+                v-if="sharpening.rejected && sharpening.rejected.length"
+                class="okf-headtest__teach-text okf-headtest__empty"
+              >
+                {{
+                  translate(
+                    'okf.testingLab.suites.sharpeningRejected',
+                    'Screened out — a term must neither suppress this repository’s positives nor poach the rival’s.'
+                  )
+                }}
+              </p>
+            </div>
             <p
-              v-if="!batchTags.length && !removalSuggestions.length && !batchRejected.length"
+              v-if="
+                !batchTags.length &&
+                !removalSuggestions.length &&
+                !batchRejected.length &&
+                !pairAdvice.length &&
+                !sharpening
+              "
               class="okf-headtest__teach-text okf-headtest__empty"
             >
               {{
@@ -1857,6 +1987,8 @@ export default {
       advisorExtraRemove: [],
       advisorNarrowPairs: [],
       taughtTags: [],
+      // #2303: the rival chips applied this session ('repoId:tag' keys)
+      taughtRivalTags: [],
       // 1-8d: the guarded cycle — removedTags mirrors taughtTags for the
       // removal chips; tripwire holds a positive-regression detection for
       // the last same-suite re-run (dropped count); the Revert panel's
@@ -2421,6 +2553,27 @@ export default {
      * veto_counts, margin_killed}; absent on legacy responses. */
     positiveFailures() {
       return this.batchAdvice && this.batchAdvice.positive_failures ? this.batchAdvice.positive_failures : null;
+    },
+    /** #2303: the four-way classification of the lost positives — null on
+     * legacy responses (never a crash). */
+    failureClassification() {
+      return this.batchAdvice && this.batchAdvice.failure_classification
+        ? this.batchAdvice.failure_classification
+        : null;
+    },
+    /** #2303: the ranked steal-pair advisory — every pair names the rival,
+     * the recoverable mass, its carrier state and (when minted) the
+     * guardrailed proposals. */
+    pairAdvice() {
+      return (this.batchAdvice && Array.isArray(this.batchAdvice.pair_advice) && this.batchAdvice.pair_advice) || [];
+    },
+    /** #2303: the additive sharpening block — null on legacy responses. */
+    sharpening() {
+      return this.batchAdvice && this.batchAdvice.sharpening ? this.batchAdvice.sharpening : null;
+    },
+    /** #2303: the total stolen mass the pair ranking divides by. */
+    classificationStealTotal() {
+      return this.failureClassification ? this.failureClassification.steal : 0;
     },
     /** 1-8d: the veto attribution as one line ("Vetoed by: lung-cancer ×2,
      * non-smoking ×1") — the exact tags that over-suppressed. */
@@ -2998,6 +3151,28 @@ export default {
       }
       for (const t of pending) if (!this.taughtTags.includes(t)) this.taughtTags.push(t);
       this.$emit('changed', { frontmatter: true });
+    },
+    /** #2303: ONE CLICK adds the rival-proposed tag to THAT rival's
+     * forbidden list — applyForbiddenToRepo builds the shape from the
+     * rival's own frontmatter, never from this repo's. */
+    async onTeachRivalTag(tag, pair) {
+      if (!tag || !pair || !pair.by_repo || this.isRivalTaught(pair.by_repo, tag) || this.busy !== null) return;
+      this.busy = 'advisor-apply';
+      this.error = '';
+      const t0 = Date.now();
+      const res = await this.$store.dispatch('okf/applyForbiddenToRepo', { repoId: pair.by_repo, tags: [tag] });
+      this.legTiming('rival-tag-save', t0, { rival: pair.by_repo });
+      this.busy = null;
+      if (!res || !res.ok) {
+        this.error =
+          (res && res.message) || this.translate('okf.testingLab.error.saveTag', 'Could not save the forbidden tag');
+        return;
+      }
+      this.taughtRivalTags.push(pair.by_repo + ':' + tag);
+    },
+    /** #2303: a rival chip counts as applied when clicked this session. */
+    isRivalTaught(repoId, tag) {
+      return this.taughtRivalTags.includes(repoId + ':' + tag);
     },
     /** 1-8d: the COMPREHENSIVE advisor — one call aggregates every query
      * class across the last N runs, simulates tag-set configurations

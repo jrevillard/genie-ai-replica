@@ -2006,6 +2006,7 @@ export default {
           "Restores the frontmatter snapshot saved at this timestamp, then offers Rebuild & re-run. The cycle's undo — every save is snapshotted server-side.",
         addAll:
           'Adds every guardrail-approved suggested tag to the forbidden list in one save. The rejected proposals stay visible below with their reason.',
+        rivalApply: 'One click adds this forbidden tag to the rival repository’s forbidden list.',
         rebuildRerun:
           "Rebuilds the head from the stored tags (one embed call per tag field) and re-runs the same query. This is the fix loop's last click — the verdict after it reflects the new tags.",
         rebuildRerunSuite:
@@ -2308,6 +2309,13 @@ export default {
         addAll: 'Add all',
         rebuildRerun: 'Rebuild head & re-run suite',
         positiveFailuresTitle: 'Why positives stopped passing',
+        classification:
+          'Lost positives: {steal} stolen by a rival, {veto} vetoed by own tags, {margin} margin-killed, {nowin} unclaimed.',
+        pairAdviceTitle: 'Stolen positives — ranked by recoverable failures',
+        pairRecovers: 'Fixing this pair recovers {n} of {m} lost positives',
+        sharpeningTitle: 'Additive sharpening — claim tags and head terms for this repository',
+        sharpeningRejected:
+          'Screened out — a term must neither suppress this repository’s positives nor poach the rival’s.',
         positiveFailures:
           '{n} positive test(s) were suppressed this run — the forbidden tags over-match the repository scope.',
         vetoedBy: 'Vetoed by',

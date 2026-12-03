@@ -3551,6 +3551,7 @@ export default {
           'Restaura o instantâneo de frontmatter guardado nessa marca de tempo e depois oferece Reconstruir & re-executar. O desfazer do ciclo — cada gravação é instantânea no servidor.',
         addAll:
           'Adiciona todas as etiquetas sugeridas aprovadas pela salvaguarda à lista proibida numa só gravação. As propostas rejeitadas continuam visíveis abaixo com a sua razão.',
+        rivalApply: 'Um clique adiciona esta etiqueta proibida à lista do repositório rival.',
         rebuildRerun:
           'Reconstrói a cabeça a partir das etiquetas armazenadas (uma chamada de embed por campo de etiqueta) e re-executa a mesma consulta. É o último clique do ciclo de correção — o veredicto seguinte reflete as novas etiquetas.',
         rebuildRerunSuite:
@@ -3860,6 +3861,13 @@ export default {
         addAll: 'Adicionar todas',
         rebuildRerun: 'Reconstruir cabeça e reexecutar a suíte',
         positiveFailuresTitle: 'Por que os positivos deixaram de passar',
+        classification:
+          'Positivos perdidos: {steal} roubados por um rival, {veto} vetados por etiquetas próprias, {margin} eliminados por margem, {nowin} sem reclamante.',
+        pairAdviceTitle: 'Positivos roubados — ordenados por falhas recuperáveis',
+        pairRecovers: 'Corrigir este par recupera {n} de {m} positivos perdidos',
+        sharpeningTitle: 'Afiar aditivo — etiquetas de claim e termos de head para este repositório',
+        sharpeningRejected:
+          'Excluído — um termo não deve suprimir os positivos deste repositório nem roubar os do rival.',
         positiveFailures:
           '{n} teste(s) positivo(s) foram suprimidos nesta execução — as tags proibidas excedem o escopo do repositório.',
         vetoedBy: 'Vetado por',

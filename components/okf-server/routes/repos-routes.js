@@ -223,11 +223,7 @@ router.get(
 // GET .../runs/:run_key already serves, aggregated. NO rival content is
 // bundled here (the drawer fetches rival frontmatter through the rival's
 // own read path).
-router.get(
-  '/:repo_id/routing-steal-matrix',
-  requireRepoScope('repo_id', 'read'),
-  ctrl.stealMatrix
-);
+router.get('/:repo_id/routing-steal-matrix', requireRepoScope('repo_id', 'read'), ctrl.stealMatrix);
 router.post(
   '/:repo_id/routing-testsuite/:suite_key/queries',
   requireRepoScope('repo_id', 'admin'),

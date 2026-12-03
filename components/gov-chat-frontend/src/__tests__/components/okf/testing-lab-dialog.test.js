@@ -2356,6 +2356,9 @@ describe('the advisorApply tip hides with its Apply button (David, 2026-12-03)',
     expect(w.text()).not.toContain('Apply changes & rebuild & re-run suite'); // the button is gone
     expect(w.text()).not.toContain(APPLY_TIP); // the tip must not stray
     w.unmount();
+  });
+});
+
 describe('#2322 — the suites xlsx controls', () => {
   const SUITE = {
     _key: 's1',

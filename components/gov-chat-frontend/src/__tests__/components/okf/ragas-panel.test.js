@@ -2407,6 +2407,9 @@ describe('tips hide/show with their controls (David, 2026-12-03 — the stop tip
     await w.vm.$nextTick();
     expect(w.text()).toContain('Stops the running benchmark');
     await w.unmount();
+  });
+});
+
 describe('#2322 — the template download (RAGAS tab)', () => {
   let oldCreate;
   let oldRevoke;

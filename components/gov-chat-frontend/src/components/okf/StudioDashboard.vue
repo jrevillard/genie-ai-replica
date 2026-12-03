@@ -222,6 +222,7 @@
               {{ translate('okf.dashboard.card.testingLab', 'Testing Lab') }}
             </DsButton>
             <DsInfoTip
+              v-if="r.lifecycle_state === 'publish' && !isImporting(r) && !isDraining(r)"
               :text="
                 translate(
                   'okf.dashboard.tipTestingLab',

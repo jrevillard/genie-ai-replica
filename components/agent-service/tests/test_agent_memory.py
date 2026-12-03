@@ -374,24 +374,22 @@ def test_a_store_write_failure_does_not_fail_the_run(tmp_path):
 
 
 def test_the_drain_terminates_when_a_persist_is_already_done(tmp_path):
-    # The snapshot can hold a persist that ALREADY completed: its removal
-    # from the pending set is a DEFERRED callback, so the task is still
-    # there when the drain reads it — and a gather over already-completed
-    # tasks resolves WITHOUT yielding. The drain must therefore remove
-    # what it joined itself, or it spins on a pending set it never
-    # shrinks (the per-test timeout catches the wedge).
-    store = FakeMemoryStore([_episode()])
+    # The drain's snapshot can hold a persist that ALREADY completed: its
+    # removal from the pending set rides a DEFERRED callback, so the task
+    # can still be there when the drain reads it. This pin plants one
+    # directly — completed, with no removal callback of its own — so the
+    # invariant is interpreter-independent: nothing but the drain's own
+    # removal can empty the set, and a drain that relied on the callbacks
+    # would spin on it forever (the per-test timeout catches the wedge).
     model = ScriptedLoopModel(_ANSWER_SCRIPT)
-    orchestrator = _memory_orchestrator(model, store=store, lane_dir=tmp_path)
+    orchestrator = _memory_orchestrator(model, store=None, lane_dir=tmp_path)
 
     async def _drive():
-        await orchestrator.run(_request(), sink=lambda _event: None)
-        # One tick: the persist completes, and its removal callback is
-        # queued but not yet run — the task is still in the pending set.
-        await asyncio.sleep(0)
-        assert orchestrator._memory_persists
-        assert all(task.done() for task in orchestrator._memory_persists)
+        done = asyncio.create_task(asyncio.sleep(0))
+        await done
+        orchestrator._memory_persists.add(done)
         await orchestrator.drain_memory_persists()
+        assert not orchestrator._memory_persists
 
     asyncio.run(_drive())
 

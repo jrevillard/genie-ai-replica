@@ -1095,8 +1095,9 @@ class RequestOrchestrator:
                 return
             await asyncio.gather(*pending, return_exceptions=True)
             # The drain removes what it joined. A task's own removal
-            # callback is DEFERRED (call_soon), and a gather over
-            # already-completed tasks resolves WITHOUT yielding — so a
+            # callback is DEFERRED (call_soon), and CPython 3.12 added an
+            # eager-completion fast path to asyncio.gather: a gather over
+            # already-completed tasks can resolve WITHOUT yielding — so a
             # drain that relied on that callback would spin on a pending
             # set it never shrinks.
             for task in pending:

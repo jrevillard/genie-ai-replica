@@ -4,8 +4,9 @@
 
 The public surface of the contract — the types the agent loop and the corpus
 adapters exchange — plus its enforcement point. `contract` holds the
-semantics and the reasoning; `executor` enforces the caller context; the
-`adapters` reach the corpus.
+semantics and the reasoning, and the shared rules both the core and the
+adapters read (the budget's deadline, the caller's authorized identities);
+`executor` enforces the caller context; the `adapters` reach the corpus.
 """
 
 from .contract import (
@@ -14,6 +15,7 @@ from .contract import (
     OPERATION_SPECS,
     OUTCOME_POLICIES,
     AuthorizationError,
+    AuthorizedIdentities,
     AuthorizedRepo,
     CallerContext,
     CapabilityError,
@@ -54,6 +56,7 @@ __all__ = [
     "OPERATION_SPECS",
     "OUTCOME_POLICIES",
     "AuthorizedExecutor",
+    "AuthorizedIdentities",
     "AuthorizedRepo",
     "AuthorizationError",
     "CallerContext",

@@ -42,6 +42,13 @@ The contract *declares* these obligations; the executor *enforces* them. The
 re-validation of every target against the authorized set, and the refusal of a
 target that is outside it, belong to the authorization executor — a contract
 type cannot enforce them, and this module says so rather than pretending.
+
+The two shared rules are the exception, and they are exceptions by design:
+the deadline (``run_within_deadline``) and the authorized identities
+(``CallerContext.authorized_identities``) are read from the core AND from
+the adapters, so they live in the port both reach. Neither enforces a
+caller's rights — the deadline's carrier stays with the caller, and the
+identities are readings, not decisions.
 """
 
 import asyncio
@@ -561,9 +568,11 @@ async def run_within_deadline(work: Callable[[], Awaitable[_T]], budget: Operati
     """Run one operation under the budget's deadline — the ONE owner of it.
 
     The DEADLINE is this function's whole job: the budget's ``timeout_ms``,
-    applied as ``asyncio.timeout``. Every operation that runs under a
-    budget runs it through here, so the derivation of the deadline cannot
-    drift between the executor and the adapters.
+    applied as ``asyncio.timeout``. The executor and the memory adapter run
+    their leg through here, so the derivation of the deadline cannot drift
+    between them. (The search capability derives the same deadline on its
+    own: its query path is frozen to the recorded query-path contract, and
+    the two mechanisms are not interchangeable.)
 
     The CARRIER of a breach is the CALLER's, and that is deliberate: the
     executor maps it to ``TransientError`` (a document operation that ran

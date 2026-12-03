@@ -373,6 +373,52 @@ def test_a_store_write_failure_does_not_fail_the_run(tmp_path):
     assert store.written == []
 
 
+def test_the_drain_joins_a_persist_scheduled_while_it_runs(tmp_path):
+    # The drain re-reads the pending set after each round: a persist
+    # scheduled while the drain is already waiting is joined too, not left
+    # to die with the loop. The FIRST write is gated, so the second run
+    # completes — and schedules its persist — after the drain's snapshot.
+    store = FakeMemoryStore()
+    real_write = store.write
+    gates: list[asyncio.Event] = []
+    written: list[str] = []
+    calls = 0
+
+    async def gated_write(items, budget):
+        nonlocal calls
+        mine = calls
+        calls += 1
+        await gates[mine].wait()
+        written.append("write")
+        return await real_write(items, budget)
+
+    model = ScriptedLoopModel(_ANSWER_SCRIPT + _ANSWER_SCRIPT)
+    orchestrator = _memory_orchestrator(model, store=store, lane_dir=tmp_path)
+
+    async def _drive():
+        gates.extend([asyncio.Event(), asyncio.Event()])
+        store.write = gated_write
+        await orchestrator.run(_request(), sink=lambda _event: None)
+        drain = asyncio.create_task(orchestrator.drain_memory_persists())
+        # The drain takes its snapshot here — the first persist is the
+        # only one it can see.
+        await asyncio.sleep(0)
+        # The second run finishes while the drain waits on the first
+        # persist: its persist is scheduled AFTER that snapshot.
+        await orchestrator.run(_request(), sink=lambda _event: None)
+        gates[0].set()
+        await asyncio.sleep(0.05)
+        # The drain is still waiting: the second persist is not joined
+        # yet, and a drain that had returned would have left it to the
+        # loop.
+        assert not drain.done()
+        gates[1].set()
+        await drain
+
+    asyncio.run(_drive())
+    assert len(written) == 2
+
+
 def test_a_slow_store_write_does_not_hold_the_answer_open(tmp_path):
     # The memory_timeout_ms contract, on the write leg: the persist is
     # SCHEDULED, not awaited — the run's usage record returns while the

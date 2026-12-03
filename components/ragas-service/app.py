@@ -433,6 +433,20 @@ async def export_suite(req: ExportSuiteRequest):
     )
 
 
+@app.post("/xlsx/template")
+async def suite_template():
+    try:
+        data = xlsx_io.write_template_workbook()
+    except Exception as e:  # noqa: BLE001
+        logger.exception("template failed")
+        raise HTTPException(status_code=500, detail=f"template failed: {e}") from e
+    return Response(
+        content=data,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="suite-template.xlsx"'},
+    )
+
+
 @app.post("/xlsx/import-suite")
 async def import_suite(request: Request):
     body = await request.body()

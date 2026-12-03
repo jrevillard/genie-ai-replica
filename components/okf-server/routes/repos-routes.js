@@ -129,6 +129,23 @@ router.post('/:repo_id/frontmatter/revert', requireRepoScope('repo_id', 'admin')
 // free-text queries join a suite via POST .../:suite_key/queries. The
 // runs listing is read-scope (analytics history across tag cycles) and
 // MUST stay above any /:suite_key route so 'runs' is never parsed as a key.
+// #2322 — the suite xlsx (ONE layout, both tabs): the template + import are
+// LITERAL segments above /:suite_key (never parsed as a key, same rule as
+// 'runs'); the template is read-scope on BOTH tabs, the import is admin +
+// raw-body exactly like its ragas sibling, and the per-suite export hangs
+// off the key (different depth — no shadowing).
+router.get('/:repo_id/routing-testsuite/template', requireRepoScope('repo_id', 'read'), ctrl.exportSuiteTemplate);
+router.post(
+  '/:repo_id/routing-testsuite/import',
+  requireRepoScope('repo_id', 'admin'),
+  express.raw({ type: '*/*', limit: '20mb' }),
+  ctrl.importTestSuiteXlsx
+);
+router.get(
+  '/:repo_id/routing-testsuite/:suite_key/export',
+  requireRepoScope('repo_id', 'read'),
+  ctrl.exportTestSuiteXlsx
+);
 router.get('/:repo_id/routing-testsuite/runs', requireRepoScope('repo_id', 'read'), ctrl.listTestSuiteRuns);
 // Story 1-8f — load ONE saved suite (full rows) back into the Lab; edit
 // its rows in place (kind flips + removes). GET is read-scope (same as
@@ -206,6 +223,9 @@ router.post(
 // body (express.raw overrides the global JSON parser for that one route;
 // 20 MiB bounds a MAX_ENTRIES workbook generously). Sidecar absence maps
 // to 503 RAGAS_UNAVAILABLE — honest degradation, never a hang.
+// #2322 — the RAGAS tab's template download: the SAME shared workbook the
+// Suites tab serves (one layout, one implementation).
+router.get('/:repo_id/ragas-testsuite/template', requireRepoScope('repo_id', 'read'), ctrl.exportSuiteTemplate);
 router.get('/:repo_id/ragas-testsuite/runs', requireRepoScope('repo_id', 'read'), ctrl.listRagasSuiteRuns);
 router.post(
   '/:repo_id/ragas-testsuite/import',

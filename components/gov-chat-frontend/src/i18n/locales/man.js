@@ -3461,6 +3461,12 @@ export default {
         runTest:
           'Question juon ṇa kōṃṃan head juon juon deployment: head scores, gate verdict (Floor / Forbidden tags / Margin) im ṇa win. Ṇa kōṃṃan check juon routing decision kin suite ṇa run.',
         suiteName: 'Optional display name ṇa suite ṇa generate. Suite key ṇa identity; name ṇa Saved-suites table.',
+        exportSuite:
+          'Ṇa download suite kōṃṃan workbook — positives blank class, negatives im class, expected repo im reason.',
+        importSuite:
+          'Ṇa load workbook juon kōṃṃan NEW suite. Rows blank class ṇa positives; classified rows ṇa negative probes. Import ṇa unbound — runs diagnostic kōṃṃan bind.',
+        downloadTemplate:
+          'Ṇa download template Excel fill-in — Read me sheet ṇa explain columns im class vocabulary im example row.',
         runSuite:
           'Ṇa score every suite question kōṃṃan competing heads. Verdict fields (comparability, skips, pool coverage) ṇa run record — kōmman pass rate. Rebuild head ak tag changes ṇa kōṃṃan previous comparisons; rerun kin change juon juon.',
         counts:
@@ -3715,6 +3721,9 @@ export default {
       suites: {
         loading: 'Loading the suite…',
         generate: 'Generate test suite',
+        exportSuite: 'Export suite (.xlsx)',
+        importSuite: 'Import suite (.xlsx)',
+        downloadTemplate: 'Download template',
         generateTip:
           'LLMoo bɛ querylu sili batch 30 class kili la — askoo min ba (100+), a bɛ kɛ miniti fuu. Suiteoo na jang ani Saved suites kono landing ni a benta.',
         generating: 'A bɛ generate batch la — asku baalu bɛ kɛ miniti fuu…',
@@ -3904,6 +3913,9 @@ export default {
       }
     },
     ragas: {
+      template: {
+        download: 'Download template'
+      },
       tips: {
         tipGenerate:
           'Mfoni kyerɛw nsɛmmisa a ɛfiri dɔteɛpoɔ yi nsɛm mu — wobɛgye wɔn ato hɔ wɔ carrier dɔteɛpoɔ so, na wɔde nsusu nea wɔatwa mu ho bɛgye. Ɛgyina mmerɛ kakra; nkɔsoɔ bɛda ase.',
@@ -3914,6 +3926,8 @@ export default {
           'Ɔdi nsɛmmisa biara a ɛwɔ suite a wɔatwa mu so dwuma wɔ sɛnso nkyerɛwee so na ɔma nsɛm so wɔ jaji mu — mmuaeɛ ne sɛnso mma ano. Wɔbɛkyerɛw run no wɔ History mu.',
         tipExportSuite:
           'Ɔtɔn nsɛmmisa ne wɔn a wɔakyerɛw suite mu sɛ nwoma — wɔtumi de kɔɔ nsusu bea foforɔ anaa ma wɔnhwɛ so.',
+        tipDownloadTemplate:
+          'Ṇa download template Excel fill-in kōṃṃan suite format — Read me sheet ṇa explain column juon juon (class, expected repo im reason) im example row.',
         tipAddQuestion:
           'Ɔde wo ankasa nsɛmmisa a ɛfa ho, ne mmuaeɛ a wɔrehwɛ ne nsɛm a wɔakyerɛw, ka ho asɛm kɔ suite mu.',
         tipCancelRun: 'Ɔgya benchmark a ɛrekɔ so. Ɛwɔ sɛ wɔbɛkyerɛw run no sɛ wɔadi mwui — nkyerɛwee no bɛkɔ so.',

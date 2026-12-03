@@ -3539,6 +3539,12 @@ export default {
           'Potso e le ’ngoe khohlanoano ea hlooho e nngwe le e nngwe deployment: lintlha tsa lihlooho, kahlolo ea gate (Floor / Forbidden tags / Margin) le ya mang. E sebelise ho netefatsa qeto e le ’ngoe ea tsela pele o tsamaisa seti e felletseng.',
         suiteName:
           'Lebitso la bont’sa la boikhethelo bakeng sa seti e tlang. Konopi ea seti e lula e le boit’so; lebitso ke seo tafole ea Saved-suites e boleletseng.',
+        exportSuite:
+          'E jarolla suite ya hona jwale e le buka ea mosebetsi — di-positive tse nang le class e se nang letho, negative nngwe le nngwe e nang le class, expected repo le reason.',
+        importSuite:
+          'E kenya buka e tletseng e le suite E NCHA. Mela e se nang class e ba di-positive; mela e kgethehileng e ba di-probe tsa negative. Ho kenya ha sa hlomamiswe — di-run ke tsa ho hlahloba ho fihlela e hlomamisetswa.',
+        downloadTemplate:
+          'E jarolla tempeleite ya Excel e ka tletseng — leqephe la Read me le hlalosa dikholomo le puo ya di-class haandle la mohala oa mohlala.',
         runSuite:
           'E fana lintlha potso e nngwe le e nngwe ea seti khohlanoano ea lihlooho tsa ho qhobela. Mabaka a kahlolo (ho bapisoa, tse tlollileng, tlaso ea pool) a palama le rekoto ea run — ua bala lehlakoreng la karolo ea katleho. Ho haha hlooho hape kapa ho fetola mats’oao ho sa sebetseng ha bapisoa ba li-run tsa pele; pheta ka mora phetoho e nngwe le e nngwe.',
         counts:
@@ -3801,6 +3807,9 @@ export default {
       suites: {
         loading: 'Loading the suite…',
         generate: 'Generate test suite',
+        exportSuite: 'Romella suite ka ntle (.xlsx)',
+        importSuite: 'Kenya suite (.xlsx)',
+        downloadTemplate: 'Jarolla tempeleite',
         generateTip:
           'LLM e ngola dipotso ka libaka tsa 30 ka sehlopha — kopo e kholo (100+) e nka metsotso e mmalwa. Sete e tla hlaha mona le ho tse bolokiloeng ha e phetha.',
         generating: 'E etsa ka libaka — likopo tse kholo li nka metsotso…',
@@ -3998,6 +4007,9 @@ export default {
       }
     },
     ragas: {
+      template: {
+        download: 'Jarolla tempeleite'
+      },
       tips: {
         tipGenerate:
           'Mohlala o ngola lipotso tsa tekanyetso ho tsoa boitsekong ba polokelo ena — li tiileng holim a mepolokelo ea carrier, li probe tsa ho itshwarella bakeng sa tse tlosoeng. E nka metsotso; tsohepeletso e phallela tlase.',
@@ -4009,6 +4021,8 @@ export default {
           'O phethahatsa potso ka nngwe ea suite e kentsoeng ka tsela ea ho hlwekisa e be o aha dikarabo ka moahloli — boleng ba karabo hammoho le ho itshwarella ha tsela. Run o rekotoa Historian.',
         tipExportSuite:
           'O jarolla lipotso le litšupiso tsa suite e be puo ea mosebetsi — e feto-fetohang ho iseng deployment e nngwe kapa bakeng sa tlhahlobo.',
+        tipDownloadTemplate:
+          'E jarolla tempeleite ya Excel e ka tletseng ya sebopeho sa suite ena — leqephe la Read me le hlalosa kholomo nngwe le nngwe (ho kenyelletsa class, expected repo le reason) haandle la mohala oa mohlala o hlakileng.',
         tipAddQuestion:
           'O eketsa ho suite potso ea hao ea tekanyetso, le karabo ea labalabelo le likhatiso tsa sehlooho.',
         tipCancelRun: 'O emisa tekanyetso e sebetsang. Run ea karolo e rekotoa e felile — historia e e boloka.',

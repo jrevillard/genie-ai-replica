@@ -549,6 +549,46 @@
               )
             "
           />
+          <!-- #2322 — the suite xlsx (ONE layout with the RAGAS tab): export
+               + template are read-scope (visible to a read-only viewer);
+               the import is an admin mutation. Tips follow buttons. -->
+          <DsButton v-if="suite" variant="secondary" small :disabled="busy !== null" @click="onExportSuiteXlsx">
+            {{ translate('okf.testingLab.suites.exportSuite', 'Export suite (.xlsx)') }}
+          </DsButton>
+          <DsInfoTip
+            :text="
+              translate(
+                'okf.testingLab.tips.exportSuite',
+                'Downloads the current suite as a workbook — positives blank-classed, every negative probe with its class, expected repo and reason. Fills the same template the RAGAS tab uses.'
+              )
+            "
+          />
+          <label v-if="!readOnly" class="okf-headtest__file-label">
+            <input type="file" accept=".xlsx" :disabled="busy !== null" @change="onImportSuiteXlsx" />
+            <DsButton variant="secondary" small tag="span" :disabled="busy !== null">
+              {{ translate('okf.testingLab.suites.importSuite', 'Import suite (.xlsx)') }}
+            </DsButton>
+          </label>
+          <DsInfoTip
+            v-if="!readOnly"
+            :text="
+              translate(
+                'okf.testingLab.tips.importSuite',
+                'Loads a filled workbook as a NEW suite. Blank class rows become positives; forbidden, confusable, off-domain, meta, near-miss and abstention rows become negative probes. The import is unbound — runs are diagnostic until a superadmin binds it.'
+              )
+            "
+          />
+          <DsButton variant="secondary" small :disabled="busy !== null" @click="onDownloadSuiteTemplate">
+            {{ translate('okf.testingLab.suites.downloadTemplate', 'Download template') }}
+          </DsButton>
+          <DsInfoTip
+            :text="
+              translate(
+                'okf.testingLab.tips.downloadTemplate',
+                'Downloads a fill-in Excel template — a Read me sheet explains every column and the class vocabulary beside one clearly-marked example row.'
+              )
+            "
+          />
         </div>
         <!-- 1-8c: user-controlled query counts per class (David: "give the
              lab user the ability to control the number of test queries").
@@ -1866,6 +1906,7 @@ import translateMixin from '../../../mixins/translateMixin';
 import evalContextSurfaceMixin from '../../../mixins/evalContextSurfaceMixin';
 import { translateLabError, isLabelsStale, labOutcomeText, pairingReasonText } from '../../../services/okfRepoOps';
 import { toEpochMs } from '../piiReview.js';
+import { saveBlob } from '../../../utils/fileDownload';
 import DsDialog from '../../ds/Dialog.vue';
 import DsTabs from '../../ds/Tabs.vue';
 import OkfRagasPanel from './RagasPanel.vue';
@@ -3395,6 +3436,102 @@ export default {
       this.lastResult = res.result;
       this.explanation = null; // the old advice is spent — re-explain if it still claims
     },
+    // ─── #2322: the suite xlsx ───────────────────────────────────────────────
+    async onExportSuiteXlsx() {
+      if (!this.suite) return;
+      this.busy = 'xlsx-export';
+      this.error = '';
+      try {
+        const res = await this.$store.dispatch('okf/headSuiteExportXlsx', {
+          repoId: this.repo.repo_id,
+          suiteKey: this.suite.suite_key
+        });
+        if (res.ok) this.downloadWorkbook(res.data, `${this.suite.name || 'suite'}.xlsx`);
+        else this.error = res.message;
+      } finally {
+        this.busy = null;
+      }
+    },
+    async onDownloadSuiteTemplate() {
+      this.busy = 'xlsx-template';
+      this.error = '';
+      try {
+        const res = await this.$store.dispatch('okf/headSuiteDownloadTemplate', { repoId: this.repo.repo_id });
+        if (res.ok) this.downloadWorkbook(res.data, 'suite-template.xlsx');
+        else this.error = res.message;
+      } finally {
+        this.busy = null;
+      }
+    },
+    async onImportSuiteXlsx(ev) {
+      const file = ev.target.files && ev.target.files[0];
+      ev.target.value = '';
+      if (!file) return;
+      this.busy = 'xlsx-import';
+      this.error = '';
+      try {
+        const buf = await file.arrayBuffer();
+        const res = await this.$store.dispatch('okf/headSuiteImportXlsx', {
+          repoId: this.repo.repo_id,
+          arrayBuffer: buf
+        });
+        if (!res.ok) {
+          this.error = res.message;
+          return;
+        }
+        // the import response is the receipt, not the doc — load the created
+        // suite (necessarily UNBOUND) as current, resetting the run panels
+        // exactly like a fresh generation does
+        const got = await this.$store.dispatch('okf/headSuiteGet', {
+          repoId: this.repo.repo_id,
+          suiteKey: res.result.suite_key
+        });
+        if (got.ok) {
+          // the import response is the receipt, not the doc — adopt the
+          // created suite (necessarily UNBOUND) through the SAME door as
+          // generation and load-suite: epoch bump, run/advisor resets
+          this.adoptSuite(got.result);
+          this.refreshRuns();
+        } else {
+          this.error = got.message;
+        }
+      } finally {
+        this.busy = null;
+      }
+    },
+    downloadWorkbook(data, filename) {
+      // the shared util (utils/fileDownload.js) — its revoke-on-the-next-task
+      // rule is the house pattern; a same-task revoke can cancel the
+      // browser's async blob snapshot and the download arrives empty.
+      saveBlob(
+        new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+        filename
+      );
+    },
+    /** #2322 review round: ONE door for "the current suite changed" —
+     * generation, load-suite and import all swap this.suite, and each had
+     * its own hand-copied reset that was already diverging (the import copy
+     * dropped the epoch bump and the advisor resets). The doctrine (data):
+     * suiteEpoch is bumped BY ANYTHING THAT SWAPS this.suite, and a subject
+     * swap resets the run/advisor panels — the advice belongs to the suite
+     * we just left. Sites keep their own refreshRuns/loadLatestRunForSuite. */
+    adoptSuite(suite) {
+      // STALE-ANSWER GUARD: the subject every in-flight suiteEpoch read is
+      // about has changed — their late answers must be discarded on return.
+      this.suiteEpoch += 1;
+      this.suite = suite;
+      this.lastRunSummary = null;
+      this.lastRunPairing = null; // #2276: the verdict fields follow the summary
+      this.lastRunSummaryRows = [];
+      this.batchAdvice = null;
+      this.batchAdviceLoaded = false;
+      this.tripwire = null;
+      this.advisor = null;
+      this.advisorLoaded = false;
+      this.advisorExtraRemove = [];
+      this.advisorNarrowPairs = [];
+      this.lastRunSuiteKey = this.suite ? this.suite.suite_key : null;
+    },
     async onGenerateSuite() {
       // STALE-ANSWER GUARD: this changes the SUBJECT every in-flight suiteEpoch read
       // is about, so their late answers must be discarded on return.
@@ -3458,17 +3595,7 @@ export default {
         this.refreshRuns();
         return;
       }
-      this.suite = suite;
-      this.lastRunSummary = null;
-      this.lastRunPairing = null; // #2276: the verdict fields follow the summary
-      this.lastRunSummaryRows = [];
-      this.batchAdvice = null;
-      // A regenerated suite is a new benchmark — the explain has not run on it.
-      this.batchAdviceLoaded = false;
-      // 1-8d: regeneration creates a NEW benchmark identity — no tripwire
-      // carry-over, and the baseline key follows the new suite.
-      this.tripwire = null;
-      this.lastRunSuiteKey = this.suite ? this.suite.suite_key : null;
+      this.adoptSuite(suite);
       this.refreshRuns();
       // 1-8g-v: a REgenerated suite is new (no runs yet), but the async
       // generation may have raced older runs — adopting the latest keeps
@@ -3960,21 +4087,7 @@ export default {
           (res && res.message) || this.translate('okf.testingLab.error.suiteLoad', 'Could not load the suite');
         return;
       }
-      this.suite = res.result;
-      this.lastRunSummary = null;
-      this.lastRunPairing = null; // #2276: the verdict fields follow the summary
-      this.lastRunSummaryRows = [];
-      this.batchAdvice = null;
-      this.tripwire = null;
-      this.advisor = null;
-      // The advice belongs to the suite we just left — so does the evidence
-      // that it was ever computed for THIS suite. Without these two the new
-      // suite would inherit the previous one's "the advisor already ran" line.
-      this.batchAdviceLoaded = false;
-      this.advisorLoaded = false;
-      this.advisorExtraRemove = [];
-      this.advisorNarrowPairs = [];
-      this.lastRunSuiteKey = this.suite ? this.suite.suite_key : null;
+      this.adoptSuite(res.result);
       // 1-8g-v: loading a suite ADOPTS its latest completed run — a run
       // that timed out at the gateway (or predates the session) still
       // fills the Outcome/Corpus columns instead of reading as dashes.
@@ -4166,6 +4279,17 @@ export default {
   background: color-mix(in oklab, var(--accent) 8%, transparent);
 }
 /* 1-8f: per-row edit controls (flip kind / remove row). */
+.okf-headtest__file-label {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.okf-headtest__file-label input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
 .okf-headtest__name-input {
   flex: 1 1 240px;
   min-width: 200px;

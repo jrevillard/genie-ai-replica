@@ -3386,6 +3386,10 @@ export default {
         runTest:
           '一条查询对阵部署中的每个头：头分数、门判定（Floor / Forbidden tags / Margin）以及谁胜出。在运行整个套件之前，用它来抽查单个路由决策。',
         suiteName: '下一个生成套件的可选显示名称。套件键仍是身份标识；名称显示在"已保存套件"表中。',
+        exportSuite: '将当前套件下载为工作簿——正样本不带类别，每个负样本带类别、期望仓库和原因。',
+        importSuite:
+          '将填好的工作簿作为新套件加载。无类别的行成为正样本；有类别的行成为负样本探针。导入未绑定——绑定前运行仅用于诊断。',
+        downloadTemplate: '下载可填写的 Excel 模板——Read me 工作表逐列说明各列与类别词汇，并附示例行。',
         runSuite:
           '把套件的每条查询对阵竞争的头评分。判定字段（可比较性、跳过、池覆盖率）随运行记录走——在成功率旁阅读它们。重建头或更改标签会使之前的运行比较失效；每次更改后重新运行。',
         counts:
@@ -3628,6 +3632,9 @@ export default {
       suites: {
         loading: '正在加载测试集…',
         generate: '生成测试集',
+        exportSuite: '导出套件 (.xlsx)',
+        importSuite: '导入套件 (.xlsx)',
+        downloadTemplate: '下载模板',
         generateTip: 'LLM 按每类 30 条分批生成 — 大批量（100+）需要几分钟。完成后测试集会出现在此处和已保存列表中。',
         generating: '正在分批生成 — 大批量需要几分钟…',
         run: '运行全部查询',
@@ -3811,6 +3818,9 @@ export default {
       }
     },
     ragas: {
+      template: {
+        download: '下载模板'
+      },
       tips: {
         tipGenerate:
           '模型依据此仓库内容撰写基准问题——以 carrier 的仓库为接地,并为被排除者附上弃答探针。需数分钟;进度在下方流式显示。',
@@ -3818,6 +3828,8 @@ export default {
         tipImportSuite: '载入别处导出的套件(问题、期望答案、段落)作为新的本地套件。',
         tipRun: '将已载入套件的每个问题对检索管道运行,并由评委评分——回答质量加上路由弃答。运行记录在 History 中。',
         tipExportSuite: '将套件的问题与参考下载为工作簿——可带到其他部署或供审阅。',
+        tipDownloadTemplate:
+          '下载此套件格式的可填写 Excel 模板——Read me 工作表逐列说明（含 class、expected repo、reason），并附一行清晰标注的示例。',
         tipAddQuestion: '把你的基准问题连同期望答案与参考段落加入套件。',
         tipCancelRun: '停止正在运行的基准。部分运行记为失败——历史保留它。',
         tipPdf: '已评分的运行作为可打印报告:逐题判定、指标均值与可比性声明。',

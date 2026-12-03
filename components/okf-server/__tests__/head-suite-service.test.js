@@ -2917,3 +2917,322 @@ describe('#2303 — steal attribution, rival advice, sharpening, matrix ranking'
     expect(out.sharpening).toBeNull();
   });
 });
+
+// ─── #2322: the Suites-tab xlsx export/import ───────────────────────────────
+
+describe('#2322: exportSuiteXlsx + importSuiteXlsx', () => {
+  const xlsxBytes = new Uint8Array([80, 75, 3, 4]); // a fake xlsx lead
+
+  function sidecarJson(payload) {
+    return Promise.resolve({
+      ok: true,
+      json: async () => payload,
+      arrayBuffer: async () => xlsxBytes.buffer.slice(xlsxBytes.byteOffset, xlsxBytes.byteOffset + xlsxBytes.byteLength)
+    });
+  }
+
+  // one suite carrying every negative class — the export must not drop one
+  function fullSuite() {
+    return {
+      _key: 'sx1',
+      repo_id: 'me',
+      kind: 'suite',
+      suite_key: 'sx1',
+      name: 'Full suite',
+      repo_version: 3,
+      head_version: 42,
+      created_at: '2026-12-03T00:00:00.000Z',
+      created_by: 'u1',
+      payload: {
+        generator: 'llm:g',
+        sibling_names: ['Other'],
+        off_domain_topics: [],
+        forbidden_snapshot: ['mental-health'],
+        positive: [{ query: 'breast cancer screening guidance', kind: 'positive', source: 'llm', reason: 'r' }],
+        negative: [
+          {
+            query: 'insurance plans cover screening',
+            kind: 'negative',
+            cls: 'confusable',
+            source: 'llm',
+            expected_repo: 'Other',
+            reason: 'sibling'
+          },
+          {
+            query: 'forbidden nutrition advice',
+            kind: 'negative',
+            cls: 'forbidden',
+            source: 'llm',
+            expected_repo: null,
+            reason: 'tag'
+          },
+          {
+            query: 'best football teams',
+            kind: 'negative',
+            cls: 'off-domain',
+            source: 'llm',
+            expected_repo: null,
+            reason: ''
+          },
+          {
+            query: 'what is the noise gate',
+            kind: 'negative',
+            cls: 'meta',
+            source: 'llm',
+            expected_repo: null,
+            reason: ''
+          },
+          {
+            query: 'vaccination schedules nearby',
+            kind: 'negative',
+            cls: 'near-miss',
+            source: 'llm',
+            expected_repo: null,
+            reason: ''
+          },
+          {
+            query: 'ministry contact number',
+            kind: 'negative',
+            cls: 'abstention',
+            source: 'llm',
+            expected_repo: null,
+            intended_carrier: 'out',
+            out_repo: 'Excluded',
+            reason: 'out pool'
+          }
+        ],
+        keywords: [],
+        notes: []
+      }
+    };
+  }
+
+  function entry(over = {}) {
+    return {
+      id: 'new-1',
+      query: 'q',
+      reference_answer: '',
+      reference_passages: [],
+      source_doc: '',
+      difficulty: '',
+      oos: false,
+      cls: '',
+      expected_repo: '',
+      reason: '',
+      ...over
+    };
+  }
+
+  function savedDocs() {
+    return Object.values(__mockDb._stores.okf_head_test_runs || {});
+  }
+
+  it('exportSuiteXlsx maps every class to the sidecar entries (out_repo rides column H)', async () => {
+    await Promise.resolve(__mockDb.collection('okf_head_test_runs').save(fullSuite()));
+    global.fetch = jest.fn(() => sidecarJson({}));
+    const out = await svc.exportSuiteXlsx('me', 'sx1', {});
+    expect(String(global.fetch.mock.calls[0][0])).toContain('/xlsx/export-suite');
+    const sent = JSON.parse(global.fetch.mock.calls[0][1].body);
+    expect(out.filename).toBe('suite-sx1.xlsx');
+    expect(Buffer.from(out.body).equals(Buffer.from(xlsxBytes))).toBe(true);
+    const ents = sent.entries;
+    expect(ents).toHaveLength(7);
+    expect(ents[0]).toMatchObject({
+      query: 'breast cancer screening guidance',
+      cls: '',
+      expected_repo: '',
+      reason: 'r'
+    });
+    const byCls = Object.fromEntries(ents.filter((e) => e.cls).map((e) => [e.cls, e]));
+    expect(byCls.confusable).toMatchObject({ expected_repo: 'Other', reason: 'sibling' });
+    expect(byCls.abstention).toMatchObject({ expected_repo: 'Excluded', reason: 'out pool' });
+    expect(byCls['near-miss']).toMatchObject({ expected_repo: '', reason: '' });
+    expect(byCls['off-domain']).toMatchObject({ expected_repo: '', reason: '' });
+  });
+
+  it('exportSuiteXlsx 404s an unknown suite', async () => {
+    await expect(svc.exportSuiteXlsx('me', 'nope', {})).rejects.toMatchObject({ code: 'SUITE_NOT_FOUND' });
+  });
+
+  it('exportSuiteXlsx 404s a suite key that belongs to ANOTHER repo (anti-enumeration)', async () => {
+    // the review's Important #1: loadSuiteDoc fetches by _key alone — a read-
+    // scoped caller on repo A could stream repo B's suite as a workbook
+    const other = fullSuite();
+    other._key = 'sx-other';
+    other.suite_key = 'sx-other';
+    other.repo_id = 'other-repo';
+    await Promise.resolve(__mockDb.collection('okf_head_test_runs').save(other));
+    await expect(svc.exportSuiteXlsx('me', 'sx-other', {})).rejects.toMatchObject({
+      code: 'SUITE_NOT_FOUND',
+      status: 404
+    });
+    // and a doc that exists under THIS repo but is not a suite (a run doc,
+    // a ragas_suite) is equally "not found" — never exported as an empty book
+    const runDoc = { _key: 'rx1', repo_id: 'me', kind: 'run', suite_key: 'sx1', payload: {} };
+    await Promise.resolve(__mockDb.collection('okf_head_test_runs').save(runDoc));
+    await expect(svc.exportSuiteXlsx('me', 'rx1', {})).rejects.toMatchObject({
+      code: 'SUITE_NOT_FOUND',
+      status: 404
+    });
+    // NOTHING leaked: the sidecar was never called
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it('exportSuiteXlsx REFUSES a suite whose negatives carry no class (the kind-inversion guard)', async () => {
+    // the review's Important #2: updateSuiteRows' kind flip writes cls:null,
+    // and pre-1-8g suites can hold cls-less negatives — blank class in the
+    // shared format REIMPORTS as a positive, silently inverting the probe.
+    const s1 = fullSuite();
+    s1._key = 'sx-clsless';
+    s1.suite_key = 'sx-clsless';
+    s1.payload.negative.push({
+      query: 'flipped forbidden query',
+      kind: 'negative',
+      cls: null,
+      source: 'manual',
+      reason: ''
+    });
+    await Promise.resolve(__mockDb.collection('okf_head_test_runs').save(s1));
+    global.fetch = jest.fn(() => sidecarJson({}));
+    await expect(svc.exportSuiteXlsx('me', 'sx-clsless', {})).rejects.toMatchObject({ status: 409 });
+    await expect(svc.exportSuiteXlsx('me', 'sx-clsless', {})).rejects.toThrow(/1 negative row/);
+    await expect(svc.exportSuiteXlsx('me', 'sx-clsless', {})).rejects.toThrow(/flipped forbidden query/);
+    expect(global.fetch).not.toHaveBeenCalled(); // refused BEFORE the sidecar call
+  });
+
+  it('importSuiteXlsx rejects a blank-class row carrying expected_repo (no silent probe loss)', async () => {
+    // the review's nit 4, promoted: a curator who fills column H but forgets
+    // the class loses the intended probe SILENTLY today — the response must
+    // refuse with the row instead.
+    global.fetch = jest.fn(() =>
+      sidecarJson({
+        entries: [entry({ id: 'new-1', query: 'half-classified', cls: '', expected_repo: 'Other', reason: '' })],
+        n_skipped_no_query: 0
+      })
+    );
+    await expect(svc.importSuiteXlsx('me', Buffer.from('x'), {})).rejects.toThrow(/row 2/);
+    await expect(svc.importSuiteXlsx('me', Buffer.from('x'), {})).rejects.toThrow(/class/);
+    expect(savedDocs()).toHaveLength(0);
+  });
+
+  it('importSuiteXlsx saves an unbound suite with the exact row mapping', async () => {
+    global.fetch = jest.fn(() =>
+      sidecarJson({
+        entries: [
+          entry({ id: 'new-1', query: 'benchmark q', cls: '', expected_repo: '', reason: '' }),
+          entry({ id: 'new-2', query: 'confusable q', cls: 'confusable', expected_repo: 'Other', reason: 'sib' }),
+          entry({ id: 'new-3', query: 'abstention q', cls: 'abstention', expected_repo: 'Excluded', reason: 'out' })
+        ],
+        n_skipped_no_query: 2
+      })
+    );
+    const out = await svc.importSuiteXlsx('me', Buffer.from('xlsx'), { actor: { user_id: 'u9' } });
+    expect(out.unbound).toBe(true);
+    expect(out.added).toBe(3);
+    expect(out.duplicates_dropped).toBe(0);
+    expect(out.n_skipped_no_query).toBe(2);
+    const saved = savedDocs()[0];
+    expect(saved.kind).toBe('suite');
+    expect(saved.repo_id).toBe('me');
+    expect(saved.payload.generator).toBe('import:xlsx');
+    expect(saved.created_by).toBe('u9');
+    expect(saved.payload.context).toBeUndefined(); // unbound: no context block
+    expect(saved.payload.positive).toEqual([
+      { query: 'benchmark q', kind: 'positive', source: 'import:xlsx', reason: '' }
+    ]);
+    expect(saved.payload.negative[0]).toEqual({
+      query: 'confusable q',
+      kind: 'negative',
+      cls: 'confusable',
+      source: 'import:xlsx',
+      expected_repo: 'Other',
+      reason: 'sib'
+    });
+    expect(saved.payload.negative[1]).toEqual({
+      query: 'abstention q',
+      kind: 'negative',
+      cls: 'abstention',
+      source: 'import:xlsx',
+      expected_repo: null,
+      intended_carrier: 'out',
+      out_repo: 'Excluded',
+      reason: 'out'
+    });
+  });
+
+  it('importSuiteXlsx rejects an unknown class naming the row + the vocabulary', async () => {
+    global.fetch = jest.fn(() => sidecarJson({ entries: [entry({ cls: 'positives' })], n_skipped_no_query: 0 }));
+    await expect(svc.importSuiteXlsx('me', Buffer.from('x'), {})).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      status: 400
+    });
+    await expect(svc.importSuiteXlsx('me', Buffer.from('x'), {})).rejects.toThrow(/row 2/);
+    await expect(svc.importSuiteXlsx('me', Buffer.from('x'), {})).rejects.toThrow(/near-miss/);
+    expect(savedDocs()).toHaveLength(0);
+  });
+
+  it('importSuiteXlsx rejects an abstention row with no repo (row numbered)', async () => {
+    global.fetch = jest.fn(() =>
+      sidecarJson({
+        entries: [entry({ id: 'new-1', query: 'a', cls: '' }), entry({ cls: 'abstention', expected_repo: '' })],
+        n_skipped_no_query: 0
+      })
+    );
+    await expect(svc.importSuiteXlsx('me', Buffer.from('x'), {})).rejects.toThrow(/row 3/);
+    await expect(svc.importSuiteXlsx('me', Buffer.from('x'), {})).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      status: 400
+    });
+  });
+
+  it('import rejections carry PHYSICAL sheet rows (skipped rows do not shift them)', async () => {
+    // the reader owns worksheet geometry: a blank row above the offender
+    // occupies a sheet row, and the entry index does not — the rejection
+    // must name the row the curator sees in Excel.
+    global.fetch = jest.fn(() =>
+      sidecarJson({
+        entries: [
+          { id: 'new-1', query: 'good q', cls: '', expected_repo: '', reason: '', sheet_row: 2 },
+          { id: 'new-2', query: 'bad class', cls: 'positives', expected_repo: '', reason: '', sheet_row: 4 }
+        ],
+        n_skipped_no_query: 0
+      })
+    );
+    await expect(svc.importSuiteXlsx('me', Buffer.from('x'), {})).rejects.toThrow(/row 4/);
+  });
+
+  it('importSuiteXlsx ACCEPTS a repo-less confusable (generic negative)', async () => {
+    global.fetch = jest.fn(() =>
+      sidecarJson({ entries: [entry({ cls: 'confusable', expected_repo: '' })], n_skipped_no_query: 0 })
+    );
+    const out = await svc.importSuiteXlsx('me', Buffer.from('x'), {});
+    expect(out.added).toBe(1);
+    expect(savedDocs()[0].payload.negative[0].expected_repo).toBeNull();
+  });
+
+  it('importSuiteXlsx enforces the PER-CLASS caps (501 meta rows -> 400 naming meta)', async () => {
+    const rows = Array.from({ length: 501 }, (_, i) => entry({ id: `n${i}`, query: `meta q ${i}`, cls: 'meta' }));
+    global.fetch = jest.fn(() => sidecarJson({ entries: rows, n_skipped_no_query: 0 }));
+    await expect(svc.importSuiteXlsx('me', Buffer.from('x'), {})).rejects.toThrow(/meta/);
+    await expect(svc.importSuiteXlsx('me', Buffer.from('x'), {})).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      status: 400
+    });
+    expect(savedDocs()).toHaveLength(0);
+  });
+
+  it('importSuiteXlsx dedups by normalized text and reports the drops', async () => {
+    global.fetch = jest.fn(() =>
+      sidecarJson({
+        entries: [
+          entry({ id: 'new-1', query: 'Same Query', cls: '' }),
+          entry({ id: 'new-2', query: 'same query', cls: '' })
+        ],
+        n_skipped_no_query: 0
+      })
+    );
+    const out = await svc.importSuiteXlsx('me', Buffer.from('x'), {});
+    expect(out.added).toBe(1);
+    expect(out.duplicates_dropped).toBe(1);
+  });
+});

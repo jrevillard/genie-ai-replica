@@ -120,6 +120,10 @@ jest.mock('../services/head-suite-service', () => ({
   listRuns: jest.fn().mockResolvedValue([]),
   beginRecommendTagSet: jest.fn().mockResolvedValue({ job_key: 'jk' }),
   getRecommendJob: jest.fn().mockResolvedValue({ status: 'done' }),
+  // #2322 — the suite xlsx (the surface tests drive the controller, not
+  // the service — the mapping core is pinned in head-suite-service.test.js).
+  exportSuiteXlsx: jest.fn().mockResolvedValue({ body: Buffer.alloc(0), filename: 'suite-sk.xlsx' }),
+  importSuiteXlsx: jest.fn().mockResolvedValue({ suite_key: 's9', unbound: true }),
   // #2061 phase 3 (E-7): the EXPLICIT rebind of a suite to a context.
   bindSuite: jest.fn().mockResolvedValue({
     suite_key: 'sk',
@@ -134,6 +138,7 @@ jest.mock('../services/studio-draft-service', () => ({
 jest.mock('../services/ragas-suite-service', () => ({
   beginSuiteGeneration: jest.fn().mockResolvedValue({ suite_key: 'sk', done: Promise.resolve() }),
   getSuite: jest.fn().mockResolvedValue({ suite_key: 'sk' }),
+  exportSuiteTemplate: jest.fn().mockResolvedValue({ body: Buffer.alloc(0), filename: 'suite-template.xlsx' }),
   cancelSuiteGeneration: jest.fn().mockResolvedValue({ ok: true }),
   cancelSuiteRun: jest.fn().mockResolvedValue({ ok: true }),
   updateSuiteRows: jest.fn().mockResolvedValue({ suite: {} }),
@@ -1887,5 +1892,58 @@ describe('repository-controller — the evaluation-context superadmin powers', (
     await drive(controller.runTestSuite, { body: {} });
     const opts = headSuiteService.beginRunSuite.mock.calls[0][2];
     expect(opts.experiment).toBeNull();
+  });
+});
+
+describe('#2322 — the suite xlsx controllers (both tabs)', () => {
+  it('exportTestSuiteXlsx streams the head-suite workbook with the xlsx headers', async () => {
+    headSuiteService.exportSuiteXlsx.mockResolvedValue({ body: Buffer.from([1, 2]), filename: 'suite-sk.xlsx' });
+    const { res, next } = await drive(controller.exportTestSuiteXlsx);
+    expect(headSuiteService.exportSuiteXlsx).toHaveBeenCalledWith('r1', 'sk', expect.anything());
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['Content-Type']).toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    expect(res.headers['Content-Disposition']).toContain('suite-sk.xlsx');
+    expect(Buffer.from(res.body).equals(Buffer.from([1, 2]))).toBe(true);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('importTestSuiteXlsx refuses an empty upload and passes bytes + opts through', async () => {
+    const empty = await drive(controller.importTestSuiteXlsx, { body: Buffer.alloc(0) });
+    expect(empty.next).toHaveBeenCalledWith(expect.objectContaining({ code: 'VALIDATION_ERROR', status: 400 }));
+    headSuiteService.importSuiteXlsx.mockResolvedValue({ suite_key: 's9', unbound: true });
+    const ok = await drive(controller.importTestSuiteXlsx, { body: Buffer.from('xlsx-bytes') });
+    expect(headSuiteService.importSuiteXlsx).toHaveBeenCalledWith('r1', Buffer.from('xlsx-bytes'), expect.anything());
+    expect(ok.res.statusCode).toBe(201);
+    expect(ok.res.body).toMatchObject({ suite_key: 's9', unbound: true });
+    expect(ok.next).not.toHaveBeenCalled();
+  });
+
+  it('ONE template controller serves BOTH tabs (ragas + routing) from the shared passthrough', async () => {
+    ragasSuiteService.exportSuiteTemplate.mockResolvedValue({
+      body: Buffer.from([9]),
+      filename: 'suite-template.xlsx'
+    });
+    const a = await drive(controller.exportSuiteTemplate);
+    expect(ragasSuiteService.exportSuiteTemplate).toHaveBeenCalledTimes(1);
+    expect(a.res.statusCode).toBe(200);
+    expect(a.res.headers['Content-Type']).toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    expect(a.res.headers['Content-Disposition']).toContain('suite-template.xlsx');
+    const b = await drive(controller.exportSuiteTemplate);
+    expect(b.res.statusCode).toBe(200);
+    expect(ragasSuiteService.exportSuiteTemplate).toHaveBeenCalledTimes(2);
+  });
+
+  it('route order: the template literal stays above /:suite_key on BOTH families (the runs rule)', () => {
+    // GET /:repo_id/<family>/template is single-segment — registered below
+    // GET /:repo_id/<family>/:suite_key it would be swallowed as a key named
+    // 'template' and answer SUITE_NOT_FOUND. The same rule the 'runs' route
+    // documents inline; this pin makes it a contract.
+    const router = require('../routes/repos-routes');
+    const layers = router.stack.filter((l) => l.route).map((l) => l.route.path);
+    const idx = (p) => layers.indexOf(p);
+    expect(idx('/:repo_id/routing-testsuite/template')).toBeGreaterThan(-1);
+    expect(idx('/:repo_id/routing-testsuite/template')).toBeLessThan(idx('/:repo_id/routing-testsuite/:suite_key'));
+    expect(idx('/:repo_id/ragas-testsuite/template')).toBeGreaterThan(-1);
+    expect(idx('/:repo_id/ragas-testsuite/template')).toBeLessThan(idx('/:repo_id/ragas-testsuite/:suite_key'));
   });
 });

@@ -3518,6 +3518,12 @@ export default {
           'Satu kueri melawan setiap head di deployment: skor head, putusan gate (Floor / Forbidden tags / Margin) dan siapa menang. Gunakan untuk mengecek satu keputusan perutean sebelum menjalankan seluruh suite.',
         suiteName:
           'Nama tampilan opsional untuk suite yang dihasilkan berikutnya. Kunci suite tetap menjadi identitas; namanya yang ditampilkan tabel Saved-suites.',
+        exportSuite:
+          'Mengunduh suite saat ini sebagai buku kerja — positif tanpa kelas, setiap negatif dengan kelas, repo yang diharapkan, dan alasannya.',
+        importSuite:
+          'Memuat buku kerja yang terisi sebagai suite BARU. Baris tanpa kelas menjadi positif; baris berkelas menjadi probe negatif. Impor tidak terikat — run bersifat diagnostik sampai terikat.',
+        downloadTemplate:
+          'Mengunduh templat Excel yang dapat diisi — lembar Read me menjelaskan setiap kolom dan kosakata kelas di samping satu baris contoh.',
         runSuite:
           'Mem biayai setiap kueri suite melawan head-head pesaing. Field putusan (kesebandingan, lewatan, cakupan pool) menempel pada rekam run — baca di samping tingkat kelulusan. Membangun ulang head atau mengubah tag membatalkan perbandingan run sebelumnya; jalankan ulang setelah setiap perubahan.',
         counts:
@@ -3781,6 +3787,9 @@ export default {
       suites: {
         loading: 'Memuat suite…',
         generate: 'Generate test suite',
+        exportSuite: 'Ekspor suite (.xlsx)',
+        importSuite: 'Impor suite (.xlsx)',
+        downloadTemplate: 'Unduh templat',
         generateTip:
           'LLM menulis kueri dalam batch 30 per kelas — permintaan besar (100+) butuh beberapa menit. Suite muncul di sini dan di suite tersimpan saat selesai.',
         generating: 'Menghasilkan per batch — permintaan besar butuh beberapa menit…',
@@ -3973,6 +3982,9 @@ export default {
       }
     },
     ragas: {
+      template: {
+        download: 'Unduh templat'
+      },
       tips: {
         tipGenerate:
           'Model menulis pertanyaan benchmark dari isi repositori ini — dipagari pada repositori carrier, dengan probe abstensi untuk yang dikecualikan. Butuh menit; kemajuan mengalir di bawah.',
@@ -3983,6 +3995,8 @@ export default {
           'Menjalankan tiap pertanyaan suite yang dimuat melalui pipeline pengambilan dan menilai jawabannya dengan hakim — kualitas jawaban plus abstensi perutean. Run tercatat dalam History.',
         tipExportSuite:
           'Mengunduh pertanyaan dan referensi suite sebagai buku kerja — portabel ke deployment lain atau untuk tinjauan.',
+        tipDownloadTemplate:
+          'Mengunduh templat Excel yang dapat diisi untuk format suite ini — lembar Read me menjelaskan setiap kolom (termasuk kelas, repo yang diharapkan, dan alasan) di samping satu baris contoh yang ditandai jelas.',
         tipAddQuestion:
           'Menambahkan pertanyaan benchmark Anda sendiri, beserta jawaban harapan dan potongan referensi, ke suite.',
         tipCancelRun: 'Menghentikan benchmark yang berjalan. Run parsial dicatat gagal — riwayat menyimpannya.',

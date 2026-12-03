@@ -3510,9 +3510,11 @@ export default {
           d2: 'Liez des contextes à des dépôts sans contenu ingéré (ajustement des têtes pré-ingestion).',
           d3: 'Enregistrez une expérience hors contexte délibérée (autoriser + une raison) quand une exécution hors contexte est réellement nécessaire.',
           d4: 'Accordez et révoquez des portées okf et la restriction par dépôt depuis le panneau Access.',
+          d5: 'Créer des comptes superadmin supplémentaires : attribuer le rôle realm tools-admin et ajouter l’utilisateur au groupe eval-tuning-admins — l’adhésion au groupe, jamais un rôle direct seul, car les contextes déclarent des groupes.',
           x1: 'Ne vous attendez pas à ce que les administrateurs de dépôt voient l’onglet Contextes — un contexte peut nommer N’IMPORTE QUEL dépôt.',
           x2: 'N’enregistrez pas des expériences à la légère — leurs résultats ne sont jamais comparables.',
           x3: 'N’élargissez pas un contexte au-delà du principal qu’il représente.',
+          x4: 'Ne pas t’attendre à ce que TON rôle tools-admin se transfère dans un contexte — les groupes déclarés décident ; un rôle au niveau utilisateur est invisible pour le contexte que tu composes.',
           expect: 'Les pouvoirs superadmin sont ceux à l’échelle du déploiement ; tout le reste est limité au dépôt.'
         },
         rerun: {
@@ -3663,6 +3665,9 @@ export default {
         contexts: 'Evaluation contexts'
       },
       contexts: {
+        superadminRule:
+          'Ton propre rôle tools-admin ne se transfère PAS dans un contexte — le contexte ne se résout en superadmin que si un groupe déclaré le porte (eval-tuning-admins). Les principaux déclarés décident.',
+        docsLink: 'Comptes superadmin — le guide complet',
         tipCatalogue:
           'Chaque entrée est un principal gelé : ses groupes, ce que leur union atteint, sa version et le hash d’ensemble identifiant la résolution exacte. Refresh re-résout (la version augmente), Edit charge dans le composeur, Delete est refusé tant qu’une suite y est liée.',
         tipName:

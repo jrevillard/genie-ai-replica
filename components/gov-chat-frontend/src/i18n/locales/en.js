@@ -1947,9 +1947,11 @@ export default {
           d2: 'Bind contexts to repositories with no ingested content (pre-ingestion head tuning).',
           d3: 'Record a deliberate cross-context experiment (allow + a reason) when a cross-context run is genuinely needed.',
           d4: 'Grant and revoke okf scopes and per-repository restriction from the Access panel.',
+          d5: 'Create additional superadmin accounts: grant the tools-admin realm role and add the user to the eval-tuning-admins group — group membership, never a direct role alone, because contexts declare groups.',
           x1: 'Don’t expect repo-scoped admins to see the Contexts tab — a context may name ANY repository.',
           x2: 'Don’t record experiments casually — their results are never comparable.',
           x3: 'Don’t widen a context beyond the principal it stands for.',
+          x4: 'Don’t expect YOUR tools-admin role to transfer into a context — the declared groups decide; a user-level role is invisible to the context you compose.',
           expect: 'The superadmin powers are the deployment-wide ones; everything else is repo-scoped.'
         },
         rerun: {
@@ -2099,6 +2101,9 @@ export default {
         contexts: 'Evaluation contexts'
       },
       contexts: {
+        superadminRule:
+          'Your own tools-admin role does NOT transfer into a context — the context resolves as superadmin only when a declared group carries it (eval-tuning-admins). The context\u2019s declared principals decide.',
+        docsLink: 'Superadmin accounts — the full guide',
         tipCatalogue:
           'Each entry is a frozen principal: the groups it holds, what that union reaches, its version and the set hash identifying the exact resolution. Refresh re-resolves (the version bumps), Edit loads it into the composer, Delete is refused while a suite is bound to it.',
         tipName:

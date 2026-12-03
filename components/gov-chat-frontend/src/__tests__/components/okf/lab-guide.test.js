@@ -67,4 +67,12 @@ describe('#2276 — the Lab guide', () => {
     expect(all).toMatch(/cross-context|cross context/i);
     expect(all).toMatch(/tools-admin|wildcard/i);
   });
+
+  it('#2302 — the superadmin chapter names eval-tuning-admins and the non-transfer rule', () => {
+    const w = mountGuide();
+    const sa = w.vm.chapters.find((c) => c.key === 'superadmin');
+    const all = [sa.intro].concat(sa.do, sa.dont, [sa.expect]).join(' ');
+    expect(all).toMatch(/eval-tuning-admins/);
+    expect(all).toMatch(/declared groups|declared group/i);
+  });
 });

@@ -3492,9 +3492,11 @@ export default {
           d2: 'Vincule contextos a repositórios sem conteúdo ingerido (afinação de cabeças pré-ingestão).',
           d3: 'Registe uma experiência deliberada entre contextos (permitir + uma razão) quando uma execução entre contextos for realmente necessária.',
           d4: 'Conceda e revogue âmbitos okf e a restrição por repositório no painel Access.',
+          d5: 'Criar contas superadmin adicionais: conceder o papel realm tools-admin e adicionar o utilizador ao grupo eval-tuning-admins — pertença ao grupo, nunca um papel direto sozinho, porque os contextos declaram grupos.',
           x1: 'Não espere que os administradores de repositório vejam o separador Contextos — um contexto pode nomear QUALQUER repositório.',
           x2: 'Não registe experiências levianamente — os seus resultados nunca são comparáveis.',
           x3: 'Não alargue um contexto para além do principal que representa.',
+          x4: 'Não esperes que o TEU papel tools-admin se transfira para um contexto — os grupos declarados decidem; um papel ao nível do utilizador é invisível para o contexto que compões.',
           expect: 'Os poderes do superadmin são os de alcance do deployment; tudo o resto é delimitado ao repositório.'
         },
         rerun: {
@@ -3645,6 +3647,9 @@ export default {
         contexts: 'Evaluation contexts'
       },
       contexts: {
+        superadminRule:
+          'O teu próprio papel tools-admin NÃO se transfere para um contexto — o contexto resolve-se como superadmin apenas quando um grupo declarado o transporta (eval-tuning-admins). Os principais declarados decidem.',
+        docsLink: 'Contas superadmin — o guia completo',
         tipCatalogue:
           'Cada entrada é um principal congelado: os grupos que detém, o que a sua união alcança, a sua versão e o hash de conjunto que identifica a resolução exata. Refresh re-resolve (a versão sobe), Edit carrega no compositor, Delete é recusado enquanto uma suite estiver ligada.',
         tipName:

@@ -3476,9 +3476,11 @@ export default {
           d2: 'Ikatkan konteks ke repo tanpa konten ter-ingest (penyetelan head pra-ingest).',
           d3: 'Rekam eksperimen lintas-konteks yang disengaja (izinkan + alasan) saat run lintas-konteks benar-benar diperlukan.',
           d4: 'Beri dan cabut scope okf serta pembatasan per-repo dari panel Access.',
+          d5: 'Membuat akun superadmin tambahan: berikan peran realm tools-admin dan tambahkan pengguna ke grup eval-tuning-admins — keanggotaan grup, bukan peran langsung saja, karena konteks mendeklarasikan grup.',
           x1: 'Jangan harap admin repo melihat tab Contexts — sebuah konteks bisa menamai repo MANA PUN.',
           x2: 'Jangan rekam eksperimen sembarangan — hasilnya tak pernah sebanding.',
           x3: 'Jangan perluas konteks melampaui principal yang diwakilinya.',
+          x4: 'Jangan harap peran tools-admin ANDA berpindah ke dalam konteks — grup yang dideklarasikan yang memutuskan; peran tingkat pengguna tak terlihat oleh konteks yang Anda susun.',
           expect: 'Kekuatan superadmin adalah yang deployment-lebar; sisanya terbatas per-repo.'
         },
         rerun: {
@@ -3626,6 +3628,9 @@ export default {
         contexts: 'Evaluation contexts'
       },
       contexts: {
+        superadminRule:
+          'Peran tools-admin Anda sendiri TIDAK berpindah ke dalam konteks — konteks me-resolve sebagai superadmin hanya saat grup yang dideklarasikan membawanya (eval-tuning-admins). Principal yang dideklarasikan yang memutuskan.',
+        docsLink: 'Akun superadmin — panduan lengkap',
         tipCatalogue:
           'Tiap entri adalah prinsipal beku: grup yang dipegangnya, jangkauan gabungannya, versinya, dan hash set yang menandai resolusi persisnya. Refresh me-resolve ulang (versi naik), Edit memuatnya ke penyusun, Delete ditolak selama ada suite terikat padanya.',
         tipName:

@@ -27,21 +27,24 @@ failure as structured tool result — never a crash out of the dispatcher.
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from agent.events import EventKind
+from agent.events import EventKind, substep_owner
 from agent.governance import governed_run
 from agent.loop import AgentLoop
 from agent.registry import ApprovalRequired, ToolDefinition, ToolExecutor, ToolRegistry
 from agent.runtime import build_run_inputs
-from agent.sources import ToolSourceContext
-from capabilities.contract import CallerContext, OperationBudget
+from capabilities.contract import CallerContext
 
 
 @dataclass(frozen=True)
 class DelegatedSubAgent:
     """One declared sub-agent: the name the delegation tool names it by,
     the model-facing description, and the tool names its registry is
-    scoped to (a name the parent registry does not carry is a build
-    failure at scoping — :meth:`ToolRegistry.scoped` raises there)."""
+    scoped to. A declaration naming a tool the parent registry does not
+    carry is a LOUD MID-RUN failure, not a build failure:
+    :meth:`ToolRegistry.scoped` raises UnregisteredToolError inside the
+    delegation executor at CALL time, and the governed parent run ends on
+    its error terminal naming the name — the honest terminal, never a
+    half-served tool."""
 
     name: str
     description: str
@@ -71,8 +74,7 @@ class _AttributedEmitter:
     def emit(self, kind: EventKind, payload: dict | None = None, *, call_id: str | None = None) -> None:
         if kind in self._RIDDEN:
             attributed = dict(payload or {})
-            attributed["owner"] = self._owner
-            attributed["depth"] = self._depth
+            attributed.update(substep_owner(self._owner, self._depth))
             self._inner.emit(kind, attributed, call_id=call_id)
         # The child's own text/verdict/run lifecycle never reaches the
         # parent's wire: it is the child's answer, not the parent's.
@@ -99,45 +101,32 @@ class DelegationToolSource:
         registry_source: Callable[[], ToolRegistry | None],
         machinery_source: Callable[[], object],
         runner_factory: Callable[..., object] | None,
-        operation_budget: OperationBudget,
-        *,
-        budgets: dict[str, OperationBudget] | None = None,
     ) -> None:
+        # No budget plumbing of its own: the child runs under the PARENT's
+        # monitor (the delegation cannot spend what the run has not), and
+        # the parent's budget surface is the run's, not the source's.
         self._subagents = subagents
         self._registry_source = registry_source
         self._machinery_source = machinery_source
         self._runner_factory = runner_factory
-        self._operation_budget = operation_budget
-        self._budgets = budgets or {}
 
     @property
     def served_tool_names(self) -> frozenset[str]:
         return frozenset(f"delegate_{subagent.name}" for subagent in self._subagents)
 
-    def _budget_for(self, name: str) -> OperationBudget:
-        return self._budgets.get(name, self._operation_budget)
-
     @classmethod
     def from_bundle(
         cls,
-        bundle: ToolSourceContext,
         subagents: tuple[DelegatedSubAgent, ...],
         registry_source: Callable[[], ToolRegistry | None],
         machinery_source: Callable[[], object],
         *,
         runner_factory: Callable[..., object] | None = None,
-        budgets: dict[str, OperationBudget] | None = None,
     ) -> "DelegationToolSource":
         """The one construction home for a per-request build (the other
-        sources' rule)."""
-        return cls(
-            subagents,
-            registry_source,
-            machinery_source,
-            runner_factory,
-            bundle.operation_budget,
-            budgets=budgets,
-        )
+        sources' rule) — no bundle field is read: the delegation's budget
+        is the RUN's monitor, resolved at call time."""
+        return cls(subagents, registry_source, machinery_source, runner_factory)
 
     def tools(self, context: CallerContext, bearer: str | None) -> Sequence[tuple[ToolDefinition, ToolExecutor]]:
         """One delegation tool per declared sub-agent, bound to the run's
@@ -176,6 +165,9 @@ class DelegationToolSource:
             machinery = self._machinery_source()
             parent_registry = self._registry_source()
             child_registry: ToolRegistry = parent_registry.scoped(subagent.allowed_tools)
+            # Depth 1: this slice scopes ONE level — a declared sub-agent
+            # cannot itself carry a delegation tool (the scoping would have
+            # to thread the nesting). Nested delegation is landing work.
             attributed = _AttributedEmitter(machinery.emitter, owner=subagent.name, depth=1)
             instruction = (
                 f"{subagent.description} Work from the task alone; answer with the result, in one short answer."
@@ -211,10 +203,14 @@ class DelegationToolSource:
                 # parent registry without that fact, the scoped child
                 # inherits the rebuilt view, and the re-delegation
                 # completes: no pause loop.
+                paused = child_result.paused
                 raise ApprovalRequired(
-                    name=child_result.paused.name,
-                    arguments=dict(child_result.paused.arguments),
-                    kind=getattr(child_result.paused, "kind", None),
+                    name=paused.name,
+                    arguments=dict(paused.arguments),
+                    kind=paused.kind,
+                    options=tuple(paused.options),
+                    template_slot=paused.template_slot,
+                    label=paused.label,
                 )
             return {
                 "outcome": "error",

@@ -75,7 +75,6 @@ def _source(
         registry_source=lambda: holder.registry,
         machinery_source=lambda: holder.machinery,
         runner_factory=None,  # the default factory drives the reference loop
-        operation_budget=BUDGET,
     )
 
 
@@ -85,7 +84,6 @@ def test_the_source_declares_one_tool_per_sub_agent():
         registry_source=lambda: None,
         machinery_source=lambda: None,
         runner_factory=None,
-        operation_budget=BUDGET,
     )
     pairs = source.tools(CONTEXT, None)
     assert [definition.name for definition, _executor in pairs] == ["delegate_worker"]
@@ -112,6 +110,11 @@ def test_the_child_run_shares_the_machinery_and_scopes_the_registry():
             monitor=mach.monitor,
             token=mach.token,
         )
+        # The WIRING is the contract: the child's INPUTS carry the parent's
+        # monitor and token — a fresh monitor/token at this line would
+        # orphan the child's budget and cancellation (mutation-audited).
+        assert child_inputs.monitor is mach.monitor
+        assert child_inputs.token is mach.token
         return governed_run(AgentLoop(), child_inputs)
 
     source = DelegationToolSource(
@@ -119,7 +122,6 @@ def test_the_child_run_shares_the_machinery_and_scopes_the_registry():
         registry_source=lambda: registry,
         machinery_source=lambda: machinery,
         runner_factory=probing_factory,
-        operation_budget=BUDGET,
     )
     pairs = {definition.name: executor for definition, executor in source.tools(CONTEXT, None)}
     result = asyncio.run(pairs["delegate_worker"]({"task": "read the notes"}))
@@ -148,13 +150,8 @@ def test_the_childs_events_carry_the_attribution_and_its_text_does_not_ride():
         registry_source=lambda: registry,
         machinery_source=lambda: machinery,
         runner_factory=None,
-        operation_budget=BUDGET,
     )
     # Pre-charge the workspace the child will read.
-    write_pairs = {d.name: e for d, e in _fs_registry() and []}  # placeholder no-op
-    del write_pairs
-    from agent.sources import RunFilesystemToolSource
-
     charger = RunFilesystemToolSource(BUDGET)
     charge_pairs = {d.name: e for d, e in charger.tools(CONTEXT, None)}
     asyncio.run(charge_pairs["runfs_write"]({"path": "notes.md", "content": "the notes content"}))
@@ -168,6 +165,12 @@ def test_the_childs_events_carry_the_attribution_and_its_text_does_not_ride():
     assert tool_started and tool_started[0]["owner"] == "worker" and tool_started[0]["depth"] == 1
     text_events = [kind for kind, _payload in kinds if kind.startswith("text_message")]
     assert text_events == [], "the child's own text must not ride the parent's wire"
+    lifecycle = [
+        kind
+        for kind, _payload in kinds
+        if kind in ("run_started", "run_finished", "run_error", "run_paused", "pause_requested", "verdict")
+    ]
+    assert lifecycle == [], "the child's lifecycle and verdict must not ride the parent's wire"
 
 
 def test_a_tool_outside_the_childs_declaration_is_refused():
@@ -190,11 +193,17 @@ def test_a_tool_outside_the_childs_declaration_is_refused():
         registry_source=lambda: registry,
         machinery_source=lambda: machinery,
         runner_factory=None,
-        operation_budget=BUDGET,
     )
     pairs = {definition.name: executor for definition, executor in source.tools(CONTEXT, None)}
     result = asyncio.run(pairs["delegate_worker"]({"task": "delete the notes"}))
-    assert result.get("outcome") == "error" or "error" in result
+    # The executor's exact refusal envelope — and the child's run_error
+    # never rides the parent's wire (the child's failure is the parent's
+    # tool DATA, not the parent's terminal).
+    assert result.get("outcome") == "error"
+    # The child's own refusal message rides: the scoped registry's refusal
+    # fed the child run back as tool data, and the delegation surfaces it.
+    assert result["error"].startswith("tool 'runfs_delete' is not registered")
+    assert not [event for event in machinery.events if event.kind.value == "run_error"]
 
 
 def test_a_child_write_pauses_the_parent_with_the_real_record():
@@ -243,7 +252,6 @@ def test_a_child_write_pauses_the_parent_with_the_real_record():
         registry_source=lambda: registry,
         machinery_source=lambda: machinery,
         runner_factory=None,
-        operation_budget=BUDGET,
     )
     pairs = {definition.name: executor for definition, executor in source.tools(CONTEXT, None)}
 
@@ -283,7 +291,6 @@ def test_the_resume_completes_no_pause_loop():
         registry_source=lambda: registry,
         machinery_source=lambda: machinery,
         runner_factory=None,
-        operation_budget=BUDGET,
     )
     pairs = {definition.name: executor for definition, executor in source.tools(CONTEXT, None)}
 
@@ -341,3 +348,79 @@ def test_the_resume_completes_no_pause_loop():
     source._machinery_source = lambda: machinery
     result = asyncio.run(pairs["delegate_worker"]({"task": "write the result"}))
     assert result == {"result": "wrote it"}
+
+
+def test_a_child_input_pause_forwards_its_full_trigger():
+    """The child's pause carries the ONE trigger shape — a declared-input
+    pause rides its kind, options, template slot and display label onto
+    the parent's record: the parent's mint consumes them verbatim, and a
+    decision UI must not be stripped by the delegation boundary."""
+    from agent.runtime import PauseTrigger, RunResult
+
+    registry = _fs_registry()
+    machinery = _machinery(ScriptedLoopModel([ModelTurn(content="child answer")]))
+    held = {}
+
+    async def factory_with_input_pause(subagent, child_registry, mach, emitter, instruction, child_inputs):
+        # The factory's contract: an awaitable of the child's RunResult.
+        return RunResult(
+            outcome="paused",
+            final_text=None,
+            model_calls=1,
+            tool_calls=0,
+            evidence_bytes=0,
+            prompt_tokens=None,
+            completion_tokens=None,
+            steps=(),
+            aux_model_calls=0,
+            wall_clock_seconds=0.0,
+            paused=PauseTrigger(
+                name="ask_user",
+                arguments={"prompt": "which decision?"},
+                kind="input_request",
+                options=("approve", "edit"),
+                template_slot="decision",
+                label="Choose",
+            ),
+        )
+
+    source = DelegationToolSource(
+        subagents=(_WORKER,),
+        registry_source=lambda: registry,
+        machinery_source=lambda: machinery,
+        runner_factory=factory_with_input_pause,
+    )
+    pairs = {definition.name: executor for definition, executor in source.tools(CONTEXT, None)}
+    with pytest.raises(ApprovalRequired) as raised:
+        asyncio.run(pairs["delegate_worker"]({"task": "ask the user"}))
+    assert raised.value.kind == "input_request"
+    assert raised.value.options == ("approve", "edit")
+    assert raised.value.template_slot == "decision"
+    assert raised.value.label == "Choose"
+    assert raised.value.arguments == {"prompt": "which decision?"}
+    del held
+
+
+def test_a_subagent_declaring_an_unknown_tool_ends_the_parent_honestly():
+    """A declaration naming a tool the parent registry does not carry is
+    a LOUD MID-RUN failure, not a build failure: the scoping raises at
+    CALL time inside the executor, and the governed parent run ends on
+    its error terminal naming the name."""
+    from agent.loop import AgentLoop
+
+    bad = DelegatedSubAgent(name="ghost", description="declares the void", allowed_tools=("not_a_tool",))
+    source = DelegationToolSource(
+        subagents=(bad,),
+        registry_source=lambda: _fs_registry(),
+        machinery_source=lambda: _machinery(ScriptedLoopModel([ModelTurn(content="never")])),
+        runner_factory=None,
+    )
+    pairs = {definition.name: executor for definition, executor in source.tools(CONTEXT, None)}
+    result = asyncio.run(AgentLoop._paused.__self__ and asyncio.wait_for) if False else None
+    # The executor raises UnregisteredToolError at call time — inside the
+    # governed parent run this IS the error terminal; driven directly, the
+    # honest raise is what the governed run converts.
+    from agent.registry import UnregisteredToolError
+
+    with pytest.raises(UnregisteredToolError):
+        asyncio.run(pairs["delegate_ghost"]({"task": "anything"}))

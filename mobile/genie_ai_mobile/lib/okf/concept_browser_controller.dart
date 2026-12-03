@@ -279,10 +279,17 @@ class ConceptBrowserController extends Notifier<ConceptBrowserState> {
   /// truncating the forward tail. Re-tapping the visible selection is a
   /// no-op; re-selecting the entry the history points at restores it
   /// without growing the history.
-  Future<void> select(String conceptId) async {
+  ///
+  /// [bundleVersion] pins the read to the version a CITATION carried — the
+  /// pinned card may answer bundle_version_mismatch (the drift verdict the
+  /// pane renders). Manual tree taps stay unpinned: the reader browsing
+  /// freely reads the repository as it is now, under the currentNotice.
+  Future<void> select(String conceptId, {String? bundleVersion}) async {
     final s = state;
     if (s.repoId == null) return;
-    if (s.selected != null && s.selected!.conceptId == conceptId) {
+    if (s.selected != null &&
+        s.selected!.conceptId == conceptId &&
+        bundleVersion == null) {
       _logTransition('select_repeat_noop', {'concept_id': conceptId});
       return;
     }
@@ -292,7 +299,11 @@ class ConceptBrowserController extends Notifier<ConceptBrowserState> {
     _logTransition('select', {'repo_id': s.repoId, 'concept_id': conceptId});
     state = s.copyWith(selectedLoading: true, selectedUnavailable: false);
     try {
-      final card = await repo.fetchCard(s.repoId!, conceptId);
+      final card = await repo.fetchCard(
+        s.repoId!,
+        conceptId,
+        bundleVersion: bundleVersion,
+      );
       if (gen != _selectGeneration || repoGen != _generation) return;
       final atCurrent =
           s.historyIndex >= 0 &&

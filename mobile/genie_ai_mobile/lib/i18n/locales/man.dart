@@ -1198,6 +1198,8 @@ const Map<String, dynamic> manLocale = {
     "title": "Browse y repository",
     "currentNotice":
         "Ta shoh fockley magh cre ta goll er oltchiaragley nish — cha nee yn wershoon va cit shickyr.",
+    "versionDrift":
+        "Ta yn chionyallagh er ve foillsit reesht lurg y tramlt — t'ou lhaih yn lhieggan {served}, va {requested} 'sy tramlt.",
     "selectHint": "Tagh concept ass y billey dy lhaih aynshoh.",
     "showMore": "Jeeagh ny smoo",
     "back": "Ass",

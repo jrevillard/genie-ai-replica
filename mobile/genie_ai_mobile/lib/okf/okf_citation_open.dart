@@ -83,12 +83,17 @@ Future<bool> openOkfCitation(
   }
   final browseRepoId = repoId;
   final browseConceptId = conceptId;
-  debugPrint('$logTag browse repo=$browseRepoId concept=$browseConceptId');
+  final browseBundleVersion = citationBundleVersion(doc);
+  debugPrint(
+    '$logTag browse repo=$browseRepoId concept=$browseConceptId '
+    'bundle=${browseBundleVersion ?? "HEAD"}',
+  );
   Navigator.of(context).push(
     MaterialPageRoute<void>(
       builder: (_) => ConceptBrowserScreen(
         repoId: browseRepoId,
         initialConceptId: browseConceptId,
+        initialBundleVersion: browseBundleVersion,
       ),
     ),
   );

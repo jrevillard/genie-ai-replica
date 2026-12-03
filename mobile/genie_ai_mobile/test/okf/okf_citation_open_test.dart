@@ -151,6 +151,53 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a citation carrying a bundle version pins the deep-open to it', (
+    tester,
+  ) async {
+    final fake = FakeConceptBrowserRepository();
+    fake.repoByConcept['svc'] = 'repo-7';
+    fake.pagesByRepo['repo-7'] = page(1, [row('svc')]);
+    fake.cardsByRepo['repo-7'] = {'svc': card('repo-7', 'svc')};
+    final context = await pumpHost(tester, repository: fake);
+
+    final handled = await openOkfCitation(context, {
+      'source': 'okf-concept',
+      'document_id': 'svc',
+      'concept_id': 'svc',
+      'bundle_version': 'v7',
+    }, logTag: 'test.citation');
+    await tester.pumpAndSettle();
+
+    expect(handled, isTrue);
+    final screen = tester.widget<ConceptBrowserScreen>(
+      find.byType(ConceptBrowserScreen),
+    );
+    expect(screen.initialConceptId, 'svc');
+    expect(screen.initialBundleVersion, 'v7');
+  });
+
+  testWidgets('a citation without a bundle version deep-opens unpinned', (
+    tester,
+  ) async {
+    final fake = FakeConceptBrowserRepository();
+    fake.repoByConcept['svc'] = 'repo-7';
+    fake.pagesByRepo['repo-7'] = page(1, [row('svc')]);
+    fake.cardsByRepo['repo-7'] = {'svc': card('repo-7', 'svc')};
+    final context = await pumpHost(tester, repository: fake);
+
+    await openOkfCitation(context, {
+      'source': 'okf-concept',
+      'document_id': 'svc',
+      'concept_id': 'svc',
+    }, logTag: 'test.citation');
+    await tester.pumpAndSettle();
+
+    final screen = tester.widget<ConceptBrowserScreen>(
+      find.byType(ConceptBrowserScreen),
+    );
+    expect(screen.initialBundleVersion, isNull);
+  });
+
   testWidgets(
     'a concept row WITHOUT a repository resolves it live and opens the browser',
     (tester) async {

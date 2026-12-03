@@ -28,10 +28,15 @@ class ConceptBrowserRepository {
     return page!;
   }
 
-  Future<ConceptCard> fetchCard(String repoId, String conceptId) async {
+  Future<ConceptCard> fetchCard(
+    String repoId,
+    String conceptId, {
+    String? bundleVersion,
+  }) async {
     final card = await _api.apiOkfReposRepoIdConceptsConceptIdGet(
       repoId,
       conceptId,
+      bundleVersion: bundleVersion,
     );
     return card!;
   }

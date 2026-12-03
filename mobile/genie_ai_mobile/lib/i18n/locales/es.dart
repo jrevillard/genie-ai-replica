@@ -1215,6 +1215,8 @@ const Map<String, dynamic> esLocale = {
     "title": "Explorar el repositorio",
     "currentNotice":
         "Muestra lo que está indexado ahora, no necesariamente la versión citada.",
+    "versionDrift":
+        "Este concepto fue republicado desde que se citó — está leyendo la versión {served}, la cita llevaba {requested}.",
     "selectHint": "Selecciona un concepto del árbol para leerlo aquí.",
     "showMore": "Mostrar más",
     "back": "Atrás",

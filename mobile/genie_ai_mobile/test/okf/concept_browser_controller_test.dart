@@ -172,6 +172,22 @@ void main() {
       );
     });
 
+    test('a pinned select forwards the citation version to the read', () async {
+      seedTwoConcepts();
+      final c = controller();
+      await c.open('repo-a');
+      await c.select('c1', bundleVersion: 'v7');
+      expect(fake.cardPins, ['v7']);
+    });
+
+    test('a manual select reads unpinned (the tree lives at HEAD)', () async {
+      seedTwoConcepts();
+      final c = controller();
+      await c.open('repo-a');
+      await c.select('c1');
+      expect(fake.cardPins, [null]);
+    });
+
     test('a new visit after going back truncates the forward tail', () async {
       seedTwoConcepts();
       fake.cardsByRepo['repo-a']!['c2bis'] = _card('repo-a', 'c2bis');

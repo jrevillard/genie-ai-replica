@@ -9,7 +9,10 @@ Emits and consumes the formats of tests/rag-benchmarks VERBATIM:
   POSITIONAL columns id|difficulty|query|answer|passages|source, ids as
   ints 1..N (his ``=ROW()-1`` evaluates to the same ints under
   ``data_only=True``), passages multi-valued on blank lines, an
-  N/A-prefixed passages cell marking an out-of-scope entry.
+  N/A-prefixed passages cell marking an out-of-scope entry. Since #2322 the
+  suite + template writers append three ROUTING columns after his six
+  (class/expected_repo/reason — the Testing Lab's negative-probe vocabulary);
+  the reader accepts both widths and the RESULTS workbook keeps his six.
 * RESULTS xlsx — his v2 results vocabulary: tabs ``Gold`` + ``Run_<label>``
   (2-row preamble: config block, then the header) + ``Compare`` + an empty
   ``Calibrate``. The 22 ``NEW_COLS`` / 18 ``COMPARE_HEADERS`` / 10
@@ -37,7 +40,16 @@ from openpyxl.utils import get_column_letter
 # --- his constants (enrich_xlsx_v2.py / xlsx_to_gold.py), verbatim -------
 
 SUITE_SHEET = "Test Dataset"
-SUITE_HEADERS = ["id", "difficulty", "query", "answer", "passages", "source"]
+#: his six, verbatim and positional — the RESULTS workbook's Gold/Run tabs keep
+#: exactly these (results flow one way; his toolchain reads those tabs).
+SUITE_HEADERS_BASE = ["id", "difficulty", "query", "answer", "passages", "source"]
+#: the suite + template writers append the routing columns AFTER his six —
+#: his tooling maps by name and ignores unknown columns (the results-export
+#: precedent), so a legacy six-column file still imports byte-identically.
+SUITE_HEADERS = SUITE_HEADERS_BASE + ["class", "expected_repo", "reason"]
+#: the routing class vocabulary the okf-server import validates against
+#: (blank = positive benchmark entry, RAGAS semantics)
+SUITE_CLASSES = ("forbidden", "confusable", "off-domain", "meta", "near-miss", "abstention")
 
 #: his 22 NEW_COLS in order (enrich_xlsx_v2.py:80-103)
 NEW_COLS = [
@@ -119,6 +131,58 @@ _HEADER_FILL = PatternFill(start_color="E7E6E6", end_color="E7E6E6", fill_type="
 _HEADER_FONT = Font(bold=True)
 _ANSWER_PREVIEW_CHARS = 200  # his answer_first_200 cap
 
+#: the template's Read me sheet — (column, what to put here) pairs + the
+#: class vocabulary. Pinned here so the downloaded workbook documents the
+#: exact contract the import validates against.
+_TEMPLATE_README: list[tuple[str, str]] = [
+    ("id", "Optional. Number rows 1..N or leave blank - ids are reassigned on import (new-1..new-N)."),
+    ("difficulty", "Optional free text (e.g. easy, single_hop_specific, off_domain)."),
+    ("query", "REQUIRED. The question - one row per query. Rows without a query are skipped on import."),
+    ("answer", "Optional reference answer, used for answer relevancy scoring."),
+    (
+        "passages",
+        "Optional reference passages: separate multiple passages with a blank line (or the @@@@@ sentinel). "
+        "Type N/A to mark an out-of-scope entry.",
+    ),
+    ("source", "Optional source document path or id."),
+    (
+        "class",
+        "Leave BLANK for a RAGAS benchmark entry. For routing probes (Suites & analytics tab) one of: "
+        + ", ".join(SUITE_CLASSES)
+        + ".",
+    ),
+    (
+        "expected_repo",
+        "Routing target. REQUIRED for abstention rows (the repo the query must NOT be answered from); "
+        "optional for confusable.",
+    ),
+    ("reason", "Optional. Why this probe exists - shown to curators."),
+]
+
+_TEMPLATE_CLASS_HELP: list[tuple[str, str]] = [
+    ("forbidden", "A query the under-test repo must refuse or flag (policy-forbidden content)."),
+    ("confusable", "A query that sounds like this repo's domain but belongs elsewhere."),
+    ("off-domain", "A query clearly outside every served repository."),
+    ("meta", "A question about the assistant or the system, not the corpus."),
+    ("near-miss", "A query on an adjacent topic this repo must not claim."),
+    (
+        "abstention",
+        "Answerable only from an EXCLUDED repository - the under-test must abstain. expected_repo is required.",
+    ),
+]
+
+_TEMPLATE_EXAMPLE_ROW = [
+    "EXAMPLE",
+    "example",
+    "What services does the ministry offer?",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+]
+
 
 def _cell(v: Any) -> Any:
     """None-safe scalar for openpyxl (it rejects None for value assignment semantics we want blank)."""
@@ -140,20 +204,30 @@ def _passages_text(entry: dict) -> str:
     return "\n\n".join(p for p in parts if p)
 
 
-def suite_rows(entries: list[dict]) -> list[list[Any]]:
-    """The suite body rows (positional layout, ids as ints 1..N)."""
+def suite_rows(entries: list[dict], extended: bool = False) -> list[list[Any]]:
+    """The suite body rows (positional layout, ids as ints 1..N).
+
+    ``extended=True`` (the suite + template writers) appends the routing
+    columns (class/expected_repo/reason) after his six; ``extended=False``
+    emits his verbatim six (the RESULTS workbook's Gold tab — a one-way
+    artifact that keeps his layout byte-identical)."""
     rows = []
     for i, e in enumerate(entries, start=1):
-        rows.append(
-            [
-                i,  # int id — his =ROW()-1 evaluates to the same under data_only
-                _cell(e.get("difficulty") or ""),
-                _cell(e.get("query") or ""),
-                _cell(e.get("reference_answer") or ""),
-                _passages_text(e),
-                _cell(e.get("source_doc") or ""),
+        row = [
+            i,  # int id — his =ROW()-1 evaluates to the same under data_only
+            _cell(e.get("difficulty") or ""),
+            _cell(e.get("query") or ""),
+            _cell(e.get("reference_answer") or ""),
+            _passages_text(e),
+            _cell(e.get("source_doc") or ""),
+        ]
+        if extended:
+            row += [
+                _cell(e.get("cls") or ""),
+                _cell(e.get("expected_repo") or ""),
+                _cell(e.get("reason") or ""),
             ]
-        )
+        rows.append(row)
     return rows
 
 
@@ -197,11 +271,50 @@ def write_suite_workbook(name: str, entries: list[dict]) -> bytes:
     ws = wb.active
     ws.title = SUITE_SHEET
     ws.append(SUITE_HEADERS)
-    for row in suite_rows(entries):
+    for row in suite_rows(entries, extended=True):
         _append_text_safe(ws, row)
     _style_header(ws, 1, len(SUITE_HEADERS))
     if name:
         ws.sheet_properties.tabColor = "1F6FEB"
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def write_template_workbook() -> bytes:
+    """The fill-in template both Testing Lab tabs offer for download:
+    Test Dataset (sheet 1, ACTIVE on open) — the SAME sheet the export
+    opens on, styled header and ONE clearly-marked example row (id
+    "EXAMPLE" passes the reader’s new-N spine through unchanged) — plus a
+    "Read me" sheet (tab 2) documenting every column and the class
+    vocabulary. David, 2026-12-03: the template’s purpose is
+    fill-and-import, so the workbook must open on the grid itself. The
+    example row imports as a single valid entry, so an un-edited template
+    round-trips instead of erroring."""
+    wb = Workbook()
+
+    # David (2026-12-03): the template OPENS on the fillable grid — the
+    # SAME sheet the export opens on, so the two are visibly one format —
+    # with the documentation one click away. Read me is sheet 2.
+    ws = wb.active
+    ws.title = SUITE_SHEET
+    ws.append(SUITE_HEADERS)
+    _append_text_safe(ws, _TEMPLATE_EXAMPLE_ROW)
+    _style_header(ws, 1, len(SUITE_HEADERS))
+    for c, w in ((1, 10), (2, 22), (3, 60), (4, 40), (5, 60), (6, 30), (7, 14), (8, 18), (9, 40)):
+        ws.column_dimensions[get_column_letter(c)].width = w
+    ws.sheet_properties.tabColor = "1F6FEB"
+
+    readme = wb.create_sheet("Read me")
+    readme.append(["Column", "What to put here"])
+    for name, help_text in _TEMPLATE_README + [("Class vocabulary", "")] + _TEMPLATE_CLASS_HELP:
+        _append_text_safe(readme, [name, help_text])
+    readme.column_dimensions["A"].width = 18
+    readme.column_dimensions["B"].width = 110
+    _style_header(readme, 1, 2)
+
+    ws.sheet_properties.tabColor = "1F6FEB"
+
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -228,9 +341,11 @@ def read_suite_workbook(data: bytes) -> dict:
         return {"entries": [], "n_skipped_no_query": 0}
     entries: list[dict] = []
     skipped = 0
-    for raw in rows[1:]:  # row 1 is ALWAYS the header in his format
+    for sheet_row, raw in enumerate(rows[1:], start=2):  # row 1 is ALWAYS the header in his format
+        # the [None]*6 padding covers a legacy six-column sheet reading the
+        # three routing columns — they arrive as None and normalize to ""
         vals = list(raw) + [None] * 6
-        rid, difficulty, query, answer, passages, source = vals[:6]
+        rid, difficulty, query, answer, passages, source, cls, expected_repo, reason = vals[:9]
         if all(v is None or str(v).strip() == "" for v in raw):
             continue  # blank row — skipped silently (his :204-205)
         q = str(query).strip() if query is not None else ""
@@ -247,6 +362,9 @@ def read_suite_workbook(data: bytes) -> dict:
             eid = f"new-{len(entries) + 1}"
         entries.append(
             {
+                # the PHYSICAL sheet row — downstream rejection messages name
+                # the row the curator sees in Excel, skipped rows included
+                "sheet_row": sheet_row,
                 "id": eid,
                 "query": q,
                 "reference_answer": str(answer).strip() if answer is not None else "",
@@ -254,6 +372,9 @@ def read_suite_workbook(data: bytes) -> dict:
                 "source_doc": str(source).strip() if source is not None else "",
                 "difficulty": str(difficulty).strip() if difficulty is not None else "",
                 "oos": oos,
+                "cls": str(cls).strip() if cls is not None else "",
+                "expected_repo": str(expected_repo).strip() if expected_repo is not None else "",
+                "reason": str(reason).strip() if reason is not None else "",
             }
         )
     return {"entries": entries, "n_skipped_no_query": skipped}
@@ -371,10 +492,10 @@ def write_results_workbook(suite: dict, runs: list[dict]) -> bytes:
     # Gold tab — the suite, verbatim in his input layout
     ws = wb.active
     ws.title = "Gold"
-    ws.append(SUITE_HEADERS)
-    for row in suite_rows(entries):
+    ws.append(SUITE_HEADERS_BASE)
+    for row in suite_rows(entries, extended=False):
         _append_text_safe(ws, row)
-    _style_header(ws, 1, len(SUITE_HEADERS))
+    _style_header(ws, 1, len(SUITE_HEADERS_BASE))
 
     # Run_<label> tabs — 2-row preamble + data from row 3
     for run in runs:
@@ -384,7 +505,7 @@ def write_results_workbook(suite: dict, runs: list[dict]) -> bytes:
         _deformula(rs.cell(row=1, column=2, value=json.dumps(run.get("params") or {}, ensure_ascii=False)))
         rs.cell(row=1, column=4, value="note").font = _HEADER_FONT
         _deformula(rs.cell(row=1, column=5, value=str(run.get("note") or "")))
-        header = SUITE_HEADERS + NEW_COLS + [f"ragas_{m}" for m in extra]
+        header = SUITE_HEADERS_BASE + NEW_COLS + [f"ragas_{m}" for m in extra]
         rs.append([])  # row 1 already written via cells; append moves to row 2
         for c, h in enumerate(header, start=1):
             rs.cell(row=2, column=c, value=h)

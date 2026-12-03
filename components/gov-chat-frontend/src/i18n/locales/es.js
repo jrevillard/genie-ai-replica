@@ -3546,6 +3546,12 @@ export default {
           'Una consulta contra cada cabecera del despliegue: las puntuaciones de cabecera, el veredicto de la puerta (Floor / Forbidden tags / Margin) y quién gana. Úsela para comprobar una sola decisión de enrutamiento antes de ejecutar una suite completa.',
         suiteName:
           'Un nombre de visualización opcional para la próxima suite generada. La clave de la suite sigue siendo la identidad; el nombre es lo que muestra la tabla de suites guardadas.',
+        exportSuite:
+          'Descarga la suite actual como libro: positivos sin clase, cada negativo con su clase, repo esperado y motivo.',
+        importSuite:
+          'Carga un libro rellenado como suite NUEVA. Las filas sin clase se vuelven positivas; las clasificadas, sondas negativas. La importación queda sin vincular: las ejecuciones son de diagnóstico hasta vincularla.',
+        downloadTemplate:
+          'Descarga una plantilla de Excel rellenable: una hoja Read me explica cada columna y el vocabulario de clases junto a una fila de ejemplo.',
         runSuite:
           'Puntúa cada consulta de la suite contra las cabeceras competidoras. Los campos del veredicto (comparabilidad, omisiones, cobertura del conjunto) viajan con el registro de la ejecución — léalos junto a la tasa de éxito. Reconstruir la cabecera o cambiar etiquetas invalida las comparaciones de ejecuciones previas; vuelva a ejecutar tras cada cambio.',
         counts:
@@ -3815,6 +3821,9 @@ export default {
       suites: {
         loading: 'Cargando el conjunto…',
         generate: 'Generate test suite',
+        exportSuite: 'Exportar suite (.xlsx)',
+        importSuite: 'Importar suite (.xlsx)',
+        downloadTemplate: 'Descargar plantilla',
         generateTip:
           'El LLM escribe las consultas en lotes de 30 por clase — una petición grande (100+) tarda unos minutos. La suite aparece aquí y en suites guardadas al terminar.',
         generating: 'Generando por lotes — las peticiones grandes tardan unos minutos…',
@@ -4012,6 +4021,9 @@ export default {
       }
     },
     ragas: {
+      template: {
+        download: 'Descargar plantilla'
+      },
       tips: {
         tipGenerate:
           'El modelo escribe las preguntas del benchmark desde el contenido de este repositorio — fundamentadas en los repositorios del carrier, con sondas de abstención para los excluidos. Toma minutos; el progreso se transmite abajo.',
@@ -4022,6 +4034,8 @@ export default {
           'Ejecuta cada pregunta de la suite cargada contra el pipeline de recuperación y puntúa las respuestas con el juez — calidad de respuesta más abstención de ruteo. La corrida queda registrada en Historial.',
         tipExportSuite:
           'Descarga las preguntas y referencias de la suite en un libro — portable a otro despliegue o para revisión.',
+        tipDownloadTemplate:
+          'Descarga una plantilla de Excel rellenable para este formato de suite: una hoja Read me explica cada columna (clase, repo esperado y motivo incluidos) junto a una fila de ejemplo claramente marcada.',
         tipAddQuestion:
           'Añade a la suite tu propia pregunta de benchmark, con su respuesta esperada y pasajes de referencia.',
         tipCancelRun:

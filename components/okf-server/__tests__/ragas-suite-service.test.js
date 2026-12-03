@@ -4067,3 +4067,67 @@ describe('answerFidelity — the serve-mode model (!631 policy)', () => {
     expect(serve.model).toBe('llm-spelling-pin');
   });
 });
+
+// ---------- xlsx passthrough + the RAGAS class-bearing guard (#2322) -------
+
+describe('xlsx template passthrough + the RAGAS import guard', () => {
+  function sidecarBytes(bytes) {
+    return Promise.resolve({
+      ok: true,
+      json: async () => ({}),
+      arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
+    });
+  }
+
+  it('exportSuiteTemplate posts to /xlsx/template and passes the bytes through', async () => {
+    const bytes = new Uint8Array([80, 75, 3, 4]); // a fake xlsx lead
+    global.fetch = jest.fn(() => sidecarBytes(bytes));
+    const out = await svc.exportSuiteTemplate();
+    const u = String(global.fetch.mock.calls[0][0]);
+    expect(u).toContain('/xlsx/template');
+    expect(Buffer.from(out.body).equals(Buffer.from(bytes))).toBe(true);
+    expect(out.filename).toBe('suite-template.xlsx');
+  });
+
+  it('importSuiteXlsx rejects a class-bearing file with guidance', async () => {
+    global.fetch = jest.fn(() =>
+      Promise.resolve(
+        okJson({
+          entries: [
+            { id: 'new-1', query: 'q one', cls: '', expected_repo: '', reason: '' },
+            { id: 'new-2', query: 'q two', cls: 'forbidden', expected_repo: 'x', reason: '' }
+          ],
+          n_skipped_no_query: 0
+        })
+      )
+    );
+    await expect(svc.importSuiteXlsx('repo1', Buffer.from('xlsx-bytes'))).rejects.toMatchObject({
+      code: 'SUITE_HAS_CLASSES',
+      status: 400
+    });
+    // guidance names the tab and the PHYSICAL sheet row (the second entry
+    // sits on sheet row 3 — the reader owns worksheet geometry)
+    await expect(svc.importSuiteXlsx('repo1', Buffer.from('xlsx-bytes'))).rejects.toThrow(/row 3/);
+    await expect(svc.importSuiteXlsx('repo1', Buffer.from('xlsx-bytes'))).rejects.toThrow(/Suites & analytics/);
+    // nothing was saved
+    const savedDocs = Object.values(__mockDb._stores).reduce((nAcc, st) => nAcc + Object.keys(st || {}).length, 0);
+    expect(savedDocs).toBe(0);
+  });
+
+  it('importSuiteXlsx imports an all-blank-class payload unchanged, stripping the reader fields', async () => {
+    global.fetch = jest.fn(() =>
+      Promise.resolve(
+        okJson({
+          entries: [{ id: 'new-1', query: 'q one', cls: '', expected_repo: '', reason: '' }],
+          n_skipped_no_query: 0
+        })
+      )
+    );
+    const doc = await svc.importSuiteXlsx('repo1', Buffer.from('xlsx-bytes'));
+    expect(doc.payload.entries).toHaveLength(1);
+    expect(doc.payload.entries[0].cls).toBeUndefined();
+    expect(doc.payload.entries[0].expected_repo).toBeUndefined();
+    expect(doc.payload.entries[0].reason).toBeUndefined();
+    expect(doc.payload.generator).toBe('import:xlsx');
+  });
+});

@@ -1990,6 +1990,12 @@ export default {
           'One query against every head in the deployment: the head scores, the gate verdict (Floor / Forbidden tags / Margin) and who wins. Use it to sanity-check one routing decision before running a whole suite.',
         suiteName:
           'An optional display name for the next generated suite. The suite key stays the identity; the name is what the Saved-suites table shows.',
+        exportSuite:
+          'Downloads the current suite as a workbook — positives blank-classed, every negative probe with its class, expected repo and reason.',
+        importSuite:
+          'Loads a filled workbook as a NEW suite. Blank class rows become positives; classified rows become negative probes. The import is unbound — runs are diagnostic until bound.',
+        downloadTemplate:
+          'Downloads a fill-in Excel template — a Read me sheet explains every column and the class vocabulary beside one example row.',
         runSuite:
           'Scores every suite query against the competing heads. The verdict fields (comparability, skips, pool coverage) ride the run record — read them beside the pass rate. Rebuilding the head or changing tags invalidates previous run comparisons; re-run after every change.',
         counts:
@@ -2251,6 +2257,9 @@ export default {
       suites: {
         loading: 'Loading the suite…',
         generate: 'Generate test suite',
+        exportSuite: 'Export suite (.xlsx)',
+        importSuite: 'Import suite (.xlsx)',
+        downloadTemplate: 'Download template',
         generateTip:
           'The LLM writes the queries in batches of 30 per class — a large ask (100+) takes a few minutes. The suite lands here and in Saved suites when done.',
         generating: 'Generating in batches — large asks take a few minutes…',
@@ -2444,6 +2453,9 @@ export default {
       }
     },
     ragas: {
+      template: {
+        download: 'Download template'
+      },
       tips: {
         tipGenerate:
           'The model writes the benchmark questions from this repository’s content — grounded in the carrier’s repositories, with abstention probes for the excluded ones. Takes minutes; progress streams below.',
@@ -2454,6 +2466,8 @@ export default {
           'Runs every question of the loaded suite against the retrieval pipeline and scores the answers with the judge — grounded-answer quality plus routing abstention. The run is recorded in History.',
         tipExportSuite:
           'Downloads the suite’s questions and references as a workbook — portable to another deployment or for review.',
+        tipDownloadTemplate:
+          'Downloads a fill-in Excel template for this suite format — a Read me sheet explains every column (class, expected repo, reason included) beside one clearly-marked example row.',
         tipAddQuestion:
           'Adds your own benchmark question, with its expected answer and reference passages, to the suite.',
         tipCancelRun: 'Stops the running benchmark. The partial run is recorded as failed — the history keeps it.',

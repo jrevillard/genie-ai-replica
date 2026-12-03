@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Both Testing Lab tabs can import and export test suites as Excel workbooks, and both offer a fill-in template** (#2322).
+  The RAGAS Benchmarks tab already exchanged suites as xlsx; the Suites & analytics tab could not, and the two
+  formats were unrelated. Both tabs now share ONE layout — the RAGAS "Test Dataset" sheet with three new routing
+  columns (`class`, `expected_repo`, `reason`) after the original six, so existing RAGAS files and external
+  tooling import unchanged. On the Suites tab a class column turns a row into a negative probe (forbidden,
+  confusable, off-domain, meta, near-miss or abstention — the abstention probe names the excluded repository it
+  came from); a blank class stays a plain benchmark entry. Importing always creates a NEW suite, enforces the
+  generation's per-class ceilings (never truncates), refuses unknown classes and abstention rows without a
+  repository with the row number named, and reports duplicates dropped — an imported suite is unbound (runs are
+  diagnostic) until a superadmin binds it, and the response says so. A class-bearing file offered to the RAGAS
+  import is refused with guidance instead of silently re-labelling negative probes as benchmark questions. The
+  template download (either tab) carries a Read me sheet explaining every column and the class vocabulary beside
+  one clearly-marked example row, and every exported cell is guarded against spreadsheet formula injection. UI
+  strings in all 14 locales.
 - **The PII scanner now screens URLs — the online-identifier category GDPR Article 4(1) names** (#2247).
   The detector set covered email, IP address, name, location, phone, financial IDs and dates, but a
   person-identifying URL (a profile path, a user page — crawl corpora are full of them) passed the

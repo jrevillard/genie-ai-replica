@@ -3554,6 +3554,12 @@ export default {
           "Une requête contre chaque tête du déploiement : les scores de tête, le verdict du gate (Floor / Forbidden tags / Margin) et qui gagne. À utiliser pour vérifier une seule décision de routage avant d'exécuter une suite entière.",
         suiteName:
           "Un nom d'affichage facultatif pour la prochaine suite générée. La clé de suite reste l'identité ; le nom est ce que montre la table des suites enregistrées.",
+        exportSuite:
+          'Télécharge la suite courante comme classeur — positifs sans classe, chaque négatif avec sa classe, son dépôt attendu et son motif.',
+        importSuite:
+          'Charge un classeur rempli comme NOUVELLE suite. Les lignes sans classe deviennent des positifs ; les lignes classées deviennent des sondes négatives. L’import est non lié — les exécutions sont diagnostiques jusqu’à la liaison.',
+        downloadTemplate:
+          'Télécharge un modèle Excel à remplir — une feuille Read me explique chaque colonne et le vocabulaire des classes à côté d’une ligne d’exemple.',
         runSuite:
           'Évalue chaque requête de la suite contre les têtes concurrentes. Les champs du verdict (comparabilité, ignorées, couverture du pool) voyagent avec le run — lisez-les à côté du taux de réussite. Reconstruire la tête ou changer les étiquettes invalide les comparaisons précédentes ; ré-exécutez après chaque changement.',
         counts:
@@ -3820,6 +3826,9 @@ export default {
       suites: {
         loading: 'Chargement de la suite…',
         generate: 'Generate test suite',
+        exportSuite: 'Exporter la suite (.xlsx)',
+        importSuite: 'Importer une suite (.xlsx)',
+        downloadTemplate: 'Télécharger le modèle',
         generateTip:
           'Le LLM écrit les requêtes par lots de 30 par classe — une grande demande (100+) prend quelques minutes. La suite apparaît ici et dans les suites enregistrées une fois terminée.',
         generating: 'Génération par lots — les grandes demandes prennent quelques minutes…',
@@ -4015,6 +4024,9 @@ export default {
       }
     },
     ragas: {
+      template: {
+        download: 'Télécharger le modèle'
+      },
       tips: {
         tipGenerate:
           'Le modèle écrit les questions de benchmark depuis le contenu de ce dépôt — ancré dans les dépôts du carrier, avec des sondes d’abstention pour les exclus. Prend des minutes ; la progression streame ci-dessous.',
@@ -4025,6 +4037,8 @@ export default {
           'Joue chaque question de la suite chargée contre le pipeline de récupération et note les réponses avec le juge — qualité des réponses plus abstention de routage. Le run est enregistré dans l’Historique.',
         tipExportSuite:
           'Télécharge les questions et références de la suite en classeur — portable vers un autre déploiement ou pour revue.',
+        tipDownloadTemplate:
+          'Télécharge un modèle Excel à remplir pour ce format de suite — une feuille Read me explique chaque colonne (classe, dépôt attendu, motif) à côté d’une ligne d’exemple clairement marquée.',
         tipAddQuestion:
           'Ajoute à la suite votre propre question de benchmark, avec sa réponse attendue et ses passages de référence.',
         tipCancelRun:

@@ -431,6 +431,17 @@
             )
           "
         />
+        <DsButton variant="secondary" small :disabled="templateBusy" @click="onDownloadTemplate">
+          {{ translate('okf.ragas.template.download', 'Download template') }}
+        </DsButton>
+        <DsInfoTip
+          :text="
+            translate(
+              'okf.ragas.tips.tipDownloadTemplate',
+              'Downloads a fill-in Excel template for this suite format — a Read me sheet explains every column (class, expected repo, reason included) beside one clearly-marked example row.'
+            )
+          "
+        />
         <DsButton v-if="!readOnly" variant="secondary" small :disabled="runBusy" @click="onAddQuery">
           {{ translate('okf.ragas.suite.add', 'Add question') }}
         </DsButton>
@@ -1194,6 +1205,7 @@ import translateMixin from '../../../mixins/translateMixin';
 import evalContextSurfaceMixin from '../../../mixins/evalContextSurfaceMixin';
 import { translateLabError, labOutcomeText, pairingReasonText } from '../../../services/okfRepoOps';
 import { useChartTheme } from '@/composables/useChartTheme';
+import { saveBlob } from '../../../utils/fileDownload';
 
 const DEFAULT_METRICS = ['faithfulness', 'context_precision', 'context_recall', 'answer_relevancy'];
 // Sentinel the backend's model-config service defines for "System default
@@ -1326,6 +1338,7 @@ export default {
       explainProgress: null, // {phase, failing, elapsed_s} from the explain job's poll
       importBusy: false,
       exportBusy: false,
+      templateBusy: false,
       pdfBusy: false,
       probeBusy: '',
       runProgress: null,
@@ -3187,6 +3200,18 @@ export default {
         this.explainProgress = null;
       }
     },
+    async onDownloadTemplate() {
+      this.templateBusy = true;
+      try {
+        const res = await this.$store.dispatch('okf/ragasDownloadTemplate', {
+          repoId: this.repo && this.repo.repo_id
+        });
+        if (res.ok) this.downloadBlob(res.data, 'suite-template.xlsx');
+        else this.error = res.message;
+      } finally {
+        this.templateBusy = false;
+      }
+    },
     async onExportSuite() {
       this.exportBusy = true;
       try {
@@ -3236,15 +3261,14 @@ export default {
       }
     },
     downloadBlob(data, filename) {
-      const blob = new Blob([data], {
-        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-      });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      a.click();
-      URL.revokeObjectURL(url);
+      // the shared util (utils/fileDownload.js) — its revoke-on-the-next-task
+      // rule is the house pattern; the previous inline copy revoked in the
+      // same task as the click, which can cancel the browser's async blob
+      // snapshot and arrive empty.
+      saveBlob(
+        new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+        filename
+      );
     },
     /** The PDF report: tables + gauge images, built client-side (jsPDF is
      * an existing dependency — no server-side rendering, per the spec). */

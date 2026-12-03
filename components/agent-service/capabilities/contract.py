@@ -266,10 +266,9 @@ class CallerContext(BaseModel):
     def authorized_identities(self) -> AuthorizedIdentities:
         """The identities the caller may read — the ONE derivation of them.
 
-        The two namespaces stay separate here: the executor judges a
-        provenance by its type (a repository id never answers for a graph
-        name), while the scope filter reads :attr:`AuthorizedIdentities.union`
-        — the union is the only reading a scope admits against.
+        The namespaces' split-and-union contract — what an executor may
+        do with the parts and what a scope filter admits against — is
+        stated on :class:`AuthorizedIdentities`.
         """
         return AuthorizedIdentities(
             repo_ids=authorized_repo_ids(self.authorized_repos),

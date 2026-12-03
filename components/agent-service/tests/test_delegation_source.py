@@ -12,17 +12,16 @@ the refusal is the registry's, never a hope)."""
 import asyncio
 import types
 
+import pytest
 from conftest import ScriptedLoopModel, run_budget
 
 from agent.budget import RunBudgetMonitor
 from agent.cancellation import CancellationToken
-import pytest
-
 from agent.delegation import DelegatedSubAgent, DelegationToolSource
-from agent.sources import RunFilesystemToolSource
 from agent.events import EventEmitter
 from agent.loop import AgentLoop
 from agent.registry import ApprovalRequired, ToolRegistry
+from agent.sources import RunFilesystemToolSource
 from capabilities.contract import CallerContext, OperationBudget
 from capabilities.model import ModelTurn, ToolCallRequest
 
@@ -205,12 +204,10 @@ def test_a_child_write_pauses_the_parent_with_the_real_record():
     delegation wrapper around it. The resume path then rebuilds the
     parent registry without that fact, the scoped child inherits it, and
     the second delegation completes — no pause loop."""
-    from agent.registry import ApprovalRequired
-
     # The deployment's declaration: the write carries the approval fact
     # on the PARENT registry — the scoped child shares the registration,
     # so the fact rides.
-    from agent.registry import ToolDefinition
+    from agent.registry import ApprovalRequired, ToolDefinition
 
     registry = ToolRegistry()
     fs = RunFilesystemToolSource(BUDGET)

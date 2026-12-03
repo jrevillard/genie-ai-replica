@@ -208,26 +208,15 @@ class AuthorizedIdentities:
     An OKF concept is authorized by its repository id and the legacy corpus
     by its graph name: two namespaces, two decisions. Merged into one set
     they answer for each other — a caller's repository id would then admit
-    the legacy corpus — so the parts stay named and :attr:`union` is the
-    reading a scope filter admits against (an item's scope may name
-    either namespace).
+    the legacy corpus — so every consumer reads the parts BY NAME: the
+    memory scope filter checks a scope's ``repo_ids`` against
+    :attr:`repo_ids` and its ``graph_names`` against :attr:`graph_names`
+    (the scope's compartments carry the same names), and the executor
+    judges a provenance by its type. No reading merges the namespaces.
     """
 
     repo_ids: frozenset[str]
     graph_names: frozenset[str]
-
-    @property
-    def union(self) -> frozenset[str]:
-        """Both namespaces together — what a scope filter admits against.
-
-        The one reading that MERGES the namespaces: a compartment that
-        equals an authorized repository id is admitted even when it names
-        the legacy graph, and the reverse — a filter that admits against
-        the union cannot tell a repository compartment from a legacy-graph
-        one. The executor never reads this; it judges a provenance by its
-        type.
-        """
-        return self.repo_ids | self.graph_names
 
 
 class CallerContext(BaseModel):

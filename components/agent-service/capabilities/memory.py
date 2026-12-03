@@ -26,7 +26,7 @@ from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from capabilities.contract import OperationBudget
+from capabilities.contract import AuthorizedIdentities, OperationBudget
 
 
 class MemoryKind(StrEnum):
@@ -61,17 +61,26 @@ class MemoryScope(BaseModel):
 
     ``user_id`` is the compartment the store partitions and the deployment
     caps (a memory is read back only for the user whose run wrote it).
-    ``repos`` names the corpus identities the item DERIVES from — the
-    authorized repositories, and the legacy graph for a legacy-cited
-    episode. The read-time predicate refuses an item whose repos are not a
-    subset of the caller's authorized set: a memory naming a repository
-    the caller may not read is not returned (ADR §6).
+    The corpus compartments are NAMED: ``repo_ids`` carries the OKF
+    repository ids the item derives from, ``graph_names`` the legacy
+    graph for a legacy-cited episode — a compartment is checked against
+    its OWN namespace at read time, so a repository id that spells a
+    graph name admits nothing across the boundary (ADR §6: a memory
+    naming a compartment the caller may not read is not returned).
+
+    The fields were renamed from the pre-adoption single ``repos`` tuple
+    (which mixed the two namespaces and forced the read-time union —
+    the leak this shape closes). No deployment carried memories under
+    the old shape: a doc that still carries ``repos`` fails the item
+    validation and skips by the adapter's drifted-doc rule, which is
+    belt-and-suspenders for stores that predate no deployment.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     user_id: str
-    repos: tuple[str, ...] = ()
+    repo_ids: tuple[str, ...] = ()
+    graph_names: tuple[str, ...] = ()
 
 
 class MemoryItem(BaseModel):
@@ -102,21 +111,18 @@ class MemoryStore(Protocol):
     async def write(self, items: tuple[MemoryItem, ...], budget: OperationBudget) -> None: ...
 
 
-def scope_admits(item: MemoryItem, authorized: frozenset[str]) -> bool:
+def scope_admits(item: MemoryItem, authorized: AuthorizedIdentities) -> bool:
     """The read-time scope predicate (ADR §6): the item is admitted only
-    when EVERY corpus identity it names is inside the caller's authorized
-    set — the union of its authorized repositories and graphs, which is
-    the only reading this predicate gives the set (the split lives at the
-    executor, where the provenance type decides). Denial by default — an
-    entry the union does not name refuses the whole item — and an item
-    naming no repository is admitted on this axis (its user binding still
-    applies).
+    when every compartment it names is inside the caller's authorized
+    set OF ITS OWN NAMESPACE — ``repo_ids`` against the authorized
+    repositories, ``graph_names`` against the authorized graphs. Neither
+    namespace answers for the other: the string a repository id and a
+    graph name share admits nothing across the boundary (the same split
+    the retrieval executor enforces by provenance type). Denial by
+    default — an entry a namespace does not name refuses the whole item
+    — and an item naming no compartment is admitted on this axis (its
+    user binding still applies)."""
 
-    The scope's compartments carry no namespace, which is what makes the
-    union the only possible reading: a compartment that equals an
-    authorized repository id is admitted even when it names the legacy
-    graph, and the reverse. A scope that carried its compartment's
-    namespace would settle it — the model is not shipped, and the union
-    is therefore not a settled design."""
-
-    return all(entry in authorized for entry in item.scope.repos)
+    return all(entry in authorized.repo_ids for entry in item.scope.repo_ids) and all(
+        entry in authorized.graph_names for entry in item.scope.graph_names
+    )

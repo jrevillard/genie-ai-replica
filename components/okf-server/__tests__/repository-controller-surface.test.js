@@ -117,6 +117,14 @@ jest.mock('../services/head-suite-service', () => ({
   getRunSuite: jest.fn().mockResolvedValue({ status: 'done' }),
   beginExplainFailures: jest.fn().mockResolvedValue({ run_key: 'rk', done: Promise.resolve() }),
   getExplainFailures: jest.fn().mockResolvedValue({ status: 'done' }),
+  // #2334 WI-3 — the standalone forbidden-collision repo card.
+  forbiddenCollisionCards: jest.fn().mockResolvedValue({
+    repo_id: 'r1',
+    run_key: 'rk',
+    run_created_at: 'T',
+    cards: [],
+    forbidden_count: 0
+  }),
   listRuns: jest.fn().mockResolvedValue([]),
   beginRecommendTagSet: jest.fn().mockResolvedValue({ job_key: 'jk' }),
   getRecommendJob: jest.fn().mockResolvedValue({ status: 'done' }),
@@ -1945,5 +1953,34 @@ describe('#2322 — the suite xlsx controllers (both tabs)', () => {
     expect(idx('/:repo_id/routing-testsuite/template')).toBeLessThan(idx('/:repo_id/routing-testsuite/:suite_key'));
     expect(idx('/:repo_id/ragas-testsuite/template')).toBeGreaterThan(-1);
     expect(idx('/:repo_id/ragas-testsuite/template')).toBeLessThan(idx('/:repo_id/ragas-testsuite/:suite_key'));
+  });
+});
+
+describe('#2334 WI-3 — the forbidden-collision card endpoint', () => {
+  it('routingForbiddenCollisions passes runKey + authz opts through, 200 with the card payload', async () => {
+    headSuiteService.forbiddenCollisionCards.mockResolvedValue({
+      repo_id: 'r1',
+      run_key: 'rk',
+      run_created_at: 'T',
+      cards: [],
+      forbidden_count: 2
+    });
+    const { res, next } = await drive(controller.routingForbiddenCollisions, { query: { run_key: 'rk' } });
+    expect(headSuiteService.forbiddenCollisionCards).toHaveBeenCalledWith(
+      'r1',
+      expect.objectContaining({ runKey: 'rk' })
+    );
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toMatchObject({ repo_id: 'r1', run_key: 'rk', cards: [] });
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('route pin: the card route is a repo-level READ-scoped literal', () => {
+    const router = require('../routes/repos-routes');
+    const layer = router.stack.find((l) => l.route && l.route.path === '/:repo_id/routing-forbidden-collisions');
+    expect(layer).toBeTruthy();
+    expect(layer.route.methods.get).toBe(true);
+    // the scope middleware is part of the chain; the handler is last
+    expect(layer.route.stack.length).toBe(2);
   });
 });

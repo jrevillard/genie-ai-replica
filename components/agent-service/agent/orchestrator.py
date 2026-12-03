@@ -1075,9 +1075,11 @@ class RequestOrchestrator:
         persist opens SEVERAL deadline windows (the adapter's bootstrap,
         the insert, the prune), so a persist's wall clock is a few budget
         windows, not one — and the store's driver thread outlives the
-        window it was cancelled in. The drain buys the write a chance; it
-        does not guarantee it, and a write that outlasts the grace is
-        lost, which is what the grace is for.
+        window it was cancelled in. This repository configures no grace
+        period, so the platform's default applies (10 s in compose, 30 s
+        in Kubernetes). The drain buys the write a chance; it does not
+        guarantee it, and a write that outlasts the grace is lost, which
+        is what the grace is for.
 
         The set is re-read after each round, so a persist scheduled while
         the drain runs is joined too. The surface drains after the server
@@ -1092,8 +1094,6 @@ class RequestOrchestrator:
             if not pending:
                 return
             await asyncio.gather(*pending, return_exceptions=True)
-            for task in pending:
-                self._memory_persists.discard(task)
 
     async def _execution_versions(self, runtime_id: str) -> dict:
         """The record, fail-soft end to end: an unresolvable model id

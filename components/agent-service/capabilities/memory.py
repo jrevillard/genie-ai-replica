@@ -110,6 +110,13 @@ def scope_admits(item: MemoryItem, authorized: frozenset[str]) -> bool:
     executor, where the provenance type decides). Denial by default — an
     entry the union does not name refuses the whole item — and an item
     naming no repository is admitted on this axis (its user binding still
-    applies)."""
+    applies).
+
+    The scope's compartments carry no namespace, which is what makes the
+    union the only possible reading: a compartment that equals an
+    authorized repository id is admitted even when it names the legacy
+    graph, and the reverse. A scope that carried its compartment's
+    namespace would settle it — the model is not shipped, and the union
+    is therefore not a settled design."""
 
     return all(entry in authorized for entry in item.scope.repos)

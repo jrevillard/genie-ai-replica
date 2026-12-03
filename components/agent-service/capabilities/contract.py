@@ -32,23 +32,18 @@ What the contract fixes, and why:
   a result-size budget and a cancellation mean for it. The numbers come from the
   orchestrator's budget; the thresholds themselves are a deployment decision.
 * **Two rules are shared, so they live here.** The budget's deadline
-  (`run_within_deadline`) and the caller's authorized identities
-  (`CallerContext.authorized_identities`) are read by several deciding
-  modules: one owner each, so neither can drift between them. The deadline
-  helper owns the DEADLINE only — what a breach CARRIES stays with the
-  caller, because that choice differs by leg.
+  (`run_within_deadline`) is read by the core AND by the memory adapter;
+  the caller's authorized identities (`CallerContext.authorized_identities`)
+  by the core alone. One owner each, so neither can drift between its
+  readers. Neither enforces a caller's rights: the deadline helper owns
+  the DEADLINE only — what a breach CARRIES stays with the caller, because
+  that choice differs by leg — and the identities are readings, not
+  decisions.
 
 The contract *declares* these obligations; the executor *enforces* them. The
 re-validation of every target against the authorized set, and the refusal of a
 target that is outside it, belong to the authorization executor — a contract
 type cannot enforce them, and this module says so rather than pretending.
-
-The two shared rules are the exception, and they are exceptions by design:
-the deadline (``run_within_deadline``) and the authorized identities
-(``CallerContext.authorized_identities``) are read from the core AND from
-the adapters, so they live in the port both reach. Neither enforces a
-caller's rights — the deadline's carrier stays with the caller, and the
-identities are readings, not decisions.
 """
 
 import asyncio
@@ -223,7 +218,14 @@ class AuthorizedIdentities:
 
     @property
     def union(self) -> frozenset[str]:
-        """Both namespaces together — what a scope filter admits against."""
+        """Both namespaces together — what a scope filter admits against.
+
+        The one reading that MERGES the namespaces: a compartment that
+        equals an authorized repository id answers for the graph names
+        too, so a filter that admits against the union cannot tell a
+        repository compartment from a legacy-graph one. The executor never
+        reads this — it judges a provenance by its type.
+        """
         return self.repo_ids | self.graph_names
 
 

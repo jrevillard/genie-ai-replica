@@ -591,9 +591,9 @@ async def lifespan(app: fastapi.FastAPI):
     finally:
         # The episodic persists are SCHEDULED, not awaited (the
         # memory_timeout_ms contract): a write already in flight when the
-        # process stops gets its budget's time here, instead of being
-        # cancelled with the loop. The runtime is READ, not built: a
-        # process that never served a run has nothing to drain.
+        # process stops gets the shutdown grace's time here — a chance,
+        # not a guarantee. The runtime is READ, not built: a process that
+        # never served a run has nothing to drain.
         runtime = _RUNTIME
         if runtime is not None:
             await runtime.drain_memory_persists()

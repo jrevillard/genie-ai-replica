@@ -714,8 +714,8 @@ def test_the_usage_frame_precedes_the_persist(tmp_path):
 def test_the_shutdown_drains_the_pending_persists(monkeypatch):
     """The drain is a PRODUCTION seam, not a test-only hook: the app's
     shutdown joins the persists a run left pending, so a write in flight
-    when the process stops gets its budget's time instead of being
-    cancelled with the loop."""
+    when the process stops gets the shutdown grace's time — a chance, not
+    a guarantee — instead of being cancelled with the loop."""
     drained: list[str] = []
 
     class _DrainingRuntime:

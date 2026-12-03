@@ -171,6 +171,7 @@
     (dict "name" "AGENT_WEB_SEARCH_ENABLED" "value" "")
     (dict "name" "AGENT_SEARXNG_URL" "value" "")
     (dict "name" "AGENT_RUN_FS_ENABLED" "value" "")
+    (dict "name" "AGENT_SKILLS_DIR" "value" "")
     (dict "name" "PII_SERVICE_URL" "value" "")
     (dict "name" "AGENT_MCP_SERVER_SCHEDULER_URL" "value" "")
     (dict "name" "AGENT_MEMORY_ENABLED" "value" "0")

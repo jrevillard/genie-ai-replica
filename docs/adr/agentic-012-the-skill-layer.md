@@ -7,7 +7,8 @@
 - **Binds**: ADR agentic-004 (the runtime port), ADR agentic-005 (tool sources and MCP
   consumption), ADR agentic-006 (pause as a run outcome), ADR agentic-009 (the core knows
   nothing of the outside), ADR agentic-011 (the agent's memory)
-- **Stories**: none yet — this record is an input of the next breakdown
+- **Stories**: the skill-layer slice (`feat/agentic-foundations/skill-layer`) — the loader, the
+  two catalogued tools and the assembly knob of this record, as built
 - **Design**: `docs/superpowers/specs/2026-11-25-agentic-iteration-2-architecture-design.md`, §4
 
 ## FR-29 traceability

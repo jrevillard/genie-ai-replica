@@ -332,6 +332,7 @@ def _governed_loop(
     concept_source=None,
     bearer=None,
     registry=None,
+    registry_builder=None,
 ):
     """The governed answer path over fakes — one home for the suites that
     drive the loop WITH the verification pipeline wired (the orchestrator's
@@ -374,6 +375,11 @@ def _governed_loop(
     )
     token = CancellationToken()
     emitter = EventEmitter(run_id="run-1", sink=collector.append)
+    if registry is None and registry_builder is not None:
+        # A builder that needs the run's OWN machinery (the delegation's
+        # lazy holder) resolves it here — after the monitor/token/emitter
+        # exist, before the runner consumes the registry.
+        registry = registry_builder(monitor, token, emitter, model)
     runner = LoopRunner(
         runtime if runtime is not None else AgentLoop(),
         model=model,

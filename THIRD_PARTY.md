@@ -728,8 +728,8 @@ the procedure that produced it is
   genai-prices 0.2.5, griffelib 2.4.1, logfire-api 6.1.0 and httpx2 2.16.2)
 **Repository:** https://github.com/pydantic/pydantic-ai
 **License:** MIT (pydantic-ai-slim, pydantic-graph, genai-prices,
-  logfire-api) and ISC (griffelib) - per package, verified for the exact
-  version
+  logfire-api), ISC (griffelib) and BSD-3-Clause (httpx2) - per package,
+  verified for the exact version
 **License URL:** `docs/dependencies/agent-service-dependency-evidence.json`
 
 **Usage:** The harness behind the agent service's pydantic-ai runtime

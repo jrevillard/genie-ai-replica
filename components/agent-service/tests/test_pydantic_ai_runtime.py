@@ -91,6 +91,27 @@ def _inputs(model_turns, executor):
     )
 
 
+def test_non_object_tool_arguments_are_refused_before_the_dispatch():
+    """Valid JSON that is not an OBJECT — `"[1, 2]"`, `null` — parses
+    cleanly and must not reach the dispatcher: the dispatcher would
+    announce the call, claim its tool-call budget, and then crash
+    converting non-dict arguments (probe-verified), leaving an orphan
+    started event on the wire. The object check IS the boundary; this test
+    feeds the contract-violating turn a broken model client could emit
+    (ToolCallRequest.arguments carries a raw string, which the pydantic-ai
+    translation passes through verbatim)."""
+    executor = _EchoExecutor()
+    inputs, _monitor, _token, _executor, _scripted = _inputs(
+        [ModelTurn(tool_calls=(ToolCallRequest(call_id="call-1", name="echo", arguments="[1, 2]"),))],
+        executor,
+    )
+    result = asyncio.run(PydanticAiLoop().run(inputs))
+    assert result.outcome == "error"
+    assert "not a JSON object" in (result.error or "")
+    # Nothing was announced: no dispatch, no executor call.
+    assert executor.calls == []
+
+
 def test_a_hallucinated_tool_name_is_refused_at_the_port_boundary():
     """The port owns the refusal of an unregistered name.
 

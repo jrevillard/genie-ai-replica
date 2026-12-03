@@ -14,7 +14,9 @@ through three rules:
     images (the reranker, the retriever, the dataprep), and
     `agent.imageTagSuffix` on the agent-server image (the runtime
     variants the CI publishes per harness: "-pydantic-ai",
-    "-deep-agents") — each on its tier and to nothing else;
+    "-deep-agents") — each on its tier and to nothing else (the
+    variant render sets BOTH knobs, so the scoping rules are proven
+    together);
   * the PIN      — a per-service tag names the EXACT tag and never
     receives the variant suffix.
 
@@ -168,7 +170,10 @@ def main():
             "genie-ai-retriever-arango": "v2.1.0",
             "genie-ai-dataprep-arango": "v2.1.0",
         },
-        # Render 2: the variant rides on the version, for the three only.
+        # Render 2: each tier's variant knob rides on the version, for
+        # ITS tier only — the OPEA suffix on the three model-serving
+        # images, the agent suffix on the agent-server image (both knobs
+        # set at once; one render proves both scoping rules).
         "variant": {
             "genie-ai-backend": "v2.1.0",
             "genie-ai-frontend": "v2.1.0",
@@ -179,7 +184,7 @@ def main():
             "genie-ai-okf-server": "v2.1.0",
             "genie-ai-pii-service": "v2.1.0",
             "genie-ai-ragas-service": "v2.1.0",
-            "genie-ai-agent-server": "v2.1.0",
+            "genie-ai-agent-server": "v2.1.0-deep-agents",
             "genie-ai-reranker": "v2.1.0-slim",
             "genie-ai-retriever-arango": "v2.1.0-slim",
             "genie-ai-dataprep-arango": "v2.1.0-slim",
@@ -221,24 +226,6 @@ def main():
             "genie-ai-retriever-arango": "main-slim",
             "genie-ai-dataprep-arango": "main-slim",
         },
-        # Render 5: the AGENT variant rides on the version, for the
-        # agent-server image ONLY — the same one-tier rule the slim
-        # variant follows, on its own values knob.
-        "agent-variant": {
-            "genie-ai-backend": "v2.1.0",
-            "genie-ai-frontend": "v2.1.0",
-            "genie-ai-document-repository": "v2.1.0",
-            "genie-ai-db-migrations": "v2.1.0",
-            "genie-ai-chatqna-server": "v2.1.0",
-            "genie-ai-embedding": "v2.1.0",
-            "genie-ai-okf-server": "v2.1.0",
-            "genie-ai-pii-service": "v2.1.0",
-            "genie-ai-ragas-service": "v2.1.0",
-            "genie-ai-agent-server": "v2.1.0-deep-agents",
-            "genie-ai-reranker": "v2.1.0",
-            "genie-ai-retriever-arango": "v2.1.0",
-            "genie-ai-dataprep-arango": "v2.1.0",
-        },
     }
 
     failures = []
@@ -249,7 +236,6 @@ def main():
             ("-variant.yaml", "variant"),
             ("-pinned.yaml", "pinned"),
             ("-mutable.yaml", "mutable-variant"),
-            ("-agent-variant.yaml", "agent-variant"),
         ):
             if path.endswith(suffix):
                 label = key

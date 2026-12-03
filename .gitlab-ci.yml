@@ -5507,12 +5507,12 @@ chart:lint:
     - python3 -c "import yaml; docs=list(yaml.safe_load_all(open('/tmp/rendered-incluster-override.yaml'))); d=next((x for x in docs if x and x.get('kind')=='Deployment' and x['metadata']['name']=='vllm'), None); assert d is not None, 'vllm Deployment missing from /tmp/rendered-incluster-override.yaml'; a=d['spec']['template']['spec']['containers'][0]['args']; assert '--tool-call-parser' in a and a[a.index('--tool-call-parser')+1]=='hermes' and '--enable-auto-tool-choice' in a, 'unexpected vllm args in /tmp/rendered-incluster-override.yaml ' + str(a)"
     - python3 -c "import yaml; docs=list(yaml.safe_load_all(open('/tmp/rendered-incluster-granite3.yaml'))); d=next((x for x in docs if x and x.get('kind')=='Deployment' and x['metadata']['name']=='vllm'), None); assert d is not None, 'vllm Deployment missing from /tmp/rendered-incluster-granite3.yaml'; a=d['spec']['template']['spec']['containers'][0]['args']; assert '--tool-call-parser' not in a and '--enable-auto-tool-choice' not in a, 'unexpected tool-call flags in /tmp/rendered-incluster-granite3.yaml ' + str(a)"
     # The image-tag RULES (issue #2000's naming refactor): one version, one
-    # variant, one pin. Five renders, one assertion set — the version for
-    # every GENIE.AI image, the variant on the three model-serving images
-    # ONLY (the OPEA knob) and on the agent-server image ONLY (the agent
-    # knob, the runtime variants the publishing tier builds), a pin naming
-    # the EXACT tag (never the composed one), and the pull policy judging
-    # the BASE tag. Nothing else in this job knows those
+    # variant, one pin. Four renders, one assertion set — the version for
+    # every GENIE.AI image; each tier's variant knob composing on ITS tier
+    # ONLY (the OPEA knob on the three model-serving images, the agent knob
+    # on the agent-server image — both suffixes set at once, one render
+    # proves both scoping rules); a pin naming the EXACT tag (never the
+    # composed one); and the pull policy judging the BASE tag. Nothing else in this job knows those
     # rules: `helm lint` only knows the template parses, the values gates
     # only know a value is DECLARED, and the parity gate compares
     # environment variables, not image tags.
@@ -5527,6 +5527,7 @@ chart:lint:
       --set opea.enabled=true --set okf.enabled=true --set agent.enabled=true
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       --set imageTag=v2.1.0 --set opea.imageTagSuffix=-slim
+      --set agent.imageTagSuffix=-deep-agents
       > /tmp/rendered-tag-variant.yaml
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
@@ -5554,10 +5555,7 @@ chart:lint:
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       --set opea.enabled=true --set okf.enabled=true --set agent.enabled=true
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
-      --set imageTag=v2.1.0
-      --set agent.imageTagSuffix=-deep-agents
-      > /tmp/rendered-tag-agent-variant.yaml
-    - python3 scripts/ci/image-tag-check.py /tmp/rendered-tag-global.yaml /tmp/rendered-tag-variant.yaml /tmp/rendered-tag-pinned.yaml /tmp/rendered-tag-mutable.yaml /tmp/rendered-tag-agent-variant.yaml
+    - python3 scripts/ci/image-tag-check.py /tmp/rendered-tag-global.yaml /tmp/rendered-tag-variant.yaml /tmp/rendered-tag-pinned.yaml /tmp/rendered-tag-mutable.yaml
     - >-
       curl -fsSL
       https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz

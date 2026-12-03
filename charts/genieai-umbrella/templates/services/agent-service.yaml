@@ -235,10 +235,7 @@
   pre-wired NetworkPolicy egress row selects, and the Service's name. */ -}}
 {{- $_ := set $services "agentService" $svcVals -}}
 {{- $_ := set $vals "services" $services -}}
-{{- /* imageTagSuffix rides the factory context: the pull policy must
-  judge the BASE tag (the strip runs inside the factory), and the
-  suffix composes in the agentImageTag helper above. */ -}}
-{{- $ctx := dict "name" "agentService" "component" "agent-service" "Values" $vals "Chart" .Chart "Release" .Release "imageTagSuffix" ($agent.imageTagSuffix | default "") -}}
+{{- $ctx := dict "name" "agentService" "component" "agent-service" "Values" $vals "Chart" .Chart "Release" .Release -}}
 {{- include "genieai-umbrella.serviceDeployment" $ctx }}
 ---
 apiVersion: v1

@@ -99,6 +99,60 @@ describe('ConceptBrowserDialog — current-state + unavailable arms', () => {
     expect(notice.text()).not.toContain('cited');
   });
 
+  it('the version-drift flag renders the specific drift banner, naming both versions (#2113)', () => {
+    const w = mountDialog(
+      BROWSER({
+        concepts: [{ concept_id: 'c1', title: 'C1', is_index: false, index_status: 'parsed', links: [] }],
+        selectedConceptId: 'c1',
+        selectedConcept: {
+          concept_id: 'c1',
+          title: 'C1',
+          body: '# the current body',
+          links: [],
+          bundle_version: 'bv-7',
+          bundle_version_mismatch: { requested: 'bv-3', served: 'bv-7' }
+        }
+      })
+    );
+    const drift = w.find('[data-testid="okf-browser-version-drift"]');
+    expect(drift.exists()).toBe(true);
+    expect(drift.text()).toContain('bv-3');
+    expect(drift.text()).toContain('bv-7');
+  });
+
+  it('NO mismatch flag = NO drift banner (the static notice only)', () => {
+    const w = mountDialog(
+      BROWSER({
+        concepts: [{ concept_id: 'c1', title: 'C1', is_index: false, index_status: 'parsed', links: [] }],
+        selectedConceptId: 'c1',
+        selectedConcept: { concept_id: 'c1', title: 'C1', body: '# body', links: [], bundle_version: 'bv-7' }
+      })
+    );
+    expect(w.find('[data-testid="okf-browser-version-drift"]').exists()).toBe(false);
+  });
+
+  it('a null served version never renders the raw token — the card version, then the dash (#2113)', () => {
+    const w = mountDialog(
+      BROWSER({
+        concepts: [{ concept_id: 'c1', title: 'C1', is_index: false, index_status: 'parsed', links: [] }],
+        selectedConceptId: 'c1',
+        selectedConcept: {
+          concept_id: 'c1',
+          title: 'C1',
+          body: '# body',
+          links: [],
+          bundle_version: 'bv-9',
+          bundle_version_mismatch: { requested: 'bv-3', served: null }
+        }
+      })
+    );
+    const drift = w.find('[data-testid="okf-browser-version-drift"]');
+    expect(drift.exists()).toBe(true);
+    expect(drift.text()).not.toContain('{served}');
+    expect(drift.text()).toContain('bv-9');
+    expect(drift.text()).toContain('bv-3');
+  });
+
   it('a fenced/absent repo (the 404 refusal) renders the honest unavailable notice and no tree', () => {
     const w = mountDialog(BROWSER({ unavailable: true }));
     expect(w.find('[data-testid="okf-browser-unavailable"]').exists()).toBe(true);

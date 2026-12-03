@@ -1354,6 +1354,7 @@ export default {
     okfBrowser: {
       title: '浏览知识库',
       currentNotice: '显示当前已索引的内容，不一定是被引用的版本。',
+      versionDrift: '该概念在被引用后已重新发布——您正在阅读版本 {served}，引用时携带的是 {requested}。',
       filter: '筛选概念…',
       concepts: '{n} 个概念',
       loading: '正在加载 {done}/{total}…',

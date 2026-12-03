@@ -1375,6 +1375,8 @@ export default {
     okfBrowser: {
       title: 'استعراض المستودع',
       currentNotice: 'يعرض ما هو مفهرس الآن — وليس بالضرورة النسخة التي تم الاستشهاد بها.',
+      versionDrift:
+        'أُعيد نشر هذا المفهوم بعد أن ورد في الاقتباس — أنت تقرأ الإصدار {served}، والاقتباس حمل {requested}.',
       filter: 'تصفية المفاهيم…',
       concepts: '{n} مفاهيم',
       loading: 'جارٍ تحميل {done} من {total}…',

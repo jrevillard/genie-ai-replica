@@ -1393,6 +1393,8 @@ export default {
     okfBrowser: {
       title: 'Explorar el repositorio',
       currentNotice: 'Muestra lo que está indexado ahora, no necesariamente la versión citada.',
+      versionDrift:
+        'Este concepto fue republicado desde que se citó — está leyendo la versión {served}, la cita llevaba {requested}.',
       filter: 'Filtrar conceptos…',
       concepts: '{n} conceptos',
       loading: 'Cargando {done} de {total}…',

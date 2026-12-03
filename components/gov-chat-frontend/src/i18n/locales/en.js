@@ -1379,6 +1379,8 @@ export default {
     okfBrowser: {
       title: 'Browse repository',
       currentNotice: 'Showing what is indexed now — not necessarily the version that was cited.',
+      versionDrift:
+        'This concept was re-published since it was cited — you are reading version {served}, the citation carried {requested}.',
       filter: 'Filter concepts…',
       concepts: '{n} concepts',
       loading: 'Loading {done} of {total}…',

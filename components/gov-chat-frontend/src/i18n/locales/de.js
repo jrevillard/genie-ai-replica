@@ -1398,6 +1398,8 @@ export default {
     okfBrowser: {
       title: 'Repository durchsuchen',
       currentNotice: 'Zeigt, was aktuell indexiert ist — nicht notwendigerweise die zitierte Version.',
+      versionDrift:
+        'Dieses Konzept wurde nach der Zitierung neu veröffentlicht — Sie lesen Version {served}, das Zitat trug {requested}.',
       filter: 'Konzepte filtern…',
       concepts: '{n} Konzepte',
       loading: '{done} von {total} werden geladen…',

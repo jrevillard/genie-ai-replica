@@ -37,11 +37,16 @@ export function okfConceptUnavailable(message) {
 }
 
 /** Fetch one concept's meta row through conceptService (user bearer, per-request scope authz). */
-export async function fetchOkfConcept(repoId, conceptId) {
+export async function fetchOkfConcept(repoId, conceptId, { bundleVersion } = {}) {
   if (!repoId || !conceptId) throw okfConceptUnavailable();
   let meta;
   try {
-    meta = await conceptService.get(repoId, conceptId);
+    // A carried citation version (#2113) pins the read: the route flags a
+    // version mismatch additively, and the flag rides the meta back for
+    // the surface to show. No pin carried = the shipped two-arg call —
+    // the shipped shape stays the shipped shape.
+    const opts = bundleVersion ? { bundleVersion } : undefined;
+    meta = opts ? await conceptService.get(repoId, conceptId, opts) : await conceptService.get(repoId, conceptId);
   } catch (err) {
     // A 403 is a correct authz refusal for THIS concept (the closed-mode
     // scope gate; open mode has no 403 on this route) — render it as the

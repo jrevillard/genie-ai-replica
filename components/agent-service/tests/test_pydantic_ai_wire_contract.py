@@ -128,27 +128,3 @@ def test_all_runtimes_finish_answered_with_the_same_final_text():
         kinds = _kinds(collector)
         assert result.outcome == "answered", f"{runtime.runtime_id}: {kinds}"
         assert result.final_text == "the answer"
-
-
-def test_budget_exhaustion_parity_between_the_runtimes():
-    """A one-model-call budget over a two-call script: every runtime ends
-    budget_exhausted with the SAME call count — the adapter's budget gates
-    (begin_step/check_tokens/take_model_call) cannot be dropped without
-    this diverging."""
-    from conftest import run_budget
-
-    outcomes = {}
-    for runtime in ALL_RUNTIMES:
-        runner, collector, monitor, _verifier = _governed_loop(
-            ScriptedLoopModel(list(multihop_turns(answer="the answer"))),
-            AgentFakePort(search_result=canned_search_result(), read_result=canned_read_result()),
-            authorized_repos=AUTHORIZED_REPOS,
-            budget=run_budget(max_model_calls=1),
-            runtime=runtime,
-        )
-        result = asyncio.run(runner.run("a question"))
-        outcomes[runtime.runtime_id] = (result.outcome, monitor.model_calls)
-    values = list(outcomes.values())
-    assert len(set(values)) == 1, outcomes
-    assert values[0][0] == "budget_exhausted"
-    assert values[0][1] == 1

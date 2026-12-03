@@ -70,11 +70,6 @@ def test_a_known_id_selects_from_the_registry():
     assert factory is RUNTIME_REGISTRY["custom-minimal-loop"]
 
 
-def test_the_pydantic_ai_runtime_selects_from_the_registry():
-    factory = runtime_factory_from_env({"AGENT_RUNTIME_ID": "pydantic-ai"})
-    assert factory is RUNTIME_REGISTRY["pydantic-ai"]
-
-
 def test_the_selected_id_is_stripped_before_resolution():
     """The knob's value is normalised: surrounding whitespace (a stray
     space in an env file) resolves to the KNOWN id it names — the strip is

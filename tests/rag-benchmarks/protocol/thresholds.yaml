@@ -137,9 +137,9 @@ dimensions:
       judge layer — content-blind, source identities only; the rationale's
       method note carries its record): the protocol package carries no judged
       surface, so this bound is never mechanically applied in-package — the
-      E02 report records it externally_enforced on every leg (the outcome the
-      reader records for an externally enforced bound). Stated explicitly
-      rather than silently.
+      E02 report derived from this registry records it externally_enforced on
+      every leg (the outcome the reader records for an externally enforced
+      bound). Stated explicitly rather than silently.
     absent_reason: null
     rationale: >-
       signed by the operator's consolidated signature of 2026-11-24 (issue

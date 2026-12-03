@@ -147,8 +147,8 @@ def test_results_workbook_headers_are_his_verbatim():
     # row 1: config block; row 2: header; row 3: data (his 2-row preamble)
     assert run.cell(row=1, column=1).value == "params"
     assert run.cell(row=1, column=4).value == "note"
-    header = [run.cell(row=2, column=c).value for c in range(1, len(xlsx_io.SUITE_HEADERS) + len(xlsx_io.NEW_COLS) + 1)]
-    assert header == xlsx_io.SUITE_HEADERS + xlsx_io.NEW_COLS
+    header = [run.cell(row=2, column=c).value for c in range(1, len(xlsx_io.SUITE_HEADERS_BASE) + len(xlsx_io.NEW_COLS) + 1)]
+    assert header == xlsx_io.SUITE_HEADERS_BASE + xlsx_io.NEW_COLS
     comp = [c.value for c in wb["Compare"][1]]
     assert comp == xlsx_io.COMPARE_HEADERS
     cal = [c.value for c in wb["Calibrate"][1]]
@@ -159,7 +159,7 @@ def test_results_extended_metrics_append_after_his_22():
     data = xlsx_io.write_results_workbook(_suite_fixture(), [_run_fixture(extra_metric="answer_correctness")])
     wb = load_workbook(io.BytesIO(data))
     run = wb["Run_baseline"]
-    ncols = len(xlsx_io.SUITE_HEADERS) + len(xlsx_io.NEW_COLS) + 1
+    ncols = len(xlsx_io.SUITE_HEADERS_BASE) + len(xlsx_io.NEW_COLS) + 1
     assert run.cell(row=2, column=ncols).value == "ragas_answer_correctness"
     assert run.cell(row=3, column=ncols).value == 0.64
 
@@ -214,3 +214,126 @@ def test_export_neutralizes_formula_injection():
     wb2 = load_workbook(io.BytesIO(data2), data_only=True)
     gold = wb2["Gold"]
     assert gold.cell(row=2, column=3).value == '=HYPERLINK("http://evil.example","click me")'
+
+
+# --- extended suite columns (class / expected_repo / reason) --------------
+
+
+def _classified_fixture():
+    """The RAGAS fixture + two classified rows: a confusable probe and an
+    abstention probe, shaped as the okf-server export maps them."""
+    entries = _suite_fixture()["entries"]
+    entries.append(
+        {
+            "id": "new-3",
+            "query": "Who handles pesticide licensing?",
+            "reference_answer": "",
+            "reference_passages": [],
+            "source_doc": "",
+            "difficulty": "",
+            "language": "en",
+            "oos": False,
+            "cls": "confusable",
+            "expected_repo": "agriconnect",
+            "reason": "routes to the licensing service, not this repo",
+        }
+    )
+    entries.append(
+        {
+            "id": "new-4",
+            "query": "What is the ministry's phone number?",
+            "reference_answer": "",
+            "reference_passages": [],
+            "source_doc": "",
+            "difficulty": "",
+            "language": "en",
+            "oos": False,
+            "cls": "abstention",
+            "expected_repo": "mmdl",
+            "reason": "out-of-carrier contact detail",
+        }
+    )
+    return entries
+
+
+def test_suite_roundtrip_carries_class_columns():
+    entries = _classified_fixture()
+    data = xlsx_io.write_suite_workbook("classified", entries)
+    parsed = xlsx_io.read_suite_workbook(data)
+    e = parsed["entries"]
+    assert len(e) == 4
+    # positives carry blank class/repo/reason (his six-column semantics intact)
+    assert e[0]["cls"] == ""
+    assert e[0]["expected_repo"] == ""
+    assert e[0]["reason"] == ""
+    # classified rows survive with their three columns
+    assert e[2]["cls"] == "confusable"
+    assert e[2]["expected_repo"] == "agriconnect"
+    assert e[2]["reason"] == "routes to the licensing service, not this repo"
+    assert e[3]["cls"] == "abstention"
+    assert e[3]["expected_repo"] == "mmdl"
+    assert parsed["n_skipped_no_query"] == 0
+
+
+def test_suite_layout_extended_header_is_base_plus_three():
+    data = xlsx_io.write_suite_workbook("x", _classified_fixture())
+    wb = load_workbook(io.BytesIO(data), data_only=True)
+    ws = wb[xlsx_io.SUITE_SHEET]
+    rows = list(ws.iter_rows(values_only=True))
+    # his six stay positional and verbatim; the three append AFTER source
+    assert rows[0][0:6] == tuple(xlsx_io.SUITE_HEADERS_BASE)
+    assert rows[0] == tuple(xlsx_io.SUITE_HEADERS_BASE + ["class", "expected_repo", "reason"])
+    assert rows[1][6] in ("", None)  # positive row: blank class (openpyxl reads '' back as None)
+    assert rows[3][6] == "confusable"
+    assert rows[3][7] == "agriconnect"
+    assert rows[4][6] == "abstention"
+    assert rows[4][7] == "mmdl"
+
+
+def test_legacy_six_column_sheet_imports_with_blank_class():
+    """A sheet written before this change (or by his toolchain): the reader
+    returns the three new fields as empty strings, nothing else moves."""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Test Dataset"
+    ws.append(["id", "difficulty", "query", "answer", "passages", "source"])
+    ws.append([1, "", "Legacy row", "", "", ""])
+    buf = io.BytesIO()
+    wb.save(buf)
+    parsed = xlsx_io.read_suite_workbook(buf.getvalue())
+    e = parsed["entries"]
+    assert len(e) == 1
+    assert e[0]["cls"] == ""
+    assert e[0]["expected_repo"] == ""
+    assert e[0]["reason"] == ""
+
+
+def test_class_columns_neutralize_formula_injection():
+    # the round-21 guard extends to the three new columns: a '='-prefixed
+    # reason/expected_repo from a curator-typed suite doc must land as a
+    # STRING (data_only=True: a stored formula reads None — no cached value;
+    # a forced string reads back as its text).
+    entries = _classified_fixture()
+    entries[2]["reason"] = "=cmd|' /c calc!A0"
+    entries[3]["expected_repo"] = "=1+1"
+    data = xlsx_io.write_suite_workbook("guard", entries)
+    wb = load_workbook(io.BytesIO(data), data_only=True)
+    ws = wb[xlsx_io.SUITE_SHEET]
+    assert ws.cell(row=4, column=9).value == "=cmd|' /c calc!A0"
+    assert ws.cell(row=5, column=8).value == "=1+1"
+
+
+def test_results_workbook_stays_legacy_six():
+    """The results workbook is a ONE-WAY artifact: his Gold/Run tabs keep the
+    verbatim six-column suite layout — the extended columns live only on the
+    suite + template writers."""
+    data = xlsx_io.write_results_workbook(_suite_fixture(), [_run_fixture()])
+    wb = load_workbook(io.BytesIO(data))
+    gold = wb["Gold"]
+    header = [gold.cell(row=1, column=c).value for c in range(1, 10)]
+    assert header[:6] == xlsx_io.SUITE_HEADERS_BASE
+    assert header[6:] == [None, None, None]  # six columns only
+    run = wb["Run_baseline"]
+    header2 = [run.cell(row=2, column=c).value for c in range(1, 10)]
+    assert header2[:6] == xlsx_io.SUITE_HEADERS_BASE
+    assert header2[6] == "gold_recall"  # his NEW_COLS follow the base six

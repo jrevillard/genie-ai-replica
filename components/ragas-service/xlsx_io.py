@@ -9,7 +9,10 @@ Emits and consumes the formats of tests/rag-benchmarks VERBATIM:
   POSITIONAL columns id|difficulty|query|answer|passages|source, ids as
   ints 1..N (his ``=ROW()-1`` evaluates to the same ints under
   ``data_only=True``), passages multi-valued on blank lines, an
-  N/A-prefixed passages cell marking an out-of-scope entry.
+  N/A-prefixed passages cell marking an out-of-scope entry. Since #2322 the
+  suite + template writers append three ROUTING columns after his six
+  (class/expected_repo/reason — the Testing Lab's negative-probe vocabulary);
+  the reader accepts both widths and the RESULTS workbook keeps his six.
 * RESULTS xlsx — his v2 results vocabulary: tabs ``Gold`` + ``Run_<label>``
   (2-row preamble: config block, then the header) + ``Compare`` + an empty
   ``Calibrate``. The 22 ``NEW_COLS`` / 18 ``COMPARE_HEADERS`` / 10
@@ -37,7 +40,16 @@ from openpyxl.utils import get_column_letter
 # --- his constants (enrich_xlsx_v2.py / xlsx_to_gold.py), verbatim -------
 
 SUITE_SHEET = "Test Dataset"
-SUITE_HEADERS = ["id", "difficulty", "query", "answer", "passages", "source"]
+#: his six, verbatim and positional — the RESULTS workbook's Gold/Run tabs keep
+#: exactly these (results flow one way; his toolchain reads those tabs).
+SUITE_HEADERS_BASE = ["id", "difficulty", "query", "answer", "passages", "source"]
+#: the suite + template writers append the routing columns AFTER his six —
+#: his tooling maps by name and ignores unknown columns (the results-export
+#: precedent), so a legacy six-column file still imports byte-identically.
+SUITE_HEADERS = SUITE_HEADERS_BASE + ["class", "expected_repo", "reason"]
+#: the routing class vocabulary the okf-server import validates against
+#: (blank = positive benchmark entry, RAGAS semantics)
+SUITE_CLASSES = ("forbidden", "confusable", "off-domain", "meta", "near-miss", "abstention")
 
 #: his 22 NEW_COLS in order (enrich_xlsx_v2.py:80-103)
 NEW_COLS = [
@@ -140,20 +152,30 @@ def _passages_text(entry: dict) -> str:
     return "\n\n".join(p for p in parts if p)
 
 
-def suite_rows(entries: list[dict]) -> list[list[Any]]:
-    """The suite body rows (positional layout, ids as ints 1..N)."""
+def suite_rows(entries: list[dict], extended: bool = True) -> list[list[Any]]:
+    """The suite body rows (positional layout, ids as ints 1..N).
+
+    ``extended=True`` (the suite + template writers) appends the routing
+    columns (class/expected_repo/reason) after his six; ``extended=False``
+    emits his verbatim six (the RESULTS workbook's Gold tab — a one-way
+    artifact that keeps his layout byte-identical)."""
     rows = []
     for i, e in enumerate(entries, start=1):
-        rows.append(
-            [
-                i,  # int id — his =ROW()-1 evaluates to the same under data_only
-                _cell(e.get("difficulty") or ""),
-                _cell(e.get("query") or ""),
-                _cell(e.get("reference_answer") or ""),
-                _passages_text(e),
-                _cell(e.get("source_doc") or ""),
+        row = [
+            i,  # int id — his =ROW()-1 evaluates to the same under data_only
+            _cell(e.get("difficulty") or ""),
+            _cell(e.get("query") or ""),
+            _cell(e.get("reference_answer") or ""),
+            _passages_text(e),
+            _cell(e.get("source_doc") or ""),
+        ]
+        if extended:
+            row += [
+                _cell(e.get("cls") or ""),
+                _cell(e.get("expected_repo") or ""),
+                _cell(e.get("reason") or ""),
             ]
-        )
+        rows.append(row)
     return rows
 
 
@@ -229,8 +251,10 @@ def read_suite_workbook(data: bytes) -> dict:
     entries: list[dict] = []
     skipped = 0
     for raw in rows[1:]:  # row 1 is ALWAYS the header in his format
+        # the [None]*6 padding covers a legacy six-column sheet reading the
+        # three routing columns — they arrive as None and normalize to ""
         vals = list(raw) + [None] * 6
-        rid, difficulty, query, answer, passages, source = vals[:6]
+        rid, difficulty, query, answer, passages, source, cls, expected_repo, reason = vals[:9]
         if all(v is None or str(v).strip() == "" for v in raw):
             continue  # blank row — skipped silently (his :204-205)
         q = str(query).strip() if query is not None else ""
@@ -254,6 +278,9 @@ def read_suite_workbook(data: bytes) -> dict:
                 "source_doc": str(source).strip() if source is not None else "",
                 "difficulty": str(difficulty).strip() if difficulty is not None else "",
                 "oos": oos,
+                "cls": str(cls).strip() if cls is not None else "",
+                "expected_repo": str(expected_repo).strip() if expected_repo is not None else "",
+                "reason": str(reason).strip() if reason is not None else "",
             }
         )
     return {"entries": entries, "n_skipped_no_query": skipped}
@@ -371,10 +398,10 @@ def write_results_workbook(suite: dict, runs: list[dict]) -> bytes:
     # Gold tab — the suite, verbatim in his input layout
     ws = wb.active
     ws.title = "Gold"
-    ws.append(SUITE_HEADERS)
-    for row in suite_rows(entries):
+    ws.append(SUITE_HEADERS_BASE)
+    for row in suite_rows(entries, extended=False):
         _append_text_safe(ws, row)
-    _style_header(ws, 1, len(SUITE_HEADERS))
+    _style_header(ws, 1, len(SUITE_HEADERS_BASE))
 
     # Run_<label> tabs — 2-row preamble + data from row 3
     for run in runs:
@@ -384,7 +411,7 @@ def write_results_workbook(suite: dict, runs: list[dict]) -> bytes:
         _deformula(rs.cell(row=1, column=2, value=json.dumps(run.get("params") or {}, ensure_ascii=False)))
         rs.cell(row=1, column=4, value="note").font = _HEADER_FONT
         _deformula(rs.cell(row=1, column=5, value=str(run.get("note") or "")))
-        header = SUITE_HEADERS + NEW_COLS + [f"ragas_{m}" for m in extra]
+        header = SUITE_HEADERS_BASE + NEW_COLS + [f"ragas_{m}" for m in extra]
         rs.append([])  # row 1 already written via cells; append moves to row 2
         for c, h in enumerate(header, start=1):
             rs.cell(row=2, column=c, value=h)

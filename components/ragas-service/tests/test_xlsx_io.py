@@ -344,6 +344,26 @@ def test_results_workbook_stays_legacy_six():
 # --- the fill-in template ---------------------------------------------------
 
 
+def test_reader_carries_physical_sheet_rows():
+    """#2322 review round: the rejection messages downstream name rows the
+    curator sees in Excel — the reader owns worksheet geometry, so every
+    entry carries its physical sheet row (header = row 1; blank and
+    query-less rows occupy sheet rows even though they are skipped)."""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Test Dataset"
+    ws.append(["id", "difficulty", "query", "answer", "passages", "source"])
+    ws.append([1, "", "Row two", "", "", ""])
+    ws.append([None, None, None, None, None, None])  # blank sheet row 3
+    ws.append([4, "", "", "", "", ""])  # no query — sheet row 4, skipped
+    ws.append([5, "", "Row five", "", "", ""])
+    buf = io.BytesIO()
+    wb.save(buf)
+    parsed = xlsx_io.read_suite_workbook(buf.getvalue())
+    e = parsed["entries"]
+    assert [r["sheet_row"] for r in e] == [2, 5]
+
+
 def test_template_carries_readme_and_example():
     data = xlsx_io.write_template_workbook()
     wb = load_workbook(io.BytesIO(data))

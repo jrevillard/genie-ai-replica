@@ -18,7 +18,7 @@ function ragasSecret() {
 // (never two — that would be an authority), then segments built from the
 // characters a route name and a job id need. No scheme, no authority, no
 // userinfo, no query, no whitespace.
-const RELATIVE_SIDECAR_PATH = /^\/(?:[A-Za-z0-9._~-][A-Za-z0-9._\/-]*)?$/;
+const RELATIVE_SIDECAR_PATH = /^\/(?:[A-Za-z0-9._~-][A-Za-z0-9._~\/-]*)?$/;
 
 /**
  * Call the ragas-service sidecar. Network-class failures map to a typed

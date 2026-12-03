@@ -4224,7 +4224,10 @@ async function getRecommendJob(repoId, jobKey) {
 // (the xlsx carries no binding data) — runs work and are diagnostic, and a
 // superadmin can bind it to an OPEN context later via the existing route.
 
-// the class column vocabulary — blank means a RAGAS benchmark entry
+// the class column vocabulary — blank means a RAGAS benchmark entry.
+// KEEP IN SYNC with SUITE_CLASSES in ragas-service/xlsx_io.py (the format
+// owner) — the xlsx template's Read me sheet is generated from THAT
+// constant; drift here fails honest (the import rejects the unknown name).
 const XLSX_CLASSES = ['forbidden', 'confusable', 'off-domain', 'meta', 'near-miss', 'abstention'];
 
 // CLASS_MAX keyed the way the xlsx names the classes: forbidden/confusable
@@ -4306,7 +4309,9 @@ async function exportSuiteXlsx(repoId, suiteKey, opts = {}) {
 async function importSuiteXlsx(repoId, bytes, opts = {}) {
   return withSpan('okf.headsuite.import_xlsx', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
-    await repositoryService.getById(repoId, { authz: opts.authz });
+    // captured: the same doc stamps the suite's repo/head versions below —
+    // one getById per import, not two (review round)
+    const repo = await repositoryService.getById(repoId, { authz: opts.authz });
     const resp = await sidecar('/xlsx/import-suite', { body: bytes, contentType: 'application/octet-stream' });
     const parsed = await resp.json();
     const entries = Array.isArray(parsed.entries) ? parsed.entries : [];
@@ -4325,7 +4330,7 @@ async function importSuiteXlsx(repoId, bytes, opts = {}) {
     });
     if (badClass !== -1) {
       const err = new Error(
-        `row ${badClass + 1}: unknown class "${String(entries[badClass].cls).trim()}" — the accepted vocabulary is ${XLSX_CLASSES.join(', ')} (blank = RAGAS benchmark entry)`
+        `row ${entries[badClass].sheet_row || badClass + 2}: unknown class "${String(entries[badClass].cls).trim()}" — the accepted vocabulary is ${XLSX_CLASSES.join(', ')} (blank = RAGAS benchmark entry)`
       );
       err.code = 'VALIDATION_ERROR';
       err.status = 400;
@@ -4336,7 +4341,7 @@ async function importSuiteXlsx(repoId, bytes, opts = {}) {
     );
     if (noRepoAbstention !== -1) {
       const err = new Error(
-        `row ${noRepoAbstention + 1}: an abstention row needs a repository in expected_repo (the EXCLUDED repo the query belongs to — an abstention probe minted from no excluded repo is a plain negative wearing a new label)`
+        `row ${entries[noRepoAbstention].sheet_row || noRepoAbstention + 2}: an abstention row needs a repository in expected_repo (the EXCLUDED repo the query belongs to — an abstention probe minted from no excluded repo is a plain negative wearing a new label)`
       );
       err.code = 'VALIDATION_ERROR';
       err.status = 400;
@@ -4351,7 +4356,7 @@ async function importSuiteXlsx(repoId, bytes, opts = {}) {
     );
     if (halfClassified !== -1) {
       const err = new Error(
-        `row ${halfClassified + 1}: the row carries expected_repo but no class — a blank class imports the row as a positive benchmark entry and the routing target would be lost. Set the class column (or clear expected_repo).`
+        `row ${entries[halfClassified].sheet_row || halfClassified + 2}: the row carries expected_repo but no class — a blank class imports the row as a positive benchmark entry and the routing target would be lost. Set the class column (or clear expected_repo).`
       );
       err.code = 'VALIDATION_ERROR';
       err.status = 400;
@@ -4413,7 +4418,6 @@ async function importSuiteXlsx(repoId, bytes, opts = {}) {
         });
       }
     }
-    const repo = await repositoryService.getById(repoId, { authz: opts.authz });
     const db = await dbService.getConnection();
     await ensureCollection(db);
     const suiteKey = `s${Date.now()}-${crypto.randomUUID().slice(0, 6)}`;

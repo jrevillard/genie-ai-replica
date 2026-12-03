@@ -1906,6 +1906,7 @@ import translateMixin from '../../../mixins/translateMixin';
 import evalContextSurfaceMixin from '../../../mixins/evalContextSurfaceMixin';
 import { translateLabError, isLabelsStale, labOutcomeText, pairingReasonText } from '../../../services/okfRepoOps';
 import { toEpochMs } from '../piiReview.js';
+import { saveBlob } from '../../../utils/fileDownload';
 import DsDialog from '../../ds/Dialog.vue';
 import DsTabs from '../../ds/Tabs.vue';
 import OkfRagasPanel from './RagasPanel.vue';
@@ -3486,14 +3487,10 @@ export default {
           suiteKey: res.result.suite_key
         });
         if (got.ok) {
-          this.suite = got.result;
-          this.lastRunSummary = null;
-          this.lastRunPairing = null;
-          this.lastRunSummaryRows = [];
-          this.batchAdvice = null;
-          this.batchAdviceLoaded = false;
-          this.tripwire = null;
-          this.lastRunSuiteKey = this.suite.suite_key;
+          // the import response is the receipt, not the doc — adopt the
+          // created suite (necessarily UNBOUND) through the SAME door as
+          // generation and load-suite: epoch bump, run/advisor resets
+          this.adoptSuite(got.result);
           this.refreshRuns();
         } else {
           this.error = got.message;
@@ -3503,15 +3500,37 @@ export default {
       }
     },
     downloadWorkbook(data, filename) {
-      const blob = new Blob([data], {
-        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-      });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      a.click();
-      URL.revokeObjectURL(url);
+      // the shared util (utils/fileDownload.js) — its revoke-on-the-next-task
+      // rule is the house pattern; a same-task revoke can cancel the
+      // browser's async blob snapshot and the download arrives empty.
+      saveBlob(
+        new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+        filename
+      );
+    },
+    /** #2322 review round: ONE door for "the current suite changed" —
+     * generation, load-suite and import all swap this.suite, and each had
+     * its own hand-copied reset that was already diverging (the import copy
+     * dropped the epoch bump and the advisor resets). The doctrine (data):
+     * suiteEpoch is bumped BY ANYTHING THAT SWAPS this.suite, and a subject
+     * swap resets the run/advisor panels — the advice belongs to the suite
+     * we just left. Sites keep their own refreshRuns/loadLatestRunForSuite. */
+    adoptSuite(suite) {
+      // STALE-ANSWER GUARD: the subject every in-flight suiteEpoch read is
+      // about has changed — their late answers must be discarded on return.
+      this.suiteEpoch += 1;
+      this.suite = suite;
+      this.lastRunSummary = null;
+      this.lastRunPairing = null; // #2276: the verdict fields follow the summary
+      this.lastRunSummaryRows = [];
+      this.batchAdvice = null;
+      this.batchAdviceLoaded = false;
+      this.tripwire = null;
+      this.advisor = null;
+      this.advisorLoaded = false;
+      this.advisorExtraRemove = [];
+      this.advisorNarrowPairs = [];
+      this.lastRunSuiteKey = this.suite ? this.suite.suite_key : null;
     },
     async onGenerateSuite() {
       // STALE-ANSWER GUARD: this changes the SUBJECT every in-flight suiteEpoch read
@@ -3576,17 +3595,7 @@ export default {
         this.refreshRuns();
         return;
       }
-      this.suite = suite;
-      this.lastRunSummary = null;
-      this.lastRunPairing = null; // #2276: the verdict fields follow the summary
-      this.lastRunSummaryRows = [];
-      this.batchAdvice = null;
-      // A regenerated suite is a new benchmark — the explain has not run on it.
-      this.batchAdviceLoaded = false;
-      // 1-8d: regeneration creates a NEW benchmark identity — no tripwire
-      // carry-over, and the baseline key follows the new suite.
-      this.tripwire = null;
-      this.lastRunSuiteKey = this.suite ? this.suite.suite_key : null;
+      this.adoptSuite(suite);
       this.refreshRuns();
       // 1-8g-v: a REgenerated suite is new (no runs yet), but the async
       // generation may have raced older runs — adopting the latest keeps
@@ -4078,21 +4087,7 @@ export default {
           (res && res.message) || this.translate('okf.testingLab.error.suiteLoad', 'Could not load the suite');
         return;
       }
-      this.suite = res.result;
-      this.lastRunSummary = null;
-      this.lastRunPairing = null; // #2276: the verdict fields follow the summary
-      this.lastRunSummaryRows = [];
-      this.batchAdvice = null;
-      this.tripwire = null;
-      this.advisor = null;
-      // The advice belongs to the suite we just left — so does the evidence
-      // that it was ever computed for THIS suite. Without these two the new
-      // suite would inherit the previous one's "the advisor already ran" line.
-      this.batchAdviceLoaded = false;
-      this.advisorLoaded = false;
-      this.advisorExtraRemove = [];
-      this.advisorNarrowPairs = [];
-      this.lastRunSuiteKey = this.suite ? this.suite.suite_key : null;
+      this.adoptSuite(res.result);
       // 1-8g-v: loading a suite ADOPTS its latest completed run — a run
       // that timed out at the gateway (or predates the session) still
       // fills the Outcome/Corpus columns instead of reading as dashes.

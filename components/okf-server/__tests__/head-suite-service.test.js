@@ -3110,7 +3110,7 @@ describe('#2322: exportSuiteXlsx + importSuiteXlsx', () => {
         n_skipped_no_query: 0
       })
     );
-    await expect(svc.importSuiteXlsx('me', Buffer.from('x'), {})).rejects.toThrow(/row 1/);
+    await expect(svc.importSuiteXlsx('me', Buffer.from('x'), {})).rejects.toThrow(/row 2/);
     await expect(svc.importSuiteXlsx('me', Buffer.from('x'), {})).rejects.toThrow(/class/);
     expect(savedDocs()).toHaveLength(0);
   });
@@ -3166,7 +3166,7 @@ describe('#2322: exportSuiteXlsx + importSuiteXlsx', () => {
       code: 'VALIDATION_ERROR',
       status: 400
     });
-    await expect(svc.importSuiteXlsx('me', Buffer.from('x'), {})).rejects.toThrow(/row 1/);
+    await expect(svc.importSuiteXlsx('me', Buffer.from('x'), {})).rejects.toThrow(/row 2/);
     await expect(svc.importSuiteXlsx('me', Buffer.from('x'), {})).rejects.toThrow(/near-miss/);
     expect(savedDocs()).toHaveLength(0);
   });
@@ -3178,11 +3178,27 @@ describe('#2322: exportSuiteXlsx + importSuiteXlsx', () => {
         n_skipped_no_query: 0
       })
     );
-    await expect(svc.importSuiteXlsx('me', Buffer.from('x'), {})).rejects.toThrow(/row 2/);
+    await expect(svc.importSuiteXlsx('me', Buffer.from('x'), {})).rejects.toThrow(/row 3/);
     await expect(svc.importSuiteXlsx('me', Buffer.from('x'), {})).rejects.toMatchObject({
       code: 'VALIDATION_ERROR',
       status: 400
     });
+  });
+
+  it('import rejections carry PHYSICAL sheet rows (skipped rows do not shift them)', async () => {
+    // the reader owns worksheet geometry: a blank row above the offender
+    // occupies a sheet row, and the entry index does not — the rejection
+    // must name the row the curator sees in Excel.
+    global.fetch = jest.fn(() =>
+      sidecarJson({
+        entries: [
+          { id: 'new-1', query: 'good q', cls: '', expected_repo: '', reason: '', sheet_row: 2 },
+          { id: 'new-2', query: 'bad class', cls: 'positives', expected_repo: '', reason: '', sheet_row: 4 }
+        ],
+        n_skipped_no_query: 0
+      })
+    );
+    await expect(svc.importSuiteXlsx('me', Buffer.from('x'), {})).rejects.toThrow(/row 4/);
   });
 
   it('importSuiteXlsx ACCEPTS a repo-less confusable (generic negative)', async () => {

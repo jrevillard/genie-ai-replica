@@ -1205,6 +1205,7 @@ import translateMixin from '../../../mixins/translateMixin';
 import evalContextSurfaceMixin from '../../../mixins/evalContextSurfaceMixin';
 import { translateLabError, labOutcomeText, pairingReasonText } from '../../../services/okfRepoOps';
 import { useChartTheme } from '@/composables/useChartTheme';
+import { saveBlob } from '../../../utils/fileDownload';
 
 const DEFAULT_METRICS = ['faithfulness', 'context_precision', 'context_recall', 'answer_relevancy'];
 // Sentinel the backend's model-config service defines for "System default
@@ -3260,15 +3261,14 @@ export default {
       }
     },
     downloadBlob(data, filename) {
-      const blob = new Blob([data], {
-        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-      });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      a.click();
-      URL.revokeObjectURL(url);
+      // the shared util (utils/fileDownload.js) — its revoke-on-the-next-task
+      // rule is the house pattern; the previous inline copy revoked in the
+      // same task as the click, which can cancel the browser's async blob
+      // snapshot and arrive empty.
+      saveBlob(
+        new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+        filename
+      );
     },
     /** The PDF report: tables + gauge images, built client-side (jsPDF is
      * an existing dependency — no server-side rendering, per the spec). */

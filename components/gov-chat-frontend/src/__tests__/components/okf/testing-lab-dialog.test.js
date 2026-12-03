@@ -2462,4 +2462,36 @@ describe('#2322 — the suites xlsx controls', () => {
     expect(w.vm.batchAdvice).toBeNull();
     expect(w.vm.lastRunSummary).toBeNull();
   });
+
+  it('import bumps suiteEpoch and resets the advisor state (the adopt doctrine)', async () => {
+    // the dialog's doctrine: suiteEpoch is bumped BY ANYTHING THAT SWAPS
+    // this.suite, and a subject swap resets the advisor panel — generation
+    // and load-suite both do; the import path (this wave) must too.
+    const w = await suitesDialog();
+    w.vm.suite = { ...SUITE };
+    w.vm.suiteEpoch = 7;
+    w.vm.advisor = { stale: 'from the previous suite' };
+    w.vm.advisorLoaded = true;
+    w.vm.advisorExtraRemove = ['x'];
+    w.vm.advisorNarrowPairs = [{ pair: 'old' }];
+    dispatch.mockImplementation(async (action, payload) => {
+      if (action === 'okf/headSuiteImportXlsx') {
+        return { ok: true, result: { suite_key: 's9', added: 3, unbound: true } };
+      }
+      if (action === 'okf/headSuiteGet') {
+        return { ok: true, result: { ...SUITE, suite_key: 's9' } };
+      }
+      return { ok: true, runs: [] };
+    });
+    const input = w.findAll('input[type="file"]').find((i) => i.attributes('accept') === '.xlsx');
+    Object.defineProperty(input.element, 'files', { value: [{ arrayBuffer: async () => 9 }] });
+    await input.trigger('change');
+    await w.vm.$nextTick();
+    await w.vm.$nextTick();
+    expect(w.vm.suiteEpoch).toBe(8); // the stale-answer guard advanced
+    expect(w.vm.advisor).toBeNull();
+    expect(w.vm.advisorLoaded).toBe(false);
+    expect(w.vm.advisorExtraRemove).toEqual([]);
+    expect(w.vm.advisorNarrowPairs).toEqual([]);
+  });
 });

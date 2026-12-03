@@ -80,7 +80,9 @@ const COLLECTION = 'okf_head_test_runs'; // kinds: ragas_suite | ragas_run | rag
 
 // ---------- config ---------------------------------------------------------
 
-const { sidecar, ragasSecret, RELATIVE_SIDECAR_PATH, RAGAS_URL, RAGAS_TIMEOUT_MS } = require('./ragas-sidecar-client');
+// only sidecar is consumed here — the secret/base/guard live in the
+// shared client module (editing them there, never here, keeps one contract)
+const { sidecar } = require('./ragas-sidecar-client');
 // Generation and evaluation are LONG jobs (minutes to hours for large
 // suites), so they run sidecar-side as 202+poll background jobs — no HTTP
 // connection is held open. This budget is the poller's LIVENESS HORIZON —
@@ -5272,7 +5274,7 @@ async function importSuiteXlsx(repoId, bytes, opts = {}) {
     if (firstClassified !== -1) {
       const e = entries[firstClassified];
       const err = new Error(
-        `this file carries routing columns (row ${firstClassified + 1}: class=${e.cls || '(blank)'}, expected_repo=${e.expected_repo || '(blank)'}) — import it on the Suites & analytics tab; the RAGAS benchmarks tab imports benchmark entries only`
+        `this file carries routing columns (row ${e.sheet_row || firstClassified + 2}: class=${e.cls || '(blank)'}, expected_repo=${e.expected_repo || '(blank)'}) — import it on the Suites & analytics tab; the RAGAS benchmarks tab imports benchmark entries only`
       );
       err.code = 'SUITE_HAS_CLASSES';
       err.status = 400;

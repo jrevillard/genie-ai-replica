@@ -148,7 +148,8 @@ _TEMPLATE_README: list[tuple[str, str]] = [
     (
         "class",
         "Leave BLANK for a RAGAS benchmark entry. For routing probes (Suites & analytics tab) one of: "
-        "forbidden, confusable, off-domain, meta, near-miss, abstention.",
+        + ", ".join(SUITE_CLASSES)
+        + ".",
     ),
     (
         "expected_repo",
@@ -203,7 +204,7 @@ def _passages_text(entry: dict) -> str:
     return "\n\n".join(p for p in parts if p)
 
 
-def suite_rows(entries: list[dict], extended: bool = True) -> list[list[Any]]:
+def suite_rows(entries: list[dict], extended: bool = False) -> list[list[Any]]:
     """The suite body rows (positional layout, ids as ints 1..N).
 
     ``extended=True`` (the suite + template writers) appends the routing
@@ -270,7 +271,7 @@ def write_suite_workbook(name: str, entries: list[dict]) -> bytes:
     ws = wb.active
     ws.title = SUITE_SHEET
     ws.append(SUITE_HEADERS)
-    for row in suite_rows(entries):
+    for row in suite_rows(entries, extended=True):
         _append_text_safe(ws, row)
     _style_header(ws, 1, len(SUITE_HEADERS))
     if name:
@@ -332,7 +333,7 @@ def read_suite_workbook(data: bytes) -> dict:
         return {"entries": [], "n_skipped_no_query": 0}
     entries: list[dict] = []
     skipped = 0
-    for raw in rows[1:]:  # row 1 is ALWAYS the header in his format
+    for sheet_row, raw in enumerate(rows[1:], start=2):  # row 1 is ALWAYS the header in his format
         # the [None]*6 padding covers a legacy six-column sheet reading the
         # three routing columns — they arrive as None and normalize to ""
         vals = list(raw) + [None] * 6
@@ -353,6 +354,9 @@ def read_suite_workbook(data: bytes) -> dict:
             eid = f"new-{len(entries) + 1}"
         entries.append(
             {
+                # the PHYSICAL sheet row — downstream rejection messages name
+                # the row the curator sees in Excel, skipped rows included
+                "sheet_row": sheet_row,
                 "id": eid,
                 "query": q,
                 "reference_answer": str(answer).strip() if answer is not None else "",

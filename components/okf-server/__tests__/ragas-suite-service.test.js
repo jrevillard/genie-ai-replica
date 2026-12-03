@@ -4105,7 +4105,9 @@ describe('xlsx template passthrough + the RAGAS import guard', () => {
       code: 'SUITE_HAS_CLASSES',
       status: 400
     });
-    // guidance names the tab and the row
+    // guidance names the tab and the PHYSICAL sheet row (the second entry
+    // sits on sheet row 3 — the reader owns worksheet geometry)
+    await expect(svc.importSuiteXlsx('repo1', Buffer.from('xlsx-bytes'))).rejects.toThrow(/row 3/);
     await expect(svc.importSuiteXlsx('repo1', Buffer.from('xlsx-bytes'))).rejects.toThrow(/Suites & analytics/);
     // nothing was saved
     const savedDocs = Object.values(__mockDb._stores).reduce((nAcc, st) => nAcc + Object.keys(st || {}).length, 0);

@@ -1360,6 +1360,8 @@ container_scanning:
     "components/agent-service/pyproject.toml",
     "scripts/ci/verify-agent-service-lock.py",
     "scripts/ci/test_verify_agent_service_lock.py",
+    "scripts/ci/agent-release-targets.py",
+    "scripts/ci/test_agent_release_targets.py",
     ".gitlab-ci.yml"
   ]
 
@@ -1444,8 +1446,15 @@ container_scanning:
       else
         CANDIDATE_TAG="pending-${CI_COMMIT_SHORT_SHA}"
       fi
-      REGISTRY_REF="$CI_REGISTRY_IMAGE/tmp/$IMAGE_NAME:${CANDIDATE_TAG}"
-      CACHE_REF="$CI_REGISTRY_IMAGE/tmp/$IMAGE_NAME:cache-${CI_COMMIT_REF_SLUG}"
+      # CANDIDATE_TAG_PREFIX (the runtime-image tier, #2324): a Dockerfile
+      # with per-target variant stages builds EACH target as its own job, and
+      # two jobs pushing the same tmp tag would race. The variant jobs carry
+      # the prefix their promote job matches (PROMOTE_TAG_PREFIX); every
+      # existing job leaves it empty. The cache ref carries the prefix too —
+      # a variant stage's layers are not the base's, and one shared cache
+      # would thrash.
+      REGISTRY_REF="$CI_REGISTRY_IMAGE/tmp/$IMAGE_NAME:${CANDIDATE_TAG_PREFIX:-}${CANDIDATE_TAG}"
+      CACHE_REF="$CI_REGISTRY_IMAGE/tmp/$IMAGE_NAME:cache-${CANDIDATE_TAG_PREFIX:-}${CI_COMMIT_REF_SLUG}"
       echo "Building $IMAGE_NAME → ${REGISTRY_REF}"
       # The frontend bakes a build marker (#1851): /build-info.json carries
       # the commit the image was built from, and the e2e pre-flight reads
@@ -2491,6 +2500,34 @@ promote:agent-service:
     - job: smoke:agent-service
   variables:
     IMAGE_NAME: "genie-ai-agent-server"
+    VARIANT_SLUG: "base"
+  # The release gate on the BASE lane too: a dep-only variant bump moves
+  # the variant's tag ALONE — the base tag re-pointing at every release
+  # violated it. The anchor rides THIS item (the first consuming job in
+  # file order — a YAML alias must follow its anchor).
+  before_script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    - &agent_release_gate |
+      if [ -n "${CI_COMMIT_TAG:-}" ]; then
+        apk add --no-cache python3 >/dev/null
+        # The PREVIOUS tag of this release LINE (the tag immediately
+        # preceding ours in version order), not the repo's version
+        # maximum: a patch on an older minor while a newer minor exists
+        # must not diff against the newer line — the diff would span its
+        # changes and every lane would fail open.
+        PREV_TAG="$(git ls-remote --tags --refs origin | awk -F/ '{print $NF}' | sort -V | python3 scripts/ci/agent-release-targets.py prev-tag "${CI_COMMIT_TAG}")"
+        if [ -z "$PREV_TAG" ]; then
+          echo "first release tag — every target moves"
+        else
+          git fetch --depth=1 --quiet origin "refs/tags/${PREV_TAG}" "refs/tags/${CI_COMMIT_TAG}"
+          AFFECTED="$(git diff --name-only -z "${PREV_TAG}" "${CI_COMMIT_TAG}" | xargs -0 python3 scripts/ci/agent-release-targets.py)"
+          echo "affected targets: ${AFFECTED:-none}"
+          case "$AFFECTED" in
+            *"${VARIANT_SLUG}"*) ;;
+            *) echo "${VARIANT_SLUG} target's inputs did not move since ${PREV_TAG} — skipping the tag"; exit 0;;
+          esac
+        fi
+      fi
   rules:
     - *train_skip
     - if: $CI_PIPELINE_SOURCE == "schedule"
@@ -2507,6 +2544,164 @@ promote:agent-service:
     - if: $CI_COMMIT_BRANCH =~ /^release\//
       changes:
         paths: *agent_service_source_changes
+
+# The runtime-image tier's variant lanes (#2324): each harness target is
+# its own build → smoke → scan → promote family, the slim lanes' vocabulary
+# (candidate prefix, CS_TAG_PREFIX, PROMOTE_TAG_PREFIX, TAG_SUFFIX). The
+# variant stage inherits the base stage whole, so any agent change rebuilds
+# the family; at a RELEASE the shared release gate (below) narrows which
+# tags move to the targets whose inputs actually moved.
+
+# The rules every variant-lane job shares (one anchor per module, the
+# file's own convention): the same trigger surface as the base family.
+.agent_variant_rules: &agent_variant_rules
+  - *train_skip
+  - if: $CI_PIPELINE_SOURCE == "schedule"
+    when: never
+  - if: $CI_PIPELINE_SOURCE == "web"
+    when: never
+  - if: $CI_COMMIT_TAG
+  - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    changes:
+      paths: *agent_service_source_changes
+  - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    changes:
+      paths: *agent_service_source_changes
+  - if: $CI_COMMIT_BRANCH =~ /^release\//
+    changes:
+      paths: *agent_service_source_changes
+
+# The release gate, shared by the agent promote lanes (#2324): on a tag
+# pipeline the release diff decides — a target whose inputs did not move
+# since the previous release tag exits 0 BEFORE the promote script runs.
+# VARIANT_SLUG names the lane's target (base, pydantic-ai, deep-agents).
+# The runner checkout carries ONE commit (GIT_DEPTH: 1, pipeline-global):
+# the previous tag resolves over ls-remote (no local history) and the two
+# tag objects are fetched depth-1 for the name-only diff. A fetch failure
+# is LOUD — the job fails; a silently unscoped release is the defect this
+# gate exists to prevent. MR and branch lanes never enter this branch
+# (their candidate tags are the tested surface, they always run). The
+# docker:28 image ships git but no python3 — the gate installs it.
+# NOTE for whoever grows .promote_template's before_script: the three
+# variant promotes override it wholesale (login + this gate) — grow them
+# with it.
+
+# The variant smoke, shared shape: the candidate-tag preamble the file
+# already repeats, then the assert the CONCRETE job carries (its variables)
+# — the variant proves it carries ITS dependency and imports the app
+# through it, the proof the source-tree suite cannot give.
+.agent_variant_smoke: &agent_variant_smoke
+  stage: scan
+  image: docker:28
+  tags: [docker]
+  interruptible: true
+  variables:
+    IMAGE_NAME: "genie-ai-agent-server"
+  before_script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+  script:
+    - |
+      if [ "$CI_PIPELINE_SOURCE" = "merge_request_event" ]; then
+        CANDIDATE_TAG="mr-${CI_MERGE_REQUEST_IID}-${CI_COMMIT_SHORT_SHA}"
+      else
+        CANDIDATE_TAG="pending-${CI_COMMIT_SHORT_SHA}"
+      fi
+      REGISTRY_REF="$CI_REGISTRY_IMAGE/tmp/$IMAGE_NAME:${SMOKE_TAG_PREFIX}${CANDIDATE_TAG}"
+      echo "Smoke-testing the ${SMOKE_TAG_PREFIX%-} variant in $REGISTRY_REF"
+      docker run --rm --entrypoint python "$REGISTRY_REF" -c "${VARIANT_SMOKE_ASSERT}"
+  rules: *agent_variant_rules
+
+build:agent-service-pydantic:
+  <<: *build_template
+  variables:
+    IMAGE_NAME: "genie-ai-agent-server"
+    CONTEXT: "components/agent-service/"
+    DOCKERFILE: "components/agent-service/Dockerfile"
+    BUILD_TARGET: "runtime-pydantic-ai"
+    CANDIDATE_TAG_PREFIX: "pydantic-ai-"
+  rules: *agent_variant_rules
+
+smoke:agent-service-pydantic:
+  <<: *agent_variant_smoke
+  needs:
+    - job: build:agent-service-pydantic
+  variables:
+    IMAGE_NAME: "genie-ai-agent-server"
+    SMOKE_TAG_PREFIX: "pydantic-ai-"
+    VARIANT_SMOKE_ASSERT: "import importlib.util, app; assert importlib.util.find_spec('pydantic_ai') is not None, 'the pydantic-ai variant image does not carry its runtime dependency'; assert importlib.util.find_spec('deepagents') is None and importlib.util.find_spec('langchain_core') is None, 'the pydantic-ai variant image carries the deep-agents runtime — the wrong stage was published'; print('pydantic-ai variant OK')"
+  rules: *agent_variant_rules
+
+scan:agent-service-pydantic:
+  <<: *scan_template
+  needs:
+    - job: build:agent-service-pydantic
+      artifacts: true
+  variables:
+    IMAGE_NAME: "genie-ai-agent-server"
+    CS_TAG_PREFIX: "pydantic-ai-"
+  rules: *agent_variant_rules
+
+promote:agent-service-pydantic:
+  <<: *promote_template
+  needs:
+    - job: scan:agent-service-pydantic
+      artifacts: true
+    - job: smoke:agent-service-pydantic
+  variables:
+    IMAGE_NAME: "genie-ai-agent-server"
+    PROMOTE_TAG_PREFIX: "pydantic-ai-"
+    TAG_SUFFIX: "-pydantic-ai"
+    VARIANT_SLUG: "pydantic-ai"
+  before_script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    - *agent_release_gate
+  rules: *agent_variant_rules
+
+build:agent-service-deep-agents:
+  <<: *build_template
+  variables:
+    IMAGE_NAME: "genie-ai-agent-server"
+    CONTEXT: "components/agent-service/"
+    DOCKERFILE: "components/agent-service/Dockerfile"
+    BUILD_TARGET: "runtime-deep-agents"
+    CANDIDATE_TAG_PREFIX: "deep-agents-"
+  rules: *agent_variant_rules
+
+smoke:agent-service-deep-agents:
+  <<: *agent_variant_smoke
+  needs:
+    - job: build:agent-service-deep-agents
+  variables:
+    IMAGE_NAME: "genie-ai-agent-server"
+    SMOKE_TAG_PREFIX: "deep-agents-"
+    VARIANT_SMOKE_ASSERT: "import importlib.util, app; assert importlib.util.find_spec('deepagents') is not None and importlib.util.find_spec('langchain_core') is not None, 'the deep-agents variant image does not carry its runtime dependency'; assert importlib.util.find_spec('pydantic_ai') is None, 'the deep-agents variant image carries the pydantic-ai runtime — the wrong stage was published'; print('deep-agents variant OK')"
+  rules: *agent_variant_rules
+
+scan:agent-service-deep-agents:
+  <<: *scan_template
+  needs:
+    - job: build:agent-service-deep-agents
+      artifacts: true
+  variables:
+    IMAGE_NAME: "genie-ai-agent-server"
+    CS_TAG_PREFIX: "deep-agents-"
+  rules: *agent_variant_rules
+
+promote:agent-service-deep-agents:
+  <<: *promote_template
+  needs:
+    - job: scan:agent-service-deep-agents
+      artifacts: true
+    - job: smoke:agent-service-deep-agents
+  variables:
+    IMAGE_NAME: "genie-ai-agent-server"
+    PROMOTE_TAG_PREFIX: "deep-agents-"
+    TAG_SUFFIX: "-deep-agents"
+    VARIANT_SLUG: "deep-agents"
+  before_script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    - *agent_release_gate
+  rules: *agent_variant_rules
 
 # genie-ai-agent-server — test lane: the service's own suite (health, the
 # observability gate, the span export and its PII redaction).
@@ -6339,6 +6534,7 @@ verify:agent-service-lock:
     # broken lock is a silently weaker audit, so the branches are TESTED
     # (the retired gate's lane ran its test file for the same reason).
     - python3 -m pytest "${CI_PROJECT_DIR}/scripts/ci/test_verify_agent_service_lock.py" -q
+    - python3 -m pytest "${CI_PROJECT_DIR}/scripts/ci/test_agent_release_targets.py" -q
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never

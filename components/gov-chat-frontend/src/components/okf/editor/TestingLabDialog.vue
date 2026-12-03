@@ -549,6 +549,46 @@
               )
             "
           />
+          <!-- #2322 — the suite xlsx (ONE layout with the RAGAS tab): export
+               + template are read-scope (visible to a read-only viewer);
+               the import is an admin mutation. Tips follow buttons. -->
+          <DsButton v-if="suite" variant="secondary" small :disabled="busy !== null" @click="onExportSuiteXlsx">
+            {{ translate('okf.testingLab.suites.exportSuite', 'Export suite (.xlsx)') }}
+          </DsButton>
+          <DsInfoTip
+            :text="
+              translate(
+                'okf.testingLab.tips.exportSuite',
+                'Downloads the current suite as a workbook — positives blank-classed, every negative probe with its class, expected repo and reason. Fills the same template the RAGAS tab uses.'
+              )
+            "
+          />
+          <label v-if="!readOnly" class="okf-headtest__file-label">
+            <input type="file" accept=".xlsx" :disabled="busy !== null" @change="onImportSuiteXlsx" />
+            <DsButton variant="secondary" small tag="span" :disabled="busy !== null">
+              {{ translate('okf.testingLab.suites.importSuite', 'Import suite (.xlsx)') }}
+            </DsButton>
+          </label>
+          <DsInfoTip
+            v-if="!readOnly"
+            :text="
+              translate(
+                'okf.testingLab.tips.importSuite',
+                'Loads a filled workbook as a NEW suite. Blank class rows become positives; forbidden, confusable, off-domain, meta, near-miss and abstention rows become negative probes. The import is unbound — runs are diagnostic until a superadmin binds it.'
+              )
+            "
+          />
+          <DsButton variant="secondary" small :disabled="busy !== null" @click="onDownloadSuiteTemplate">
+            {{ translate('okf.testingLab.suites.downloadTemplate', 'Download template') }}
+          </DsButton>
+          <DsInfoTip
+            :text="
+              translate(
+                'okf.testingLab.tips.downloadTemplate',
+                'Downloads a fill-in Excel template — a Read me sheet explains every column and the class vocabulary beside one clearly-marked example row.'
+              )
+            "
+          />
         </div>
         <!-- 1-8c: user-controlled query counts per class (David: "give the
              lab user the ability to control the number of test queries").
@@ -3395,6 +3435,84 @@ export default {
       this.lastResult = res.result;
       this.explanation = null; // the old advice is spent — re-explain if it still claims
     },
+    // ─── #2322: the suite xlsx ───────────────────────────────────────────────
+    async onExportSuiteXlsx() {
+      if (!this.suite) return;
+      this.busy = 'xlsx-export';
+      this.error = '';
+      try {
+        const res = await this.$store.dispatch('okf/headSuiteExportXlsx', {
+          repoId: this.repo.repo_id,
+          suiteKey: this.suite.suite_key
+        });
+        if (res.ok) this.downloadWorkbook(res.data, `${this.suite.name || 'suite'}.xlsx`);
+        else this.error = res.message;
+      } finally {
+        this.busy = null;
+      }
+    },
+    async onDownloadSuiteTemplate() {
+      this.busy = 'xlsx-template';
+      this.error = '';
+      try {
+        const res = await this.$store.dispatch('okf/headSuiteDownloadTemplate', { repoId: this.repo.repo_id });
+        if (res.ok) this.downloadWorkbook(res.data, 'suite-template.xlsx');
+        else this.error = res.message;
+      } finally {
+        this.busy = null;
+      }
+    },
+    async onImportSuiteXlsx(ev) {
+      const file = ev.target.files && ev.target.files[0];
+      ev.target.value = '';
+      if (!file) return;
+      this.busy = 'xlsx-import';
+      this.error = '';
+      try {
+        const buf = await file.arrayBuffer();
+        const res = await this.$store.dispatch('okf/headSuiteImportXlsx', {
+          repoId: this.repo.repo_id,
+          arrayBuffer: buf
+        });
+        if (!res.ok) {
+          this.error = res.message;
+          return;
+        }
+        // the import response is the receipt, not the doc — load the created
+        // suite (necessarily UNBOUND) as current, resetting the run panels
+        // exactly like a fresh generation does
+        const got = await this.$store.dispatch('okf/headSuiteGet', {
+          repoId: this.repo.repo_id,
+          suiteKey: res.result.suite_key
+        });
+        if (got.ok) {
+          this.suite = got.result;
+          this.lastRunSummary = null;
+          this.lastRunPairing = null;
+          this.lastRunSummaryRows = [];
+          this.batchAdvice = null;
+          this.batchAdviceLoaded = false;
+          this.tripwire = null;
+          this.lastRunSuiteKey = this.suite.suite_key;
+          this.refreshRuns();
+        } else {
+          this.error = got.message;
+        }
+      } finally {
+        this.busy = null;
+      }
+    },
+    downloadWorkbook(data, filename) {
+      const blob = new Blob([data], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+    },
     async onGenerateSuite() {
       // STALE-ANSWER GUARD: this changes the SUBJECT every in-flight suiteEpoch read
       // is about, so their late answers must be discarded on return.
@@ -4166,6 +4284,17 @@ export default {
   background: color-mix(in oklab, var(--accent) 8%, transparent);
 }
 /* 1-8f: per-row edit controls (flip kind / remove row). */
+.okf-headtest__file-label {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.okf-headtest__file-label input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
 .okf-headtest__name-input {
   flex: 1 1 240px;
   min-width: 200px;

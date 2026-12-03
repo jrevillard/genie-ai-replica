@@ -3517,6 +3517,12 @@ export default {
           'Swali moja dhidi ya kila kichwa katika deployment: alama za vichwa, uamuzi wa gate (Floor / Forbidden tags / Margin) na nani anashinda. Itumie kuhakiki uamuzi mmoja wa uelekezaji kabla ya kuendesha seti nzima.',
         suiteName:
           'Jina la kuonyesha la hiari kwa seti inayotengenezwa ijayo. Ufunguo wa seti unabaki utambulisho; jina ndilo jedwali la Saved-suites linaloonyesha.',
+        exportSuite:
+          'Hupakua suite ya sasa kama kitabu cha kazi — positive bila class, kila negative na class yake, repo tarajiwa na sababu yake.',
+        importSuite:
+          'Hupakia kitabu cha kazi kilichojazwa kama suite MPYA. Mistari bila class inakuwa positive; mistari yenye class inakuwa probe za negative. Uingizaji haujafungwa — run ni za utambuzi hadi ifungwe.',
+        downloadTemplate:
+          'Hupakua kigezo cha Excel kinachojazwa — ukurasa wa Read me unaeleza safu wima na msamiati wa class kando ya mstari mfano.',
         runSuite:
           'Hupima kila swali la seti dhidi ya vichwa vinavyoshindana. Mashamba ya uamuzi (uwezo wa kulinganishwa, zilzoruka, coverage ya pool) husafiri na rekodi ya run — yasome kando ya kiwango cha mafanikio. Kujenga upya kichwa au kubadilisha lebo kunahalalisha ulinganisho wa runs za awali; endesha tena baada ya kila mabadiliko.',
         counts:
@@ -3779,6 +3785,9 @@ export default {
       suites: {
         loading: 'Inapakia seti…',
         generate: 'Generate test suite',
+        exportSuite: 'Hamisha suite (.xlsx)',
+        importSuite: 'Ingiza suite (.xlsx)',
+        downloadTemplate: 'Pakua kigezo',
         generateTip:
           'LLM huandika maswali kwa vipande vya 30 kwa kila aina — ombi kubwa (100+) huchukua dakika chache. Kipima hutokea hapa na kwenye vilivyohifadhiwa ikikamilika.',
         generating: 'Inatengeneza kwa vipande — maombi makubwa huchukua dakika…',
@@ -3973,6 +3982,9 @@ export default {
       }
     },
     ragas: {
+      template: {
+        download: 'Pakua kigezo'
+      },
       tips: {
         tipGenerate:
           'Modeli huandika maswali ya kigezo kutoka maudhui ya hazina hii — yamesimama kwenye hazina za carrier, na vipimo vya kuepuka kwa zilizotengwa. Hutumia dakika; maendeleo yanatiririka chini.',
@@ -3983,6 +3995,8 @@ export default {
           'Inauendesha kila swali la suite iliyomweka kupitia mstari wa urelevali na kupima majibu kwa jaji — ubora wa majibu pamoja na kuepuka njia. Run inarekodiwa kwenye History.',
         tipExportSuite:
           'Inapakua maswali na marejeleo ya suite kama kitabu cha kazi — kinaweza kusafirishwa kwenye deployment nyingine au kwa uhakiki.',
+        tipDownloadTemplate:
+          'Hupakua kigezo cha Excel kinachojazwa kwa umbizo la suite hii — ukurasa wa Read me unaeleza safu wima kila moja (pamoja na class, repo tarajiwa na sababu) kando ya mstari mfano uliotambulika wazi.',
         tipAddQuestion:
           'Inaongeza kwenye suite swali lako la kigezo, pamoja na jibu tarajiwa na vipande vya marejeleo.',
         tipCancelRun:

@@ -182,6 +182,18 @@ const ragasService = {
     return res && res.data ? res.data : null;
   },
 
+  /** The fill-in template download (the shared suite layout, #2322) → Blob. */
+  async downloadTemplate(repoId) {
+    const res = await httpService.get(
+      `/okf/repos/${rid(repoId)}/ragas-testsuite/template`,
+      {},
+      {
+        responseType: 'arraybuffer'
+      }
+    );
+    return res && res.data ? res.data : null;
+  },
+
   /** Results xlsx download (his v2 vocabulary). body: {suite_key, run_keys[]}. */
   async exportResults(repoId, payload) {
     const res = await httpService.post(

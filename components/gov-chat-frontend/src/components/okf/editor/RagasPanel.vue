@@ -431,6 +431,17 @@
             )
           "
         />
+        <DsButton variant="secondary" small :disabled="templateBusy" @click="onDownloadTemplate">
+          {{ translate('okf.ragas.template.download', 'Download template') }}
+        </DsButton>
+        <DsInfoTip
+          :text="
+            translate(
+              'okf.ragas.tips.tipDownloadTemplate',
+              'Downloads a fill-in Excel template for this suite format — a Read me sheet explains every column (class, expected repo, reason included) beside one clearly-marked example row.'
+            )
+          "
+        />
         <DsButton v-if="!readOnly" variant="secondary" small :disabled="runBusy" @click="onAddQuery">
           {{ translate('okf.ragas.suite.add', 'Add question') }}
         </DsButton>
@@ -1326,6 +1337,7 @@ export default {
       explainProgress: null, // {phase, failing, elapsed_s} from the explain job's poll
       importBusy: false,
       exportBusy: false,
+      templateBusy: false,
       pdfBusy: false,
       probeBusy: '',
       runProgress: null,
@@ -3185,6 +3197,18 @@ export default {
       } finally {
         this.explainBusy = false;
         this.explainProgress = null;
+      }
+    },
+    async onDownloadTemplate() {
+      this.templateBusy = true;
+      try {
+        const res = await this.$store.dispatch('okf/ragasDownloadTemplate', {
+          repoId: this.repo && this.repo.repo_id
+        });
+        if (res.ok) this.downloadBlob(res.data, 'suite-template.xlsx');
+        else this.error = res.message;
+      } finally {
+        this.templateBusy = false;
       }
     },
     async onExportSuite() {

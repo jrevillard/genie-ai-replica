@@ -2407,5 +2407,45 @@ describe('tips hide/show with their controls (David, 2026-12-03 — the stop tip
     await w.vm.$nextTick();
     expect(w.text()).toContain('Stops the running benchmark');
     await w.unmount();
+describe('#2322 — the template download (RAGAS tab)', () => {
+  let oldCreate;
+  let oldRevoke;
+  beforeAll(() => {
+    oldCreate = URL.createObjectURL;
+    oldRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = jest.fn(() => 'blob:test');
+    URL.revokeObjectURL = jest.fn();
+    HTMLAnchorElement.prototype.click = jest.fn();
+  });
+  afterAll(() => {
+    URL.createObjectURL = oldCreate;
+    URL.revokeObjectURL = oldRevoke;
+  });
+
+  function templateButton(w) {
+    return w.findAll('button').find((b) => b.text().includes('Download template'));
+  }
+
+  it('renders the template control beside Export suite, with its tip, in readOnly too', async () => {
+    const w = mountPanel({ readOnly: true });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(templateButton(w)).toBeTruthy();
+    expect(w.findAll('button').some((b) => b.text().includes('Export suite'))).toBe(true);
+    // tips follow buttons (2026-12-03): the template tip carries the control
+    const tips = w.findAllComponents({ name: 'DsInfoTip' }).map((t) => String(t.props('text') || ''));
+    expect(tips.some((t) => t.includes('template'))).toBe(true);
+  });
+
+  it('clicking it dispatches okf/ragasDownloadTemplate and downloads suite-template.xlsx', async () => {
+    const w = mountPanel();
+    await new Promise((r) => setTimeout(r, 0));
+    dispatch.mockImplementationOnce(async (action, payload) => {
+      expect(action).toBe('okf/ragasDownloadTemplate');
+      expect(payload).toEqual({ repoId: 'me' });
+      return { ok: true, data: new Uint8Array([1, 2, 3]) };
+    });
+    await templateButton(w).trigger('click');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(URL.createObjectURL).toHaveBeenCalled();
   });
 });

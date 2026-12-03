@@ -2356,5 +2356,110 @@ describe('the advisorApply tip hides with its Apply button (David, 2026-12-03)',
     expect(w.text()).not.toContain('Apply changes & rebuild & re-run suite'); // the button is gone
     expect(w.text()).not.toContain(APPLY_TIP); // the tip must not stray
     w.unmount();
+describe('#2322 — the suites xlsx controls', () => {
+  const SUITE = {
+    _key: 's1',
+    suite_key: 's1',
+    repo_id: 'r-1',
+    kind: 'suite',
+    name: 'NCD suite 1',
+    payload: { generator: 'llm:g', positive: [], negative: [] }
+  };
+
+  let oldCreate;
+  let oldRevoke;
+  beforeAll(() => {
+    oldCreate = URL.createObjectURL;
+    oldRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = jest.fn(() => 'blob:test');
+    URL.revokeObjectURL = jest.fn();
+    HTMLAnchorElement.prototype.click = jest.fn();
+  });
+  afterAll(() => {
+    URL.createObjectURL = oldCreate;
+    URL.revokeObjectURL = oldRevoke;
+  });
+
+  async function suitesDialog(props = {}) {
+    const w = mountDialog(props);
+    w.vm.tab = 'suites';
+    await w.vm.$nextTick();
+    return w;
+  }
+
+  function btn(w, label) {
+    // the import control is a real DsButton with tag="span" inside a label —
+    // search both elements
+    return w.findAll('button, span').find((b) => b.text().includes(label));
+  }
+
+  it('renders Export suite / Import suite / Download template beside Generate', async () => {
+    const w = await suitesDialog();
+    w.vm.suite = SUITE;
+    await w.vm.$nextTick();
+    expect(btn(w, 'Export suite')).toBeTruthy();
+    expect(btn(w, 'Import suite')).toBeTruthy();
+    expect(btn(w, 'Download template')).toBeTruthy();
+  });
+
+  it('readOnly hides the import but keeps export + template (read-scope)', async () => {
+    const w = await suitesDialog({ readOnly: true });
+    w.vm.suite = SUITE;
+    await w.vm.$nextTick();
+    expect(btn(w, 'Import suite')).toBeFalsy();
+    expect(btn(w, 'Export suite')).toBeTruthy();
+    expect(btn(w, 'Download template')).toBeTruthy();
+  });
+
+  it('export dispatches okf/headSuiteExportXlsx with the current suite', async () => {
+    const w = await suitesDialog();
+    w.vm.suite = SUITE;
+    await w.vm.$nextTick();
+    dispatch.mockImplementationOnce(async (action, payload) => {
+      expect(action).toBe('okf/headSuiteExportXlsx');
+      expect(payload).toEqual({ repoId: 'r-1', suiteKey: 's1' });
+      return { ok: true, data: new Uint8Array([1]) };
+    });
+    await btn(w, 'Export suite').trigger('click');
+    await w.vm.$nextTick();
+    expect(URL.createObjectURL).toHaveBeenCalled();
+  });
+
+  it('template dispatches okf/headSuiteDownloadTemplate', async () => {
+    const w = await suitesDialog();
+    dispatch.mockImplementationOnce(async (action, payload) => {
+      expect(action).toBe('okf/headSuiteDownloadTemplate');
+      expect(payload).toEqual({ repoId: 'r-1' });
+      return { ok: true, data: new Uint8Array([1]) };
+    });
+    await btn(w, 'Download template').trigger('click');
+    await w.vm.$nextTick();
+    expect(URL.createObjectURL).toHaveBeenCalled();
+  });
+
+  it('import uploads the file, loads the created UNBOUND suite as current, and resets the run panels', async () => {
+    const w = await suitesDialog();
+    dispatch.mockImplementation(async (action, payload) => {
+      if (action === 'okf/headSuiteImportXlsx') {
+        expect(payload.arrayBuffer).toBe(123);
+        return { ok: true, result: { suite_key: 's9', added: 3, unbound: true } };
+      }
+      if (action === 'okf/headSuiteGet') {
+        expect(payload).toEqual({ repoId: 'r-1', suiteKey: 's9' });
+        return { ok: true, result: { ...SUITE, suite_key: 's9' } };
+      }
+      return { ok: true, runs: [] };
+    });
+    // the file input rides the button inside a label — drive the method via
+    // the input change event with a fake File
+    const input = w.findAll('input[type="file"]').find((i) => i.attributes('accept') === '.xlsx');
+    expect(input).toBeTruthy();
+    Object.defineProperty(input.element, 'files', { value: [{ arrayBuffer: async () => 123 }] });
+    await input.trigger('change');
+    await w.vm.$nextTick();
+    await w.vm.$nextTick();
+    expect(w.vm.suite.suite_key).toBe('s9');
+    expect(w.vm.batchAdvice).toBeNull();
+    expect(w.vm.lastRunSummary).toBeNull();
   });
 });

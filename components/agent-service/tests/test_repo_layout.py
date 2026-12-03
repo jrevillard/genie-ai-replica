@@ -68,3 +68,4 @@ def test_the_s05_measurement_harness_discovers_the_repository_root():
     peer guard reads the None constant — instead of failing."""
     assert S05_REPO_ROOT is not None
     assert (S05_REPO_ROOT / "components" / "agent-service").is_dir()
+    assert S05_REPO_ROOT == REPO_ROOT

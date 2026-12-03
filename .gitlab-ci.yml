@@ -1355,6 +1355,8 @@ container_scanning:
     "components/agent-service/requirements-pydantic.in",
     "components/agent-service/requirements-deep-agents.txt",
     "components/agent-service/requirements-deep-agents.in",
+    "components/agent-service/requirements-test.txt",
+    "components/agent-service/requirements-test.in",
     "components/agent-service/pyproject.toml",
     "scripts/ci/verify-agent-service-lock.py",
     "scripts/ci/test_verify_agent_service_lock.py",
@@ -6331,6 +6333,7 @@ verify:agent-service-lock:
     # the `cd` above still held when the checker was invoked).
     - cd "${CI_PROJECT_DIR}/components/agent-service" && uv pip sync requirements-pydantic.txt --dry-run --system
     - cd "${CI_PROJECT_DIR}/components/agent-service" && uv pip sync requirements-deep-agents.txt --dry-run --system
+    - cd "${CI_PROJECT_DIR}/components/agent-service" && uv pip sync requirements-test.txt --dry-run --system
     - python3 "${CI_PROJECT_DIR}/scripts/ci/verify-agent-service-lock.py" "${CI_PROJECT_DIR}/components/agent-service"
     # The checker's own fail branches: a checker that stops reporting a
     # broken lock is a silently weaker audit, so the branches are TESTED

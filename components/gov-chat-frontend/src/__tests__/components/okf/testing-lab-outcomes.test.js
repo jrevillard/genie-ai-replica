@@ -281,7 +281,14 @@ describe('the Testing-Lab completion locales (David, 2026-12-02: ALL surfaces)',
       'd5:',
       'x4:',
       'superadminRule:',
-      'docsLink:'
+      'docsLink:',
+      // #2303 — the Advisor names the thief
+      'classification:',
+      'pairAdviceTitle:',
+      'pairRecovers:',
+      'sharpeningTitle:',
+      'sharpeningRejected:',
+      'rivalApply:'
     ];
     for (const f of locales) {
       const srcText = fs.readFileSync(path.join(dir, f), 'utf8');

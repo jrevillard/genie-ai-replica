@@ -3476,6 +3476,7 @@ export default {
           'Restores frontmatter snapshot saved timestamp, ṇa offers Rebuild & re-run. Cycle undo — save ṇa snapshot server-side.',
         addAll:
           'Adds guardrail-approved suggested tags forbidden list one save. Rejected proposals visible below reason.',
+        rivalApply: 'Click baako de tag a wɔagyae no kɔ sani repo list so.',
         rebuildRerun:
           'Rebuilds head stored tags (embed call per tag field) im re-runs same query. Fix loop last click — verdict reflects new tags.',
         rebuildRerunSuite:
@@ -3771,6 +3772,12 @@ export default {
         addAll: 'Add all',
         rebuildRerun: 'Head rebuild & suite run tugung',
         positiveFailuresTitle: 'Mun na positivelu pasa ke kura',
+        classification:
+          'Positive a si: {steal} nya wɔ sani, {veto} wo hyeɛ no too, {margin} margin kun, {nowin} obi nkyea.',
+        pairAdviceTitle: 'Positive a wɔnya — wɔ hyehyɛ sɛ wobetu',
+        pairRecovers: 'Sɛ wobesa pillar yi a, {n} firi {m} positive a asa bɛba',
+        sharpeningTitle: 'Sharp bio — claim tags ne nsɛmfua a ɛfa repo yi ho',
+        sharpeningRejected: 'Wotuu mu — asɛmfua no nnyae positive a ɛwɔ repo yi mu, na ɛnsoro sani.',
         positiveFailures:
           'Positive testu {n} nying run kono suppress benta — forbidden tagolu bɛ repository scope diming baa.',
         vetoedBy: 'Vetoed by',

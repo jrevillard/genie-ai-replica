@@ -98,6 +98,10 @@ const { routeKnobs, routeParity } = require('./route-knobs');
 // run may add at most ADVISOR_MAX_ADDS tags so the curator re-evaluates
 // between steps.
 const ADVISOR_MIN_NEGATIVE_GAIN = Math.max(1, parseInt(process.env.OKF_ADVISOR_MIN_NEGATIVE_GAIN || '2', 10));
+// #2303 — how many dominant steal pairs get their own guardrailed proposal
+// leg. The ranked pair_advice list always carries EVERY pair; only the top
+// in-carrier pairs cost model calls.
+const ADVISOR_MAX_RIVAL_PAIRS = Math.max(1, parseInt(process.env.OKF_ADVISOR_MAX_RIVAL_PAIRS || '2', 10));
 const ADVISOR_MAX_ADDS = Math.max(1, parseInt(process.env.OKF_ADVISOR_MAX_ADDS || '3', 10));
 // Sibling context for the LLM prompt (matches the lab's sibling bound).
 const SIBLING_CONTEXT_LIMIT = 20;
@@ -3145,6 +3149,48 @@ async function getExplainFailures(repoId, suiteKey, runKey) {
   };
 }
 
+/**
+ * #2303 — the rival's latest run's positive queries: the guardrail's
+ * veto-impact input for a proposal minted FOR THAT rival (a forbidden tag on
+ * the rival must not suppress the rival's own subject). No run -> [] — the
+ * self-subject and duplicate checks still apply, the veto simulation does not.
+ */
+async function loadRivalLatestPositives(db, rivalRepoId) {
+  const rows = await (
+    await db.query(
+      'FOR r IN okf_head_test_runs FILTER r.repo_id == @rival && r.kind == "run" /* rival-latest-run */ ' +
+        'SORT r.created_at DESC LIMIT 1 RETURN r',
+      { rival: rivalRepoId }
+    )
+  ).all();
+  const run = rows[0];
+  return ((run && run.payload && run.payload.results) || [])
+    .filter((r) => r && r.kind === 'positive' && typeof r.query === 'string' && r.query)
+    .map((r) => r.query);
+}
+
+/**
+ * #2303 — plain cosine over number vectors (the sharpening poaching check's
+ * metric; head-test-service's cosine is module-private). Null when the pair
+ * is not comparable — a length mismatch or a non-numeric component.
+ */
+function advisoryCosine(a, b) {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return null;
+  let dot = 0;
+  let na = 0;
+  let nb = 0;
+  for (let i = 0; i < a.length; i++) {
+    const x = Number(a[i]);
+    const y = Number(b[i]);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    dot += x * y;
+    na += x * x;
+    nb += y * y;
+  }
+  if (!na || !nb) return null;
+  return dot / Math.sqrt(na * nb);
+}
+
 async function explainSuiteFailures(repoId, suiteKey, opts = {}) {
   return withSpan('okf.headsuite.explain_failures', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
@@ -3169,13 +3215,42 @@ async function explainSuiteFailures(repoId, suiteKey, opts = {}) {
     // are the over-suppression signature: aggregate their veto attribution
     // so the advice is tag REMOVAL (one-click in the Lab), not addition.
     const positiveKills = (run.payload.results || []).filter(
-      (q) => q && q.kind === 'positive' && q.head_claimed === false
+      (q) =>
+        q &&
+        q.kind === 'positive' &&
+        !q.error &&
+        // #2303: a positive is LOST when the under-test did not win it —
+        // gate-era rows carry under_test_wins_head; legacy rows (the field
+        // absent) are lost when the gate did not claim them. A claimed row
+        // the gate let through and a rival outranked is lost too — that is
+        // the steal the old head_claimed-only filter never saw.
+        (q.under_test_wins_head === false || (q.under_test_wins_head === undefined && q.head_claimed !== true))
     );
     const vetoCounts = {};
     const marginKilled = [];
+    // #2303 — every lost positive is CLASSIFIED before any advice: a steal
+    // (a rival repository won the row), a veto-kill (the repo's own
+    // forbidden tag), a margin-kill (the gate rejected it and nobody won),
+    // or a no-winner (nobody claimed and nobody won the rank). A stolen
+    // positive used to fall into the margin-kill bucket — the accounting
+    // hid the steals entirely, and the advisor answered them with nothing.
+    const failureClassification = { steal: 0, veto_kill: 0, margin_kill: 0, no_winner: 0 };
+    const stealPairs = new Map(); // winner repo id -> the queries it took
     for (const q of positiveKills) {
-      if (q.tag_veto) vetoCounts[q.tag_veto] = (vetoCounts[q.tag_veto] || 0) + 1;
-      else marginKilled.push(q.query);
+      if (q.tag_veto) {
+        failureClassification.veto_kill += 1;
+        vetoCounts[q.tag_veto] = (vetoCounts[q.tag_veto] || 0) + 1;
+      } else if (q.winner && q.winner !== repoId) {
+        failureClassification.steal += 1;
+        const taken = stealPairs.get(q.winner) || [];
+        taken.push(q.query);
+        stealPairs.set(q.winner, taken);
+      } else if (q.head_claimed === false) {
+        failureClassification.margin_kill += 1;
+        marginKilled.push(q.query);
+      } else {
+        failureClassification.no_winner += 1;
+      }
     }
     const removalSuggestions = Object.entries(vetoCounts)
       .map(([tag, killed]) => ({ tag, killed }))
@@ -3196,7 +3271,14 @@ async function explainSuiteFailures(repoId, suiteKey, opts = {}) {
         margin_killed: marginKilled.length
       },
       source: 'none',
-      note: ''
+      note: '',
+      // #2303 — the four-way accounting of the lost positives, the ranked
+      // steal-pair advisory, and the additive sharpening block. pair_advice
+      // stays null when there were no positives at all: the accounting was
+      // not measured, which is not the same claim as "nothing was stolen".
+      failure_classification: failureClassification,
+      pair_advice: null,
+      sharpening: null
     };
     // Terminal write for the advice doc, in ONE place, so every exit below
     // persists. In the async path (opts.runKey set) this UPDATES the
@@ -3298,6 +3380,224 @@ subject tags over query-specific ones. Respond with ONLY a JSON object:
     } else {
       out.note = 'no wrongly-claimed negatives — the failures are suppressed positives (see removal_suggestions)';
     }
+    // #2303 — the ranked steal-pair advisory. Every pair carries its counts
+    // and its carrier state; the dominant IN-CARRIER pairs get guardrailed
+    // proposals minted FOR THE RIVAL, and the dominant pair drives one
+    // additive sharpening leg for SELF. Fail-soft per leg like every model
+    // path above: an unreachable model degrades to the counts, never to a
+    // broken explain.
+    const carrierIds =
+      run.payload && run.payload.carrier && Array.isArray(run.payload.carrier.repo_ids)
+        ? run.payload.carrier.repo_ids
+        : null;
+    if (positiveKills.length) {
+      const pairs = [];
+      for (const [byRepo, queries] of stealPairs) {
+        const firstRow = (run.payload.results || []).find((q) => q && q.winner === byRepo);
+        pairs.push({
+          by_repo: byRepo,
+          by_name: (firstRow && firstRow.winner_name) || null,
+          count: queries.length,
+          // "fixing this pair recovers N of M failures" — the count IS the
+          // recoverable mass (the lost positives this pair took)
+          recoverable: queries.length,
+          in_carrier: carrierIds ? carrierIds.includes(byRepo) : true,
+          queries
+        });
+      }
+      pairs.sort((a, b) => b.count - a.count || (a.by_repo < b.by_repo ? -1 : 1));
+      for (const pair of pairs) {
+        if (!pair.in_carrier) {
+          pair.note = 'rival lies outside the bound carrier — it cannot be tuned from here';
+        }
+      }
+      out.pair_advice = pairs;
+      // — the RIVAL proposal legs: the top in-carrier pairs, capped —
+      const legs = pairs.filter((p) => p.in_carrier).slice(0, ADVISOR_MAX_RIVAL_PAIRS);
+      let sharpeningContext = null;
+      for (const pair of legs) {
+        try {
+          const rivalFm = await frontmatterService.readFrontmatterFromRepoDoc(pair.by_repo);
+          const rivalPositives = await loadRivalLatestPositives(db, pair.by_repo);
+          if (pair === pairs[0]) sharpeningContext = { rivalFm, rivalPositives };
+          const rivalName = pair.by_name || pair.by_repo;
+          const stolenList = pair.queries.map((q, i) => `${i + 1}. ${q}`).join('\n');
+          const prompt = `A retrieval repository's routing test suite shows its positive queries being STOLEN by the repository "${rivalName}": the stolen queries route to THAT repository, and the rival's routing must exclude their subject.
+
+THE STOLEN REPOSITORY (the loser) scope — topics: ${(fm.topic || []).join(', ')}; entities: ${(fm.entity || []).join(', ')}
+
+THE WINNING REPOSITORY (the rival to tune) "${rivalName}" scope — topics: ${((rivalFm && rivalFm.topic) || []).join(', ')}; entities: ${((rivalFm && rivalFm.entity) || []).join(', ')}; already forbidden: ${((rivalFm && rivalFm.forbidden) || []).join(', ') || '(none)'}; summary: ${(rivalFm && rivalFm.summary) || ''}
+
+STOLEN QUERIES (they must route to the loser, not to the rival):
+${stolenList}
+
+Propose UP TO 5 NEW forbidden tags for THE WINNING REPOSITORY (lowercase kebab-case, 1-3 words each) that exclude the stolen queries' subject from the rival's routing, that the rival's scope genuinely EXCLUDES (never the rival's own topics/entities), and that do not overlap the rival's already-forbidden list. Respond with ONLY a JSON object:
+{"tags": ["...", "..."], "notes": "<one sentence covering rationale>"}`;
+          const resp = await frontmatterService.vllmChatCompletions([{ role: 'user', content: prompt }], {
+            // 800, not 300 — the same thinking-model budget the additions
+            // leg settled on (2026-10-20)
+            maxTokens: 800,
+            temperature: 0.2
+          });
+          const content =
+            resp && resp.data && resp.data.choices && resp.data.choices[0] && resp.data.choices[0].message;
+          const parsed = parseJsonObject(content && content.content);
+          const tags = ((parsed && parsed.tags) || [])
+            .filter((t) => typeof t === 'string' && t.trim())
+            .map((t) => t.trim().toLowerCase().replace(/\s+/g, '-'))
+            .filter((t) => !((rivalFm && rivalFm.forbidden) || []).includes(t))
+            .slice(0, 5);
+          if (parsed && typeof parsed.notes === 'string') pair.llm_note = parsed.notes;
+          if (tags.length) {
+            // the same one-click guardrail, run from the rival's side — the
+            // veto-impact simulation scores against the RIVAL's own positive
+            // tests, so a proposal that would silence the rival's subject
+            // never forms a chip
+            const guard = await headTestService.guardSuggestions(pair.by_repo, tags, {
+              ...opts,
+              positiveQueries: rivalPositives
+            });
+            pair.proposed_tags = guard.accepted;
+            pair.rejected = guard.rejected;
+            pair.source = guard.accepted.length ? 'llm' : 'guardrail';
+          } else {
+            pair.proposed_tags = [];
+            pair.source = 'llm';
+          }
+          logger.info('head-suite.explain_failures.rival_advice', {
+            repo_id: repoId,
+            suite_key: suiteKey,
+            rival: pair.by_repo,
+            stolen: pair.count,
+            proposed: (pair.proposed_tags || []).length,
+            rejected: (pair.rejected || []).length
+          });
+        } catch (e) {
+          pair.note = pair.note || 'the suggestion model is unreachable — review the rival’s scope manually';
+          logger.warn('head-suite.explain_failures.rival_advice_failed', {
+            repo_id: repoId,
+            suite_key: suiteKey,
+            rival: pair.by_repo,
+            error: e.message
+          });
+        }
+      }
+      // — the additive sharpening leg: terms for SELF, against the dominant
+      // pair, guarded BOTH ways (never suppress self's positives, never
+      // poach the rival's) —
+      if (pairs.length && pairs[0].in_carrier && sharpeningContext) {
+        try {
+          const pair = pairs[0];
+          const selfPositives = (run.payload.results || [])
+            .filter((q) => q && q.kind === 'positive' && typeof q.query === 'string' && q.query)
+            .map((q) => q.query);
+          const { rivalFm, rivalPositives } = sharpeningContext;
+          const rivalName = pair.by_name || pair.by_repo;
+          const stolenList = pair.queries.map((q, i) => `${i + 1}. ${q}`).join('\n');
+          const prompt = `Two near-duplicate retrieval repositories legitimately co-claim queries; this repository keeps LOSING its positive queries to "${rivalName}". Sharpen THIS repository's routing head toward its own subject and away from the rival.
+
+THIS repository (to sharpen) scope — topics: ${(fm.topic || []).join(', ')}; entities: ${(fm.entity || []).join(', ')}; keywords: ${(fm.keyword || []).join(', ')}; summary: ${fm.summary || ''}
+
+THE RIVAL "${rivalName}" scope — topics: ${((rivalFm && rivalFm.topic) || []).join(', ')}; entities: ${((rivalFm && rivalFm.entity) || []).join(', ')}; summary: ${(rivalFm && rivalFm.summary) || ''}
+
+THE STOLEN QUERIES (this repository's own positives the rival took):
+${stolenList}
+
+Propose UP TO 4 claim-row tags (topic/entity/keyword VALUES that name this repository's own subject more sharply) and UP TO 4 head-text terms (phrases that differentiate this repository's head text from the rival's), each pulling the head toward its OWN subject and away from the overlap that lets the rival win. Respond with ONLY a JSON object:
+{"claim_tags": ["...", "..."], "head_terms": ["...", "..."], "notes": "<one sentence covering rationale>"}`;
+          const resp = await frontmatterService.vllmChatCompletions([{ role: 'user', content: prompt }], {
+            maxTokens: 800,
+            temperature: 0.2
+          });
+          const content =
+            resp && resp.data && resp.data.choices && resp.data.choices[0] && resp.data.choices[0].message;
+          const parsed = parseJsonObject(content && content.content);
+          const kebab = (t) => String(t).trim().toLowerCase().replace(/\s+/g, '-');
+          const claimTags = ((parsed && parsed.claim_tags) || [])
+            .filter((t) => typeof t === 'string' && t.trim())
+            .map(kebab)
+            .slice(0, 4);
+          const headTerms = ((parsed && parsed.head_terms) || [])
+            .filter((t) => typeof t === 'string' && t.trim())
+            .map(kebab)
+            .slice(0, 4);
+          const candidates = [...claimTags, ...headTerms];
+          const note = parsed && typeof parsed.notes === 'string' ? parsed.notes : '';
+          if (candidates.length) {
+            const guard = await headTestService.guardSuggestions(repoId, candidates, {
+              ...opts,
+              positiveQueries: selfPositives
+            });
+            const rejected = (guard.rejected || []).map((r) => ({
+              term: r.tag,
+              channel: claimTags.includes(r.tag) ? 'claim_tag' : 'head_term',
+              reason: r.reason
+            }));
+            let accepted = guard.accepted || [];
+            // the poaching guard: a sharpening proposal must not STEAL the
+            // rival's positives either — a term parallel to the rival's own
+            // positive tests would poach them if self claimed it. Vectors
+            // the embed service did not return leave the check UNVERIFIED:
+            // the chip survives, the log names the gap.
+            if (accepted.length && rivalPositives.length) {
+              const vecs = await frontmatterService.teiEmbed([...accepted, ...rivalPositives]);
+              if (Array.isArray(vecs)) {
+                const knobs = run.payload.knobs || routeKnobs();
+                const still = [];
+                for (let i = 0; i < accepted.length; i++) {
+                  let poach = null;
+                  for (let j = 0; j < rivalPositives.length; j++) {
+                    const c = advisoryCosine(vecs[i], vecs[accepted.length + j]);
+                    if (c !== null && c >= knobs.ROUTE_FORBIDDEN_TAG_MAX) {
+                      poach = c;
+                      break;
+                    }
+                  }
+                  if (poach !== null) {
+                    rejected.push({
+                      term: accepted[i],
+                      channel: claimTags.includes(accepted[i]) ? 'claim_tag' : 'head_term',
+                      reason: `would poach the rival’s positives (similarity ${poach.toFixed(2)} >= ${knobs.ROUTE_FORBIDDEN_TAG_MAX})`
+                    });
+                  } else {
+                    still.push(accepted[i]);
+                  }
+                }
+                accepted = still;
+              } else {
+                logger.warn('head-suite.explain_failures.poaching_unverified', {
+                  repo_id: repoId,
+                  suite_key: suiteKey,
+                  terms: accepted.length
+                });
+              }
+            }
+            out.sharpening = {
+              claim_tags: accepted.filter((t) => claimTags.includes(t)),
+              head_terms: accepted.filter((t) => headTerms.includes(t)),
+              rejected,
+              note
+            };
+          } else {
+            out.sharpening = { claim_tags: [], head_terms: [], rejected: [], note };
+          }
+          logger.info('head-suite.explain_failures.sharpening', {
+            repo_id: repoId,
+            suite_key: suiteKey,
+            rival: pair.by_repo,
+            claim_tags: out.sharpening.claim_tags.length,
+            head_terms: out.sharpening.head_terms.length,
+            rejected: out.sharpening.rejected.length
+          });
+        } catch (e) {
+          logger.warn('head-suite.explain_failures.sharpening_failed', {
+            repo_id: repoId,
+            suite_key: suiteKey,
+            error: e.message
+          });
+        }
+      }
+    }
     // Story 1-8d — explicit positive-improvement advice (David: "the
     // feedback needs to make recommendations to improve the pass level on
     // positives"). Veto kills name the tag to remove/narrow; margin kills
@@ -3315,13 +3615,18 @@ subject tags over query-specific ones. Respond with ONLY a JSON object:
     span.setAttribute('okf.headsuite.positive_kills', positiveKills.length);
     span.setAttribute('okf.headsuite.suggested', out.suggested_tags.length);
     span.setAttribute('okf.headsuite.removals', removalSuggestions.length);
+    span.setAttribute('okf.headsuite.steals', failureClassification.steal);
+    span.setAttribute('okf.headsuite.pair_advice', out.pair_advice ? out.pair_advice.length : 0);
     logger.info('head-suite.explain_failures.done', {
       repo_id: repoId,
       suite_key: suiteKey,
       failing: failing.length,
       positive_kills: positiveKills.length,
       suggested: out.suggested_tags.length,
-      removals: removalSuggestions.length
+      removals: removalSuggestions.length,
+      classification: failureClassification,
+      pairs: out.pair_advice ? out.pair_advice.length : 0,
+      sharpening_terms: out.sharpening ? out.sharpening.claim_tags.length + out.sharpening.head_terms.length : 0
     });
     return out;
   });

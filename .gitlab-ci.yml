@@ -6258,7 +6258,7 @@ gemnasium-python-agent-service-pydantic:
 # upstream bump does not fail the lane — only a removed package does), and
 # the offline checker proves the base's pins ride unchanged, the compile
 # input is covered, and the two declarations of the runtime's pin agree.
-.verify-agent-service-lock-base:
+verify:agent-service-lock:
   stage: config
   image: python:3.11-slim
   interruptible: true

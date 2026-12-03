@@ -142,10 +142,12 @@ describe('StudioDashboard — the info-icon vocabulary (#2257 wave 1)', () => {
   it('the card action rows carry their tips (lifecycle + Testing Lab + Versions + Export)', async () => {
     const w = await mountDashboard();
     const rows = w.findAll('.okf-dashboard__card-actions');
-    expect(rows.length).toBe(REPOS.length);
     for (const row of rows) {
-      // at least the lifecycle tip + Testing Lab/Versions/Export tips
-      expect(row.findAll('.ds-infotip').length).toBeGreaterThanOrEqual(4);
+      // lifecycle tip + Versions + Export on every row; the Testing Lab tip
+      // only where the Testing Lab BUTTON renders (publish rows) — a tip
+      // never outlives its control (David, 2026-12-03)
+      const isPublish = (row.attributes('aria-label') || '').includes('Ingesty');
+      expect(row.findAll('.ds-infotip').length).toBeGreaterThanOrEqual(isPublish ? 4 : 3);
     }
   });
 
@@ -180,5 +182,34 @@ describe('StudioDashboard — the info-icon vocabulary (#2257 wave 1)', () => {
         });
       }
     }
+  });
+});
+
+describe('the per-row Testing Lab tip hides with its button (David, 2026-12-03)', () => {
+  it('a draft row carries no Testing Lab tip; the publish row does', async () => {
+    const store = buildStore();
+    store.state.okf.ui.expertMode = true;
+    repoOkfService.list.mockResolvedValue(REPOS);
+    await store.dispatch('okf/fetchRepos', { stage: 'all' });
+    const w = mount(StudioDashboard, {
+      global: {
+        plugins: [store],
+        stubs: {
+          teleport: true,
+          DsInfoTip: { props: ['text'], template: '<span class="ds-infotip"><span>{{ text }}</span></span>' }
+        }
+      }
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    await w.vm.$nextTick();
+    await w.vm.$nextTick();
+    const rows = w.findAll('.okf-dashboard__card-actions');
+    expect(rows.length).toBe(REPOS.length);
+    for (const row of rows) {
+      // the repo NAME lives in the row's aria-label, not its text
+      const isPublish = (row.attributes('aria-label') || '').includes('Ingesty');
+      expect(row.text().includes('run it before hand-off')).toBe(isPublish);
+    }
+    await w.unmount();
   });
 });

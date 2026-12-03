@@ -1203,6 +1203,12 @@
                 {{ translate('okf.testingLab.advisor.apply', 'Apply changes & rebuild & re-run suite') }}
               </DsButton>
               <DsInfoTip
+                v-if="
+                  advisorAddTags.length ||
+                  advisorRemoveTags.length ||
+                  advisorExtraRemove.length ||
+                  advisorNarrowPairs.length
+                "
                 :text="
                   translate(
                     'okf.testingLab.tips.advisorApply',

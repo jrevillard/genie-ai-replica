@@ -1353,6 +1353,8 @@ container_scanning:
     "components/agent-service/requirements.txt",
     "components/agent-service/requirements-pydantic.txt",
     "components/agent-service/requirements-pydantic.in",
+    "components/agent-service/requirements-deep-agents.txt",
+    "components/agent-service/requirements-deep-agents.in",
     "components/agent-service/pyproject.toml",
     "scripts/ci/verify-agent-service-lock.py",
     "scripts/ci/test_verify_agent_service_lock.py",
@@ -2461,7 +2463,7 @@ smoke:agent-service:
       # Docker builds a multi-stage Dockerfile's LAST stage by default, so an
       # image that carried the dependency would import the app just fine and
       # this assertion is what names it.
-      docker run --rm --entrypoint python "$REGISTRY_REF" -c "import importlib.util, app; assert importlib.util.find_spec('pydantic_ai') is None, 'the published image carries the pydantic-ai runtime dependency — the VARIANT image was published'; print('agent-server app import OK')"
+      docker run --rm --entrypoint python "$REGISTRY_REF" -c "import importlib.util, app; assert importlib.util.find_spec('pydantic_ai') is None, 'the published image carries the pydantic-ai runtime dependency — the VARIANT image was published'; assert importlib.util.find_spec('deepagents') is None and importlib.util.find_spec('langchain_core') is None, 'the published image carries the deep-agents runtime dependency — the VARIANT image was published'; print('agent-server app import OK')"
   rules:
     - *train_skip
     - if: $CI_PIPELINE_SOURCE == "schedule"
@@ -6290,6 +6292,10 @@ gemnasium-python-agent-service-pydantic:
   extends: .gemnasium-agent-lock-base
   variables:
     PIP_REQUIREMENTS_FILE: "components/agent-service/requirements-pydantic.txt"
+gemnasium-python-agent-service-deep-agents:
+  extends: .gemnasium-agent-lock-base
+  variables:
+    PIP_REQUIREMENTS_FILE: "components/agent-service/requirements-deep-agents.txt"
 # The TEST tree is scanned too: the retired gate verified it beside the
 # runtime tree, so the surviving layer carries what the retired one carried
 # (#2182). The test tree includes the variant's lock through `-r`, and the
@@ -6324,6 +6330,7 @@ verify:agent-service-lock:
     # the working directory (the first run of this lane died on exactly that:
     # the `cd` above still held when the checker was invoked).
     - cd "${CI_PROJECT_DIR}/components/agent-service" && uv pip sync requirements-pydantic.txt --dry-run --system
+    - cd "${CI_PROJECT_DIR}/components/agent-service" && uv pip sync requirements-deep-agents.txt --dry-run --system
     - python3 "${CI_PROJECT_DIR}/scripts/ci/verify-agent-service-lock.py" "${CI_PROJECT_DIR}/components/agent-service"
     # The checker's own fail branches: a checker that stops reporting a
     # broken lock is a silently weaker audit, so the branches are TESTED

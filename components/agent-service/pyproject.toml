@@ -35,6 +35,14 @@ test = [
 runtime-pydantic-ai = [
     "pydantic-ai-slim==2.78.0",
 ]
+# The deep-agents runtime's own dependency — the same per-variant ruling:
+# the dep lands in requirements-deep-agents.txt (compiled from the base tree
+# plus this extra), the base image's weight stays untouched. The pin matches
+# requirements-deep-agents.in; two declarations of one version drift unless
+# the lock gate checks them.
+runtime-deep-agents = [
+    "deepagents==0.7.44",
+]
 
 [tool.setuptools]
 # The component is not installed as a package: the image copies the runtime

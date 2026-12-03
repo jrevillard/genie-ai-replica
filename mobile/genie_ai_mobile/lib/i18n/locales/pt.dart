@@ -1218,6 +1218,8 @@ const Map<String, dynamic> ptLocale = {
     "title": "Explorar o repositório",
     "currentNotice":
         "Mostra o que está indexado agora — não necessariamente a versão citada.",
+    "versionDrift":
+        "Este conceito foi republicado depois de ter sido citado — está a ler a versão {served}, a citação trazia {requested}.",
     "selectHint": "Selecione um conceito na árvore para lê-lo aqui.",
     "showMore": "Mostrar mais",
     "back": "Voltar",

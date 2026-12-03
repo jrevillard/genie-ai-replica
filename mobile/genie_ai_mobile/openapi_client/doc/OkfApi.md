@@ -105,11 +105,11 @@ No authorization required
 [[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
 
 # **apiOkfReposRepoIdConceptsConceptIdGet**
-> ConceptCard apiOkfReposRepoIdConceptsConceptIdGet(repoId, conceptId)
+> ConceptCard apiOkfReposRepoIdConceptsConceptIdGet(repoId, conceptId, bundleVersion)
 
 Fetch a concept's citizen card
 
-CAP-2 serving read: the concept document a chat citation grounded on — the body as markdown, author links and CAP-4 origin sources (an origin the document repository answers 404 for is stamped missing: true). Serves while OKF_SCOPE_MODE is open even without an okf scope (allowScopelessWhenOpen); closed mode keeps the read-scope gate. The per-repo fence and publication gate apply inside: a restricted or non-serving repo answers 404 REPO_NOT_FOUND — foreign and fenced are indistinguishable (anti-enumeration). The steward variant (full meta row plus max_doc_chars) exists server-side; citizen callers receive the ConceptCard projection only.
+CAP-2 serving read: the concept document a chat citation grounded on — the body as markdown, author links and CAP-4 origin sources (an origin the document repository answers 404 for is stamped missing: true). Serves while OKF_SCOPE_MODE is open even without an okf scope (allowScopelessWhenOpen); closed mode keeps the read-scope gate. The per-repo fence and publication gate apply inside: a restricted or non-serving repo answers 404 REPO_NOT_FOUND — foreign and fenced are indistinguishable (anti-enumeration). The steward variant (full meta row plus max_doc_chars) exists server-side; citizen callers receive the ConceptCard projection only. A caller citing a concept pins the read to the version it cited with ?bundle_version=: the card is ALWAYS served (the reader never pays for the repository's evolution with a dead link), and when the served bundle no longer matches the pin the response carries bundle_version_mismatch — the drift verdict every surface renders as its own warning.
 
 ### Example
 ```dart
@@ -118,9 +118,10 @@ import 'package:openapi/api.dart';
 final api_instance = OkfApi();
 final repoId = repoId_example; // String | Repository id.
 final conceptId = conceptId_example; // String | Concept id.
+final bundleVersion = bundleVersion_example; // String | The bundle version the caller's citation carried. ABSENT = an unpinned read (no verdict). A PRESENT value is a pin — an empty one included (a citation that carried no version is still a pin: it matches a versionless row and flags a versioned one). Mismatching = the response carries bundle_version_mismatch.
 
 try {
-    final result = api_instance.apiOkfReposRepoIdConceptsConceptIdGet(repoId, conceptId);
+    final result = api_instance.apiOkfReposRepoIdConceptsConceptIdGet(repoId, conceptId, bundleVersion);
     print(result);
 } catch (e) {
     print('Exception when calling OkfApi->apiOkfReposRepoIdConceptsConceptIdGet: $e\n');
@@ -133,6 +134,7 @@ Name | Type | Description  | Notes
 ------------- | ------------- | ------------- | -------------
  **repoId** | **String**| Repository id. | 
  **conceptId** | **String**| Concept id. | 
+ **bundleVersion** | **String**| The bundle version the caller's citation carried. ABSENT = an unpinned read (no verdict). A PRESENT value is a pin — an empty one included (a citation that carried no version is still a pin: it matches a versionless row and flags a versioned one). Mismatching = the response carries bundle_version_mismatch. | [optional] 
 
 ### Return type
 

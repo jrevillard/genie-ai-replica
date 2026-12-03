@@ -1229,6 +1229,8 @@ const Map<String, dynamic> frLocale = {
     "title": "Parcourir le dépôt",
     "currentNotice":
         "Affiche ce qui est indexé actuellement — pas nécessairement la version citée.",
+    "versionDrift":
+        "Ce concept a été republié depuis sa citation — vous lisez la version {served}, la citation portait {requested}.",
     "selectHint":
         "Sélectionnez un concept dans la vue arborescente pour le lire ici.",
     "showMore": "Afficher plus",

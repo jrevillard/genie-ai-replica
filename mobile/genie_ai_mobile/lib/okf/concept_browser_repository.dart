@@ -28,10 +28,15 @@ class ConceptBrowserRepository {
     return page!;
   }
 
-  Future<ConceptCard> fetchCard(String repoId, String conceptId) async {
+  Future<ConceptCard> fetchCard(
+    String repoId,
+    String conceptId, {
+    String? bundleVersion,
+  }) async {
     final card = await _api.apiOkfReposRepoIdConceptsConceptIdGet(
       repoId,
       conceptId,
+      bundleVersion: bundleVersion,
     );
     return card!;
   }
@@ -40,6 +45,11 @@ class ConceptBrowserRepository {
   /// repository identity (a pre-CAP-1 saved row): okf-server resolves the
   /// concept against every candidate repository and answers the
   /// caller-visible serving one.
+  ///
+  /// The resolved version is deliberately NOT carried: the resolver reads
+  /// the same meta row the pinned read compares against, so pinning to it
+  /// could never produce a drift verdict — the row's own cited version is
+  /// the only pin that means anything.
   ///
   /// Null when no visible repository holds the concept — the route answers
   /// 404 CONCEPT_NOT_FOUND (foreign and fenced are indistinguishable), which

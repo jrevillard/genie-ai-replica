@@ -11,6 +11,7 @@ import '../design_system/components/ds_input.dart';
 import '../design_system/components/ds_spinner.dart';
 import '../design_system/components/ds_state_display.dart';
 import '../design_system/tokens/app_tokens.dart';
+import '../design_system/tokens/radii.dart';
 import '../design_system/tokens/spacing.dart';
 import '../services/i18n_service.dart';
 import '../utils/theme_manager.dart';
@@ -168,6 +169,7 @@ class ConceptBrowserScreen extends ConsumerStatefulWidget {
     super.key,
     required this.repoId,
     this.initialConceptId,
+    this.initialBundleVersion,
   });
 
   final String repoId;
@@ -177,6 +179,12 @@ class ConceptBrowserScreen extends ConsumerStatefulWidget {
   /// a manual tree walk. The concept fetch is by id, so it need not be on
   /// the first page.
   final String? initialConceptId;
+
+  /// The bundle version the CITATION carried: the deep-open read is pinned
+  /// to it (?bundle_version=) and a mismatching card raises the drift
+  /// banner. Manual tree taps stay unpinned — the reader browsing freely
+  /// reads the repository as it is now.
+  final String? initialBundleVersion;
 
   @override
   ConsumerState<ConceptBrowserScreen> createState() =>
@@ -238,7 +246,10 @@ class _ConceptBrowserScreenState extends ConsumerState<ConceptBrowserScreen> {
     final initial = widget.initialConceptId;
     if (initial == null || _deepOpened) return;
     _deepOpened = true;
-    await controller.select(initial);
+    await controller.select(
+      initial,
+      bundleVersion: widget.initialBundleVersion,
+    );
   }
 
   /// The controller rethrows 401 (session dead app-wide) for the app's
@@ -715,6 +726,10 @@ class _ConceptBrowserScreenState extends ConsumerState<ConceptBrowserScreen> {
     }
     final chunks = _chunks;
     final truncated = _truncated;
+    // Hoisted so the drift banner reads the promoted local (the generated
+    // model's field is non-final — the null check on `card` promotes
+    // nothing).
+    final mismatch = card.bundleVersionMismatch;
     final hasChips = chips.isNotEmpty;
 
     Widget buildItem(BuildContext context, int index) {
@@ -745,6 +760,39 @@ class _ConceptBrowserScreenState extends ConsumerState<ConceptBrowserScreen> {
               ],
             ),
             const SizedBox(height: DsSpacing.sm),
+            // The pinned read's verdict (#2113): a non-null mismatch = the
+            // repository moved past the cited version — the drift banner
+            // speaks. A WARNING tint over the notice shape (the web
+            // mirror's contract): "this is not the cited text" is an
+            // alert, not the soft informational line it escalates. The
+            // body is ALWAYS served — the reader learns the drift, never
+            // a dead link. A versionless served row renders the dash —
+            // the interpolation never sees null.
+            if (card.bundleVersionMismatch != null) ...[
+              Container(
+                key: const ValueKey('okf-browser-version-drift'),
+                width: double.infinity,
+                padding: const EdgeInsets.all(DsSpacing.sm),
+                decoration: BoxDecoration(
+                  color: tokens.warning.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(DsRadii.sm),
+                ),
+                child: Text(
+                  tr(
+                    'okfBrowser.versionDrift',
+                    args: {
+                      'requested': mismatch?.requested ?? '',
+                      'served': mismatch?.served ?? '—',
+                    },
+                  ),
+                  style: TextStyle(
+                    color: tokens.warning,
+                    fontSize: tokens.textSm,
+                  ),
+                ),
+              ),
+              const SizedBox(height: DsSpacing.sm),
+            ],
             if (truncated) ...[
               Text(
                 tr('sidebar.okfConceptTruncated'),

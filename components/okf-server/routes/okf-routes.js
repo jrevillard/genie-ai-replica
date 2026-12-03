@@ -101,8 +101,28 @@ servingReads.use(requireScope('read', { allowScopelessWhenOpen: true }));
  *           type: string
  *           nullable: true
  *         bundle_version:
- *           type: string
+ *           type: integer
  *           nullable: true
+ *           description: >-
+ *             The repository's version counter the served row belongs to.
+ *             It is a NUMBER (the publish counter), not a string — a
+ *             typed client must read it as one.
+ *         bundle_version_mismatch:
+ *           type: object
+ *           nullable: true
+ *           description: >-
+ *             The pinned read's drift verdict: present ONLY when the
+ *             request pinned a ?bundle_version= that no longer matches
+ *             the served bundle. requested is the pin AS SENT (a string —
+ *             a query parameter), served the version actually served (the
+ *             counter, null when the served row carries none). Never an
+ *             error — the body is always the payload.
+ *           properties:
+ *             requested:
+ *               type: string
+ *             served:
+ *               type: integer
+ *               nullable: true
  *         title:
  *           type: string
  *         labels:
@@ -179,8 +199,11 @@ servingReads.use(requireScope('read', { allowScopelessWhenOpen: true }));
  *         repo_id:
  *           type: string
  *         bundle_version:
- *           type: string
+ *           type: integer
  *           nullable: true
+ *           description: >-
+ *             The repository's version counter — a NUMBER (the publish
+ *             counter), like the card's own bundle_version.
  */
 servingReads.get('/retrieval-config', retrievalConfigController.getRetrievalConfig);
 servingReads.get('/authz/graphs', authzResolverController.getGraphs);
@@ -211,6 +234,13 @@ servingReads.get('/authz/graphs', authzResolverController.getGraphs);
  *       (anti-enumeration). The steward variant (full meta row plus
  *       max_doc_chars) exists server-side; citizen callers receive the
  *       ConceptCard projection only.
+ *
+ *       A caller citing a concept pins the read to the version it cited
+ *       with ?bundle_version=: the card is ALWAYS served (the reader never
+ *       pays for the repository's evolution with a dead link), and when
+ *       the served bundle no longer matches the pin the response carries
+ *       bundle_version_mismatch — the drift verdict every surface renders
+ *       as its own warning.
  *     tags: [Okf]
  *     security: []
  *     parameters:
@@ -226,6 +256,18 @@ servingReads.get('/authz/graphs', authzResolverController.getGraphs);
  *         schema:
  *           type: string
  *         description: Concept id.
+ *       - in: query
+ *         name: bundle_version
+ *         required: false
+ *         schema:
+ *           type: string
+ *         description: >-
+ *           The bundle version the caller's citation carried. ABSENT = an
+ *           unpinned read (no verdict). A PRESENT value is a pin — an
+ *           empty one included (a citation that carried no version is
+ *           still a pin: it matches a versionless row and flags a
+ *           versioned one). Mismatching = the response carries
+ *           bundle_version_mismatch.
  *     responses:
  *       '200':
  *         description: The citizen concept card.

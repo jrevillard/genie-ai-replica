@@ -71,6 +71,12 @@ String? citationConceptId(Map doc) =>
 String? sourceTitle(Map doc) =>
     _pick(doc, const ['document_name', 'document_id', 'title']);
 
+/// The bundle version a citation row carries — the CAP-1 identity the
+/// pinned concept read (?bundle_version=) replays. Null on rows that
+/// predate the trio or lost it in mapping.
+String? citationBundleVersion(Map doc) =>
+    _pick(doc, const ['bundle_version', 'bundleVersion']);
+
 /// The badge of a citation row: {label, tone}.
 ///
 /// An OKF concept has no file extension and no size — the extension

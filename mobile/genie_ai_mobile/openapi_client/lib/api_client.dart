@@ -366,6 +366,8 @@ class ApiClient {
           return CategoryTreeChildrenInner.fromJson(value);
         case 'ConceptCard':
           return ConceptCard.fromJson(value);
+        case 'ConceptCardBundleVersionMismatch':
+          return ConceptCardBundleVersionMismatch.fromJson(value);
         case 'ConceptCardLink':
           return ConceptCardLink.fromJson(value);
         case 'ConceptCardSource':

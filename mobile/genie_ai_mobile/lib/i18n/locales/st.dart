@@ -1218,6 +1218,8 @@ const Map<String, dynamic> stLocale = {
     "title": "Sheba polokelo",
     "currentNotice":
         "E bontša se ngolotsoeng kaharano hona joale — e se mofuta o ntseng o boleloa.",
+    "versionDrift":
+        "Polelo ena e phatlaladitswe hape ka mora hore e qotsitsoe — o bala mofuta oa {served}, qoutu e ne e jara {requested}.",
     "selectHint": "Khetha kgopolo sehlareng ho e bala mona.",
     "showMore": "Bontša e eng",
     "back": "Morao",

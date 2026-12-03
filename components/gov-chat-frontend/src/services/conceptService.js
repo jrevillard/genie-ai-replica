@@ -41,16 +41,21 @@ const conceptService = {
     }
   },
 
-  async get(repoId, conceptId) {
+  async get(repoId, conceptId, { bundleVersion } = {}) {
     // silent: true (review r0) — every caller treats a non-success as an
     // expected, handled outcome (fetchOkfConcept maps 403/404/501 to the
     // honest "unavailable" arm; the editor paths catch and render their own
     // states), so the interceptor's global error toast must stay off (the
     // interceptor's own rule: silent for probe-style lookups).
+    // A carried bundleVersion (#2113) pins the read: the route flags a
+    // mismatch additively, and a null/empty version is NOT a pin (the
+    // citation never carried one).
+    const config = { silent: true };
+    if (bundleVersion) config.params = { bundle_version: bundleVersion };
     try {
       const res = await httpService.get(
         `/okf/repos/${encodeURIComponent(repoId)}/concepts/${encodeURIComponent(conceptId)}`,
-        { silent: true }
+        config
       );
       return res && res.data ? res.data : null;
     } catch (err) {

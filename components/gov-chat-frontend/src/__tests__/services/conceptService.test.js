@@ -68,6 +68,27 @@ describe('conceptService', () => {
       expect(mockGet).toHaveBeenCalledWith('/okf/repos/r-1/concepts/c-1', { silent: true });
       expect(mockGet.mock.calls[0][0].startsWith('/api/')).toBe(false);
     });
+
+    it('a carried bundleVersion pins the read (?bundle_version=) — absent carries nothing (#2113)', async () => {
+      mockGet.mockResolvedValue({
+        data: { id: 'c-1', bundle_version_mismatch: { requested: 'bv-3', served: 'bv-7' } }
+      });
+      await conceptService.get('r-1', 'c-1', { bundleVersion: 'bv-3' });
+      expect(mockGet).toHaveBeenCalledWith('/okf/repos/r-1/concepts/c-1', {
+        silent: true,
+        params: { bundle_version: 'bv-3' }
+      });
+      // No pin carried: the config carries NO params key (the shipped shape).
+      mockGet.mockClear();
+      mockGet.mockResolvedValue({ data: { id: 'c-1' } });
+      await conceptService.get('r-1', 'c-1');
+      expect(mockGet).toHaveBeenCalledWith('/okf/repos/r-1/concepts/c-1', { silent: true });
+      // A null/empty version is NOT a pin (the citation never carried one).
+      mockGet.mockClear();
+      mockGet.mockResolvedValue({ data: { id: 'c-1' } });
+      await conceptService.get('r-1', 'c-1', { bundleVersion: null });
+      expect(mockGet).toHaveBeenCalledWith('/okf/repos/r-1/concepts/c-1', { silent: true });
+    });
   });
 
   // W9 (concept tree browse): the paginated tree index — the walker's

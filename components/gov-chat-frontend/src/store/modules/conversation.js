@@ -688,7 +688,14 @@ const actions = {
         // meta is cached: W5 (CAP-4) rides the same fetch — the narrowed
         // originating documents become the card's original-source row.
         try {
-          meta = await fetchOkfConcept(doc.repoId, doc.id);
+          // The citation's version pins the read (#2113): the card learns
+          // the drift the moment the repository moved past the citation.
+          // No version carried = the shipped two-arg call.
+          if (doc.bundleVersion) {
+            meta = await fetchOkfConcept(doc.repoId, doc.id, { bundleVersion: doc.bundleVersion });
+          } else {
+            meta = await fetchOkfConcept(doc.repoId, doc.id);
+          }
           okfTitleCache.set(cacheKey, meta);
         } catch (err) {
           meta = null; // this dispatch renders the honest fallback either way

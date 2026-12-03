@@ -12,7 +12,8 @@ const {
   openOkfConcept,
   openOkfSource,
   downloadOkfConcept,
-  fetchOkfConceptTitle
+  fetchOkfConceptTitle,
+  fetchOkfConcept
 } = require('@/utils/document-opener');
 const conceptService = require('@/services/conceptService').default;
 
@@ -194,6 +195,7 @@ describe('OKF concept flows (document-opener)', () => {
     }
 
     expect(conceptService.get).toHaveBeenCalledWith('repo-1', 'alpha_concept');
+
     expect(createObjectURL).toHaveBeenCalled();
     const blob = createObjectURL.mock.calls[0][0];
     expect(blob.type).toBe('text/html');
@@ -201,6 +203,16 @@ describe('OKF concept flows (document-opener)', () => {
     expect(html).toContain('<h1>Alpha Concept</h1>');
     expect(html).toContain('<h1>Body</h1>');
     expect(window.open).toHaveBeenCalledWith('blob:concept', '_blank');
+  });
+
+  it('a carried citation version pins the read — the flag rides the meta back (#2113)', async () => {
+    conceptService.get.mockResolvedValueOnce({
+      frontmatter: { title: 'Alpha Concept' },
+      bundle_version_mismatch: { requested: 'bv-3', served: 'bv-7' }
+    });
+    const meta = await fetchOkfConcept('repo-1', 'alpha_concept', { bundleVersion: 'bv-3' });
+    expect(conceptService.get).toHaveBeenCalledWith('repo-1', 'alpha_concept', { bundleVersion: 'bv-3' });
+    expect(meta.bundle_version_mismatch).toEqual({ requested: 'bv-3', served: 'bv-7' });
   });
 
   it('openOkfConcept refuses identity-less citations with the unavailable code', async () => {

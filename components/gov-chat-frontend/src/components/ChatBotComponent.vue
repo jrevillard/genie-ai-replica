@@ -1551,7 +1551,14 @@ export default {
     // slice, starts the progressive index assembly and the first CAP-2 hop).
     browseSourceTree(doc) {
       if (!this.canBrowseSource(doc)) return;
-      this.$store.dispatch('okf/openConceptBrowser', { repoId: doc.repoId, conceptId: doc.id });
+      // The citation's version rides as the pin (#2113): the browser flags
+      // the drift when the repository moved past the cited text.
+      this.$store.dispatch(
+        'okf/openConceptBrowser',
+        doc.bundleVersion
+          ? { repoId: doc.repoId, conceptId: doc.id, bundleVersion: doc.bundleVersion }
+          : { repoId: doc.repoId, conceptId: doc.id }
+      );
     },
 
     closeConceptBrowser() {

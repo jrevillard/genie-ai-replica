@@ -1396,6 +1396,8 @@ export default {
     okfBrowser: {
       title: 'Sheba polokelo',
       currentNotice: 'E bontša se ngolotsoeng kaharano hona joale — e se mofuta o ntseng o boleloa.',
+      versionDrift:
+        'NqEUa ena e phatlaladitswe hape ka mora hore e qotsitsoe — o bala mofuta oa {served}, pepa e ne e jara {requested}.',
       filter: 'Fetsa maikutlo…',
       concepts: 'maikutlo a {n}',
       loading: 'Ho jara {done} ya {total}…',

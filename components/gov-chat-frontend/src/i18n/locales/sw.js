@@ -1386,6 +1386,7 @@ export default {
     okfBrowser: {
       title: 'Vinjari ghala',
       currentNotice: 'Inaonyesha kilichopangwa kwa faharasa sasa — si lazima liwe toleo lililotajwa.',
+      versionDrift: 'Dhana hii ilichapishwa tena baada ya kutajwa — unasoma toleo {served}, nukuu ilibeba {requested}.',
       filter: 'Chuja dhana…',
       concepts: 'dhana {n}',
       loading: 'Inapakia {done} kati ya {total}…',

@@ -30,7 +30,20 @@
          REPO-LEVEL open (the Studio dashboard's Browse — nothing was cited)
          drops the citation clause instead of asserting a relationship that
          cannot apply there. -->
-    <p v-if="!unavailable && startConceptId" class="okf-browser__notice" data-testid="okf-browser-current-notice">
+    <p
+      v-if="!unavailable && versionDrift"
+      class="okf-browser__notice okf-browser__drift"
+      data-testid="okf-browser-version-drift"
+    >
+      {{
+        translate(
+          'chatbot.okfBrowser.versionDrift',
+          'This concept was re-published since it was cited — you are reading version {served}, the citation carried {requested}.',
+          { requested: versionDrift.requested, served: versionDrift.served }
+        )
+      }}
+    </p>
+    <p v-else-if="!unavailable && startConceptId" class="okf-browser__notice" data-testid="okf-browser-current-notice">
       {{
         translate(
           'chatbot.okfBrowser.currentNotice',
@@ -237,6 +250,12 @@ export default {
     },
     selectedConcept() {
       return this.browser.selectedConcept || null;
+    },
+    /** The pinned read's verdict (#2113): a non-null mismatch = the
+     * repository moved past the cited version — the drift banner speaks. */
+    versionDrift() {
+      const c = this.selectedConcept;
+      return (c && c.bundle_version_mismatch) || null;
     },
     selectedLoading() {
       return !!this.browser.selectedLoading;

@@ -38,10 +38,10 @@ from pathlib import Path
 # the distribution that carries it.
 RUNTIME_PACKAGE = "pydantic_ai"
 RUNTIME_DISTRIBUTION = "pydantic-ai-slim"
-# Every harness distribution the registry's RUNTIME_DEPENDENCIES names —
-# the base image must carry none of them (check 1), and everything the
-# variant lock carries BEYOND the base tree and this set must be the
-# runtime's own transitive tree (check 5).
+# The packages the registry's RUNTIME_DEPENDENCIES map names, plus the
+# runtime's own distribution — the base image must carry none of them
+# (check 1), and everything the variant lock carries BEYOND the base tree
+# and this set must be the runtime's own transitive tree (check 5).
 HARNESS_DISTRIBUTIONS = ("pydantic-ai-slim", "deepagents")
 # pydantic-ai-slim 2.78.0's transitive tree, as the variant lock resolves
 # it: the pins that are neither base pins nor the declared runtime pin. A

@@ -1900,6 +1900,16 @@ describe('the concept version pin (#2113)', () => {
     sources: []
   });
 
+  // SELF-CONTAINED: the citizen arm needs a SERVING repo row — never the
+  // leaked state an earlier describe's hook happened to leave behind.
+  beforeEach(() => {
+    repoService.getById.mockReset().mockResolvedValue({
+      repo_id: 'r1',
+      lifecycle_state: 'publish',
+      ingested_at: 1
+    });
+  });
+
   it('a matching ?bundle_version serves the card with NO mismatch flag', async () => {
     conceptMetaService.getConceptMeta.mockResolvedValueOnce(row());
     const { res, next } = await drive(controller.getConcept, {
@@ -1936,6 +1946,25 @@ describe('the concept version pin (#2113)', () => {
     expect(res.statusCode).toBe(200);
     expect(res.body.bundle_version_mismatch).toEqual({ requested: 'bv-3', served: 'bv-7' });
     expect(res.body.max_doc_chars).toBeDefined();
+  });
+
+  it('an EMPTY ?bundle_version= is a pinned read: it flags against a versioned row, matches a versionless one', async () => {
+    conceptMetaService.getConceptMeta.mockResolvedValueOnce(row());
+    const empty = await drive(controller.getConcept, {
+      okfIsSuperAdmin: false,
+      okfScopes: [],
+      query: { bundle_version: '' }
+    });
+    expect(empty.res.statusCode).toBe(200);
+    expect(empty.res.body.bundle_version_mismatch).toEqual({ requested: '', served: 'bv-7' });
+    // A row without a version: the empty pin MATCHES it (both mean none).
+    conceptMetaService.getConceptMeta.mockResolvedValueOnce({ concept_id: 'c2', title: 'C2', body: 'x' });
+    const versionless = await drive(controller.getConcept, {
+      okfIsSuperAdmin: false,
+      okfScopes: [],
+      query: { bundle_version: '' }
+    });
+    expect(versionless.res.body.bundle_version_mismatch).toBeUndefined();
   });
 
   it('NO param = the shipped shape: no flag, no behavior change (the additive envelope)', async () => {

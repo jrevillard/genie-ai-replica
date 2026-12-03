@@ -2320,3 +2320,41 @@ describe('#2303 — the Advisor names the thief: steal pairs, rival chips, sharp
     w.unmount();
   });
 });
+
+describe('the advisorApply tip hides with its Apply button (David, 2026-12-03)', () => {
+  // the real DsInfoTip hides its bubble until hover — the stub renders the
+  // copy so presence/absence is assertable as text
+  async function mountAdvisor(advisor) {
+    const w = mount(OkfTestingLabDialog, {
+      global: {
+        mocks: { $store: fakeStore() },
+        stubs: {
+          DsDialog: { template: '<div><slot /></div>' },
+          DsTabs: { template: '<div><slot /></div>' },
+          DsInfoTip: { props: ['text'], template: '<span class="tipvis">{{ text }}</span>' }
+        }
+      },
+      props: { visible: true, repo: REPO, initialTab: 'suites' }
+    });
+    await w.vm.$nextTick();
+    w.vm.suite = { suite_key: 's1', payload: { positive: [], negative: [] } };
+    await w.vm.$nextTick();
+    if (advisor !== undefined) w.vm.advisor = JSON.parse(JSON.stringify(advisor));
+    await w.vm.$nextTick();
+    return w;
+  }
+  const APPLY_TIP = 'Applies every selected tag change';
+
+  it('an advisor with changes: button and tip render together', async () => {
+    const w = await mountAdvisor({ changes: { add: ['new-tag'], remove: [] }, add_eval: [], remove_eval: [] });
+    expect(w.text()).toContain(APPLY_TIP);
+    w.unmount();
+  });
+
+  it('an advisor with NO changes: the button hides and the tip must hide with it', async () => {
+    const w = await mountAdvisor({ changes: { add: [], remove: [] }, add_eval: [], remove_eval: [] });
+    expect(w.text()).not.toContain('Apply changes & rebuild & re-run suite'); // the button is gone
+    expect(w.text()).not.toContain(APPLY_TIP); // the tip must not stray
+    w.unmount();
+  });
+});

@@ -276,7 +276,12 @@ describe('the Testing-Lab completion locales (David, 2026-12-02: ALL surfaces)',
       'tipExplain:',
       'titleLoadRun:',
       'titleDeleteRun:',
-      'titleRescoreRun:'
+      'titleRescoreRun:',
+      // #2302 — the superadmin chapter + the composer's rule/link
+      'd5:',
+      'x4:',
+      'superadminRule:',
+      'docsLink:'
     ];
     for (const f of locales) {
       const srcText = fs.readFileSync(path.join(dir, f), 'utf8');

@@ -3475,9 +3475,11 @@ export default {
           d2: 'Funga muktadha kwenye repos bila maudhui yaliyoingizwa (urekebishaji wa vichwa kabla ya ingestion).',
           d3: 'Rekodi jaribio la kuvuka-muktadha kwa makusudi (ruhusu + sababu) run ya kuvuka-muktadha inapohitajika kweli.',
           d4: 'To na ondoa scopes za okf na vikwazo vya kila-repo kutoka paneli ya Access.',
+          d5: 'Kutengeneza akaunti za ziada za superadmin:ipa jukumu la realm la tools-admin na uongeze mtumiaji kwenye kundi la eval-tuning-admins — uanachama wa kundi, si jukumu la moja kwa moja pekee, kwa kuwa muktadha unatangaza makundi.',
           x1: 'Usitarajie wasimamizi wa repo kuona tab ya Contexts — muktadha unaweza kutaja repo YOYOTE.',
           x2: 'Usirekodi majaribio bila kuzingatia — matokeo yao kamwe hayalinganiki.',
           x3: 'Usipanue muktadha zaidi ya mteja-mkuu unayemwakilisha.',
+          x4: 'Usitaje jukumu lako la tools-admin litakasohamia kwenye muktadha — makundi yaliyotangazwa yanaamua; jukumu la mtumiaji halionekani kwa muktadha unaounda.',
           expect: 'Nguvu za superadmin ni za deployment nzima; yote mengine yanakatabika kwa repo.'
         },
         rerun: {
@@ -3624,6 +3626,9 @@ export default {
         contexts: 'Evaluation contexts'
       },
       contexts: {
+        superadminRule:
+          'Jukumu lako la tools-admin halisohami kwenye muktadha — muktadha unazatuliwa kama superadmin tu wakati kundi lililotangazwa linalibeba (eval-tuning-admins). Wateule waliotangazwa ndio wanaamua.',
+        docsLink: 'Akaunti za superadmin — mwongozo kamili',
         tipCatalogue:
           'Kila ingizo ni mteule aliyegandishwa: makundi anayoshikilia, ambayo muungano wake unafikia, toleo lake, na hash ya seti inayotambua utatuzi kamili. Refresh inautatua tena (toleo laongezeka), Edit inamweka kwenye kivunja, Delete inakataliwa wakati suite imefungwa nayo.',
         tipName:

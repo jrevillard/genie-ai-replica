@@ -3518,9 +3518,11 @@ export default {
           d2: 'Binden Sie Kontexte an Repositorien ohne ingestierten Inhalt (Head-Tuning vor der Ingestion).',
           d3: 'Zeichnen Sie ein bewusstes kontextübergreifendes Experiment auf (erlauben + Begründung), wenn ein solches Lauf wirklich nötig ist.',
           d4: 'Gewähren und entziehen Sie okf-Scopes und die Repository-Beschränkung über das Access-Panel.',
+          d5: 'Zusätzliche Superadmin-Konten anlegen: der Realm-Rolle tools-admin zuordnen und den Nutzer in die Gruppe eval-tuning-admins aufnehmen — Gruppenmitgliedschaft, nie eine direkte Rolle allein, denn Kontexte deklarieren Gruppen.',
           x1: 'Erwarten Sie nicht, dass Repo-Admins den Tab Kontexte sehen — ein Kontext darf JEDES Repository nennen.',
           x2: 'Zeichnen Sie Experimente nicht beiläufig auf — ihre Ergebnisse sind nie vergleichbar.',
           x3: 'Erweitern Sie einen Kontext nicht über den Prinzipal hinaus, für den er steht.',
+          x4: 'Erwarte nicht, dass DEINE tools-admin-Rolle in einen Kontext übertragen wird — die deklarierten Gruppen entscheiden; eine rollenbasierte Zuordnung ist für den Kontext unsichtbar.',
           expect: 'Die Superadmin-Befugnisse sind die deploymentweiten; alles andere ist repo-scoped.'
         },
         rerun: {
@@ -3672,6 +3674,9 @@ export default {
         contexts: 'Evaluation contexts'
       },
       contexts: {
+        superadminRule:
+          'Deine eigene tools-admin-Rolle geht NICHT in einen Kontext über — der Kontext löst sich nur dann als Superadmin auf, wenn eine deklarierte Gruppe sie trägt (eval-tuning-admins). Die deklarierten Principals entscheiden.',
+        docsLink: 'Superadmin-Konten — die vollständige Anleitung',
         tipCatalogue:
           'Jeder Eintrag ist ein eingefrorener Principal: seine Gruppen, was deren Vereinigung erreicht, seine Version und der Set-Hash der exakten Auflösung. Refresh löst neu auf (Version erhöht sich), Edit lädt ihn in den Composer, Delete wird verweigert, solange eine Suite daran hängt.',
         tipName:

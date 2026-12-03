@@ -74,6 +74,25 @@ roles:
     - name: okf-service
       description: Service-account role for the okf-server client (Story 2.9.1) — allows the orchestrator's doc-repo storage calls (ingest-bundle)
 
+# --- #2302: the declareable superadmin principal for evaluation contexts -----
+# eval-tuning-admins exists so an evaluation context can DECLARE a superadmin
+# principal: the context machinery resolves the context's principal from the
+# realm roles carried by its declared GROUPS, so a context composed with this
+# group resolves as superadmin — which is what unlocks the pre-ingestion
+# measurement capability (#2274) for tuning accounts. A user's own
+# tools-admin role does NOT transfer into a context (the context's declared
+# principals decide), so keep user-level tools-admin mappings for the seeded
+# tuning account only and prefer membership of this group for every
+# additional superadmin account. Membership rides the SEEDED ADMIN'S USER
+# ENTRY below (groups:) — kcc 6.5's GroupRepresentation has no members field
+# (jackson rejects it), and the user import reconciles memberships
+# declaratively (groupsToAdd/groupsToDelete), so a re-run converges to
+# exactly this state: no duplicate groups, mappings or memberships.
+groups:
+  - name: eval-tuning-admins
+    realmRoles:
+      - tools-admin
+
 # okf-server client service account (auto-created by Keycloak on client creation;
 # declared here so config-cli assigns the okf-service realm role — Story 2.9.1).
 users:
@@ -91,6 +110,12 @@ users:
       - type: password
         value: $(env:GENIE_ADMIN_PASSWORD)
         temporary: false
+    # #2302: membership of eval-tuning-admins makes this account's group the
+    # declareable superadmin principal — a context declaring the group
+    # resolves as superadmin (the direct tools-admin mapping above does NOT
+    # transfer into a context; the declared groups decide).
+    groups:
+      - eval-tuning-admins
     # Story 6.1 (G3/G15): wildcard okf scope — the operator keeps full OKF
     # access via scopes even without the tools-admin bootstrap role. The
     # okf_scopes claim is minted by the user-attribute protocol mappers on the

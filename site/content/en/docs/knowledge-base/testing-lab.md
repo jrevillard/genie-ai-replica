@@ -359,6 +359,100 @@ A refusal creates **no run document** — there is nothing in the run history
 for a blocked pairing; the verdict is the answer. The server logs it at
 `warn` with the structured fields (an expected precondition, not a fault).
 
+## Superadmin accounts and the eval-tuning-admins group
+
+Everything above the pairing refusals is readable by any admin; the
+**compose-and-bind** powers belong to a **superadmin**. This section is the
+account-side manual: who holds superadmin, how the seeded account is meant to
+be used, and how to create more.
+
+### What the group is for
+
+An evaluation context is the **frozen principal** a run is measured over. The
+context machinery resolves that principal from the realm roles carried by the
+context's declared **groups** — so a context can only resolve as superadmin
+when a declared group carries the `tools-admin` realm role. That group
+exists: **`eval-tuning-admins`**, provisioned by setup on every fresh
+deployment, with the seeded superadmin account as its first member. A
+principal's own user-level roles are irrelevant to a context — **the declared
+groups decide**.
+
+### The one rule admins get wrong
+
+**Your own superadmin role does not transfer into a context.** You may hold
+`tools-admin` directly; the context you compose knows nothing about your
+user. If the context declares only access-partition groups, it measures as
+exactly those groups — even when composed by the biggest admin in the realm.
+To compose a superadmin context, `eval-tuning-admins` must be one of its
+declared memberships. The composer says the same thing in place.
+
+### Using the seeded superadmin account end to end
+
+The seeded account (the deployment's `GENIE_ADMIN_USERNAME`) already holds
+`tools-admin` and sits in `eval-tuning-admins`. The tuning loop, on a
+repository with **no ingested content and nothing serving**:
+
+1. **Compose** — in the Testing Lab's *Evaluation contexts* tab, name the
+   context and add `eval-tuning-admins` as a membership (plus any
+   access-partition groups the measurement should include). Use **Preview
+   what this reaches** to see the resolved repository set before committing.
+2. **Bind** — pick the context in the suite picker and bind a suite to a
+   content-free repository. Superadmin contexts bind on the **declared** set:
+   a repository in review with a compiled head and zero ingested batches
+   binds fine (#2274 semantics).
+3. **Run** — the **head suite runs in full** (heads and routing are corpus
+   arithmetic). The **RAGAS benchmark skips**: every question is recorded
+   `pool_evaporated` with its remedy until content is ingested and drained —
+   the run is recorded, nothing is attempted, and the routing results beside
+   it are unaffected.
+4. **Ingest when ready** — publish, ingest, let the drain finish; re-run the
+   benchmark on the same context. The context's frozen snapshot refreshes
+   with the update contract below.
+
+### Creating additional superadmin accounts
+
+For a fresh tuning account (do this in the Keycloak Admin Console of the
+realm):
+
+1. **Create the user** (Users → Add user): real name, email, email verified,
+   a non-temporary password.
+2. **Grant the `tools-admin` realm role** (Role mapping → realm roles).
+   This is the realm-wide superadmin authority: okf-server mutations, the
+   context-composer gates, and the binding/lifting powers.
+3. **Add the user to `eval-tuning-admins`** (Groups → eval-tuning-admins →
+   Add members). This is what lets any context they compose DECLARE the
+   superadmin principal.
+4. **Log in once** from the Studio and confirm the context composer and the
+   binding controls appear.
+
+Two rules of thumb, and why they exist:
+
+- **Reserve `tools-admin` for tuning accounts.** It is a power role over
+  the whole knowledge base — day-to-day curators do not need it.
+- **Prefer group membership over direct user-level role mappings.** Contexts
+  declare GROUPS; a user whose superadmin power rides only on a direct role
+  mapping cannot lend it to any context. Group-first keeps the account usable
+  in every workflow this page documents.
+
+### The update/refresh contract
+
+Contexts re-resolve **live on save**: `POST /eval-contexts/:id/update`
+re-resolves the union of the declared groups' grants and bumps the context's
+**version** — so adding `eval-tuning-admins` to an existing context
+converts it to a superadmin context without creating a new one, and suites
+bound to it keep their binding. The frozen snapshot changes only when you
+save; between saves the context is stable (that is what makes runs
+comparable). The version and the two comparison hashes on every context card
+tell you whether two runs measured the same principal.
+
+### The refusal vocabulary
+
+| Verdict | What it means | Required action |
+|---|---|---|
+| `empty_carrier` | the caller may traverse no serving repository the context names — a superadmin context whose carrier is entirely unserved answers this only to NON-superadmin callers | compose the context with `eval-tuning-admins` declared, or ingest the repositories it names |
+| `pool_evaporated` | the context's repositories have no ingested content to measure — the benchmark run is recorded, every question skipped, nothing attempted | ingest and drain the repositories, then re-run; the head suite beside it needs no corpus |
+| stale (context) | the realm's serving state moved under a frozen snapshot — a renamed serving graph, or (for non-superadmin callers) a repository that left the serving set | refresh the context (its version bumps) and re-run; comparisons across the refresh are marked not comparable |
+
 ## Related pages
 
 - [OKF Studio](/docs/knowledge-base/okf-studio/) — the dashboard, wizard and

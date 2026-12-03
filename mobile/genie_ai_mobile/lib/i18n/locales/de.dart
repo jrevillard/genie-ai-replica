@@ -1226,6 +1226,8 @@ const Map<String, dynamic> deLocale = {
     "title": "Repository durchsuchen",
     "currentNotice":
         "Zeigt, was aktuell indexiert ist — nicht notwendigerweise die zitierte Version.",
+    "versionDrift":
+        "Dieses Konzept wurde nach der Zitierung neu veröffentlicht — Sie lesen Version {served}, das Zitat trug {requested}.",
     "selectHint": "Wähle ein Konzept aus dem Baum, um es hier zu lesen.",
     "showMore": "Mehr anzeigen",
     "back": "Zurück",

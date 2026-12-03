@@ -37,9 +37,9 @@ void main() {
 
     // Fetch a concept's citizen card
     //
-    // CAP-2 serving read: the concept document a chat citation grounded on — the body as markdown, author links and CAP-4 origin sources (an origin the document repository answers 404 for is stamped missing: true). Serves while OKF_SCOPE_MODE is open even without an okf scope (allowScopelessWhenOpen); closed mode keeps the read-scope gate. The per-repo fence and publication gate apply inside: a restricted or non-serving repo answers 404 REPO_NOT_FOUND — foreign and fenced are indistinguishable (anti-enumeration). The steward variant (full meta row plus max_doc_chars) exists server-side; citizen callers receive the ConceptCard projection only.
+    // CAP-2 serving read: the concept document a chat citation grounded on — the body as markdown, author links and CAP-4 origin sources (an origin the document repository answers 404 for is stamped missing: true). Serves while OKF_SCOPE_MODE is open even without an okf scope (allowScopelessWhenOpen); closed mode keeps the read-scope gate. The per-repo fence and publication gate apply inside: a restricted or non-serving repo answers 404 REPO_NOT_FOUND — foreign and fenced are indistinguishable (anti-enumeration). The steward variant (full meta row plus max_doc_chars) exists server-side; citizen callers receive the ConceptCard projection only. A caller citing a concept pins the read to the version it cited with ?bundle_version=: the card is ALWAYS served (the reader never pays for the repository's evolution with a dead link), and when the served bundle no longer matches the pin the response carries bundle_version_mismatch — the drift verdict every surface renders as its own warning.
     //
-    //Future<ConceptCard> apiOkfReposRepoIdConceptsConceptIdGet(String repoId, String conceptId) async
+    //Future<ConceptCard> apiOkfReposRepoIdConceptsConceptIdGet(String repoId, String conceptId, { String bundleVersion }) async
     test('test apiOkfReposRepoIdConceptsConceptIdGet', () async {
       // TODO
     });

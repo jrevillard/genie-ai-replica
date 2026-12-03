@@ -1216,6 +1216,8 @@ const Map<String, dynamic> enLocale = {
     "title": "Browse repository",
     "currentNotice":
         "Showing what is indexed now — not necessarily the version that was cited.",
+    "versionDrift":
+        "This concept was re-published since it was cited — you are reading version {served}, the citation carried {requested}.",
     "selectHint": "Select a concept from the tree to read it here.",
     "showMore": "Show more",
     "back": "Back",

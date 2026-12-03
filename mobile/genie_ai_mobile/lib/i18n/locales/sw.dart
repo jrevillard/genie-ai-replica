@@ -1216,6 +1216,8 @@ const Map<String, dynamic> swLocale = {
     "title": "Vinjari ghala",
     "currentNotice":
         "Inaonyesha kilichopangwa kwa faharasa sasa — si lazima liwe toleo lililotajwa.",
+    "versionDrift":
+        "Dhana hii ilichapishwa tena baada ya kutajwa — unasoma toleo {served}, nukuu ilibeba {requested}.",
     "selectHint": "Chagua dhana kutoka kwenye mti kuisoma hapa.",
     "showMore": "Onyesha zaidi",
     "back": "Nyuma",

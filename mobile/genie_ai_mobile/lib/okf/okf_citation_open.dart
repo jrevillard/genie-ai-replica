@@ -53,6 +53,12 @@ Future<bool> openOkfCitation(
   if (!isOkfConceptSource(doc)) return false;
   final conceptId = citationConceptId(doc);
   var repoId = citationRepoId(doc);
+  // The pin: the version the CITATION carried — the only version that can
+  // drift against the served bundle. A row that lost its repository
+  // identity is resolved live; the resolver answers the CURRENT bundle,
+  // which is the same row the pinned read would serve — pinning to it
+  // could never produce a verdict, so the resolution carries no pin.
+  final bundleVersion = citationBundleVersion(doc);
   if (repoId == null && conceptId != null) {
     try {
       repoId = await _resolveRepo(context, conceptId, repository);
@@ -83,12 +89,17 @@ Future<bool> openOkfCitation(
   }
   final browseRepoId = repoId;
   final browseConceptId = conceptId;
-  debugPrint('$logTag browse repo=$browseRepoId concept=$browseConceptId');
+  final browseBundleVersion = bundleVersion;
+  debugPrint(
+    '$logTag browse repo=$browseRepoId concept=$browseConceptId '
+    'bundle=${browseBundleVersion ?? "HEAD"}',
+  );
   Navigator.of(context).push(
     MaterialPageRoute<void>(
       builder: (_) => ConceptBrowserScreen(
         repoId: browseRepoId,
         initialConceptId: browseConceptId,
+        initialBundleVersion: browseBundleVersion,
       ),
     ),
   );

@@ -197,5 +197,28 @@ void main() {
       );
       expect(sourceTitle(<String, dynamic>{'title': 'Nawawi'}), 'Nawawi');
     });
+
+    test('citationBundleVersion reads bundle_version and bundleVersion', () {
+      expect(
+        citationBundleVersion(<String, dynamic>{'bundle_version': 'v7'}),
+        'v7',
+      );
+      expect(
+        citationBundleVersion(<String, dynamic>{'bundleVersion': 'v3'}),
+        'v3',
+      );
+      expect(citationBundleVersion(<String, dynamic>{}), isNull);
+    });
+
+    test('citationBundleVersion skips empty and null rows', () {
+      expect(
+        citationBundleVersion(<String, dynamic>{'bundle_version': ''}),
+        isNull,
+      );
+      expect(
+        citationBundleVersion(<String, dynamic>{'bundle_version': null}),
+        isNull,
+      );
+    });
   });
 }

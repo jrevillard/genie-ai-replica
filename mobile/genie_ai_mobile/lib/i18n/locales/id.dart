@@ -1210,6 +1210,8 @@ const Map<String, dynamic> idLocale = {
     "title": "Jelajahi repositori",
     "currentNotice":
         "Menampilkan yang terindeks saat ini — belum tentu versi yang dikutip.",
+    "versionDrift":
+        "Konsep ini dipublikasikan ulang setelah dikutip — Anda membaca versi {served}, kutipan membawa {requested}.",
     "selectHint": "Pilih konsep dari pohon untuk membacanya di sini.",
     "showMore": "Tampilkan lebih banyak",
     "back": "Kembali",

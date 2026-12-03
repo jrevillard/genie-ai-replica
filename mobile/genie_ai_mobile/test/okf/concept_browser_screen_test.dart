@@ -55,7 +55,11 @@ void main() {
     tm.setConfiguration({});
   });
 
-  Future<void> pumpBrowser(WidgetTester tester) async {
+  Future<void> pumpBrowser(
+    WidgetTester tester, {
+    String? initialConceptId,
+    String? initialBundleVersion,
+  }) async {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
@@ -65,7 +69,11 @@ void main() {
         // Every contract in this file is tap → state, not ripple decoration.
         child: MaterialApp(
           theme: ThemeData(splashFactory: NoSplash.splashFactory),
-          home: ConceptBrowserScreen(repoId: 'repo-a'),
+          home: ConceptBrowserScreen(
+            repoId: 'repo-a',
+            initialConceptId: initialConceptId,
+            initialBundleVersion: initialBundleVersion,
+          ),
         ),
       ),
     );
@@ -662,5 +670,195 @@ void main() {
     });
     expect(markdownFiles, hasLength(1));
     await tester.pump(const Duration(seconds: 5));
+  });
+
+  group('the cited version pin', () {
+    testWidgets('a deep-open with a pin reads that concept pinned', (
+      tester,
+    ) async {
+      fake.pagesByRepo['repo-a'] = page(1, [row('svc')]);
+      fake.cardsByRepo['repo-a'] = {'svc': card('repo-a', 'svc')};
+      await pumpBrowser(
+        tester,
+        initialConceptId: 'svc',
+        initialBundleVersion: 'v7',
+      );
+      expect(fake.cardPins, ['v7']);
+    });
+
+    testWidgets('a tree tap reads unpinned (the tree lives at HEAD)', (
+      tester,
+    ) async {
+      fake.pagesByRepo['repo-a'] = page(2, [row('c1'), row('c2')]);
+      fake.cardsByRepo['repo-a'] = {
+        'c1': card('repo-a', 'c1'),
+        'c2': card('repo-a', 'c2'),
+      };
+      await pumpBrowser(
+        tester,
+        initialConceptId: 'c1',
+        initialBundleVersion: 'v7',
+      );
+      final pinsBefore = List<String?>.from(fake.cardPins);
+      await tester.tap(find.byKey(const ValueKey('okf-browser-row-c2')));
+      await tester.pump();
+      expect(fake.cardPins.sublist(pinsBefore.length), [null]);
+    });
+
+    testWidgets('a mismatching card raises the drift banner with both tokens', (
+      tester,
+    ) async {
+      fake.pagesByRepo['repo-a'] = page(1, [row('svc')]);
+      fake.cardsByRepo['repo-a'] = {
+        'svc': card(
+          'repo-a',
+          'svc',
+          bundleVersion: 9,
+          mismatch: ConceptCardBundleVersionMismatch(
+            requested: 'v7',
+            served: 9,
+          ),
+        ),
+      };
+      await pumpBrowser(
+        tester,
+        initialConceptId: 'svc',
+        initialBundleVersion: 'v7',
+      );
+      expect(
+        find.byKey(const ValueKey('okf-browser-version-drift')),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          tr(
+            'okfBrowser.versionDrift',
+            args: {'requested': 'v7', 'served': '9'},
+          ),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets(
+      'a versionless served row renders the dash, never the raw token',
+      (tester) async {
+        fake.pagesByRepo['repo-a'] = page(1, [row('svc')]);
+        fake.cardsByRepo['repo-a'] = {
+          'svc': card(
+            'repo-a',
+            'svc',
+            mismatch: ConceptCardBundleVersionMismatch(
+              requested: 'v7',
+              served: null,
+            ),
+          ),
+        };
+        await pumpBrowser(
+          tester,
+          initialConceptId: 'svc',
+          initialBundleVersion: 'v7',
+        );
+        expect(
+          find.text(
+            tr(
+              'okfBrowser.versionDrift',
+              args: {'requested': 'v7', 'served': '—'},
+            ),
+          ),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'back-to-list then re-tapping the cited entry restores the verdict',
+      (tester) async {
+        // The visit state owns the pin: the history caches the PINNED
+        // card, so leaving the pane and re-tapping the cited row restores
+        // it — the refetched-unpinned card must not silently replace the
+        // verdict (the mobile twin of the web's #2326 hop).
+        fake.pagesByRepo['repo-a'] = page(2, [row('svc'), row('c2')]);
+        fake.cardsByRepo['repo-a'] = {
+          'svc': card(
+            'repo-a',
+            'svc',
+            bundleVersion: 9,
+            mismatch: ConceptCardBundleVersionMismatch(
+              requested: 'v7',
+              served: 9,
+            ),
+          ),
+          'c2': card('repo-a', 'c2'),
+        };
+        await pumpBrowser(
+          tester,
+          initialConceptId: 'svc',
+          initialBundleVersion: 'v7',
+        );
+        expect(
+          find.byKey(const ValueKey('okf-browser-version-drift')),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('okf-browser-back-to-list')),
+        );
+        await tester.pump();
+        expect(
+          find.byKey(const ValueKey('okf-browser-version-drift')),
+          findsNothing,
+        );
+        await tester.tap(find.byKey(const ValueKey('okf-browser-row-svc')));
+        await tester.pump();
+        expect(
+          find.byKey(const ValueKey('okf-browser-version-drift')),
+          findsOneWidget,
+        );
+        // The restore served the cached card — no second fetch.
+        expect(fake.cardCalls, 1);
+      },
+    );
+
+    testWidgets('an unpinned read never raises the banner', (tester) async {
+      fake.pagesByRepo['repo-a'] = page(1, [row('c1')]);
+      fake.cardsByRepo['repo-a'] = {'c1': card('repo-a', 'c1')};
+      await pumpBrowser(tester);
+      await tester.tap(find.text('Title c1'));
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('okf-browser-version-drift')),
+        findsNothing,
+      );
+    });
+
+    testWidgets('the banner wears the warning token, not a literal', (
+      tester,
+    ) async {
+      // The house rule (visual fidelity): assert the RESOLVED token, not a
+      // copied hex — a palette change must move the banner with it, and a
+      // banner demoted to the informational colour must fail here.
+      fake.pagesByRepo['repo-a'] = page(1, [row('svc')]);
+      fake.cardsByRepo['repo-a'] = {
+        'svc': card(
+          'repo-a',
+          'svc',
+          mismatch: ConceptCardBundleVersionMismatch(
+            requested: 'v7',
+            served: 9,
+          ),
+        ),
+      };
+      await pumpBrowser(
+        tester,
+        initialConceptId: 'svc',
+        initialBundleVersion: 'v7',
+      );
+      final banner = find.byKey(const ValueKey('okf-browser-version-drift'));
+      expect(banner, findsOneWidget);
+      final text = tester.widget<Text>(
+        find.descendant(of: banner, matching: find.byType(Text)),
+      );
+      expect(text.style?.color, ThemeManager().tokens.warning);
+    });
   });
 }

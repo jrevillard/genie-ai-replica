@@ -1967,6 +1967,48 @@ describe('the concept version pin (#2113)', () => {
     expect(versionless.res.body.bundle_version_mismatch).toBeUndefined();
   });
 
+  it('the served version is the repository COUNTER — a number, verbatim (the client types it as one)', async () => {
+    // The stored version is the repository's version counter — a NUMBER.
+    // The card serves it verbatim and the flag names it as served: a typed
+    // client (the mobile's generated Dart model) reads the counter as an
+    // integer, so the schema says integer too.
+    conceptMetaService.getConceptMeta.mockResolvedValueOnce({
+      concept_id: 'c1',
+      title: 'C1',
+      body: '# the current body',
+      bundle_version: 7,
+      sources: []
+    });
+    const { res } = await drive(controller.getConcept, {
+      okfIsSuperAdmin: false,
+      okfScopes: [],
+      query: { bundle_version: '5' }
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.body.bundle_version).toBe(7);
+    // requested is the pin AS SENT (a query parameter is a string); served
+    // is the counter itself.
+    expect(res.body.bundle_version_mismatch).toEqual({ requested: '5', served: 7 });
+  });
+
+  it('a numeric pin MATCHES a numeric row — the comparison normalizes both sides', async () => {
+    conceptMetaService.getConceptMeta.mockResolvedValueOnce({
+      concept_id: 'c1',
+      title: 'C1',
+      body: '# the current body',
+      bundle_version: 7,
+      sources: []
+    });
+    const { res } = await drive(controller.getConcept, {
+      okfIsSuperAdmin: false,
+      okfScopes: [],
+      query: { bundle_version: '7' }
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.body.bundle_version_mismatch).toBeUndefined();
+    expect(res.body.bundle_version).toBe(7);
+  });
+
   it('NO param = the shipped shape: no flag, no behavior change (the additive envelope)', async () => {
     conceptMetaService.getConceptMeta.mockResolvedValueOnce(row());
     const { res } = await drive(controller.getConcept, { okfIsSuperAdmin: false, okfScopes: [] });

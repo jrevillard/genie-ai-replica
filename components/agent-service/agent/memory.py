@@ -81,9 +81,7 @@ async def memory_block_for_run(
     # items, no admission work, the same "" the full walk would return.
     if not items:
         return ""
-    authorized = frozenset(repo.repo_id for repo in context.authorized_repos) | frozenset(
-        context.authorized_graph_names
-    )
+    authorized = context.authorized_identities.union
     admitted = [item for item in items if scope_admits(item, authorized)]
     findings = 0
     lines = []

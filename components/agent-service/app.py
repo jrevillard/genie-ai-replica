@@ -586,7 +586,17 @@ async def lifespan(app: fastapi.FastAPI):
     # ordering holds by construction.
     global _MCP_DISCOVERY
     _MCP_DISCOVERY = await _discover_mcp_servers(os.environ)
-    yield
+    try:
+        yield
+    finally:
+        # The episodic persists are SCHEDULED, not awaited (the
+        # memory_timeout_ms contract): a write already in flight when the
+        # process stops gets the shutdown grace's time here — a chance,
+        # not a guarantee. The runtime is READ, not built: a process that
+        # never served a run has nothing to drain.
+        runtime = _RUNTIME
+        if runtime is not None:
+            await runtime.drain_memory_persists()
 
 
 # The app is built from the MODULE attribute, not from a name bound at import

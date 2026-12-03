@@ -27,7 +27,7 @@ from conftest import (
 
 from agent.events import EventKind
 from agent.orchestrator import AgentRunRequest, RequestOrchestrator
-from capabilities.contract import CallerContext
+from capabilities.contract import AuthorizedRepo, CallerContext
 from capabilities.memory import MemoryItem, MemoryKind, MemoryProvenance, MemoryScope
 from lane import AdmissionLane
 
@@ -75,8 +75,7 @@ def _run(orchestrator, request=None):
         # The episodic persist is SCHEDULED, not awaited (the
         # memory_timeout_ms contract): the drain joins the tasks the run
         # left pending, so the loop never closes under one.
-        if orchestrator._memory_persists:
-            await asyncio.gather(*orchestrator._memory_persists)
+        await orchestrator.drain_memory_persists()
         return record
 
     record = asyncio.run(_drive())
@@ -133,6 +132,24 @@ def test_an_out_of_scope_memory_is_not_returned(tmp_path):
     assert record.outcome == "answered"
     assert store.recall_calls == [("u-1", orchestrator_config().memory_recall_limit, 2000)]
     assert len(_model_messages(model)) == 2
+
+
+def test_a_repository_scoped_memory_is_admitted(tmp_path):
+    # The scope filter admits against the UNION of the caller's authorized
+    # repositories and graphs: an item scoped by an authorized repository id
+    # comes back, exactly as one scoped by the legacy graph does. The union
+    # is the filter's reading — the executor keeps the two apart.
+    store = FakeMemoryStore([_episode(repos=("repo-a",))])
+    model = ScriptedLoopModel(_ANSWER_SCRIPT)
+    orchestrator = _memory_orchestrator(model, store=store, lane_dir=tmp_path)
+    context = CallerContext(
+        user_id="u-1",
+        authorized_graph_names=("GRAPH",),
+        authorized_repos=(AuthorizedRepo(repo_id="repo-a", graph_name="GRAPH"),),
+    )
+    record, _events = _run(orchestrator, _request(context=context))
+    assert record.outcome == "answered"
+    assert len(_model_messages(model)) == 3
 
 
 def test_a_hostile_memory_is_recorded_as_a_finding_and_still_passed_as_data(tmp_path):
@@ -356,6 +373,73 @@ def test_a_store_write_failure_does_not_fail_the_run(tmp_path):
     assert store.written == []
 
 
+def test_the_drain_terminates_when_a_persist_is_already_done(tmp_path):
+    # The drain's snapshot can hold a persist that ALREADY completed: its
+    # removal from the pending set rides a DEFERRED callback, so the task
+    # can still be there when the drain reads it. This pin plants one
+    # directly — completed, with no removal callback of its own — so the
+    # invariant is interpreter-independent: nothing but the drain's own
+    # removal can empty the set, and a drain that relied on the callbacks
+    # would spin on it forever (the per-test timeout catches the wedge).
+    model = ScriptedLoopModel(_ANSWER_SCRIPT)
+    orchestrator = _memory_orchestrator(model, store=None, lane_dir=tmp_path)
+
+    async def _drive():
+        done = asyncio.create_task(asyncio.sleep(0))
+        await done
+        orchestrator._memory_persists.add(done)
+        await orchestrator.drain_memory_persists()
+        assert not orchestrator._memory_persists
+
+    asyncio.run(_drive())
+
+
+def test_the_drain_joins_a_persist_scheduled_while_it_runs(tmp_path):
+    # The drain re-reads the pending set after each round: a persist
+    # scheduled while the drain is already waiting is joined too, not left
+    # to die with the loop. The FIRST write is gated, so the second run
+    # completes — and schedules its persist — after the drain's snapshot.
+    store = FakeMemoryStore()
+    real_write = store.write
+    gates: list[asyncio.Event] = []
+    written: list[str] = []
+    calls = 0
+
+    async def gated_write(items, budget):
+        nonlocal calls
+        mine = calls
+        calls += 1
+        await gates[mine].wait()
+        written.append("write")
+        return await real_write(items, budget)
+
+    model = ScriptedLoopModel(_ANSWER_SCRIPT + _ANSWER_SCRIPT)
+    orchestrator = _memory_orchestrator(model, store=store, lane_dir=tmp_path)
+
+    async def _drive():
+        gates.extend([asyncio.Event(), asyncio.Event()])
+        store.write = gated_write
+        await orchestrator.run(_request(), sink=lambda _event: None)
+        drain = asyncio.create_task(orchestrator.drain_memory_persists())
+        # The drain takes its snapshot here — the first persist is the
+        # only one it can see.
+        await asyncio.sleep(0)
+        # The second run finishes while the drain waits on the first
+        # persist: its persist is scheduled AFTER that snapshot.
+        await orchestrator.run(_request(), sink=lambda _event: None)
+        gates[0].set()
+        await asyncio.sleep(0.05)
+        # The drain is still waiting: the second persist is not joined
+        # yet, and a drain that had returned would have left it to the
+        # loop.
+        assert not drain.done()
+        gates[1].set()
+        await drain
+
+    asyncio.run(_drive())
+    assert len(written) == 2
+
+
 def test_a_slow_store_write_does_not_hold_the_answer_open(tmp_path):
     # The memory_timeout_ms contract, on the write leg: the persist is
     # SCHEDULED, not awaited — the run's usage record returns while the
@@ -377,13 +461,12 @@ def test_a_slow_store_write_does_not_hold_the_answer_open(tmp_path):
         gate = asyncio.Event()
         store.write = slow_write
         record = await orchestrator.run(_request(), sink=collector.append)
-        pending = list(orchestrator._memory_persists)
         # The run RETURNED with the write still pending — the answer's
         # stream never waited on the store.
         assert record.outcome == "answered"
         assert store.written == []
         gate.set()
-        await asyncio.gather(*pending)
+        await orchestrator.drain_memory_persists()
         return record
 
     record = asyncio.run(_drive())

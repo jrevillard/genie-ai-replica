@@ -254,9 +254,12 @@ servingReads.get('/authz/graphs', authzResolverController.getGraphs);
  *         schema:
  *           type: string
  *         description: >-
- *           The bundle version the caller's citation carried. Absent or
- *           empty = an unpinned read (no verdict). Mismatching = the
- *           response carries bundle_version_mismatch.
+ *           The bundle version the caller's citation carried. ABSENT = an
+ *           unpinned read (no verdict). A PRESENT value is a pin — an
+ *           empty one included (a citation that carried no version is
+ *           still a pin: it matches a versionless row and flags a
+ *           versioned one). Mismatching = the response carries
+ *           bundle_version_mismatch.
  *     responses:
  *       '200':
  *         description: The citizen concept card.

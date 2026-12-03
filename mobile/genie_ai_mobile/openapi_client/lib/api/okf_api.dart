@@ -169,7 +169,7 @@ class OkfApi {
   ///   Concept id.
   ///
   /// * [String] bundleVersion:
-  ///   The bundle version the caller's citation carried. Absent or empty = an unpinned read (no verdict). Mismatching = the response carries bundle_version_mismatch.
+  ///   The bundle version the caller's citation carried. ABSENT = an unpinned read (no verdict). A PRESENT value is a pin — an empty one included (a citation that carried no version is still a pin: it matches a versionless row and flags a versioned one). Mismatching = the response carries bundle_version_mismatch.
   Future<Response> apiOkfReposRepoIdConceptsConceptIdGetWithHttpInfo(String repoId, String conceptId, { String? bundleVersion, }) async {
     // ignore: prefer_const_declarations
     final path = r'/api/okf/repos/{repo_id}/concepts/{concept_id}'
@@ -214,7 +214,7 @@ class OkfApi {
   ///   Concept id.
   ///
   /// * [String] bundleVersion:
-  ///   The bundle version the caller's citation carried. Absent or empty = an unpinned read (no verdict). Mismatching = the response carries bundle_version_mismatch.
+  ///   The bundle version the caller's citation carried. ABSENT = an unpinned read (no verdict). A PRESENT value is a pin — an empty one included (a citation that carried no version is still a pin: it matches a versionless row and flags a versioned one). Mismatching = the response carries bundle_version_mismatch.
   Future<ConceptCard?> apiOkfReposRepoIdConceptsConceptIdGet(String repoId, String conceptId, { String? bundleVersion, }) async {
     final response = await apiOkfReposRepoIdConceptsConceptIdGetWithHttpInfo(repoId, conceptId,  bundleVersion: bundleVersion, );
     if (response.statusCode >= HttpStatus.badRequest) {

@@ -118,7 +118,7 @@ import 'package:openapi/api.dart';
 final api_instance = OkfApi();
 final repoId = repoId_example; // String | Repository id.
 final conceptId = conceptId_example; // String | Concept id.
-final bundleVersion = bundleVersion_example; // String | The bundle version the caller's citation carried. Absent or empty = an unpinned read (no verdict). Mismatching = the response carries bundle_version_mismatch.
+final bundleVersion = bundleVersion_example; // String | The bundle version the caller's citation carried. ABSENT = an unpinned read (no verdict). A PRESENT value is a pin — an empty one included (a citation that carried no version is still a pin: it matches a versionless row and flags a versioned one). Mismatching = the response carries bundle_version_mismatch.
 
 try {
     final result = api_instance.apiOkfReposRepoIdConceptsConceptIdGet(repoId, conceptId, bundleVersion);
@@ -134,7 +134,7 @@ Name | Type | Description  | Notes
 ------------- | ------------- | ------------- | -------------
  **repoId** | **String**| Repository id. | 
  **conceptId** | **String**| Concept id. | 
- **bundleVersion** | **String**| The bundle version the caller's citation carried. Absent or empty = an unpinned read (no verdict). Mismatching = the response carries bundle_version_mismatch. | [optional] 
+ **bundleVersion** | **String**| The bundle version the caller's citation carried. ABSENT = an unpinned read (no verdict). A PRESENT value is a pin — an empty one included (a citation that carried no version is still a pin: it matches a versionless row and flags a versioned one). Mismatching = the response carries bundle_version_mismatch. | [optional] 
 
 ### Return type
 

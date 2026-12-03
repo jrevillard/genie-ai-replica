@@ -17,6 +17,7 @@ class ConceptCard {
     required this.conceptId,
     this.graphName,
     this.bundleVersion,
+    this.bundleVersionMismatch,
     required this.title,
     this.labels = const [],
     this.summary,
@@ -32,6 +33,8 @@ class ConceptCard {
   String? graphName;
 
   String? bundleVersion;
+
+  ConceptCardBundleVersionMismatch? bundleVersionMismatch;
 
   String title;
 
@@ -60,6 +63,7 @@ class ConceptCard {
     other.conceptId == conceptId &&
     other.graphName == graphName &&
     other.bundleVersion == bundleVersion &&
+    other.bundleVersionMismatch == bundleVersionMismatch &&
     other.title == title &&
     _deepEquality.equals(other.labels, labels) &&
     other.summary == summary &&
@@ -74,6 +78,7 @@ class ConceptCard {
     (conceptId.hashCode) +
     (graphName == null ? 0 : graphName!.hashCode) +
     (bundleVersion == null ? 0 : bundleVersion!.hashCode) +
+    (bundleVersionMismatch == null ? 0 : bundleVersionMismatch!.hashCode) +
     (title.hashCode) +
     (labels.hashCode) +
     (summary == null ? 0 : summary!.hashCode) +
@@ -82,7 +87,7 @@ class ConceptCard {
     (sources.hashCode);
 
   @override
-  String toString() => 'ConceptCard[repoId=$repoId, conceptId=$conceptId, graphName=$graphName, bundleVersion=$bundleVersion, title=$title, labels=$labels, summary=$summary, body=$body, links=$links, sources=$sources]';
+  String toString() => 'ConceptCard[repoId=$repoId, conceptId=$conceptId, graphName=$graphName, bundleVersion=$bundleVersion, bundleVersionMismatch=$bundleVersionMismatch, title=$title, labels=$labels, summary=$summary, body=$body, links=$links, sources=$sources]';
 
   Map<String, dynamic> toJson() {
     final json = <String, dynamic>{};
@@ -97,6 +102,11 @@ class ConceptCard {
       json[r'bundle_version'] = this.bundleVersion;
     } else {
       json[r'bundle_version'] = null;
+    }
+    if (this.bundleVersionMismatch != null) {
+      json[r'bundle_version_mismatch'] = this.bundleVersionMismatch;
+    } else {
+      json[r'bundle_version_mismatch'] = null;
     }
       json[r'title'] = this.title;
       json[r'labels'] = this.labels;
@@ -140,6 +150,7 @@ class ConceptCard {
         conceptId: mapValueOfType<String>(json, r'concept_id')!,
         graphName: mapValueOfType<String>(json, r'graph_name'),
         bundleVersion: mapValueOfType<String>(json, r'bundle_version'),
+        bundleVersionMismatch: ConceptCardBundleVersionMismatch.fromJson(json[r'bundle_version_mismatch']),
         title: mapValueOfType<String>(json, r'title')!,
         labels: json[r'labels'] is Iterable
             ? (json[r'labels'] as Iterable).cast<String>().toList(growable: false)

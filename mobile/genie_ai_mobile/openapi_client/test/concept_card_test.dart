@@ -36,6 +36,11 @@ void main() {
       // TODO
     });
 
+    // ConceptCardBundleVersionMismatch bundleVersionMismatch
+    test('to test the property `bundleVersionMismatch`', () async {
+      // TODO
+    });
+
     // String title
     test('to test the property `title`', () async {
       // TODO

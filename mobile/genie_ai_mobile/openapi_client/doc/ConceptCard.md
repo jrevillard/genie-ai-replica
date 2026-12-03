@@ -12,6 +12,7 @@ Name | Type | Description | Notes
 **conceptId** | **String** |  | 
 **graphName** | **String** |  | [optional] 
 **bundleVersion** | **String** |  | [optional] 
+**bundleVersionMismatch** | [**ConceptCardBundleVersionMismatch**](ConceptCardBundleVersionMismatch.md) |  | [optional] 
 **title** | **String** |  | 
 **labels** | **List<String>** |  | [optional] [default to const []]
 **summary** | **String** |  | [optional] 

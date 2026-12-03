@@ -103,6 +103,21 @@ servingReads.use(requireScope('read', { allowScopelessWhenOpen: true }));
  *         bundle_version:
  *           type: string
  *           nullable: true
+ *         bundle_version_mismatch:
+ *           type: object
+ *           nullable: true
+ *           description: >-
+ *             The pinned read's drift verdict: present ONLY when the
+ *             request pinned a ?bundle_version= that no longer matches
+ *             the served bundle. requested is the pin, served the version
+ *             actually served (null when the served row carries none).
+ *             Never an error — the body is always the payload.
+ *           properties:
+ *             requested:
+ *               type: string
+ *             served:
+ *               type: string
+ *               nullable: true
  *         title:
  *           type: string
  *         labels:
@@ -211,6 +226,13 @@ servingReads.get('/authz/graphs', authzResolverController.getGraphs);
  *       (anti-enumeration). The steward variant (full meta row plus
  *       max_doc_chars) exists server-side; citizen callers receive the
  *       ConceptCard projection only.
+ *
+ *       A caller citing a concept pins the read to the version it cited
+ *       with ?bundle_version=: the card is ALWAYS served (the reader never
+ *       pays for the repository's evolution with a dead link), and when
+ *       the served bundle no longer matches the pin the response carries
+ *       bundle_version_mismatch — the drift verdict every surface renders
+ *       as its own warning.
  *     tags: [Okf]
  *     security: []
  *     parameters:
@@ -226,6 +248,15 @@ servingReads.get('/authz/graphs', authzResolverController.getGraphs);
  *         schema:
  *           type: string
  *         description: Concept id.
+ *       - in: query
+ *         name: bundle_version
+ *         required: false
+ *         schema:
+ *           type: string
+ *         description: >-
+ *           The bundle version the caller's citation carried. Absent or
+ *           empty = an unpinned read (no verdict). Mismatching = the
+ *           response carries bundle_version_mismatch.
  *     responses:
  *       '200':
  *         description: The citizen concept card.

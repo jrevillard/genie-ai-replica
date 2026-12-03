@@ -67,8 +67,10 @@ the tree the retired gate was the only cover for.**
    (`.gemnasium-agent-lock-base` and its two jobs). The licences of every pin are then reported
    to GitLab License Compliance and judged by the DPG deny-list rule, and the rules the gate
    could not express — a licence type the deny-list does not name, a copyleft licence the
-   product's own claim does not tolerate — stay human. *Measured:* the two lanes report 64 and
-   69 components (the base tree's pins, and the variant's), and the project's dependency report
+   product's own claim does not tolerate — stay human. *Measured:* the lanes report 64, 69 and
+   109 components (the base tree's pins, the variant's, and the test tree's — the third
+   resolving the `-r` include chain, which is how the test-only pins' transitives
+   `deepagents`/`langchain-core` are in its report), and the project's dependency report
    ingests the BRANCH pipeline's report — the mechanism the OPEA slim locks' entries already
    use — so the tree's licences join the project's list when the branch's pipeline runs on
    `main`. (Measured: the lanes report their components in every pipeline that RUNS them —

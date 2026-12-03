@@ -2474,7 +2474,7 @@ describe('#2322 — the suites xlsx controls', () => {
     w.vm.advisorLoaded = true;
     w.vm.advisorExtraRemove = ['x'];
     w.vm.advisorNarrowPairs = [{ pair: 'old' }];
-    dispatch.mockImplementation(async (action, payload) => {
+    dispatch.mockImplementation(async (action) => {
       if (action === 'okf/headSuiteImportXlsx') {
         return { ok: true, result: { suite_key: 's9', added: 3, unbound: true } };
       }

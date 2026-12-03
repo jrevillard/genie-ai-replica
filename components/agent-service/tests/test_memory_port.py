@@ -40,12 +40,12 @@ def test_both_kinds_exist_and_no_third():
     assert {kind.value for kind in MemoryKind} == {"episodic", "semantic"}
 
 
+_AUTHORIZED = AuthorizedIdentities(repo_ids=frozenset({"repo-a"}), graph_names=frozenset({"GRAPH"}))
+
+
 def test_the_scope_predicate_admits_when_every_named_scope_is_authorized():
     item = _item(scope=MemoryScope(user_id="u-1", repo_ids=("repo-a",), graph_names=("GRAPH",)))
-    assert (
-        scope_admits(item, AuthorizedIdentities(repo_ids=frozenset({"repo-a"}), graph_names=frozenset({"GRAPH"})))
-        is True
-    )
+    assert scope_admits(item, _AUTHORIZED) is True
 
 
 def test_the_scope_predicate_denies_by_default_on_an_unknown_entry():
@@ -55,10 +55,7 @@ def test_the_scope_predicate_denies_by_default_on_an_unknown_entry():
     # returned (ADR §6); a filter that passed the known entries and
     # quietly dropped only the unknown one would leak the item's text.
     item = _item(scope=MemoryScope(user_id="u-1", repo_ids=("repo-a", "mystery")))
-    assert (
-        scope_admits(item, AuthorizedIdentities(repo_ids=frozenset({"repo-a"}), graph_names=frozenset({"GRAPH"})))
-        is False
-    )
+    assert scope_admits(item, _AUTHORIZED) is False
 
 
 def test_an_item_naming_no_compartment_is_admitted_on_the_scope_axis():

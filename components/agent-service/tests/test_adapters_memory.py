@@ -273,20 +273,17 @@ def test_recall_materializes_the_cursor_off_the_event_loop():
 
 
 def test_recall_skips_a_drifted_doc():
-    db = FakeDb(rows=[_row(kind="mystery"), _row(text="the honest one")])
-    store = ArangoMemoryStore(db, ttl_s=604800, max_per_scope=100, now=lambda: 1000.0)
-    items = asyncio.run(store.recall("u-1", 10, _BUDGET))
-    assert [item.text for item in items] == ["the honest one"]
-
-
-def test_a_pre_rename_doc_skips_by_the_drift_rule():
-    """The scope's compartments were renamed (a single ``repos`` tuple
-    mixed the two namespaces — the read-time union that was the leak)
-    before any deployment carried memories. A doc still in the
-    pre-rename shape fails the item validation and skips — the adapter's
-    drifted-doc rule, belt-and-suspenders for stores that predate no
-    deployment."""
-    db = FakeDb(rows=[_row(), _row(scope={"user_id": "u-1", "repos": ["GRAPH"]}, text="the pre-rename one")])
+    """One rule, two drift causes: a doc whose fields no longer validate
+    skips. The pre-rename scope shape (a single ``repos`` tuple mixing
+    the two namespaces) rides the same rule — no store ever carried it,
+    the skip is belt-and-suspenders."""
+    db = FakeDb(
+        rows=[
+            _row(),
+            _row(kind="mystery", text="the honest one"),
+            _row(scope={"user_id": "u-1", "repos": ["GRAPH"]}, text="the pre-rename one"),
+        ]
+    )
     store = ArangoMemoryStore(db, ttl_s=604800, max_per_scope=100, now=lambda: 1000.0)
     items = asyncio.run(store.recall("u-1", 10, _BUDGET))
     assert [item.text for item in items] == ["an earlier episode"]

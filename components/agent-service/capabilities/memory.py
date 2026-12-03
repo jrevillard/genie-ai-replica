@@ -68,12 +68,9 @@ class MemoryScope(BaseModel):
     graph name admits nothing across the boundary (ADR §6: a memory
     naming a compartment the caller may not read is not returned).
 
-    The fields were renamed from the pre-adoption single ``repos`` tuple
-    (which mixed the two namespaces and forced the read-time union —
-    the leak this shape closes). No deployment carried memories under
-    the old shape: a doc that still carries ``repos`` fails the item
-    validation and skips by the adapter's drifted-doc rule, which is
-    belt-and-suspenders for stores that predate no deployment.
+    A persisted doc still carrying the old single ``repos`` tuple fails
+    the item validation and skips by the adapter's drifted-doc rule —
+    belt-and-suspenders: no store ever carried the old shape.
     """
 
     model_config = ConfigDict(extra="forbid")

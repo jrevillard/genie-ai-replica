@@ -1,0 +1,24 @@
+# The test tree's dependency SOURCE — the compile input of
+# requirements-test.txt.
+#
+# The tree COMPOSES the variant locks (-r), never re-declares their pins:
+# the suite drives BOTH runtimes through the same bytes the variant images
+# ship — a drift between the test tree and a variant image is not a drift,
+# it is the same lock. The harness pins live in exactly two hand-written
+# places each (the variant's .in and the pyproject extra; the lock gate
+# checks them against each other), and this tree is derived.
+#
+# The tools: pytest is pinned to the version the repository's CI lanes
+# install (PYTEST_VERSION in .gitlab-ci.yml); httpx is the test client the
+# FastAPI TestClient drives the app with; pytestarch enforces the
+# dependency rules of tests/test_architecture.py (networkx is its one
+# requirement, pinned to the last line that accepts Python 3.11 — 3.7
+# requires 3.12); pytest-timeout turns a wedged test (an await that never
+# returns) into one failed test instead of a hung CI job.
+-r requirements-pydantic.txt
+-r requirements-deep-agents.txt
+httpx==0.28.1
+networkx==3.6.1
+pytest==9.1.1
+pytest-timeout==2.4.0
+pytestarch==5.1.1

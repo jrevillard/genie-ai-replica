@@ -3,9 +3,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Unit tests for the agent-service lock checker (main()).
 
-The checker's contract is a set of named FAIL branches: every way the
-variant lock can stop being "the base tree plus the runtime's dependency"
-is reported by name, never as a bare "something is wrong". Each test drives
+The checker's contract is a set of named FAIL branches: every way a variant
+lock can stop being "the base tree plus its runtime's dependency" is
+reported by name, never as a bare "something is wrong". Each test drives
 main() over a temp component directory that trips exactly one branch and
 asserts the checker's own words for it, so a branch that stops reporting
 (or reports the wrong reason) is a red test and not a silently weaker
@@ -30,8 +30,8 @@ def _load_script():
 
 checker = _load_script()
 
-RUNTIME_PACKAGE = checker.RUNTIME_PACKAGE
 RUNTIME_DISTRIBUTION = checker.RUNTIME_DISTRIBUTION
+DEEP_DISTRIBUTION = checker.DEEP_AGENTS_DISTRIBUTION
 
 
 def _write(path: Path, lines) -> Path:
@@ -39,8 +39,23 @@ def _write(path: Path, lines) -> Path:
     return path
 
 
-def _component(tmp_path, *, base, variant, compile_input, extra_version="2.78.0", extra=True):
-    """A temp component directory with the four files the checker reads."""
+def _component(
+    tmp_path,
+    *,
+    base,
+    variant,
+    compile_input,
+    extra_version="2.78.0",
+    extra=True,
+    deep_lock=None,
+    deep_compile_input=None,
+    deep_extra_version="0.7.44",
+):
+    """A temp component directory with the files the checker reads — the
+    pydantic-ai variant's four, and the deep-agents variant's (which rides
+    VALID always: the checker walks BOTH variants, so every fixture needs
+    a passing deep lock; a test that breaks the deep variant passes its
+    own pieces — deep_lock / deep_compile_input / deep_extra_version)."""
     service = tmp_path / "components" / "agent-service"
     service.mkdir(parents=True)
     _write(service / "requirements.txt", base)
@@ -49,10 +64,24 @@ def _component(tmp_path, *, base, variant, compile_input, extra_version="2.78.0"
     if extra:
         _write(
             service / "pyproject.toml",
-            ["[project.optional-dependencies]", f'runtime-pydantic-ai = ["{RUNTIME_DISTRIBUTION}=={extra_version}"]'],
+            [
+                "[project.optional-dependencies]",
+                f'runtime-pydantic-ai = ["{RUNTIME_DISTRIBUTION}=={extra_version}"]',
+                f'runtime-deep-agents = ["{DEEP_DISTRIBUTION}=={deep_extra_version}"]',
+            ],
         )
     else:
-        _write(service / "pyproject.toml", ["[project]", 'name = "genie-ai-agent-service"'])
+        _write(
+            service / "pyproject.toml", ["[project]", 'name = "genie-ai-agent-service"']
+        )
+    _write(
+        service / "requirements-deep-agents.txt",
+        deep_lock if deep_lock is not None else _deep_tree(),
+    )
+    _write(
+        service / "requirements-deep-agents.in",
+        deep_compile_input if deep_compile_input is not None else _deep_compile_input(),
+    )
     return service
 
 
@@ -64,8 +93,8 @@ def _base_tree(*overrides):
 
 
 def _variant_tree(*overrides):
-    """The variant lock: every base pin, unchanged, plus the runtime's own
-    dependency and its accounted transitive tree."""
+    """The pydantic-ai variant lock: every base pin, unchanged, plus the
+    runtime's own dependency and its accounted transitive tree."""
     pins = {
         "anyio": "4.16.0",
         "httpx": "0.28.1",
@@ -84,11 +113,40 @@ def _compile_input():
     return ["-r requirements.txt", f"{RUNTIME_DISTRIBUTION}==2.78.0"]
 
 
+def _deep_tree(**overrides):
+    """The deep-agents variant lock: every base pin, unchanged, plus the
+    harness's own dependency and its REAL accounted tree (the checker's
+    own constant — a stub would disagree with the accounting and the
+    incomplete-tree branch would fire on every fixture)."""
+    pins = {name: "1.0.0" for name in checker.DEEP_AGENTS_KNOWN_TREE}
+    pins.update(
+        {
+            "anyio": "4.16.0",
+            "httpx": "0.28.1",
+            "pydantic": "2.14.4",
+            DEEP_DISTRIBUTION: "0.7.44",
+        }
+    )
+    pins.update({k: v for k, v in overrides.items() if v is not None})
+    pins = {
+        k: v
+        for k, v in pins.items()
+        if k not in {name for name, v in overrides.items() if v is None}
+    }
+    return [f"{name}=={version}" for name, version in pins.items()]
+
+
+def _deep_compile_input():
+    return ["-r requirements.txt", f"{DEEP_DISTRIBUTION}==0.7.44"]
+
+
 def _run(service, capsys):
     """Run main() once against the temp component; return (code, FAIL lines)."""
     code = checker.main(["verify-agent-service-lock.py", str(service)])
     out = capsys.readouterr().out
-    problems = [line[len("FAIL: ") :] for line in out.splitlines() if line.startswith("FAIL: ")]
+    problems = [
+        line[len("FAIL: ") :] for line in out.splitlines() if line.startswith("FAIL: ")
+    ]
     return code, problems
 
 
@@ -119,7 +177,10 @@ def test_a_base_tree_that_grows_the_runtime_dependency_fails(tmp_path, capsys):
     )
     code, problems = _run(service, capsys)
     assert code == 1
-    assert any(RUNTIME_DISTRIBUTION in problem and "base image's weight" in problem for problem in problems)
+    assert any(
+        RUNTIME_DISTRIBUTION in problem and "base image's weight" in problem
+        for problem in problems
+    )
 
 
 def test_a_base_pin_that_drifts_in_the_variant_fails(tmp_path, capsys):
@@ -131,7 +192,10 @@ def test_a_base_pin_that_drifts_in_the_variant_fails(tmp_path, capsys):
     )
     code, problems = _run(service, capsys)
     assert code == 1
-    assert any("pydantic" in problem and "2.14.4" in problem and "2.15.0" in problem for problem in problems)
+    assert any(
+        "pydantic" in problem and "2.14.4" in problem and "2.15.0" in problem
+        for problem in problems
+    )
 
 
 def test_a_base_pin_absent_from_the_variant_fails(tmp_path, capsys):
@@ -143,7 +207,10 @@ def test_a_base_pin_absent_from_the_variant_fails(tmp_path, capsys):
     )
     code, problems = _run(service, capsys)
     assert code == 1
-    assert any("only-in-base" in problem and "absent from the variant" in problem for problem in problems)
+    assert any(
+        "only-in-base" in problem and "absent from requirements-pydantic.txt" in problem
+        for problem in problems
+    )
 
 
 def test_a_compile_input_declaration_missing_from_the_lock_fails(tmp_path, capsys):
@@ -151,7 +218,10 @@ def test_a_compile_input_declaration_missing_from_the_lock_fails(tmp_path, capsy
         tmp_path,
         base=_base_tree(),
         variant=_variant_tree(),
-        compile_input=_compile_input() + [f"{RUNTIME_PACKAGE.replace('_', '-')}==2.78.0"],
+        # The FULL pydantic-ai distribution — the lock carries the -slim
+        # one: a declaration the lock does not carry trips the re-compile
+        # refusal (the original shape of this pin, restored).
+        compile_input=_compile_input() + ["pydantic-ai==2.78.0"],
     )
     code, problems = _run(service, capsys)
     assert code == 1
@@ -168,7 +238,9 @@ def test_two_declarations_of_the_runtime_pin_that_disagree_fail(tmp_path, capsys
     )
     code, problems = _run(service, capsys)
     assert code == 1
-    assert any("declared twice" in problem and "2.79.0" in problem for problem in problems)
+    assert any(
+        "declared twice" in problem and "2.79.0" in problem for problem in problems
+    )
 
 
 def test_a_missing_input_file_is_reported_not_skipped(tmp_path, capsys):
@@ -197,7 +269,9 @@ def test_a_compile_input_with_no_runtime_pin_fails(tmp_path, capsys):
     )
     code, problems = _run(service, capsys)
     assert code == 1
-    assert any(f"the compile input declares no {RUNTIME_DISTRIBUTION} pin" in problem for problem in problems)
+    assert any(
+        f"declares no {RUNTIME_DISTRIBUTION} pin" in problem for problem in problems
+    )
 
 
 def test_a_pyproject_without_the_extra_fails(tmp_path, capsys):
@@ -215,7 +289,8 @@ def test_a_pyproject_without_the_extra_fails(tmp_path, capsys):
     code, problems = _run(service, capsys)
     assert code == 1
     assert any(
-        f"pyproject.toml declares no [runtime-pydantic-ai] extra pinning {RUNTIME_DISTRIBUTION}" in problem
+        f"pyproject.toml declares no [runtime-pydantic-ai] extra pinning {RUNTIME_DISTRIBUTION}"
+        in problem
         for problem in problems
     )
 
@@ -234,7 +309,9 @@ def test_an_unaccounted_variant_pin_fails(tmp_path, capsys):
     )
     code, problems = _run(service, capsys)
     assert code == 1
-    assert any("cannot account for" in problem and "somepkg" in problem for problem in problems)
+    assert any(
+        "cannot account for" in problem and "somepkg" in problem for problem in problems
+    )
 
 
 def test_an_incomplete_runtime_tree_fails(tmp_path, capsys):
@@ -249,13 +326,20 @@ def test_an_incomplete_runtime_tree_fails(tmp_path, capsys):
     )
     lines = [
         line
-        for line in (service / "requirements-pydantic.txt").read_text(encoding="utf-8").splitlines()
+        for line in (service / "requirements-pydantic.txt")
+        .read_text(encoding="utf-8")
+        .splitlines()
         if not line.startswith("pydantic-graph==")
     ]
-    (service / "requirements-pydantic.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (service / "requirements-pydantic.txt").write_text(
+        "\n".join(lines) + "\n", encoding="utf-8"
+    )
     code, problems = _run(service, capsys)
     assert code == 1
-    assert any("known transitive tree is incomplete" in problem and "pydantic-graph" in problem for problem in problems)
+    assert any(
+        "known transitive tree is incomplete" in problem and "pydantic-graph" in problem
+        for problem in problems
+    )
 
 
 def test_a_marker_bearing_pin_still_enters_the_compared_maps(tmp_path, capsys):
@@ -265,7 +349,11 @@ def test_a_marker_bearing_pin_still_enters_the_compared_maps(tmp_path, capsys):
     stop covering."""
     service = _component(
         tmp_path,
-        base=_base_tree() + ["httpx==0.28.1 ; python_version<'3.12'", "# a trailing comment line is not a pin"],
+        base=_base_tree()
+        + [
+            "httpx==0.28.1 ; python_version<'3.12'",
+            "# a trailing comment line is not a pin",
+        ],
         variant=_variant_tree() + ["anyio==4.16.0  # kept for the ASGI lifespan"],
         compile_input=_compile_input(),
     )
@@ -301,3 +389,127 @@ def test_a_marker_only_line_that_is_not_a_pin_is_ignored(tmp_path, capsys):
     code, problems = _run(service, capsys)
     assert code == 0
     assert not problems
+
+
+# ---------------------------------------------------------------------
+# The deep-agents variant: the same invariants, the second lock
+# ---------------------------------------------------------------------
+
+
+def test_the_checker_walks_the_deep_agents_variant_too(tmp_path, capsys):
+    """A base pin that DRIFTS inside the deep-agents lock is the same
+    defect class the pydantic lock's drift is (two images of one service
+    serving different code) — the checker walks the second variant and
+    names it, never a silently unverified lock."""
+    service = _component(
+        tmp_path,
+        base=_base_tree(),
+        variant=_variant_tree(),
+        compile_input=_compile_input(),
+        deep_lock=_deep_tree(httpx="0.27.0"),
+        deep_compile_input=_deep_compile_input(),
+    )
+    code, problems = _run(service, capsys)
+    assert code == 1
+    assert any(
+        "httpx" in problem and "requirements-deep-agents.txt" in problem
+        for problem in problems
+    ), problems
+
+
+def test_the_deep_agents_variant_passes_on_its_own_accounted_tree(tmp_path, capsys):
+    service = _component(
+        tmp_path,
+        base=_base_tree(),
+        variant=_variant_tree(),
+        compile_input=_compile_input(),
+        deep_lock=_deep_tree(),
+        deep_compile_input=_deep_compile_input(),
+    )
+    code, out = _run_raw(service, capsys)
+    assert code == 0
+    assert "the variant lock is the base tree" in out
+    assert "deepagents" in out
+
+
+def test_a_base_tree_that_grows_the_deep_agents_harness_fails(tmp_path, capsys):
+    service = _component(
+        tmp_path,
+        base=_base_tree((DEEP_DISTRIBUTION, "0.7.44")),
+        variant=_variant_tree(),
+        compile_input=_compile_input(),
+        deep_lock=_deep_tree(),
+        deep_compile_input=_deep_compile_input(),
+    )
+    code, problems = _run(service, capsys)
+    assert code == 1
+    assert any(
+        "deepagents" in problem and "base tree" in problem for problem in problems
+    ), problems
+
+
+def test_the_deep_agents_pin_declarations_must_agree(tmp_path, capsys):
+    service = _component(
+        tmp_path,
+        base=_base_tree(),
+        variant=_variant_tree(),
+        compile_input=_compile_input(),
+        deep_lock=_deep_tree(),
+        deep_compile_input=_deep_compile_input(),
+        deep_extra_version="0.7.45",
+    )
+    code, problems = _run(service, capsys)
+    assert code == 1
+    assert any("0.7.44" in problem and "0.7.45" in problem for problem in problems), (
+        problems
+    )
+
+
+def test_an_unaccounted_deep_agents_extra_fails(tmp_path, capsys):
+    service = _component(
+        tmp_path,
+        base=_base_tree(),
+        variant=_variant_tree(),
+        compile_input=_compile_input(),
+        deep_lock=_deep_tree(mystery_pkg="1.0.0"),
+        deep_compile_input=_deep_compile_input(),
+    )
+    code, problems = _run(service, capsys)
+    assert code == 1
+    assert any("mystery-pkg" in problem for problem in problems), problems
+
+
+def test_a_deep_agents_lock_missing_its_accounted_tree_fails(tmp_path, capsys):
+    service = _component(
+        tmp_path,
+        base=_base_tree(),
+        variant=_variant_tree(),
+        compile_input=_compile_input(),
+        deep_lock=_deep_tree(langchain=None, langgraph=None),
+        deep_compile_input=_deep_compile_input(),
+    )
+    code, problems = _run(service, capsys)
+    assert code == 1
+    assert any(
+        "known transitive tree is incomplete" in problem for problem in problems
+    ), problems
+
+
+def test_a_variant_lock_file_that_vanishes_fails_loudly(tmp_path, capsys):
+    """A deleted variant lock is an UNVERIFIED variant, not a skipped one:
+    the checker names the missing file and refuses — the walk never
+    treats a lock it cannot read as a lock that passes."""
+    service = _component(
+        tmp_path,
+        base=_base_tree(),
+        variant=_variant_tree(),
+        compile_input=_compile_input(),
+    )
+    import os
+
+    os.unlink(service / "requirements-deep-agents.txt")
+    code, problems = _run(service, capsys)
+    assert code == 1
+    assert any(
+        "requirements-deep-agents.txt is missing" in problem for problem in problems
+    ), problems

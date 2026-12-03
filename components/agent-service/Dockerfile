@@ -66,3 +66,16 @@ USER root
 COPY requirements-pydantic.txt .
 RUN pip install --no-cache-dir -r requirements-pydantic.txt
 USER agentsvc
+
+# The deep-agents runtime's VARIANT image — the third build target, the
+# same shape as the pydantic-ai one above: the base stage inherited whole,
+# only the dependency differs, the base image's weight stays untouched (a
+# base image asked for the deep-agents runtime refuses at startup, naming
+# the package it does not carry). deepagents drags the langchain family
+# and the model-provider SDKs its default model resolution names — the
+# per-variant lock carries them, never the base.
+FROM runtime AS runtime-deep-agents
+USER root
+COPY requirements-deep-agents.txt .
+RUN pip install --no-cache-dir -r requirements-deep-agents.txt
+USER agentsvc

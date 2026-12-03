@@ -135,10 +135,12 @@ def _require_dependency(runtime_id: str) -> None:
         return
     try:
         importlib.import_module(module)
-    except ImportError as error:
-        # The CAUSE is kept: a package that is installed but broken fails
-        # here too, and the operator must see WHY the import failed, not
-        # only that the runtime cannot be served.
+    except Exception as error:
+        # The CAUSE is kept, and ANY import-time failure is a refusal, not
+        # a crash: a package that is missing raises ImportError, one that
+        # is installed but BROKEN (a transitive that raises at import,
+        # a bad wheel) raises whatever it raises — the operator must see
+        # WHY the runtime cannot be served in both cases.
         raise ValueError(
             f"AGENT_RUNTIME_ID={runtime_id!r} needs the {module!r} package, which"
             " this image does not install — the runtime cannot be served here"

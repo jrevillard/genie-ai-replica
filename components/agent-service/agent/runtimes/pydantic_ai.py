@@ -54,6 +54,14 @@ from ..registry import ApprovalRequired, UnregisteredToolError
 from ..runtime import OUTCOME_ERROR, RunInputs
 
 
+class _ModelProtocolAnomaly(ValueError):
+    """The adapter's OWN protocol anomaly: the model returned a turn the
+    pydantic-ai flow cannot continue from (neither a tool call nor a final
+    text). A dedicated type, because ``run()`` catches it by name — a core
+    or harness ``ValueError`` must travel as the failure it is, not be
+    re-labelled as a model-path anomaly."""
+
+
 class _CoreBoundedModel(Model):
     """pydantic-ai's Model protocol over the core's bounded client.
 
@@ -106,7 +114,7 @@ class _CoreBoundedModel(Model):
             # cannot read) — the typed message travels raw and the run ends
             # on the honest ERROR record, exactly the reference loop's
             # `_answered` guard.
-            raise ValueError("the model returned neither a tool call nor a final text")
+            raise _ModelProtocolAnomaly("the model returned neither a tool call nor a final text")
         return _to_model_response(turn, model_request_parameters)
 
 
@@ -270,21 +278,38 @@ class PydanticAiLoop(AgentLoop):
                     message_history=history,
                     deferred_tool_results=results,
                 )
-            except ValueError as anomaly:
+            except _ModelProtocolAnomaly as anomaly:
                 # The model-path boundary's protocol anomaly (the turn with
                 # neither calls nor text) — the honest ERROR record, never a
                 # crash out of the port. Cancellation and budget travel
-                # untouched; this catches the translation's own typed refusal.
+                # untouched; the catch is BY TYPE: a core or harness
+                # ValueError is a failure, not this anomaly, and travels as
+                # one.
                 return self._failed(OUTCOME_ERROR, str(anomaly), inputs)
             asked = True
             if isinstance(outcome.output, DeferredToolRequests):
                 results = DeferredToolResults()
                 for call in outcome.output.calls:
                     args = call.args
+                    try:
+                        # The model's arguments string can be truncated or
+                        # otherwise unparseable — a malformed-argument
+                        # failure is the run's honest ERROR record, never a
+                        # crash out of the port (the reference loop never
+                        # sees raw argument strings; its model client hands
+                        # it parsed dicts, so this boundary is the one place
+                        # the parse can fail).
+                        arguments = json.loads(args) if isinstance(args, str) else dict(args or {})
+                    except (ValueError, TypeError) as malformed:
+                        return self._failed(
+                            OUTCOME_ERROR,
+                            f"the model's arguments for {call.tool_name!r} are not a JSON object ({malformed})",
+                            inputs,
+                        )
                     request = ToolCallRequest(
                         call_id=call.tool_call_id,
                         name=call.tool_name,
-                        arguments=json.loads(args) if isinstance(args, str) else dict(args or {}),
+                        arguments=arguments,
                     )
                     try:
                         result_json = await dispatch_measured(inputs.dispatcher, inputs.monitor, request)

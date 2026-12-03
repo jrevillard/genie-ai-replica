@@ -367,7 +367,11 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
         memory_store=adapters.memory_store,
         legacy_graph_name=adapters.legacy_graph_name,
         # The deployment's chosen runtime (AGENT_RUNTIME_ID) — resolved
-        # here so an unknown name refuses at boot, never mid-run.
+        # HERE, at the assembly, so an unknown name (or a runtime whose
+        # dependency the image does not carry) refuses at the assembly,
+        # BEFORE any run executes — never mid-run. The assembly itself is
+        # lazy: _runtime() builds it on the first run request, so the
+        # refusal lands on that request, not at boot.
         runtime_factory=runtime_factory_from_env(env),
     )
 

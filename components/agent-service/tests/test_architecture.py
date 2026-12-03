@@ -587,7 +587,14 @@ def test_the_pydantic_ai_library_is_imported_by_the_pydantic_ai_driver_only(
     ``CORE_ALLOWED_LIBRARIES`` legalizes ``pydantic_ai`` for the
     pydantic-ai driver, and the whitelist alone would legalize it for
     EVERY core module — this pin names the one importer, so a second core
-    module reaching for the harness turns red."""
+    module reaching for the harness turns red.
+
+    The ratchet reads STATIC imports only: a dynamic
+    ``importlib.import_module`` of a harness library is INVISIBLE to it.
+    The one dynamic import the seam carries is the registry's own
+    dependency probe (``agent/runtimes/__init__.py``'s
+    ``_require_dependency``, which imports exactly what
+    ``RUNTIME_DEPENDENCIES`` names); keep that the only one."""
     modules = [
         module for module in _leaf_modules(_modules(with_libraries, SERVICE.name)) if module != PYDANTIC_AI_DRIVER
     ]

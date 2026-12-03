@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+# Copyright (C) 2026 International Telecommunication Union (ITU)
+# SPDX-License-Identifier: Apache-2.0
+"""Unit tests for the agent-service lock checker (main()).
+
+The checker's contract is a set of named FAIL branches: every way the
+variant lock can stop being "the base tree plus the runtime's dependency"
+is reported by name, never as a bare "something is wrong". Each test drives
+main() over a temp component directory that trips exactly one branch and
+asserts the checker's own words for it, so a branch that stops reporting
+(or reports the wrong reason) is a red test and not a silently weaker
+audit — the property the retired licence gate's test file carried (#2182).
+"""
+
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).with_name("verify-agent-service-lock.py")
+
+
+def _load_script():
+    # The script's file name carries hyphens and is not importable by name.
+    spec = importlib.util.spec_from_file_location("verify_agent_service_lock", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+checker = _load_script()
+
+RUNTIME_PACKAGE = checker.RUNTIME_PACKAGE
+RUNTIME_DISTRIBUTION = checker.RUNTIME_DISTRIBUTION
+
+
+def _write(path: Path, lines) -> Path:
+    path.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
+    return path
+
+
+def _component(tmp_path, *, base, variant, compile_input, extra_version="2.78.0"):
+    """A temp component directory with the four files the checker reads."""
+    service = tmp_path / "components" / "agent-service"
+    service.mkdir(parents=True)
+    _write(service / "requirements.txt", base)
+    _write(service / "requirements-pydantic.txt", variant)
+    _write(service / "requirements-pydantic.in", compile_input)
+    _write(
+        service / "pyproject.toml",
+        ["[project.optional-dependencies]", f'runtime-pydantic-ai = ["{RUNTIME_DISTRIBUTION}=={extra_version}"]'],
+    )
+    return service
+
+
+def _base_tree(*overrides):
+    """A small base tree, optionally overridden with (name, version) pins."""
+    pins = {"anyio": "4.16.0", "httpx": "0.28.1", "pydantic": "2.14.4"}
+    pins.update(dict(overrides))
+    return [f"{name}=={version}" for name, version in pins.items()]
+
+
+def _variant_tree(*overrides):
+    """The variant lock: every base pin, unchanged, plus the runtime's."""
+    pins = {"anyio": "4.16.0", "httpx": "0.28.1", "pydantic": "2.14.4", RUNTIME_DISTRIBUTION: "2.78.0"}
+    pins.update(dict(overrides))
+    return [f"{name}=={version}" for name, version in pins.items()]
+
+
+def _compile_input():
+    return ["-r requirements.txt", f"{RUNTIME_DISTRIBUTION}==2.78.0"]
+
+
+def _run(service, capsys):
+    """Run main() once against the temp component; return (code, FAIL lines)."""
+    code = checker.main(["verify-agent-service-lock.py", str(service)])
+    out = capsys.readouterr().out
+    problems = [line[len("FAIL: ") :] for line in out.splitlines() if line.startswith("FAIL: ")]
+    return code, problems
+
+
+def _run_raw(service, capsys):
+    """Run main() once and return (code, full output)."""
+    code = checker.main(["verify-agent-service-lock.py", str(service)])
+    return code, capsys.readouterr().out
+
+
+def test_the_checker_passes_on_the_base_tree_plus_the_runtime(tmp_path, capsys):
+    service = _component(
+        tmp_path,
+        base=_base_tree(),
+        variant=_variant_tree(),
+        compile_input=_compile_input(),
+    )
+    code, out = _run_raw(service, capsys)
+    assert code == 0
+    assert "the variant lock is the base tree" in out
+
+
+def test_a_base_tree_that_grows_the_runtime_dependency_fails(tmp_path, capsys):
+    service = _component(
+        tmp_path,
+        base=_base_tree((RUNTIME_DISTRIBUTION, "2.78.0")),
+        variant=_variant_tree(),
+        compile_input=_compile_input(),
+    )
+    code, problems = _run(service, capsys)
+    assert code == 1
+    assert any(RUNTIME_DISTRIBUTION in problem and "base image's weight" in problem for problem in problems)
+
+
+def test_a_base_pin_that_drifts_in_the_variant_fails(tmp_path, capsys):
+    service = _component(
+        tmp_path,
+        base=_base_tree(("pydantic", "2.14.4")),
+        variant=_variant_tree(("pydantic", "2.15.0")),
+        compile_input=_compile_input(),
+    )
+    code, problems = _run(service, capsys)
+    assert code == 1
+    assert any("pydantic" in problem and "2.14.4" in problem and "2.15.0" in problem for problem in problems)
+
+
+def test_a_base_pin_absent_from_the_variant_fails(tmp_path, capsys):
+    service = _component(
+        tmp_path,
+        base=_base_tree() + ["only-in-base==1.0.0"],
+        variant=_variant_tree(),
+        compile_input=_compile_input(),
+    )
+    code, problems = _run(service, capsys)
+    assert code == 1
+    assert any("only-in-base" in problem and "absent from the variant" in problem for problem in problems)
+
+
+def test_a_compile_input_declaration_missing_from_the_lock_fails(tmp_path, capsys):
+    service = _component(
+        tmp_path,
+        base=_base_tree(),
+        variant=_variant_tree(),
+        compile_input=_compile_input() + [f"{RUNTIME_PACKAGE.replace('_', '-')}==2.78.0"],
+    )
+    code, problems = _run(service, capsys)
+    assert code == 1
+    assert any("re-compile the lock" in problem for problem in problems)
+
+
+def test_two_declarations_of_the_runtime_pin_that_disagree_fail(tmp_path, capsys):
+    service = _component(
+        tmp_path,
+        base=_base_tree(),
+        variant=_variant_tree(),
+        compile_input=_compile_input(),
+        extra_version="2.79.0",
+    )
+    code, problems = _run(service, capsys)
+    assert code == 1
+    assert any("declared twice" in problem and "2.79.0" in problem for problem in problems)
+
+
+def test_a_missing_input_file_is_reported_not_skipped(tmp_path, capsys):
+    service = _component(
+        tmp_path,
+        base=_base_tree(),
+        variant=_variant_tree(),
+        compile_input=_compile_input(),
+    )
+    (service / "requirements-pydantic.in").unlink()
+    code, out = _run_raw(service, capsys)
+    assert code == 1
+    assert "is missing" in out
+
+
+def test_a_marker_bearing_pin_still_enters_the_compared_maps(tmp_path, capsys):
+    """A pin carrying an environment marker or a trailing comment is still
+    a pin: the checker reads it, compares it, and stays green when base and
+    variant agree — a pin it silently dropped would be a pin checks 2 and 3
+    stop covering."""
+    service = _component(
+        tmp_path,
+        base=_base_tree() + ["httpx==0.28.1 ; python_version<'3.12'", "# a trailing comment line is not a pin"],
+        variant=_variant_tree() + ["anyio==4.16.0  # kept for the ASGI lifespan"],
+        compile_input=_compile_input(),
+    )
+    code, problems = _run(service, capsys)
+    assert code == 0
+    assert not problems
+
+
+def test_a_pin_the_checker_cannot_read_is_a_failure_not_a_skip(tmp_path, capsys):
+    """A line that LOOKS like a pin but does not parse (a malformed
+    version, an editable path with ==) must not vanish from the compared
+    maps: the checker refuses loudly."""
+    service = _component(
+        tmp_path,
+        base=_base_tree() + ["httpx=="],
+        variant=_variant_tree(),
+        compile_input=_compile_input(),
+    )
+    with pytest.raises(SystemExit) as refusal:
+        checker.main(["verify-agent-service-lock.py", str(service)])
+    assert "cannot read" in str(refusal.value)
+
+
+def test_a_marker_only_line_that_is_not_a_pin_is_ignored(tmp_path, capsys):
+    """A comment carrying == (a sentence, not a pin) is not mistaken for a
+    pin: comment lines are skipped before the parser looks at them."""
+    service = _component(
+        tmp_path,
+        base=_base_tree() + ["# httpx==0.28.1 was pinned here once"],
+        variant=_variant_tree(),
+        compile_input=_compile_input(),
+    )
+    code, problems = _run(service, capsys)
+    assert code == 0
+    assert not problems

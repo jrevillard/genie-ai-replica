@@ -44,13 +44,23 @@ request, BEFORE the run executes. It is not a boot-time refusal: the
 service starts, and the runtime it was asked for is refused when the first
 run asks for it.
 
-To serve the pydantic-ai runtime, run an image built from the
-`runtime-pydantic-ai` target — the base runtime plus the runtime's own
-dependency — and set `AGENT_RUNTIME_ID=pydantic-ai` on it:
+To serve the pydantic-ai runtime, build the variant image — the base
+runtime plus the runtime's own dependency — from the component directory,
+and set `AGENT_RUNTIME_ID=pydantic-ai` on it:
 
 ```bash
-docker build --target runtime-pydantic-ai -t genie-ai-agent-server:pydantic-ai .
+docker build -f components/agent-service/Dockerfile \
+  --target runtime-pydantic-ai -t genie-ai-agent-server:pydantic-ai \
+  components/agent-service
 ```
+
+**No lane publishes the variant yet.** CI builds and publishes the BASE
+image only (`build:agent-service` pins `--target runtime`, and so does the
+compose file) — the variant is built on demand, by the command above,
+until the tier's publishing slice lands (issue #2324). A deployment
+selecting `AGENT_RUNTIME_ID=pydantic-ai` on a published base image gets
+the refusal naming `pydantic_ai`; that is the fail-closed contract doing
+its job, not a defect.
 
 ## Updating a runtime dependency
 

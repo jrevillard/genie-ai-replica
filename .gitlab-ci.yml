@@ -1345,6 +1345,19 @@ container_scanning:
 # same question — "did the service change?" — so the list is named once.
 .agent_service_source_changes: &agent_service_source_changes
   ["components/agent-service/**/*", ".gitlab-ci.yml"]
+# The lock gate's own paths: the trees it compares AND the checker (plus its
+# unit tests) — an MR that loosens the checker must run the checker, the
+# property the retired audit anchor carried (#2182).
+.agent_service_lock_changes: &agent_service_lock_changes
+  [
+    "components/agent-service/requirements.txt",
+    "components/agent-service/requirements-pydantic.txt",
+    "components/agent-service/requirements-pydantic.in",
+    "components/agent-service/pyproject.toml",
+    "scripts/ci/verify-agent-service-lock.py",
+    "scripts/ci/test_verify_agent_service_lock.py",
+    ".gitlab-ci.yml"
+  ]
 
 # The mock scheduler's own paths: its image jobs and its test lane answer
 # the same question — "did the sidecar change?" — so the list is named once.
@@ -6297,6 +6310,10 @@ verify:agent-service-lock:
     # the `cd` above still held when the checker was invoked).
     - cd "${CI_PROJECT_DIR}/components/agent-service" && uv pip sync requirements-pydantic.txt --dry-run --system
     - python3 "${CI_PROJECT_DIR}/scripts/ci/verify-agent-service-lock.py" "${CI_PROJECT_DIR}/components/agent-service"
+    # The checker's own fail branches: a checker that stops reporting a
+    # broken lock is a silently weaker audit, so the branches are TESTED
+    # (the retired gate's lane ran its test file for the same reason).
+    - python3 -m pytest "${CI_PROJECT_DIR}/scripts/ci/test_verify_agent_service_lock.py" -q
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
@@ -6305,13 +6322,13 @@ verify:agent-service-lock:
     - if: $CI_COMMIT_TAG
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes:
-        paths: *agent_service_source_changes
+        paths: *agent_service_lock_changes
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       changes:
-        paths: *agent_service_source_changes
+        paths: *agent_service_lock_changes
     - if: $CI_COMMIT_BRANCH =~ /^release\//
       changes:
-        paths: *agent_service_source_changes
+        paths: *agent_service_lock_changes
 
 
 # The SLIM locks (issue #2000) are verified for all three modules in ONE job:

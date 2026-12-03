@@ -233,6 +233,15 @@ succeeded with no change) — recorded because a failure is evidence.
 
 ## V07a — license gate (exact shipped versions)
 
+> **The tooling named below was retired on 2026-12-03** (issue #2182): the
+> offline gate is gone and the licences are carried by GitLab License
+> Compliance on the licences the dependency scan reports. The evidence file
+> survives as the DISCLOSURE; the defaults audit is re-homed as a human
+> checklist. The disposition is ADR
+> `docs/adr/agentic-014-the-licence-layers.md`. The command and its output
+> below are the record of the verification as it was run on the baseline
+> branch — do not re-run it.
+
 ```
 verify-dependency-licenses.py --verify components/agent-service/requirements.txt \
   components/agent-service/requirements-test.txt \
@@ -526,8 +535,9 @@ cd components/agent-service && python -m measurement.v06_harness
 # AGENT_OKF_URL, AGENT_AUTHORIZED_GRAPHS)
 cd components/agent-service && python -m measurement.probe
 
-# the license gate (offline)
-python scripts/dependencies/verify-dependency-licenses.py --verify \
-  components/agent-service/requirements.txt components/agent-service/requirements-test.txt \
-  --evidence docs/dependencies/agent-service-dependency-evidence.json
+# the license gate (offline) — RETIRED on 2026-12-03 (#2182): the gate is
+# gone; the licences are carried by GitLab License Compliance on the scan
+# lanes, and the disclosure record is
+# docs/dependencies/agent-service-dependency-evidence.json (ADR
+# docs/adr/agentic-014-the-licence-layers.md has the disposition).
 ```

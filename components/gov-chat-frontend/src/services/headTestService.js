@@ -260,6 +260,41 @@ const headTestService = {
   async getRecommendJob(repoId, jobKey) {
     const res = await httpService.get(`/okf/repos/${rid(repoId)}/routing-advisor/jobs/${encodeURIComponent(jobKey)}`);
     return res && res.data ? res.data : null;
+  },
+
+  // ─── #2322: the suite xlsx (ONE layout with the RAGAS tab) ────────────────
+
+  /** Suite xlsx download → Blob. */
+  async exportSuiteXlsx(repoId, suiteKey) {
+    const res = await httpService.get(
+      `/okf/repos/${rid(repoId)}/routing-testsuite/${encodeURIComponent(suiteKey)}/export`,
+      {},
+      { responseType: 'arraybuffer' }
+    );
+    return res && res.data ? res.data : null;
+  },
+
+  /** Suite xlsx upload → {suite_key, added, duplicates_dropped,
+   *  n_skipped_no_query, unbound: true} (the created suite is necessarily
+   *  unbound — the xlsx carries no binding data). */
+  async importSuiteXlsx(repoId, arrayBuffer) {
+    const res = await httpService.post(`/okf/repos/${rid(repoId)}/routing-testsuite/import`, arrayBuffer, {
+      headers: { 'Content-Type': 'application/octet-stream' }
+    });
+    return res && res.data ? res.data : null;
+  },
+
+  /** The fill-in template download (the SAME workbook the RAGAS tab
+   *  serves — one layout, one template) → Blob. */
+  async downloadSuiteTemplate(repoId) {
+    const res = await httpService.get(
+      `/okf/repos/${rid(repoId)}/routing-testsuite/template`,
+      {},
+      {
+        responseType: 'arraybuffer'
+      }
+    );
+    return res && res.data ? res.data : null;
   }
 };
 

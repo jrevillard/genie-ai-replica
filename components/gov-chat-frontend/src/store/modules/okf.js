@@ -1863,6 +1863,50 @@ const actions = {
     }
   },
 
+  // ─── #2322: the suite xlsx (export / import / template) ──────────────────
+
+  async headSuiteExportXlsx(_ctx, { repoId, suiteKey } = {}) {
+    try {
+      ensureServices();
+      const data = await headTestService.exportSuiteXlsx(repoId, suiteKey);
+      return { ok: true, data };
+    } catch (err) {
+      return {
+        ok: false,
+        code: (err && (err.code || (err.data && err.data.error))) || 'EXPORT_FAILED',
+        message: err.message
+      };
+    }
+  },
+
+  async headSuiteImportXlsx(_ctx, { repoId, arrayBuffer } = {}) {
+    try {
+      ensureServices();
+      const result = await headTestService.importSuiteXlsx(repoId, arrayBuffer);
+      return { ok: true, result };
+    } catch (err) {
+      return {
+        ok: false,
+        code: (err && (err.code || (err.data && err.data.error))) || 'IMPORT_FAILED',
+        message: err.message
+      };
+    }
+  },
+
+  async headSuiteDownloadTemplate(_ctx, { repoId } = {}) {
+    try {
+      ensureServices();
+      const data = await headTestService.downloadSuiteTemplate(repoId);
+      return { ok: true, data };
+    } catch (err) {
+      return {
+        ok: false,
+        code: (err && (err.code || (err.data && err.data.error))) || 'EXPORT_FAILED',
+        message: err.message
+      };
+    }
+  },
+
   /** Story 1-8f — load ONE saved suite (full rows) back into the Lab. */
   async headSuiteGet(_ctx, { repoId, suiteKey } = {}) {
     try {
@@ -2691,6 +2735,21 @@ const actions = {
     try {
       ensureServices();
       const data = await ragasService.exportSuite(repoId, suiteKey);
+      return { ok: true, data };
+    } catch (err) {
+      return {
+        ok: false,
+        code: (err && (err.code || (err.data && err.data.error))) || 'EXPORT_FAILED',
+        message: err.message
+      };
+    }
+  },
+
+  /** #2322 — the fill-in template (shared by both tabs' RAGAS route). */
+  async ragasDownloadTemplate(_ctx, { repoId } = {}) {
+    try {
+      ensureServices();
+      const data = await ragasService.downloadTemplate(repoId);
       return { ok: true, data };
     } catch (err) {
       return {

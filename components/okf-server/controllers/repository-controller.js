@@ -2867,12 +2867,29 @@ const getRagasExplainFailures = call((req) =>
 const probeRagasEntry = call((req) =>
   ragasSuiteService.probeEntry(req.params.repo_id, req.params.suite_key, req.body || {}, adminOpts(req))
 );
+// #2322 review round: ONE xlsx response shape and ONE upload prologue for
+// every xlsx handler — the header pair had grown to four hand-copied
+// triples and the empty-upload guard to two, free to drift.
+function sendXlsx(res, { body, filename }) {
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.status(200).send(body);
+}
+
+function xlsxUploadBytes(req) {
+  const bytes = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || []);
+  if (!bytes.length) {
+    const err = new Error('empty upload — expected the suite xlsx as the request body');
+    err.code = 'VALIDATION_ERROR';
+    err.status = 400;
+    throw err;
+  }
+  return bytes;
+}
+
 async function exportRagasSuiteXlsx(req, res, next) {
   try {
-    const { body, filename } = await ragasSuiteService.exportSuiteXlsx(req.params.repo_id, req.params.suite_key);
-    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-    res.status(200).send(body);
+    sendXlsx(res, await ragasSuiteService.exportSuiteXlsx(req.params.repo_id, req.params.suite_key));
   } catch (err) {
     next(err);
   }
@@ -2880,14 +2897,7 @@ async function exportRagasSuiteXlsx(req, res, next) {
 
 async function importRagasSuiteXlsx(req, res, next) {
   try {
-    const bytes = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || []);
-    if (!bytes.length) {
-      const err = new Error('empty upload — expected the suite xlsx as the request body');
-      err.code = 'VALIDATION_ERROR';
-      err.status = 400;
-      return next(err);
-    }
-    const suite = await ragasSuiteService.importSuiteXlsx(req.params.repo_id, bytes, {
+    const suite = await ragasSuiteService.importSuiteXlsx(req.params.repo_id, xlsxUploadBytes(req), {
       authz: authzForService(req),
       actor: actorFrom(req)
     });
@@ -2897,12 +2907,43 @@ async function importRagasSuiteXlsx(req, res, next) {
   }
 }
 
+// #2322 — the Suites-tab xlsx mirrors the RAGAS siblings byte-for-byte.
+async function exportTestSuiteXlsx(req, res, next) {
+  try {
+    sendXlsx(
+      res,
+      await headSuiteService.exportSuiteXlsx(req.params.repo_id, req.params.suite_key, { authz: authzForService(req) })
+    );
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function importTestSuiteXlsx(req, res, next) {
+  try {
+    const out = await headSuiteService.importSuiteXlsx(req.params.repo_id, xlsxUploadBytes(req), {
+      authz: authzForService(req),
+      actor: actorFrom(req)
+    });
+    res.status(201).json(out);
+  } catch (err) {
+    next(err);
+  }
+}
+
+// ONE template for BOTH tabs — the fill-in workbook is the shared layout's
+// own documentation; two routes, one implementation.
+async function exportSuiteTemplate(req, res, next) {
+  try {
+    sendXlsx(res, await ragasSuiteService.exportSuiteTemplate());
+  } catch (err) {
+    next(err);
+  }
+}
+
 async function exportRagasResultsXlsx(req, res, next) {
   try {
-    const { body, filename } = await ragasSuiteService.exportResultsXlsx(req.params.repo_id, req.body || {});
-    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-    res.status(200).send(body);
+    sendXlsx(res, await ragasSuiteService.exportResultsXlsx(req.params.repo_id, req.body || {}));
   } catch (err) {
     next(err);
   }
@@ -2961,6 +3002,9 @@ module.exports = {
   probeRagasEntry,
   exportRagasSuiteXlsx,
   importRagasSuiteXlsx,
+  exportTestSuiteXlsx,
+  importTestSuiteXlsx,
+  exportSuiteTemplate,
   exportRagasResultsXlsx,
   piiScan,
   getPiiConceptScan,

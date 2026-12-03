@@ -3562,6 +3562,12 @@ export default {
           'Eine Anfrage gegen jeden Head des Deployments: die Head-Scores, das Gate-Urteil (Floor / Forbidden tags / Margin) und wer gewinnt. Nutzen Sie es, um eine einzelne Routing-Entscheidung zu prüfen, bevor Sie eine ganze Suite laufen lassen.',
         suiteName:
           'Ein optionaler Anzeigename für die nächste erzeugte Suite. Der Suite-Schlüssel bleibt die Identität; der Name steht in der Tabelle Gespeicherte Suiten.',
+        exportSuite:
+          'Lädt die aktuelle Suite als Arbeitsmappe herunter — Positive ohne Klasse, jede Negative mit Klasse, erwartetem Repo und Grund.',
+        importSuite:
+          'Lädt eine ausgefüllte Arbeitsmappe als NEUE Suite. Zeilen ohne Klasse werden Positive; klassifizierte Zeilen werden Negative-Probes. Der Import ist ungebunden — Runs sind diagnostisch, bis er gebunden wird.',
+        downloadTemplate:
+          'Lädt eine ausfüllbare Excel-Vorlage herunter — ein Read-me-Blatt erklärt jede Spalte und das Klassen-Vokabular neben einer Beispielzeile.',
         runSuite:
           'Bewertet jede Suite-Frage gegen die konkurrierenden Heads. Die Urteilsfelder (Vergleichbarkeit, Übersprünge, Pool-Abdeckung) liegen im Lauf-Datensatz — lesen Sie sie neben der Erfolgsquote. Neuaufbau des Heads oder Tag-Änderungen machen frühere Laufvergleiche ungültig; nach jeder Änderung erneut laufen lassen.',
         counts:
@@ -3831,6 +3837,9 @@ export default {
       suites: {
         loading: 'Suite wird geladen…',
         generate: 'Generate test suite',
+        exportSuite: 'Suite exportieren (.xlsx)',
+        importSuite: 'Suite importieren (.xlsx)',
+        downloadTemplate: 'Vorlage herunterladen',
         generateTip:
           'Das LLM schreibt die Abfragen in 30er-Stapeln pro Klasse — eine große Anfrage (100+) dauert einige Minuten. Die Suite erscheint hier und in den gespeicherten Suiten, sobald sie fertig ist.',
         generating: 'Stapelweise Generierung — große Anfragen dauern einige Minuten…',
@@ -4031,6 +4040,9 @@ export default {
       }
     },
     ragas: {
+      template: {
+        download: 'Vorlage herunterladen'
+      },
       tips: {
         tipGenerate:
           'Das Modell schreibt die Benchmark-Fragen aus dem Inhalt dieses Repositorys — geerdet in den Carrier-Repositories, mit Abstention-Probes für die ausgeschlossenen. Dauert Minuten; der Fortschritt streamt unten.',
@@ -4041,6 +4053,8 @@ export default {
           'Führt jede Frage der geladenen Suite gegen die Retrieval-Pipeline aus und bewertet die Antworten mit dem Judge — Antwortqualität plus Routing-Abstention. Der Lauf landet in der Historie.',
         tipExportSuite:
           'Lädt die Fragen und Referenzen der Suite als Arbeitsmappe herunter — portabel zu einem anderen Deployment oder zur Prüfung.',
+        tipDownloadTemplate:
+          'Lädt eine ausfüllbare Excel-Vorlage für dieses Suite-Format herunter — ein Read-me-Blatt erklärt jede Spalte (inkl. Klasse, erwartetes Repo und Grund) neben einer klar markierten Beispielzeile.',
         tipAddQuestion: 'Fügt Ihre eigene Benchmark-Frage mit erwarteter Antwort und Referenzpassagen der Suite hinzu.',
         tipCancelRun:
           'Stoppt den laufenden Benchmark. Der Teillauf wird als fehlgeschlagen aufgezeichnet — die Historie behält ihn.',

@@ -199,6 +199,59 @@ void main() {
   });
 
   testWidgets(
+    'a row resolved live pins the read to the version the resolver named',
+    (tester) async {
+      // The resolver answers the serving repository AND the bundle it
+      // serves (#1817). Discarding that version would leave the deep-open
+      // unpinned — the read would serve whatever moved past the cited
+      // text with no drift verdict.
+      final fake = FakeConceptBrowserRepository();
+      fake.repoByConcept['svc'] = 'repo-7';
+      fake.bundleVersionByConcept['svc'] = 'v5';
+      fake.pagesByRepo['repo-7'] = page(1, [row('svc')]);
+      fake.cardsByRepo['repo-7'] = {'svc': card('repo-7', 'svc')};
+      final context = await pumpHost(tester, repository: fake);
+
+      await openOkfCitation(context, {
+        'source': 'okf-concept',
+        'document_id': 'svc',
+        'concept_id': 'svc',
+      }, logTag: 'test.citation');
+      await tester.pumpAndSettle();
+
+      final screen = tester.widget<ConceptBrowserScreen>(
+        find.byType(ConceptBrowserScreen),
+      );
+      expect(screen.initialBundleVersion, 'v5');
+    },
+  );
+
+  testWidgets(
+    'the row own version wins over the resolved one (the citation is the truth)',
+    (tester) async {
+      final fake = FakeConceptBrowserRepository();
+      fake.repoByConcept['svc'] = 'repo-7';
+      fake.bundleVersionByConcept['svc'] = 'v9';
+      fake.pagesByRepo['repo-7'] = page(1, [row('svc')]);
+      fake.cardsByRepo['repo-7'] = {'svc': card('repo-7', 'svc')};
+      final context = await pumpHost(tester, repository: fake);
+
+      await openOkfCitation(context, {
+        'source': 'okf-concept',
+        'document_id': 'svc',
+        'concept_id': 'svc',
+        'bundle_version': 'v7',
+      }, logTag: 'test.citation');
+      await tester.pumpAndSettle();
+
+      final screen = tester.widget<ConceptBrowserScreen>(
+        find.byType(ConceptBrowserScreen),
+      );
+      expect(screen.initialBundleVersion, 'v7');
+    },
+  );
+
+  testWidgets(
     'a concept row WITHOUT a repository resolves it live and opens the browser',
     (tester) async {
       // The #2169 defect: chatqna's citation row carried the concept id but

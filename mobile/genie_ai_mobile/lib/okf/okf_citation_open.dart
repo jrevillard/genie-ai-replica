@@ -53,9 +53,16 @@ Future<bool> openOkfCitation(
   if (!isOkfConceptSource(doc)) return false;
   final conceptId = citationConceptId(doc);
   var repoId = citationRepoId(doc);
+  // The pin: the version the CITATION carried. A row that lost its
+  // repository identity is resolved live, and the resolver names the
+  // bundle that repository serves — the row's own version wins (the
+  // citation is the truth; the resolver answers with the CURRENT bundle,
+  // and pinning to it would hide the drift the citation names).
+  var bundleVersion = citationBundleVersion(doc);
   if (repoId == null && conceptId != null) {
+    ResolvedConcept? resolved;
     try {
-      repoId = await _resolveRepo(context, conceptId, repository);
+      resolved = await _resolveRepo(context, conceptId, repository);
     } on ApiException catch (e) {
       if (e.code == 401) {
         // The session is dead app-wide: that is the app's re-auth flow's
@@ -66,8 +73,10 @@ Future<bool> openOkfCitation(
         return true;
       }
       debugPrint('$logTag resolve_failed ${citationLogTag(doc)}');
-      repoId = null;
+      resolved = null;
     }
+    repoId = resolved?.repoId;
+    bundleVersion ??= resolved?.bundleVersion;
     if (repoId == null) {
       debugPrint('$logTag unresolved ${citationLogTag(doc)}');
     }
@@ -83,7 +92,7 @@ Future<bool> openOkfCitation(
   }
   final browseRepoId = repoId;
   final browseConceptId = conceptId;
-  final browseBundleVersion = citationBundleVersion(doc);
+  final browseBundleVersion = bundleVersion;
   debugPrint(
     '$logTag browse repo=$browseRepoId concept=$browseConceptId '
     'bundle=${browseBundleVersion ?? "HEAD"}',
@@ -101,9 +110,10 @@ Future<bool> openOkfCitation(
 }
 
 /// The repository that serves a concept whose citation row lost its
-/// repository identity. Null when the resolution fails for any reason —
-/// the caller then answers the honest notice, never a dead link.
-Future<String?> _resolveRepo(
+/// repository identity, with the bundle it serves. Null when the
+/// resolution fails for any reason — the caller then answers the honest
+/// notice, never a dead link.
+Future<ResolvedConcept?> _resolveRepo(
   BuildContext context,
   String conceptId,
   ConceptBrowserRepository? repository,

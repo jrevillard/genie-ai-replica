@@ -21,8 +21,10 @@ class FakeConceptBrowserRepository implements ConceptBrowserRepository {
   final List<String?> cardPins = [];
 
   // The repository resolution (a citation row that lost its repo identity):
-  // the concept id -> serving repository, and the per-concept throwable.
+  // the concept id -> serving repository, the bundle that repository
+  // serves, and the per-concept throwable.
   final Map<String, String> repoByConcept = {};
+  final Map<String, String> bundleVersionByConcept = {};
   final Map<String, Object> resolveThrows = {};
   int treeCalls = 0;
   int cardCalls = 0;
@@ -71,13 +73,18 @@ class FakeConceptBrowserRepository implements ConceptBrowserRepository {
   }
 
   @override
-  Future<String?> resolveRepo(String conceptId) async {
+  Future<ResolvedConcept?> resolveRepo(String conceptId) async {
     resolveCalls++;
     final throwable = resolveThrows[conceptId];
     if (throwable != null) throw throwable;
     // An unknown concept resolves to nothing — the honest "no visible
     // repository holds it" answer.
-    return repoByConcept[conceptId];
+    final repoId = repoByConcept[conceptId];
+    if (repoId == null) return null;
+    return ResolvedConcept(
+      repoId: repoId,
+      bundleVersion: bundleVersionByConcept[conceptId],
+    );
   }
 }
 

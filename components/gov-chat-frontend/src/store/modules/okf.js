@@ -2779,7 +2779,12 @@ const actions = {
     if (!repoId || !conceptId) return { ok: false, code: 'VALIDATION_ERROR' };
     if (state.browser.repoId !== repoId) return { ok: false, code: 'STALE' };
     commit('browserVisit', conceptId);
-    return dispatch('browserLoadConcept', { repoId, conceptId });
+    // The visit's OWN entry decides the pin (#2326): a fresh free entry
+    // carries none (the reader browsing freely reads the repository as it
+    // is now), and a REPEAT of the current entry — the mutation no-ops
+    // then — keeps the entry's recorded pin, so re-tapping the cited row
+    // does not silently drop the drift verdict.
+    return dispatch('browserLoadConcept', historyEntryLoad(state.browser, conceptId));
   },
 
   /** #1836 — one step BACK through the visited concepts; loads the entry's
@@ -2813,10 +2818,12 @@ const actions = {
  * is the TWO-argument one: the pinned call carries the options object, and
  * a versionless entry never grows a third argument.
  */
-function historyEntryLoad(browser) {
-  const conceptId = browser.selectedConceptId;
+function historyEntryLoad(browser, conceptId) {
+  const id = conceptId || browser.selectedConceptId;
   const bundleVersion = browser.historyBundleVersions?.[browser.historyIndex];
-  return bundleVersion ? { repoId: browser.repoId, conceptId, bundleVersion } : { repoId: browser.repoId, conceptId };
+  return bundleVersion
+    ? { repoId: browser.repoId, conceptId: id, bundleVersion }
+    : { repoId: browser.repoId, conceptId: id };
 }
 
 // Lazy require so the module loads in test environments without the services.

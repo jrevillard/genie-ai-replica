@@ -2437,7 +2437,14 @@ smoke:agent-service:
       fi
       REGISTRY_REF="$CI_REGISTRY_IMAGE/tmp/$IMAGE_NAME:${CANDIDATE_TAG}"
       echo "Smoke-testing the app import chain in $REGISTRY_REF"
-      docker run --rm --entrypoint python "$REGISTRY_REF" -c "import app; print('agent-server app import OK')"
+      # The import chain AND the image's weight: the published image is the
+      # BASE runtime, which does not carry the pydantic-ai runtime's
+      # dependency (the operator ruling of 2026-12-03 — the base image's
+      # weight stays untouched, the dependency lives in the variant's lock).
+      # Docker builds a multi-stage Dockerfile's LAST stage by default, so an
+      # image that carried the dependency would import the app just fine and
+      # this assertion is what names it.
+      docker run --rm --entrypoint python "$REGISTRY_REF" -c "import importlib.util, app; assert importlib.util.find_spec('pydantic_ai') is None, 'the published image carries the pydantic-ai runtime dependency — the VARIANT image was published'; print('agent-server app import OK')"
   rules:
     - *train_skip
     - if: $CI_PIPELINE_SOURCE == "schedule"

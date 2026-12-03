@@ -739,8 +739,9 @@ tracing gates keep their single home; its tool calls are external and come
 back as deferred requests the core's dispatcher measures. The dependency is
 NOT in the base image: it lives in the variant lock
 (`components/agent-service/requirements-pydantic.txt`), and a base image
-asked for that runtime refuses at startup, naming the package it does not
-carry. The exact-version licences are recorded in
+asked for that runtime refuses at the runtime's selection — when the
+orchestrator is assembled, before any run executes — naming the package it
+does not carry. The exact-version licences are recorded in
 [`docs/dependencies/agent-service-dependency-evidence.json`](docs/dependencies/agent-service-dependency-evidence.json)
 and reported by GitLab License Compliance on the scanned lock.
 

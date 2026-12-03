@@ -26,16 +26,23 @@ default; the choice never changes by accident.
 
 The selection is **fail-closed**, in two steps:
 
-- An **unknown name refuses at startup**, naming what was asked and what
-  is served. A typo never boots the service into the default runtime the
-  operator did not choose.
-- A runtime whose **dependency the image does not carry refuses at
-  startup**, naming the package it does not have. The base image does not
-  install the pydantic-ai runtime's dependency (the base image's weight
-  stays untouched), so a base image asked for `pydantic-ai` refuses with a
+- An **unknown name refuses at the orchestrator's assembly**, naming what
+  was asked and what is served. A typo never serves the default runtime
+  the operator did not choose.
+- A runtime whose **dependency the image does not carry refuses too**,
+  naming the package it does not have. The base image does not install
+  the pydantic-ai runtime's dependency (the base image's weight stays
+  untouched), so a base image asked for `pydantic-ai` refuses with a
   message naming `pydantic_ai` — it never half-serves the run on a
   harness it does not have. The deep-agents harness refuses the same way,
   when its driver is built.
+
+**When** the refusal lands is the service's own shape: the orchestrator is
+built lazily, on the first run request (the infra-only surface —
+`/health`, `/ready` — never needs it), so a refusal arrives on that
+request, BEFORE the run executes. It is not a boot-time refusal: the
+service starts, and the runtime it was asked for is refused when the first
+run asks for it.
 
 To serve the pydantic-ai runtime, run an image built from the
 `runtime-pydantic-ai` target — the base runtime plus the runtime's own

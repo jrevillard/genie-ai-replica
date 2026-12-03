@@ -76,9 +76,9 @@ def test_the_pydantic_ai_runtime_selects_from_the_registry():
 
 
 def test_an_unknown_id_refuses_at_assembly_naming_the_served_set():
-    """Fail closed: a typo'd AGENT_RUNTIME_ID must stop the deployment at
-    startup, naming what was asked and what is served — never boot into the
-    default runtime the operator did not choose."""
+    """Fail closed: a typo'd AGENT_RUNTIME_ID must refuse at the assembly,
+    naming what was asked and what is served — never serve the default
+    runtime the operator did not choose."""
     with pytest.raises(ValueError) as refusal:
         runtime_factory_from_env({"AGENT_RUNTIME_ID": "no-such-runtime"})
     assert "no-such-runtime" in str(refusal.value)
@@ -88,9 +88,9 @@ def test_an_unknown_id_refuses_at_assembly_naming_the_served_set():
 def test_a_runtime_whose_dependency_this_image_lacks_refuses_naming_it(monkeypatch):
     """The base image does not install the pydantic-ai runtime's dependency
     (the operator ruling of 2026-12-03: the base image's weight stays
-    untouched). Asked for that runtime, the deployment refuses at startup
-    and NAMES the package it does not carry — the fail-closed contract
-    descends from the runtime id to the dependency."""
+    untouched). Asked for that runtime, the deployment refuses at the
+    selection and NAMES the package it does not carry — the fail-closed
+    contract descends from the runtime id to the dependency."""
     # The package is not installed: Python's own "not importable" signal.
     monkeypatch.setitem(sys.modules, "pydantic_ai", None)
     with pytest.raises(ValueError) as refusal:
@@ -99,10 +99,25 @@ def test_a_runtime_whose_dependency_this_image_lacks_refuses_naming_it(monkeypat
     assert "pydantic-ai" in str(refusal.value)
 
 
+def test_the_pydantic_ai_factory_refuses_an_image_without_the_package(monkeypatch):
+    """The registry's factory refuses on its own too: a DIRECT call of the
+    factory — the path that skips the selection's own dependency check —
+    must not escape as a bare ``ModuleNotFoundError``. The refusal names
+    the knob and the missing package, the same shape the deep-agents
+    factory refuses with."""
+    monkeypatch.delitem(sys.modules, "agent.runtimes.pydantic_ai", raising=False)
+    monkeypatch.setitem(sys.modules, "pydantic_ai", None)
+    with pytest.raises(ValueError) as refusal:
+        RUNTIME_REGISTRY["pydantic-ai"]()
+    assert "AGENT_RUNTIME_ID" in str(refusal.value)
+    assert "pydantic_ai" in str(refusal.value)
+
+
 def test_the_assembly_carries_the_env_chosen_factory(monkeypatch, tmp_path):
     """The real assembly wires AGENT_RUNTIME_ID through: the built
     orchestrator's factory is the registry's product, and an unknown name
-    stops the BOOT (the assembly raises) — never a silent default. The
+    refuses at the ASSEMBLY (the assembly raises) — never a silent default.
+    The
     budget knobs are satisfied the way every assembly test satisfies them;
     the catalog is this test's own tmp file, never the shipped one."""
     catalog = tmp_path / "tool-catalog-runtimes.json"

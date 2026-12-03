@@ -46,8 +46,10 @@ Two things followed from that finding, and they are the two halves of this recor
 
 A related development on `main` (issue #2241) added a licence check of its own — one that
 fails when a licence TYPE is newly introduced, which the deny-list rule cannot express. That
-check is `main`'s business and lands with the vehicle; this record does not retire it, and
-this record's scope is the custom gate this repository's branch still carries.
+check lives on `main` and is NOT part of this vehicle's tree: this branch is based on the
+PRD branch, which predates it, so the merge into `main` keeps `main`'s copy of the check
+untouched. This record does not retire it, and this record's scope is the custom gate this
+repository's branch still carries.
 
 ## Decision
 

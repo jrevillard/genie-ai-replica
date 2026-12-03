@@ -4,10 +4,16 @@
 
 ``AGENT_RUNTIME_ID`` names the driver the orchestrator serves; the name
 resolves through :data:`RUNTIME_REGISTRY` at assembly, so a deployment
-switches harness by configuration and an unknown name REFUSES at startup —
-a typo must never boot the service into the default runtime the operator
-did not choose (the same fail-closed shape the translation backend's
-mandatory mode uses).
+switches harness by configuration and an unknown name REFUSES at that
+assembly — a typo must never serve the default runtime the operator did
+not choose (the same fail-closed shape the translation backend's mandatory
+mode uses).
+
+WHEN that assembly happens is the service's own: the orchestrator is built
+lazily, on the first run request (the infra-only surface — /health,
+/ready — never needs it), so a refusal lands on that request, BEFORE any
+run executes. It is not a boot-time refusal, and nothing here claims it
+is.
 
 The harness drivers live in this package — one module per harness
 (:mod:`agent.runtimes.deep_agents`, :mod:`agent.runtimes.pydantic_ai`) —
@@ -17,17 +23,18 @@ A runtime that needs a THIRD-PARTY dependency declares it in
 :data:`RUNTIME_DEPENDENCIES`. The base image does not install the
 pydantic-ai runtime's dependency — the operator ruling of 2026-12-03 keeps
 the base image's weight untouched — so a base image asked for that runtime
-REFUSES at startup, naming the dependency it does not carry. The
+refuses at the SELECTION, naming the dependency it does not carry. The
 fail-closed contract descends from the runtime id to the dependency: both
 refuse, and each names what it did not get.
 
 The deep-agents harness keeps its OWN refusal shape (its landing's): the
 driver is imported lazily, and an image without the harness packages
-refuses with the missing dependency named when the driver is BUILT. The two
-shapes differ in WHEN they fire — the pydantic-ai check fires when the
-runtime is SELECTED, the deep-agents one when its driver is BUILT — and
-neither fires in a deployment that never selects that harness: the heavy
-imports are paid only by the deployment that asked for them.
+refuses with the missing dependency named when the driver is BUILT — inside
+the run, where the core turns the wiring failure into the run's honest
+error terminal. The two shapes differ in WHEN they fire — the pydantic-ai
+check fires at the selection, the deep-agents one when its driver is
+BUILT — and neither fires in a deployment that never selects that harness:
+the heavy imports are paid only by the deployment that asked for them.
 
 An adapter lands here only with the evidence the port demands (the wire
 contract's byte-identical stream gate, the budget/cancellation hooks, the
@@ -84,11 +91,20 @@ def pydantic_ai_runtime_factory() -> RuntimeDriver:
     The dependency is imported HERE and not at this module's top: the base
     image does not install it, so importing the driver eagerly would be
     what breaks a base image — and the registry must import cleanly on
-    every image.
+    every image. An image without the package gets the refusal naming the
+    knob and the missing dependency, the same shape the deep-agents
+    factory refuses with — a bare ``ModuleNotFoundError`` naming neither
+    is the failure an operator cannot act on.
     """
 
-    from .pydantic_ai import PydanticAiLoop
-
+    try:
+        from .pydantic_ai import PydanticAiLoop
+    except ImportError as missing:
+        raise ValueError(
+            "AGENT_RUNTIME_ID='pydantic-ai' names a runtime this image does not carry "
+            f"(harness dependency missing: {missing}) — the deployment refuses "
+            "to boot into a runtime the operator did not choose"
+        ) from missing
     return PydanticAiLoop()
 
 

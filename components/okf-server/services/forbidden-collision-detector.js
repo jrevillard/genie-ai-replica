@@ -197,7 +197,10 @@ function proposalFor(tag, tagLemmas) {
   for (const word of words) {
     const lem = lemmatize(word);
     if (!tagLemmas.includes(lem)) continue; // non-colliding word stays
-    const variant = NOUN_VARIANTS[lem];
+    // own-property check: a tag literally named 'constructor' must flag
+    // for a human, never inherit Object.prototype.constructor into a
+    // reword suggestion (the security-review round's note, FIXED).
+    const variant = Object.prototype.hasOwnProperty.call(NOUN_VARIANTS, lem) ? NOUN_VARIANTS[lem] : undefined;
     if (variant) swaps.push([word, variant]);
     else missing.push(word);
   }

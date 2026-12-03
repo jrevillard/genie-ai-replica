@@ -166,6 +166,15 @@ describe('detectForbiddenCollisions (#2334 fixture)', () => {
     expect(errCards[0].max_cosine).toBe(null); // nothing measured on the row
   });
 
+  it('a tag literally named constructor flags for a human — never inherits a prototype value', () => {
+    const rows = [
+      { query: 'constructor patterns in the wild', kind: 'positive', under_test_wins_head: true, forbidden_cosine: 0.5 }
+    ];
+    const cards = detectForbiddenCollisions(rows, ['constructor']);
+    expect(cards).toHaveLength(1);
+    expect(cards[0].proposal.kind).toBe('flag');
+  });
+
   it('a tag with no tokens (stopword-only) never mints a card', () => {
     const rows = [{ query: 'the of and', kind: 'positive', under_test_wins_head: true }];
     expect(detectForbiddenCollisions(rows, ['the', 'of-the'])).toEqual([]);

@@ -150,3 +150,33 @@ helpers — the consolidation touches three PRE-EXISTING call sites
 (loadRivalLatestPositives, beginRecommendTagSet, the advisor list); WI-1
 adds steal-matrix queries of the same shape and consolidates the trio
 there.
+
+## Security review record (2026-12-03, post-implementation)
+
+The /security-review on the FULL branch diff (3 commits): **no HIGH or
+MEDIUM findings at ≥0.7 confidence — the diff introduces no new
+vulnerability class.** All five categories clean: bind-parameter-only AQL
+(both new queries), the route carries requireRepoScope('repo_id','read')
+byte-identical to its GET siblings, the getById(authz) pre-flight throws
+the canonical 404, anti-enumeration holds on both run paths, the module is
+pure, no secrets, no injection sinks, no PII in the new log lines.
+
+One below-threshold note was FIXED rather than argued: the
+`NOUN_VARIANTS[lem]` lookup could resolve a prototype-inherited value for
+a tag literally named 'constructor' (garbage in a JSON field, no execution
+sink). Now an own-property check; the tag flags for a human. The RED state
+is proven by evidence: the old lookup resolves 'constructor' to
+`function Object() { [native code] }` (a garbage reword); the guarded
+lookup flags. Detector suite 17/17.
+
+npm audit (okf-server, --omit=dev): 45 PRE-EXISTING advisories (41
+moderate / 3 high / 1 critical — the @opentelemetry/sdk-node chain,
+cross-spawn, xlsx), all in the existing lockfile; this wave adds ZERO new
+dependencies. These belong to the CVE-remediation playbook's monthly loop,
+unchanged by this diff — documented, not silently ignored.
+
+Local build: okf-server rebuilt from the branch (marker + route gated),
+redeployed, smoke #2334 PASS on live data — the venue repo had a run, so
+the detector minted 2 REAL cards (contract shape validated per card:
+forbidden_tag/colliding_queries/negatives_covered/max_cosine/proposal)
+plus both 404s (named missing run, unknown repo).

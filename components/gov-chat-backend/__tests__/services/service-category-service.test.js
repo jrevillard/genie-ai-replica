@@ -5,7 +5,38 @@ require('../setup-env');
 jest.mock('dotenv', () => ({ config: jest.fn() }));
 
 jest.mock('arangojs', () => ({
-  aql: (strings, ...values) => ({ _aql: true, strings, values })
+  // The fake carries the tag's real FRAGMENT contract: a nested aql value
+  // splices its strings and values into the parent (the real arangojs
+  // joins the compiled query the same way — a nested fragment's text is
+  // part of the query, never a bind parameter). Without the splice, a
+  // fragment-carrying query would read back with the fragment's text
+  // MISSING and any pin reading the query's text could not see it.
+  aql: (strings, ...values) => {
+    const parts = [];
+    const flatValues = [];
+    let acc = strings[0];
+    values.forEach((value, i) => {
+      if (value && value._aql) {
+        acc += value.strings[0];
+        for (let j = 0; j < value.values.length; j++) {
+          parts.push(acc);
+          flatValues.push(value.values[j]);
+          acc = value.strings[j + 1];
+        }
+        // No trailing append: for N>=1 the loop's last step already lands
+        // on the tail string, and a value-less fragment's only string was
+        // appended at entry — appending either twice doubles the text.
+      } else if (value === undefined) {
+        acc += strings[i + 1];
+      } else {
+        parts.push(acc);
+        flatValues.push(value);
+        acc = strings[i + 1];
+      }
+    });
+    parts.push(acc);
+    return { _aql: true, strings: parts, values: flatValues };
+  }
 }));
 
 jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });

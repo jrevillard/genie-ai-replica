@@ -91,23 +91,7 @@ class AgentLoop:
         messages.extend(inputs.turns)
         messages.append({"role": "user", "content": inputs.question})
         while True:
-            # The budget checks precede the span: a refused dispatch
-            # (step, token or fleet model-call budget spent) opens no
-            # span — the model_call span covers DISPATCHED calls only.
-            inputs.monitor.begin_step()
-            inputs.token.raise_if_cancelled()
-            inputs.monitor.check_tokens()
-            inputs.monitor.take_model_call()
-            with tracing.with_span("agent.model_call", attributes={"step": inputs.monitor.steps}) as model_span:
-                # The token bound rides the request, capped by the core's
-                # bounded client — the runtime never passes it, so it cannot
-                # forget it.
-                turn = await run_cancellable(
-                    inputs.token,
-                    inputs.model.complete(list(messages), inputs.tools),
-                )
-                self._model_span_counters(model_span, turn)
-            inputs.monitor.record_usage(turn.prompt_tokens, turn.completion_tokens)
+            turn = await self._gated_model_turn(inputs, list(messages), inputs.tools)
             if turn.tool_calls:
                 messages.append(self._assistant_tool_call_message(turn))
                 for request in turn.tool_calls:
@@ -141,6 +125,30 @@ class AgentLoop:
             span.set_attribute("prompt_tokens", turn.prompt_tokens)
         if turn.completion_tokens is not None:
             span.set_attribute("completion_tokens", turn.completion_tokens)
+
+    @staticmethod
+    async def _gated_model_turn(inputs: RunInputs, messages, tools) -> ModelTurn:
+        """One budget-gated, spanned model call — the ONE home for the
+        gate block, the bounded client's invocation and the usage record.
+        The reference loop's while-site and every harness driver call
+        this: a gate added here applies to every runtime the seam
+        serves, and none of them can reorder or skip it.
+        """
+        # The budget checks precede the span: a refused dispatch
+        # (step, token or fleet model-call budget spent) opens no
+        # span — the model_call span covers DISPATCHED calls only.
+        inputs.monitor.begin_step()
+        inputs.token.raise_if_cancelled()
+        inputs.monitor.check_tokens()
+        inputs.monitor.take_model_call()
+        with tracing.with_span("agent.model_call", attributes={"step": inputs.monitor.steps}) as model_span:
+            # The token bound rides the request, capped by the core's
+            # bounded client — the runtime never passes it, so it cannot
+            # forget it.
+            turn = await run_cancellable(inputs.token, inputs.model.complete(messages, tools))
+            AgentLoop._model_span_counters(model_span, turn)
+        inputs.monitor.record_usage(turn.prompt_tokens, turn.completion_tokens)
+        return turn
 
     # -- the model turn ------------------------------------------------------
 

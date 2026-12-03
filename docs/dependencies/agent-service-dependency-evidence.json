@@ -137,6 +137,19 @@
       }
     },
     {
+      "name": "deepagents",
+      "version": "0.7.44",
+      "license": "MIT",
+      "license_source": "pypi:license_expression (https://pypi.org/pypi/deepagents/0.7.44/json)",
+      "verified": true,
+      "status": "beta (0.7.44)",
+      "risk_acceptance": "Accepted (2026-12-03): the deep-agents runtime adoption lands on the exact pin measured by the S7 spike (create_deep_agent, the middleware stack, the interrupt surface); the 0.x line is upstream's standing convention for the package, not a pre-release of a specific fix. The DIRECT pin gates the API this driver codes against; the transitive window (langchain-core >=1.8.5,<2.0.0 and siblings) is audited when the harness tree pin lands (the follow-up shared with the pydantic-ai adoption). The prompt-assembly deprecation noted upstream (removed in 1.0.0) is read and unaffected by this pin's usage. Revisit at the 1.0 line.",
+      "defaults": {
+        "telemetry": "none by default - the package performs no telemetry of its own; langchain-core's optional LangSmith tracing stays off unless LANGCHAIN_TRACING_V2 is set (the deployment sets no LangSmith env)",
+        "cloud_export": "none by default - all execution is in-process (subagents launch in-process, the filesystem backend is the caller's); no external service is contacted unless LangSmith tracing env vars are set"
+      }
+    },
+    {
       "name": "deprecated",
       "version": "1.3.1",
       "license": "MIT",

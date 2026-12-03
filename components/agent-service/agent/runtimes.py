@@ -36,8 +36,30 @@ from .runtime import RuntimeDriver
 
 DEFAULT_RUNTIME_ID = "custom-minimal-loop"
 
+DEEP_AGENTS_RUNTIME_ID = "deep-agents"
+
+
+def deep_agents_runtime_factory() -> RuntimeDriver:
+    """The deep-agents driver, imported lazily: its langchain/deep-agents
+    imports are heavy and optional — an environment that never selects
+    this id never pays for them. One that selects it on an image without
+    the package gets the refusal naming the knob and the missing
+    dependency — a transitive ``ModuleNotFoundError`` naming neither is
+    the failure an operator cannot act on."""
+    try:
+        from .deep_agents_driver import DeepAgentsLoop
+    except ImportError as missing:
+        raise ValueError(
+            "AGENT_RUNTIME_ID='deep-agents' names a runtime this image does not carry "
+            f"(harness dependency missing: {missing}) — the deployment refuses "
+            "to boot into a runtime the operator did not choose"
+        ) from missing
+    return DeepAgentsLoop()
+
+
 RUNTIME_REGISTRY: dict[str, Callable[[], RuntimeDriver]] = {
     DEFAULT_RUNTIME_ID: default_runtime_factory,
+    DEEP_AGENTS_RUNTIME_ID: deep_agents_runtime_factory,
 }
 
 

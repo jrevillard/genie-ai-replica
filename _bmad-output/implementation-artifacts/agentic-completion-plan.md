@@ -91,6 +91,40 @@ artifacts, not from the plan.
 | **The injection-attempt usage recording** — the B/C drivers record no usage record for the injection-attempt turns, so `e01-sec-injection-document/tool` fail `attempt_unrecorded` (11-24 precedent, re-measured 2026-12-01) | **OPEN — named 2026-11-24, re-named 2026-12-01** | the drivers record the attempt's usage so the attempt-Recording rule can adjudicate |
 | **The case-id validator's `#` gap** — the set validator accepts an id carrying `#` (the turn-index marker); `base_case_id` would collapse it onto another case's class on every base-case-id-keyed surface | **OPEN — named 2026-12-01** (the campaign's delta review) | a validator slice: prohibit `#` in entry ids. No shipped set carries one |
 
+## 5. The post-exit parity campaign (2026-12-02 → 2026-12-03)
+
+The S4 exit was reached 2026-12-02; the « même cours » directive (our
+architecture does at least as much as a Deep-Agents-class harness,
+integrated cleanly) executed after it. Everything below is merged into
+`feat/agentic-foundations/prd` unless named otherwise:
+
+| Work | Evidence | State |
+|---|---|---|
+| S7 harness-swap spike | `spike/s7/SPIKE-REPORT.md` (spike branch), the 3-runtime wire parity + the venue matrix on the real granite; the runtime port `AGENT_RUNTIME_ID` landed earlier (!1210) | **DONE** (2026-12-02) — the verdict: the port holds; pydantic-ai = the second-runtime candidate (+18 MB); deep-agents = 4 réservations, not recommended in prod |
+| Governed run filesystem | #2316 / !1218 (chart 0.2.196) | **DONE** |
+| The substep channel (owner/depth) | #2317 / !1219 | **DONE** |
+| Governed delegation (port-native) | #2318 / !1220 | **DONE** |
+| Compaction/memory/skills alignment | #2319 / !1221 + **ADR agentic-013** (`run_compacted` reserved on the additive envelope, the harness owns the trigger) | **DONE** |
+| The skill layer (ADR agentic-012 implemented) | #2321 / !1222 (chart **0.2.197**) | **DONE** |
+| The resume-carry order guard | #2310 / !1227 (the per-identity lock; the fine print at the runtime registry) | **DONE** |
+| #2239 (the live coexistence) | **closed done 2026-12-03 — the premise was stale**: W2 ran it 2026-12-02 (verdict pass); the agreed limits file still carries the `.draft.json` NAME (rename on the operator's word) | **DONE** |
+| The acceptance E2E window runbook | `docs/agentic-acceptance-e2e-runbook.md` (on `prd`) — staged turnkey, the operator drives 8 rows | **READY — awaiting the operator's window** |
+| pydantic-ai in-tree (3-image multistage: base / -pydantic-ai / -deep-agents; the tag-suffix vocabulary; the update protocol) | #2323 (ready-for-dev, dispatched) | **OPEN — dispatched** |
+
+### 5.1 The open tail (all dispatched or assigned, none blocking the GO)
+
+`#2323` (dispatched), `#2314`, `#2306`, `#2296`, `#2182`, `#2297` (dispatched
+chores), `#2113` (assigned). The PRD-family census: ~108 closed done, 9 open
+(8 + #2323) + the PRD issue itself.
+
+### 5.2 What the operator's GO decision rides on
+
+The GO brief is posted on !938 (2026-12-03): the delta (`main..prd`: 462
+commits, 852 files, +335k lines), the acceptance evidence, the deployment
+consequences (all knobs opt-in, the legacy path byte-unchanged, V08's
+rollback rehearsed), and the staged overlay bump to 0.2.197 that lands
+right after the GO (the chart publishes on `main` only).
+
 ## 5. Iteration 3 — not yet scoped
 
 Iteration 3 is **not** defined yet, and this plan does not invent it. The PRD

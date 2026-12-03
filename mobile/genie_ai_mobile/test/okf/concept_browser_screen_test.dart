@@ -782,5 +782,36 @@ void main() {
         findsNothing,
       );
     });
+
+    testWidgets('the banner wears the warning token, not a literal', (
+      tester,
+    ) async {
+      // The house rule (visual fidelity): assert the RESOLVED token, not a
+      // copied hex — a palette change must move the banner with it, and a
+      // banner demoted to the informational colour must fail here.
+      fake.pagesByRepo['repo-a'] = page(1, [row('svc')]);
+      fake.cardsByRepo['repo-a'] = {
+        'svc': card(
+          'repo-a',
+          'svc',
+          mismatch: ConceptCardBundleVersionMismatch(
+            requested: 'v7',
+            served: 'v9',
+          ),
+        ),
+      };
+      await pumpBrowser(
+        tester,
+        initialConceptId: 'svc',
+        initialBundleVersion: 'v7',
+      );
+      final banner = find.byKey(const ValueKey('okf-browser-version-drift'));
+      expect(banner, findsOneWidget);
+      final text = tester.widget<Text>(find.descendant(
+        of: banner,
+        matching: find.byType(Text),
+      ));
+      expect(text.style?.color, ThemeManager().tokens.warning);
+    });
   });
 }

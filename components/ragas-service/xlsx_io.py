@@ -283,15 +283,29 @@ def write_suite_workbook(name: str, entries: list[dict]) -> bytes:
 
 def write_template_workbook() -> bytes:
     """The fill-in template both Testing Lab tabs offer for download:
-    a ``Read me`` sheet documenting every column and the class vocabulary,
-    plus ``Test Dataset`` with the styled header and ONE clearly-marked
-    example row (id ``EXAMPLE`` passes the reader's new-N spine through
-    unchanged). The example row imports as a single valid entry, so an
-    un-edited template round-trips instead of erroring."""
+    Test Dataset (sheet 1, ACTIVE on open) — the SAME sheet the export
+    opens on, styled header and ONE clearly-marked example row (id
+    "EXAMPLE" passes the reader’s new-N spine through unchanged) — plus a
+    "Read me" sheet (tab 2) documenting every column and the class
+    vocabulary. David, 2026-12-03: the template’s purpose is
+    fill-and-import, so the workbook must open on the grid itself. The
+    example row imports as a single valid entry, so an un-edited template
+    round-trips instead of erroring."""
     wb = Workbook()
 
-    readme = wb.active
-    readme.title = "Read me"
+    # David (2026-12-03): the template OPENS on the fillable grid — the
+    # SAME sheet the export opens on, so the two are visibly one format —
+    # with the documentation one click away. Read me is sheet 2.
+    ws = wb.active
+    ws.title = SUITE_SHEET
+    ws.append(SUITE_HEADERS)
+    _append_text_safe(ws, _TEMPLATE_EXAMPLE_ROW)
+    _style_header(ws, 1, len(SUITE_HEADERS))
+    for c, w in ((1, 10), (2, 22), (3, 60), (4, 40), (5, 60), (6, 30), (7, 14), (8, 18), (9, 40)):
+        ws.column_dimensions[get_column_letter(c)].width = w
+    ws.sheet_properties.tabColor = "1F6FEB"
+
+    readme = wb.create_sheet("Read me")
     readme.append(["Column", "What to put here"])
     for name, help_text in _TEMPLATE_README + [("Class vocabulary", "")] + _TEMPLATE_CLASS_HELP:
         _append_text_safe(readme, [name, help_text])
@@ -299,12 +313,6 @@ def write_template_workbook() -> bytes:
     readme.column_dimensions["B"].width = 110
     _style_header(readme, 1, 2)
 
-    ws = wb.create_sheet(SUITE_SHEET)
-    ws.append(SUITE_HEADERS)
-    _append_text_safe(ws, _TEMPLATE_EXAMPLE_ROW)
-    _style_header(ws, 1, len(SUITE_HEADERS))
-    for c, w in ((1, 10), (2, 22), (3, 60), (4, 40), (5, 60), (6, 30), (7, 14), (8, 18), (9, 40)):
-        ws.column_dimensions[get_column_letter(c)].width = w
     ws.sheet_properties.tabColor = "1F6FEB"
 
     buf = io.BytesIO()

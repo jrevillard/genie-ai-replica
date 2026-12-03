@@ -367,7 +367,10 @@ def test_reader_carries_physical_sheet_rows():
 def test_template_carries_readme_and_example():
     data = xlsx_io.write_template_workbook()
     wb = load_workbook(io.BytesIO(data))
-    assert wb.sheetnames == ["Read me", "Test Dataset"]
+    # David (2026-12-03): the template OPENS on the fillable grid — the SAME
+    # sheet the export opens on — with the documentation one click away.
+    assert wb.sheetnames == ["Test Dataset", "Read me"]
+    assert wb.active.title == "Test Dataset"
     # the Read me documents every column and the full class vocabulary
     text = " ".join(str(v) for row in wb["Read me"].iter_rows(values_only=True) for v in row if v)
     for col in ("id", "difficulty", "query", "answer", "passages", "source", "class", "expected_repo", "reason"):

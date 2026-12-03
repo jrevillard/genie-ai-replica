@@ -16,6 +16,14 @@ from conftest import REPO_ROOT, peer_missing
 from measurement.s05_pipeline_comparison import REPO_ROOT as S05_REPO_ROOT
 from repo_layout import discover_repo_root
 
+# The shipped-layout guard BOTH root tripwires read: a component-only
+# checkout has no discovered root, and the tripwires that assert one skip
+# (the unguarded tests pin the discovery's None behavior).
+_skips_without_repo_root = pytest.mark.skipif(
+    peer_missing(REPO_ROOT),
+    reason="this checkout IS component-only: no repository root to discover (the shipped-layout tripwires need one)",
+)
+
 
 def test_the_discovery_walks_up_to_the_layout_marker(tmp_path):
     """The repository root is the ancestor whose ``components/agent-service``
@@ -46,10 +54,7 @@ def test_the_peer_predicate_reads_the_discovered_peers(tmp_path):
     assert peer_missing(present) is False
 
 
-@pytest.mark.skipif(
-    peer_missing(REPO_ROOT),
-    reason="this checkout IS component-only: no repository root to discover (the other two tests pin that)",
-)
+@_skips_without_repo_root
 def test_this_suite_discovers_the_repository_root():
     """In the shipped layout the discovered root IS the repository root —
     the ancestor carrying the marker this checkout lives under."""
@@ -57,10 +62,7 @@ def test_this_suite_discovers_the_repository_root():
     assert (REPO_ROOT / "components" / "agent-service").is_dir()
 
 
-@pytest.mark.skipif(
-    peer_missing(REPO_ROOT),
-    reason="this checkout IS component-only: no repository root to discover (the shipped-layout tripwire needs one)",
-)
+@_skips_without_repo_root
 def test_the_s05_measurement_harness_discovers_the_repository_root():
     """The measurement harness resolves the SAME root through the SAME rule:
     in the shipped layout its module-level ``REPO_ROOT`` is not None. A

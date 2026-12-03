@@ -19,14 +19,14 @@ for entry in (str(SERVICE_ROOT), str(SERVICE_ROOT / "tests")):
 
 import deep_agents_driver  # noqa: E402
 import pydantic_ai_driver  # noqa: E402
+from conftest import AgentFakePort, ScriptedLoopModel, _governed_loop  # noqa: E402
+
 from agent.delegation import DelegatedSubAgent, DelegationToolSource  # noqa: E402
+from agent.loop import AgentLoop  # noqa: E402
 from agent.registry import ToolRegistry  # noqa: E402
 from agent.sources import RunFilesystemToolSource  # noqa: E402
 from capabilities.contract import AuthorizedRepo, OperationBudget  # noqa: E402
 from capabilities.model import ModelTurn, ToolCallRequest  # noqa: E402
-from conftest import AgentFakePort, ScriptedLoopModel, _governed_loop  # noqa: E402
-
-from agent.loop import AgentLoop  # noqa: E402
 
 BUDGET = OperationBudget(timeout_ms=20000, max_results=5, max_result_bytes=262144)
 AUTHORIZED_REPOS = (AuthorizedRepo(repo_id="r-1", graph_name="G"),)

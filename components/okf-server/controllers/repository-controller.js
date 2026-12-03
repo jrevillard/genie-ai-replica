@@ -2897,6 +2897,52 @@ async function importRagasSuiteXlsx(req, res, next) {
   }
 }
 
+// #2322 — the Suites-tab xlsx mirrors the RAGAS siblings byte-for-byte.
+async function exportTestSuiteXlsx(req, res, next) {
+  try {
+    const { body, filename } = await headSuiteService.exportSuiteXlsx(req.params.repo_id, req.params.suite_key, {
+      authz: authzForService(req)
+    });
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.status(200).send(body);
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function importTestSuiteXlsx(req, res, next) {
+  try {
+    const bytes = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || []);
+    if (!bytes.length) {
+      const err = new Error('empty upload — expected the suite xlsx as the request body');
+      err.code = 'VALIDATION_ERROR';
+      err.status = 400;
+      return next(err);
+    }
+    const out = await headSuiteService.importSuiteXlsx(req.params.repo_id, bytes, {
+      authz: authzForService(req),
+      actor: actorFrom(req)
+    });
+    res.status(201).json(out);
+  } catch (err) {
+    next(err);
+  }
+}
+
+// ONE template for BOTH tabs — the fill-in workbook is the shared layout's
+// own documentation; two routes, one implementation.
+async function exportSuiteTemplate(req, res, next) {
+  try {
+    const { body, filename } = await ragasSuiteService.exportSuiteTemplate();
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.status(200).send(body);
+  } catch (err) {
+    next(err);
+  }
+}
+
 async function exportRagasResultsXlsx(req, res, next) {
   try {
     const { body, filename } = await ragasSuiteService.exportResultsXlsx(req.params.repo_id, req.body || {});
@@ -2961,6 +3007,9 @@ module.exports = {
   probeRagasEntry,
   exportRagasSuiteXlsx,
   importRagasSuiteXlsx,
+  exportTestSuiteXlsx,
+  importTestSuiteXlsx,
+  exportSuiteTemplate,
   exportRagasResultsXlsx,
   piiScan,
   getPiiConceptScan,

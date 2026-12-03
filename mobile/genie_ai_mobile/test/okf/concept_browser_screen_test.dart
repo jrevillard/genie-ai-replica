@@ -807,10 +807,9 @@ void main() {
       );
       final banner = find.byKey(const ValueKey('okf-browser-version-drift'));
       expect(banner, findsOneWidget);
-      final text = tester.widget<Text>(find.descendant(
-        of: banner,
-        matching: find.byType(Text),
-      ));
+      final text = tester.widget<Text>(
+        find.descendant(of: banner, matching: find.byType(Text)),
+      );
       expect(text.style?.color, ThemeManager().tokens.warning);
     });
   });

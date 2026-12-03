@@ -139,10 +139,22 @@ _TEMPLATE_README: list[tuple[str, str]] = [
     ("difficulty", "Optional free text (e.g. easy, single_hop_specific, off_domain)."),
     ("query", "REQUIRED. The question - one row per query. Rows without a query are skipped on import."),
     ("answer", "Optional reference answer, used for answer relevancy scoring."),
-    ("passages", "Optional reference passages: separate multiple passages with a blank line (or the @@@@@ sentinel). Type N/A to mark an out-of-scope entry."),
+    (
+        "passages",
+        "Optional reference passages: separate multiple passages with a blank line (or the @@@@@ sentinel). "
+        "Type N/A to mark an out-of-scope entry.",
+    ),
     ("source", "Optional source document path or id."),
-    ("class", "Leave BLANK for a RAGAS benchmark entry. For routing probes (Suites & analytics tab) one of: forbidden, confusable, off-domain, meta, near-miss, abstention."),
-    ("expected_repo", "Routing target. REQUIRED for abstention rows (the repo the query must NOT be answered from); optional for confusable."),
+    (
+        "class",
+        "Leave BLANK for a RAGAS benchmark entry. For routing probes (Suites & analytics tab) one of: "
+        "forbidden, confusable, off-domain, meta, near-miss, abstention.",
+    ),
+    (
+        "expected_repo",
+        "Routing target. REQUIRED for abstention rows (the repo the query must NOT be answered from); "
+        "optional for confusable.",
+    ),
     ("reason", "Optional. Why this probe exists - shown to curators."),
 ]
 
@@ -152,7 +164,10 @@ _TEMPLATE_CLASS_HELP: list[tuple[str, str]] = [
     ("off-domain", "A query clearly outside every served repository."),
     ("meta", "A question about the assistant or the system, not the corpus."),
     ("near-miss", "A query on an adjacent topic this repo must not claim."),
-    ("abstention", "Answerable only from an EXCLUDED repository - the under-test must abstain. expected_repo is required."),
+    (
+        "abstention",
+        "Answerable only from an EXCLUDED repository - the under-test must abstain. expected_repo is required.",
+    ),
 ]
 
 _TEMPLATE_EXAMPLE_ROW = [

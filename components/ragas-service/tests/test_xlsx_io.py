@@ -147,7 +147,9 @@ def test_results_workbook_headers_are_his_verbatim():
     # row 1: config block; row 2: header; row 3: data (his 2-row preamble)
     assert run.cell(row=1, column=1).value == "params"
     assert run.cell(row=1, column=4).value == "note"
-    header = [run.cell(row=2, column=c).value for c in range(1, len(xlsx_io.SUITE_HEADERS_BASE) + len(xlsx_io.NEW_COLS) + 1)]
+    header = [
+        run.cell(row=2, column=c).value for c in range(1, len(xlsx_io.SUITE_HEADERS_BASE) + len(xlsx_io.NEW_COLS) + 1)
+    ]
     assert header == xlsx_io.SUITE_HEADERS_BASE + xlsx_io.NEW_COLS
     comp = [c.value for c in wb["Compare"][1]]
     assert comp == xlsx_io.COMPARE_HEADERS

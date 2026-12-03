@@ -24,7 +24,7 @@
 //     Mechanical attribution (the failure-attribution matrix) + ONE guarded
 //     LLM advice call that may propose knob, repository (tags via the
 //     existing guardrail, concept-content curation), and prompt changes.
-//   exportSuiteXlsx / importSuiteXlsx / exportResultsXlsx
+//   exportSuiteXlsx / importSuiteXlsx / exportResultsXlsx / exportSuiteTemplate
 //     Byte passthroughs of the sidecar's xlsx endpoints (his formats).
 //
 // The run NEVER calls chatqna over HTTP (the Lab's philosophy — see
@@ -5326,6 +5326,14 @@ async function exportSuiteXlsx(repoId, suiteKey) {
   };
 }
 
+async function exportSuiteTemplate() {
+  const resp = await sidecar('/xlsx/template', { json: {} });
+  return {
+    body: Buffer.from(await resp.arrayBuffer()),
+    filename: 'suite-template.xlsx'
+  };
+}
+
 async function importSuiteXlsx(repoId, bytes, opts = {}) {
   return withSpan('okf.ragas.import_suite', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
@@ -5335,6 +5343,27 @@ async function importSuiteXlsx(repoId, bytes, opts = {}) {
     if (!entries.length) {
       const err = new Error('no entries found in the workbook');
       err.code = 'VALIDATION_ERROR';
+      err.status = 400;
+      throw err;
+    }
+    // #2322 — the shared xlsx layout carries the Suites tab's routing columns.
+    // A class-bearing file on the RAGAS tab would silently reclassify negative
+    // probes as positive benchmark entries (the silent-loss anti-goal), so it
+    // REJECTS with guidance instead; the all-blank payload imports unchanged
+    // with the three reader fields stripped (the RAGAS suite-doc shape is
+    // pinned — the new fields never spread into it).
+    const firstClassified = entries.findIndex(
+      (e) =>
+        (e.cls && String(e.cls).trim()) ||
+        (e.expected_repo && String(e.expected_repo).trim()) ||
+        (e.reason && String(e.reason).trim())
+    );
+    if (firstClassified !== -1) {
+      const e = entries[firstClassified];
+      const err = new Error(
+        `this file carries routing columns (row ${firstClassified + 1}: class=${e.cls || '(blank)'}, expected_repo=${e.expected_repo || '(blank)'}) — import it on the Suites & analytics tab; the RAGAS benchmarks tab imports benchmark entries only`
+      );
+      err.code = 'SUITE_HAS_CLASSES';
       err.status = 400;
       throw err;
     }
@@ -5355,7 +5384,16 @@ async function importSuiteXlsx(repoId, bytes, opts = {}) {
         repos: [{ id: repoId, name: repo.name }],
         dimensions: { testset_size: entries.length, source: 'xlsx-import' },
         metrics_config: [...DEFAULT_METRICS],
-        entries: entries.map((e) => ({ ...e, source: 'manual' })),
+        entries: entries.map((e) => ({
+          id: e.id,
+          query: e.query,
+          reference_answer: e.reference_answer,
+          reference_passages: e.reference_passages,
+          source_doc: e.source_doc,
+          difficulty: e.difficulty,
+          oos: e.oos,
+          source: 'manual'
+        })),
         import_meta: { skipped_no_query: parsed.n_skipped_no_query || 0 }
       }
     };
@@ -5577,6 +5615,7 @@ module.exports = {
   getExplainFailures,
   probeEntry,
   exportSuiteXlsx,
+  exportSuiteTemplate,
   importSuiteXlsx,
   exportResultsXlsx,
   sweepInterruptedRuns,

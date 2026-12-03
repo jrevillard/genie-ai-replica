@@ -17,6 +17,8 @@ import pytest
 from fastapi.testclient import TestClient
 from openpyxl import Workbook
 
+import xlsx_io
+
 import app as app_module
 
 
@@ -470,3 +472,16 @@ def test_phase_tracker_keeps_working_for_plain_phase_calls():
         assert app_module.JOBS["t-plain"]["progress"]["done"] == 7
     finally:
         app_module.JOBS.pop("t-plain", None)
+
+
+def test_template_endpoint_serves_the_template(client):
+    r = client.post("/xlsx/template", headers=_auth())
+    assert r.status_code == 200
+    assert "suite-template.xlsx" in r.headers["content-disposition"]
+    parsed = xlsx_io.read_suite_workbook(r.content)
+    assert len(parsed["entries"]) == 1
+    assert parsed["entries"][0]["id"] == "EXAMPLE"
+    # no auth -> fail-closed, same as the other xlsx endpoints (this
+    # sidecar answers 503 RAGAS_UNCONFIGURED, not 401)
+    r2 = client.post("/xlsx/template")
+    assert r2.status_code in (401, 403, 503)

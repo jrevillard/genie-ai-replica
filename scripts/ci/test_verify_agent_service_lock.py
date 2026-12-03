@@ -39,17 +39,20 @@ def _write(path: Path, lines) -> Path:
     return path
 
 
-def _component(tmp_path, *, base, variant, compile_input, extra_version="2.78.0"):
+def _component(tmp_path, *, base, variant, compile_input, extra_version="2.78.0", extra=True):
     """A temp component directory with the four files the checker reads."""
     service = tmp_path / "components" / "agent-service"
     service.mkdir(parents=True)
     _write(service / "requirements.txt", base)
     _write(service / "requirements-pydantic.txt", variant)
     _write(service / "requirements-pydantic.in", compile_input)
-    _write(
-        service / "pyproject.toml",
-        ["[project.optional-dependencies]", f'runtime-pydantic-ai = ["{RUNTIME_DISTRIBUTION}=={extra_version}"]'],
-    )
+    if extra:
+        _write(
+            service / "pyproject.toml",
+            ["[project.optional-dependencies]", f'runtime-pydantic-ai = ["{RUNTIME_DISTRIBUTION}=={extra_version}"]'],
+        )
+    else:
+        _write(service / "pyproject.toml", ["[project]", 'name = "genie-ai-agent-service"'])
     return service
 
 
@@ -169,6 +172,42 @@ def test_a_missing_input_file_is_reported_not_skipped(tmp_path, capsys):
     code, out = _run_raw(service, capsys)
     assert code == 1
     assert "is missing" in out
+
+
+def test_a_compile_input_with_no_runtime_pin_fails(tmp_path, capsys):
+    """Check 4's other half: a compile input that carries no
+    pydantic-ai-slim pin at all is a failure naming the missing pin — the
+    compile would resolve nothing for the runtime and the lock would
+    silently lose it."""
+    service = _component(
+        tmp_path,
+        base=_base_tree(),
+        variant=_variant_tree(),
+        compile_input=["-r requirements.txt"],
+    )
+    code, problems = _run(service, capsys)
+    assert code == 1
+    assert any(f"the compile input declares no {RUNTIME_DISTRIBUTION} pin" in problem for problem in problems)
+
+
+def test_a_pyproject_without_the_extra_fails(tmp_path, capsys):
+    """Check 4's fourth branch: a pyproject with no
+    ``[runtime-pydantic-ai]`` extra is a failure naming the missing
+    declaration — the local ``pip install -e ".[...]"`` path would have
+    nothing to install."""
+    service = _component(
+        tmp_path,
+        base=_base_tree(),
+        variant=_variant_tree(),
+        compile_input=_compile_input(),
+        extra=False,
+    )
+    code, problems = _run(service, capsys)
+    assert code == 1
+    assert any(
+        f"pyproject.toml declares no [runtime-pydantic-ai] extra pinning {RUNTIME_DISTRIBUTION}" in problem
+        for problem in problems
+    )
 
 
 def test_a_marker_bearing_pin_still_enters_the_compared_maps(tmp_path, capsys):

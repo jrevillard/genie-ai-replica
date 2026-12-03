@@ -6302,7 +6302,7 @@ verify:agent-service-lock:
   variables:
     UV_VERSION: "0.13.10"
   before_script:
-    - pip install --no-cache-dir "uv==${UV_VERSION}"
+    - pip install --no-cache-dir "uv==${UV_VERSION}" "pytest==${PYTEST_VERSION}"
   script:
     # Every path is ABSOLUTE (CI_PROJECT_DIR): the script lines share one
     # shell, so a relative path resolves from wherever the previous line left

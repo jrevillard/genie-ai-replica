@@ -173,7 +173,7 @@ def _to_core_message(message: ModelMessage, registered: set[str]) -> dict:
         return {"role": "assistant", "content": "\n".join(str(c) for c in texts)}
     if user_texts:
         return {"role": "user", "content": "\n".join(str(c) for c in user_texts)}
-    raise ValueError(f"untranslatable pydantic-ai message: {message!r}")
+    raise _ModelProtocolAnomaly(f"untranslatable pydantic-ai message: {message!r}")
 
 
 def _core_tool_definitions(parameters: ModelRequestParameters) -> tuple[dict, ...]:

@@ -19,6 +19,17 @@ is already delivered.
 
 Both paths fail soft: the store's absence or outage degrades to no memory,
 and a cancellation propagates untouched.
+
+The harness mapping (what a harness-class runtime's surfaces resolve to
+here): a harness's "persistent notes" — what its memory middleware keeps
+across runs — resolves to THIS store, not to the run filesystem: the notes
+tier that survives the run is user-scoped, scope-filtered, taint-scanned
+and bounded (ADR agentic-011's trust split), and the run filesystem
+(``RunFilesystemToolSource``) is the run-scoped scratch tier that dies with
+the run. The write leg stays the service's own extraction, never the model
+freehand: a harness that wants agent-authored notes persisted mid-run needs
+a catalogued memory-write tool — a contract change under ADR agentic-011's
+trust model, not a fork of this module.
 """
 
 import asyncio

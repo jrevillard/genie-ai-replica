@@ -16,10 +16,13 @@ from conftest import ScriptedLoopModel, run_budget
 
 from agent.budget import RunBudgetMonitor
 from agent.cancellation import CancellationToken
+import pytest
+
 from agent.delegation import DelegatedSubAgent, DelegationToolSource
+from agent.sources import RunFilesystemToolSource
 from agent.events import EventEmitter
 from agent.loop import AgentLoop
-from agent.registry import ToolRegistry
+from agent.registry import ApprovalRequired, ToolRegistry
 from capabilities.contract import CallerContext, OperationBudget
 from capabilities.model import ModelTurn, ToolCallRequest
 
@@ -27,6 +30,12 @@ BUDGET = OperationBudget(timeout_ms=20000, max_results=5, max_result_bytes=26214
 CONTEXT = CallerContext(user_id="u", authorized_graph_names=("G",))
 QUESTION = "delegate this"
 _WORKER = DelegatedSubAgent(name="worker", description="does the delegated work", allowed_tools=("runfs_read",))
+
+
+async def _write_executor(arguments):
+    """The write executor the pause tests register — async, the dispatcher
+    awaits its executors."""
+    return {"written": arguments.get("path")}
 
 
 def _fs_registry():
@@ -187,3 +196,151 @@ def test_a_tool_outside_the_childs_declaration_is_refused():
     pairs = {definition.name: executor for definition, executor in source.tools(CONTEXT, None)}
     result = asyncio.run(pairs["delegate_worker"]({"task": "delete the notes"}))
     assert result.get("outcome") == "error" or "error" in result
+
+
+def test_a_child_write_pauses_the_parent_with_the_real_record():
+    """A governed write INSIDE the child pauses the PARENT run with the
+    real record: the pending call is the child's write (name, arguments
+    as written) — the operator approves the write itself, not the
+    delegation wrapper around it. The resume path then rebuilds the
+    parent registry without that fact, the scoped child inherits it, and
+    the second delegation completes — no pause loop."""
+    from agent.registry import ApprovalRequired
+
+    # The deployment's declaration: the write carries the approval fact
+    # on the PARENT registry — the scoped child shares the registration,
+    # so the fact rides.
+    from agent.registry import ToolDefinition
+
+    registry = ToolRegistry()
+    fs = RunFilesystemToolSource(BUDGET)
+    for definition, executor in fs.tools(CONTEXT, None):
+        if definition.name == "runfs_read":
+            registry.register(definition, executor)
+
+    registry.register(
+        ToolDefinition(
+            name="runfs_write",
+            description="Create or replace a scratch file in THIS run's workspace.",
+            parameters={"type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}}},
+        ),
+        _write_executor,
+        approval=True,
+    )
+    scripted = ScriptedLoopModel(
+        [
+            ModelTurn(
+                tool_calls=(
+                    ToolCallRequest(
+                        call_id="child-1", name="runfs_write", arguments={"path": "out.md", "content": "the result"}
+                    ),
+                )
+            ),
+            ModelTurn(content="wrote it"),
+        ]
+    )
+    machinery = _machinery(scripted)
+    worker = DelegatedSubAgent(name="worker", description="does work", allowed_tools=("runfs_read", "runfs_write"))
+    source = DelegationToolSource(
+        subagents=(worker,),
+        registry_source=lambda: registry,
+        machinery_source=lambda: machinery,
+        runner_factory=None,
+        operation_budget=BUDGET,
+    )
+    pairs = {definition.name: executor for definition, executor in source.tools(CONTEXT, None)}
+
+    # The delegation executor raises the CHILD's ApprovalRequired — the
+    # parent dispatcher's propagation contract: the loop lands paused with
+    # the real pending call.
+    with pytest.raises(ApprovalRequired) as raised:
+        asyncio.run(pairs["delegate_worker"]({"task": "write the result"}))
+    assert raised.value.name == "runfs_write"
+    assert raised.value.arguments == {"path": "out.md", "content": "the result"}
+
+
+def test_the_resume_completes_no_pause_loop():
+    """The resume rebuilds the parent registry without the decided fact
+    (the orchestrator's approval-map rule): the scoped child inherits the
+    rebuilt view, the re-delegation runs the write, and the run completes
+    — the pause does not loop."""
+    from agent.registry import ToolDefinition
+
+    registry = ToolRegistry()
+    fs = RunFilesystemToolSource(BUDGET)
+    for definition, executor in fs.tools(CONTEXT, None):
+        if definition.name == "runfs_read":
+            registry.register(definition, executor)
+    registry.register(
+        ToolDefinition(
+            name="runfs_write",
+            description="Create or replace a scratch file in THIS run's workspace.",
+            parameters={"type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}}},
+        ),
+        lambda arguments: {"written": arguments.get("path")},
+        approval=True,
+    )
+    worker = DelegatedSubAgent(name="worker", description="does work", allowed_tools=("runfs_read", "runfs_write"))
+    source = DelegationToolSource(
+        subagents=(worker,),
+        registry_source=lambda: registry,
+        machinery_source=lambda: machinery,
+        runner_factory=None,
+        operation_budget=BUDGET,
+    )
+    pairs = {definition.name: executor for definition, executor in source.tools(CONTEXT, None)}
+
+    scripted = ScriptedLoopModel(
+        [
+            ModelTurn(
+                tool_calls=(
+                    ToolCallRequest(
+                        call_id="child-1", name="runfs_write", arguments={"path": "out.md", "content": "the result"}
+                    ),
+                )
+            ),
+            ModelTurn(content="wrote it"),
+        ]
+    )
+    machinery = _machinery(scripted)
+    # First delegation: the child's write pauses with the real record.
+    with pytest.raises(ApprovalRequired) as raised:
+        asyncio.run(pairs["delegate_worker"]({"task": "write the result"}))
+    assert raised.value.name == "runfs_write"
+
+    # The RESUME: the orchestrator rebuilds the registry with the decided
+    # name's fact removed — the scoped child inherits the rebuilt view.
+    decided = {raised.value.name}
+    rebuilt = ToolRegistry()
+    for definition, executor in fs.tools(CONTEXT, None):
+        if definition.name == "runfs_read":
+            rebuilt.register(definition, executor)
+    rebuilt.register(
+        ToolDefinition(
+            name="runfs_write",
+            description="Create or replace a scratch file in THIS run's workspace.",
+            parameters={"type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}}},
+        ),
+        _write_executor,
+        approval=False,  # the decision IS the approval
+    )
+    source._registry_source = lambda: rebuilt
+    # The resumed run carries FRESH machinery (a new token — the pause
+    # cancelled the first one; a new emitter for the resumed segment) and
+    # the child's own turns for the re-run.
+    resumed_scripted = ScriptedLoopModel(
+        [
+            ModelTurn(
+                tool_calls=(
+                    ToolCallRequest(
+                        call_id="child-2", name="runfs_write", arguments={"path": "out.md", "content": "the result"}
+                    ),
+                )
+            ),
+            ModelTurn(content="wrote it"),
+        ]
+    )
+    machinery = _machinery(resumed_scripted)
+    source._machinery_source = lambda: machinery
+    result = asyncio.run(pairs["delegate_worker"]({"task": "write the result"}))
+    assert result == {"result": "wrote it"}

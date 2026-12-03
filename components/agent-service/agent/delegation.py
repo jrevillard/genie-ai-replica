@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from agent.events import EventKind
 from agent.governance import governed_run
 from agent.loop import AgentLoop
-from agent.registry import ToolDefinition, ToolExecutor, ToolRegistry
+from agent.registry import ApprovalRequired, ToolDefinition, ToolExecutor, ToolRegistry
 from agent.runtime import build_run_inputs
 from agent.sources import ToolSourceContext
 from capabilities.contract import CallerContext, OperationBudget
@@ -204,10 +204,18 @@ class DelegationToolSource:
             if child_result.outcome == "answered":
                 return {"result": child_result.final_text}
             if child_result.outcome == "paused":
-                # Slice 2 carries the child's pause UP through the parent's
-                # record (the resume rides the carry); until it lands the
-                # delegation reports the pause honestly as tool data.
-                return {"error": f"the delegated run paused awaiting approval: {child_result.paused.name}"}
+                # The child's pause IS the parent's pause: the pending call
+                # rides as the REAL write (name and arguments as the child
+                # asked them) — the operator approves the write itself, not
+                # the delegation wrapper around it. The resume rebuilds the
+                # parent registry without that fact, the scoped child
+                # inherits the rebuilt view, and the re-delegation
+                # completes: no pause loop.
+                raise ApprovalRequired(
+                    name=child_result.paused.name,
+                    arguments=dict(child_result.paused.arguments),
+                    kind=getattr(child_result.paused, "kind", None),
+                )
             return {
                 "outcome": "error",
                 "error": getattr(child_result, "error_message", None)

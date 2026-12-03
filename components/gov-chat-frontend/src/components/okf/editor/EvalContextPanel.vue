@@ -57,6 +57,21 @@
           )
         }}
       </p>
+      <p class="okf-evalctx__hint">
+        {{
+          translate(
+            'okf.testingLab.contexts.superadminRule',
+            'Your own tools-admin role does NOT transfer into a context — the context resolves as superadmin only when a declared group carries it (eval-tuning-admins). The context\u2019s declared principals decide.'
+          )
+        }}
+        <a
+          class="okf-evalctx__docs-link"
+          href="https://un-itu-genie-ai.readthedocs.io/en/latest/docs/knowledge-base/testing-lab/"
+          target="_blank"
+          rel="noopener noreferrer"
+          >{{ translate('okf.testingLab.contexts.docsLink', 'Superadmin accounts — the full guide') }}</a
+        >
+      </p>
       <DsSpinner v-if="loading && !contexts.length" size="sm" />
       <p v-else-if="!contexts.length" class="okf-evalctx__empty">
         {{

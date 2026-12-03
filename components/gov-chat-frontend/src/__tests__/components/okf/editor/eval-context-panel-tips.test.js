@@ -90,6 +90,15 @@ describe('EvalContextPanel — every term explained (David, 2026-12-02)', () => 
     w.unmount();
   });
 
+  test('the composer states the non-transfer rule and links the docs (#2302)', async () => {
+    const w = await mountPanel();
+    expect(w.text()).toContain('does NOT transfer'); // the rule, in place
+    const link = w.find('a.okf-evalctx__docs-link');
+    expect(link.exists()).toBe(true);
+    expect(link.attributes('href')).toContain('testing-lab');
+    w.unmount();
+  });
+
   test('the per-context row actions carry native title tooltips', async () => {
     const w = await mountPanel();
     const actions = w.find('.okf-evalctx__item-actions');

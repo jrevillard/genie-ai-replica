@@ -3421,9 +3421,11 @@ export default {
           d2: 'Kilōj contexts repos kōṃṃan ingested content (pre-ingestion head tuning).',
           d3: 'Record cross-context experiment deliberate (allow + reason) loe cross-context run ṇa kōṃṃan.',
           d4: undefined,
+          d5: 'Kɛ su superadmin akawntu wɔ: tools-admin realm din ma karamu so, kɛ o kɔ eval-tuning-admins dɔwusu mu — dɔwusu mɛndinyɛ, kosɛe nsɛm a ɔgyina ma wɔn yɛ dɔwusu.',
           x1: 'Kōj ṇa repo admins ṇa kōmman Contexts tab — context ṇa name ANY repo.',
           x2: 'Kōj ṇa record experiments casual — results ṇa comparable.',
           x3: 'Kōj ṇa widen context principal an.',
+          x4: 'Nsusu den sɛ wo tools-admin din bɛkɔ nsɛm mu — dɔwusu a wɔagyina nea so na wɔgye; obi din din ntumi nhun nsɛm a woregyina no mu.',
           expect: 'Superadmin powers deployment-wide; kōttar repo-scoped.'
         },
         rerun: {
@@ -3562,6 +3564,9 @@ export default {
         contexts: 'Evaluation contexts'
       },
       contexts: {
+        superadminRule:
+          'Wo ankasa tools-admin din nkɔ nsɛm mu — nsɛm bɛgye din sɛ superadmin sɛɛ dɔwusu a wɔagyina nea so ɛso (eval-tuning-admins). Wɔn a wɔagyina wɔn mu na wɔgye.',
+        docsLink: 'Superadmin akawntu — nwoma a ɛkɔm fia',
         tipCatalogue:
           'Nkyerɛaseɛ biara ne obi a wɔagye no ato hɔ: akuo a ɔwɔ, deɛ wɔn mu nyinaa bɛdu, ne din ne seti hash a ɛkyerɛ nea ɔbuee pɛpɛɛpɛ. Refresh san bue (din kɔ so), Edit fa no kɔ kyerɛwfoɔ hɔ, Delete yɛ tiawa berɛ a suite bi aka ne ho.',
         tipName:

@@ -105,14 +105,20 @@ export default {
      * chapter — the shape that forces actionable guidance. Every value goes
      * through translate() so a locale gap degrades to the English default. */
     chapters() {
+      // #2302: the superadmin chapter carries one more do/dont than the rest
+      // (the additional-superadmin steps and the non-transfer rule); a locale
+      // missing an item renders nothing rather than an empty bullet
+      const lengths = { superadmin: { do: 5, dont: 4 } };
       const pick = (key, prefix, count) =>
-        Array.from({ length: count }, (_, i) => this.translate(`okf.labGuide.chapters.${key}.${prefix}${i + 1}`, ''));
+        Array.from({ length: count }, (_, i) =>
+          this.translate(`okf.labGuide.chapters.${key}.${prefix}${i + 1}`, '')
+        ).filter(Boolean);
       return CHAPTER_KEYS.map((key) => ({
         key,
         title: this.translate(`okf.labGuide.chapters.${key}.title`, key),
         intro: this.translate(`okf.labGuide.chapters.${key}.intro`, ''),
-        do: pick(key, 'd', 4),
-        dont: pick(key, 'x', 3),
+        do: pick(key, 'd', (lengths[key] || {}).do || 4),
+        dont: pick(key, 'x', (lengths[key] || {}).dont || 3),
         expect: this.translate(`okf.labGuide.chapters.${key}.expect`, '')
       }));
     },

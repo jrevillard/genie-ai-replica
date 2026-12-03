@@ -20,6 +20,6 @@ description: |
   and the sync targets (make chart-dashboards, make keycloak-theme)
   point at THIS chart's files/ now.
 type: application
-version: 0.1.0
+version: 0.1.1
 appVersion: "0.2.127"
 keywords: [genie-ai, assets, cargo]

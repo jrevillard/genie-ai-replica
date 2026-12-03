@@ -1,6 +1,6 @@
 # Copyright (C) 2026 International Telecommunication Union (ITU)
 # SPDX-License-Identifier: Apache-2.0
-"""The pydantic-ai driver — the THIRD in-tree runtime (ADR agentic-004).
+"""The pydantic-ai driver — the pydantic-ai in-tree runtime (ADR agentic-004).
 
 Ported from the S7 spike (``spike/s7/pydantic_ai_driver.py``), which proved
 the harness swappable against the reference loop: the same event stream, the

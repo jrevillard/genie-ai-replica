@@ -1324,7 +1324,21 @@ async function getConcept(req, res, next) {
     // unstamped). Stamping never throws (transient failures leave rows
     // unmarked) and `missing` is additive on either shape.
     await stampOriginAvailability(concept);
-    res.status(200).json(steward ? { ...concept, max_doc_chars: maxConceptDocChars() } : projectConceptCard(concept));
+    const payload = steward ? { ...concept, max_doc_chars: maxConceptDocChars() } : projectConceptCard(concept);
+    // THE VERSION PIN (#2113): a client citing a concept carries its
+    // `bundle_version` (chatqna emits it, the snapshot rows persist it).
+    // A read that names `?bundle_version=` is a PINNED read: when the
+    // served row's version differs, the payload carries the mismatch as
+    // an additive flag naming BOTH versions — the client can tell that
+    // the body it reads is NOT the cited one. The body still serves (a
+    // refusal would punish the reader for the repository's evolution),
+    // and the flag rides BOTH arms additively — the stored doc is never
+    // written back, so the synthetic field cannot persist.
+    const requestedVersion = req.query ? req.query.bundle_version : undefined;
+    if (requestedVersion !== undefined && String(requestedVersion) !== String(concept.bundle_version ?? '')) {
+      payload.bundle_version_mismatch = { requested: String(requestedVersion), served: concept.bundle_version ?? null };
+    }
+    res.status(200).json(payload);
   } catch (err) {
     next(err);
   }

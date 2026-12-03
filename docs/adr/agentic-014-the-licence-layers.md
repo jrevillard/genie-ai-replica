@@ -103,7 +103,9 @@ the tree the retired gate was the only cover for.**
   in the DPG rule's DENIED set.** That is the rule's own design (« GitLab could not resolve
   it, so denying it keeps a package whose licence the package DB does not know (possibly
   AGPL) from passing silently »), and it is the same shape as the gate's rule (an
-  unidentified licence BLOCKED). The difference is who decides: the gate failed the pipeline
+  unidentified licence BLOCKED). The rule lives in the INSTANCE's merge-request approval
+  settings — the project's dependency-scanning scan-result policy — not in a file this
+  repository carries, so it is read there, not here. The difference is who decides: the gate failed the pipeline
   on its own; the rule asks for one maintainer or owner approval. The disclosure record is
   what the approver reads — it carries the licence each package's publisher DECLARES for
   that exact version, which is the answer the package database lacks. The first ingestion of

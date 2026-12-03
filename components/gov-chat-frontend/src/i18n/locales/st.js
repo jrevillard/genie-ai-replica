@@ -3555,6 +3555,7 @@ export default {
           'E busetsa setšoantšo sa frontmatter se bolokiloeng nakong ena, ebe o fana ka Haha hape & pheta. Ho hlola sa potoloho — polokelo e nngwe le e nngwe e ngotsoa setšoantšong sa server.',
         addAll:
           'E kentsoa mats’oao ohle a fanoeng a amohetsoeng ke guardrail lenaneng la thibello polokelong e le ’ngoe. Lipako tse hanetsoeng li lula li bonahala tlasa ka lebaka la tsona.',
+        rivalApply: 'Click e le nngwe e eketsa tag ena e hanileng lenaneng la polokelo ea ba qhog.',
         rebuildRerun:
           'E haha hape hlooho ho tsoa mats’oaong a bolokileng (memisa e le ’ngoe ea embed bakeng sa sebaratane sa tag se seng le se seng) ebe o pheta potso e t’s’oanang. Ena ke kgetsitso ya bofello ya potoloho ea lokiso — kahlolo ka mora e bont’sa mats’oao a ncha.',
         rebuildRerunSuite:
@@ -3860,6 +3861,12 @@ export default {
         addAll: 'Eketsa tsohle',
         rebuildRerun: 'Aha head hape & phethahatsa suite hape',
         positiveFailuresTitle: 'Hobaneng positive di sa fetile',
+        classification:
+          'Di-positive tse lahlehileng: {steal} di-swa ke ba qhog, {veto} di-hoile ke di-tags tsa bona, {margin} di-swa ke margin, {nowin} ha ho mo-claimi.',
+        pairAdviceTitle: 'Di-positive tse swaang — di phethahetsoeng ka di failures tse ka boetswang',
+        pairRecovers: 'Ho lokisa pillar ena e boetsa {n} tsa {m} tse lahlehileng',
+        sharpeningTitle: 'Ho bwatsha ka ho eketsa — di-tags tsa claim le mantsoe a head bakeng sa polokelo ena',
+        sharpeningRejected: 'Ho qhotsoa — lentsoe ha le pasi positive tsa polokelo ena kapa hona ho ba di tsa ba qhog.',
         positiveFailures:
           '{n} teko ea positive li thibilwe tsamaisong ena — ditag tse thibetseng di dumellana haholo le sepheo sa repo.',
         vetoedBy: 'E thibetsoe ke',

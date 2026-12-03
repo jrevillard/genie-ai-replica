@@ -1472,6 +1472,40 @@ const actions = {
   },
 
   /**
+   * #2303 — apply forbidden tags to ANY repository (the Advisor's one-click
+   * rival chips). The shape is built from THAT repo's own frontmatter:
+   * merging the caller's repo shape onto a rival would overwrite its
+   * identity. The rival's current index.md is read server-side, its arrays
+   * carried into the shape, and saveFrontmatter performs the same two-write
+   * save it performs for the caller's own repo.
+   */
+  async applyForbiddenToRepo({ dispatch }, { repoId, tags } = {}) {
+    if (!repoId || !Array.isArray(tags) || !tags.length) return { ok: false, code: 'VALIDATION_ERROR' };
+    try {
+      const conceptService = (await import(/* webpackChunkName: "concept" */ '../../services/conceptService')).default;
+      const indexDoc = await conceptService.get(repoId, 'index');
+      if (!indexDoc) return { ok: false, code: 'CONCEPT_NOT_FOUND', step: 'get' };
+      const fm = indexDoc.frontmatter || {};
+      const arr = (v) => (Array.isArray(v) ? v.slice() : []);
+      const forbidden = arr(fm.forbidden);
+      for (const t of tags) {
+        if (!forbidden.some((x) => String(x).toLowerCase() === String(t).toLowerCase())) forbidden.push(t);
+      }
+      const shape = {
+        topic: arr(fm.topic),
+        entity: arr(fm.entity),
+        scope: typeof fm.scope === 'string' ? fm.scope : '',
+        forbidden,
+        summary: typeof fm.summary === 'string' ? fm.summary : '',
+        keyword: arr(fm.keyword)
+      };
+      return await dispatch('saveFrontmatter', { repoId, shape });
+    } catch (err) {
+      return { ok: false, code: err && err.code ? err.code : 'APPLY_FAILED', message: err && err.message };
+    }
+  },
+
+  /**
    * Re-split from source: deletes all concepts + graph, re-ingests per mode.
    * Refreshes the concept list afterwards (the old rows are all stale).
    */

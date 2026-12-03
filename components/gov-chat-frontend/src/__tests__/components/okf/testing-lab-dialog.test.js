@@ -2203,3 +2203,120 @@ describe('#1647: the Lab opens under the launch overlay, timed per leg', () => {
     debugSpy.mockRestore();
   });
 });
+
+describe('#2303 — the Advisor names the thief: steal pairs, rival chips, sharpening', () => {
+  const STEAL_ADVICE = {
+    suite_key: 's1',
+    run_key: 'r9',
+    failing_count: 0,
+    failing_queries: [],
+    suggested_tags: [],
+    rejected: [],
+    removal_suggestions: [],
+    positive_failures: { count: 5, veto_counts: {}, margin_killed: 1 },
+    failure_classification: { steal: 4, veto_kill: 0, margin_kill: 1, no_winner: 0 },
+    pair_advice: [
+      {
+        by_repo: 'rival',
+        by_name: 'Rival',
+        count: 4,
+        recoverable: 4,
+        in_carrier: true,
+        queries: ['s1', 's2', 's3', 's4'],
+        proposed_tags: ['vat-forms'],
+        rejected: [{ tag: 'claims-processing', reason: 'too close to the rival subject' }],
+        source: 'llm'
+      },
+      {
+        by_repo: 'outside',
+        by_name: 'Outside',
+        count: 1,
+        recoverable: 1,
+        in_carrier: false,
+        queries: ['s5'],
+        note: 'rival lies outside the bound carrier — it cannot be tuned from here'
+      }
+    ],
+    sharpening: {
+      claim_tags: ['settlement-workflow'],
+      head_terms: [],
+      rejected: [{ term: 'near-rival-term', channel: 'claim_tag', reason: 'would poach the rival’s positives' }],
+      note: ''
+    }
+  };
+
+  async function mountWithAdvice() {
+    const w = mountDialog({ initialTab: 'suites' });
+    await w.vm.$nextTick();
+    w.vm.suite = { suite_key: 's1', payload: { positive: [], negative: [] } };
+    await w.vm.$nextTick();
+    w.vm.batchAdvice = JSON.parse(JSON.stringify(STEAL_ADVICE));
+    await w.vm.$nextTick();
+    return w;
+  }
+
+  it('renders the failure classification as counts', async () => {
+    const w = await mountWithAdvice();
+    expect(w.vm.failureClassification).toEqual({ steal: 4, veto_kill: 0, margin_kill: 1, no_winner: 0 });
+    expect(w.text()).toContain('vat-forms'); // the rival chips came with it
+    w.unmount();
+  });
+
+  it('the dominant rival’s proposals are one-click applicable to THE RIVAL’s forbidden list', async () => {
+    const w = await mountWithAdvice();
+    dispatch.mockClear();
+    const chip = w.find('.okf-headtest__rival-chip');
+    expect(chip.exists()).toBe(true);
+    await chip.trigger('click');
+    await w.vm.$nextTick();
+    const call = dispatch.mock.calls.find((c) => c[0] === 'okf/applyForbiddenToRepo');
+    expect(call).toBeTruthy();
+    expect(call[1]).toEqual({ repoId: 'rival', tags: ['vat-forms'] });
+    w.unmount();
+  });
+
+  it('the out-of-carrier pair states the carrier note and mints no chips', async () => {
+    const w = await mountWithAdvice();
+    expect(w.text()).toContain('outside the bound carrier');
+    dispatch.mockClear();
+    // the only rival chip belongs to the in-carrier pair — nothing clickable for 'outside'
+    const chips = w.findAll('.okf-headtest__rival-chip');
+    for (const c of chips) expect(c.text()).not.toContain('outside');
+    w.unmount();
+  });
+
+  it('the rival’s screened-out proposals render muted with their reason', async () => {
+    const w = await mountWithAdvice();
+    expect(w.text()).toContain('claims-processing');
+    expect(w.text()).toContain('too close to the rival subject');
+    w.unmount();
+  });
+
+  it('sharpening renders its terms and its rejected reasons', async () => {
+    const w = await mountWithAdvice();
+    expect(w.vm.sharpening).toMatchObject({ claim_tags: ['settlement-workflow'] });
+    expect(w.text()).toContain('settlement-workflow');
+    expect(w.text()).toContain('would poach the rival’s positives');
+    w.unmount();
+  });
+
+  it('legacy advice (no new fields) renders unchanged, no crash, no pair block', async () => {
+    const w = mountDialog({ initialTab: 'suites' });
+    await w.vm.$nextTick();
+    w.vm.suite = { suite_key: 's1', payload: { positive: [], negative: [] } };
+    await w.vm.$nextTick();
+    w.vm.batchAdvice = {
+      suite_key: 's1',
+      suggested_tags: ['old-tag'],
+      rejected: [],
+      removal_suggestions: [],
+      positive_failures: { count: 1, veto_counts: { t: 1 }, margin_killed: 0 }
+    };
+    await w.vm.$nextTick();
+    expect(w.vm.pairAdvice).toEqual([]);
+    expect(w.vm.failureClassification).toBeNull();
+    expect(w.vm.sharpening).toBeNull();
+    expect(w.text()).toContain('old-tag');
+    w.unmount();
+  });
+});

@@ -3398,6 +3398,7 @@ export default {
           '综合 advisor 在推荐之前，先针对近期运行模拟每个拟议的标签更改——你能看到预测的成功率影响。应用 = 一次重建 + 一次运行。',
         revert: '恢复在该时间戳保存的 frontmatter 快照，然后提供重建并重跑。这是循环的撤销——每次保存都在服务器端快照。',
         addAll: '一次保存就把所有护栏批准的建议标签加入禁止列表。被拒绝的建议连同原因仍显示在下方。',
+        rivalApply: '一键将此禁用标签加入对手仓库的禁用列表。',
         rebuildRerun:
           '从存储的标签重建头（每个标签字段一次 embed 调用）并重跑同一查询。这是修复循环的最后一击——其后的判定反映新标签。',
         rebuildRerunSuite:
@@ -3681,6 +3682,12 @@ export default {
         addAll: '全部添加',
         rebuildRerun: '重建头向量并重跑测试集',
         positiveFailuresTitle: '正例为何不再通过',
+        classification:
+          '丢失的正样本:{steal} 个被对手抢走,{veto} 个被自身标签否决,{margin} 个因余量被杀,{nowin} 个无人认领。',
+        pairAdviceTitle: '被抢走的正样本——按可挽回的失败排序',
+        pairRecovers: '修复这一对可挽回 {m} 个丢失正样本中的 {n} 个',
+        sharpeningTitle: '增量锐化——本仓库的 claim 标签与 head 词项',
+        sharpeningRejected: '已剔除——词项既不得压制本仓库的正样本,也不得抢走对手的正样本。',
         positiveFailures: '本轮有 {n} 个正例测试被抑制——禁用标签过度匹配仓库范围。',
         vetoedBy: '否决来源',
         marginKilled: '{n} 个正例测试因 margin 落败（无单一否决标签）。',

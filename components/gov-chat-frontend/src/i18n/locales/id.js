@@ -3534,6 +3534,7 @@ export default {
           'Memulihkan potret frontmatter yang disimpan pada timestamp itu, lalu menawarkan Rebuild & re-run. Undo siklus — setiap simpan dipotretkan di sisi server.',
         addAll:
           'Menambahkan semua tag usulan yang disetujui guardrail ke daftar terlarang dalam satu simpan. Usulan yang ditolak tetap terlihat di bawah beserta alasannya.',
+        rivalApply: 'Satu klik menambahkan tag terlarang ini ke daftar repositori rival.',
         rebuildRerun:
           'Membangun ulang head dari tag tersimpan (satu panggilan embed per field tag) dan menjalankan ulang kueri yang sama. Ini klik terakhir lingkar perbaikan — putusan setelahnya mencerminkan tag baru.',
         rebuildRerunSuite:
@@ -3838,6 +3839,13 @@ export default {
         addAll: 'Tambahkan semua',
         rebuildRerun: 'Bangun ulang head & jalankan ulang suite',
         positiveFailuresTitle: 'Mengapa positif berhenti lolos',
+        classification:
+          'Positif yang hilang: {steal} dicuri rival, {veto} diveto tag sendiri, {margin} gugur margin, {nowin} tanpa pengklaim.',
+        pairAdviceTitle: 'Positif yang dicuri — diurutkan menurut kegagalan yang dapat dipulihkan',
+        pairRecovers: 'Memperbaiki pasangan ini memulihkan {n} dari {m} positif yang hilang',
+        sharpeningTitle: 'Penajaman aditif — tag claim dan istilah head untuk repositori ini',
+        sharpeningRejected:
+          'Tersaring — istilah tidak boleh menekan positif repositori ini maupun mencuri positif rival.',
         positiveFailures:
           '{n} tes positif ditekan pada eksekusi ini — tag terlarang mencakup cakupan repositori terlalu luas.',
         vetoedBy: 'Diveto oleh',

@@ -471,6 +471,14 @@
         "enabled": {
           "type": "boolean"
         },
+        "imageTagSuffix": {
+          "type": "string",
+          "enum": [
+            "",
+            "-slim"
+          ],
+          "description": "The VARIANT suffix for the tag of the three model-serving images (the reranker, the retriever, the dataprep): \"\" (the default build) or \"-slim\" (issue #2000). The enum is the published vocabulary \u2014 a suffix the CI does not build pulls nothing."
+        },
         "gpu": {
           "type": "object",
           "properties": {
@@ -618,7 +626,12 @@
         },
         "imageTagSuffix": {
           "type": "string",
-          "description": "The VARIANT suffix for the agent-server image's tag \u2014 the runtime variant the CI publishes per harness: \"\" (the default build), \"-pydantic-ai\", \"-deep-agents\". Applies to this ONE image; a per-service pin (agent.server.image.tag) names the exact tag and never receives it. The pull policy judges the BASE tag."
+          "description": "The VARIANT suffix for the agent-server image's tag \u2014 the runtime variant the CI publishes per harness: \"\" (the default build), \"-pydantic-ai\", \"-deep-agents\". Applies to this ONE image; a per-service pin (agent.server.image.tag) names the exact tag and never receives it. The pull policy judges the BASE tag. The enum keeps the OPEA and agent vocabularies tail-disjoint (a custom suffix that is a TAIL of the other tier's would flip the strip).",
+          "enum": [
+            "",
+            "-pydantic-ai",
+            "-deep-agents"
+          ]
         },
         "server": {
           "type": "object",

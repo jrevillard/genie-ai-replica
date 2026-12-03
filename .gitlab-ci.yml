@@ -5549,12 +5549,8 @@ chart:lint:
       --set opea.enabled=true --set okf.enabled=true --set agent.enabled=true
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       --set imageTag=main --set opea.imageTagSuffix=-slim
-      --set agent.imageTagSuffix=-deep-agents
+      --set agent.imageTagSuffix=-pydantic-ai
       > /tmp/rendered-tag-mutable.yaml
-    - >-
-      helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
-      --set opea.enabled=true --set okf.enabled=true --set agent.enabled=true
-      --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
     - python3 scripts/ci/image-tag-check.py /tmp/rendered-tag-global.yaml /tmp/rendered-tag-variant.yaml /tmp/rendered-tag-pinned.yaml /tmp/rendered-tag-mutable.yaml
     - >-
       curl -fsSL

@@ -105,7 +105,11 @@ spec:
       imageTagBase strips only when the tag actually carries it, so a
       service never carries both and a tier at "" changes nothing. A
       third variant tier costs one symmetric line here and its own
-      composition helper — nothing else. */}}
+      composition helper — nothing else. The values.schema enums keep
+      the two vocabularies tail-disjoint: a custom suffix that is a
+      TAIL of the other tier's (opea "-agents" inside agent
+      "-deep-agents") would let the first strip eat the second's tail
+      and flip the pull policy. */}}
       {{- $opeaVals := $ctx.Values.opea | default dict }}
       {{- $baseTag := include "genieai-umbrella.imageTagBase" (dict "tag" $imgTag "suffix" ($opeaVals.imageTagSuffix | default "")) }}
       {{- $agentVals := $ctx.Values.agent | default dict }}

@@ -221,7 +221,7 @@ def main():
             "genie-ai-okf-server": "main",
             "genie-ai-pii-service": "main",
             "genie-ai-ragas-service": "main",
-            "genie-ai-agent-server": "main-deep-agents",
+            "genie-ai-agent-server": "main-pydantic-ai",
             "genie-ai-reranker": "main-slim",
             "genie-ai-retriever-arango": "main-slim",
             "genie-ai-dataprep-arango": "main-slim",

@@ -6291,8 +6291,12 @@ verify:agent-service-lock:
   before_script:
     - pip install --no-cache-dir "uv==${UV_VERSION}"
   script:
+    # Every path is ABSOLUTE (CI_PROJECT_DIR): the script lines share one
+    # shell, so a relative path resolves from wherever the previous line left
+    # the working directory (the first run of this lane died on exactly that:
+    # the `cd` above still held when the checker was invoked).
     - cd "${CI_PROJECT_DIR}/components/agent-service" && uv pip sync requirements-pydantic.txt --dry-run --system
-    - python3 scripts/ci/verify-agent-service-lock.py
+    - python3 "${CI_PROJECT_DIR}/scripts/ci/verify-agent-service-lock.py" "${CI_PROJECT_DIR}/components/agent-service"
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never

@@ -221,10 +221,11 @@ class AuthorizedIdentities:
         """Both namespaces together — what a scope filter admits against.
 
         The one reading that MERGES the namespaces: a compartment that
-        equals an authorized repository id answers for the graph names
-        too, so a filter that admits against the union cannot tell a
-        repository compartment from a legacy-graph one. The executor never
-        reads this — it judges a provenance by its type.
+        equals an authorized repository id is admitted against the graph
+        names too, and the reverse — a filter that admits against the
+        union cannot tell a repository compartment from a legacy-graph
+        one. The executor never reads this; it judges a provenance by its
+        type.
         """
         return self.repo_ids | self.graph_names
 

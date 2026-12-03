@@ -1068,8 +1068,8 @@ class RequestOrchestrator:
         wait on the store (the memory_timeout_ms contract). The pending
         tasks are held here, and this is the seam that joins them — the
         surface calls it when the process stops, so a write already in
-        flight gets its budget's time instead of being cancelled with the
-        loop.
+        flight gets the shutdown grace's time — a chance, not a guarantee
+        — instead of being cancelled with the loop.
 
         The bound is the platform's shutdown grace, NOT the budget: one
         persist opens SEVERAL deadline windows (the adapter's bootstrap,
@@ -1094,6 +1094,13 @@ class RequestOrchestrator:
             if not pending:
                 return
             await asyncio.gather(*pending, return_exceptions=True)
+            # The drain removes what it joined. A task's own removal
+            # callback is DEFERRED (call_soon), and a gather over
+            # already-completed tasks resolves WITHOUT yielding — so a
+            # drain that relied on that callback would spin on a pending
+            # set it never shrinks.
+            for task in pending:
+                self._memory_persists.discard(task)
 
     async def _execution_versions(self, runtime_id: str) -> dict:
         """The record, fail-soft end to end: an unresolvable model id

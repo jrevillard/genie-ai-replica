@@ -1061,6 +1061,48 @@ class RequestOrchestrator:
                 persist.add_done_callback(self._memory_persists.discard)
         return usage
 
+    async def drain_memory_persists(self) -> None:
+        """Join the episodic persists this orchestrator left pending.
+
+        The persist is SCHEDULED, not awaited: the run's answer must not
+        wait on the store (the memory_timeout_ms contract). The pending
+        tasks are held here, and this is the seam that joins them — the
+        surface calls it when the process stops, so a write already in
+        flight gets the shutdown grace's time — a chance, not a guarantee
+        — instead of being cancelled with the loop.
+
+        The bound is the platform's shutdown grace, NOT the budget: one
+        persist opens SEVERAL deadline windows (the adapter's bootstrap,
+        the insert, the prune), so a persist's wall clock is a few budget
+        windows, not one — and the store's driver thread outlives the
+        window it was cancelled in. This repository configures no grace
+        period, so the platform's default applies (10 s in compose, 30 s
+        in Kubernetes). The drain buys the write a chance; it does not
+        guarantee it, and a write that outlasts the grace is lost, which
+        is what the grace is for.
+
+        The set is re-read after each round, so a persist scheduled while
+        the drain runs is joined too. The surface drains after the server
+        stopped serving — nothing is scheduled in practice — but the seam
+        holds the promise for any caller. A persist that failed was
+        already logged by its own leg (the write is fail-soft), and a
+        cancelled persist is swallowed here: a shutdown drain is
+        best-effort by nature — but the drain's OWN cancellation travels.
+        """
+        while True:
+            pending = tuple(self._memory_persists)
+            if not pending:
+                return
+            await asyncio.gather(*pending, return_exceptions=True)
+            # The drain removes what it joined. A task's own removal
+            # callback is DEFERRED (call_soon), and CPython 3.12 added an
+            # eager-completion fast path to asyncio.gather: a gather over
+            # already-completed tasks can resolve WITHOUT yielding — so a
+            # drain that relied on that callback would spin on a pending
+            # set it never shrinks.
+            for task in pending:
+                self._memory_persists.discard(task)
+
     async def _execution_versions(self, runtime_id: str) -> dict:
         """The record, fail-soft end to end: an unresolvable model id
         (the endpoint unreachable at assembly) degrades to the unresolved

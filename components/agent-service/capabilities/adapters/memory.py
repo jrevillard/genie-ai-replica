@@ -28,7 +28,7 @@ import asyncio
 import time
 from collections.abc import Callable
 
-from capabilities.contract import OperationBudget
+from capabilities.contract import OperationBudget, run_within_deadline
 from capabilities.memory import MemoryItem
 
 _COLLECTION = "agentMemories"
@@ -70,7 +70,7 @@ class ArangoMemoryStore:
             "LIMIT @limit "
             "RETURN d"
         )
-        rows = await self._within_deadline(
+        rows = await run_within_deadline(
             lambda: asyncio.to_thread(
                 self._db.aql.execute,
                 query,
@@ -122,7 +122,7 @@ class ArangoMemoryStore:
                 }
                 for item in batch
             ]
-            await self._within_deadline(
+            await run_within_deadline(
                 lambda: asyncio.to_thread(
                     self._db.aql.execute,
                     f"FOR d IN @docs INSERT d INTO {self._collection}",
@@ -134,7 +134,7 @@ class ArangoMemoryStore:
         # a writer whose items were sliced off still gets its expired
         # docs swept and its cap enforced.
         for user_id in sorted({item.scope.user_id for item in items}):
-            await self._within_deadline(
+            await run_within_deadline(
                 lambda user_id=user_id: asyncio.to_thread(
                     self._db.aql.execute,
                     f"LET keep = (FOR x IN {self._collection} FILTER x.scope.user_id == @user_id "
@@ -175,9 +175,5 @@ class ArangoMemoryStore:
                 ):
                     collection.add_persistent_index(fields=["scope.user_id", "created_at"])
 
-            await self._within_deadline(lambda: asyncio.to_thread(_ensure), budget)
+            await run_within_deadline(lambda: asyncio.to_thread(_ensure), budget)
             self._ready = True
-
-    async def _within_deadline(self, make_work, budget: OperationBudget):
-        async with asyncio.timeout(budget.timeout_ms / 1000):
-            return await make_work()

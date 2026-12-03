@@ -23,6 +23,7 @@ from conftest import (
     REQUIRED_KNOBS,
     SHIPPED_CATALOG,
     FakeConceptSource,
+    FakeMemoryStore,
     FakeMetadataSource,
     HangingLoopModel,
     ScriptedLoopModel,
@@ -60,11 +61,12 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def _runtime(model, tmp_path, lane=None):
+def _runtime(model, tmp_path, lane=None, memory_store=None, legacy_graph_name=""):
     """The app under test assembled over fakes: _RUNTIME carries the
     orchestrator itself (the module-level lazy singleton). An explicit
     ``lane`` replaces the default per-test one (the lock-path test needs a
-    lane whose path the test controls)."""
+    lane whose path the test controls). ``memory_store`` wires the memory
+    leg (the episodic persist's own surface)."""
     if lane is None:
         lane = AdmissionLane(1, str(tmp_path / "lane.lock"))
     catalog = load_catalog(
@@ -88,6 +90,8 @@ def _runtime(model, tmp_path, lane=None):
         ),
         metadata_source=FakeMetadataSource(),
         concept_source=FakeConceptSource(),
+        memory_store=memory_store,
+        legacy_graph_name=legacy_graph_name,
     )
 
 
@@ -645,6 +649,96 @@ def test_the_seam_emits_the_usage_record_before_the_failure_travels(tmp_path):
     assert "the run failed on a refusal" in failure
     assert [f["usage_record"]["outcome"] for f in frames if "usage_record" in f] == ["error"]
     assert [f["usage_record"]["run_id"] for f in frames if "usage_record" in f] == ["run-fail"]
+
+
+def test_the_usage_frame_precedes_the_persist(tmp_path):
+    """The terminal usage frame rides the stream while the episodic write is
+    still in flight: the answer's stream never waits on the store.
+
+    The persist is SCHEDULED, not awaited (the memory_timeout_ms
+    contract), so the frame is out before the store has been written — and
+    the write lands afterwards, on the drain. A persist awaited inline
+    would put the store's latency between the answer and its frame, and
+    this pin turns red."""
+    store = FakeMemoryStore()
+    real_write = store.write
+    gate = None
+    order: list[str] = []
+
+    async def slow_write(items, budget):
+        # The write completes only when the gate opens, and the gate opens
+        # only after the frame has been seen. The wait is BOUNDED, so a
+        # seam that AWAITS the persist inline fails this pin instead of
+        # hanging the suite.
+        await asyncio.wait_for(gate.wait(), timeout=2)
+        await real_write(items, budget)
+        order.append("write")
+
+    orchestrator = _runtime(
+        ScriptedLoopModel(multihop_turns(answer="the answer", judge_reply='{"verdict": "grounded"}')),
+        tmp_path,
+        memory_store=store,
+        legacy_graph_name="GRAPH",
+    )
+    request = app_module.AgentRunRequest(
+        question="q", deadline_ms=5000, context=CallerContext.model_validate(CONTEXT), bearer=None
+    )
+
+    async def scenario():
+        nonlocal gate
+        gate = asyncio.Event()
+        store.write = slow_write
+        admit_ctx = orchestrator.admit()
+        await admit_ctx.__aenter__()
+        gen = app_module._run_stream(orchestrator, request, admit_ctx)
+        frames = []
+        async for frame in gen:
+            parsed = json.loads(frame[len("data: ") :])
+            if "usage_record" in parsed:
+                order.append("frame")
+            frames.append(parsed)
+        # The frame is out, the write is not: the stream never waited on
+        # the store.
+        assert [f["usage_record"]["outcome"] for f in frames if "usage_record" in f] == ["answered"]
+        assert order == ["frame"]
+        assert store.written == []
+        gate.set()
+        await orchestrator.drain_memory_persists()
+        return frames
+
+    asyncio.run(scenario())
+    assert order == ["frame", "write"]
+    assert len(store.written) == 1
+
+
+def test_the_shutdown_drains_the_pending_persists(monkeypatch):
+    """The drain is a PRODUCTION seam, not a test-only hook: the app's
+    shutdown joins the persists a run left pending, so a write in flight
+    when the process stops gets the shutdown grace's time — a chance, not
+    a guarantee — instead of being cancelled with the loop."""
+    drained: list[str] = []
+
+    class _DrainingRuntime:
+        async def drain_memory_persists(self):
+            drained.append("drained")
+
+    monkeypatch.setattr(app_module, "_RUNTIME", _DrainingRuntime())
+
+    async def _no_discovery(env):
+        return {}
+
+    # The lifespan's startup discovers MCP servers from the process
+    # environment: stubbed here so the pin never dials a server a
+    # developer's exported knobs name, and never disturbs the discovery
+    # cache the rest of the suite reads.
+    monkeypatch.setattr(app_module, "_discover_mcp_servers", _no_discovery)
+
+    async def scenario():
+        async with app_module.lifespan(app_module.app):
+            pass
+
+    asyncio.run(scenario())
+    assert drained == ["drained"]
 
 
 def test_a_disconnected_client_cancels_the_run_and_releases_the_slot(tmp_path, monkeypatch):

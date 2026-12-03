@@ -52,6 +52,7 @@ from capabilities.contract import (
     SearchKnowledgeInput,
     SearchKnowledgeResult,
     TransientError,
+    run_within_deadline,
 )
 from capabilities.identifiers import (
     ensure_graph_name_config,
@@ -91,8 +92,12 @@ class AuthorizedExecutor:
         # value is the operator's defect and must not surface as a caller
         # authorization failure.
         self._legacy_graph_name = ensure_graph_name_config(legacy_graph_name)
-        self._authorized_repos = {repo.repo_id for repo in context.authorized_repos}
-        self._authorized_graphs = frozenset(context.authorized_graph_names)
+        # The caller's authorized identities, by namespace: a repository id
+        # and a graph name answer for different corpora, so neither set
+        # answers for the other.
+        authorized = context.authorized_identities
+        self._authorized_repos = authorized.repo_ids
+        self._authorized_graphs = authorized.graph_names
         self._docrepo = docrepo
         self._okf = okf
         self._chunks = chunks
@@ -260,16 +265,12 @@ class AuthorizedExecutor:
         """Run one operation under the budget's deadline: the contract's
         timeout semantics (stop without a partial result) as one owner.
 
-        Bound note: ``asyncio.timeout`` cancels the await, not the worker —
-        the sync drivers run in ``asyncio.to_thread``, whose work is
-        uncancellable and outlives a breached deadline. The real bound on
-        that work is each adapter's own per-call timeout (10 s by default),
-        which is what keeps a burst of deadline breaches from pinning
-        worker threads indefinitely.
+        The DEADLINE belongs to the contract (``run_within_deadline``); the
+        CARRIER is the executor's: a document operation that ran out of
+        time is a transient failure, and the contract says so.
         """
         try:
-            async with asyncio.timeout(budget.timeout_ms / 1000):
-                return await make_work()
+            return await run_within_deadline(make_work, budget)
         except TimeoutError as error:
             raise TransientError(f"{operation.value} exceeded its deadline", operation=operation) from error
         except ExceptionGroup as group:

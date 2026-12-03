@@ -160,6 +160,16 @@ def test_legacy_read_unauthorized_refuses_before_any_resolution():
     assert docrepo.calls == [] and chunks.calls == []
 
 
+def test_a_repository_id_never_answers_for_the_legacy_graph():
+    """The authorized set's two namespaces answer for different corpora: a
+    repository id authorizes a repository, whatever it spells — it never
+    authorizes the legacy graph. A merged set would admit the legacy corpus
+    here, and this pin turns red."""
+    narrow = ctx(graphs=("OKF_a_v1",), repos=(AuthorizedRepo(repo_id="GRAPH", graph_name="OKF_a_v1"),))
+    with pytest.raises(AuthorizationError):
+        asyncio.run(executor(narrow).read_source(narrow, legacy_target(), BUDGET))
+
+
 def test_legacy_read_unknown_file_is_an_insufficiency():
     result = asyncio.run(executor(docrepo=FakeDocRepo(metadata=None)).read_source(ctx(), legacy_target(), BUDGET))
     assert result.outcome is OutcomeCode.INSUFFICIENT_EVIDENCE

@@ -17,9 +17,8 @@ import pytest
 from fastapi.testclient import TestClient
 from openpyxl import Workbook
 
-import xlsx_io
-
 import app as app_module
+import xlsx_io
 
 
 @pytest.fixture()

@@ -2009,7 +2009,8 @@ describe('the concept version pin (#2113)', () => {
     expect(res.body.bundle_version).toBe(7);
   });
 
-  it('NO param = the shipped shape: no flag, no behavior change (the additive envelope)', async () => {    conceptMetaService.getConceptMeta.mockResolvedValueOnce(row());
+  it('NO param = the shipped shape: no flag, no behavior change (the additive envelope)', async () => {
+    conceptMetaService.getConceptMeta.mockResolvedValueOnce(row());
     const { res } = await drive(controller.getConcept, { okfIsSuperAdmin: false, okfScopes: [] });
     expect(res.statusCode).toBe(200);
     expect(res.body.bundle_version_mismatch).toBeUndefined();

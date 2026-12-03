@@ -76,6 +76,9 @@ const evaluationContextService = require('./evaluation-context-service');
 // gone — batching, the pool, the shared retry ladder and the abort-retryable
 // rule all come from ./rerank-client now.
 const { rerankTexts } = require('./rerank-client');
+// #2322 — the suite xlsx legs ride the SAME sidecar client as the ragas
+// service (one egress guard, one typed-unavailable mapping).
+const { sidecar } = require('./ragas-sidecar-client');
 
 const HEAD_TEST_RUNS_COLLECTION = 'okf_head_test_runs';
 // Story 1-8f — per-class generation ceilings ("any number of tests for any
@@ -4212,6 +4215,216 @@ async function getRecommendJob(repoId, jobKey) {
   return doc;
 }
 
+// ---------- public: suite xlsx export/import (#2322) ------------------------
+// Both Testing Lab tabs share ONE xlsx layout (his Test Dataset + the three
+// routing columns), serialized by the ragas-service sidecar; this service
+// maps head-suite rows both ways and owns the IMPORT validation (the class
+// vocabulary, the per-class CLASS_MAX caps, the abstention-needs-a-repo
+// rule). An import always creates a NEW suite; it is necessarily UNBOUND
+// (the xlsx carries no binding data) — runs work and are diagnostic, and a
+// superadmin can bind it to an OPEN context later via the existing route.
+
+// the class column vocabulary — blank means a RAGAS benchmark entry
+const XLSX_CLASSES = ['forbidden', 'confusable', 'off-domain', 'meta', 'near-miss', 'abstention'];
+
+// CLASS_MAX keyed the way the xlsx names the classes: forbidden/confusable
+// spend the generator's negative budget, off-domain the random budget; meta,
+// near-miss and abstention have their own. Positive (blank class) 1000.
+const XLSX_CLASS_CAPS = {
+  '': CLASS_MAX.positive,
+  forbidden: CLASS_MAX.negative,
+  confusable: CLASS_MAX.negative,
+  'off-domain': CLASS_MAX.random,
+  meta: CLASS_MAX.meta,
+  'near-miss': CLASS_MAX.nearMiss,
+  abstention: CLASS_MAX.abstention
+};
+
+async function exportSuiteXlsx(repoId, suiteKey, opts = {}) {
+  return withSpan('okf.headsuite.export_xlsx', async (span) => {
+    span.setAttribute('okf.repo_id', repoId);
+    await repositoryService.getById(repoId, { authz: opts.authz });
+    const db = await dbService.getConnection();
+    await ensureCollection(db);
+    const suite = await loadSuiteDoc(db, repoId, suiteKey);
+    const entries = [
+      ...(suite.payload.positive || []).map((q) => ({
+        query: q.query,
+        cls: '',
+        expected_repo: '',
+        reason: q.reason || ''
+      })),
+      ...(suite.payload.negative || []).map((q) => ({
+        query: q.query,
+        cls: q.cls || '',
+        // the abstention probe's repo rides column H too — it names the
+        // EXCLUDED repository the row was minted from
+        expected_repo: q.expected_repo || q.out_repo || '',
+        reason: q.reason || ''
+      }))
+    ];
+    const resp = await sidecar('/xlsx/export-suite', {
+      json: { name: suite.name || 'suite', entries }
+    });
+    logger.info('head-suite.exported_xlsx', {
+      repo_id: repoId,
+      suite_key: suiteKey,
+      positives: (suite.payload.positive || []).length,
+      negatives: (suite.payload.negative || []).length
+    });
+    return {
+      body: Buffer.from(await resp.arrayBuffer()),
+      filename: `suite-${suiteKey}.xlsx`
+    };
+  });
+}
+
+async function importSuiteXlsx(repoId, bytes, opts = {}) {
+  return withSpan('okf.headsuite.import_xlsx', async (span) => {
+    span.setAttribute('okf.repo_id', repoId);
+    await repositoryService.getById(repoId, { authz: opts.authz });
+    const resp = await sidecar('/xlsx/import-suite', { body: bytes, contentType: 'application/octet-stream' });
+    const parsed = await resp.json();
+    const entries = Array.isArray(parsed.entries) ? parsed.entries : [];
+    if (!entries.length) {
+      const err = new Error('no entries found in the workbook');
+      err.code = 'VALIDATION_ERROR';
+      err.status = 400;
+      throw err;
+    }
+    // Row validation FIRST (row-numbered, honest), then the per-class caps,
+    // then the dedup — a file that cannot be saved exactly as asked must
+    // never be truncated into a different suite than the curator authored.
+    const badClass = entries.findIndex((e) => {
+      const c = String((e && e.cls) || '').trim();
+      return c && !XLSX_CLASSES.includes(c);
+    });
+    if (badClass !== -1) {
+      const err = new Error(
+        `row ${badClass + 1}: unknown class "${String(entries[badClass].cls).trim()}" — the accepted vocabulary is ${XLSX_CLASSES.join(', ')} (blank = RAGAS benchmark entry)`
+      );
+      err.code = 'VALIDATION_ERROR';
+      err.status = 400;
+      throw err;
+    }
+    const noRepoAbstention = entries.findIndex(
+      (e) => String((e && e.cls) || '').trim() === 'abstention' && !String((e && e.expected_repo) || '').trim()
+    );
+    if (noRepoAbstention !== -1) {
+      const err = new Error(
+        `row ${noRepoAbstention + 1}: an abstention row needs a repository in expected_repo (the EXCLUDED repo the query belongs to — an abstention probe minted from no excluded repo is a plain negative wearing a new label)`
+      );
+      err.code = 'VALIDATION_ERROR';
+      err.status = 400;
+      throw err;
+    }
+    const counts = {};
+    for (const e of entries) {
+      const c = String((e && e.cls) || '').trim();
+      counts[c] = (counts[c] || 0) + 1;
+    }
+    const over = Object.entries(counts).filter(([c, n]) => n > (XLSX_CLASS_CAPS[c] || 0));
+    if (over.length) {
+      const detail = over.map(([c, n]) => `${c || 'positive'}: ${n} (cap ${XLSX_CLASS_CAPS[c]})`).join(', ');
+      const err = new Error(`the workbook exceeds the per-class caps — ${detail}`);
+      err.code = 'VALIDATION_ERROR';
+      err.status = 400;
+      throw err;
+    }
+    // dedup by normalized text WITHIN the file (the suite is fresh; the
+    // generation path's cross-class dedup semantics apply to saved suites)
+    const seen = new Set();
+    let duplicatesDropped = 0;
+    const positives = [];
+    const negatives = [];
+    for (const e of entries) {
+      const q = String((e && e.query) || '').trim();
+      if (!q) continue; // the sidecar already skipped+counted these
+      const k = normText(q);
+      if (seen.has(k)) {
+        duplicatesDropped += 1;
+        continue;
+      }
+      seen.add(k);
+      const cls = String((e && e.cls) || '').trim();
+      const reason = String((e && e.reason) || '');
+      if (!cls) {
+        positives.push({ query: q, kind: 'positive', source: 'import:xlsx', reason });
+      } else if (cls === 'abstention') {
+        const outRepo = String((e && e.expected_repo) || '').trim();
+        negatives.push({
+          query: q,
+          kind: 'negative',
+          cls: 'abstention',
+          source: 'import:xlsx',
+          expected_repo: null,
+          intended_carrier: 'out',
+          out_repo: outRepo,
+          reason
+        });
+      } else {
+        const repo = String((e && e.expected_repo) || '').trim();
+        negatives.push({
+          query: q,
+          kind: 'negative',
+          cls,
+          source: 'import:xlsx',
+          expected_repo: repo || null,
+          reason
+        });
+      }
+    }
+    const repo = await repositoryService.getById(repoId, { authz: opts.authz });
+    const db = await dbService.getConnection();
+    await ensureCollection(db);
+    const suiteKey = `s${Date.now()}-${crypto.randomUUID().slice(0, 6)}`;
+    const now = new Date().toISOString();
+    const suiteDoc = {
+      _key: suiteKey,
+      repo_id: repoId,
+      kind: 'suite',
+      suite_key: suiteKey,
+      name: `Imported suite ${now.slice(0, 10)}`,
+      repo_version: repo.version || null,
+      head_version: repo.head ? repo.head.version || null : null,
+      created_at: now,
+      created_by: (opts.actor && opts.actor.user_id) || 'system',
+      payload: {
+        generator: 'import:xlsx',
+        sibling_names: [],
+        off_domain_topics: [],
+        forbidden_snapshot: [],
+        positive: positives,
+        negative: negatives,
+        keywords: [],
+        notes: []
+        // NO context block — the xlsx carries no binding data. The pairing
+        // service runs unbound suites as DIAGNOSTIC (never comparable); the
+        // import response says so.
+      }
+    };
+    await db.collection(HEAD_TEST_RUNS_COLLECTION).save(suiteDoc);
+    const nSkipped = Number(parsed.n_skipped_no_query) || 0;
+    span.setAttribute('okf.headsuite.imported', positives.length + negatives.length);
+    logger.info('head-suite.imported_xlsx', {
+      repo_id: repoId,
+      suite_key: suiteKey,
+      positives: positives.length,
+      negatives: negatives.length,
+      duplicates_dropped: duplicatesDropped,
+      n_skipped_no_query: nSkipped,
+      unbound: true
+    });
+    return {
+      suite_key: suiteKey,
+      added: positives.length + negatives.length,
+      duplicates_dropped: duplicatesDropped,
+      n_skipped_no_query: nSkipped,
+      unbound: true
+    };
+  });
+}
+
 module.exports = {
   generateSuite,
   beginSuiteGeneration,
@@ -4221,6 +4434,8 @@ module.exports = {
   addQueries,
   getSuite,
   updateSuiteRows,
+  exportSuiteXlsx,
+  importSuiteXlsx,
   beginRunSuite,
   getRunSuite,
   suiteRunRunning,

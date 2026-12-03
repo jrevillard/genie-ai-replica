@@ -55,17 +55,14 @@ def _split_frontmatter(text: str) -> tuple[str, str] | None:
 
 
 def _flat_scalar(frontmatter: str, key: str) -> str | None:
-    """One ``key: value`` line's value, under the strict reader's rule:
-    the frontmatter must be flat ``key: value`` lines — an indented line
-    anywhere is rich YAML and refuses the whole block. A block indicator
-    (``>``, ``|``, ...) in the value position is the folded/nested form —
-    refused like any rich YAML."""
+    """One ``key: value`` line's value, or None when the key is absent or
+    its value carries a block indicator (``>``, ``|``, ...) — the
+    folded/nested form. The RICH-YAML refusal as a whole is the caller's
+    (the indented-line pre-check in :func:`load_skills` hides the skill
+    with its own honest reason before this reader runs): this function
+    never sees an indented line."""
     value = None
     for line in frontmatter.splitlines():
-        if line[:1] in (" ", "\t"):
-            # Rich YAML (a nested map, a folded continuation) — the strict
-            # reader refuses the whole block at the caller.
-            return None
         stripped = line.strip()
         if stripped.startswith(f"{key}:"):
             candidate = stripped[len(key) + 1 :].strip()

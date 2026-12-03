@@ -86,30 +86,8 @@ class SkillToolSource:
         self._operation_budget = operation_budget
         self._budgets = budgets or {}
         self._activated: set[str] = set()
-
-    @classmethod
-    def from_bundle(
-        cls,
-        bundle,
-        *,
-        skills: tuple[DeployedSkill, ...],
-        catalogue_text: str,
-        budgets: dict[str, OperationBudget] | None = None,
-    ) -> "SkillToolSource":
-        """The one construction home for a per-request build (the other
-        sources' rule — the host's ``DeclaredSource.build`` lands here).
-        The bundle's operation budget is the ceiling every resource read
-        cuts against; a catalog entry may lower one tool's bound."""
-        return cls(skills, catalogue_text, bundle.operation_budget, budgets=budgets)
-
-    def _budget_for(self, name: str) -> OperationBudget:
-        """One tool's bound: the catalog's override when it declares one,
-        the deployment's ceiling otherwise (the other sources' rule)."""
-        return self._budgets.get(name, self._operation_budget)
-
-    def tools(self, context, bearer) -> tuple[tuple[ToolDefinition, ToolExecutor], ...]:
         served = sorted(self._skills)
-        definitions = (
+        self._definitions = (
             ToolDefinition(
                 name="activate_skill",
                 # Tier 1 rides the DESCRIPTION — the catalogue text the
@@ -157,9 +135,38 @@ class SkillToolSource:
                 },
             ),
         )
+
+    @classmethod
+    def from_bundle(
+        cls,
+        bundle,
+        *,
+        skills: tuple[DeployedSkill, ...],
+        catalogue_text: str,
+        budgets: dict[str, OperationBudget] | None = None,
+    ) -> "SkillToolSource":
+        """The one construction home for a per-request build (the other
+        sources' rule — the host's ``DeclaredSource.build`` lands here).
+        The bundle's operation budget is the ceiling every resource read
+        cuts against; a catalog entry may lower one tool's bound."""
+        return cls(skills, catalogue_text, bundle.operation_budget, budgets=budgets)
+
+    def _budget_for(self, name: str) -> OperationBudget:
+        """One tool's bound: the catalog's override when it declares one,
+        the deployment's ceiling otherwise (the other sources' rule)."""
+        return self._budgets.get(name, self._operation_budget)
+
+    def tools(self, context, bearer) -> tuple[tuple[ToolDefinition, ToolExecutor], ...]:
+        """The two catalogued tools, bound to THIS run's activated set
+        (the context and bearer are accepted and unused: the layer serves
+        the deployment's own content, no caller identity reaches it). The
+        DEFINITIONS are built ONCE at construction — they depend on the
+        deployment's static skills and catalogue, nothing per-request
+        (the run-fs source's rule); ``tools()`` only pairs them with the
+        fresh per-run executor closures."""
         return (
-            (definitions[0], self._make_activation_executor()),
-            (definitions[1], self._make_resource_executor()),
+            (self._definitions[0], self._make_activation_executor()),
+            (self._definitions[1], self._make_resource_executor()),
         )
 
     def _make_activation_executor(self) -> ToolExecutor:

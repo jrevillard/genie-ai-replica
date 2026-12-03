@@ -118,8 +118,9 @@ def test_a_set_knob_serves_the_two_skill_tools(monkeypatch, tmp_path):
         response = client.post("/v1/runs", json=BODY)
         assert response.status_code == 200
     names = _tool_names(model)
-    assert "activate_skill" in names
-    assert "read_skill_resource" in names
+    # The EXACT served set (the MCP sibling's convention): the production
+    # path's composition is the contract, not just the pair's presence.
+    assert names == ["search_knowledge", "read_source", "activate_skill", "read_skill_resource"]
 
 
 def test_an_unset_knob_declares_no_skill_source(monkeypatch, tmp_path):
@@ -147,7 +148,7 @@ def test_a_knob_whose_skills_all_failed_the_reader_serves_no_tool(monkeypatch, t
     assert "read_skill_resource" not in names
 
 
-def test_the_run_actually_activates_and_the_body_rides_the_tool_result(monkeypatch, tmp_path):
+def test_the_served_activation_definition_carries_the_catalogue_on_the_production_path(monkeypatch, tmp_path):
     skills_dir = tmp_path / "skills"
     (skills_dir / "triage-checklist").mkdir(parents=True)
     (skills_dir / "triage-checklist" / "SKILL.md").write_text(_SKILL_MD, encoding="utf-8")
@@ -156,9 +157,10 @@ def test_the_run_actually_activates_and_the_body_rides_the_tool_result(monkeypat
     with TestClient(app_module.app) as client:
         response = client.post("/v1/runs", json=BODY)
         assert response.status_code == 200
-    # The scripted model never calls the tool here — this pin is the
-    # SERVED definition's tier-1 content: the catalogue rides the
-    # activation tool's description.
+    # The scripted model never calls the tool — this pin is the SERVED
+    # definition's tier-1 content on the PRODUCTION assembly path: a
+    # skills=() mis-binding would serve empty definitions, and only this
+    # assertion reads the served bytes back.
     activation = next(
         definition["function"]
         for definition in model.requests[0]["tool_definitions"]

@@ -3,9 +3,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Unit tests for the agent-service lock checker (main()).
 
-The checker's contract is a set of named FAIL branches: every way the
-variant lock can stop being "the base tree plus the runtime's dependency"
-is reported by name, never as a bare "something is wrong". Each test drives
+The checker's contract is a set of named FAIL branches: every way a variant
+lock can stop being "the base tree plus its runtime's dependency" is
+reported by name, never as a bare "something is wrong". Each test drives
 main() over a temp component directory that trips exactly one branch and
 asserts the checker's own words for it, so a branch that stops reporting
 (or reports the wrong reason) is a red test and not a silently weaker
@@ -30,16 +30,13 @@ def _load_script():
 
 checker = _load_script()
 
-RUNTIME_PACKAGE = checker.RUNTIME_PACKAGE
 RUNTIME_DISTRIBUTION = checker.RUNTIME_DISTRIBUTION
+DEEP_DISTRIBUTION = checker.DEEP_AGENTS_DISTRIBUTION
 
 
 def _write(path: Path, lines) -> Path:
     path.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
     return path
-
-
-DEEP_DISTRIBUTION = "deepagents"
 
 
 def _component(
@@ -53,49 +50,38 @@ def _component(
     deep_lock=None,
     deep_compile_input=None,
     deep_extra_version="0.7.44",
-    deep_extra=None,
-    deep_valid=True,
 ):
     """A temp component directory with the files the checker reads — the
-    pydantic-ai variant's four, and (when any deep kwarg is given) the
-    deep-agents variant's."""
+    pydantic-ai variant's four, and the deep-agents variant's (which rides
+    VALID always: the checker walks BOTH variants, so every fixture needs
+    a passing deep lock; a test that breaks the deep variant passes its
+    own pieces — deep_lock / deep_compile_input / deep_extra_version)."""
     service = tmp_path / "components" / "agent-service"
     service.mkdir(parents=True)
     _write(service / "requirements.txt", base)
     _write(service / "requirements-pydantic.txt", variant)
     _write(service / "requirements-pydantic.in", compile_input)
-    # The deep-agents variant rides VALID by default: the checker walks
-    # BOTH variants, so a fixture without explicit deep files still needs a
-    # passing deep lock — a test that breaks the deep variant passes its
-    # own pieces (deep_lock / deep_compile_input / deep_extra_version).
-    deep_present = deep_lock is not None or deep_compile_input is not None or deep_valid
-    deep_on = deep_extra if deep_extra is not None else deep_present
-    if extra or deep_on:
-        extras = ["[project.optional-dependencies]"]
-        if extra:
-            extras.append(
-                f'runtime-pydantic-ai = ["{RUNTIME_DISTRIBUTION}=={extra_version}"]'
-            )
-        if deep_on:
-            extras.append(
-                f'runtime-deep-agents = ["{DEEP_DISTRIBUTION}=={deep_extra_version}"]'
-            )
-        _write(service / "pyproject.toml", extras)
+    if extra:
+        _write(
+            service / "pyproject.toml",
+            [
+                "[project.optional-dependencies]",
+                f'runtime-pydantic-ai = ["{RUNTIME_DISTRIBUTION}=={extra_version}"]',
+                f'runtime-deep-agents = ["{DEEP_DISTRIBUTION}=={deep_extra_version}"]',
+            ],
+        )
     else:
         _write(
             service / "pyproject.toml", ["[project]", 'name = "genie-ai-agent-service"']
         )
-    if deep_present:
-        _write(
-            service / "requirements-deep-agents.txt",
-            deep_lock if deep_lock is not None else _deep_tree(),
-        )
-        _write(
-            service / "requirements-deep-agents.in",
-            deep_compile_input
-            if deep_compile_input is not None
-            else _deep_compile_input(),
-        )
+    _write(
+        service / "requirements-deep-agents.txt",
+        deep_lock if deep_lock is not None else _deep_tree(),
+    )
+    _write(
+        service / "requirements-deep-agents.in",
+        deep_compile_input if deep_compile_input is not None else _deep_compile_input(),
+    )
     return service
 
 
@@ -107,8 +93,8 @@ def _base_tree(*overrides):
 
 
 def _variant_tree(*overrides):
-    """The variant lock: every base pin, unchanged, plus the runtime's own
-    dependency and its accounted transitive tree."""
+    """The pydantic-ai variant lock: every base pin, unchanged, plus the
+    runtime's own dependency and its accounted transitive tree."""
     pins = {
         "anyio": "4.16.0",
         "httpx": "0.28.1",
@@ -232,8 +218,10 @@ def test_a_compile_input_declaration_missing_from_the_lock_fails(tmp_path, capsy
         tmp_path,
         base=_base_tree(),
         variant=_variant_tree(),
-        compile_input=_compile_input()
-        + [f"{RUNTIME_PACKAGE.replace('_', '-')}==2.78.0"],
+        # The FULL pydantic-ai distribution — the lock carries the -slim
+        # one: a declaration the lock does not carry trips the re-compile
+        # refusal (the original shape of this pin, restored).
+        compile_input=_compile_input() + ["pydantic-ai==2.78.0"],
     )
     code, problems = _run(service, capsys)
     assert code == 1
@@ -420,7 +408,6 @@ def test_the_checker_walks_the_deep_agents_variant_too(tmp_path, capsys):
         compile_input=_compile_input(),
         deep_lock=_deep_tree(httpx="0.27.0"),
         deep_compile_input=_deep_compile_input(),
-        deep_extra=True,
     )
     code, problems = _run(service, capsys)
     assert code == 1
@@ -438,7 +425,6 @@ def test_the_deep_agents_variant_passes_on_its_own_accounted_tree(tmp_path, caps
         compile_input=_compile_input(),
         deep_lock=_deep_tree(),
         deep_compile_input=_deep_compile_input(),
-        deep_extra=True,
     )
     code, out = _run_raw(service, capsys)
     assert code == 0
@@ -454,7 +440,6 @@ def test_a_base_tree_that_grows_the_deep_agents_harness_fails(tmp_path, capsys):
         compile_input=_compile_input(),
         deep_lock=_deep_tree(),
         deep_compile_input=_deep_compile_input(),
-        deep_extra=True,
     )
     code, problems = _run(service, capsys)
     assert code == 1
@@ -488,7 +473,6 @@ def test_an_unaccounted_deep_agents_extra_fails(tmp_path, capsys):
         compile_input=_compile_input(),
         deep_lock=_deep_tree(mystery_pkg="1.0.0"),
         deep_compile_input=_deep_compile_input(),
-        deep_extra=True,
     )
     code, problems = _run(service, capsys)
     assert code == 1
@@ -503,10 +487,29 @@ def test_a_deep_agents_lock_missing_its_accounted_tree_fails(tmp_path, capsys):
         compile_input=_compile_input(),
         deep_lock=_deep_tree(langchain=None, langgraph=None),
         deep_compile_input=_deep_compile_input(),
-        deep_extra=True,
     )
     code, problems = _run(service, capsys)
     assert code == 1
     assert any(
         "known transitive tree is incomplete" in problem for problem in problems
+    ), problems
+
+
+def test_a_variant_lock_file_that_vanishes_fails_loudly(tmp_path, capsys):
+    """A deleted variant lock is an UNVERIFIED variant, not a skipped one:
+    the checker names the missing file and refuses — the walk never
+    treats a lock it cannot read as a lock that passes."""
+    service = _component(
+        tmp_path,
+        base=_base_tree(),
+        variant=_variant_tree(),
+        compile_input=_compile_input(),
+    )
+    import os
+
+    os.unlink(service / "requirements-deep-agents.txt")
+    code, problems = _run(service, capsys)
+    assert code == 1
+    assert any(
+        "requirements-deep-agents.txt is missing" in problem for problem in problems
     ), problems

@@ -5,11 +5,11 @@
 
 The promote lanes ask ONE question at a release: did THIS target's inputs
 move since the previous release tag? The script's contract is a set of
-named outcomes over the diff paths — every test drives targets_for() over
-a path list that trips exactly one rule and asserts the returned set, so
-a rule that stops discriminating is a red test and not a silently
-over-published tag surface (the property the lock checker's test file
-carries).
+named outcomes. The derivation tests drive targets_for() over a path list
+that trips exactly one rule and assert the returned set; the prev-tag tests
+drive the release-line predecessor pick (the patch-on-an-old-minor case the
+code review of !1241 raised); two pins assert map contents (VARIANT_DEPS
+membership, the CLI stdout format) rather than a derivation rule.
 """
 
 import importlib.util
@@ -133,3 +133,52 @@ def test_an_empty_diff_moves_nothing():
     lane skips with its printed reason instead of re-pushing bytes that
     did not move."""
     assert targets_for([]) == set()
+
+
+def test_prev_tag_picks_the_preceding_tag_on_the_release_line():
+    """A patch release on an older minor must diff against that line's
+    previous tag, not the repo's version maximum: v2.2.3 while v2.3.0
+    exists diffs against v2.2.2 — against the maximum the diff would
+    span the OTHER line's changes and every lane would fail open
+    (re-publishing tags whose inputs did not move)."""
+    tags = ["v2.2.1", "v2.2.2", "v2.2.3", "v2.3.0"]
+    assert _script.prev_tag(tags, "v2.2.3") == "v2.2.2"
+
+
+def test_prev_tag_for_a_new_minor_line_is_the_previous_lines_last_tag():
+    tags = ["v2.2.2", "v2.2.3", "v2.3.0"]
+    assert _script.prev_tag(tags, "v2.3.0") == "v2.2.3"
+
+
+def test_prev_tag_of_the_first_tag_is_empty():
+    """No earlier tag: the gate prints 'first release tag' and moves
+    every target — the empty string is that contract."""
+    assert _script.prev_tag(["v2.2.3"], "v2.2.3") == ""
+
+
+def test_prev_tag_fails_loud_when_the_current_tag_is_absent():
+    """A tag pipeline whose tag the remote listing cannot see is an API
+    problem — a silent 'no previous tag' would publish every tag
+    unscoped, so the derivation refuses instead."""
+    import pytest
+
+    with pytest.raises(SystemExit):
+        _script.prev_tag(["v2.2.2"], "v9.9.9")
+
+
+def test_a_test_tree_or_uv_lock_bump_moves_nothing():
+    """The Dockerfile copies neither the test tree nor the uv workspace
+    lock — their churn is not a release event either."""
+    assert targets_for(["components/agent-service/tests/test_orchestrator.py"]) == set()
+    assert targets_for(["components/agent-service/uv.lock"]) == set()
+
+
+def test_the_prev_tag_cli_reads_the_sorted_tags_on_stdin(capsys, monkeypatch):
+    """The gate pipes `git ls-remote ... | sort -V` into the CLI: version
+    ordering stays the shell's contract, the script picks positionally."""
+    import io
+
+    monkeypatch.setattr("sys.stdin", io.StringIO("v2.2.2\nv2.2.3\nv2.3.0\n"))
+    code = _script.main(["agent-release-targets.py", "prev-tag", "v2.2.3"])
+    assert capsys.readouterr().out == "v2.2.2\n"
+    assert code == 0

@@ -13,6 +13,9 @@ digest it already pointed at is noise the release surface does not need.
 
 Usage: agent-release-targets.py PATH [PATH ...]   (the release diff paths;
 prints the affected target set, one per line)
+       agent-release-targets.py prev-tag CURRENT_TAG   (the version-sorted
+remote tags on stdin; prints the tag immediately preceding CURRENT_TAG,
+or nothing when it is the first)
 """
 
 import sys
@@ -31,12 +34,15 @@ VARIANT_DEPS = {
     "components/agent-service/requirements-deep-agents.in": "deep-agents",
 }
 # Paths that feed NO image: the test lock composes the variant locks and
-# the test tools — its bytes ride no registry tag, so its churn moves no
-# target (checked BEFORE the shared-prefix match).
+# the test tools, the test tree and the uv workspace lock are copied by no
+# Dockerfile stage — their bytes ride no registry tag, so their churn
+# moves no target (checked BEFORE the shared-prefix match).
 NO_TARGET_PATHS = {
     "components/agent-service/requirements-test.txt",
     "components/agent-service/requirements-test.in",
+    "components/agent-service/uv.lock",
 }
+NO_TARGET_PREFIXES = ("components/agent-service/tests/",)
 
 TARGETS = ("base", "pydantic-ai", "deep-agents")
 
@@ -45,7 +51,7 @@ def targets_for(paths) -> set:
     """The affected target set for the release diff's changed paths."""
     affected: set = set()
     for path in paths:
-        if path in NO_TARGET_PATHS:
+        if path in NO_TARGET_PATHS or path.startswith(NO_TARGET_PREFIXES):
             continue
         if path in VARIANT_DEPS:
             # A variant lock's change: that variant alone. The lock is
@@ -60,9 +66,40 @@ def targets_for(paths) -> set:
     return affected
 
 
+def prev_tag(sorted_tags, current) -> str:
+    """The tag immediately preceding `current` in the given (already
+    version-sorted) order — the previous tag of the release line, NOT the
+    global version maximum. A patch release on an older minor must not
+    diff against a newer line's tag: the diff would span the other line's
+    changes and every promote lane would fail open, re-publishing tags
+    whose inputs did not move.
+
+    The caller pipes `git ls-remote --tags --refs` through `sort -V` —
+    version ordering stays the shell's contract, this side only picks
+    positionally. Exits 2 when `current` is absent from the listing: a
+    tag pipeline whose tag the remote cannot see is an API problem, and
+    a silent "no previous tag" would publish every tag unscoped.
+    """
+    previous = ""
+    for tag in sorted_tags:
+        tag = tag.strip()
+        if not tag:
+            continue
+        if tag == current:
+            return previous
+        previous = tag
+    raise SystemExit(
+        f"agent-release-targets.py: current tag {current!r} is not in the remote "
+        "tag listing — refusing to derive a previous tag (fail loud)"
+    )
+
+
 def main(argv=None) -> int:
-    paths = [arg for arg in (argv[1:] if argv is not None else sys.argv[1:]) if arg]
-    affected = targets_for(paths)
+    args = [arg for arg in (argv[1:] if argv is not None else sys.argv[1:]) if arg]
+    if args and args[0] == "prev-tag":
+        print(prev_tag(sys.stdin.read().splitlines(), args[1]))
+        return 0
+    affected = targets_for(args)
     for target in sorted(affected):
         print(target)
     return 0

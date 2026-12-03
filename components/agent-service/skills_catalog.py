@@ -28,26 +28,13 @@ The resources listing surfaces a skill's files WITHOUT reading them
 """
 
 import logging
-from dataclasses import dataclass
 from pathlib import Path
+
+from agent.skills import DeployedSkill
 
 logger = logging.getLogger("skills_catalog")
 
 _FRONTMATTER_FENCE = "---"
-
-
-@dataclass(frozen=True)
-class DeployedSkill:
-    """One served skill: the catalogue's facts, the body tier 2 injects,
-    and the resource listing tier 3 reads from. ``directory`` is the
-    skill's own directory — the confinement root the resource read
-    resolves against."""
-
-    name: str
-    description: str
-    body: str
-    resources: tuple[str, ...]
-    directory: Path
 
 
 def _hidden(directory: Path, reason: str) -> None:

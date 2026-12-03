@@ -726,6 +726,10 @@ class _ConceptBrowserScreenState extends ConsumerState<ConceptBrowserScreen> {
     }
     final chunks = _chunks;
     final truncated = _truncated;
+    // Hoisted so the drift banner reads the promoted local (the generated
+    // model's field is non-final — the null check on `card` promotes
+    // nothing).
+    final mismatch = card.bundleVersionMismatch;
     final hasChips = chips.isNotEmpty;
 
     Widget buildItem(BuildContext context, int index) {
@@ -762,9 +766,8 @@ class _ConceptBrowserScreenState extends ConsumerState<ConceptBrowserScreen> {
             // mirror's contract): "this is not the cited text" is an
             // alert, not the soft informational line it escalates. The
             // body is ALWAYS served — the reader learns the drift, never
-            // a dead link. A versionless served row (the route's
-            // designed-for shape) renders the card's own version, the
-            // dash the last resort — the interpolation never sees null.
+            // a dead link. A versionless served row renders the dash —
+            // the interpolation never sees null.
             if (card.bundleVersionMismatch != null) ...[
               Container(
                 key: const ValueKey('okf-browser-version-drift'),
@@ -778,11 +781,8 @@ class _ConceptBrowserScreenState extends ConsumerState<ConceptBrowserScreen> {
                   tr(
                     'okfBrowser.versionDrift',
                     args: {
-                      'requested': card.bundleVersionMismatch!.requested ?? '',
-                      'served':
-                          card.bundleVersionMismatch!.served ??
-                          card.bundleVersion ??
-                          '—',
+                      'requested': mismatch?.requested ?? '',
+                      'served': mismatch?.served ?? '—',
                     },
                   ),
                   style: TextStyle(

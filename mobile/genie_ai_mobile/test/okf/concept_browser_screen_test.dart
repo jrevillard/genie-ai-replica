@@ -771,6 +771,54 @@ void main() {
       },
     );
 
+    testWidgets(
+      'back-to-list then re-tapping the cited entry restores the verdict',
+      (tester) async {
+        // The visit state owns the pin: the history caches the PINNED
+        // card, so leaving the pane and re-tapping the cited row restores
+        // it — the refetched-unpinned card must not silently replace the
+        // verdict (the mobile twin of the web's #2326 hop).
+        fake.pagesByRepo['repo-a'] = page(2, [row('svc'), row('c2')]);
+        fake.cardsByRepo['repo-a'] = {
+          'svc': card(
+            'repo-a',
+            'svc',
+            bundleVersion: 9,
+            mismatch: ConceptCardBundleVersionMismatch(
+              requested: 'v7',
+              served: 9,
+            ),
+          ),
+          'c2': card('repo-a', 'c2'),
+        };
+        await pumpBrowser(
+          tester,
+          initialConceptId: 'svc',
+          initialBundleVersion: 'v7',
+        );
+        expect(
+          find.byKey(const ValueKey('okf-browser-version-drift')),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('okf-browser-back-to-list')),
+        );
+        await tester.pump();
+        expect(
+          find.byKey(const ValueKey('okf-browser-version-drift')),
+          findsNothing,
+        );
+        await tester.tap(find.byKey(const ValueKey('okf-browser-row-svc')));
+        await tester.pump();
+        expect(
+          find.byKey(const ValueKey('okf-browser-version-drift')),
+          findsOneWidget,
+        );
+        // The restore served the cached card — no second fetch.
+        expect(fake.cardCalls, 1);
+      },
+    );
+
     testWidgets('an unpinned read never raises the banner', (tester) async {
       fake.pagesByRepo['repo-a'] = page(1, [row('c1')]);
       fake.cardsByRepo['repo-a'] = {'c1': card('repo-a', 'c1')};

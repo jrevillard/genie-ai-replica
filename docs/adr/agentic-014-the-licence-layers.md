@@ -125,8 +125,9 @@ the tree the retired gate was the only cover for.**
   cost of the retirement, and it is the cost the operator decided on.
 - **The pydantic-ai runtime's dependency is the first pin to enter under this regime**
   (#2323): `pydantic-ai-slim` 2.78.0 (MIT) with its tree — pydantic-graph 2.78.0 (MIT),
-  genai-prices 0.2.5 (MIT), griffelib 2.4.1 (ISC), logfire-api 6.1.0 (MIT). Its exact-version
-  licences are in the record and in the scan report.
+  genai-prices 0.2.5 (MIT), griffelib 2.4.1 (ISC), logfire-api 6.1.0 (MIT) and httpx2
+  2.16.2 (BSD-3-Clause). Its exact-version licences are in the record and in the scan
+  report.
 - **The vehicle carries the FR-19 amendment.** The amendment note lands on the PRD branch and
   travels with the vehicle merge request, so the requirement's surface is never changed under
   a pending merge.

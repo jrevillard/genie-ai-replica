@@ -306,6 +306,19 @@ class PydanticAiLoop(AgentLoop):
                             f"the model's arguments for {call.tool_name!r} are not a JSON object ({malformed})",
                             inputs,
                         )
+                    if not isinstance(arguments, dict):
+                        # Valid JSON that is not an OBJECT — `"[1, 2]"`,
+                        # `null`, a bare string — parses cleanly and would
+                        # reach the dispatcher, which announces the call,
+                        # claims its budget and then crashes converting the
+                        # arguments. The object check IS the boundary: the
+                        # core's tool contract takes a dict, so anything
+                        # else is refused HERE, before the started event.
+                        return self._failed(
+                            OUTCOME_ERROR,
+                            f"the model's arguments for {call.tool_name!r} are not a JSON object",
+                            inputs,
+                        )
                     request = ToolCallRequest(
                         call_id=call.tool_call_id,
                         name=call.tool_name,

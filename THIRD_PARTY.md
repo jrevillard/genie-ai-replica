@@ -725,7 +725,7 @@ the procedure that produced it is
 ### Pydantic AI (agent service runtime)
 **Component Type:** Agent harness — the pydantic-ai `AGENT_RUNTIME_ID` option
 **Version:** pydantic-ai-slim 2.78.0 (with pydantic-graph 2.78.0,
-  genai-prices 0.2.5, griffelib 2.4.1 and logfire-api 6.1.0)
+  genai-prices 0.2.5, griffelib 2.4.1, logfire-api 6.1.0 and httpx2 2.16.2)
 **Repository:** https://github.com/pydantic/pydantic-ai
 **License:** MIT (pydantic-ai-slim, pydantic-graph, genai-prices,
   logfire-api) and ISC (griffelib) - per package, verified for the exact

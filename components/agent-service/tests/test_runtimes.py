@@ -75,6 +75,15 @@ def test_the_pydantic_ai_runtime_selects_from_the_registry():
     assert factory is RUNTIME_REGISTRY["pydantic-ai"]
 
 
+def test_the_selected_id_is_stripped_before_resolution():
+    """The knob's value is normalised: surrounding whitespace (a stray
+    space in an env file) resolves to the KNOWN id it names — the strip is
+    part of the selection contract, and a refactor that drops it turns
+    every whitespace-bearing deployment into a refusal."""
+    factory = runtime_factory_from_env({"AGENT_RUNTIME_ID": "  pydantic-ai  "})
+    assert factory is RUNTIME_REGISTRY["pydantic-ai"]
+
+
 def test_an_unknown_id_refuses_at_assembly_naming_the_served_set():
     """Fail closed: a typo'd AGENT_RUNTIME_ID must refuse at the assembly,
     naming what was asked and what is served — never serve the default
@@ -117,8 +126,7 @@ def test_the_assembly_carries_the_env_chosen_factory(monkeypatch, tmp_path):
     """The real assembly wires AGENT_RUNTIME_ID through: the built
     orchestrator's factory is the registry's product, and an unknown name
     refuses at the ASSEMBLY (the assembly raises) — never a silent default.
-    The
-    budget knobs are satisfied the way every assembly test satisfies them;
+    The budget knobs are satisfied the way every assembly test satisfies them;
     the catalog is this test's own tmp file, never the shipped one."""
     catalog = tmp_path / "tool-catalog-runtimes.json"
     catalog.write_text(

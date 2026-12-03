@@ -6286,6 +6286,17 @@ gemnasium-python-agent-service-pydantic:
   extends: .gemnasium-agent-lock-base
   variables:
     PIP_REQUIREMENTS_FILE: "components/agent-service/requirements-pydantic.txt"
+# The TEST tree is scanned too: the retired gate verified it beside the
+# runtime tree, so the surviving layer carries what the retired one carried
+# (#2182). The test tree includes the variant's lock through `-r`, and the
+# analyzer resolves what the file names — so this lane also covers the
+# test-only pins' TRANSITIVES (deepagents' tree), which no lock pins yet;
+# the #2330 tree-pin follow-up pins them, and this lane keeps them judged
+# until then.
+gemnasium-python-agent-service-test:
+  extends: .gemnasium-agent-lock-base
+  variables:
+    PIP_REQUIREMENTS_FILE: "components/agent-service/requirements-test.txt"
 
 # The pydantic-ai runtime's lock (issue #2323): the variant's tree must stay
 # the BASE tree plus the runtime's own dependency, exactly as the lock says.

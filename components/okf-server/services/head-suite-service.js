@@ -3173,7 +3173,7 @@ async function getExplainFailures(repoId, suiteKey, runKey, opts = {}) {
           await repositoryService.getById(pair.by_repo, { authz: opts.authz });
           redacted.push(pair);
           continue;
-        } catch (e) {
+        } catch {
           const keep = { ...pair };
           delete keep.proposed_tags;
           delete keep.rejected;

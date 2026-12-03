@@ -1863,6 +1863,39 @@ const actions = {
     }
   },
 
+  // ─── #2332 WI-1: the steal matrix (carrier-wide worklist) ─────────────────
+
+  /** The steal matrix for the Lab tab: rows sorted stolen_count desc. */
+  async headStealMatrix(_ctx, { repoId, runKey } = {}) {
+    try {
+      ensureServices();
+      const result = await headTestService.stealMatrix(repoId, runKey);
+      return { ok: true, result };
+    } catch (err) {
+      return {
+        ok: false,
+        code: (err && (err.code || (err.data && err.data.error))) || 'STEAL_MATRIX_FAILED',
+        message: err.message
+      };
+    }
+  },
+
+  /** The rival scope for the drawer (the rival's own read-scoped GET; a
+   *  fenced rival 404s here exactly as everywhere else). */
+  async headRivalScope(_ctx, { repoId } = {}) {
+    try {
+      ensureServices();
+      const result = await headTestService.rivalScope(repoId);
+      return { ok: true, result };
+    } catch (err) {
+      return {
+        ok: false,
+        code: (err && (err.code || (err.data && err.data.error))) || 'REPO_NOT_FOUND',
+        message: err.message
+      };
+    }
+  },
+
   // ─── #2322: the suite xlsx (export / import / template) ──────────────────
 
   async headSuiteExportXlsx(_ctx, { repoId, suiteKey } = {}) {

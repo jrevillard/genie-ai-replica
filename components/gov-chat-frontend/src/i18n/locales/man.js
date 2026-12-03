@@ -3568,6 +3568,7 @@ export default {
         test: 'Test',
         suites: 'Suites & analytics',
         ragas: 'RAGAS Benchmarks',
+        steal: 'Suwoo matrix',
         contexts: 'Evaluation contexts'
       },
       contexts: {
@@ -3910,6 +3911,37 @@ export default {
         topicLinkStart: 'A ka maw linkoo daa...',
         dedupAnalyze: 'Ga šiŋmaa konsepti zeera',
         dedupPrune: 'Ga baa konsepti zeera'
+      }
+    },
+    stealMatrix: {
+      title: 'Suwoo matrix',
+      subtitle: 'Joo le repositoryoo positive query lu fonŋo, aŋ margin diyaa ka jamar.',
+      col: {
+        rival: 'Fonŋo rival',
+        stolen: 'Suwota',
+        margin: 'Margin diyaa',
+        carrier: 'Carrier',
+        lastRun: 'Run kotoo'
+      },
+      inCarrier: 'carrier kono',
+      outCarrier: 'carrier kata',
+      noThieves: 'Run kotoo kono, rival fonŋota tee positive query repositoryoo fonŋo.',
+      noRun: 'Run suite diŋ — matrix be run results lu la.',
+      totalLine: 'Positive query lu damuta: {n} · rival lu: {m} · carrier: {c}',
+      refresh: 'Refresh',
+      drawer: {
+        title: 'Suwoo: {rival} ye',
+        queries: 'Suwoo query lu ({n})',
+        victimScope: 'Repositoryoo scope',
+        rivalScope: '{rival} scope',
+        restricted: 'Rival teŋ i yeŋ la — a scope te jibiya.',
+        loadingScope: 'Rival scope loading…'
+      },
+      tips: {
+        matrix:
+          'Laa kono baa baa suŋo rival repositoryoo — a fonŋota positive query lu repositoryoo fonŋo, run kotoo kono. Laaŋ boŋ diŋ: suwoo query lu aŋ scope bee jibiya. Rival suŋo carrier kata a teŋ laŋa — access yaaba diŋ.',
+        margin:
+          'Margin diyaa le rival fonŋota repositoryoo fonŋo suwoo query kono. Margin zero kata ye — router query embedding noise kono fonŋo.'
       }
     },
     ragas: {

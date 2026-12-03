@@ -3669,6 +3669,7 @@ export default {
         test: 'Test',
         suites: 'Suites & analytics',
         ragas: 'Bancs d’essai RAGAS',
+        steal: 'Matrice de vol',
         contexts: 'Evaluation contexts'
       },
       contexts: {
@@ -4021,6 +4022,37 @@ export default {
         topicLinkStart: 'Démarrage de la liaison des sujets',
         dedupAnalyze: 'Recherche de concepts en doublon',
         dedupPrune: 'Suppression des concepts en doublon'
+      }
+    },
+    stealMatrix: {
+      title: 'Matrice de vol',
+      subtitle: 'Qui remporte les requêtes positives de ce dépôt, et avec quelle faible marge.',
+      col: {
+        rival: 'Rival gagnant',
+        stolen: 'Volées',
+        margin: 'Marge la plus étroite',
+        carrier: 'Carrier',
+        lastRun: 'Dernière exécution'
+      },
+      inCarrier: 'dans le carrier',
+      outCarrier: 'hors carrier',
+      noThieves: "Aucun rival n'a remporté de requête positive de ce dépôt lors de la dernière exécution.",
+      noRun: "Exécutez d'abord la suite — la matrice est mesurée à partir des résultats d'exécution.",
+      totalLine: 'Requêtes positives perdues : {n} · rivaux : {m} · carrier : {c}',
+      refresh: 'Actualiser',
+      drawer: {
+        title: 'Volées par : {rival}',
+        queries: 'Requêtes volées ({n})',
+        victimScope: 'Périmètre de ce dépôt',
+        rivalScope: 'Périmètre de {rival}',
+        restricted: "Ce rival est hors de votre accès — son périmètre n'est pas affiché.",
+        loadingScope: 'Chargement du périmètre du rival…'
+      },
+      tips: {
+        matrix:
+          "Chaque ligne est un dépôt rival qui a remporté des requêtes positives destinées à celui-ci, mesuré lors de la dernière exécution. Cliquez sur une ligne pour voir les requêtes volées et les deux périmètres. Un rival marqué hors carrier ne peut pas être ajusté d'ici — corrigez d'abord l'accès.",
+        margin:
+          "La plus petite marge de victoire du rival sur ce dépôt pour une requête volée. Une marge proche de zéro signifie que le routeur a tranché la requête sur le bruit d'embedding."
       }
     },
     ragas: {

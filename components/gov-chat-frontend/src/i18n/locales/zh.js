@@ -3486,6 +3486,7 @@ export default {
         test: '测试',
         suites: '测试集与分析',
         ragas: 'RAGAS 基准测试',
+        steal: '窃取矩阵',
         contexts: '评估上下文'
       },
       contexts: {
@@ -3815,6 +3816,36 @@ export default {
         topicLinkStart: '正在启动主题关联',
         dedupAnalyze: '正在查找重复概念',
         dedupPrune: '正在删除重复概念'
+      }
+    },
+    stealMatrix: {
+      title: '窃取矩阵',
+      subtitle: '谁赢得了此仓库的正面查询，以及以多窄的差距获胜。',
+      col: {
+        rival: '获胜对手',
+        stolen: '已窃取',
+        margin: '最小差距',
+        carrier: 'Carrier',
+        lastRun: '最近一次运行'
+      },
+      inCarrier: 'Carrier 内',
+      outCarrier: 'Carrier 外',
+      noThieves: '在最近一次运行中，没有对手赢得此仓库的任何正面查询。',
+      noRun: '请先运行测试套件——矩阵由运行结果测得。',
+      totalLine: '丢失的正面查询：{n} · 对手：{m} · Carrier：{c}',
+      refresh: '刷新',
+      drawer: {
+        title: '窃取者：{rival}',
+        queries: '被窃取的查询（{n}）',
+        victimScope: '此仓库的范围',
+        rivalScope: '{rival} 的范围',
+        restricted: '该对手不在您的访问范围内——其范围不显示。',
+        loadingScope: '正在加载对手范围…'
+      },
+      tips: {
+        matrix:
+          '每行是一个对手仓库，它在最近一次运行中赢得了本属于此仓库的正面查询。点击一行可查看被窃取的查询及双方范围。标记为 Carrier 外的对手无法在此处调整——请先修复访问权限。',
+        margin: '对手在任何一条被窃取查询上胜过此仓库的最小差距。差距接近零表示路由器是凭嵌入噪声判定该查询的。'
       }
     },
     ragas: {

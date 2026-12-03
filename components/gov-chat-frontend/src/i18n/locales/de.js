@@ -3678,6 +3678,7 @@ export default {
         test: 'Test',
         suites: 'Suites & analytics',
         ragas: 'RAGAS-Vergleichstests',
+        steal: 'Diebstahl-Matrix',
         contexts: 'Evaluation contexts'
       },
       contexts: {
@@ -4037,6 +4038,37 @@ export default {
         topicLinkStart: 'Themenverknüpfung wird gestartet',
         dedupAnalyze: 'Suche nach Dubletten',
         dedupPrune: 'Entferne doppelte Konzepte'
+      }
+    },
+    stealMatrix: {
+      title: 'Diebstahl-Matrix',
+      subtitle: 'Wer gewinnt die positiven Abfragen dieses Repositorys — und mit wie knappem Vorsprung.',
+      col: {
+        rival: 'Gewinnender Rivale',
+        stolen: 'Gestohlen',
+        margin: 'Schmalster Vorsprung',
+        carrier: 'Carrier',
+        lastRun: 'Letzter Lauf'
+      },
+      inCarrier: 'im Carrier',
+      outCarrier: 'außerhalb des Carriers',
+      noThieves: 'Kein Rivale hat im letzten Lauf eine positive Abfrage dieses Repositorys gewonnen.',
+      noRun: 'Führen Sie zuerst die Suite aus — die Matrix wird aus den Laufergebnissen gemessen.',
+      totalLine: 'Verlorene positive Abfragen: {n} · Rivalen: {m} · Carrier: {c}',
+      refresh: 'Aktualisieren',
+      drawer: {
+        title: 'Gestohlen von: {rival}',
+        queries: 'Gestohlene Abfragen ({n})',
+        victimScope: 'Umfang dieses Repositorys',
+        rivalScope: 'Umfang von {rival}',
+        restricted: 'Dieser Rivale liegt außerhalb Ihres Zugriffs — sein Umfang wird nicht angezeigt.',
+        loadingScope: 'Rivalen-Umfang wird geladen…'
+      },
+      tips: {
+        matrix:
+          'Jede Zeile ist ein Rivalen-Repository, das positive Abfragen gewonnen hat, die für dieses bestimmt waren — gemessen im letzten Lauf. Klicken Sie auf eine Zeile für die gestohlenen Abfragen und beide Umfänge. Ein Rivale, der als außerhalb des Carriers markiert ist, lässt sich von hier nicht anpassen — korrigieren Sie zuerst den Zugriff.',
+        margin:
+          'Der kleinste Vorsprung, mit dem der Rivale dieses Repository bei einer gestohlenen Abfrage übertroffen hat. Ein Vorsprung nahe null bedeutet, dass der Router die Abfrage aufgrund von Embedding-Rauschen entschieden hat.'
       }
     },
     ragas: {

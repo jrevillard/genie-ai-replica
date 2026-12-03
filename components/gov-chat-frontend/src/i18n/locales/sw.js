@@ -3630,6 +3630,7 @@ export default {
         test: 'Test',
         suites: 'Suites & analytics',
         ragas: 'Vipimo vya kulinganisha vya RAGAS',
+        steal: 'Matriki ya wizi',
         contexts: 'Evaluation contexts'
       },
       contexts: {
@@ -3979,6 +3980,37 @@ export default {
         topicLinkStart: 'Inaanza kuunganisha mada',
         dedupAnalyze: 'Inatafuta dhana zinazofanana',
         dedupPrune: 'Inaondoa dhana zinazofanana'
+      }
+    },
+    stealMatrix: {
+      title: 'Matriki ya wizi',
+      subtitle: 'Nani anashinda maswali chanya ya hifadhi hii, na kwa ukingo mwembamba kiasi gani.',
+      col: {
+        rival: 'Mshindani mshindi',
+        stolen: 'Zilizoibwa',
+        margin: 'Ukingo mwembamba zaidi',
+        carrier: 'Carrier',
+        lastRun: 'Uendeshaji wa mwisho'
+      },
+      inCarrier: 'ndani ya carrier',
+      outCarrier: 'nje ya carrier',
+      noThieves: 'Hakuna mshindani alioshinda swali lolote chanya la hifadhi hii katika uendeshaji wa mwisho.',
+      noRun: 'Endesha kifurushi kwanza — matriki hupimwa kutoka matokeo ya uendeshaji.',
+      totalLine: 'Maswali chanya yaliyopotea: {n} · washindani: {m} · carrier: {c}',
+      refresh: 'Sasisha',
+      drawer: {
+        title: 'Yaliyoibwa na: {rival}',
+        queries: 'Maswali yaliyoibwa ({n})',
+        victimScope: 'Wigo wa hifadhi hii',
+        rivalScope: 'Wigo wa {rival}',
+        restricted: 'Mshindani huyu yupo nje ya ufikiaji wako — wigo wake haonyeshwi.',
+        loadingScope: 'Inapakia wigo wa mshindani…'
+      },
+      tips: {
+        matrix:
+          'Kila safu ni hifadhi-mshindani iliyoshinda maswali chanya yaliyokusudiwa hifadhi hii, yaliyopimwa katika uendeshaji wa mwisho. Bofya safu ili kuona maswali yaliyoibwa na wigo wa pande zote mbili. Mshindani aliyeonyeshwa kuwa nje ya carrier hawezi kurekebishwa kutoka hapa — rekebisha ufikiaji kwanza.',
+        margin:
+          'Ukingo mwembamba zaidi ambao mshindani aliupata juu ya hifadhi hii katika swali lolote liliyoibwa. Ukingo karibu na sifuri unamaanisha router iliamua swali kwenye kelele za embedding.'
       }
     },
     ragas: {

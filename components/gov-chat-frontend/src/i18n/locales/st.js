@@ -3652,6 +3652,7 @@ export default {
         test: 'Test',
         suites: 'Suites & analytics',
         ragas: 'Ditekanyo tsa RAGAS',
+        steal: 'Matrix ea ho utsoa',
         contexts: 'Evaluation contexts'
       },
       contexts: {
@@ -4004,6 +4005,37 @@ export default {
         topicLinkStart: 'Ho qala ho hokahanya lihlooho',
         dedupAnalyze: 'E batla maemo a mabapi',
         dedupPrune: 'E tlosa maemo a mabapi'
+      }
+    },
+    stealMatrix: {
+      title: 'Matrix ea ho utsoa',
+      subtitle: 'Ke mang ya hapang dipotso tsa positive tsa polokelo ena, le ka phapang e nyane hakae.',
+      col: {
+        rival: 'Rival ya hapileng',
+        stolen: 'Tse utsoitsweng',
+        margin: 'Phapang e nyane ka ho fetisisa',
+        carrier: 'Carrier',
+        lastRun: 'Tsamaiso ea qetela'
+      },
+      inCarrier: "ka har'a carrier",
+      outCarrier: 'ka ntle ho carrier',
+      noThieves: 'Ha ho na rival ya hapileng potso e positive efe kapa efe ea polokelo ena tsamaisong ea qetela.',
+      noRun: 'Tsamaisa suite pele — matrix ea lekanyetsoa liphethong tsa tsamaiso.',
+      totalLine: 'Dipotso tsa positive tse lahlehileng: {n} · di-rival: {m} · carrier: {c}',
+      refresh: 'Fetola hape',
+      drawer: {
+        title: 'Tse utsoitsweng ke: {rival}',
+        queries: 'Dipotso tse utsoitsweng ({n})',
+        victimScope: 'Boholo ba polokelo ena',
+        rivalScope: 'Boholo ba {rival}',
+        restricted: 'Rival ena e ka ntle ho phihlello ea hau — boholo ba eona ha bo bontšoe.',
+        loadingScope: 'E kenya boholo ba rival…'
+      },
+      tips: {
+        matrix:
+          'Molang o na le polokelo ea rival e hapileng dipotso tsa positive tse ne ea reroang polokelong ena, ha ho lekanyetsoa tsamaisong ea qetela. Tobetsa molo ho bona dipotso tse utsoitsweng le meholo ea mabeli. Rival e tšoauoitsoeng ka ntle ho carrier ha e ka lokisetsoa mona — lokisa phihlello pele.',
+        margin:
+          "Phapang e nyane ka ho fetisisa eo rival e hapang ka eona holim'a polokelo ena potso e utsoitsweng efe kapa efe. Phapang e haufi le zero e bolela hore router e etsa qeto ea potso ka modumo oa embedding."
       }
     },
     ragas: {

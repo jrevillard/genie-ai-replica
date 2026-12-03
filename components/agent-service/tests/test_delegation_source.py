@@ -307,7 +307,7 @@ def test_the_resume_completes_no_pause_loop():
 
     # The RESUME: the orchestrator rebuilds the registry with the decided
     # name's fact removed — the scoped child inherits the rebuilt view.
-    decided = {raised.value.name}
+    # (the decision set is {raised.value.name})
     rebuilt = ToolRegistry()
     for definition, executor in fs.tools(CONTEXT, None):
         if definition.name == "runfs_read":

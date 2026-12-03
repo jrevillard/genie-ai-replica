@@ -1749,6 +1749,13 @@ services:
     build:
       context: components/agent-service/
       dockerfile: Dockerfile
+      # The BASE stage, named: the Dockerfile's last stage is the
+      # pydantic-ai runtime's VARIANT, and a compose build that takes the
+      # last stage would put the runtime's dependency in the image this
+      # deployment runs — the base image's weight must stay untouched
+      # (the operator ruling of 2026-12-03). The variant image is built
+      # explicitly, with `--target runtime-pydantic-ai`.
+      target: runtime
     image: ${GENIE_AI_AGENT_SERVER_IMAGE:-${GENIE_AI_REGISTRY:-registry.opensource.unicc.org/un/itu/genie-ai}/genie-ai-agent-server}:${GENIE_AI_AGENT_SERVER_IMAGE_TAG:-${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-latest}}}
     # Non-root (#1227): the image's runtime user is agentsvc (uid 10001) —
     # the Dockerfile USER is the numeric source of truth.

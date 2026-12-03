@@ -2,9 +2,10 @@
   "component": "agent-service-dependency-evidence",
   "requirements": [
     "components/agent-service/requirements.txt",
+    "components/agent-service/requirements-pydantic.txt",
     "components/agent-service/requirements-test.txt"
   ],
-  "method": "Exact-version licence verification: the SPDX expression the publisher declares for that exact version, or - when there is none - the licence file read out of the artifact of that exact version (sha256 recorded). The defaults audit (NFR-2) is a human verdict per package.",
+  "method": "Exact-version licence verification: the SPDX expression the publisher declares for that exact version, or - when there is none - the licence file read out of the artifact of that exact version (sha256 recorded). The defaults audit (NFR-2) is a human verdict per package. The OFFLINE GATE that enforced this record (scripts/dependencies/verify-dependency-licenses.py) was retired by issue #2182: the licences are carried by GitLab License Compliance on the licences the dependency scan reports, and the defaults audit is re-homed as the human checklist in docs/dependencies/pre-adoption-checklist.md. The record below stays: it is the per-version licence disclosure THIRD_PARTY.md points at.",
   "packages": [
     {
       "name": "annotated-doc",
@@ -176,10 +177,36 @@
       }
     },
     {
+      "name": "genai-prices",
+      "version": "0.2.5",
+      "license": "MIT",
+      "license_source": "pypi:license_expression (https://pypi.org/pypi/genai-prices/0.2.5/json)",
+      "verified": true,
+      "status": "stable",
+      "risk_acceptance": null,
+      "defaults": {
+        "telemetry": "none - the package performs no telemetry of its own",
+        "cloud_export": "none - the package ships the model-price table it reads; it sends nothing"
+      }
+    },
+    {
       "name": "googleapis-common-protos",
       "version": "1.75.0",
       "license": "Apache-2.0",
       "license_source": "artifact:googleapis_common_protos-1.75.0.tar.gz#licence:googleapis_common_protos-1.75.0/LICENSE sha256:cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "verified": true,
+      "status": "stable",
+      "risk_acceptance": null,
+      "defaults": {
+        "telemetry": "none - the package performs no telemetry of its own",
+        "cloud_export": "none - the package contacts no external service"
+      }
+    },
+    {
+      "name": "griffelib",
+      "version": "2.4.1",
+      "license": "ISC",
+      "license_source": "pypi:license_expression (https://pypi.org/pypi/griffelib/2.4.1/json)",
       "verified": true,
       "status": "stable",
       "risk_acceptance": null,
@@ -211,7 +238,7 @@
       "risk_acceptance": null,
       "defaults": {
         "telemetry": "none - the package performs no telemetry of its own",
-        "cloud_export": "none - the package contacts no external service \u2014 it is a pure HTTP/1.1+HTTP/2 transport core; it only talks to the URL the caller hands it"
+        "cloud_export": "none - the package contacts no external service — it is a pure HTTP/1.1+HTTP/2 transport core; it only talks to the URL the caller hands it"
       }
     },
     {
@@ -315,7 +342,7 @@
       "risk_acceptance": null,
       "defaults": {
         "telemetry": "none - the package performs no telemetry of its own",
-        "cloud_export": "none - the package contacts no external service \u2014 offline knee-point detection over in-memory arrays"
+        "cloud_export": "none - the package contacts no external service — offline knee-point detection over in-memory arrays"
       }
     },
     {
@@ -329,6 +356,19 @@
       "defaults": {
         "telemetry": "none - the package performs no telemetry of its own",
         "cloud_export": "none - the package contacts no external service - offline detection over bundled local language profiles"
+      }
+    },
+    {
+      "name": "logfire-api",
+      "version": "6.1.0",
+      "license": "MIT",
+      "license_source": "pypi:license_expression (https://pypi.org/pypi/logfire-api/6.1.0/json)",
+      "verified": true,
+      "status": "stable",
+      "risk_acceptance": null,
+      "defaults": {
+        "telemetry": "none by default - the Logfire SDK is opt-in and this tree configures none; the package opens no connection on its own",
+        "cloud_export": "none unless a Logfire SDK is configured - with one, it would export traces to the Logfire cloud, which this deployment does not do"
       }
     },
     {
@@ -380,7 +420,7 @@
       "risk_acceptance": null,
       "defaults": {
         "telemetry": "none - the package performs no telemetry of its own",
-        "cloud_export": "none - the package contacts no external service \u2014 offline numeric computing"
+        "cloud_export": "none - the package contacts no external service — offline numeric computing"
       }
     },
     {
@@ -575,7 +615,7 @@
       "risk_acceptance": null,
       "defaults": {
         "telemetry": "none - the package performs no telemetry of its own",
-        "cloud_export": "none - the package contacts no external service \u2014 offline version/specifier parsing"
+        "cloud_export": "none - the package contacts no external service — offline version/specifier parsing"
       }
     },
     {
@@ -618,6 +658,19 @@
       }
     },
     {
+      "name": "pydantic-ai-slim",
+      "version": "2.78.0",
+      "license": "MIT",
+      "license_source": "pypi:license_expression (https://pypi.org/pypi/pydantic-ai-slim/2.78.0/json)",
+      "verified": true,
+      "status": "stable",
+      "risk_acceptance": null,
+      "defaults": {
+        "telemetry": "none by default - the Logfire instrumentation is an opt-in extra this tree does not install",
+        "cloud_export": "none of its own - the harness reaches the model through the core's bounded client, whose endpoint the deployment configures"
+      }
+    },
+    {
       "name": "pydantic-core",
       "version": "2.50.5",
       "license": "MIT",
@@ -631,6 +684,19 @@
       }
     },
     {
+      "name": "pydantic-graph",
+      "version": "2.78.0",
+      "license": "MIT",
+      "license_source": "pypi:license_expression (https://pypi.org/pypi/pydantic-graph/2.78.0/json)",
+      "verified": true,
+      "status": "stable",
+      "risk_acceptance": null,
+      "defaults": {
+        "telemetry": "none by default - the Logfire SDK is opt-in and this tree configures none",
+        "cloud_export": "none of its own - the graph drives the model through the core's bounded client, whose endpoint the deployment configures"
+      }
+    },
+    {
       "name": "pyjwt",
       "version": "2.15.1",
       "license": "MIT",
@@ -640,7 +706,7 @@
       "risk_acceptance": null,
       "defaults": {
         "telemetry": "none - the package performs no telemetry of its own",
-        "cloud_export": "none - the package contacts no external service \u2014 offline JWT encoding/decoding; it contacts no token endpoint"
+        "cloud_export": "none - the package contacts no external service — offline JWT encoding/decoding; it contacts no token endpoint"
       }
     },
     {
@@ -692,7 +758,7 @@
       "risk_acceptance": null,
       "defaults": {
         "telemetry": "none - the package performs no telemetry of its own",
-        "cloud_export": "none by default \u2014 it talks only to the ArangoDB server the ARANGO_URL knob names (a deployment-internal address); it contacts no third-party service"
+        "cloud_export": "none by default — it talks only to the ArangoDB server the ARANGO_URL knob names (a deployment-internal address); it contacts no third-party service"
       }
     },
     {
@@ -744,7 +810,7 @@
       "risk_acceptance": null,
       "defaults": {
         "telemetry": "none - the package performs no telemetry of its own",
-        "cloud_export": "none - the package contacts no external service \u2014 request-helper utilities over the caller-provided session"
+        "cloud_export": "none - the package contacts no external service — request-helper utilities over the caller-provided session"
       }
     },
     {
@@ -770,7 +836,7 @@
       "risk_acceptance": null,
       "defaults": {
         "telemetry": "none - the package performs no telemetry of its own",
-        "cloud_export": "none - the package contacts no external service \u2014 offline scientific computing"
+        "cloud_export": "none - the package contacts no external service — offline scientific computing"
       }
     },
     {

@@ -5,14 +5,22 @@ it is accepted. It exists because a licence question discovered after a
 deployment is a public-sector procurement problem, not a code problem.
 
 The checklist is reusable: a later story that introduces a dependency runs the
-same four gates and records its evidence in the same shape. The procedure
-below is the whole contract; the tooling is `scripts/dependencies/verify-dependency-licenses.py`.
+same four gates and records its evidence in the same shape.
+
+**This is a HUMAN procedure** (issue #2182). The offline gate that used to
+enforce it — `scripts/dependencies/verify-dependency-licenses.py` and its CI
+lane — was retired: the licence questions the gate answered are answered by
+GitLab License Compliance, which reads the licences the dependency scan
+reports and acts on them through the DPG deny-list rule. What the gate could
+do and the surviving layer cannot — the per-package DEFAULTS audit (gate 2)
+and the product-licence compatibility judgement (gate 4) — is what this
+document now carries, and it carries it as a review, not as a script.
 
 ## When it applies
 
 A story introduces a dependency when it adds a package to a requirements file,
 a lock file, a package manifest, or an image. Bumping a version of a package
-already in the tree re-runs the licence gate (the licence can change between
+already in the tree re-runs the licence check (the licence can change between
 versions) but not the defaults audit unless the new version changes the
 package's behaviour.
 
@@ -47,49 +55,54 @@ package's behaviour.
    claims a permissive licence is a redistribution question - it needs a
    decision, not a note.
 
-## The tooling
+## Where each gate is answered now
+
+| Gate | Who answers it | Where |
+|---|---|---|
+| 1 — exact-version licence | GitLab License Compliance: the dependency scan reports each package's licence, and the DPG deny-list rule refuses a strong-copyleft or non-OSI licence at the merge request. | the project's dependency-scanning report; the per-lock scan lanes (`.gitlab-ci.yml`) |
+| 2 — defaults audit | A HUMAN, per package, recorded in the disclosure record the story updates. | `docs/dependencies/<component>-dependency-evidence.json` |
+| 3 — release channel | A HUMAN, same record: the release channel of the exact version, and an explicit risk acceptance for anything that is not a stable release. | same file |
+| 4 — compatibility with the product licence | A HUMAN, at adoption: a copyleft dependency in a product that claims a permissive licence is a redistribution question. | the story, and the disclosure record |
+
+The disclosure record survives the retirement of the gate: it is what
+`THIRD_PARTY.md` points at for the exact-version licence of each package, and
+a licence that was never read is not a disclosure. It is no longer enforced
+by a script — the record is kept by the review below.
+
+### Resolving a licence for a new pin
+
+The exact-version licence and its source come from the publisher's own
+metadata for that exact version:
 
 ```bash
-# 1. Resolve the licences of every exact pin and write the evidence file.
-#    Pass one --fetch per tree: a runtime tree and a test tree are audited
-#    together, and the evidence file then covers their union.
-python3 scripts/dependencies/verify-dependency-licenses.py \
-    --fetch <component>/requirements.txt \
-    --fetch <component>/requirements-test.txt \
-    --out docs/dependencies/<component>-dependency-evidence.json
-
-# 2. Fill in the human verdicts the fetch leaves empty: "defaults"
-#    (telemetry + cloud export), "status" (the release channel) and
-#    "risk_acceptance" (for anything that is not a stable release).
-
-# 3. Check the evidence against the pin sets - offline, no network.
-python3 scripts/dependencies/verify-dependency-licenses.py \
-    --verify <component>/requirements.txt <component>/requirements-test.txt \
-    --evidence docs/dependencies/<component>-dependency-evidence.json
+# The SPDX expression the publisher declares for that exact version.
+curl -s "https://pypi.org/pypi/<package>/<version>/json" \
+  | python3 -c "import sys,json; d=json.load(sys.stdin)['info']; print(d.get('license_expression') or d.get('license'))"
 ```
 
-The verify step fails when a pin has no evidence row, when the evidence
-audits a different version than the one pinned, when the licence is
-unverified, when the licence source is missing, when a defaults verdict is
-missing, when a non-stable release carries no risk acceptance, or when an
-evidence row survives a package the tree no longer pins.
+When the publisher declares no expression, the licence file inside the
+published artifact is the source — and the record carries the sha256 of that
+file, because the proof is about a file of a given artifact, not about a
+project page.
 
 **The CI lanes must install the audited tree, not a floating pin list.** A
 lane that names its own versions (a `pip install` line with a version
-argument) introduces dependencies the evidence does not cover — the gate then
-passes on the runtime tree while the test surface is unaudited.
+argument) introduces dependencies the record does not cover — the scan then
+reports the runtime tree while the test surface is invisible.
 
 ## How a story uses it
 
 1. Pin the tree (fully, so the audit covers what ships).
-2. `--fetch` the evidence.
-3. Fill in the verdicts.
-4. `--verify` it.
-5. Wire the check into the repository gate, so a later bump cannot skip it:
-   the config-validator suite asserts the same invariants over the same
-   evidence file (see `tests/config-validator/__tests__/agent-service.test.js`
-   for the shape of that gate).
-6. Disclose the dependencies in `THIRD_PARTY.md`.
+2. Resolve the licence of every new exact version and write the row into the
+   disclosure record (`docs/dependencies/<component>-dependency-evidence.json`):
+   the licence, its source, the release channel, and the defaults verdicts.
+3. Check the tree is in the scanned surface: a pinned lock that no scan lane
+   names is a tree whose licences nobody sees. The lane is one job per lock
+   (`.gemnasium-agent-lock-base` and its siblings).
+4. Disclose the dependencies in `THIRD_PARTY.md`.
+5. Run the review: the defaults verdict of every new package is a human
+   judgement, and the release channel of a non-stable version needs an
+   explicit risk acceptance.
 
 A story that introduces a dependency and skips this checklist has not met the
 acceptance criteria of the epic it belongs to.

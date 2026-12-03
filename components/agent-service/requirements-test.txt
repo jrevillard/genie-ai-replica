@@ -1,11 +1,17 @@
-# Test-only dependencies of the agent service. The runtime tree stays in
-# requirements.txt (the image installs only that one); this file adds the
-# packages the test suite needs.
+# Test-only dependencies of the agent service. This file adds the packages
+# the test suite needs on top of the runtime tree it exercises.
 #
-# Every pin is audited like every other dependency: exact-version licence
-# verification and the NFR-2 defaults audit, per package, in
+# The runtime tree it installs is the PYDA variant lock
+# (requirements-pydantic.txt = the base tree + the pydantic-ai runtime's own
+# dependency), because the suite drives BOTH runtimes: the reference loop and
+# the pydantic-ai adapter. The base tree alone would leave the pydantic-ai
+# leg of the wire-contract gate unrunnable. The IMAGE still installs the base
+# requirements.txt alone — the base image's weight is untouched.
+#
+# Every pin is disclosed like every other dependency: the exact-version
+# licence and the NFR-2 defaults audit, per package, in
 # docs/dependencies/agent-service-dependency-evidence.json (the evidence file
-# covers this tree and the runtime tree together).
+# covers this tree, the runtime tree and the variant tree together).
 #
 # pytest is pinned to the version the repository's CI lanes install
 # (PYTEST_VERSION in .gitlab-ci.yml); httpx is the test client the FastAPI
@@ -17,7 +23,7 @@
 # the contract suite drives the deep-agents driver through the port; the
 # runtime tree never carries it (the variant image ships its own extra).
 
--r requirements.txt
+-r requirements-pydantic.txt
 
 deepagents==0.7.44
 httpx==0.28.1

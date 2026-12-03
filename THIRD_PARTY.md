@@ -722,6 +722,31 @@ the procedure that produced it is
 
 ---
 
+### Pydantic AI (agent service runtime)
+**Component Type:** Agent harness — the pydantic-ai `AGENT_RUNTIME_ID` option
+**Version:** pydantic-ai-slim 2.78.0 (with pydantic-graph 2.78.0,
+  genai-prices 0.2.5, griffelib 2.4.1, logfire-api 6.1.0 and httpx2 2.16.2)
+**Repository:** https://github.com/pydantic/pydantic-ai
+**License:** MIT (pydantic-ai-slim, pydantic-graph, genai-prices,
+  logfire-api), ISC (griffelib) and BSD-3-Clause (httpx2) - per package,
+  verified for the exact version
+**License URL:** `docs/dependencies/agent-service-dependency-evidence.json`
+
+**Usage:** The harness behind the agent service's pydantic-ai runtime
+(`components/agent-service/agent/runtimes/pydantic_ai.py`). It reaches the
+model ONLY through the core's bounded client, so the budget, cancellation and
+tracing gates keep their single home; its tool calls are external and come
+back as deferred requests the core's dispatcher measures. The dependency is
+NOT in the base image: it lives in the variant lock
+(`components/agent-service/requirements-pydantic.txt`), and a base image
+asked for that runtime refuses at the runtime's selection — when the
+orchestrator is assembled, before any run executes — naming the package it
+does not carry. The exact-version licences are recorded in
+[`docs/dependencies/agent-service-dependency-evidence.json`](docs/dependencies/agent-service-dependency-evidence.json)
+and reported by GitLab License Compliance on the scanned lock.
+
+---
+
 ### python-arango
 **Component Type:** ArangoDB Python Driver
 **Version:** 8.3.7

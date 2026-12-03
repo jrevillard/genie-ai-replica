@@ -294,6 +294,20 @@ second authorization or knowledge-governance layer).
   - **V07b — pre-release:** complete license and redistribution assessment
     including transitive/optional dependencies, images, binaries, models;
     required notices preserved and project disclosures updated.
+  - **Amendment note (2026-12-03, issue #2182 — ADR `agentic-014`):** the two
+    tiers stand; the MECHANISM of V07a's enforcement changes. The custom
+    offline gate (`scripts/dependencies/verify-dependency-licenses.py`, its CI
+    lane and its test file) is retired: GitLab License Compliance judges the
+    licences the dependency scan reports, through the DPG deny-list rule, and
+    the agent service's pinned trees now ENTER that scanned surface (one scan
+    lane per lock — the tree the retired gate guarded was never scanned, so
+    the retirement needed that coverage to be real). The exact-version
+    evidence stays as the DISCLOSURE `THIRD_PARTY.md` points at; the defaults
+    audit (NFR-2) and the compatibility judgement (gate 4) are re-homed as a
+    human checklist (`docs/dependencies/pre-adoption-checklist.md`) with no
+    gate script. V07b is unchanged: the release-gate assessment remains the
+    delivered baseline (`docs/baselines/v07b-license-assessment-2026-11-24.md`),
+    and this note states what of its method survives.
 - **FR-20** The agentic request path contains no `comps` imports, no OPEA
   service calls and no OPEA build-time downloads — enforced from the first
   delivered stage, verified by build/CI checks where feasible.

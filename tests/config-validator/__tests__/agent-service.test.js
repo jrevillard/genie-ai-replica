@@ -25,28 +25,10 @@ const SHARED_FACTS_PATH = path.join(ROOT, 'deploy/ansible/tasks/deploy-shared-fa
 const GROUP_VARS_PATH = path.join(ROOT, 'deploy/ansible/group_vars/all.yml');
 const CI_PATH = path.join(ROOT, '.gitlab-ci.yml');
 const AGENT_DIR = path.join(ROOT, 'components/agent-service');
-const EVIDENCE_PATH = path.join(ROOT, 'docs/dependencies/agent-service-dependency-evidence.json');
-
-// The licence identities that count as NOT verified. NOASSERTION is one of
-// them: the checklist counts an unidentified licence as unverified, and an
-// unverified licence blocks the adoption.
-const UNVERIFIED_LICENCES = ['', 'NOASSERTION', 'UNKNOWN', 'NONE', 'N/A'];
-
 function jobBlock(ciText, job) {
   // The block of ONE job: the file up to the next top-level key. A regex
   // across the whole file would let another job's line satisfy the assertion.
   return ciText.slice(ciText.indexOf(`${job}:`)).split(/\n(?=\S)/)[0];
-}
-
-function pinnedDependencies(requirementsText) {
-  return requirementsText
-    .split('\n')
-    .map((line) => line.split('#')[0].trim())
-    .filter((line) => line.includes('=='))
-    .map((line) => {
-      const [name, version] = line.split('==');
-      return { name: name.trim(), version: version.trim() };
-    });
 }
 
 /**
@@ -294,51 +276,16 @@ describe('the agent service observability pair (story 2.11 — AD-11)', () => {
     const requirements = fs.readFileSync(path.join(AGENT_DIR, 'requirements.txt'), 'utf-8');
     expect(requirements).toMatch(/^opentelemetry-instrumentation-httpx==0\.66b2$/m);
     expect(requirements).toMatch(/^opentelemetry-instrumentation-requests==0\.66b2$/m);
-    // Their licence evidence rows exist (the generic per-pin gate below
-    // verifies licence + defaults; this pins the pins' PRESENCE).
-    const evidence = JSON.parse(fs.readFileSync(EVIDENCE_PATH, 'utf-8'));
-    const names = evidence.packages.map((entry) => entry.name);
-    expect(names).toContain('opentelemetry-instrumentation-httpx');
-    expect(names).toContain('opentelemetry-instrumentation-requests');
   });
 });
 
-describe('the pre-adoption checklist is satisfied for every pinned dependency', () => {
-  const evidence = JSON.parse(fs.readFileSync(EVIDENCE_PATH, 'utf-8'));
-  // The evidence declares the trees it covers (the runtime tree and the
-  // test tree): the gate checks their union, so a package added to either
-  // one without an audit fails here.
-  const pins = evidence.requirements.flatMap((relative) =>
-    pinnedDependencies(fs.readFileSync(path.join(ROOT, relative), 'utf-8'))
-  );
-
-  test('every pin carries a verified licence and a defaults audit', () => {
-    const rows = new Map(evidence.packages.map((entry) => [entry.name, entry]));
-
-    expect(pins.length).toBeGreaterThan(0);
-    for (const pin of pins) {
-      const row = rows.get(pin.name);
-      expect(row).toBeDefined();
-      expect(row.version).toBe(pin.version);
-      expect(UNVERIFIED_LICENCES).not.toContain((row.license || '').trim());
-      expect((row.license_source || '').trim()).not.toBe('');
-      expect((row.defaults.telemetry || '').trim()).not.toBe('');
-      expect((row.defaults.cloud_export || '').trim()).not.toBe('');
-      // A release that is not stable needs an explicit risk acceptance.
-      expect((row.status || '').trim()).not.toBe('');
-      if (row.status.trim().toLowerCase() !== 'stable') {
-        expect((row.risk_acceptance || '').trim()).not.toBe('');
-      }
-    }
-  });
-
-  test('the evidence carries no row for a package the tree no longer pins', () => {
-    const pinned = new Set(pins.map((pin) => pin.name));
-
-    expect(evidence.packages.map((entry) => entry.name).filter((name) => !pinned.has(name))).toEqual([]);
-  });
-
-  test('the CI lanes install the audited trees, not a floating pin list', () => {
+describe('the CI lanes install the pinned trees, not a floating pin list', () => {
+  // The licence AUDIT is not enforced here any more (issue #2182: GitLab
+  // License Compliance carries it, on the licences the dependency scan
+  // reports). What stays is the lane's SHAPE: it installs the pinned tree,
+  // so the suite runs against the tree the image ships — a lane naming its
+  // own versions would test something the image does not carry.
+  test('the CI lanes install the pinned trees, not a floating pin list', () => {
     const ci = fs.readFileSync(CI_PATH, 'utf-8');
     // The lane block only: the repository's other lanes pin their own test
     // dependencies, and this gate is about the agent service's own surface.
@@ -348,56 +295,6 @@ describe('the pre-adoption checklist is satisfied for every pinned dependency', 
     // No dependency pinned outside the audited tree sneaks back into the lane.
     expect(lane).not.toMatch(/httpx==/);
     expect(lane).not.toMatch(/pytest==/);
-  });
-});
-
-describe('the dependency-evidence gate runs in CI', () => {
-  // The job mirrors the pin above with the verifier itself instead of the JS
-  // re-implementation: a defect this file cannot see (a duplicate evidence
-  // row, a row without a usable name) still fails the pipeline.
-  const JOB = 'verify:dependency-licenses';
-
-  test('the job runs the verifier against the committed evidence and trees', () => {
-    const block = jobBlock(fs.readFileSync(CI_PATH, 'utf-8'), JOB);
-    expect(block).toMatch(
-      /python3 scripts\/dependencies\/verify-dependency-licenses\.py --verify components\/agent-service\/requirements\.txt components\/agent-service\/requirements-test\.txt --evidence docs\/dependencies\/agent-service-dependency-evidence\.json/
-    );
-    // The gate's FAIL branches are unit-tested beside the real run: a branch
-    // that stops reporting is a red pipeline, not a weaker audit.
-    expect(block).toMatch(/python3 -m pytest scripts\/dependencies\/test_verify_dependency_licenses\.py/);
-  });
-
-  test('every trigger branch of the job fires on an audit input', () => {
-    // One glob per input the gate reads, carried by ONE anchor the three
-    // trigger branches reference: dropping a glob from the anchor (or the
-    // anchor reference from one branch — say the merge-request rule) would
-    // let an MR stale the audit while the other pipelines stay green.
-    const ci = fs.readFileSync(CI_PATH, 'utf-8');
-    // The anchor lives beside the job it serves (the module-source-changes
-    // idiom), not inside the job block: the definition is asserted on the
-    // whole file, the references on the job's own block.
-    const anchorAt = ci.indexOf('.agent_audit_source_changes: &agent_audit_source_changes');
-    expect(anchorAt).toBeGreaterThan(-1);
-    const anchor = ci.slice(anchorAt, ci.indexOf('verify:dependency-licenses:'));
-    const block = jobBlock(ci, JOB);
-    for (const input of [
-      '"components/agent-service/requirements*.txt"',
-      '"docs/dependencies/agent-service-dependency-evidence.json"',
-      '"scripts/dependencies/**"'
-    ]) {
-      expect(anchor).toContain(input);
-    }
-    const triggerBranches = [
-      '$CI_PIPELINE_SOURCE == "merge_request_event"',
-      '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH',
-      '$CI_COMMIT_BRANCH =~ /^release\\//'
-    ];
-    for (const condition of triggerBranches) {
-      const at = block.indexOf(condition);
-      expect(at).toBeGreaterThan(-1);
-      const rule = block.slice(at).split(/\n\s+- if:/)[0];
-      expect(rule).toContain('paths: *agent_audit_source_changes');
-    }
   });
 });
 

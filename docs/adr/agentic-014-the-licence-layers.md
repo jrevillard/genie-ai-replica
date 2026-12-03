@@ -65,7 +65,11 @@ the tree the retired gate was the only cover for.**
    (`.gemnasium-agent-lock-base` and its two jobs). The licences of every pin are then reported
    to GitLab License Compliance and judged by the DPG deny-list rule, and the rules the gate
    could not express — a licence type the deny-list does not name, a copyleft licence the
-   product's own claim does not tolerate — stay human.
+   product's own claim does not tolerate — stay human. *Measured:* the two lanes report 64 and
+   69 components (the base tree's pins, and the variant's), and the project's dependency report
+   ingests the BRANCH pipeline's report — the mechanism the OPEA slim locks' entries already
+   use — so the tree's licences join the project's list when the branch's pipeline runs on
+   `main`.
 
 3. **The evidence record survives as the disclosure.** Every pin of every tree carries a row:
    the licence for that EXACT version, the source of the identification, the release channel and

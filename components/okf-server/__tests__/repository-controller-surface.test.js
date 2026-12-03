@@ -1889,3 +1889,96 @@ describe('repository-controller — the evaluation-context superadmin powers', (
     expect(opts.experiment).toBeNull();
   });
 });
+
+describe('the concept version pin (#2113)', () => {
+  const conceptMetaService = require('../services/concept-meta-service');
+  const row = () => ({
+    concept_id: 'c1',
+    title: 'C1',
+    body: '# the current body',
+    bundle_version: 'bv-7',
+    sources: []
+  });
+
+  // SELF-CONTAINED: the citizen arm needs a SERVING repo row — never the
+  // leaked state an earlier describe's hook happened to leave behind.
+  beforeEach(() => {
+    repoService.getById.mockReset().mockResolvedValue({
+      repo_id: 'r1',
+      lifecycle_state: 'publish',
+      ingested_at: 1
+    });
+  });
+
+  it('a matching ?bundle_version serves the card with NO mismatch flag', async () => {
+    conceptMetaService.getConceptMeta.mockResolvedValueOnce(row());
+    const { res, next } = await drive(controller.getConcept, {
+      okfIsSuperAdmin: false,
+      okfScopes: [],
+      query: { bundle_version: 'bv-7' }
+    });
+    expect(res.statusCode).toBe(200);
+    expect(next).not.toHaveBeenCalled();
+    expect(res.body.bundle_version_mismatch).toBeUndefined();
+    expect(res.body.bundle_version).toBe('bv-7');
+  });
+
+  it('a MISMATCHING ?bundle_version serves the CURRENT body flagged — never a silent serve, never a 404', async () => {
+    conceptMetaService.getConceptMeta.mockResolvedValueOnce(row());
+    const { res, next } = await drive(controller.getConcept, {
+      okfIsSuperAdmin: false,
+      okfScopes: [],
+      query: { bundle_version: 'bv-3' }
+    });
+    expect(res.statusCode).toBe(200);
+    expect(next).not.toHaveBeenCalled();
+    // The reader still gets the body — told it is NOT the cited version.
+    expect(res.body.body).toBe('# the current body');
+    expect(res.body.bundle_version_mismatch).toEqual({ requested: 'bv-3', served: 'bv-7' });
+  });
+
+  it('the mismatch flag rides the STEWARD arm too', async () => {
+    conceptMetaService.getConceptMeta.mockResolvedValueOnce(row());
+    const { res } = await drive(controller.getConcept, {
+      okfIsSuperAdmin: true,
+      query: { bundle_version: 'bv-3' }
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.body.bundle_version_mismatch).toEqual({ requested: 'bv-3', served: 'bv-7' });
+    expect(res.body.max_doc_chars).toBeDefined();
+  });
+
+  it('an EMPTY ?bundle_version= is a pinned read: it flags against a versioned row, matches a versionless one', async () => {
+    conceptMetaService.getConceptMeta.mockResolvedValueOnce(row());
+    const empty = await drive(controller.getConcept, {
+      okfIsSuperAdmin: false,
+      okfScopes: [],
+      query: { bundle_version: '' }
+    });
+    expect(empty.res.statusCode).toBe(200);
+    expect(empty.res.body.bundle_version_mismatch).toEqual({ requested: '', served: 'bv-7' });
+    // A row without a version: the empty pin MATCHES it (both mean none).
+    conceptMetaService.getConceptMeta.mockResolvedValueOnce({ concept_id: 'c2', title: 'C2', body: 'x' });
+    const versionless = await drive(controller.getConcept, {
+      okfIsSuperAdmin: false,
+      okfScopes: [],
+      query: { bundle_version: '' }
+    });
+    expect(versionless.res.body.bundle_version_mismatch).toBeUndefined();
+  });
+
+  it('NO param = the shipped shape: no flag, no behavior change (the additive envelope)', async () => {
+    conceptMetaService.getConceptMeta.mockResolvedValueOnce(row());
+    const { res } = await drive(controller.getConcept, { okfIsSuperAdmin: false, okfScopes: [] });
+    expect(res.statusCode).toBe(200);
+    expect(res.body.bundle_version_mismatch).toBeUndefined();
+    // A row WITHOUT a version + a requested version = flagged with served null.
+    conceptMetaService.getConceptMeta.mockResolvedValueOnce({ concept_id: 'c2', title: 'C2', body: 'x' });
+    const second = await drive(controller.getConcept, {
+      okfIsSuperAdmin: false,
+      okfScopes: [],
+      query: { bundle_version: 'bv-3' }
+    });
+    expect(second.res.body.bundle_version_mismatch).toEqual({ requested: 'bv-3', served: null });
+  });
+});

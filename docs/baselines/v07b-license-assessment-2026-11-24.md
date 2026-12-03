@@ -15,6 +15,15 @@ evidence file is hand-authored: the licence, its source and the sha256 are
 verifier output; the human verdicts are confined to the fields the checklist
 assigns to a human (defaults audit, release channel, risk acceptance).
 
+> **The tooling named above was retired on 2026-12-03** (issue #2182): the
+> offline gate is gone and the licences are carried by GitLab License
+> Compliance on the licences the dependency scan reports — which required
+> putting the agent service's pinned trees in the scanned surface, they had
+> never been scanned. The evidence file survives as the DISCLOSURE, and the
+> defaults audit is re-homed as a human checklist. The disposition is ADR
+> `docs/adr/agentic-014-the-licence-layers.md`. The assessment below is the
+> record of the assessment as it was run on the baseline branch.
+
 ## Surface 1 — the agent-service compiled runtime tree
 
 | Check | Evidence | Verdict / State |

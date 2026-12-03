@@ -49,3 +49,20 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
 # One worker: the service is a thin internal surface, and a worker process
 # would load its own copy of the tracing SDK.
 CMD ["sh", "-c", "uvicorn app:app --host 0.0.0.0 --port 8010"]
+
+# The pydantic-ai runtime's VARIANT image — the second build target of this
+# one Dockerfile. It is the base runtime PLUS the runtime's own dependency:
+# the base image's weight stays untouched (the operator ruling of 2026-12-03
+# — pydantic-ai does not enter the base requirements.txt), and a base image
+# asked for the pydantic-ai runtime refuses at startup, naming the package
+# it does not carry.
+#
+# The stage inherits the base stage whole (the OS layer, the capability
+# layer, the non-root user); only the dependency differs. The base tree's
+# pins are already installed and the variant's lock carries them at the SAME
+# versions, so the install below resolves the runtime's own dependency alone.
+FROM runtime AS runtime-pydantic-ai
+USER root
+COPY requirements-pydantic.txt .
+RUN pip install --no-cache-dir -r requirements-pydantic.txt
+USER agentsvc

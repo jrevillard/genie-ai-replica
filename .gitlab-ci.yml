@@ -1345,6 +1345,19 @@ container_scanning:
 # same question — "did the service change?" — so the list is named once.
 .agent_service_source_changes: &agent_service_source_changes
   ["components/agent-service/**/*", ".gitlab-ci.yml"]
+# The lock gate's own paths: the trees it compares AND the checker (plus its
+# unit tests) — an MR that loosens the checker must run the checker, the
+# property the retired audit anchor carried (#2182).
+.agent_service_lock_changes: &agent_service_lock_changes
+  [
+    "components/agent-service/requirements.txt",
+    "components/agent-service/requirements-pydantic.txt",
+    "components/agent-service/requirements-pydantic.in",
+    "components/agent-service/pyproject.toml",
+    "scripts/ci/verify-agent-service-lock.py",
+    "scripts/ci/test_verify_agent_service_lock.py",
+    ".gitlab-ci.yml"
+  ]
 
 # The mock scheduler's own paths: its image jobs and its test lane answer
 # the same question — "did the sidecar change?" — so the list is named once.
@@ -1442,6 +1455,19 @@ container_scanning:
           BUILD_ARGS="--build-arg GIT_SHA=${CI_COMMIT_SHA:-unknown}"
           ;;
       esac
+      # The build TARGET of a multi-stage Dockerfile (issue #2323). Docker
+      # builds the LAST stage by default, so an image whose Dockerfile
+      # carries variants must name the one it publishes — otherwise the
+      # published image is the variant and the base image's weight is not
+      # what the base tree says. Unset (every other image): no --target at
+      # all, exactly as before. The SLIM invocation rides the same variable:
+      # it builds the SAME Dockerfile, so a variant stage added to a slim
+      # image's Dockerfile would otherwise take the last stage silently —
+      # the same escape this variable closed for the agent-service lane.
+      TARGET_ARGS=""
+      if [ -n "${BUILD_TARGET:-}" ]; then
+        TARGET_ARGS="--target ${BUILD_TARGET}"
+      fi
       # The contract of the monthly rebuild: an image whose Dockerfile
       # upgrades OS packages must declare ARG CACHE_BUST, otherwise its
       # packages are frozen at build time and the monthly rebuild ships the
@@ -1489,6 +1515,7 @@ container_scanning:
         --push \
         -t "$REGISTRY_REF" \
         -f "$DOCKERFILE" \
+        $TARGET_ARGS \
         $BUILD_ARGS \
         --cache-from "type=registry,ref=$CACHE_REF,mode=max" \
         --cache-to "type=registry,ref=$CACHE_REF,mode=max" \
@@ -1535,6 +1562,7 @@ container_scanning:
           --push \
           -t "$SLIM_REF" \
           -f "$DOCKERFILE" \
+          $TARGET_ARGS \
           "$@" \
           --cache-from "type=registry,ref=$SLIM_CACHE_REF" \
           --cache-to "type=registry,ref=$SLIM_CACHE_REF,mode=max" \
@@ -2353,6 +2381,11 @@ build:agent-service:
     IMAGE_NAME: "genie-ai-agent-server"
     CONTEXT: "components/agent-service/"
     DOCKERFILE: "components/agent-service/Dockerfile"
+    # The published image is the BASE stage: the Dockerfile carries a second
+    # target (runtime-pydantic-ai) for the runtime variant, and Docker builds
+    # the LAST stage by default — the base image would otherwise ship the
+    # runtime's dependency and lose the weight the base tree promises.
+    BUILD_TARGET: "runtime"
   rules:
     - *train_skip
     - if: $CI_PIPELINE_SOURCE == "schedule"
@@ -2421,7 +2454,14 @@ smoke:agent-service:
       fi
       REGISTRY_REF="$CI_REGISTRY_IMAGE/tmp/$IMAGE_NAME:${CANDIDATE_TAG}"
       echo "Smoke-testing the app import chain in $REGISTRY_REF"
-      docker run --rm --entrypoint python "$REGISTRY_REF" -c "import app; print('agent-server app import OK')"
+      # The import chain AND the image's weight: the published image is the
+      # BASE runtime, which does not carry the pydantic-ai runtime's
+      # dependency (the operator ruling of 2026-12-03 — the base image's
+      # weight stays untouched, the dependency lives in the variant's lock).
+      # Docker builds a multi-stage Dockerfile's LAST stage by default, so an
+      # image that carried the dependency would import the app just fine and
+      # this assertion is what names it.
+      docker run --rm --entrypoint python "$REGISTRY_REF" -c "import importlib.util, app; assert importlib.util.find_spec('pydantic_ai') is None, 'the published image carries the pydantic-ai runtime dependency — the VARIANT image was published'; print('agent-server app import OK')"
   rules:
     - *train_skip
     - if: $CI_PIPELINE_SOURCE == "schedule"
@@ -6223,36 +6263,72 @@ verify:overlay-locks:reranker:
           - ".gitlab-ci.yml"
 
 
-# The dependency-evidence gate: the licence audit must cover exactly the
-# pinned trees, offline. It runs in the config stage — next to the other
-# dependency-freshness gates — so an MR that adds a pin without an evidence
-# row, drops a row, or drifts a version fails before anything builds. The
-# gate's own FAIL branches are unit-tested beside the real run: a branch
-# that stops reporting is a red pipeline, not a silently weaker audit.
-# The trigger paths ride one anchor (the module-source-changes idiom): a
-# path addition cannot drift between the trigger branches again.
-.agent_audit_source_changes: &agent_audit_source_changes
-  [
-    "components/agent-service/requirements*.txt",
-    "docs/dependencies/agent-service-dependency-evidence.json",
-    "scripts/dependencies/**",
-    ".gitlab-ci.yml"
-  ]
-verify:dependency-licenses:
+# The licence layer that SURVIVES the retirement of the custom gate (issue
+# #2182): GitLab License Compliance reads the licences the dependency scan
+# reports, and the DPG deny-list rule acts on them. The agent-service tree
+# was NOT in the scanned surface — the analyzer analyses ONE dependency root
+# per run and never picked this one — so the retired custom gate was the
+# only thing carrying these licences. The jobs below put the tree back in
+# the scanned surface, one job per pinned lock (the idiom issue #2241
+# established for the OPEA slim locks), so the surviving layer really does
+# carry what the retired one carried.
+#
+# The reports are advisory inputs to the licence rule (fallback_behavior:
+# fail: open): a job that cannot parse a lock degrades the coverage rather
+# than failing the pipeline. The exact-version disclosure therefore also
+# rides the record THIRD_PARTY.md points at
+# (docs/dependencies/agent-service-dependency-evidence.json).
+.gemnasium-agent-lock-base:
+  extends: gemnasium-python-dependency_scanning
+  rules: *security_run_rules
+  artifacts: *security_report_artifacts
+gemnasium-python-agent-service:
+  extends: .gemnasium-agent-lock-base
+  variables:
+    PIP_REQUIREMENTS_FILE: "components/agent-service/requirements.txt"
+gemnasium-python-agent-service-pydantic:
+  extends: .gemnasium-agent-lock-base
+  variables:
+    PIP_REQUIREMENTS_FILE: "components/agent-service/requirements-pydantic.txt"
+# The TEST tree is scanned too: the retired gate verified it beside the
+# runtime tree, so the surviving layer carries what the retired one carried
+# (#2182). The test tree includes the variant's lock through `-r`, and the
+# analyzer resolves what the file names — so this lane also covers the
+# test-only pins' TRANSITIVES (deepagents' tree), which no lock pins yet;
+# the #2330 tree-pin follow-up pins them, and this lane keeps them judged
+# until then.
+gemnasium-python-agent-service-test:
+  extends: .gemnasium-agent-lock-base
+  variables:
+    PIP_REQUIREMENTS_FILE: "components/agent-service/requirements-test.txt"
+
+# The pydantic-ai runtime's lock (issue #2323): the variant's tree must stay
+# the BASE tree plus the runtime's own dependency, exactly as the lock says.
+# The check is the house lock-freshness idiom (the same shape as
+# verify:overlay-lock-base): the lock resolves without re-resolution (an
+# upstream bump does not fail the lane — only a removed package does), and
+# the offline checker proves the base's pins ride unchanged, the compile
+# input is covered, and the two declarations of the runtime's pin agree.
+verify:agent-service-lock:
   stage: config
   image: python:3.11-slim
   interruptible: true
   dependencies: []
+  variables:
+    UV_VERSION: "0.13.10"
   before_script:
-    - pip install --no-cache-dir "pytest==${PYTEST_VERSION}"
+    - pip install --no-cache-dir "uv==${UV_VERSION}" "pytest==${PYTEST_VERSION}"
   script:
-    - python3 scripts/dependencies/verify-dependency-licenses.py --verify components/agent-service/requirements.txt components/agent-service/requirements-test.txt --evidence docs/dependencies/agent-service-dependency-evidence.json
-    - python3 -m pytest scripts/dependencies/test_verify_dependency_licenses.py -q -p no:cacheprovider --junitxml=reports/pytest-dependency-licenses.xml
-  artifacts:
-    when: always
-    reports:
-      junit:
-        - reports/pytest-dependency-licenses.xml
+    # Every path is ABSOLUTE (CI_PROJECT_DIR): the script lines share one
+    # shell, so a relative path resolves from wherever the previous line left
+    # the working directory (the first run of this lane died on exactly that:
+    # the `cd` above still held when the checker was invoked).
+    - cd "${CI_PROJECT_DIR}/components/agent-service" && uv pip sync requirements-pydantic.txt --dry-run --system
+    - python3 "${CI_PROJECT_DIR}/scripts/ci/verify-agent-service-lock.py" "${CI_PROJECT_DIR}/components/agent-service"
+    # The checker's own fail branches: a checker that stops reporting a
+    # broken lock is a silently weaker audit, so the branches are TESTED
+    # (the retired gate's lane ran its test file for the same reason).
+    - python3 -m pytest "${CI_PROJECT_DIR}/scripts/ci/test_verify_agent_service_lock.py" -q
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
@@ -6261,13 +6337,13 @@ verify:dependency-licenses:
     - if: $CI_COMMIT_TAG
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes:
-        paths: *agent_audit_source_changes
+        paths: *agent_service_lock_changes
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       changes:
-        paths: *agent_audit_source_changes
+        paths: *agent_service_lock_changes
     - if: $CI_COMMIT_BRANCH =~ /^release\//
       changes:
-        paths: *agent_audit_source_changes
+        paths: *agent_service_lock_changes
 
 
 # The SLIM locks (issue #2000) are verified for all three modules in ONE job:

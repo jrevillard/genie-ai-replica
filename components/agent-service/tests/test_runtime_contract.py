@@ -31,13 +31,14 @@ from conftest import HangingLoopModel, cancel_when_started
 
 from agent.budget import BudgetExhausted, RunBudget, RunBudgetMonitor
 from agent.cancellation import CancellationToken, run_cancellable
-from agent.deep_agents_driver import DeepAgentsLoop
 from agent.dispatcher import ToolDispatcher
 from agent.events import EventEmitter, EventKind
 from agent.governance import governed_run
 from agent.loop import AgentLoop
 from agent.registry import ApprovalRequired, ToolDefinition, ToolRegistry, UnregisteredToolError, build_registry
 from agent.runtime import OUTCOME_ANSWERED, OUTCOME_BUDGET_EXHAUSTED, BoundedModelClient, RunInputs, RunResult
+from agent.runtimes.deep_agents import DeepAgentsLoop
+from agent.runtimes.pydantic_ai import PydanticAiLoop
 from capabilities.model import ModelTurn, ToolCallRequest
 
 QUESTION = "the question"
@@ -185,7 +186,12 @@ class _ScriptedRuntime:
                 messages.append({"role": "tool", "tool_call_id": request.call_id, "content": result_json})
 
 
-RUNTIMES = {"custom-minimal-loop": AgentLoop, "deep-agents": DeepAgentsLoop, "scripted": _ScriptedRuntime}
+RUNTIMES = {
+    "custom-minimal-loop": AgentLoop,
+    "deep-agents": DeepAgentsLoop,
+    "pydantic-ai": PydanticAiLoop,
+    "scripted": _ScriptedRuntime,
+}
 
 
 class _NonCoreOutcomeRuntime:

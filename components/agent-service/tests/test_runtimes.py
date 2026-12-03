@@ -6,6 +6,7 @@ that asks for a runtime the image does not carry must not boot into the
 default one silently."""
 
 import json
+import sys
 
 import pytest
 from conftest import REQUIRED_KNOBS
@@ -15,11 +16,11 @@ from agent.orchestrator import default_runtime_factory
 from agent.runtimes import RUNTIME_REGISTRY, runtime_factory_from_env
 
 
-def test_the_registry_serves_the_custom_loop_by_default():
+def test_the_registry_serves_the_shipped_runtimes():
     """The shipped registry carries exactly the shipped runtimes — the s05
     pipeline probe asserts the same identity, so a new entry lands only
     with an adapter that satisfies the port."""
-    assert list(RUNTIME_REGISTRY) == ["custom-minimal-loop", "deep-agents"]
+    assert list(RUNTIME_REGISTRY) == ["custom-minimal-loop", "deep-agents", "pydantic-ai"]
     assert RUNTIME_REGISTRY["custom-minimal-loop"] is default_runtime_factory
 
 
@@ -32,7 +33,7 @@ def test_the_deep_agents_factory_imports_lazily():
     The proof runs in a FRESH interpreter: in-process pop-then-assert is
     blind to an eager top-level import, because the import already ran at
     collection time and the pop only erases the evidence — an eager
-    ``from .deep_agents_driver import ...`` at ``agent/runtimes.py``
+    ``from .deep_agents import ...`` at ``agent/runtimes/__init__.py``
     module scope passes that shape identically."""
     import subprocess
     import sys
@@ -45,7 +46,7 @@ def test_the_deep_agents_factory_imports_lazily():
         "agent.runtimes.runtime_factory_from_env({'AGENT_RUNTIME_ID': 'deep-agents'})\n"
         "loaded = [\n"
         "    name for name in sys.modules\n"
-        "    if name == 'agent.deep_agents_driver'\n"
+        "    if name == 'agent.runtimes.deep_agents'\n"
         "    or name.startswith(('deepagents', 'langchain'))\n"
         "]\n"
         "sys.exit(f'harness modules imported at resolve time: {loaded}' if loaded else 0)\n"
@@ -69,21 +70,58 @@ def test_a_known_id_selects_from_the_registry():
     assert factory is RUNTIME_REGISTRY["custom-minimal-loop"]
 
 
+def test_the_selected_id_is_stripped_before_resolution():
+    """The knob's value is normalised: surrounding whitespace (a stray
+    space in an env file) resolves to the KNOWN id it names — the strip is
+    part of the selection contract, and a refactor that drops it turns
+    every whitespace-bearing deployment into a refusal."""
+    factory = runtime_factory_from_env({"AGENT_RUNTIME_ID": "  pydantic-ai  "})
+    assert factory is RUNTIME_REGISTRY["pydantic-ai"]
+
+
 def test_an_unknown_id_refuses_at_assembly_naming_the_served_set():
-    """Fail closed: a typo'd AGENT_RUNTIME_ID must stop the deployment at
-    startup, naming what was asked and what is served — never boot into the
-    default runtime the operator did not choose."""
+    """Fail closed: a typo'd AGENT_RUNTIME_ID must refuse at the assembly,
+    naming what was asked and what is served — never serve the default
+    runtime the operator did not choose."""
     with pytest.raises(ValueError) as refusal:
-        runtime_factory_from_env({"AGENT_RUNTIME_ID": "pydantic-ai "})
-    assert "pydantic-ai" in str(refusal.value)
+        runtime_factory_from_env({"AGENT_RUNTIME_ID": "no-such-runtime"})
+    assert "no-such-runtime" in str(refusal.value)
     assert "custom-minimal-loop" in str(refusal.value)
+
+
+def test_a_runtime_whose_dependency_this_image_lacks_refuses_naming_it(monkeypatch):
+    """The base image does not install the pydantic-ai runtime's dependency
+    (the operator ruling of 2026-12-03: the base image's weight stays
+    untouched). Asked for that runtime, the deployment refuses at the
+    selection and NAMES the package it does not carry — the fail-closed
+    contract descends from the runtime id to the dependency."""
+    # The package is not installed: Python's own "not importable" signal.
+    monkeypatch.setitem(sys.modules, "pydantic_ai", None)
+    with pytest.raises(ValueError) as refusal:
+        runtime_factory_from_env({"AGENT_RUNTIME_ID": "pydantic-ai"})
+    assert "pydantic_ai" in str(refusal.value)
+    assert "pydantic-ai" in str(refusal.value)
+
+
+def test_the_pydantic_ai_factory_refuses_an_image_without_the_package(monkeypatch):
+    """The registry's factory refuses on its own too: a DIRECT call of the
+    factory — the path that skips the selection's own dependency check —
+    must not escape as a bare ``ModuleNotFoundError``. The refusal names
+    the knob and the missing package, the same shape the deep-agents
+    factory refuses with."""
+    monkeypatch.delitem(sys.modules, "agent.runtimes.pydantic_ai", raising=False)
+    monkeypatch.setitem(sys.modules, "pydantic_ai", None)
+    with pytest.raises(ValueError) as refusal:
+        RUNTIME_REGISTRY["pydantic-ai"]()
+    assert "AGENT_RUNTIME_ID" in str(refusal.value)
+    assert "pydantic_ai" in str(refusal.value)
 
 
 def test_the_assembly_carries_the_env_chosen_factory(monkeypatch, tmp_path):
     """The real assembly wires AGENT_RUNTIME_ID through: the built
     orchestrator's factory is the registry's product, and an unknown name
-    stops the BOOT (the assembly raises) — never a silent default. The
-    budget knobs are satisfied the way every assembly test satisfies them;
+    refuses at the ASSEMBLY (the assembly raises) — never a silent default.
+    The budget knobs are satisfied the way every assembly test satisfies them;
     the catalog is this test's own tmp file, never the shipped one."""
     catalog = tmp_path / "tool-catalog-runtimes.json"
     catalog.write_text(

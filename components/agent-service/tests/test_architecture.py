@@ -107,7 +107,10 @@ SERVICE_LAYOUT = Layout(
 TELEMETRY_FACADE = "tracing"
 # The one core module that adapts the second external harness — the only
 # importer the whitelist's harness libraries are legalized for.
-DEEP_AGENTS_DRIVER = "agent.deep_agents_driver"
+DEEP_AGENTS_DRIVER = "agent.runtimes.deep_agents"
+# The one core module that adapts the THIRD external harness — the only
+# importer the whitelist's "pydantic_ai" is legalized for.
+PYDANTIC_AI_DRIVER = "agent.runtimes.pydantic_ai"
 # What the core and the adapters exchange.
 PORTS = (
     "capabilities.contract",
@@ -158,10 +161,24 @@ TELEMETRY_SDK = "opentelemetry"
 # list above names the ones it may NOT import; a library in neither list is
 # a leak the ratchet would not see — this whitelist is what makes the hole
 # visible.
-# langchain_core + deepagents = the deep-agents runtime driver (the ONE
-# core module that adapts the second external harness; every other module
-# stays harness-free).
-CORE_ALLOWED_LIBRARIES = ("anyio", "fastapi", "langdetect", "pydantic", "langchain", "langchain_core", "deepagents")
+# The harness libraries: "langchain"/"langchain_core"/"deepagents" = the
+# deep-agents runtime driver, "pydantic_ai" = the pydantic-ai runtime
+# driver — each is the ONE core module that adapts that external harness;
+# every other module stays harness-free. "pydantic_ai" names the adapter's
+# message types, its deferred-tool plumbing and its Model protocol — never
+# a way to reach the model itself: the model call goes through the core's
+# bounded client, exactly as the reference loop's does, so the budget and
+# cancellation gates keep their single home (ADR agentic-004).
+CORE_ALLOWED_LIBRARIES = (
+    "anyio",
+    "deepagents",
+    "fastapi",
+    "langchain",
+    "langchain_core",
+    "langdetect",
+    "pydantic",
+    "pydantic_ai",
+)
 
 # The standard-library modules a core module imports today. The list is
 # explicit: the standard library is a closed set for the pinned Python
@@ -178,6 +195,7 @@ CORE_ALLOWED_STDLIB = (
     "fnmatch",
     "hashlib",
     "hmac",
+    "importlib",
     "json",
     "logging",
     "math",
@@ -546,19 +564,30 @@ def test_the_telemetry_sdk_is_imported_by_the_tracing_module_only(with_libraries
     assert _io_violations(SERVICE.name, modules, with_libraries, (TELEMETRY_SDK,)) == set()
 
 
-def test_the_harness_libraries_are_imported_by_the_deep_agents_driver_only(
-    with_libraries: EvaluableArchitecture,
+@pytest.mark.parametrize(
+    ("harness_libraries", "driver_module"),
+    [
+        pytest.param(("langchain", "langchain_core", "deepagents"), DEEP_AGENTS_DRIVER, id="deep-agents"),
+        pytest.param(("pydantic_ai",), PYDANTIC_AI_DRIVER, id="pydantic-ai"),
+    ],
+)
+def test_harness_libraries_are_imported_by_their_one_driver_only(
+    with_libraries: EvaluableArchitecture, harness_libraries, driver_module
 ) -> None:
     """The whitelist's single-importer ratchet: ``CORE_ALLOWED_LIBRARIES``
-    legalizes ``langchain_core``/``deepagents`` so the deep-agents driver
-    can exist, but the whitelist alone would legalize them for EVERY core
-    module — this pin names the one importer, so a second core module
-    reaching for the harness turns red (the same shape the telemetry
-    single-importer pin above carries)."""
-    harness_libraries = ("langchain", "langchain_core", "deepagents")
-    modules = [
-        module for module in _leaf_modules(_modules(with_libraries, SERVICE.name)) if module != DEEP_AGENTS_DRIVER
-    ]
+    legalizes each harness's libraries so ITS driver can exist, but the
+    whitelist alone would legalize them for EVERY core module — this pin
+    names the one importer per harness, so a second core module reaching
+    for a harness turns red (the same shape the telemetry single-importer
+    pin above carries).
+
+    The ratchet reads STATIC imports only: a dynamic ``importlib`` use of
+    a harness library is INVISIBLE to it. The seam's one dynamic lookup is
+    the registry's dependency probe (``agent/runtimes/__init__.py``'s
+    ``_require_dependency``), which only PROBES for what
+    ``RUNTIME_DEPENDENCIES`` names (``find_spec`` — it imports nothing);
+    keep any dynamic import of a harness out of the core."""
+    modules = [module for module in _leaf_modules(_modules(with_libraries, SERVICE.name)) if module != driver_module]
     assert _io_violations(SERVICE.name, modules, with_libraries, harness_libraries) == set()
 
 

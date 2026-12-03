@@ -31,6 +31,7 @@ from conftest import HangingLoopModel, cancel_when_started
 
 from agent.budget import BudgetExhausted, RunBudget, RunBudgetMonitor
 from agent.cancellation import CancellationToken, run_cancellable
+from agent.deep_agents_driver import DeepAgentsLoop
 from agent.dispatcher import ToolDispatcher
 from agent.events import EventEmitter, EventKind
 from agent.governance import governed_run
@@ -184,7 +185,7 @@ class _ScriptedRuntime:
                 messages.append({"role": "tool", "tool_call_id": request.call_id, "content": result_json})
 
 
-RUNTIMES = {"custom-minimal-loop": AgentLoop, "scripted": _ScriptedRuntime}
+RUNTIMES = {"custom-minimal-loop": AgentLoop, "deep-agents": DeepAgentsLoop, "scripted": _ScriptedRuntime}
 
 
 class _NonCoreOutcomeRuntime:

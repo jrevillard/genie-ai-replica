@@ -23,23 +23,28 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from agent.budget import RunBudgetMonitor
 from agent.cancellation import CancellationToken
+from agent.continuation import Continuation, PauseDecision, PendingCall
 from agent.deep_agents_driver import DeepAgentsLoop, _CoreBoundedChatModel
 from agent.dispatcher import ToolDispatcher
 from agent.events import EventEmitter, EventKind
 from agent.loop import AgentLoop
-from agent.registry import ToolDefinition, ToolRegistry  # noqa: E402
+from agent.registry import ToolDefinition, ToolRegistry, UnregisteredToolError  # noqa: E402
+from agent.resume import SimpleResumeRuntime
 from agent.runtime import BoundedModelClient, RunInputs  # noqa: E402
 from capabilities.model import ModelTurn, ToolCallRequest  # noqa: E402
 
 
 class _EchoExecutor:
-    """The registered tool's executor — records the call."""
+    """The registered tool's executor — records the call. The body yields
+    once (the registry awaits it), so the ToolNode's concurrent fan-out
+    genuinely interleaves without the dispatch serialization."""
 
     def __init__(self):
         self.calls: list[ToolCallRequest] = []
 
     async def __call__(self, arguments: dict):
         self.calls.append(dict(arguments))
+        await asyncio.sleep(0)
         return {"echoed": arguments.get("text", "")}
 
 
@@ -272,16 +277,17 @@ def test_a_foreign_system_message_never_reaches_the_model():
     assert seen[-1]["content"] == QUESTION
 
 
-def test_a_harness_surface_call_never_executes():
-    """The harness registers its OWN tools in its ToolNode (the task
-    subagent, the filesystem suite) even though the ``bind_tools`` filter
-    keeps them off the prompt — the prompt-side cut alone does not stop
-    execution. The execution-side gate rejects any call naming a
-    non-declared tool BEFORE the harness machinery runs, as tool data
-    (the same declared-error surface the dispatcher serves); the model
-    answers from the declared set. Measured on this stack: without the
-    gate, a ``task`` call launched a general-purpose sub-graph — extra
-    model calls, zero core events, zero tool-call budget claim."""
+def test_a_harness_surface_call_ends_the_run_like_an_unregistered_name():
+    """The harness registers its OWN tools (the task subagent, the
+    filesystem suite) even though the ``bind_tools`` filter keeps them
+    off the prompt — the prompt-side cut alone does not stop execution.
+    A model emitting such a name is refused at the model path with
+    ``UnregisteredToolError``, the ONE refusal that is never tool data
+    (the port contract C1, the reference dispatcher's own): the run
+    ends the way the reference loop's dispatcher ends it. Measured on
+    this stack: without the refusal, a ``task`` call launched a
+    general-purpose sub-graph — extra model calls, zero core events,
+    zero tool-call budget claim."""
     executor = _EchoExecutor()
     turns = [
         ModelTurn(
@@ -293,20 +299,125 @@ def test_a_harness_surface_call_never_executes():
                 ),
             )
         ),
-        ModelTurn(content="the harness tool is not available; the corpus says the thing"),
     ]
-    inputs, monitor, _token, _executor, scripted, collector = _inputs(turns, executor)
-    result = asyncio.run(DeepAgentsLoop().run(inputs))
-    assert result.outcome == "answered"
-    assert result.final_text == "the harness tool is not available; the corpus says the thing"
-    # No sub-graph ran: exactly the two scripted turns, the second is the
-    # answer — the rejection came back as tool data, the model answered.
-    assert monitor.model_calls == 2
-    # The harness tool never reached the core's dispatcher: no core tool
-    # events (the declared echo executor was never called either).
+    inputs, monitor, _token, _executor, _scripted, collector = _inputs(turns, executor)
+    with pytest.raises(UnregisteredToolError):
+        asyncio.run(DeepAgentsLoop().run(inputs))
+    assert monitor.model_calls == 1  # the refusal rode the one scripted turn
     assert not [
         event for event in collector if event.kind in (EventKind.TOOL_CALL_STARTED, EventKind.TOOL_CALL_FINISHED)
     ]
     assert executor.calls == []
-    tool_messages = [m for m in scripted.requests[1]["messages"] if m.get("role") == "tool"]
-    assert tool_messages and "not available" in tool_messages[0]["content"]
+
+
+def test_concurrent_tool_calls_dispatch_one_at_a_time():
+    """The ToolNode gathers a turn's tool calls CONCURRENTLY; the audit
+    pairing is sequential: one dispatch at a time — a started event is
+    always followed by ITS finished (and the evidence recorded) before
+    the next dispatch opens, the wire contract the reference loop's
+    sequential dispatch pairs. The executor yields mid-dispatch, so an
+    unserialized fan-out interleaves the pairs."""
+    executor = _EchoExecutor()
+    turns = [
+        ModelTurn(
+            tool_calls=(
+                ToolCallRequest(call_id="c1", name="echo", arguments={"text": "one"}),
+                ToolCallRequest(call_id="c2", name="echo", arguments={"text": "two"}),
+            )
+        ),
+        ModelTurn(content="both echoes done"),
+    ]
+    inputs, monitor, _token, _executor, _scripted, collector = _inputs(turns, executor)
+    result = asyncio.run(DeepAgentsLoop().run(inputs))
+    assert result.outcome == "answered"
+    assert executor.calls in ([{"text": "one"}, {"text": "two"}], [{"text": "two"}, {"text": "one"}])
+    pairs = [
+        event.kind for event in collector if event.kind in (EventKind.TOOL_CALL_STARTED, EventKind.TOOL_CALL_FINISHED)
+    ]
+    assert pairs == [
+        EventKind.TOOL_CALL_STARTED,
+        EventKind.TOOL_CALL_FINISHED,
+        EventKind.TOOL_CALL_STARTED,
+        EventKind.TOOL_CALL_FINISHED,
+    ]
+    assert monitor.evidence_bytes > 0
+
+
+def test_the_model_s_arguments_reach_the_dispatcher_verbatim():
+    """The args schema ADMITS what it did not declare (``extra="allow"``):
+    a model argument outside the declared properties is NOT dropped at
+    the schema — a bare executor receives the call VERBATIM, and a
+    contract-backed tool's validation (``extra="forbid"``) then answers
+    ``invalid_arguments`` as tool data, the reference behavior (the
+    contract suite's C-cases drive that mapping over this runtime too).
+    Pydantic's default (``extra="ignore"``) would silently drop the
+    argument here: the executor would run a cleaned-up call the model
+    never wrote."""
+    executor = _EchoExecutor()
+    turns = [
+        ModelTurn(tool_calls=(ToolCallRequest(call_id="c1", name="echo", arguments={"text": "hi", "bogus": 1}),)),
+        ModelTurn(content="the argument rode through"),
+    ]
+    inputs, _monitor, _token, executor, _scripted, _collector = _inputs(turns, executor)
+    result = asyncio.run(DeepAgentsLoop().run(inputs))
+    assert result.outcome == "answered"
+    assert executor.calls == [{"text": "hi", "bogus": 1}]
+
+
+def test_the_resume_path_runs_over_this_driver():
+    """The orchestrator's resumed segment over the deep-agents driver,
+    driven through the REAL ``SimpleResumeRuntime``: the pre-step
+    dispatches the approved call through the resumed registry (the
+    audit pair, the evidence bytes), then the wrapped loop answers from
+    the settled result as prior context — the resume shape the pause
+    story promises, not a hand-built composition."""
+    executor = _EchoExecutor()
+    turns = [ModelTurn(tool_calls=(ToolCallRequest(call_id="call-1", name="echo", arguments={"text": "hi"}),))]
+    paused_inputs, _monitor, _token, _executor, _scripted, _collector = _inputs(turns, executor, approval=True)
+    paused = asyncio.run(DeepAgentsLoop().run(paused_inputs))
+    assert paused.outcome == "paused"
+
+    pending = PendingCall(
+        tool="echo",
+        arguments={"text": "hi"},
+        kind="approval",
+        label="Echo the text",
+        argument_summary="text=hi",
+        risk="write",
+        idempotency_key="k" * 32,
+    )
+    continuation = Continuation(
+        version=1,
+        pipeline="simple",
+        step_index=0,
+        pending_calls=(pending,),
+        step_outputs=(),
+        user_id="u-1",
+        run_id="run-1",
+        minted_at=1000.0,
+        lifetime_s=86400,
+    )
+    # The resumed machinery is FRESH (the paused run's terminal cancelled
+    # its token) and the registry carries the approval fact NO MORE.
+    resumed_monitor = RunBudgetMonitor(budget=run_budget())
+    resumed_token = CancellationToken()
+    resumed_registry = _registry(executor, approval=False)
+    resumed_inputs = dataclasses.replace(
+        paused_inputs,
+        turns=(),
+        model=BoundedModelClient(ScriptedLoopModel([ModelTurn(content="settled: the echo said hi")]), resumed_monitor),
+        dispatcher=ToolDispatcher(
+            registry=resumed_registry,
+            monitor=resumed_monitor,
+            token=resumed_token,
+            emitter=paused_inputs.emitter,
+        ),
+        monitor=resumed_monitor,
+        token=resumed_token,
+    )
+    resumed = SimpleResumeRuntime(continuation, (PauseDecision(call_index=0, approve=True),), DeepAgentsLoop())
+    result = asyncio.run(resumed.run(resumed_inputs))
+    assert result.outcome == "answered"
+    assert result.final_text == "settled: the echo said hi"
+    assert executor.calls == [{"text": "hi"}]  # the pre-step dispatched the approved call
+    assert resumed_monitor.evidence_bytes > 0

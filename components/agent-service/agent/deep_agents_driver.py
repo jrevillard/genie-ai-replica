@@ -25,16 +25,15 @@ cut on BOTH sides:
 
 - the PROMPT side: ``bind_tools`` emits the DECLARED set only — the
   harness's extra surface never reaches the prompt;
-- the EXECUTION side: ``_DeclaredGateMiddleware`` below rejects any
-  call naming a non-declared tool BEFORE the harness machinery runs.
+- the EXECUTION side: the model path refuses any call naming a
+  non-declared tool with ``UnregisteredToolError`` — the ONE refusal
+  that is never tool data, the reference dispatcher's own contract.
   The prompt-side cut alone does not stop execution — the ToolNode
   still registers the harness tools, and a model emitting an unoffered
   name launches a sub-graph or touches the harness filesystem OUTSIDE
   the dispatcher (measured on this stack: a ``task`` call ran a
-  general-purpose sub-graph — extra model calls, zero core events, zero
-  tool-call budget claim). The gate keys on the DECLARED set, not an
-  enumeration of harness names: any tool any future deep-agents version
-  injects is rejected by the same shape.
+  general-purpose sub-graph — extra model calls, zero core events,
+  zero tool-call budget claim).
 
 The spike's reservations, carried honestly:
 
@@ -56,16 +55,15 @@ import json
 from typing import Annotated, Any
 
 from deepagents import create_deep_agent
-from langchain.agents.middleware.types import AgentMiddleware
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.tools import InjectedToolCallId, StructuredTool
-from pydantic import PrivateAttr, create_model
+from pydantic import ConfigDict, PrivateAttr, create_model
 
 from agent.dispatcher import dispatch_measured
 from agent.loop import AgentLoop
-from agent.registry import ApprovalRequired
+from agent.registry import ApprovalRequired, UnregisteredToolError
 from agent.runtime import OUTCOME_ERROR, RunInputs
 from capabilities.model import ModelTurn, ToolCallRequest
 
@@ -128,8 +126,9 @@ class _CoreBoundedChatModel(BaseChatModel):
         # the DECLARED tool set only — the harness's extra surface never
         # reaches the prompt, so it can never be asked for. Each declared
         # tool's function dict is emitted as the core declared it. (The
-        # execution-side twin is _DeclaredGateMiddleware: the harness
-        # still registers its tools for the ToolNode.)
+        # execution-side twin lives in _gated_generate: the harness still
+        # registers its tools for the ToolNode, and a model-emitted
+        # non-declared name is refused there.)
         self._core_tools = tuple(
             {"type": "function", "function": self._declared_functions[tool.name]}
             for tool in tools
@@ -163,6 +162,22 @@ class _CoreBoundedChatModel(BaseChatModel):
             # raise keeps the anomaly HERE (the boundary owns the message)
             # and a future LangGraph cannot re-prompt past an empty turn.
             raise _ProtocolAnomaly("the model returned neither a tool call nor a final text")
+        undeclared = [call.name for call in turn.tool_calls if call.name not in self._declared_functions]
+        if undeclared:
+            # The ONE refusal that is never tool data (the port contract
+            # C1, the reference dispatcher's own): a name outside the
+            # declared set ends the run. This is the execution-side cut —
+            # the bind_tools filter hides the harness's registered tools
+            # (the task subagent, the filesystem suite) from the PROMPT,
+            # but the ToolNode still registers them and would EXECUTE one
+            # on a model-emitted name (measured: a task call launched a
+            # general-purpose sub-graph outside the dispatcher — extra
+            # model calls, zero core events, zero tool-call budget
+            # claim). The boundary refuses before the harness machinery
+            # sees the call; the error propagates out of the port — the
+            # orchestrator's honest terminal — and no tool result
+            # answers the model.
+            raise UnregisteredToolError(undeclared[0])
         message = AIMessage(content=turn.content or "")
         if turn.tool_calls:
             message.tool_calls = [
@@ -175,36 +190,6 @@ class _CoreBoundedChatModel(BaseChatModel):
                 for call in turn.tool_calls
             ]
         return ChatResult(generations=[ChatGeneration(message=message)])
-
-
-class _DeclaredGateMiddleware(AgentMiddleware):
-    """The execution-side twin of the ``bind_tools`` filter: a call
-    naming a tool OUTSIDE the declared set is rejected BEFORE the
-    harness machinery runs, as tool data — a ``ToolMessage`` error the
-    model reacts to (the same declared-error surface the dispatcher
-    serves). Without it the harness's registered-but-unoffered tools are
-    executable: the prompt filter hides them from the model, not from
-    the ToolNode."""
-
-    def __init__(self, declared: frozenset) -> None:
-        self._declared = declared
-
-    def _rejection(self, request) -> ToolMessage | None:
-        name = request.tool_call["name"]
-        if name in self._declared:
-            return None
-        return ToolMessage(
-            content=f"Error: {name} is not available.",
-            tool_call_id=request.tool_call["id"] or "",
-            name=name,
-            status="error",
-        )
-
-    def wrap_tool_call(self, request, handler):
-        return self._rejection(request) or handler(request)
-
-    async def awrap_tool_call(self, request, handler):
-        return self._rejection(request) or await handler(request)
 
 
 def _to_core_message(message: BaseMessage) -> dict:
@@ -270,8 +255,12 @@ class DeepAgentsLoop(AgentLoop):
         # into a StructuredTool whose args schema is the CORE's declared
         # parameters plus the ToolNode's injected call id (a bare **kwargs
         # function infers an empty schema and the ToolNode then drops the
-        # model's arguments). Validation stays the dispatcher's — the
-        # schema only carries the arguments through.
+        # model's arguments). The schema ADMITS what it did not declare
+        # (pydantic's default would silently drop the extra): an
+        # undeclared argument rides THROUGH to the dispatcher, whose
+        # contract validation answers invalid_arguments as tool data —
+        # the reference behavior, never a cleaned-up call the model did
+        # not write.
         def _wrapped(tool: dict):
             name = tool["function"]["name"]
             parameters = tool["function"].get("parameters") or {}
@@ -281,12 +270,19 @@ class DeepAgentsLoop(AgentLoop):
             # carrying a name→id side table (which two calls to one tool
             # in a single turn would collide on).
             fields["tool_call_id"] = (Annotated[str, InjectedToolCallId], None)
-            args_schema = create_model(f"{name}Args", **fields)
+            args_schema = create_model(f"{name}Args", __config__=ConfigDict(extra="allow"), **fields)
 
             async def _execute(**kwargs):
                 call_id = kwargs.pop("tool_call_id", None) or name
                 request = ToolCallRequest(call_id=call_id, name=name, arguments=dict(kwargs))
-                return await dispatch_measured(inputs.dispatcher, inputs.monitor, request)
+                # ONE dispatch at a time per run: the ToolNode gathers a
+                # turn's tool calls concurrently, while the audit pairing
+                # is sequential — a started event is always followed by
+                # ITS finished (and the evidence recorded) before the
+                # next dispatch opens, the way the reference loop's
+                # sequential dispatch pairs them.
+                async with dispatch_lock:
+                    return await dispatch_measured(inputs.dispatcher, inputs.monitor, request)
 
             return StructuredTool.from_function(
                 coroutine=_execute,
@@ -297,6 +293,9 @@ class DeepAgentsLoop(AgentLoop):
 
         wrapped = [_wrapped(tool) for tool in inputs.tools]
         declared_names = frozenset(tool["function"]["name"] for tool in inputs.tools)
+        # One lock per RUN (not per model): it orders the dispatches of
+        # this run's ToolNode fan-out only.
+        dispatch_lock = asyncio.Lock()
         # The registry's approval facts are static per tool name: declare
         # interrupts for exactly the tools the dispatcher would pause. The
         # graph stops BEFORE the tool runs — no event is emitted, and the
@@ -306,7 +305,6 @@ class DeepAgentsLoop(AgentLoop):
             model=model,
             tools=wrapped,
             system_prompt=inputs.instruction,
-            middleware=(_DeclaredGateMiddleware(declared_names),),
             interrupt_on={name: {"allowed_decisions": ["approve", "reject"]} for name in approval_names} or None,
         )
 
@@ -333,7 +331,26 @@ class DeepAgentsLoop(AgentLoop):
 
         interrupted = state.get("__interrupt__")
         if interrupted:
-            request_value = interrupted[0].value["action_requests"][0]
+            # The FIRST action request is the record — the same first
+            # interception the reference loop's sequential dispatch
+            # reports. The shape is CHECKED, not indexed blindly: a
+            # harness that changes the interrupt payload (langchain's
+            # per-call HITL mode, planned to become its default, carries
+            # no ``action_requests``) fails as the honest ERROR record
+            # instead of a KeyError out of the port. Benign asymmetry,
+            # documented: non-gated siblings of a gated call in the same
+            # turn never run before the pause (the batched interrupt
+            # sits before the tools node) — the reference dispatches
+            # them first; the resumed segment re-runs the whole turn.
+            value = interrupted[0].value
+            requests = value.get("action_requests") if isinstance(value, dict) else None
+            if not requests:
+                return self._failed(
+                    OUTCOME_ERROR,
+                    "the harness pause carried an unknown interrupt shape — the approval record cannot be read",
+                    inputs,
+                )
+            request_value = requests[0]
             paused = ApprovalRequired(name=request_value["name"], arguments=dict(request_value["args"]))
             return self._paused(paused, inputs)
 

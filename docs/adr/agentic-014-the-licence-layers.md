@@ -92,6 +92,16 @@ the tree the retired gate was the only cover for.**
 - **The scan lanes are advisory.** A lane that cannot parse a lock degrades the coverage
   rather than failing the pipeline — the same posture the OPEA slim locks' lanes carry. The
   disclosure record is what backs the licences in that case, which is why it was kept.
+- **A licence GitLab's package database cannot resolve reads as `unknown`, and `unknown` is
+  in the DPG rule's DENIED set.** That is the rule's own design (« GitLab could not resolve
+  it, so denying it keeps a package whose licence the package DB does not know (possibly
+  AGPL) from passing silently »), and it is the same shape as the gate's rule (an
+  unidentified licence BLOCKED). The difference is who decides: the gate failed the pipeline
+  on its own; the rule asks for one maintainer or owner approval. The disclosure record is
+  what the approver reads — it carries the licence each package's publisher DECLARES for
+  that exact version, which is the answer the package database lacks. The first ingestion of
+  the agent service's tree therefore raises a licence approval rather than passing silently,
+  and that is the layer doing its job.
 - **The defaults audit is now a review, not a gate.** A story that adds a dependency writes
   the human verdicts; nothing fails the pipeline when one is missing. This is the accepted
   cost of the retirement, and it is the cost the operator decided on.

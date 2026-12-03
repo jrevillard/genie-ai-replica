@@ -1442,6 +1442,16 @@ container_scanning:
           BUILD_ARGS="--build-arg GIT_SHA=${CI_COMMIT_SHA:-unknown}"
           ;;
       esac
+      # The build TARGET of a multi-stage Dockerfile (issue #2323). Docker
+      # builds the LAST stage by default, so an image whose Dockerfile
+      # carries variants must name the one it publishes — otherwise the
+      # published image is the variant and the base image's weight is not
+      # what the base tree says. Unset (every other image): no --target at
+      # all, exactly as before.
+      TARGET_ARGS=""
+      if [ -n "${BUILD_TARGET:-}" ]; then
+        TARGET_ARGS="--target ${BUILD_TARGET}"
+      fi
       # The contract of the monthly rebuild: an image whose Dockerfile
       # upgrades OS packages must declare ARG CACHE_BUST, otherwise its
       # packages are frozen at build time and the monthly rebuild ships the
@@ -1489,6 +1499,7 @@ container_scanning:
         --push \
         -t "$REGISTRY_REF" \
         -f "$DOCKERFILE" \
+        $TARGET_ARGS \
         $BUILD_ARGS \
         --cache-from "type=registry,ref=$CACHE_REF,mode=max" \
         --cache-to "type=registry,ref=$CACHE_REF,mode=max" \
@@ -2353,6 +2364,11 @@ build:agent-service:
     IMAGE_NAME: "genie-ai-agent-server"
     CONTEXT: "components/agent-service/"
     DOCKERFILE: "components/agent-service/Dockerfile"
+    # The published image is the BASE stage: the Dockerfile carries a second
+    # target (runtime-pydantic-ai) for the runtime variant, and Docker builds
+    # the LAST stage by default — the base image would otherwise ship the
+    # runtime's dependency and lose the weight the base tree promises.
+    BUILD_TARGET: "runtime"
   rules:
     - *train_skip
     - if: $CI_PIPELINE_SOURCE == "schedule"

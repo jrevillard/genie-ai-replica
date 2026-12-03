@@ -32,7 +32,8 @@ class ConceptCard {
 
   String? graphName;
 
-  String? bundleVersion;
+  /// The repository's version counter the served row belongs to. It is a NUMBER (the publish counter), not a string — a typed client must read it as one.
+  int? bundleVersion;
 
   ConceptCardBundleVersionMismatch? bundleVersionMismatch;
 
@@ -149,7 +150,7 @@ class ConceptCard {
         repoId: mapValueOfType<String>(json, r'repo_id')!,
         conceptId: mapValueOfType<String>(json, r'concept_id')!,
         graphName: mapValueOfType<String>(json, r'graph_name'),
-        bundleVersion: mapValueOfType<String>(json, r'bundle_version'),
+        bundleVersion: mapValueOfType<int>(json, r'bundle_version'),
         bundleVersionMismatch: ConceptCardBundleVersionMismatch.fromJson(json[r'bundle_version_mismatch']),
         title: mapValueOfType<String>(json, r'title')!,
         labels: json[r'labels'] is Iterable

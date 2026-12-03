@@ -11,7 +11,7 @@ Name | Type | Description | Notes
 **repoId** | **String** |  | 
 **conceptId** | **String** |  | 
 **graphName** | **String** |  | [optional] 
-**bundleVersion** | **String** |  | [optional] 
+**bundleVersion** | **int** | The repository's version counter the served row belongs to. It is a NUMBER (the publish counter), not a string — a typed client must read it as one. | [optional] 
 **bundleVersionMismatch** | [**ConceptCardBundleVersionMismatch**](ConceptCardBundleVersionMismatch.md) |  | [optional] 
 **title** | **String** |  | 
 **labels** | **List<String>** |  | [optional] [default to const []]

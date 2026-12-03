@@ -21,7 +21,7 @@ void main() {
       // TODO
     });
 
-    // String served
+    // int served
     test('to test the property `served`', () async {
       // TODO
     });

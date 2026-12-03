@@ -25,7 +25,7 @@ class ConceptCardBundleVersionMismatch {
   ///
   String? requested;
 
-  String? served;
+  int? served;
 
   @override
   bool operator ==(Object other) => identical(this, other) || other is ConceptCardBundleVersionMismatch &&
@@ -72,7 +72,7 @@ class ConceptCardBundleVersionMismatch {
 
       return ConceptCardBundleVersionMismatch(
         requested: mapValueOfType<String>(json, r'requested'),
-        served: mapValueOfType<String>(json, r'served'),
+        served: mapValueOfType<int>(json, r'served'),
       );
     }
     return null;

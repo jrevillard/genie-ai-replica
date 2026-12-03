@@ -108,7 +108,7 @@ ConceptCard card(
   String? body,
   List<String>? links,
   List<ConceptCardLink> objectLinks = const [],
-  String? bundleVersion,
+  int? bundleVersion,
   ConceptCardBundleVersionMismatch? mismatch,
 }) => ConceptCard(
   repoId: repoId,

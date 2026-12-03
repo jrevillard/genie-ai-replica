@@ -31,7 +31,8 @@ void main() {
       // TODO
     });
 
-    // String bundleVersion
+    // The repository's version counter the served row belongs to. It is a NUMBER (the publish counter), not a string — a typed client must read it as one.
+    // int bundleVersion
     test('to test the property `bundleVersion`', () async {
       // TODO
     });

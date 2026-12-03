@@ -101,22 +101,27 @@ servingReads.use(requireScope('read', { allowScopelessWhenOpen: true }));
  *           type: string
  *           nullable: true
  *         bundle_version:
- *           type: string
+ *           type: integer
  *           nullable: true
+ *           description: >-
+ *             The repository's version counter the served row belongs to.
+ *             It is a NUMBER (the publish counter), not a string — a
+ *             typed client must read it as one.
  *         bundle_version_mismatch:
  *           type: object
  *           nullable: true
  *           description: >-
  *             The pinned read's drift verdict: present ONLY when the
  *             request pinned a ?bundle_version= that no longer matches
- *             the served bundle. requested is the pin, served the version
- *             actually served (null when the served row carries none).
- *             Never an error — the body is always the payload.
+ *             the served bundle. requested is the pin AS SENT (a string —
+ *             a query parameter), served the version actually served (the
+ *             counter, null when the served row carries none). Never an
+ *             error — the body is always the payload.
  *           properties:
  *             requested:
  *               type: string
  *             served:
- *               type: string
+ *               type: integer
  *               nullable: true
  *         title:
  *           type: string
@@ -194,8 +199,11 @@ servingReads.use(requireScope('read', { allowScopelessWhenOpen: true }));
  *         repo_id:
  *           type: string
  *         bundle_version:
- *           type: string
+ *           type: integer
  *           nullable: true
+ *           description: >-
+ *             The repository's version counter — a NUMBER (the publish
+ *             counter), like the card's own bundle_version.
  */
 servingReads.get('/retrieval-config', retrievalConfigController.getRetrievalConfig);
 servingReads.get('/authz/graphs', authzResolverController.getGraphs);

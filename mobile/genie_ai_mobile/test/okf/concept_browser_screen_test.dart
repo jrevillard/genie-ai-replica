@@ -713,10 +713,10 @@ void main() {
         'svc': card(
           'repo-a',
           'svc',
-          bundleVersion: 'v9',
+          bundleVersion: 9,
           mismatch: ConceptCardBundleVersionMismatch(
             requested: 'v7',
-            served: 'v9',
+            served: 9,
           ),
         ),
       };
@@ -733,7 +733,7 @@ void main() {
         find.text(
           tr(
             'okfBrowser.versionDrift',
-            args: {'requested': 'v7', 'served': 'v9'},
+            args: {'requested': 'v7', 'served': '9'},
           ),
         ),
         findsOneWidget,
@@ -796,7 +796,7 @@ void main() {
           'svc',
           mismatch: ConceptCardBundleVersionMismatch(
             requested: 'v7',
-            served: 'v9',
+            served: 9,
           ),
         ),
       };

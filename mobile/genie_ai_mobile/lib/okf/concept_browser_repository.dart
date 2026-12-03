@@ -15,7 +15,9 @@ class ResolvedConcept {
 
   final String repoId;
 
-  /// The bundle the serving repository currently serves. Null when the
+  /// The bundle the serving repository currently serves — the repository's
+  /// version COUNTER, stringified for the pin (the query parameter is a
+  /// string; the server normalizes both sides). Null when the
   /// repository's rows carry no version.
   final String? bundleVersion;
 }
@@ -69,7 +71,9 @@ class ConceptBrowserRepository {
     if (repoId.isEmpty) return null;
     return ResolvedConcept(
       repoId: repoId,
-      bundleVersion: resolved?.bundleVersion,
+      // The counter is a number on the wire; the pin is a query
+      // parameter (a string) — the server compares both sides normalized.
+      bundleVersion: resolved?.bundleVersion?.toString(),
     );
   }
 }

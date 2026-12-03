@@ -256,6 +256,38 @@ describe('ragasService — the benchmark client', () => {
       { suite_key: 'k', run_keys: ['run-1'] },
       { responseType: 'arraybuffer' }
     );
+    // #2322 — the fill-in template rides the read-scope template route
+    await ragasService.downloadTemplate('r1');
+    expect(httpService.get).toHaveBeenCalledWith(
+      '/okf/repos/r1/ragas-testsuite/template',
+      {},
+      { responseType: 'arraybuffer' }
+    );
+  });
+});
+
+// ─── #2322 — the headTestService xlsx wrappers ──────────────────────────────
+describe('headTestService — the suite xlsx wrappers (#2322)', () => {
+  it('export/import/template ride the routing-testsuite routes with the same options as their ragas siblings', async () => {
+    httpService.get.mockResolvedValue(ok(new ArrayBuffer(8)));
+    httpService.post.mockResolvedValue(ok({ suite_key: 's9', unbound: true }));
+    await headTestService.exportSuiteXlsx('r1', 's1');
+    expect(httpService.get).toHaveBeenCalledWith(
+      '/okf/repos/r1/routing-testsuite/s1/export',
+      {},
+      { responseType: 'arraybuffer' }
+    );
+    const buf = new ArrayBuffer(4);
+    await headTestService.importSuiteXlsx('r1', buf);
+    expect(httpService.post).toHaveBeenCalledWith('/okf/repos/r1/routing-testsuite/import', buf, {
+      headers: { 'Content-Type': 'application/octet-stream' }
+    });
+    await headTestService.downloadSuiteTemplate('r1');
+    expect(httpService.get).toHaveBeenCalledWith(
+      '/okf/repos/r1/routing-testsuite/template',
+      {},
+      { responseType: 'arraybuffer' }
+    );
   });
 });
 

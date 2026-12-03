@@ -346,3 +346,44 @@ def test_an_undiscovered_server_scoped_tool_costs_the_entry(tmp_path, caplog):
         )
     assert catalog.entries == ()
     assert "scheduler" in caplog.text and "find_patient" in caplog.text
+
+
+def test_two_concurrent_identical_dispatches_take_distinct_keys():
+    """THE CONSUMER GUARD (the carry's fine print, enforced where it is
+    read): the positional resolution assumes sequential pending-order
+    dispatch — a future CONCURRENT resume runtime would interleave
+    read-then-consume, both dispatches riding ``siblings[0]``, and the
+    second write deduping against the first with no error anywhere. The
+    executor serializes one dispatch identity's read-call-consume on a
+    lock: the concurrent pair takes the two keys IN ORDER. Identical
+    calls carry no parallel value (they are the same write twice); a
+    different identity never contends."""
+    key_a, key_b = ("a" * 32, "b" * 32)
+    identity = canonical_json({"slot_id": "s1"})
+    calls: list = []
+
+    class YieldingFirstAdapter:
+        """The first wire call yields once mid-flight — the window a
+        concurrent dispatch needs to READ its key while the first is
+        between read and consume. The sequential paths never produce
+        this interleaving; a concurrent runtime would."""
+
+        async def call(self, tool_name, arguments, timeout, *, meta=None):
+            calls.append(meta)
+            if len(calls) == 1:
+                await asyncio.sleep(0)
+            return {"ok": True}
+
+    source = McpToolSource(
+        lambda: (_binding("book_slot", adapter=YieldingFirstAdapter()),),
+        CEILING,
+        idempotency_keys={"book_slot": {identity: [key_a, key_b]}},
+    )
+    [(_definition, executor)] = source.tools(CONTEXT, None)
+
+    async def _concurrent_pair():
+        await asyncio.gather(executor({"slot_id": "s1"}), executor({"slot_id": "s1"}))
+
+    asyncio.run(_concurrent_pair())
+
+    assert calls == [{"idempotency_key": key_a}, {"idempotency_key": key_b}]

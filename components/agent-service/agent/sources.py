@@ -448,6 +448,20 @@ class McpToolSource:
 def _make_mcp_executor(
     binding: McpToolBinding, budget: OperationBudget, *, idempotency_keys: dict[str, list[str]] | None = None
 ):
+    # One dispatch identity's read-call-consume is serialized on THIS
+    # lock (#2310): the positional carry resolution (#2307) assumes
+    # sequential pending-order dispatch, and a concurrent resume runtime
+    # would interleave two identical dispatches' READS before either
+    # consumes — both riding the first sibling's key, the second write
+    # deduping against the first with no error anywhere. The lock makes
+    # the CONSUMER enforce the order instead of trusting every producer
+    # forever: the first dispatch holds it through its wire call, the
+    # concurrent sibling reads the NEW head after the success-point
+    # consumption, and the two keys go out in order. Identical calls
+    # carry no parallel value (they are the same write twice); different
+    # identities never contend (one lock per identity, built beside the
+    # sibling map).
+    identity_locks: dict[str, asyncio.Lock] = {}
 
     async def execute(arguments: dict) -> dict:
         # The bound is the budget's: the wire call cannot outlive the
@@ -462,37 +476,47 @@ def _make_mcp_executor(
         # call's key.
         idempotency_key = None
         siblings = None
+        identity = None
         if idempotency_keys:
-            siblings = idempotency_keys.get(canonical_json(arguments))
+            identity = canonical_json(arguments)
+            siblings = idempotency_keys.get(identity)
             if siblings:
                 idempotency_key = siblings[0]
         if idempotency_key is None:
             payload = await binding.adapter.call(binding.tool, arguments, budget.timeout_ms / 1000)
         else:
-            payload = await binding.adapter.call(
-                binding.tool, arguments, budget.timeout_ms / 1000, meta={"idempotency_key": idempotency_key}
-            )
-            if siblings is not None and len(siblings) > 1:
-                # Positional consumption (#2307), ON SUCCESS: two
-                # identical same-tool siblings share one dispatch
-                # identity, so the FIRST SUCCESSFUL dispatch takes the
-                # FIRST sibling's key and the next takes the next — both
-                # resume paths dispatch the pending calls in pending
-                # order, so the list order IS the contract. A FAILED
-                # dispatch consumes nothing: the retry of that write
-                # rides the SAME key and the server's dedupe absorbs it
-                # (§8.4) — consuming before the wire call would let one
-                # failed attempt move the siblings over, and the retry
-                # would land under the NEXT sibling's key while the
-                # committed write rode the first. The LAST key stays
-                # after the list drains: a later dispatch of the same
-                # arguments is a re-emission of the pause's write, and it
-                # dedupes against the last sibling's key — never a
-                # keyless second write. (The clamp below cannot raise for
-                # the MCP adapter — the payload is parsed JSON — so the
-                # consume happens at the one success point this call
-                # has.)
-                del siblings[0]
+            # The identity's lock spans READ through CONSUMPTION: a
+            # concurrent identical dispatch waits for the in-flight one,
+            # then reads the head the consumption left (the two keys go
+            # out in order, never one key twice).
+            lock = identity_locks.setdefault(identity, asyncio.Lock())
+            async with lock:
+                idempotency_key = siblings[0] if siblings else None
+                payload = await binding.adapter.call(
+                    binding.tool, arguments, budget.timeout_ms / 1000, meta={"idempotency_key": idempotency_key}
+                )
+                if siblings is not None and len(siblings) > 1:
+                    # Positional consumption (#2307), ON SUCCESS: two
+                    # identical same-tool siblings share one dispatch
+                    # identity, so the FIRST SUCCESSFUL dispatch takes the
+                    # FIRST sibling's key and the next takes the next —
+                    # both resume paths dispatch the pending calls in
+                    # pending order, so the list order IS the contract (the
+                    # lock above extends that order to a concurrent
+                    # runtime, #2310). A FAILED dispatch consumes nothing:
+                    # the retry of that write rides the SAME key and the
+                    # server's dedupe absorbs it (§8.4) — consuming before
+                    # the wire call would let one failed attempt move the
+                    # siblings over, and the retry would land under the
+                    # NEXT sibling's key while the committed write rode the
+                    # first. The LAST key stays after the list drains: a
+                    # later dispatch of the same arguments is a re-emission
+                    # of the pause's write, and it dedupes against the last
+                    # sibling's key — never a keyless second write. (The
+                    # clamp below cannot raise for the MCP adapter — the
+                    # payload is parsed JSON — so the consume happens at
+                    # the one success point this call has.)
+                    del siblings[0]
         # The clamp rides ``contract.byte_truncate`` — the same
         # bytes-in-message discipline as the web adapter (the loop puts
         # ``json.dumps(result)`` into the tool message verbatim, so an

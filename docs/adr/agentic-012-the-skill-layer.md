@@ -152,7 +152,8 @@ instructions when the skill is activated, the resources when the instructions re
 
 8. **The context over time.** The standard asks implementations to exempt skill content
    from compaction and to deduplicate activations. Ours has no compaction — the budget
-   refuses rather than pruning — so the exemption is true by construction; the
+   refuses rather than pruning (ADR agentic-013 names the posture and reserves
+   `run_compacted` on the additive envelope) — so the exemption is true by construction; the
    **deduplication is real**: a skill already in the run's context is not injected twice.
 
 9. **The governance.** The served set is the deployment's; the catalogue hides what is not

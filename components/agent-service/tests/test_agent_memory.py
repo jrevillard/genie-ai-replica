@@ -23,9 +23,12 @@ from conftest import (
     fake_port,
     multihop_turns,
     orchestrator_config,
+    run_budget,
 )
 
+from agent.budget import RunBudgetMonitor
 from agent.events import EventKind
+from agent.memory import episodic_item_for_run, memory_block_for_run
 from agent.orchestrator import AgentRunRequest, RequestOrchestrator
 from capabilities.contract import AuthorizedRepo, CallerContext
 from capabilities.memory import MemoryItem, MemoryKind, MemoryProvenance, MemoryScope
@@ -163,7 +166,10 @@ def test_a_legacy_graph_scoped_memory_never_rides_a_repository_id_collision(tmp_
     refused the legacy-cited one — a scope entry is checked against its
     OWN namespace, so the string a repository id and a graph name share
     admits nothing across the boundary (the executor refuses that
-    caller the legacy corpus too; the memory block agrees)."""
+    caller the legacy corpus too; the memory block agrees). The two
+    REFUSAL directions this context cannot reach (a repo id the set
+    does not carry, a graph it does) live at the predicate's own pin —
+    test_memory_port.test_a_shared_string_never_crosses_the_namespace_boundary."""
     store = FakeMemoryStore(
         [
             _episode(text="the repo-scoped fact", repo_ids=("GRAPH",), graph_names=()),
@@ -247,7 +253,6 @@ def test_only_the_store_call_is_fail_soft():
     # A defect in the run's OWN discipline (the filter, the scan, the
     # finding recording) surfaces — it is never logged as a "store
     # outage" that would also swallow the finding it was about to record.
-    from agent.memory import memory_block_for_run
 
     class RecordingVerifier:
         def record_finding(self, finding):
@@ -274,7 +279,6 @@ def test_only_the_store_call_is_fail_soft():
 
 def test_a_store_outage_still_degrades_to_no_block():
     # The narrowed guard kept its promise: the store call alone degrades.
-    from agent.memory import memory_block_for_run
 
     store = FakeMemoryStore([_episode()])
     store.fail_recall = True
@@ -409,6 +413,30 @@ def test_a_store_write_failure_does_not_fail_the_run(tmp_path):
     record, _events = _run(orchestrator)
     assert record.outcome == "answered"
     assert store.written == []
+
+
+def test_the_writer_scopes_each_citation_namespace_apart():
+    """The CONCEPT branch of the writer, pinned at the function's own
+    boundary (the answered-run pin above drives a legacy-cited episode
+    only): a concept citation lands in ``repo_ids``, a legacy citation
+    in ``graph_names``, a web citation in neither — the mixed episode
+    never produces an ambiguous tuple."""
+    item = episodic_item_for_run(
+        run_id="run-mixed",
+        question="mixed citations",
+        monitor=RunBudgetMonitor(budget=run_budget()),
+        ledger_entries=[
+            {"provenance": {"source": "okf-concept", "concept_id": "c-1", "repo_id": "r-1", "bundle_version": 3}},
+            {"provenance": {"file_id": "f-1"}},
+            {"provenance": {"source": "web", "url": "https://example.invalid/a"}},
+        ],
+        user_id="u-1",
+        legacy_graph_name="GRAPH",
+        item_max_bytes=10_000,
+    )
+    assert item is not None
+    assert item.scope.repo_ids == ("r-1",)
+    assert item.scope.graph_names == ("GRAPH",)
 
 
 def test_the_drain_terminates_when_a_persist_is_already_done(tmp_path):

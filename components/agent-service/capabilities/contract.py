@@ -255,9 +255,11 @@ class CallerContext(BaseModel):
     def authorized_identities(self) -> AuthorizedIdentities:
         """The identities the caller may read — the ONE derivation of them.
 
-        The namespaces' split-and-union contract — what an executor may
-        do with the parts and what a scope filter admits against — is
-        stated on :class:`AuthorizedIdentities`.
+        The namespaces' by-name contract — every consumer reads
+        :attr:`AuthorizedIdentities.repo_ids` and
+        :attr:`AuthorizedIdentities.graph_names` each against its own
+        compartment, nothing merges them — is stated on
+        :class:`AuthorizedIdentities`.
         """
         return AuthorizedIdentities(
             repo_ids=authorized_repo_ids(self.authorized_repos),

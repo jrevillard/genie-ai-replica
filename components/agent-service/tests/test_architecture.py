@@ -107,7 +107,10 @@ SERVICE_LAYOUT = Layout(
 TELEMETRY_FACADE = "tracing"
 # The one core module that adapts the second external harness — the only
 # importer the whitelist's harness libraries are legalized for.
-DEEP_AGENTS_DRIVER = "agent.deep_agents_driver"
+DEEP_AGENTS_DRIVER = "agent.runtimes.deep_agents"
+# The one core module that adapts the THIRD external harness — the only
+# importer the whitelist's "pydantic_ai" is legalized for.
+PYDANTIC_AI_DRIVER = "agent.runtimes.pydantic_ai"
 # What the core and the adapters exchange.
 PORTS = (
     "capabilities.contract",
@@ -158,10 +161,24 @@ TELEMETRY_SDK = "opentelemetry"
 # list above names the ones it may NOT import; a library in neither list is
 # a leak the ratchet would not see — this whitelist is what makes the hole
 # visible.
-# langchain_core + deepagents = the deep-agents runtime driver (the ONE
-# core module that adapts the second external harness; every other module
-# stays harness-free).
-CORE_ALLOWED_LIBRARIES = ("anyio", "fastapi", "langdetect", "pydantic", "langchain", "langchain_core", "deepagents")
+# The harness libraries: "langchain"/"langchain_core"/"deepagents" = the
+# deep-agents runtime driver, "pydantic_ai" = the pydantic-ai runtime
+# driver — each is the ONE core module that adapts that external harness;
+# every other module stays harness-free. "pydantic_ai" names the adapter's
+# message types, its deferred-tool plumbing and its Model protocol — never
+# a way to reach the model itself: the model call goes through the core's
+# bounded client, exactly as the reference loop's does, so the budget and
+# cancellation gates keep their single home (ADR agentic-004).
+CORE_ALLOWED_LIBRARIES = (
+    "anyio",
+    "deepagents",
+    "fastapi",
+    "langchain",
+    "langchain_core",
+    "langdetect",
+    "pydantic",
+    "pydantic_ai",
+)
 
 # The standard-library modules a core module imports today. The list is
 # explicit: the standard library is a closed set for the pinned Python
@@ -178,6 +195,7 @@ CORE_ALLOWED_STDLIB = (
     "fnmatch",
     "hashlib",
     "hmac",
+    "importlib",
     "json",
     "logging",
     "math",
@@ -560,6 +578,20 @@ def test_the_harness_libraries_are_imported_by_the_deep_agents_driver_only(
         module for module in _leaf_modules(_modules(with_libraries, SERVICE.name)) if module != DEEP_AGENTS_DRIVER
     ]
     assert _io_violations(SERVICE.name, modules, with_libraries, harness_libraries) == set()
+
+
+def test_the_pydantic_ai_library_is_imported_by_the_pydantic_ai_driver_only(
+    with_libraries: EvaluableArchitecture,
+) -> None:
+    """The same single-importer ratchet for the SECOND harness:
+    ``CORE_ALLOWED_LIBRARIES`` legalizes ``pydantic_ai`` for the
+    pydantic-ai driver, and the whitelist alone would legalize it for
+    EVERY core module — this pin names the one importer, so a second core
+    module reaching for the harness turns red."""
+    modules = [
+        module for module in _leaf_modules(_modules(with_libraries, SERVICE.name)) if module != PYDANTIC_AI_DRIVER
+    ]
+    assert _io_violations(SERVICE.name, modules, with_libraries, ("pydantic_ai",)) == set()
 
 
 def _docstring_lines(source: str) -> set[int]:

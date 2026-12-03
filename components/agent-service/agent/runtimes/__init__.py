@@ -9,6 +9,26 @@ a typo must never boot the service into the default runtime the operator
 did not choose (the same fail-closed shape the translation backend's
 mandatory mode uses).
 
+The harness drivers live in this package — one module per harness
+(:mod:`agent.runtimes.deep_agents`, :mod:`agent.runtimes.pydantic_ai`) —
+so a reader of the tree sees where the harnesses are.
+
+A runtime that needs a THIRD-PARTY dependency declares it in
+:data:`RUNTIME_DEPENDENCIES`. The base image does not install the
+pydantic-ai runtime's dependency — the operator ruling of 2026-12-03 keeps
+the base image's weight untouched — so a base image asked for that runtime
+REFUSES at startup, naming the dependency it does not carry. The
+fail-closed contract descends from the runtime id to the dependency: both
+refuse, and each names what it did not get.
+
+The deep-agents harness keeps its OWN refusal shape (its landing's): the
+driver is imported lazily, and an image without the harness packages
+refuses with the missing dependency named when the driver is BUILT. The two
+shapes differ in WHEN they fire — the pydantic-ai check fires when the
+runtime is SELECTED, the deep-agents one when its driver is BUILT — and
+neither fires in a deployment that never selects that harness: the heavy
+imports are paid only by the deployment that asked for them.
+
 An adapter lands here only with the evidence the port demands (the wire
 contract's byte-identical stream gate, the budget/cancellation hooks, the
 tool-calling matrix on the venue's model server) — the registry carries
@@ -29,14 +49,15 @@ against it — and a runtime that drops a pending call leaves a key
 unconsumed (harmless, but the write the caller approved never happened).
 """
 
+import importlib
 from collections.abc import Callable
 
-from .orchestrator import default_runtime_factory
-from .runtime import RuntimeDriver
+from ..orchestrator import default_runtime_factory
+from ..runtime import RuntimeDriver
 
 DEFAULT_RUNTIME_ID = "custom-minimal-loop"
-
 DEEP_AGENTS_RUNTIME_ID = "deep-agents"
+PYDANTIC_AI_RUNTIME_ID = "pydantic-ai"
 
 
 def deep_agents_runtime_factory() -> RuntimeDriver:
@@ -47,7 +68,7 @@ def deep_agents_runtime_factory() -> RuntimeDriver:
     dependency — a transitive ``ModuleNotFoundError`` naming neither is
     the failure an operator cannot act on."""
     try:
-        from .deep_agents_driver import DeepAgentsLoop
+        from .deep_agents import DeepAgentsLoop
     except ImportError as missing:
         raise ValueError(
             "AGENT_RUNTIME_ID='deep-agents' names a runtime this image does not carry "
@@ -57,24 +78,72 @@ def deep_agents_runtime_factory() -> RuntimeDriver:
     return DeepAgentsLoop()
 
 
+def pydantic_ai_runtime_factory() -> RuntimeDriver:
+    """The pydantic-ai driver.
+
+    The dependency is imported HERE and not at this module's top: the base
+    image does not install it, so importing the driver eagerly would be
+    what breaks a base image — and the registry must import cleanly on
+    every image.
+    """
+
+    from .pydantic_ai import PydanticAiLoop
+
+    return PydanticAiLoop()
+
+
 RUNTIME_REGISTRY: dict[str, Callable[[], RuntimeDriver]] = {
     DEFAULT_RUNTIME_ID: default_runtime_factory,
     DEEP_AGENTS_RUNTIME_ID: deep_agents_runtime_factory,
+    PYDANTIC_AI_RUNTIME_ID: pydantic_ai_runtime_factory,
 }
+
+# The importable module a runtime needs, per runtime id. A runtime with no
+# entry needs nothing beyond the base tree.
+RUNTIME_DEPENDENCIES: dict[str, str] = {
+    PYDANTIC_AI_RUNTIME_ID: "pydantic_ai",
+}
+
+
+def _require_dependency(runtime_id: str) -> None:
+    """Refuse a runtime whose dependency this image does not carry.
+
+    The check IMPORTS the dependency rather than asking the package
+    metadata: an image that does not install it raises here, and the
+    refusal names the dependency instead of surfacing a bare ImportError
+    from deep inside the driver.
+    """
+
+    module = RUNTIME_DEPENDENCIES.get(runtime_id)
+    if module is None:
+        return
+    try:
+        importlib.import_module(module)
+    except ImportError as error:
+        # The CAUSE is kept: a package that is installed but broken fails
+        # here too, and the operator must see WHY the import failed, not
+        # only that the runtime cannot be served.
+        raise ValueError(
+            f"AGENT_RUNTIME_ID={runtime_id!r} needs the {module!r} package, which"
+            " this image does not install — the runtime cannot be served here"
+        ) from error
 
 
 def runtime_factory_from_env(env):
     """The factory the deployment chose, or the default when the knob is
     unset or blank. An unknown name refuses naming what was asked and what
-    is served."""
+    is served; a runtime whose dependency this image lacks refuses naming
+    the dependency."""
     requested = str(env.get("AGENT_RUNTIME_ID", "")).strip()
     if not requested:
         return RUNTIME_REGISTRY[DEFAULT_RUNTIME_ID]
     try:
-        return RUNTIME_REGISTRY[requested]
+        factory = RUNTIME_REGISTRY[requested]
     except KeyError:
         raise ValueError(
             f"AGENT_RUNTIME_ID={requested!r} names no runtime this image serves"
             f" ({', '.join(sorted(RUNTIME_REGISTRY))}) — the deployment refuses"
             " to boot into a runtime the operator did not choose"
         ) from None
+    _require_dependency(requested)
+    return factory

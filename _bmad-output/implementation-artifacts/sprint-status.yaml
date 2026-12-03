@@ -28,7 +28,7 @@
 # - Developer typically creates the next story after the previous one is 'done' to incorporate learnings
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
-last_updated: 12-02-2026 16:31
+last_updated: 12-03-2026 09:47
 
 project: genie-ai
 project_key: agentic-foundations
@@ -325,3 +325,17 @@ action_items:
     owner: "protocol package"
     status: done
     ref: "_bmad-output/implementation-artifacts/epic-4-retro-2026-12-02.md"
+  - id: "fr-19-v07a-enforcement-disposition"
+    epic: 4
+    action: "Disposition FR-19's V07a tier: retire the custom licence gate in favour of
+      GitLab License Compliance (the agent service's locks enter the scanned surface, so
+      the surviving layer carries the tree the gate was the only cover for), keep the
+      exact-version record as the disclosure, and re-home the defaults audit and the
+      compatibility judgement as a human checklist"
+    owner: "licensing reviewer"
+    status: closed
+    closed_on: "12-03-2026"
+    closure: "issue #2182 - ADR docs/adr/agentic-014-the-licence-layers.md: the gate script,
+      its CI lane and its test file are gone, the per-lock scan lanes carry the tree, the
+      PRD's FR-19 carries the amendment note, and V07b stays the delivered baseline"
+    ref: "docs/adr/agentic-014-the-licence-layers.md"

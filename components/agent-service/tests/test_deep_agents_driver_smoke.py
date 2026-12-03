@@ -24,7 +24,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from agent.budget import RunBudgetMonitor
 from agent.cancellation import CancellationToken
 from agent.continuation import Continuation, PauseDecision, PendingCall
-from agent.deep_agents_driver import DeepAgentsLoop, _CoreBoundedChatModel
+from agent.runtimes.deep_agents import DeepAgentsLoop, _CoreBoundedChatModel
 from agent.dispatcher import ToolDispatcher
 from agent.events import EventEmitter, EventKind
 from agent.loop import AgentLoop

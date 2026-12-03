@@ -21,6 +21,20 @@ test = [
     "networkx==3.6.1",
     "deepagents==0.7.44",
 ]
+# The pydantic-ai runtime's own dependency (the operator ruling of
+# 2026-12-03): pydantic-ai does NOT enter the base requirements.txt — the
+# dep lands in a per-variant lock (requirements-pydantic.txt, compiled from
+# the base tree plus this extra), and the base image's weight stays
+# untouched. The pin matches the one in requirements-pydantic.in: two
+# declarations of the same version would drift, so both name it.
+#
+# pydantic-ai-slim is the distribution that carries the `pydantic_ai`
+# package without the model-provider SDKs the full `pydantic-ai`
+# distribution drags in — the runtime drives the model through the core's
+# own bounded client and needs none of them.
+runtime-pydantic-ai = [
+    "pydantic-ai-slim==2.78.0",
+]
 
 [tool.setuptools]
 # The component is not installed as a package: the image copies the runtime

@@ -232,6 +232,20 @@ class ServiceCategoryService {
    *   removed (the old replace-all). An empty array with the flag is the
    *   clear-all.
    *
+   * THE ATOMICITY WINDOW, accepted and documented: the upsert and the GC
+   * pass are TWO queries — a DB failure between them leaves the dropped
+   * rows behind until the owner's next successful replace-save (the
+   * window is on the replace path only: a merge never removes). The
+   * single-statement direction is closed by the engine, not by preference:
+   * ArangoDB refuses any same-statement shape that reads the collection
+   * after (or around) the UPSERT — the UPSERT's own UPDATE branch counts
+   * as a read — with errorNum 1579 (« access after data-modification »),
+   * verified live against 3.12.14 on every arrangement (read-then-write,
+   * eagerly-materialised candidates, write-then-read). A
+   * `db.transaction` is the heavier fix and the ArcadeDB adapter does not
+   * implement it. Revisit triggers: an ArangoDB relaxing the 1579 rule,
+   * or the ArcadeDB adapter growing transactions.
+   *
    * The caller has already validated the entries (shape, duplicates, EN)
    * BEFORE any mutation — this helper must only ever see valid rows.
    * @param {Object} collection - The ArangoDB translation collection handle.

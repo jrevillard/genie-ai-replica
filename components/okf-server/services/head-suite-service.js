@@ -4247,6 +4247,30 @@ async function exportSuiteXlsx(repoId, suiteKey, opts = {}) {
     const db = await dbService.getConnection();
     await ensureCollection(db);
     const suite = await loadSuiteDoc(db, repoId, suiteKey);
+    // OWNERSHIP + KIND (review round, #2322): loadSuiteDoc fetches by _key
+    // alone — without these, a read-scoped caller on repo A could stream
+    // repo B's suite as a workbook, and a run/ragas_suite doc by key would
+    // export an empty book. Same anti-enumeration message as getSuite.
+    if (suite.repo_id !== repoId || suite.kind !== 'suite') {
+      const err = new Error(`suite ${suiteKey} not found for repo ${repoId}`);
+      err.code = 'SUITE_NOT_FOUND';
+      err.status = 404;
+      throw err;
+    }
+    // the KIND-INVERSION guard (review round, #2322): updateSuiteRows' kind
+    // flip writes cls:null and pre-1-8g suites can hold cls-less negatives —
+    // blank class in the shared format REIMPORTS as a positive, silently
+    // inverting the probe. Refuse honestly instead: the curator fixes the
+    // rows' class in the Lab first.
+    const classless = (suite.payload.negative || []).filter((q) => !q.cls);
+    if (classless.length) {
+      const err = new Error(
+        `${classless.length} negative row(s) carry no class (e.g. "${String(classless[0].query || '').slice(0, 60)}") — the shared xlsx format would reimport them as POSITIVE benchmark entries. Set each row's class in the Lab (kind flip clears it), then export.`
+      );
+      err.code = 'SUITE_NOT_EXPORTABLE';
+      err.status = 409;
+      throw err;
+    }
     const entries = [
       ...(suite.payload.positive || []).map((q) => ({
         query: q.query,
@@ -4313,6 +4337,21 @@ async function importSuiteXlsx(repoId, bytes, opts = {}) {
     if (noRepoAbstention !== -1) {
       const err = new Error(
         `row ${noRepoAbstention + 1}: an abstention row needs a repository in expected_repo (the EXCLUDED repo the query belongs to — an abstention probe minted from no excluded repo is a plain negative wearing a new label)`
+      );
+      err.code = 'VALIDATION_ERROR';
+      err.status = 400;
+      throw err;
+    }
+    // NO SILENT PROBE LOSS (review round, #2322): a blank-class row that
+    // carries expected_repo is a half-filled routing probe — importing it
+    // as a positive would drop the curator's intended target without a
+    // word. The RAGAS tab rejects this shape outright; this tab names the row.
+    const halfClassified = entries.findIndex(
+      (e) => !String((e && e.cls) || '').trim() && String((e && e.expected_repo) || '').trim()
+    );
+    if (halfClassified !== -1) {
+      const err = new Error(
+        `row ${halfClassified + 1}: the row carries expected_repo but no class — a blank class imports the row as a positive benchmark entry and the routing target would be lost. Set the class column (or clear expected_repo).`
       );
       err.code = 'VALIDATION_ERROR';
       err.status = 400;

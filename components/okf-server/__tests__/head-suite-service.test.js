@@ -3054,6 +3054,67 @@ describe('#2322: exportSuiteXlsx + importSuiteXlsx', () => {
     await expect(svc.exportSuiteXlsx('me', 'nope', {})).rejects.toMatchObject({ code: 'SUITE_NOT_FOUND' });
   });
 
+  it('exportSuiteXlsx 404s a suite key that belongs to ANOTHER repo (anti-enumeration)', async () => {
+    // the review's Important #1: loadSuiteDoc fetches by _key alone — a read-
+    // scoped caller on repo A could stream repo B's suite as a workbook
+    const other = fullSuite();
+    other._key = 'sx-other';
+    other.suite_key = 'sx-other';
+    other.repo_id = 'other-repo';
+    await Promise.resolve(__mockDb.collection('okf_head_test_runs').save(other));
+    await expect(svc.exportSuiteXlsx('me', 'sx-other', {})).rejects.toMatchObject({
+      code: 'SUITE_NOT_FOUND',
+      status: 404
+    });
+    // and a doc that exists under THIS repo but is not a suite (a run doc,
+    // a ragas_suite) is equally "not found" — never exported as an empty book
+    const runDoc = { _key: 'rx1', repo_id: 'me', kind: 'run', suite_key: 'sx1', payload: {} };
+    await Promise.resolve(__mockDb.collection('okf_head_test_runs').save(runDoc));
+    await expect(svc.exportSuiteXlsx('me', 'rx1', {})).rejects.toMatchObject({
+      code: 'SUITE_NOT_FOUND',
+      status: 404
+    });
+    // NOTHING leaked: the sidecar was never called
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it('exportSuiteXlsx REFUSES a suite whose negatives carry no class (the kind-inversion guard)', async () => {
+    // the review's Important #2: updateSuiteRows' kind flip writes cls:null,
+    // and pre-1-8g suites can hold cls-less negatives — blank class in the
+    // shared format REIMPORTS as a positive, silently inverting the probe.
+    const s1 = fullSuite();
+    s1._key = 'sx-clsless';
+    s1.suite_key = 'sx-clsless';
+    s1.payload.negative.push({
+      query: 'flipped forbidden query',
+      kind: 'negative',
+      cls: null,
+      source: 'manual',
+      reason: ''
+    });
+    await Promise.resolve(__mockDb.collection('okf_head_test_runs').save(s1));
+    global.fetch = jest.fn(() => sidecarJson({}));
+    await expect(svc.exportSuiteXlsx('me', 'sx-clsless', {})).rejects.toMatchObject({ status: 409 });
+    await expect(svc.exportSuiteXlsx('me', 'sx-clsless', {})).rejects.toThrow(/1 negative row/);
+    await expect(svc.exportSuiteXlsx('me', 'sx-clsless', {})).rejects.toThrow(/flipped forbidden query/);
+    expect(global.fetch).not.toHaveBeenCalled(); // refused BEFORE the sidecar call
+  });
+
+  it('importSuiteXlsx rejects a blank-class row carrying expected_repo (no silent probe loss)', async () => {
+    // the review's nit 4, promoted: a curator who fills column H but forgets
+    // the class loses the intended probe SILENTLY today — the response must
+    // refuse with the row instead.
+    global.fetch = jest.fn(() =>
+      sidecarJson({
+        entries: [entry({ id: 'new-1', query: 'half-classified', cls: '', expected_repo: 'Other', reason: '' })],
+        n_skipped_no_query: 0
+      })
+    );
+    await expect(svc.importSuiteXlsx('me', Buffer.from('x'), {})).rejects.toThrow(/row 1/);
+    await expect(svc.importSuiteXlsx('me', Buffer.from('x'), {})).rejects.toThrow(/class/);
+    expect(savedDocs()).toHaveLength(0);
+  });
+
   it('importSuiteXlsx saves an unbound suite with the exact row mapping', async () => {
     global.fetch = jest.fn(() =>
       sidecarJson({

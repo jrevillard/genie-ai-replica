@@ -1,0 +1,61 @@
+# Story — #2335 (WI-4a): Head-tuning ledger — every applied frontmatter edit recorded, TSV export, surfaced in the Lab
+
+**Dispatch decision (David, 2026-12-04):** proceeds NOW scoped — TSV contract owner: David FORDEN;
+apply-path set for this wave = the EXISTING GUI paths; WI-2 (#2333) / WI-6 (#2336) retro-instrument
+their own new paths (notes posted on both issues). Jerome's triage premise-correction CONFIRMED:
+the rollback UI already ships (`GET /frontmatter/history` + `POST /frontmatter/revert` + the
+Lab's Revert-tags panel) — this wave's UI delta is surfacing LEDGER rows, not building rollback.
+
+## The seam (verified on main 73d2be370)
+
+- Frontend: every GUI frontmatter edit funnels into `okf/saveFrontmatter` (store action,
+  `okf.js:1396` — Lab call sites :3063, :3167, :3188, :3332; the editor panel rides the same
+  action) or `okf/applyForbiddenToRepo` (`okf.js:1482`, which itself dispatches saveFrontmatter
+  at :1502). The teach-loop chip apply is `onTeachRivalTag` → `applyForbiddenToRepo`
+  (TestingLabDialog.vue:3205/3210).
+- The store action merges frontmatter into `index.md` (the head concept) and saves the concept.
+- Server: the concept/frontmatter write lands in `repository-service.update()` — the SAME
+  function that dedups tag arrays, restamps `frontmatter.updated_at`, and appends the
+  `frontmatter_history` snapshot (`repository-service.js:1006-1017`, capped at 10).
+  **The ledger hook goes right beside that append**: `existing.frontmatter` vs
+  `setFields.frontmatter` gives per-field was/now; `actor` is already in scope.
+
+## Deliverable
+
+1. **Ledger write** — `update()` appends to a NEW collection `okf_head_tuning_ledger`
+   (append-only; never updated, only INSERT + read) one row PER FIELD CHANGE:
+   `{repo_id, field, was, now, action, evidence: {run_key?, query?}, applied_by, applied_at, rationale}`.
+   - fields: `topic|entity|keyword|scope|forbidden|summary` (diff on those six only)
+   - action: `add` (value gained) | `remove` (value lost) | `reword` (scalar changed or array both gained+lost)
+   - evidence + rationale arrive as an OPTIONAL patch envelope (e.g. `patch._ledger = {run_key, query, rationale}`)
+     that update() consumes and STRIPS before persisting; callers that know pass it
+     (chip apply / teach / advisor → run_key), plain editor saves omit → rationale `'editor-save'`.
+   - a save with NO diff → no rows. Import/serve paths never call update() with frontmatter? VERIFY:
+     if they do, gate the ledger to the HTTP GUI write route (controller) — the boundary the GUI owns.
+2. **Export (the CONTRACT — David owns it; drift tests pin it)**:
+   - `GET /:repo_id/head-tuning-ledger` (read scope) — JSON rows (default) or `?format=tsv`.
+   - `GET /head-tuning-ledger?since=` (bulk, cross-repo — gate: the bulk surface crosses repos,
+     so it requires the wildcard/superadmin posture, matching the #2102 authority — verify the
+     existing bulk-export gate pattern and reuse it) — TSV always.
+   - TSV columns (STABLE, header row, this exact order): `repo, field, action, was, now, run_key, rationale`
+     — `repo` = the repo's display NAME; arrays comma-space-joined; tab/newline in any cell → space
+     (TSV safety); null/missing → empty cell. Drift test pins the header + a golden row byte-exactly.
+3. **Frontend delta** — the Lab's existing history drawer grows the ledger view: rows
+   (applied_at, who, field, was→now, action, run_key, rationale) beside the snapshot history;
+   one-click rollback STAYS the existing revert. New tab or section in TestingLabDialog —
+   DS primitives, i18n ×14, data-test-id handles.
+
+## Tests (RED-first, synthetic fixtures)
+
+- Apply → export → replay reproduces frontmatter exactly (rows carry was/now per field).
+- Rollback (existing revert) produces its OWN ledger rows (a revert is an apply too — was/now swap).
+- Ledger rows immutable (no update path exists; second save APPENDS).
+- TSV column contract: header byte-exact; golden row with a 0.001-margin fixture and a
+  "Cancer screening" 0.91-cosine fixture (the issue's regression targets).
+- No-diff save → zero rows. Evidence envelope stripped from the persisted repo doc.
+- Bulk `since=` filter; bulk gate refuses non-superadmin.
+
+## Bookkeeping
+
+- Claim + decision note on #2335; retro-instrumentation duties posted on #2333 + #2336.
+- Story rides the MR; `Closes #2335` in the MR body.

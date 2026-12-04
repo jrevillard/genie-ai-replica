@@ -2775,6 +2775,47 @@ const stealMatrix = call((req) =>
   })
 );
 /**
+ * #2335 WI-4a — GET /repos/:repo_id/head-tuning-ledger (read scope).
+ * JSON rows by default; ?format=tsv answers the STABLE external contract
+ * (text/tab-separated-values, columns repo/field/action/was/now/run_key/
+ * rationale — owner: David FORDEN, 2026-12-04; changing it is a
+ * coordinated cross-repo change, never a drive-by).
+ */
+async function headTuningLedger(req, res, next) {
+  try {
+    const format = req.query && req.query.format;
+    const out = await repoService.headTuningLedger(req.params.repo_id, readOpts(req));
+    if (format === 'tsv') {
+      const tsv = repoService.headTuningLedgerTsv(out.rows, {
+        [out.repo_id]: out.repo_name
+      });
+      res.set('Content-Type', 'text/tab-separated-values; charset=utf-8');
+      res.set('Content-Disposition', 'attachment; filename="head-tuning-ledger-' + req.params.repo_id + '.tsv"');
+      return res.status(200).send(tsv);
+    }
+    return res.status(200).json(out);
+  } catch (err) {
+    next(err);
+  }
+}
+/**
+ * #2335 WI-4a — GET /head-tuning-ledger?since= (bulk, cross-repo).
+ * The ROUTE gates the caller (superadmin posture — the #2102 authority);
+ * the answer is ALWAYS the contract TSV.
+ */
+async function headTuningLedgerBulk(req, res, next) {
+  try {
+    const since = (req.query && req.query.since) || '1970-01-01T00:00:00.000Z';
+    const { rows, nameById } = await repoService.headTuningLedgerSince(since, readOpts(req));
+    const tsv = repoService.headTuningLedgerTsv(rows, nameById || {});
+    res.set('Content-Type', 'text/tab-separated-values; charset=utf-8');
+    res.set('Content-Disposition', 'attachment; filename="head-tuning-ledger-' + since.slice(0, 10) + '.tsv"');
+    return res.status(200).send(tsv);
+  } catch (err) {
+    next(err);
+  }
+}
+/**
  * #2334 WI-3 — GET /repos/:repo_id/routing-forbidden-collisions?run_key=.
  * The standalone forbidden-collision repo card: token/lemma overlap
  * between the repo's own forbidden tags and its queries, with the run's
@@ -3019,6 +3060,8 @@ module.exports = {
   listTestSuiteRuns,
   routingForbiddenCollisions,
   stealMatrix,
+  headTuningLedger,
+  headTuningLedgerBulk,
   generateRagasSuite,
   getRagasSuite,
   cancelRagasSuiteGeneration,

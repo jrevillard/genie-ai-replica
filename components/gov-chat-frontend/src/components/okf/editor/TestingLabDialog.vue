@@ -1691,6 +1691,52 @@
           </template>
         </div>
 
+        <!-- #2335 WI-4a: the applied-edit ledger — every APPLIED
+             frontmatter edit with its evidence (run) and rationale. The
+             TSV contract's human face; rollback stays in the Revert
+             panel above. -->
+        <div class="okf-headtest__ledger">
+          <span class="okf-headtest__teach-title">
+            {{ translate('okf.testingLab.suites.ledger.title', 'Applied-edit ledger') }}
+          </span>
+          <DsSpinner v-if="ledgerLoading" size="sm" class="okf-headtest__busy" />
+          <template v-else>
+            <table v-if="ledgerRows.length" class="okf-headtest__scores" data-test-id="okf-lab-ledger-table">
+              <thead>
+                <tr>
+                  <th>{{ translate('okf.testingLab.suites.ledger.col.when', 'When') }}</th>
+                  <th>{{ translate('okf.testingLab.suites.ledger.col.field', 'Field') }}</th>
+                  <th>{{ translate('okf.testingLab.suites.ledger.col.action', 'Action') }}</th>
+                  <th>{{ translate('okf.testingLab.suites.ledger.col.change', 'Change') }}</th>
+                  <th>{{ translate('okf.testingLab.suites.ledger.col.run', 'Run') }}</th>
+                  <th>{{ translate('okf.testingLab.suites.ledger.col.rationale', 'Rationale') }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(r, ri) in ledgerRows" :key="r.applied_at + r.field + ri">
+                  <td>{{ shortDate(r.applied_at) }}</td>
+                  <td>{{ r.field }}</td>
+                  <td>{{ r.action }}</td>
+                  <td>{{ ledgerChange(r) }}</td>
+                  <td>{{ (r.evidence && r.evidence.run_key) || '—' }}</td>
+                  <td>{{ r.rationale }}</td>
+                </tr>
+              </tbody>
+            </table>
+            <p v-else class="okf-headtest__teach-text okf-headtest__empty" data-test-id="okf-lab-ledger-empty">
+              {{ translate('okf.testingLab.suites.ledger.empty', 'No frontmatter edits recorded yet.') }}
+            </p>
+          </template>
+          <DsInfoTip
+            :text="
+              translate(
+                'okf.testingLab.suites.ledger.tip',
+                'Every applied frontmatter edit is recorded with its evidence and rationale. The machine-readable TSV export rides the repo endpoint; rollback stays in the Revert panel above.'
+              )
+            "
+          />
+        </div>
+
         <h4 class="okf-headtest__suite-title">
           {{ translate('okf.testingLab.suites.history', 'Run history') }}
         </h4>
@@ -2047,6 +2093,9 @@ export default {
       tripwire: null,
       lastRunSuiteKey: null,
       fmHistory: [],
+      // #2335 WI-4a — the applied-edit ledger
+      ledgerRows: [],
+      ledgerLoading: false,
       // STALE-ANSWER GUARD. Bumped whenever the SUBJECT of an in-flight read
       // changes: `suiteEpoch` by anything that swaps this.suite, `queryEpoch`
       // by anything that re-runs or rewrites this.query. A read captures the
@@ -2913,6 +2962,15 @@ export default {
       // neither right nor wrong, so it is not painted as wrong.
       return !!(c && c.correct === false);
     },
+    ledgerRunKey() {
+      // the MEASURED run the curator is looking at — the evidence the
+      // ledger row carries (never an estimate)
+      return (this.runs && this.runs[0] && this.runs[0].run_key) || undefined;
+    },
+    ledgerChange(r) {
+      const fmt = (v) => (v === undefined || v === null ? '—' : Array.isArray(v) ? v.join(', ') : String(v));
+      return fmt(r.was) + ' → ' + fmt(r.now);
+    },
     shortDate(iso) {
       try {
         return new Date(iso).toLocaleString();
@@ -3062,7 +3120,8 @@ export default {
       this.error = '';
       const res = await this.$store.dispatch('okf/saveFrontmatter', {
         repoId: this.repo.repo_id,
-        shape: this.buildFrontmatterShape([], [tag])
+        shape: this.buildFrontmatterShape([], [tag]),
+        ledgerMeta: { rationale: 'chip-remove', run_key: this.ledgerRunKey() }
       });
       this.busy = null;
       if (!res || !res.ok) {
@@ -3113,6 +3172,10 @@ export default {
         return;
       }
       this.fmHistory = res.entries || [];
+      // #2335 WI-4a — the ledger rides the same load (a cheap idempotent
+      // read; a duplicate is harmless, a silent drop is not)
+      const led = await this.$store.dispatch('okf/headLedger', { repoId: this.repo.repo_id });
+      if (led && led.ok) this.ledgerRows = (led.result && led.result.rows) || [];
     },
     /** 1-8d: the tripwire's "Revert?" affordance — jump to the Revert
      * panel (Suites tab), highlight it, and make sure its data is in. */
@@ -3166,7 +3229,8 @@ export default {
       const t0 = Date.now();
       const res = await this.$store.dispatch('okf/saveFrontmatter', {
         repoId: this.repo.repo_id,
-        shape: this.buildFrontmatterShape([tag])
+        shape: this.buildFrontmatterShape([tag]),
+        ledgerMeta: { rationale: 'teach-tag', run_key: this.ledgerRunKey() }
       });
       this.legTiming('teach-tag-save', t0);
       this.busy = null;
@@ -3187,7 +3251,8 @@ export default {
       const t0 = Date.now();
       const res = await this.$store.dispatch('okf/saveFrontmatter', {
         repoId: this.repo.repo_id,
-        shape: this.buildFrontmatterShape(pending)
+        shape: this.buildFrontmatterShape(pending),
+        ledgerMeta: { rationale: 'teach-all', run_key: this.ledgerRunKey() }
       });
       this.legTiming('teach-all-save', t0, { tags: pending.length });
       this.busy = null;
@@ -3207,7 +3272,11 @@ export default {
       this.busy = 'advisor-apply';
       this.error = '';
       const t0 = Date.now();
-      const res = await this.$store.dispatch('okf/applyForbiddenToRepo', { repoId: pair.by_repo, tags: [tag] });
+      const res = await this.$store.dispatch('okf/applyForbiddenToRepo', {
+        ledgerMeta: { rationale: 'teach-rival', run_key: this.ledgerRunKey() },
+        repoId: pair.by_repo,
+        tags: [tag]
+      });
       this.legTiming('rival-tag-save', t0, { rival: pair.by_repo });
       this.busy = null;
       if (!res || !res.ok) {
@@ -3331,7 +3400,8 @@ export default {
       const t0 = Date.now();
       const save = await this.$store.dispatch('okf/saveFrontmatter', {
         repoId: this.repo.repo_id,
-        shape: this.buildFrontmatterShape(addTags, removeTags)
+        shape: this.buildFrontmatterShape(addTags, removeTags),
+        ledgerMeta: { rationale: 'advisor-apply', run_key: this.ledgerRunKey() }
       });
       this.legTiming('advisor-save', t0, { add: addTags.length, remove: removeTags.length });
       if (!save || !save.ok) {

@@ -3918,6 +3918,19 @@ export default {
         tripwireRevert: 'Wiederherstellungsoptionen ansehen',
         staleSnapshot:
           'Die Tags wurden seit der Erzeugung dieser Suite geändert — für aktuelle verbotene Zeilen neu erzeugen.',
+        ledger: {
+          title: 'Änderungsprotokoll',
+          tip: 'Jede angewendete Frontmatter-Änderung wird mit Beleg und Begründung aufgezeichnet. Der maschinenlesbare TSV-Export läuft über den Repo-Endpunkt; das Zurücksetzen bleibt im Panel oben.',
+          empty: 'Noch keine Frontmatter-Änderungen aufgezeichnet.',
+          col: {
+            when: 'Wann',
+            field: 'Feld',
+            action: 'Aktion',
+            change: 'Änderung',
+            run: 'Lauf',
+            rationale: 'Begründung'
+          }
+        },
         revertTitle: 'Tags zurücksetzen',
         revertForbiddenCount: '{n} verbotene Tags',
         revertAction: 'Zurücksetzen',

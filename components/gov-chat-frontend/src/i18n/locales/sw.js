@@ -3863,6 +3863,19 @@ export default {
         tripwire: 'Mzunguko huu umevunja majaribio {n} chanya — lebo zilizoongezwa zinazuia kupita kiasi. Rejesha?',
         tripwireRevert: 'Chaguo za kurejesha',
         staleSnapshot: 'Lebo zimebadilika tangu suite hii itengenezwe — tengeneza upya kwa safu mpya za zuio.',
+        ledger: {
+          title: 'Rekodi ya marekebisho',
+          tip: 'Kila marekebisho ya frontmatter yaliyotumika huandikwa na ushahidi na sababu yake. Hamisho la TSV linalosomwa na mashine linapitia endpoint ya repo; kurejesha kunabaki kwenye paneli ya juu.',
+          empty: 'Hakuna marekebisho ya frontmatter yaliyorekodiwa bado.',
+          col: {
+            when: 'Wakati',
+            field: 'Uga',
+            action: 'Kitendo',
+            change: 'Mabadiliko',
+            run: 'Run',
+            rationale: 'Sababu'
+          }
+        },
         revertTitle: 'Rejesha lebo',
         revertForbiddenCount: 'lebo zilizozuiwa: {n}',
         revertAction: 'Rejesha',

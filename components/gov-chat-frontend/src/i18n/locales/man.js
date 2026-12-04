@@ -3797,6 +3797,19 @@ export default {
         tripwire: 'Nying cycle bɛ positive testu {n} jaŋ — tag kafuta bɛ o-suppress ke. A fitindi?',
         tripwireRevert: 'View revert options',
         staleSnapshot: 'Tagolu yailamata suite generate koto — forbidden row kura lafiya a regenerate.',
+        ledger: {
+          title: 'Deftere baydi',
+          tip: 'Kala baydi frontmatter aadaade winndaama e ɗuum e sabaabu mum. Yaltingo TSV machinedon yahata e endpoint repo; firooto ina remi e panel dow.',
+          empty: 'Alaa baydi frontmatter winndaaka goo.',
+          col: {
+            when: 'Nde',
+            field: 'Fannu',
+            action: 'Baawre',
+            change: 'Baylagol',
+            run: 'Run',
+            rationale: 'Sabaabu'
+          }
+        },
         revertTitle: 'Revert tags',
         revertForbiddenCount: '{n} forbidden tags',
         revertAction: 'Revert',

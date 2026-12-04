@@ -24,6 +24,10 @@ jest.mock('../services/repository-service', () => ({
   remove: jest.fn().mockResolvedValue({ repo_id: 'r1', status: 'deleted', deletion_reason: null }),
   frontmatterHistory: jest.fn().mockResolvedValue({ entries: [] }),
   revertFrontmatter: jest.fn().mockResolvedValue({ ok: true }),
+  // #2335 WI-4a — the head-tuning ledger endpoints
+  headTuningLedger: jest.fn(),
+  headTuningLedgerSince: jest.fn(),
+  headTuningLedgerTsv: jest.fn(),
   // CAP-2 fence: the controller destructures RepoError from this module to
   // mirror getById's denial byte-for-byte (real export: repository-service:1050).
   RepoError: class RepoError extends Error {
@@ -2015,5 +2019,92 @@ describe('#2332 WI-1 — the steal-matrix endpoint', () => {
     expect(layer).toBeTruthy();
     expect(layer.route.methods.get).toBe(true);
     expect(layer.route.stack.length).toBe(2);
+  });
+});
+
+// ---------- #2335 WI-4a — the head-tuning-ledger endpoints ----------------
+
+describe('#2335 WI-4a — the head-tuning-ledger endpoints', () => {
+  const LEDGER_ROW = {
+    repo_id: 'r1',
+    field: 'topic',
+    action: 'add',
+    was: ['a'],
+    now: ['a', 'b'],
+    evidence: { run_key: 'rk', query: null },
+    applied_by: 'steward-1',
+    applied_at: '2026-12-04T00:00:00.000Z',
+    rationale: 'teach-rival'
+  };
+
+  it('headTuningLedger passthrough: JSON default carries rows + repo_name', async () => {
+    repoService.headTuningLedger.mockResolvedValueOnce({
+      repo_id: 'r1',
+      repo_name: 'Cancer Screening',
+      rows: [LEDGER_ROW]
+    });
+    const { res, next } = await drive(controller.headTuningLedger, { params: { repo_id: 'r1' }, query: {} });
+    expect(repoService.headTuningLedger).toHaveBeenCalledWith('r1', expect.objectContaining({}));
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toMatchObject({ repo_id: 'r1', repo_name: 'Cancer Screening' });
+    expect(res.body.rows).toHaveLength(1);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('?format=tsv answers text/tab-separated-values with the contract body', async () => {
+    repoService.headTuningLedger.mockResolvedValueOnce({
+      repo_id: 'r1',
+      repo_name: 'Cancer Screening',
+      rows: [LEDGER_ROW]
+    });
+    // the serializer is SYNC — the mock must return the contract body
+    repoService.headTuningLedgerTsv.mockReturnValueOnce(
+      'repo\tfield\taction\twas\tnow\trun_key\trationale\n' + 'Cancer Screening\ttopic\tadd\ta\ta, b\trk\tteach-rival\n'
+    );
+    const { res } = await drive(controller.headTuningLedger, { params: { repo_id: 'r1' }, query: { format: 'tsv' } });
+    expect(repoService.headTuningLedgerTsv).toHaveBeenCalledTimes(1);
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-type']).toMatch(/text\/tab-separated-values/);
+    expect(res.body).toContain('repo\tfield\taction\twas\tnow\trun_key\trationale');
+    expect(res.body).toContain('Cancer Screening\ttopic\tadd\ta\ta, b\trk\tteach-rival');
+  });
+
+  it('headTuningLedgerBulk defaults since and answers TSV always', async () => {
+    repoService.headTuningLedgerSince.mockResolvedValueOnce({
+      rows: [{ ...LEDGER_ROW, repo_id: 'r1' }],
+      nameById: { r1: 'Cancer Screening' }
+    });
+    repoService.headTuningLedgerTsv.mockReturnValueOnce(
+      'repo\tfield\taction\twas\tnow\trun_key\trationale\n' + 'Cancer Screening\ttopic\tadd\ta\ta, b\trk\tteach-rival\n'
+    );
+    const { res } = await drive(controller.headTuningLedgerBulk, { query: {} });
+    expect(repoService.headTuningLedgerSince).toHaveBeenCalledWith(
+      '1970-01-01T00:00:00.000Z',
+      expect.objectContaining({})
+    );
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-type']).toMatch(/text\/tab-separated-values/);
+    expect(res.body).toContain('Cancer Screening\ttopic\tadd\ta\ta, b\trk\tteach-rival');
+  });
+
+  it('route pins: per-repo READ-scoped literal + bulk GET registered', () => {
+    const repoRouter = require('../routes/repos-routes');
+    const layer = repoRouter.stack.find((l) => l.route && l.route.path === '/:repo_id/head-tuning-ledger');
+    expect(layer).toBeTruthy();
+    expect(layer.route.methods.get).toBe(true);
+    expect(layer.route.stack.length).toBe(2); // scope middleware + handler
+    // okf-routes' require chain pulls an ESM module jest cannot parse —
+    // the middleware is not what this pin asserts (the controllers are
+    // driven directly everywhere in this file), so it is mocked out.
+    jest.mock('../middleware/require-scope', () => ({
+      requireScope: jest.fn(() => (req, res, next) => next()),
+      requireRepoScope: jest.fn(() => (req, res, next) => next())
+    }));
+    jest.mock('../middleware/auth', () => ({ authenticate: jest.fn((req, res, next) => next()) }));
+    jest.mock('../middleware/require-role', () => ({ requireRole: jest.fn(() => (req, res, next) => next()) }));
+    const okfRouter = require('../routes/okf-routes');
+    const bulk = okfRouter.stack.find((l) => l.route && l.route.path === '/head-tuning-ledger');
+    expect(bulk).toBeTruthy();
+    expect(bulk.route.methods.get).toBe(true);
   });
 });

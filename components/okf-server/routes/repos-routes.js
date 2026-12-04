@@ -224,6 +224,9 @@ router.get(
 // bundled here (the drawer fetches rival frontmatter through the rival's
 // own read path).
 router.get('/:repo_id/routing-steal-matrix', requireRepoScope('repo_id', 'read'), ctrl.stealMatrix);
+// #2335 WI-4a — the applied-edit ledger (JSON rows, or the contract TSV
+// via ?format=tsv). Read-scoped like every sibling.
+router.get('/:repo_id/head-tuning-ledger', requireRepoScope('repo_id', 'read'), ctrl.headTuningLedger);
 router.post(
   '/:repo_id/routing-testsuite/:suite_key/queries',
   requireRepoScope('repo_id', 'admin'),

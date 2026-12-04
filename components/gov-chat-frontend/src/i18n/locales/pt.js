@@ -3888,6 +3888,19 @@ export default {
         tripwireRevert: 'Ver opções de reversão',
         staleSnapshot:
           'As tags mudaram desde que esta suíte foi gerada — gere novamente para obter linhas proibidas atualizadas.',
+        ledger: {
+          title: 'Registo de edições',
+          tip: 'Cada edição de frontmatter aplicada é registada com a sua evidência e justificação. A exportação TSV legível por máquina vai pelo endpoint do repositório; a reversão mantém-se no painel acima.',
+          empty: 'Ainda não há edições de frontmatter registadas.',
+          col: {
+            when: 'Quando',
+            field: 'Campo',
+            action: 'Ação',
+            change: 'Alteração',
+            run: 'Execução',
+            rationale: 'Justificação'
+          }
+        },
         revertTitle: 'Reverter tags',
         revertForbiddenCount: '{n} tags proibidas',
         revertAction: 'Reverter',

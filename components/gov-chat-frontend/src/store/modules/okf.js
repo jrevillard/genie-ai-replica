@@ -1393,7 +1393,7 @@ const actions = {
    * autosave does not overwrite the wizard's just-saved YAML with stale
    * uncommitted draft text.
    */
-  async saveFrontmatter({ commit, dispatch }, { repoId, shape } = {}) {
+  async saveFrontmatter({ commit, dispatch }, { repoId, shape, ledgerMeta } = {}) {
     if (!repoId || !shape) return { ok: false, code: 'VALIDATION_ERROR' };
     try {
       const { mergeFrontmatterIntoIndexMarkdown } = await import(
@@ -1440,7 +1440,11 @@ const actions = {
       // source) kept stale tags while the UI claimed Saved.
       let docResult = null;
       try {
-        docResult = await frontmatterService.patchFrontmatter(repoId, shape);
+        // arity-honest: plain saves keep the 2-arg call (the signature
+        // tests pin it); meta saves pass the evidence envelope
+        docResult = await (ledgerMeta
+          ? frontmatterService.patchFrontmatter(repoId, shape, ledgerMeta)
+          : frontmatterService.patchFrontmatter(repoId, shape));
       } catch (docErr) {
         // #2240 — a rejected doc PATCH is a step:"doc" failure (the YAML
         // write landed; the canonical store did not). The old catch-all
@@ -1479,7 +1483,7 @@ const actions = {
    * carried into the shape, and saveFrontmatter performs the same two-write
    * save it performs for the caller's own repo.
    */
-  async applyForbiddenToRepo({ dispatch }, { repoId, tags } = {}) {
+  async applyForbiddenToRepo({ dispatch }, { repoId, tags, ledgerMeta } = {}) {
     if (!repoId || !Array.isArray(tags) || !tags.length) return { ok: false, code: 'VALIDATION_ERROR' };
     try {
       const conceptService = (await import(/* webpackChunkName: "concept" */ '../../services/conceptService')).default;
@@ -1499,7 +1503,7 @@ const actions = {
         summary: typeof fm.summary === 'string' ? fm.summary : '',
         keyword: arr(fm.keyword)
       };
-      return await dispatch('saveFrontmatter', { repoId, shape });
+      return await dispatch('saveFrontmatter', { repoId, shape, ledgerMeta });
     } catch (err) {
       return { ok: false, code: err && err.code ? err.code : 'APPLY_FAILED', message: err && err.message };
     }
@@ -1882,6 +1886,22 @@ const actions = {
 
   /** The rival scope for the drawer (the rival's own read-scoped GET; a
    *  fenced rival 404s here exactly as everywhere else). */
+  // ─── #2335 WI-4a: the applied-edit ledger ──────────────────────────────
+
+  async headLedger(_ctx, { repoId } = {}) {
+    try {
+      const frontmatterService = await import('../../services/frontmatterService');
+      const result = await frontmatterService.headLedger(repoId);
+      return { ok: true, result };
+    } catch (err) {
+      return {
+        ok: false,
+        code: (err && (err.code || (err.data && err.data.error))) || 'LEDGER_FAILED',
+        message: err.message
+      };
+    }
+  },
+
   async headRivalScope(_ctx, { repoId } = {}) {
     try {
       ensureServices();

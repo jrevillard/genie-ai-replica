@@ -10,9 +10,13 @@ through three rules:
 
   * the VERSION  — the per-service pin, else the global `imageTag`, else
     "main";
-  * the VARIANT  — `opea.imageTagSuffix`, applied to the three
-    model-serving images (the reranker, the retriever, the dataprep) and
-    to nothing else;
+  * the VARIANT  — `opea.imageTagSuffix` on the three model-serving
+    images (the reranker, the retriever, the dataprep), and
+    `agent.imageTagSuffix` on the agent-server image (the runtime
+    variants the CI publishes per harness: "-pydantic-ai",
+    "-deep-agents") — each on its tier and to nothing else (the
+    variant render sets BOTH knobs, so the scoping rules are proven
+    together);
   * the PIN      — a per-service tag names the EXACT tag and never
     receives the variant suffix.
 
@@ -129,7 +133,7 @@ def check(rendered, expectations, label):
 
         # The pull policy judges the BASE tag: strip the variant suffix.
         base = entry["tag"]
-        for suffix in ("-slim",):
+        for suffix in ("-slim", "-pydantic-ai", "-deep-agents"):
             base = base.removesuffix(suffix)
         mutable = bool(MUTABLE.match(base))
         expected_policy = "Always" if mutable else "IfNotPresent"
@@ -166,7 +170,10 @@ def main():
             "genie-ai-retriever-arango": "v2.1.0",
             "genie-ai-dataprep-arango": "v2.1.0",
         },
-        # Render 2: the variant rides on the version, for the three only.
+        # Render 2: each tier's variant knob rides on the version, for
+        # ITS tier only — the OPEA suffix on the three model-serving
+        # images, the agent suffix on the agent-server image (both knobs
+        # set at once; one render proves both scoping rules).
         "variant": {
             "genie-ai-backend": "v2.1.0",
             "genie-ai-frontend": "v2.1.0",
@@ -177,7 +184,7 @@ def main():
             "genie-ai-okf-server": "v2.1.0",
             "genie-ai-pii-service": "v2.1.0",
             "genie-ai-ragas-service": "v2.1.0",
-            "genie-ai-agent-server": "v2.1.0",
+            "genie-ai-agent-server": "v2.1.0-deep-agents",
             "genie-ai-reranker": "v2.1.0-slim",
             "genie-ai-retriever-arango": "v2.1.0-slim",
             "genie-ai-dataprep-arango": "v2.1.0-slim",
@@ -195,14 +202,15 @@ def main():
             "genie-ai-okf-server": "v1.9.6",
             "genie-ai-pii-service": "v1.9.5",
             "genie-ai-ragas-service": "v1.9.4",
-            "genie-ai-agent-server": "v2.1.0",
+            "genie-ai-agent-server": "v1.9.2",
             "genie-ai-reranker": "v1.9.3",
             "genie-ai-retriever-arango": "v2.1.0-slim",
             "genie-ai-dataprep-arango": "v2.1.0-slim",
         },
-        # Render 4: a MUTABLE version with the variant — the pull policy
+        # Render 4: a MUTABLE version with the variants — the pull policy
         # follows the BASE tag, so a slim variant of a branch tag pulls
-        # Always, like the tag it derives from.
+        # Always, like the tag it derives from — and so does the agent's
+        # runtime variant.
         "mutable-variant": {
             "genie-ai-backend": "main",
             "genie-ai-frontend": "main",
@@ -213,7 +221,7 @@ def main():
             "genie-ai-okf-server": "main",
             "genie-ai-pii-service": "main",
             "genie-ai-ragas-service": "main",
-            "genie-ai-agent-server": "main",
+            "genie-ai-agent-server": "main-pydantic-ai",
             "genie-ai-reranker": "main-slim",
             "genie-ai-retriever-arango": "main-slim",
             "genie-ai-dataprep-arango": "main-slim",

@@ -40,7 +40,6 @@ caught in this module (the contract's cancellation declaration — a cancelled
 operation is neither a failure nor an insufficiency).
 """
 
-import asyncio
 import logging
 from collections.abc import Callable
 
@@ -54,12 +53,12 @@ from .contract import (
     OkfConceptProvenance,
     OperationBudget,
     OperationName,
-    run_within_deadline,
     OutcomeCode,
     SearchHit,
     SearchKnowledgeInput,
     SearchKnowledgeResult,
     TransientError,
+    run_within_deadline,
 )
 from .identifiers import validate_graph_name
 from .retrieval import (
@@ -147,9 +146,7 @@ class SearchKnowledgeCapability:
         # TransientError(operation=SEARCH_KNOWLEDGE) stays at the call, the
         # derivation of the deadline no longer exists here.
         try:
-            return await run_within_deadline(
-                lambda: self._run(context, request, budget, abstention_sink), budget
-            )
+            return await run_within_deadline(lambda: self._run(context, request, budget, abstention_sink), budget)
         except TimeoutError as e:
             raise TransientError(
                 f"search_knowledge exceeded the operation budget ({budget.timeout_ms} ms)",

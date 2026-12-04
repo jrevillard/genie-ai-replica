@@ -822,7 +822,10 @@ const GUARD_SELF_SUBJECT = parseFloat(process.env.OKF_GUARD_SELF_SUBJECT || '0.5
 const GUARD_DUPLICATE_FORBIDDEN = parseFloat(process.env.OKF_GUARD_DUPLICATE_FORBIDDEN || '0.9');
 // #2333 WI-2 — the removal guardrail's tolerance: a removal may not move
 // any of the rival's own positive scores down by more than this.
-const GUARD_REMOVALS_EPSILON = parseFloat(process.env.OKF_GUARD_REMOVALS_EPSILON || '0.03');
+const GUARD_REMOVALS_EPSILONRaw = parseFloat(process.env.OKF_GUARD_REMOVALS_EPSILON || '0.03');
+// garbage env must not silently disable the guard (drop > NaN is always
+// false = every removal accepted unverified)
+const GUARD_REMOVALS_EPSILON = Number.isFinite(GUARD_REMOVALS_EPSILONRaw) ? GUARD_REMOVALS_EPSILONRaw : 0.03;
 // only these fields may lose a value — the forbidden list is untouchable
 // by construction (a removal is not a fence change; the additions leg owns
 // that field).
@@ -976,11 +979,26 @@ async function guardRemovals(repoId, removals, opts = {}) {
   // the same authz pre-gate every admin repo action uses (anti-enumeration)
   const repo = await repositoryService.getById(repoId, { authz: opts.authz });
   const head = repo && repo.head;
+  // a rival without a usable head (never rebuilt, or a corrupt older one)
+  // cannot be simulated against: an undefined dim would shrink the
+  // accumulator and silently accept everything via cosine null mismatches
+  if (!head || !Number.isInteger(head.dim) || head.dim < 1) {
+    for (const item of wanted) {
+      rejected.push({
+        field: item.field,
+        value: item.value,
+        reason: 'repository has no usable routing head — cannot verify the removal'
+      });
+    }
+    return { accepted, rejected };
+  }
   for (const item of wanted) {
     const values = Array.isArray(fmOf(repo)[item.field]) ? fmOf(repo)[item.field] : [];
-    const stored = (Array.isArray(values) ? values.map((v) => String(v)) : []).find(
-      (v) => v.toLowerCase() === item.value.trim().toLowerCase()
-    );
+    // EXACT match: the removal names a stored value verbatim (the prompt
+    // says "EXACTLY as they appear"), and a duplicated value means ONE
+    // occurrence — a case-insensitive find would alias two stored
+    // spellings onto the first and simulate dropping the wrong tag
+    const stored = (Array.isArray(values) ? values.map((v) => String(v)) : []).find((v) => v === item.value.trim());
     if (!stored) {
       rejected.push({
         field: item.field,
@@ -1002,13 +1020,24 @@ async function guardRemovals(repoId, removals, opts = {}) {
   const tagged = [];
   let ti = 0;
   for (const f of affected) {
-    for (const v of Array.isArray(fmOf(repo)[f]) ? fmOf(repo)[f] : []) {
-      tagged.push({
-        field: f,
-        value: String(v),
-        vector: fieldVecs && Array.isArray(fieldVecs[ti]) ? fieldVecs[ti] : null
-      });
+    const fieldValues = Array.isArray(fmOf(repo)[f]) ? fmOf(repo)[f] : [];
+    let nullCount = 0;
+    for (const v of fieldValues) {
+      const vec = fieldVecs && Array.isArray(fieldVecs[ti]) ? fieldVecs[ti] : null;
+      if (!vec) nullCount += 1;
+      tagged.push({ field: f, value: String(v), vector: vec });
       ti += 1;
+    }
+    // a PARTIALLY failed pass yields a centroid over the embeddable subset
+    // while the stored head was built over ALL values — measurable, but
+    // never silently: the log names the field and the dropped count
+    if (nullCount > 0 && nullCount < fieldValues.length) {
+      logger.warn('head-suite.guard_removals.partial_embeddings', {
+        repo_id: repoId,
+        field: f,
+        dropped: nullCount,
+        total: fieldValues.length
+      });
     }
   }
   const mean = (vecs) => {
@@ -1047,9 +1076,11 @@ async function guardRemovals(repoId, removals, opts = {}) {
     .map((q) => q.query || q);
   const posBatch = positives.length ? await embedQueryBatch(positives) : { vectors: [] };
   for (const item of valid) {
-    const remaining = tagged.filter(
-      (t) => !(t.field === item.field && t.value.toLowerCase() === item.value.toLowerCase())
-    );
+    // the virtual centroid of THIS field only — the other affected field
+    // stays at its baseline (a cross-field mean would measure a routing
+    // function production never computes); exact match: a duplicated
+    // stored value simulates removing ONE occurrence, the real edit's size
+    const remaining = tagged.filter((t) => t.field === item.field && t.value !== item.value);
     const virtHead = headFrom({ ...baseline, [item.field]: mean(remaining.map((t) => t.vector)) });
     // the affected fields' fresh embeddings are the simulation's basis:
     // when they are ALL null the removal is unverifiable — rejected, never
@@ -1088,6 +1119,41 @@ async function guardRemovals(repoId, removals, opts = {}) {
       });
     } else {
       accepted.push({ field: item.field, value: item.value });
+    }
+  }
+  // the JOINT pass: two individually-safe removals can together swing a
+  // positive past epsilon — one extra headFrom over every accepted item at
+  // once (no new embedding; the same fresh pass), and a joint degradation
+  // refuses the WHOLE set with the reason. The applying admin approves a
+  // set, so the set is what must be measured before it ships.
+  if (accepted.length) {
+    const jointRemaining = tagged.filter((t) => !accepted.some((a) => a.field === t.field && a.value === t.value));
+    const jointCentroids = {};
+    for (const f of affected) {
+      jointCentroids[f] = mean(jointRemaining.filter((t) => t.field === f).map((t) => t.vector));
+    }
+    const jointHead = headFrom({ ...baseline, ...jointCentroids });
+    let jointWorst = null;
+    for (let i = 0; i < positives.length; i += 1) {
+      const qv = posBatch && posBatch.vectors && posBatch.vectors[i];
+      if (!Array.isArray(qv) || !Array.isArray(jointHead)) continue;
+      const cur = cosine(baseHead, qv);
+      const virt = cosine(jointHead, qv);
+      if (cur === null || virt === null) continue;
+      const drop = cur - virt;
+      if (drop > GUARD_REMOVALS_EPSILON && (!jointWorst || drop > jointWorst.drop))
+        jointWorst = { drop, query: positives[i] };
+    }
+    if (jointWorst) {
+      const jointReason =
+        'the removals jointly degrade the rival’s own positive "' +
+        String(jointWorst.query).slice(0, 60) +
+        '" (score drop ' +
+        jointWorst.drop.toFixed(2) +
+        ' > ' +
+        GUARD_REMOVALS_EPSILON +
+        ') — apply fewer at once';
+      return { accepted: [], rejected: rejected.concat(accepted.map((a) => ({ ...a, reason: jointReason }))) };
     }
   }
   return { accepted, rejected };

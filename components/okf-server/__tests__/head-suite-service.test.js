@@ -4003,4 +4003,160 @@ describe('#2333 WI-2 — the rival removal + scope legs', () => {
     // the scope leg still ran — one leg's failure must not kill the next
     expect(out.pair_advice[0].scope.proposed).toBe('primary texts');
   });
+
+  it('the pinned vocabulary is exercised on a passing rationale — outside rejected, case-insensitive inside accepted', async () => {
+    // review round IMP-5: the rationale check short-circuits the chain —
+    // the vocab branch needs its own passing-rationale probes
+    removalRouteQuery();
+    process.env.OKF_SCOPE_VOCABULARY = 'primary texts, commentary';
+    try {
+      headTestService.guardSuggestions.mockReturnValue({ accepted: ['vat-forms'], rejected: [] });
+      headTestService.guardRemovals.mockResolvedValue({ accepted: [], rejected: [] });
+      // explain 1: a passing rationale but a scope outside the pin
+      frontmatterService.vllmChatCompletions
+        .mockResolvedValueOnce(llmResponse({ tags: ['VAT Forms'], notes: '' }))
+        .mockResolvedValueOnce(llmResponse({ removals: [], notes: '' }))
+        .mockResolvedValueOnce(llmResponse({ scope: 'off-family scope', notes: 'the family is named' }))
+        .mockResolvedValue(llmResponse({ claim_tags: [], head_terms: [], notes: '' }));
+      const out1 = await svc.explainSuiteFailures('me', 's1', {});
+      expect(out1.pair_advice[0].scope.proposed).toBeNull();
+      expect(out1.pair_advice[0].scope.rejected_reason).toContain('pinned scope vocabulary');
+      // explain 2: inside the pin, CASED differently — the compare is
+      // case-insensitive
+      frontmatterService.vllmChatCompletions
+        .mockResolvedValueOnce(llmResponse({ tags: ['VAT Forms'], notes: '' }))
+        .mockResolvedValueOnce(llmResponse({ removals: [], notes: '' }))
+        .mockResolvedValueOnce(llmResponse({ scope: 'PRIMARY TEXTS', notes: 'the family, upper-cased' }))
+        .mockResolvedValue(llmResponse({ claim_tags: [], head_terms: [], notes: '' }));
+      const out2 = await svc.explainSuiteFailures('me', 's1', {});
+      expect(out2.pair_advice[0].scope.proposed).toBe('PRIMARY TEXTS');
+      expect(out2.pair_advice[0].scope.rejected_reason).toBeNull();
+    } finally {
+      delete process.env.OKF_SCOPE_VOCABULARY;
+    }
+  });
+
+  it('a rival whose repo-doc read fails fails ALONE — the loop continues and the explain still completes', async () => {
+    // review round MB-3: the hoisted reads sit outside the additions try;
+    // one rival's transient read error must cost ITS advice only, never
+    // the whole explain (the stranded-placeholder path was engineered away
+    // once already — it must not come back through a hoist)
+    routeQuery({
+      selfRun: stealRun(
+        [
+          { query: 's1', kind: 'positive', head_claimed: false, winner: 'rival', winner_name: 'Rival' },
+          { query: 's2', kind: 'positive', head_claimed: false, winner: 'rival2', winner_name: 'Rival2' },
+          { query: 'ok1', kind: 'positive', head_claimed: true, under_test_wins_head: true }
+        ],
+        { repo_ids: ['me', 'rival', 'rival2'] }
+      ),
+      rivalRuns: {
+        rival: {
+          _key: 'rr1',
+          repo_id: 'rival',
+          kind: 'run',
+          payload: { results: [{ query: 'rp1', kind: 'positive' }] }
+        },
+        rival2: {
+          _key: 'rr2',
+          repo_id: 'rival2',
+          kind: 'run',
+          payload: { results: [{ query: 'rp2', kind: 'positive' }] }
+        }
+      }
+    });
+    frontmatterService.readFrontmatterFromRepoDoc.mockImplementation((id) => {
+      // ONLY rival2's doc read dies — the SELF read and the first rival
+      // must succeed, or the failure escapes the pair loop and this test
+      // proves the wrong fence
+      if (id === 'rival2') {
+        return Promise.reject(new Error('doc read died'));
+      }
+      return Promise.resolve({ topic: ['echo-tag'], entity: [], forbidden: [], summary: 'Commentary' });
+    });
+    frontmatterService.vllmChatCompletions
+      .mockResolvedValueOnce(llmResponse({ tags: ['VAT Forms'], notes: '' }))
+      .mockResolvedValueOnce(llmResponse({ removals: [{ field: 'topic', value: 'echo-tag' }], notes: 'drop the echo' }))
+      .mockResolvedValueOnce(llmResponse({ scope: 'primary texts', notes: 'the family' }))
+      .mockResolvedValue(llmResponse({ claim_tags: [], head_terms: [], notes: '' }));
+    headTestService.guardSuggestions.mockReturnValue({ accepted: ['vat-forms'], rejected: [] });
+    headTestService.guardRemovals.mockResolvedValue({ accepted: [], rejected: [] });
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    const rows = out.pair_advice || [];
+    expect(rows).toHaveLength(2);
+    expect(rows[0].proposed_tags).toEqual(['vat-forms']);
+    expect(rows[0].removals.proposed).toEqual([]);
+    expect(rows[1].note || '').toMatch(/unreachable|failed/i);
+    // the run reached its terminal bookkeeping — the audit trail landed
+    const explain = Object.values(__mockDb._stores.okf_head_test_runs).find((d) => d.kind === 'explain');
+    expect(explain.status).toBe('done');
+  });
+
+  it('the fail-closed redaction strips the WI-2 keys with the rival-authored additions fields', async () => {
+    // review round MB-2: removals.rejected[].reason embeds the RIVAL's
+    // positive query text verbatim; scope.proposed/notes are rival-authored
+    // — a caller without the rival's traversal gets NONE of it
+    routeQuery({
+      selfRun: stealRun(
+        [{ query: 's1', kind: 'positive', head_claimed: false, winner: 'rival', winner_name: 'Rival' }],
+        { repo_ids: ['me'] }
+      ),
+      rivalRuns: { rival: { _key: 'rr1', repo_id: 'rival', kind: 'run', payload: { results: [] } } }
+    });
+    const runKey = 'x-redact-2333';
+    // the store exists only after a handle was handed out (the mock creates
+    // it lazily and _reset() wipes it) — touch the handle before writing
+    __mockDb.collection('okf_head_test_runs');
+    __mockDb._stores.okf_head_test_runs[runKey] = {
+      _key: runKey,
+      repo_id: 'me',
+      kind: 'explain',
+      status: 'done',
+      suite_key: 's1',
+      created_at: '2026-12-04T00:00:00.000Z',
+      payload: {
+        pair_advice: [
+          {
+            by_repo: 'rival',
+            by_name: 'Rival',
+            count: 1,
+            queries: ['s1'],
+            in_carrier: true,
+            proposed_tags: ['vat-forms'],
+            rejected: [{ tag: 'x', reason: 'rival content' }],
+            llm_note: 'rival note',
+            source: 'llm',
+            removals: {
+              proposed: [{ field: 'topic', value: 'rival-topic' }],
+              rejected: [
+                { field: 'entity', value: 'rival-entity', reason: 'would degrade the rival own positive "rp1"' }
+              ],
+              note: 'rival rationale'
+            },
+            scope: { proposed: 'rival scope', notes: 'rival reasoning', rejected_reason: null }
+          }
+        ]
+      },
+      created_by: 'test'
+    };
+    // the caller cannot traverse the rival
+    repositoryService.getById.mockImplementation((id, _o) => {
+      if (id === 'rival') {
+        const err = new Error('not found');
+        err.code = 'REPO_NOT_FOUND';
+        err.status = 404;
+        return Promise.reject(err);
+      }
+      return Promise.resolve({ _key: 'me', name: 'Me' });
+    });
+    const out = await svc.getExplainFailures('me', 's1', runKey, { authz: { sub: 'someone' } });
+    const row = out.payload.pair_advice[0];
+    expect(row.note).toContain('outside your access');
+    expect(row.proposed_tags).toBeUndefined();
+    expect(row.removals).toBeUndefined();
+    expect(row.scope).toBeUndefined();
+    // identity + the victim's own queries survive (the accepted posture)
+    expect(row.count).toBe(1);
+    expect(row.queries).toEqual(['s1']);
+  });
 });

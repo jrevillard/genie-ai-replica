@@ -3179,6 +3179,13 @@ async function redactPairAdvice(payload, opts = {}) {
         delete keep.rejected;
         delete keep.llm_note;
         delete keep.source;
+        // #2333 WI-2 review round: the new legs are rival-authored too —
+        // removals.rejected[].reason embeds the RIVAL's positive query text
+        // verbatim, and scope.proposed/notes are minted from the rival's
+        // scope. The strip list grows WITH the payload, or the fail-closed
+        // fence leaks through its own exception.
+        delete keep.removals;
+        delete keep.scope;
         keep.note = keep.note || 'the rival is outside your access — counts and your own queries only';
         redacted.push(keep);
         continue;
@@ -3706,11 +3713,26 @@ subject tags over query-specific ones. Respond with ONLY a JSON object:
       for (const pair of legs) {
         // #2333 WI-2: the pair bindings live at LOOP scope — the removal
         // and scope legs run after the additions catch and need the same
-        // reads (hoisting them also makes the additions leg's reads
-        // survive as the sharpening context, unchanged)
-        const rivalFm = await frontmatterService.readFrontmatterFromRepoDoc(pair.by_repo);
-        const rivalPositives = await loadRivalLatestPositives(db, pair.by_repo);
-        if (pair === pairs[0]) sharpeningContext = { rivalFm, rivalPositives };
+        // reads. The reads keep their OWN fail-soft: a rival whose repo
+        // doc (or latest-run lookup) hiccups loses ITS advice with a note,
+        // never the whole explain — the stranded-placeholder path was
+        // engineered away once and must not return through a hoist.
+        let rivalFm = null;
+        let rivalPositives;
+        try {
+          rivalFm = await frontmatterService.readFrontmatterFromRepoDoc(pair.by_repo);
+          rivalPositives = await loadRivalLatestPositives(db, pair.by_repo);
+          if (pair === pairs[0]) sharpeningContext = { rivalFm, rivalPositives };
+        } catch (e) {
+          pair.note = pair.note || 'the rival’s scope read failed — review the rival’s scope manually';
+          logger.warn('head-suite.explain_failures.rival_read_failed', {
+            repo_id: repoId,
+            suite_key: suiteKey,
+            rival: pair.by_repo,
+            error: e.message
+          });
+          continue;
+        }
         const rivalName = pair.by_name || pair.by_repo;
         const stolenList = pair.queries.map((q, i) => `${i + 1}. ${q}`).join('\n');
         try {
@@ -3776,6 +3798,7 @@ Propose UP TO 5 NEW forbidden tags for THE WINNING REPOSITORY (lowercase kebab-c
         // #2333 WI-2 — the REMOVAL leg: the rival may be tuned DOWN as well
         // as fenced. Echo/out-of-family tokens need removals, which the
         // additions prompt cannot express. Fail-soft per pair.
+        let rNote = '';
         try {
           const removalPrompt =
             'A retrieval repository ("' +
@@ -3802,7 +3825,7 @@ Propose UP TO 5 NEW forbidden tags for THE WINNING REPOSITORY (lowercase kebab-c
           const rContent =
             rResp && rResp.data && rResp.data.choices && rResp.data.choices[0] && rResp.data.choices[0].message;
           const rParsed = parseJsonObject(rContent && rContent.content);
-          const rNote = rParsed && typeof rParsed.notes === 'string' ? rParsed.notes : '';
+          rNote = rParsed && typeof rParsed.notes === 'string' ? rParsed.notes : '';
           const rawRemovals = ((rParsed && rParsed.removals) || [])
             .filter((r) => r && typeof r.field === 'string' && typeof r.value === 'string' && r.value.trim())
             .map((r) => ({ field: r.field.trim().toLowerCase(), value: r.value.trim() }))
@@ -3826,10 +3849,14 @@ Propose UP TO 5 NEW forbidden tags for THE WINNING REPOSITORY (lowercase kebab-c
             rejected: (pair.removals.rejected || []).length
           });
         } catch (e) {
+          // the LLM's rationale survives its own leg's failure — the admin
+          // loses "why was this proposed" exactly when the guard failed
           pair.removals = {
             proposed: [],
             rejected: [],
-            note: 'the removal leg failed — ' + ((e && e.message) || 'unknown')
+            note: rNote
+              ? rNote + ' (the removal leg failed — ' + ((e && e.message) || 'unknown') + ')'
+              : 'the removal leg failed — ' + ((e && e.message) || 'unknown')
           };
           logger.warn('head-suite.explain_failures.rival_removals_failed', {
             repo_id: repoId,

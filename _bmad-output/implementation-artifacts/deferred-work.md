@@ -2973,7 +2973,13 @@ origin: !597 Jerome AI review (simplify, threads 80153bb3 + 8dcd8e36, 2026-10-29
 location: scripts/okf-testing-lab/
 severity: low (dev-only; the spine encodes live-learned Keycloak rules — a rule change currently means ~15 edits)
 reason: The README's copy-one-file-into-the-container workflow justifies per-file helpers, so the shared spine must be a file copied ALONGSIDE (two-file copy note in the README), not a module import. The reqJson x5 canonical body landed in this MR; the shared-file redesign is the next step if the file count grows.
-status: open
+status: PARTIALLY RESOLVED (2026-12-04, the one-shot prune): the ~90% clones
+(remove-tags / restore-ncd-tags / repair-ncd-dedup) and the other incident
+one-shots were DELETED from the tree (19 files) — the lab keeps the recurring
+analysis views and drivers (~26 files), so the shared-spine redesign now
+covers fewer scripts; git history keeps the originals. The remaining keepers
+still re-implement the token/client spine, so the _sidecar.js lib remains
+worth doing only if that count grows again.
 
 ### DW-441: ragas-service Dockerfile build toolchain unpinned (apt-get install -y python3 make g++ ...) — move build-only tooling into a multi-stage builder (repo slimming playbook) rather than pinning rot-prone exact versions
 origin: !597 Jerome AI review (quality/SAST, thread 59bd811d, 2026-10-29)

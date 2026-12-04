@@ -59,3 +59,45 @@ Lab's Revert-tags panel) — this wave's UI delta is surfacing LEDGER rows, not 
 
 - Claim + decision note on #2335; retro-instrumentation duties posted on #2333 + #2336.
 - Story rides the MR; `Closes #2335` in the MR body.
+
+## Review round (/code-review high, 2026-12-04)
+
+Three merge-blocking regressions found and fixed RED-first (5 backend + 2 dialog tests
+watched failing first):
+
+1. **The serving read-only gate ate the envelope** — `ledger_meta` tripped the
+   INGESTED-repo PATCH guard (409) on EVERY Lab save and revert. The gate now allows
+   the envelope through (`k !== 'frontmatter' && k !== 'ledger_meta'`): it is
+   maintenance metadata consumed by `update()`, never a content mutation.
+2. **The collection was not bootstrapped** — `okf_head_tuning_ledger` had no
+   COLLECTIONS/INDEXES entry, so a fresh deployment never created it; the fail-soft
+   write would swallow the missing-collection error forever and reads would 500.
+   Bootstrapped with the ledger's two read shapes (persistent `repo_id`,
+   persistent `applied_at`).
+3. **Ledger rows appended BEFORE the doc write** — a failed update left phantom
+   audit rows in an append-only collection (no correction path). The ledger block
+   moved AFTER the doc-write try/catch; the failed-write test pins row count
+   unchanged across a thrown update.
+
+Also fixed: the bulk `since` param is ISO-validated (400 VALIDATION_ERROR — an
+unvalidated value was both a silently wrong export window and a header-riding
+500); the bulk gate is the ledger's OWN `requireSuperadminLedger` (same authority,
+message names the ledger instead of eval-contexts); the Lab toggles `ledgerLoading`,
+surfaces a failed ledger read in the error strip, renders the empty line ONLY after
+a successful read (a failed read shows neither table nor fabricated empty), and
+reloads the ledger after each knowing save — the advisor's reload rides the leg END
+(a mid-leg dispatch would interleave with the leg's own calls).
+
+## Documented exclusions (contract notes for the TSV owner)
+
+- **Publish-path write-through produces NO ledger rows, by design.** The lifecycle
+  publish's LLM auto-suggest lands via `frontmatter-service
+  .writeFrontmatterToRepoDoc`, which bypasses `repository-service.update()`. The
+  ledger records APPLIED GUI EDITS (human decisions with rationale); the exported
+  TSV therefore reproduces the GUI-edit history, not wholesale auto-suggested sets.
+  If WI-2/WI-6 later instrument lifecycle writes, the TSV contract owner decides
+  whether lifecycle rows join the export.
+- **Read volume is unbounded by design.** The replay contract forbids capping
+  exports: the per-repo read returns every row, the bulk export every row since the
+  cursor. Rows are one-per-field-change (small), append-only, and the deployment's
+  own indexes bound the two read shapes. Revisit only with the contract owner.

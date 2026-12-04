@@ -381,7 +381,11 @@ const evalContextController = require('../controllers/evaluation-context-control
 const repositoryController = require('../controllers/repository-controller');
 // #2335 WI-4a — the BULK head-tuning ledger: cross-repo, so the caller
 // must be a superadmin (the same posture the eval-context surfaces use).
-router.get('/head-tuning-ledger', evalContextController.requireSuperadmin, repositoryController.headTuningLedgerBulk);
+router.get(
+  '/head-tuning-ledger',
+  repositoryController.requireSuperadminLedger,
+  repositoryController.headTuningLedgerBulk
+);
 router.post('/eval-contexts', evalContextController.requireSuperadmin, evalContextController.createContext);
 router.get('/eval-contexts', evalContextController.requireSuperadmin, evalContextController.listContexts);
 // #2061 phase 4 (E-5) — the composer's two reads. THE LITERAL ROUTES COME

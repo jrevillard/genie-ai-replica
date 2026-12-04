@@ -1701,7 +1701,11 @@
           </span>
           <DsSpinner v-if="ledgerLoading" size="sm" class="okf-headtest__busy" />
           <template v-else>
-            <table v-if="ledgerRows.length" class="okf-headtest__scores" data-test-id="okf-lab-ledger-table">
+            <table
+              v-if="ledgerRows && ledgerRows.length"
+              class="okf-headtest__scores"
+              data-test-id="okf-lab-ledger-table"
+            >
               <thead>
                 <tr>
                   <th>{{ translate('okf.testingLab.suites.ledger.col.when', 'When') }}</th>
@@ -1723,7 +1727,11 @@
                 </tr>
               </tbody>
             </table>
-            <p v-else class="okf-headtest__teach-text okf-headtest__empty" data-test-id="okf-lab-ledger-empty">
+            <p
+              v-else-if="ledgerRows !== null"
+              class="okf-headtest__teach-text okf-headtest__empty"
+              data-test-id="okf-lab-ledger-empty"
+            >
               {{ translate('okf.testingLab.suites.ledger.empty', 'No frontmatter edits recorded yet.') }}
             </p>
           </template>
@@ -2094,7 +2102,7 @@ export default {
       lastRunSuiteKey: null,
       fmHistory: [],
       // #2335 WI-4a — the applied-edit ledger
-      ledgerRows: [],
+      ledgerRows: null,
       ledgerLoading: false,
       // STALE-ANSWER GUARD. Bumped whenever the SUBJECT of an in-flight read
       // changes: `suiteEpoch` by anything that swaps this.suite, `queryEpoch`
@@ -3123,6 +3131,7 @@ export default {
         shape: this.buildFrontmatterShape([], [tag]),
         ledgerMeta: { rationale: 'chip-remove', run_key: this.ledgerRunKey() }
       });
+      if (res && res.ok) this.loadFrontmatterHistory(); // the ledger shows the row it just minted
       this.busy = null;
       if (!res || !res.ok) {
         this.error =
@@ -3174,8 +3183,18 @@ export default {
       this.fmHistory = res.entries || [];
       // #2335 WI-4a — the ledger rides the same load (a cheap idempotent
       // read; a duplicate is harmless, a silent drop is not)
+      this.ledgerLoading = true;
       const led = await this.$store.dispatch('okf/headLedger', { repoId: this.repo.repo_id });
-      if (led && led.ok) this.ledgerRows = (led.result && led.result.rows) || [];
+      this.ledgerLoading = false;
+      // a failed read must surface — a silent drop renders a fabricated
+      // "no edits recorded" audit (the exact drop class the history load
+      // fixed before this)
+      if (!led || !led.ok) {
+        this.error =
+          (led && led.message) || this.translate('okf.testingLab.error.history', 'Could not load the save history');
+        return;
+      }
+      this.ledgerRows = (led.result && led.result.rows) || [];
     },
     /** 1-8d: the tripwire's "Revert?" affordance — jump to the Revert
      * panel (Suites tab), highlight it, and make sure its data is in. */
@@ -3232,6 +3251,7 @@ export default {
         shape: this.buildFrontmatterShape([tag]),
         ledgerMeta: { rationale: 'teach-tag', run_key: this.ledgerRunKey() }
       });
+      if (res && res.ok) this.loadFrontmatterHistory(); // the ledger shows the row it just minted
       this.legTiming('teach-tag-save', t0);
       this.busy = null;
       if (!res || !res.ok) {
@@ -3254,6 +3274,7 @@ export default {
         shape: this.buildFrontmatterShape(pending),
         ledgerMeta: { rationale: 'teach-all', run_key: this.ledgerRunKey() }
       });
+      if (res && res.ok) this.loadFrontmatterHistory(); // the ledger shows the row it just minted
       this.legTiming('teach-all-save', t0, { tags: pending.length });
       this.busy = null;
       if (!res || !res.ok) {
@@ -3479,6 +3500,10 @@ export default {
       // run for THIS run either.
       this.batchAdviceLoaded = false;
       this.refreshRuns();
+      // the ledger reload rides the leg END (a mid-leg dispatch would
+      // interleave with the leg's own calls): the table shows the row the
+      // apply just minted
+      this.loadFrontmatterHistory();
     },
     /** 1-8c: the fix loop's last leg — rebuild the head from the just-
      * saved tags, then re-run the SAME query through routing-test so the

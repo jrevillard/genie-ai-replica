@@ -934,7 +934,7 @@ async function update(repo_id, patch, actor) {
     // serving graph or its NAME — a rename orphans `OKF_<name-slug>_v<N>`,
     // and content/structure mutations belong to retract → edit → publish.
     if (existing.ingested_at) {
-      const disallowed = Object.keys(patch).filter((k) => k !== 'frontmatter');
+      const disallowed = Object.keys(patch).filter((k) => k !== 'frontmatter' && k !== 'ledger_meta');
       if (disallowed.length) {
         recordOp('update', 'read_only');
         throw new RepoError(
@@ -1022,15 +1022,37 @@ async function update(repo_id, patch, actor) {
         ...prev
       ].slice(0, FRONTMATTER_HISTORY_LIMIT);
     }
+    const ledgerMeta = patch.ledger_meta && typeof patch.ledger_meta === 'object' ? patch.ledger_meta : null;
+    const nameChanged = Object.prototype.hasOwnProperty.call(setFields, 'name') && setFields.name !== existing.name;
+    const oldName = existing.name;
+    setFields.updated_at = nowIso();
+    try {
+      await db.collection(COLLECTION).update(repo_id, setFields);
+    } catch (err) {
+      // Race-proof backstop for the rename dup-check (DB unique index on [name,domain,deleted_at]).
+      if (ARANGO_UNIQUE_VIOLATION(err)) {
+        recordOp('update', 'duplicate');
+        throw new RepoError('DUPLICATE_REPO', `Repository name already exists in this domain`, 409);
+      }
+      throw err;
+    }
+
     // #2335 WI-4a — the APPLIED-EDIT ledger: one row per field change,
-    // appended beside the snapshot above. patch.ledger_meta is the
-    // knowing caller's evidence envelope (the Lab's chip apply, teach
-    // loop and advisor passes run_key/query/rationale; the plain editor
-    // save omits it → 'editor-save'). UPDATABLE_FIELDS never persists it.
-    // Fail-soft: the ledger is an audit surface — its own failure must
-    // not fail the curator's save.
-    if (Object.prototype.hasOwnProperty.call(setFields, 'frontmatter')) {
-      const ledgerMeta = patch.ledger_meta && typeof patch.ledger_meta === 'object' ? patch.ledger_meta : null;
+    // written only AFTER the doc write landed (a failed save must never
+    // leave phantom audit rows — the ledger is append-only, no correction
+    // path). patch.ledger_meta is the knowing caller's evidence envelope
+    // (the Lab's chip apply, teach loop and advisor passes
+    // run_key/query/rationale; the plain editor save omits it →
+    // 'editor-save'). UPDATABLE_FIELDS never persists it; the serving-repo
+    // gate above allows the envelope through (it is maintenance metadata,
+    // not a content mutation). Fail-soft: the ledger is an audit surface —
+    // its own failure must not fail the curator's save. NOTE (contract):
+    // the lifecycle publish's LLM auto-suggest write-through
+    // (frontmatter-service.writeFrontmatterToRepoDoc) does NOT produce
+    // ledger rows by design — the ledger records APPLIED GUI EDITS, the
+    // publish path is lifecycle territory; the exported TSV therefore
+    // reproduces the GUI-edit history, not wholesale auto-suggested sets.
+    if (ledgerMeta !== null || Object.prototype.hasOwnProperty.call(setFields, 'frontmatter')) {
       const rows = ledgerRowsFor(
         repo_id,
         existing.frontmatter,
@@ -1052,19 +1074,6 @@ async function update(repo_id, patch, actor) {
           logger.error('okf.repo.ledger_write_failed', { repo_id, error: err.message });
         }
       }
-    }
-    const nameChanged = Object.prototype.hasOwnProperty.call(setFields, 'name') && setFields.name !== existing.name;
-    const oldName = existing.name;
-    setFields.updated_at = nowIso();
-    try {
-      await db.collection(COLLECTION).update(repo_id, setFields);
-    } catch (err) {
-      // Race-proof backstop for the rename dup-check (DB unique index on [name,domain,deleted_at]).
-      if (ARANGO_UNIQUE_VIOLATION(err)) {
-        recordOp('update', 'duplicate');
-        throw new RepoError('DUPLICATE_REPO', `Repository name already exists in this domain`, 409);
-      }
-      throw err;
     }
 
     // THE HEAD MUST TRACK THE FRONTMATTER (David, 2026-10-12: "the test still

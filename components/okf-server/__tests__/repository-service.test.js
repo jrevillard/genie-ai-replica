@@ -1534,3 +1534,82 @@ describe('head-tuning ledger (#2335 WI-4a — the applied-edit ledger)', () => {
     expect(named.nameById[a.repo_id]).toBe(validCreateInput().name);
   });
 });
+
+describe('head-tuning ledger (#2335 review round — the regressions)', () => {
+  beforeEach(() => db._reset());
+
+  function mockLedgerQuery() {
+    db.query.mockImplementation(async (aql, vars) => {
+      let out;
+      if (aql.includes('okf_repositories')) out = Object.values(db._stores.okf_repositories || {});
+      else out = Object.values(db._stores.okf_head_tuning_ledger || {});
+      if (aql.includes('@k')) out = out.filter((r) => r.repo_id === vars.k);
+      if (aql.includes('@since')) out = out.filter((r) => r.applied_at >= vars.since);
+      const desc = aql.includes('DESC');
+      out.sort((x, y) => (x.applied_at < y.applied_at ? -1 : 1 * (desc ? -1 : 1)));
+      return { all: async () => out };
+    });
+  }
+
+  test('the envelope rides the INGESTED repo: ledger_meta never trips the serving read-only gate', async () => {
+    const repo = await repoService.create(validCreateInput(), ACTOR);
+    await repoService.update(
+      repo.repo_id,
+      { frontmatter: { topic: ['a'], scope: 'health', forbidden: ['x'], summary: 'S' } },
+      ACTOR
+    );
+    // ingest it — the Lab exists to tune exactly these
+    const stored = db._stores.okf_repositories[repo.repo_id];
+    stored.ingested_at = '2026-12-04T00:00:00.000Z';
+    const out = await repoService.update(
+      repo.repo_id,
+      {
+        frontmatter: { topic: ['a', 'cancer'], scope: 'health', forbidden: ['x'], summary: 'S' },
+        ledger_meta: { run_key: 'r9', rationale: 'teach-tag' }
+      },
+      ACTOR
+    );
+    expect(out.frontmatter.topic).toEqual(['a', 'cancer']); // the save LANDED on the serving repo
+    mockLedgerQuery();
+    const { rows } = await repoService.headTuningLedger(repo.repo_id, {});
+    expect(rows.find((r) => r.field === 'topic')).toBeTruthy();
+  });
+
+  test('rows land only AFTER the doc write: a failed update leaves NO phantom rows', async () => {
+    const repo = await repoService.create(validCreateInput(), ACTOR);
+    await repoService.update(
+      repo.repo_id,
+      { frontmatter: { topic: ['a'], scope: 'health', forbidden: ['x'], summary: 'S' } },
+      ACTOR
+    );
+    const handle = db.collection('okf_repositories');
+    const realUpdate = handle.update.getMockImplementation();
+    const rowsBefore = Object.values(db._stores.okf_head_tuning_ledger || {}).length;
+    handle.update.mockImplementationOnce(async () => {
+      throw new Error('doc write died');
+    });
+    await expect(
+      repoService.update(
+        repo.repo_id,
+        { frontmatter: { topic: ['a', 'b'], scope: 'health', forbidden: ['x'], summary: 'S' } },
+        ACTOR
+      )
+    ).rejects.toThrow('doc write died');
+    // the FAILED write minted nothing: the count is exactly what the
+    // earlier successful update legitimately produced
+    expect(Object.values(db._stores.okf_head_tuning_ledger || {})).toHaveLength(rowsBefore);
+    expect(Object.values(db._stores.okf_head_tuning_ledger || {}).every((r) => !r.now.includes('b'))).toBe(true);
+    handle.update.mockImplementation(realUpdate);
+  });
+
+  test('the collection bootstrap knows okf_head_tuning_ledger (deploy safety)', () => {
+    const collections = require('../db/collections');
+    expect(collections.COLLECTIONS).toContain('okf_head_tuning_ledger');
+    expect(collections.INDEXES.okf_head_tuning_ledger).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ fields: ['repo_id'] }),
+        expect.objectContaining({ fields: ['applied_at'] })
+      ])
+    );
+  });
+});

@@ -2751,3 +2751,38 @@ describe('#2335 WI-4a — the applied-edit ledger in the Lab', () => {
     expect(saveCall[1].ledgerMeta).toMatchObject({ rationale: 'chip-remove' });
   });
 });
+
+describe('#2335 WI-4a review round — the ledger load is honest', () => {
+  async function flushes(w, n = 6) {
+    for (let i = 0; i < n; i++) await w.vm.$nextTick();
+  }
+
+  it('a failed ledger read surfaces the error — never a fabricated empty audit', async () => {
+    dispatch.mockImplementation(async (action) => {
+      if (action === 'okf/headLedger') return { ok: false, code: 'LEDGER_FAILED', message: 'ledger store down' };
+      if (action === 'okf/frontmatterHistory') return { ok: true, entries: [] };
+      return { ok: true, runs: [] };
+    });
+    const w = mountDialog({ initialTab: 'suites' });
+    await flushes(w);
+    expect(w.text()).toContain('ledger store down');
+    expect(w.find('[data-test-id="okf-lab-ledger-empty"]').exists()).toBe(false);
+  });
+
+  it('a successful save RELOADS the ledger (the row the save just minted shows up)', async () => {
+    dispatch.mockImplementation(async (action) => {
+      if (action === 'okf/saveFrontmatter') return { ok: true, step: 'done', yaml: {}, doc: {} };
+      if (action === 'okf/headLedger') return { ok: true, result: { repo_id: 'r-1', repo_name: 'R', rows: [] } };
+      if (action === 'okf/frontmatterHistory') return { ok: true, entries: [] };
+      return { ok: true, runs: [] };
+    });
+    const w = mountDialog({ initialTab: 'suites' });
+    await flushes(w);
+    dispatch.mockClear();
+    w.vm.batchTags = ['cancer-screening'];
+    await w.vm.onTeachTag('cancer-screening');
+    await flushes(w);
+    const ledgerLoads = dispatch.mock.calls.filter(([a]) => a === 'okf/headLedger');
+    expect(ledgerLoads.length).toBeGreaterThanOrEqual(1); // the save reloaded the ledger
+  });
+});

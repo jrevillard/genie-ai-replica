@@ -195,6 +195,8 @@ const call =
 // The service-call opts, spelled twice instead of ~80 times.
 const adminOpts = (req) => ({ authz: authzForService(req), actor: actorFrom(req) });
 const readOpts = (req) => ({ authz: authzForService(req) });
+// #2335 WI-4a — the bulk ledger's gate reuses the ONE superadmin authority.
+const { isSuperadminCaller } = require('./evaluation-context-controller');
 
 async function createRepo(req, res, next) {
   try {
@@ -2803,9 +2805,29 @@ async function headTuningLedger(req, res, next) {
  * The ROUTE gates the caller (superadmin posture — the #2102 authority);
  * the answer is ALWAYS the contract TSV.
  */
+/**
+ * #2335 WI-4a review round — the bulk ledger's OWN superadmin gate (the
+ * SAME authority as the eval-context surfaces, but the refusal speaks for
+ * the ledger — the operator whose export was refused must not be sent
+ * hunting in the eval-context UI).
+ */
+function requireSuperadminLedger(req, res, next) {
+  if (isSuperadminCaller(req)) return next();
+  return res.status(403).json({
+    error: 'FORBIDDEN_SCOPE',
+    message:
+      'the bulk head-tuning ledger crosses repositories — a superadmin (the tools-admin role or a wildcard okf:*:*:admin scope) is required'
+  });
+}
+
 async function headTuningLedgerBulk(req, res, next) {
   try {
+    // an unvalidated since is a silently wrong export window (AQL compares
+    // strings) AND rides the Content-Disposition header (CR/LF -> 500).
     const since = (req.query && req.query.since) || '1970-01-01T00:00:00.000Z';
+    if (!/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}(\.\d+)?Z)?$/.test(since)) {
+      throw new RepoError('VALIDATION_ERROR', 'since must be an ISO date (YYYY-MM-DD or full ISO timestamp)', 400);
+    }
     const { rows, nameById } = await repoService.headTuningLedgerSince(since, readOpts(req));
     const tsv = repoService.headTuningLedgerTsv(rows, nameById || {});
     res.set('Content-Type', 'text/tab-separated-values; charset=utf-8');
@@ -3062,6 +3084,7 @@ module.exports = {
   stealMatrix,
   headTuningLedger,
   headTuningLedgerBulk,
+  requireSuperadminLedger,
   generateRagasSuite,
   getRagasSuite,
   cancelRagasSuiteGeneration,

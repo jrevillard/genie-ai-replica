@@ -38,6 +38,17 @@ jest.mock('../services/repository-service', () => ({
     }
   }
 }));
+jest.mock('../controllers/evaluation-context-controller', () => {
+  const actual = jest.requireActual('../controllers/evaluation-context-controller');
+  return {
+    ...actual,
+    __esModule: true,
+    // delegate by default — the controller binds THIS exported name, so a
+    // bare jest.fn would 403 every real superadmin path; only the ledger
+    // gate test pins it deliberately.
+    isSuperadminCaller: jest.fn((...a) => actual.isSuperadminCaller(...a))
+  };
+});
 jest.mock('../services/audit-service', () => ({
   writeAudit: jest.fn().mockResolvedValue(null),
   listRepoLogs: jest.fn().mockResolvedValue([])
@@ -2106,5 +2117,26 @@ describe('#2335 WI-4a — the head-tuning-ledger endpoints', () => {
     const bulk = okfRouter.stack.find((l) => l.route && l.route.path === '/head-tuning-ledger');
     expect(bulk).toBeTruthy();
     expect(bulk.route.methods.get).toBe(true);
+  });
+});
+
+describe('#2335 WI-4a review round — bulk gate + since validation', () => {
+  it('since=banana is a 400 VALIDATION_ERROR — never a silently empty export', async () => {
+    const { res, next } = await drive(controller.headTuningLedgerBulk, { query: { since: 'banana' } });
+    expect(next).toHaveBeenCalled();
+    expect(next.mock.calls[0][0]).toMatchObject({ code: 'VALIDATION_ERROR', status: 400 });
+    expect(res.statusCode).toBe(0);
+  });
+
+  it('the ledger bulk gate speaks for ITSELF: a scoped caller gets the ledger message, not eval-contexts', async () => {
+    const { isSuperadminCaller } = require('../controllers/evaluation-context-controller');
+    isSuperadminCaller.mockReturnValue(false);
+    const { res, next } = await drive(controller.requireSuperadminLedger, {});
+    expect(res.statusCode).toBe(403);
+    expect(res.body.message).toContain('head-tuning ledger');
+    expect(next).not.toHaveBeenCalled();
+    isSuperadminCaller.mockReturnValue(true);
+    const ok = await drive(controller.requireSuperadminLedger, {});
+    expect(ok.next).toHaveBeenCalled();
   });
 });

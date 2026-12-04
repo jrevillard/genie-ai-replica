@@ -119,7 +119,12 @@ class VllmModelClient:
         return self._window
 
     async def complete(
-        self, messages: list[dict], tool_definitions: tuple[dict, ...], *, max_output_tokens: int | None
+        self,
+        messages: list[dict],
+        tool_definitions: tuple[dict, ...],
+        *,
+        max_output_tokens: int | None,
+        response_format: dict | None = None,
     ) -> ModelTurn:
         """One non-streaming tool-calling completion, or a typed failure.
 
@@ -130,6 +135,9 @@ class VllmModelClient:
         window, and a ``max_tokens`` beyond the window makes vLLM reject
         the call outright — so the bound sent is the smaller of the
         allowance and the window room.
+
+        ``response_format`` rides the request verbatim when given,
+        omitted otherwise.
 
         An oversized prompt (room <= 0) OMITS the field, and the endpoint
         then applies its own default output cap — it does not fail on its
@@ -152,6 +160,8 @@ class VllmModelClient:
         # aux callers (the grounding judge) legitimately speak without
         # a toolset.
         payload = chat_payload(model_id, messages, **tools)
+        if response_format is not None:
+            payload["response_format"] = response_format
         if max_output_tokens is not None:
             window = await self._window_tokens()
             # The offset is added AFTER the estimate: the +20 prompt-offset

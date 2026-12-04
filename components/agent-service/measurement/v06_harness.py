@@ -1180,12 +1180,19 @@ class _CancelDuringModelCall:
         self._recorder = recorder
 
     async def complete(
-        self, messages: list[dict], tool_definitions: tuple[dict, ...], *, max_output_tokens: int | None
+        self,
+        messages: list[dict],
+        tool_definitions: tuple[dict, ...],
+        *,
+        max_output_tokens: int | None,
+        response_format: dict | None = None,
     ):
         self._recorder["model_call_started"] = True
         self._token.cancel()
         try:
-            return await self._inner.complete(messages, tool_definitions, max_output_tokens=max_output_tokens)
+            return await self._inner.complete(
+                messages, tool_definitions, max_output_tokens=max_output_tokens, response_format=response_format
+            )
         except asyncio.CancelledError:
             self._recorder["in_flight_cancelled"] = True
             raise

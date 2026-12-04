@@ -34,7 +34,20 @@ async def run_agent_step(
     instruction: str,
     question: str,
     carry_turns: bool = False,
+    response_format: dict | None = None,
 ) -> str:
+    if response_format is not None and spec.tools:
+        # A response format and a toolset cannot share one request: the
+        # endpoint applies the format's grammar to the WHOLE completion,
+        # so the tool-call start token can never be emitted — the model
+        # answers the schema instead of calling the tool, and the step
+        # fabricates its output from nothing (no 400, no error anywhere).
+        # A step that needs BOTH a tool loop and a shaped output splits:
+        # the tool loop, then a toolless step carrying the schema.
+        raise ValueError(
+            f"step {spec.name!r} declares tools {tuple(spec.tools)} and a response_format: "
+            "the format's grammar would suppress the tool call — split the step"
+        )
     """One governed loop run for this step: the step's instruction is the
     system message, the caller's question is the user message, the
     registry is scoped to the spec's tools (refused at assembly for an
@@ -61,6 +74,7 @@ async def run_agent_step(
         model_client=model_client,
         verifier=verifier,
         turns=base_inputs.turns if carry_turns else (),
+        response_format=response_format,
     )
     result = await AgentLoop().run(step_inputs)
     if result.outcome == OUTCOME_PAUSED and result.pending_calls:

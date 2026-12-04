@@ -125,6 +125,24 @@ JUDGE_OUTCOME_TIMEOUT = "timeout"
 JUDGE_OUTCOME_BUDGET_EXHAUSTED = "budget_exhausted"
 JUDGE_OUTCOME_ERROR = "error"
 
+# The judge's request-level output constraint: guided JSON shaped to the
+# EXACT contract `parse_judge_verdict` accepts — one key, the two values,
+# no room for a reasoning field beside it. `{"type": "json_object"}` would
+# guarantee only SOME object: a model that appends `"reason": "..."`
+# under it still parses as a judge error and the run stays `unverified`.
+JUDGE_RESPONSE_FORMAT = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "grounding_verdict",
+        "schema": {
+            "type": "object",
+            "properties": {"verdict": {"enum": [VERDICT_GROUNDED, VERDICT_UNGROUNDED]}},
+            "required": ["verdict"],
+            "additionalProperties": False,
+        },
+    },
+}
+
 # The standard explicit insufficiency response: the delivered
 # answer when the ledger's state at finalize requires insufficiency — the
 # model's drafted text is discarded and replaced by this constant. The
@@ -416,7 +434,9 @@ class GroundingJudge:
         with tracing.with_span("agent.grounding_judge") as judge_span:
             try:
                 turn = await asyncio.wait_for(
-                    self.model_client.complete(messages, (), max_output_tokens=bound),
+                    self.model_client.complete(
+                        messages, (), max_output_tokens=bound, response_format=JUDGE_RESPONSE_FORMAT
+                    ),
                     timeout=self.timeout_seconds,
                 )
             except TimeoutError:
@@ -436,9 +456,22 @@ class GroundingJudge:
                 # served tokens unreportable.
                 self.monitor.record_usage(turn.prompt_tokens, turn.completion_tokens)
                 if verdict is None:
+                    # A None verdict here is a CONTRACT miss, not just a
+                    # parse failure: an output bound that truncated the
+                    # object (finish_reason=length) or a schema the served
+                    # model did not follow. Unlogged, it is exactly the
+                    # hole that masked the prose-first answers: every run
+                    # degrades to `unverified` and nothing names why.
+                    logger.info(
+                        "grounding judge produced no verdict (finish_reason=%s, %.3f+%.3f tokens)",
+                        turn.finish_reason,
+                        float(turn.prompt_tokens or 0),
+                        float(turn.completion_tokens or 0),
+                    )
                     result = {"ran": True, "outcome": JUDGE_OUTCOME_ERROR, "verdict": None}
                 else:
                     result = {"ran": True, "outcome": JUDGE_OUTCOME_COMPLETED, "verdict": verdict}
+                judge_span.set_attribute("finish_reason", str(turn.finish_reason))
             judge_span.set_attribute("outcome", result["outcome"])
             return result
 
@@ -447,10 +480,11 @@ def judge_messages(answer_text: str, citations: list[dict]) -> list[dict]:
     """The judge's message list: a system message with the strict JSON
     contract, a user message carrying the answer and its cited passages.
 
-    The JSON contract rides the prompt (the ``LoopModelClient`` protocol
-    carries no ``response_format``); a non-conforming answer is a judge
-    error, and an error is ``unverified`` — never parse-guessed into
-    ``grounded``.
+    The JSON contract rides BOTH the prompt and the request (the judge's
+    call carries ``JUDGE_RESPONSE_FORMAT`` — guided JSON shaped to the
+    exact one-key contract, so a prose-first model still answers the bare
+    object); a non-conforming answer is a judge error, and an error is
+    ``unverified`` — never parse-guessed into ``grounded``.
     """
     passages = "\n\n".join(f"[{index}] {entry['text']}" for index, entry in enumerate(citations, start=1))
     system = (

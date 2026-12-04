@@ -158,13 +158,17 @@ class BoundedModelClient:
         self._client = client
         self._monitor = monitor
 
-    async def complete(self, messages: list[dict], tool_definitions: tuple[dict, ...]) -> ModelTurn:
-        """One completion, bounded by the run's remaining allowance."""
+    async def complete(
+        self, messages: list[dict], tool_definitions: tuple[dict, ...], *, response_format: dict | None = None
+    ) -> ModelTurn:
+        """One completion, bounded by the run's remaining allowance; the
+        run's response format rides through."""
 
         return await self._client.complete(
             messages,
             tool_definitions,
             max_output_tokens=self._monitor.remaining_output_tokens(),
+            response_format=response_format,
         )
 
 
@@ -197,6 +201,14 @@ class RunInputs:
     scanned and byte-bounded by the core's read discipline — the loop
     injects it as ONE system message beside the turns, and only when
     non-empty."""
+    response_format: dict | None = None
+    """The run's request-level output constraint (the OpenAI-compatible
+    guided-JSON shape), handed to every model call of the run verbatim
+    and omitted when None. A pipeline step whose contract is a bare JSON
+    shape (the errand's slot array, the research plan) states it HERE —
+    the strict parsers downstream refuse prose, and a prose-first model
+    is constrained at the endpoint instead of hoped into shape by the
+    prompt."""
 
 
 def build_run_inputs(
@@ -211,6 +223,7 @@ def build_run_inputs(
     verifier: VerificationPipeline | None = None,
     turns: tuple[dict, ...] = (),
     memory_block: str = "",
+    response_format: dict | None = None,
 ) -> RunInputs:
     """The run's inputs, assembled from the parts every caller holds.
 
@@ -238,6 +251,7 @@ def build_run_inputs(
         emitter=emitter,
         turns=turns,
         memory_block=memory_block,
+        response_format=response_format,
     )
 
 

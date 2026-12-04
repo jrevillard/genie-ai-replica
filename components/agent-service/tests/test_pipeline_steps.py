@@ -58,7 +58,7 @@ class ScriptedModel:
     def __init__(self, turns):
         self._turns = list(turns)
 
-    async def complete(self, messages, tools, *, max_output_tokens=None):
+    async def complete(self, messages, tools, *, max_output_tokens=None, response_format=None):
         return self._turns.pop(0)
 
 
@@ -103,7 +103,7 @@ def test_agent_step_drives_the_loop_with_the_scoped_registry_and_instruction():
         seen = {}
 
         class RecordingModel(ScriptedModel):
-            async def complete(self, messages, tools, *, max_output_tokens=None):
+            async def complete(self, messages, tools, *, max_output_tokens=None, response_format=None):
                 seen["tools"] = [t["function"]["name"] for t in tools]
                 seen["system"] = messages[0]["content"]
                 seen["user"] = messages[-1]["content"]
@@ -131,6 +131,80 @@ def test_agent_step_drives_the_loop_with_the_scoped_registry_and_instruction():
     asyncio.run(_scenario())
 
 
+def test_agent_step_hands_the_caller_response_format_to_the_loop():
+    """The step's output contract rides the REQUEST: a step whose parser
+    refuses prose (the strict array parses) states its format on the
+    model call — the endpoint constrains the shape instead of the prompt
+    hoping for it. No format asked, none sent."""
+
+    async def _scenario():
+        seen = {}
+
+        class RecordingModel(ScriptedModel):
+            async def complete(self, messages, tools, *, max_output_tokens=None, response_format=None):
+                seen["response_format"] = response_format
+                return await super().complete(messages, tools, max_output_tokens=max_output_tokens)
+
+        final = ModelTurn(content='["q1"]', tool_calls=(), prompt_tokens=10, completion_tokens=5)
+        model = RecordingModel(
+            [final, ModelTurn(content='["q2"]', tool_calls=(), prompt_tokens=10, completion_tokens=5)]
+        )
+        base = _base_inputs(model)
+        registry = _registry_with_two_tools()
+        spec = StepSpec(
+            name="plan",
+            kind="agent",
+            tools=(),
+            required=True,
+            budget=StepBudget(max_model_calls=1, wall_clock_share=0.1),
+        )
+        the_format = {"type": "json_schema", "json_schema": {"name": "plan"}}
+        await run_agent_step(
+            base, spec, registry, model, None, instruction="I", question="q", response_format=the_format
+        )
+        assert seen["response_format"] == the_format
+
+        seen.clear()
+        await run_agent_step(base, spec, registry, model, None, instruction="I", question="q")
+        assert seen["response_format"] is None  # no format asked, none sent
+
+    asyncio.run(_scenario())
+
+
+def test_a_tool_carrying_step_refuses_a_response_format_by_name():
+    """The format's grammar applies to the WHOLE completion: with tools and
+    a schema on one request the tool-call start token can never be
+    emitted — the model answers the schema instead of calling the tool,
+    and the step fabricates its output from nothing. The refusal is
+    declaration-style (named, at the call) so no step can reintroduce the
+    combination silently."""
+
+    async def _scenario():
+        model = ScriptedModel([ModelTurn(content='["q1"]', tool_calls=(), prompt_tokens=10, completion_tokens=5)])
+        base = _base_inputs(model)
+        registry = _registry_with_two_tools()
+        spec = StepSpec(
+            name="find",
+            kind="agent",
+            tools=("web_search",),
+            required=True,
+            budget=StepBudget(max_model_calls=1, wall_clock_share=0.1),
+        )
+        with pytest.raises(ValueError, match="would suppress the tool call"):
+            await run_agent_step(
+                base,
+                spec,
+                registry,
+                model,
+                None,
+                instruction="I",
+                question="q",
+                response_format={"type": "json_schema", "json_schema": {"name": "plan"}},
+            )
+
+    asyncio.run(_scenario())
+
+
 def test_agent_step_dispatches_only_what_the_delivered_registry_carries():
     """The registry arrives PRE-SCOPED from the wiring (the build-time
     refusal owns the filtering): the step consumes it as given — what
@@ -140,7 +214,7 @@ def test_agent_step_dispatches_only_what_the_delivered_registry_carries():
         seen = {}
 
         class RecordingModel(ScriptedModel):
-            async def complete(self, messages, tools, *, max_output_tokens=None):
+            async def complete(self, messages, tools, *, max_output_tokens=None, response_format=None):
                 seen["tools"] = [t["function"]["name"] for t in tools]
                 return ModelTurn(content="done", tool_calls=(), prompt_tokens=1, completion_tokens=1)
 
@@ -210,7 +284,7 @@ def test_fanout_runs_one_loop_per_branch_and_returns_surviving_outputs():
         seen_prompts = []
 
         class RecordingModel(ScriptedModel):
-            async def complete(self, messages, tools, *, max_output_tokens=None):
+            async def complete(self, messages, tools, *, max_output_tokens=None, response_format=None):
                 seen_prompts.append(messages[-1]["content"])
                 return ModelTurn(
                     content=f"hits:{messages[-1]['content']}", tool_calls=(), prompt_tokens=1, completion_tokens=1
@@ -239,7 +313,7 @@ def test_fanout_branch_failure_is_skipped_and_survivors_return():
         queries = ("fine", "explode")
 
         class HalfFailingModel(ScriptedModel):
-            async def complete(self, messages, tools, *, max_output_tokens=None):
+            async def complete(self, messages, tools, *, max_output_tokens=None, response_format=None):
                 if messages[-1]["content"] == "explode":
                     raise RuntimeError("branch died")
                 return ModelTurn(content="good", tool_calls=(), prompt_tokens=1, completion_tokens=1)
@@ -265,7 +339,7 @@ def test_fanout_required_with_every_branch_failed_raises():
     async def _scenario():
 
         class AlwaysFailingModel(ScriptedModel):
-            async def complete(self, messages, tools, *, max_output_tokens=None):
+            async def complete(self, messages, tools, *, max_output_tokens=None, response_format=None):
                 raise RuntimeError("all dead")
 
         model = AlwaysFailingModel([])
@@ -289,7 +363,7 @@ def test_fanout_shares_the_monitor_no_forks():
     async def _scenario():
 
         class CountingModel(ScriptedModel):
-            async def complete(self, messages, tools, *, max_output_tokens=None):
+            async def complete(self, messages, tools, *, max_output_tokens=None, response_format=None):
                 return ModelTurn(content="t", tool_calls=(), prompt_tokens=1, completion_tokens=1)
 
         model = CountingModel([])
@@ -326,7 +400,7 @@ def test_a_cancelled_branch_propagates_cancellederror_never_an_error_terminal():
 
     async def _scenario():
         class CancellingModel(ScriptedModel):
-            async def complete(self, messages, tools, *, max_output_tokens=None):
+            async def complete(self, messages, tools, *, max_output_tokens=None, response_format=None):
                 raise asyncio.CancelledError()
 
         model = CancellingModel([])
@@ -355,7 +429,7 @@ def test_the_plan_step_carries_the_conversation_turns():
         seen = {}
 
         class RecordingModel(ScriptedModel):
-            async def complete(self, messages, tools, *, max_output_tokens=None):
+            async def complete(self, messages, tools, *, max_output_tokens=None, response_format=None):
                 seen["turns"] = messages[1:-1]
                 return ModelTurn(content="q2", tool_calls=(), prompt_tokens=1, completion_tokens=1)
 

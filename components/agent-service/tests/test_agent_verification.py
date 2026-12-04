@@ -262,6 +262,24 @@ def test_the_judge_call_rides_the_aux_budget_and_the_remaining_bound():
     assert request["max_output_tokens"] == 5000  # the remaining allowance rides the call
     assert request["tool_definitions"] == ()  # the judge calls no tools
     assert request["messages"][1]["content"].startswith("ANSWER:")  # the answer rides the user message
+    # The strict parse contract is enforced at the REQUEST, and the LITERAL
+    # schema is pinned (not the constant): a test that compares the request
+    # to the same constant the judge sends cannot distinguish "the judge
+    # sends the exact contract" from "the judge sends whatever it sends".
+    # The schema admits ONE key with TWO values — no room for a reasoning
+    # field beside the verdict, which is how a prose-first model fails.
+    assert request["response_format"] == {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "grounding_verdict",
+            "schema": {
+                "type": "object",
+                "properties": {"verdict": {"enum": ["grounded", "ungrounded"]}},
+                "required": ["verdict"],
+                "additionalProperties": False,
+            },
+        },
+    }
 
 
 def test_a_spent_model_call_budget_skips_the_judge_as_budget_exhausted():
@@ -291,7 +309,7 @@ def test_a_spent_token_budget_refuses_the_judge_before_it_claims_a_model_call():
 
 def test_a_judge_timeout_yields_timeout_never_a_verdict():
     class HangingJudgeModel:
-        async def complete(self, messages, tool_definitions, *, max_output_tokens):
+        async def complete(self, messages, tool_definitions, *, max_output_tokens, response_format=None):
             await asyncio.Event().wait()  # forever
 
     judge = GroundingJudge(
@@ -309,7 +327,7 @@ def test_a_judge_timeout_marks_the_run_usage_gap():
     includes the tokens the timed-out call spent."""
 
     class HangingJudgeModel:
-        async def complete(self, messages, tool_definitions, *, max_output_tokens):
+        async def complete(self, messages, tool_definitions, *, max_output_tokens, response_format=None):
             await asyncio.Event().wait()  # forever
 
     monitor = RunBudgetMonitor(run_budget(max_total_tokens=5000))
@@ -493,7 +511,7 @@ def test_a_malformed_judge_reply_verifies_unverified():
 
 def test_a_judge_exception_verifies_unverified_never_raises():
     class ExplodingJudgeModel:
-        async def complete(self, messages, tool_definitions, *, max_output_tokens):
+        async def complete(self, messages, tool_definitions, *, max_output_tokens, response_format=None):
             raise RuntimeError("the endpoint is gone")
 
     monitor = RunBudgetMonitor(run_budget())
@@ -653,7 +671,7 @@ def test_the_pipeline_converts_the_judge_timeout_knob_to_seconds():
     0.5 s wait_for and reddens the suite."""
 
     class _HangingJudgeModel:
-        async def complete(self, messages, tool_definitions, *, max_output_tokens):
+        async def complete(self, messages, tool_definitions, *, max_output_tokens, response_format=None):
             await asyncio.Event().wait()  # forever
 
     pipeline = VerificationPipeline(
@@ -683,7 +701,7 @@ def test_a_cancelled_judge_propagates_the_cancellation_never_a_verdict():
     verdict AFTER the cancellation, and reddens here)."""
 
     class _CancellingJudgeModel:
-        async def complete(self, messages, tool_definitions, *, max_output_tokens):
+        async def complete(self, messages, tool_definitions, *, max_output_tokens, response_format=None):
             raise asyncio.CancelledError
 
     pipeline = VerificationPipeline(

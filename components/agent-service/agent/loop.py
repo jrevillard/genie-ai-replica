@@ -144,8 +144,11 @@ class AgentLoop:
         with tracing.with_span("agent.model_call", attributes={"step": inputs.monitor.steps}) as model_span:
             # The token bound rides the request, capped by the core's
             # bounded client — the runtime never passes it, so it cannot
-            # forget it.
-            turn = await run_cancellable(inputs.token, inputs.model.complete(messages, tools))
+            # forget it. The run's response format rides the same way
+            # (None on a plain run: the field is omitted).
+            turn = await run_cancellable(
+                inputs.token, inputs.model.complete(messages, tools, response_format=inputs.response_format)
+            )
             AgentLoop._model_span_counters(model_span, turn)
         inputs.monitor.record_usage(turn.prompt_tokens, turn.completion_tokens)
         return turn

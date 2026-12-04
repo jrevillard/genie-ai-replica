@@ -537,21 +537,23 @@ def canned_web_result():
 class ScriptedLoopModel:
     """The ``LoopModelClient`` double: canned turns in order, recorded requests.
 
-    Each request is recorded with a copy of the message list and the
-    ``max_output_tokens`` bound the loop handed it, so a suite can assert
-    what the loop fed the model without the live list mutating under it.
+    Each request is recorded with a copy of the message list, the
+    ``max_output_tokens`` bound and the ``response_format`` the caller
+    handed it, so a suite can assert what the caller fed the model without
+    the live list mutating under it.
     """
 
     def __init__(self, turns):
         self._turns = list(turns)
         self.requests: list[dict] = []
 
-    async def complete(self, messages, tool_definitions, *, max_output_tokens):
+    async def complete(self, messages, tool_definitions, *, max_output_tokens, response_format=None):
         self.requests.append(
             {
                 "messages": [dict(message) for message in messages],
                 "tool_definitions": tool_definitions,
                 "max_output_tokens": max_output_tokens,
+                "response_format": response_format,
             }
         )
         if not self._turns:
@@ -607,7 +609,7 @@ class HangingLoopModel:
     def __init__(self, recorder: dict):
         self._recorder = recorder
 
-    async def complete(self, messages, tool_definitions, *, max_output_tokens):
+    async def complete(self, messages, tool_definitions, *, max_output_tokens, response_format=None):
         await hang_until_cancelled(self._recorder)  # never returns
 
 
@@ -620,7 +622,7 @@ class SlowUnwindLoopModel:
     def __init__(self, recorder: dict):
         self._recorder = recorder
 
-    async def complete(self, messages, tool_definitions, *, max_output_tokens):
+    async def complete(self, messages, tool_definitions, *, max_output_tokens, response_format=None):
         await slow_unwind_until_released(self._recorder)
 
 

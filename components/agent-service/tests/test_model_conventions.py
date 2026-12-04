@@ -12,8 +12,12 @@ Each test pins ONE convention, and each pins it in a way that can FAIL:
 a test that cannot redden proves nothing.
 """
 
+import inspect
+
+from capabilities.adapters.vllm import VllmModelClient
 from capabilities.model import (
     RECORDED_SAMPLING_PARAMS,
+    LoopModelClient,
     chat_auth_headers,
     chat_completions_url,
     chat_payload,
@@ -52,6 +56,20 @@ def test_the_payload_carries_the_callers_own_fields():
 
     assert payload["tools"] == [{"type": "function"}]
     assert payload["max_tokens"] == 512
+
+
+def test_the_model_adapter_satisfies_the_protocol_signature():
+    """The same pin the document ports carry (test_sources): the member
+    NAMES are not the contract — the signatures are. An adapter that
+    drops a parameter, reorders one or re-kinds one (keyword-only →
+    positional) stays a structural match while the caller's keyword call
+    breaks at the first judged run, and the judge's own try swallows the
+    TypeError into ``unverified`` — a green suite over a broken port.
+    """
+
+    adapter = [(name, p.kind) for name, p in inspect.signature(VllmModelClient.complete).parameters.items()]
+    port = [(name, p.kind) for name, p in inspect.signature(LoopModelClient.complete).parameters.items()]
+    assert adapter == port
 
 
 def test_the_url_is_the_chat_completions_path_of_the_endpoint():

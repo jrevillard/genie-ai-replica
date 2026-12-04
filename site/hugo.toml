@@ -1,5 +1,5 @@
 # GENIE.AI documentation site — Hugo + Docsy
-baseURL = "https://genie-ai-7e342b.opensource.unicc.org/"
+baseURL = "https://international-telecommunications-union.gitlab.io/genie-ai/"
 locale = "en-us"
 defaultContentLanguage = "en"
 defaultContentLanguageInSubdir = false
@@ -24,7 +24,7 @@ enableGitInfo = true
 [params]
   copyright = "GENIE.AI — ITU"
   description = "Sovereign, DPG-compliant generative AI / RAG framework for the public sector."
-  github_repo = "https://opensource.unicc.org/un/itu/genie-ai"
+  github_repo = "https://gitlab.com/international-telecommunications-union/genie-ai"
   github_subdir = "site"
   version = ""
 
@@ -60,7 +60,7 @@ enableGitInfo = true
 [[menus.main]]
   name = "Repository"
   weight = 30
-  url = "https://opensource.unicc.org/un/itu/genie-ai"
+  url = "https://gitlab.com/international-telecommunications-union/genie-ai"
 
 # Chroma code-highlighting style (Task 5).
 # github-dark = a dark, high-contrast syntax theme; pairs with the fixed dark

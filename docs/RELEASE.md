@@ -55,7 +55,7 @@ See [Section 5 — Pre-releases](#5-pre-releases).
 
 The deliverables are the set of Docker images and the SBOM bundle. Each Git
 tag produces 18 Docker images tagged with the version number in the
-[GitLab Container Registry](https://opensource.unicc.org/un/itu/genie-ai/container_registry). The same tag also publishes the SBOM bundle
+[GitLab Container Registry](https://gitlab.com/international-telecommunications-union/genie-ai/container_registry). The same tag also publishes the SBOM bundle
 (`genie-ai-sbom-vX.Y.Z.tar.gz` and its `.sha256`) as a generic package that
 does not expire, linked from the GitLab Release.
 
@@ -169,9 +169,9 @@ then add a fresh empty `[Unreleased]` section.
 At the bottom of the file, resolve each version heading as a reference link:
 
 ```markdown
-[Unreleased]: https://opensource.unicc.org/un/itu/genie-ai/-/compare/v2.0.0...main
-[2.0.0]: https://opensource.unicc.org/un/itu/genie-ai/-/compare/v1.0.0...v2.0.0
-[1.0.0]: https://opensource.unicc.org/un/itu/genie-ai/-/tags/v1.0.0
+[Unreleased]: https://gitlab.com/international-telecommunications-union/genie-ai/-/compare/v2.0.0...main
+[2.0.0]: https://gitlab.com/international-telecommunications-union/genie-ai/-/compare/v1.0.0...v2.0.0
+[1.0.0]: https://gitlab.com/international-telecommunications-union/genie-ai/-/tags/v1.0.0
 ```
 
 ### Guiding Principles
@@ -207,7 +207,7 @@ A release requires a few manual actions — everything else is automated by CI:
 ### 4.1 Create the Release Branch
 
 1. **Ensure CI is green on `main`.** Check the
-   [latest pipeline](https://opensource.unicc.org/un/itu/genie-ai/-/pipelines?ref=main).
+   [latest pipeline](https://gitlab.com/international-telecommunications-union/genie-ai/-/pipelines?ref=main).
 
 2. **Gather changes since the last release.** Do not rely on `[Unreleased]`
    alone — it may be empty or incomplete. Review merged MRs and commits since
@@ -314,23 +314,23 @@ Docker tag summary:
 ### 4.3 Verify the Release
 
 1. **Check the pipeline** at
-   [CI/CD → Pipelines](https://opensource.unicc.org/un/itu/genie-ai/-/pipelines).
+   [CI/CD → Pipelines](https://gitlab.com/international-telecommunications-union/genie-ai/-/pipelines).
 
 2. **Verify Docker images** in the
-   [Container Registry](https://opensource.unicc.org/un/itu/genie-ai/container_registry).
+   [Container Registry](https://gitlab.com/international-telecommunications-union/genie-ai/container_registry).
    All 18 images should have the `v2.1.0` tag — and the dataprep-arango,
    retriever-arango and reranker repositories additionally `v2.1.0-slim`
    (different digest): 21 image variants per release.
 
 3. **Verify the GitLab Release** at
-   [Deploy → Releases](https://opensource.unicc.org/un/itu/genie-ai/-/releases).
+   [Deploy → Releases](https://gitlab.com/international-telecommunications-union/genie-ai/-/releases).
    It links the SBOM bundle (`genie-ai-sbom-v2.1.0.tar.gz`: the CycloneDX SBOM
    and the container-scanning report of every released image, with checksums).
 
 4. **Verify `latest` tag** (stable releases only):
    ```bash
-   docker pull registry.opensource.unicc.org/un/itu/genie-ai/genie-ai-frontend:latest
-   docker inspect registry.opensource.unicc.org/un/itu/genie-ai/genie-ai-frontend:latest | jq '.[0].RepoDigests'
+   docker pull registry.gitlab.com/international-telecommunications-union/genie-ai/genie-ai-frontend:latest
+   docker inspect registry.gitlab.com/international-telecommunications-union/genie-ai/genie-ai-frontend:latest | jq '.[0].RepoDigests'
    ```
    The `latest` digest should match the `v2.1.0` digest.
 
@@ -564,7 +564,7 @@ Copy this checklist into the release MR or issue.
 - [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html)
 - [Keep a Changelog 2.0.0](https://keepachangelog.com/en/2.0.0/)
 - [Trunk-Based Development](https://trunkbaseddevelopment.com/)
-- [GitLab Container Registry](https://opensource.unicc.org/un/itu/genie-ai/container_registry)
-- [GitLab CI Pipeline](https://opensource.unicc.org/un/itu/genie-ai/-/pipelines)
+- [GitLab Container Registry](https://gitlab.com/international-telecommunications-union/genie-ai/container_registry)
+- [GitLab CI Pipeline](https://gitlab.com/international-telecommunications-union/genie-ai/-/pipelines)
 - [Ansible Deployment](../deploy/ansible/README.md)
 - [CI Build/Scan/Promote ADR](adr/0001-gitlab-registry-build-scan-pipeline.md)

@@ -204,7 +204,7 @@ All OPEA services emit OTel spans through the shared `genie-ai-overlay/tracing.p
 | `reranker.rerank` | reranker call | Emitted by the reranker service |
 | `reranker.tei_invoke` | inner TEI call | Inner span inside the reranker for the TEI HTTP call |
 
-For full per-phase breakdown and an end-to-end debug recipe (fetch a trace by ID, find the bottleneck, decode the `traceparent` chain), see the [Debugging with Tracing & Logs](https://opensource.unicc.org/un/itu/genie-ai/-/raw/main/.claude/rules/DEBUGGING-TRACING.md) developer KB (`.claude/rules/DEBUGGING-TRACING.md` in the repo).
+For full per-phase breakdown and an end-to-end debug recipe (fetch a trace by ID, find the bottleneck, decode the `traceparent` chain), see the [Debugging with Tracing & Logs](https://gitlab.com/international-telecommunications-union/genie-ai/-/raw/main/.claude/rules/DEBUGGING-TRACING.md) developer KB (`.claude/rules/DEBUGGING-TRACING.md` in the repo).
 
 ---
 
@@ -315,4 +315,4 @@ A trace that returns fewer spans than expected means one stage silently no-ops �
 | Contextual Retrieval | [Architecture — §10.2 Ingestion Flow](/docs/architecture/architecture/#102-ingestion-flow) and [Data Labelling Strategy]({{< relref "/docs/rag-pipeline/data-labeling" >}}) §7 |
 | Multi-turn retrieval | [Multi-Turn Retrieval]({{< relref "/docs/rag-pipeline/multi-turn-retrieval" >}}) |
 | HTTP API shapes | [API Contracts — Backend]({{< relref "/docs/reference/api-contracts" >}}) |
-| Live trace debugging | [Debugging with Tracing & Logs](https://opensource.unicc.org/un/itu/genie-ai/-/raw/main/.claude/rules/DEBUGGING-TRACING.md) (developer KB, `.claude/rules/DEBUGGING-TRACING.md` in the repo) |
+| Live trace debugging | [Debugging with Tracing & Logs](https://gitlab.com/international-telecommunications-union/genie-ai/-/raw/main/.claude/rules/DEBUGGING-TRACING.md) (developer KB, `.claude/rules/DEBUGGING-TRACING.md` in the repo) |

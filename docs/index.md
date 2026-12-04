@@ -5,7 +5,7 @@
 User-facing documentation lives in [`site/content/en/docs/`](../site/content/en/docs/) and is
 published to the GENIE.AI docs site:
 
-**→ https://genie-ai-7e342b.opensource.unicc.org/docs/**
+**→ https://international-telecommunications-union.gitlab.io/genie-ai/docs/**
 
 Sections: Core · Frontend · Backend · Mobile · Architecture · Deployment · Configuration.
 

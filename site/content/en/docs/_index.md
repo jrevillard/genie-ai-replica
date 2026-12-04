@@ -135,7 +135,7 @@ For per-file changes, see each doc's footer "last_reviewed" stamp.
 ## Report a problem
 
 Docs are maintained alongside the code in the same repository. If a page is
-wrong, missing, or out of date, [open an issue](https://opensource.unicc.org/un/itu/genie-ai/-/issues)
+wrong, missing, or out of date, [open an issue](https://gitlab.com/international-telecommunications-union/genie-ai/-/issues)
 or send a merge request following the [contribution flow](/docs/contribute/how-to-mr/).
 
 Latest review stamp on this site: **2026-09-29**. Pages show their own

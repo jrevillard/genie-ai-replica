@@ -103,7 +103,7 @@ Never conflate the two.
   then the E2E suite validates the fresh images.
 - **Manual trigger**:
   ```bash
-  GITLAB_HOST=opensource.unicc.org glab ci run -b main \
+  GITLAB_HOST=gitlab.com glab ci run -b main \
     --variables 'FORCE_IMAGE_REBUILD:true'
   ```
 - **After each monthly rebuild**: re-triage. Any finding with a fix that
@@ -144,5 +144,5 @@ Never conflate the two.
 ## Related
 
 - [How to open a MR](/docs/contribute/how-to-mr/)
-- [Internal → CVE-REMEDIATION.md](https://opensource.unicc.org/un/itu/genie-ai/-/blob/main/.claude/rules/CVE-REMEDIATION.md)
-- [Internal → security triage doc](https://opensource.unicc.org/un/itu/genie-ai/-/blob/main/docs/security/cve-triage-2026q3.md)
+- [Internal → CVE-REMEDIATION.md](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/.claude/rules/CVE-REMEDIATION.md)
+- [Internal → security triage doc](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/docs/security/cve-triage-2026q3.md)

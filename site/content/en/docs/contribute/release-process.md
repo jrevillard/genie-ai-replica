@@ -112,4 +112,4 @@ Pre-release tags **do not** update `latest`.
 
 - [How to open a MR](/docs/contribute/how-to-mr/)
 - [Dev workflow](/docs/contribute/dev-workflow/)
-- [Internal → RELEASE.md](https://opensource.unicc.org/un/itu/genie-ai/-/blob/main/docs/RELEASE.md)
+- [Internal → RELEASE.md](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/docs/RELEASE.md)

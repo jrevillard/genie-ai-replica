@@ -639,7 +639,7 @@ if (wrongHost.length) {
   console.error(`check-links: ${wrongHost.length} link(s) point at the project on the wrong GitLab host:\n`);
   for (const w of wrongHost) {
     console.error(
-      `  ${w.file}:${w.line}  [${w.kind}]  ${w.target}  ->  use https://opensource.unicc.org/un/itu/genie-ai`
+      `  ${w.file}:${w.line}  [${w.kind}]  ${w.target}  ->  use https://gitlab.com/international-telecommunications-union/genie-ai`
     );
   }
   console.error('');

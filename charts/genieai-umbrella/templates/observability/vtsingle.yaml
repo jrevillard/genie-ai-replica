@@ -50,7 +50,7 @@ spec:
   this tier's default is fs.disableMmap:
   observability.traces.extraArgs in values.yaml. */ -}}
   {{- with ($obsTraces.extraArgs | default dict) }}
-  {{- include "genieai-common.victoriaExtraArgs" (dict "args" . "path" "observability.traces.extraArgs") | nindent 2 }}
+  {{- include "genieai-common.victoriaExtraArgs" (dict "args" . "path" "observability.traces.extraArgs") }}
   {{- end }}
   replicaCount: 1
 {{- end }}

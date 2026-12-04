@@ -50,7 +50,7 @@ spec:
       requests:
         storage: {{ $obsLogs.storageSize | quote }}
   {{- with ($obsLogs.extraArgs | default dict) }}
-  {{- include "genieai-common.victoriaExtraArgs" (dict "args" . "path" "observability.logs.extraArgs") | nindent 2 }}
+  {{- include "genieai-common.victoriaExtraArgs" (dict "args" . "path" "observability.logs.extraArgs") }}
   {{- end }}
   replicaCount: 1
 {{- end }}

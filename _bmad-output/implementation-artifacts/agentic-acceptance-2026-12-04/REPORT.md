@@ -256,6 +256,7 @@ operator's reconcile could hand the flag to the pod.
 | the `mock-scheduler` (Deployment + Service + NetworkPolicy) | the only source carrying an approval-gated tool | delete |
 | the `agent-pause-secret` Secret | the pause mints an unsigned continuation without it | delete |
 | the observability tier (if enabled) | the telemetry row | restore the overlay's `observability` block |
+| the web_search objects (SearxNG + pii-service Deployments/Services/CM, the catalog CM patch, the two NetworkPolicy egress rows, the three agent env knobs) | the venue's web-search testing | delete the objects, restore the catalog CM + the policy from the overlay, clear the env knobs |
 
 ## 6b. The GPU-return re-measurement (passes 2 and 3, same day)
 
@@ -321,6 +322,30 @@ bugs, neither is a product defect, and both are now contracts in
   the rotation mutates the Deployment directly and holds because the failing
   controller never writes deployments. When chart 0.2.200 lands and the HR
   reconciles, the overlay owns the tags again.
+
+## 5b. The web_search tool (deployed for the venue's testing)
+
+The agent tier SHIPS the web-search source; the venue lacked four deployment
+pieces, deployed as campaign objects (deleted at cleanup, the mock-scheduler
+pattern): a **SearxNG** Deployment + Service (settings from the repo's
+`configs/agent/searxng-settings.yml` — json format on; the pods' internet
+egress confirmed live: 29 results), the **pii-service** Deployment + Service
+(1 worker; the fail-closed egress rule — the query passes
+`POST /v1/pii/scan` and only the redacted text reaches the meta-search, two
+live scans logged on the first web answer), the **catalog entry**
+(`web_search`, source `web`, `egress: open_web` — the loader refuses an
+undeclared tool, and a source without the PII declaration cannot carry an
+open-web entry), and the **egress rows** on the agent-service NetworkPolicy
+(to pii:8000, to searxng:8080). Wiring: `AGENT_WEB_SEARCH_ENABLED=1`,
+`PII_SERVICE_URL`, `AGENT_SEARXNG_URL`. Verified live end-to-end: a web
+question answers from the public web (63 s, 12 frames) with the PII pass on
+the logs.
+
+**The durable path is a chart slice, deliberately NOT built tonight**: the
+chart's agent tier ships the catalog without the web_search entry and no
+searxng/pii deployments or egress rows, so a venue restore removes the tool.
+Follow-up: the catalog entry + assets copy, the web-search deployment tier,
+the egress rows — with the agent-tier knobs issue draft.
 
 ## 6. The cleanup contract
 

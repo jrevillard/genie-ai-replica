@@ -617,10 +617,10 @@ reconcile brings the collector up as soon as the operator lands.
 **The Victoria CRs take `extraArgs`.** `observability.{logs,metrics,
 traces}.extraArgs` is rendered onto the VLSingle / VMSingle / VTSingle CR
 as `spec.extraArgs`; each key is the flag name WITHOUT its leading dash
-(`fs.disableMmap` → `-fs.disableMmap=true`). The traces tier defaults to
-`fs.disableMmap: "true"` — the remedy the VictoriaTraces binary names
-in its own "cannot mmap" panic, on a node whose filesystems cannot back
-the mmap of the trace index files.
+(`fs.disableMmap` → `-fs.disableMmap=true`). The logs and traces tiers
+default to `fs.disableMmap: "true"` — the remedy the binary names in its
+own "cannot mmap" panic, on a node whose filesystems cannot back the
+mmap of the index files. The metrics tier carries no mmap default.
 
 ## Data layer
 

@@ -54,6 +54,7 @@ from .contract import (
     OkfConceptProvenance,
     OperationBudget,
     OperationName,
+    run_within_deadline,
     OutcomeCode,
     SearchHit,
     SearchKnowledgeInput,
@@ -141,10 +142,13 @@ class SearchKnowledgeCapability:
             # resolution — a malformed name and an unauthorized one are
             # indistinguishable from the caller's side.
             validate_graph_name(graph_name, operation=OperationName.SEARCH_KNOWLEDGE)
+        # The deadline rides the contract's ONE owner (run_within_deadline):
+        # the capability keeps its own carrier — the mapping to a
+        # TransientError(operation=SEARCH_KNOWLEDGE) stays at the call, the
+        # derivation of the deadline no longer exists here.
         try:
-            return await asyncio.wait_for(
-                self._run(context, request, budget, abstention_sink),
-                timeout=budget.timeout_ms / 1000.0,
+            return await run_within_deadline(
+                lambda: self._run(context, request, budget, abstention_sink), budget
             )
         except TimeoutError as e:
             raise TransientError(

@@ -963,7 +963,30 @@ expect_fail "the agent tier with a second replica" \
   "agent.server.replicas must stay 1" \
   $(valid_flags) --set agent.enabled=true --set agent.server.replicas=2
 
-# 35. The documented valid configuration must still render: a guard that
+# 35. The Victoria extraArgs guards (genieai-common.victoriaExtraArgs,
+#     shared by the VLSingle / VMSingle / VTSingle templates): the range
+#     would stringify any scalar soup into a flag the binary does not
+#     know and the pod crashloops on it. Three inputs, three named
+#     render failures.
+#     a) the escape hatch spelled through --set without escaping the
+#        dot: helm merges `fs.disableMmap=false` as a NESTED MAP and the
+#        range would render `-fs=map[disableMmap:false]`;
+expect_fail "a nested-map extraArgs value (the unescaped --set trap)" \
+  "must be a scalar: a nested map or list renders a bogus flag" \
+  $(valid_flags) --set 'observability.logs.extraArgs.fs.disableMmap=false'
+#     b) clearing the knob with `={}` lands as {"0": ""} — a range over
+#        it would render `-0=`;
+expect_fail "an extraArgs cleared through --set {}" \
+  "must be a map of flag name to string value" \
+  $(valid_flags) --set 'observability.logs.extraArgs={}'
+#     c) an empty string value renders `-flag=`, which names no flag
+#        (through the logs tier: enabled by default, so this fixture —
+#        which turns no tier on — still reaches the template).
+expect_fail "an empty extraArgs value" \
+  "is empty: every flag renders as -<key>=<value>" \
+  $(valid_flags) --set 'observability.logs.extraArgs.x='
+
+# 36. The documented valid configuration must still render: a guard that
 #     rejects a good deployment is a defect too.
 expect_ok "the documented values render" $(valid_flags)
 if [ "${fails}" -ne 0 ]; then

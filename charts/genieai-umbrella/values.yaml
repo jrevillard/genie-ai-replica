@@ -123,14 +123,26 @@ observability:
     # onto the VLSingle CR as spec.extraArgs. The operator renders each
     # key as "-<key>=<value>", so the key carries the flag name WITHOUT
     # its leading dash (e.g. fs.disableMmap → "-fs.disableMmap=true").
-    extraArgs: {}
+    #
+    # The logs tier defaults to the binary's own mmap remedy
+    # (fs.disableMmap → "-fs.disableMmap=true"): on a node whose
+    # filesystems cannot back the mmap of the index files, the binary
+    # crashloops in a restart loop that no StorageClass choice fixes, and
+    # the flag is the remedy the binary itself names in that panic. The
+    # trade-off is a read-path one (pread() instead of mmap()), never a
+    # correctness one — a venue whose storage CAN mmap and measures the
+    # difference may flip it back with fs.disableMmap: "false".
+    extraArgs:
+      fs.disableMmap: "true"
   metrics:
     enabled: false
     # VMSingle retention period.
     retentionPeriod: "30d"
     storageSize: 20Gi
     storageClassName: ""      # "" = inherit pluggable.storageClassName ("" itself = cluster default)
-    # Same contract as logs.extraArgs above (rendered onto the VMSingle CR).
+    # Same contract as logs.extraArgs above (a map of flags rendered onto
+    # the VMSingle CR as "-key=value"). No mmap default here: no venue has
+    # shown VictoriaMetrics' index failing to mmap.
     extraArgs: {}
   traces:
     enabled: false
@@ -138,19 +150,11 @@ observability:
     retentionPeriod: "30d"
     storageSize: 20Gi
     storageClassName: ""      # "" = inherit pluggable.storageClassName ("" itself = cluster default)
-    # Same contract as logs.extraArgs above (rendered onto the VTSingle CR).
-    #
-    # The traces tier DEFAULTS to the binary's own mmap remedy
-    # (fs.disableMmap → "-fs.disableMmap=true"): on a node whose
-    # filesystems cannot back the mmap of the trace index files
-    # (live-verified on a venue where BOTH the tmpfs-backed and the
-    # disk-backed StorageClasses failed with "cannot mmap ... no such
-    # device", with max_map_count nowhere near its limit), VictoriaTraces
-    # crashloops in a restart loop that no StorageClass choice fixes, and
-    # the flag is the remedy the binary itself names in that panic. The
-    # trade-off is a read-path one (pread() instead of mmap()), never a
-    # correctness one — a venue whose storage CAN mmap and measures the
-    # difference may flip it back with fs.disableMmap: "false".
+    # Same contract as logs.extraArgs above (a map of flags rendered onto
+    # the VTSingle CR as "-key=value"), and the same fs.disableMmap
+    # default — live-verified on a venue where BOTH the tmpfs-backed and
+    # the disk-backed StorageClasses failed with "cannot mmap ... no such
+    # device" (with max_map_count nowhere near its limit).
     extraArgs:
       fs.disableMmap: "true"
   grafana:

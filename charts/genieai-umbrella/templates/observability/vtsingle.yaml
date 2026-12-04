@@ -44,15 +44,13 @@ spec:
     resources:
       requests:
         storage: {{ $obsTraces.storageSize | quote }}
-  {{- /* Extra command-line arguments for the VictoriaTraces binary. The
-  operator renders each key as "-<key>=<value>", so the key carries the
-  flag name WITHOUT its leading dash. Why this tier's default is
-  fs.disableMmap: observability.traces.extraArgs in values.yaml. */ -}}
+  {{- /* Extra command-line arguments for the VictoriaTraces binary,
+  through the shared victoriaExtraArgs helper (one mapping, quoted
+  names and values, the stringify guards) — see genieai-common. Why
+  this tier's default is fs.disableMmap:
+  observability.traces.extraArgs in values.yaml. */ -}}
   {{- with ($obsTraces.extraArgs | default dict) }}
-  extraArgs:
-    {{- range $arg, $value := . }}
-    {{ $arg | quote }}: {{ $value | quote }}
-    {{- end }}
+  {{- include "genieai-common.victoriaExtraArgs" (dict "args" . "path" "observability.traces.extraArgs") | nindent 2 }}
   {{- end }}
   replicaCount: 1
 {{- end }}

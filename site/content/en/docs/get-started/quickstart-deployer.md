@@ -42,7 +42,7 @@ to [Docker Swarm Setup](/docs/deploy/docker-swarm-setup/).
   service runs on this host.
 - **Hugging Face Hub token** (`HUGGING_FACE_HUB_TOKEN`) — required for any
   profile that pulls AI models (`opea`, `gpu-models`).
-- **Outbound HTTPS** to `huggingface.co` and `registry.opensource.unicc.org`
+- **Outbound HTTPS** to `huggingface.co` and `registry.gitlab.com/international-telecommunications-union/genie-ai`
   (image registry) on first run.
 
 {{< callout type="info" >}}
@@ -64,7 +64,7 @@ ls env                      # the env template exists at the repo root
 ## Step 1 — Clone and create `.env`
 
 ```bash
-git clone https://opensource.unicc.org/un/itu/genie-ai.git
+git clone https://gitlab.com/international-telecommunications-union/genie-ai.git
 cd genie-ai
 cp env .env                   # never commit .env — it is gitignored
 $EDITOR .env

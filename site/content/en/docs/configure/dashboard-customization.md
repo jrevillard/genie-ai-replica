@@ -11,7 +11,7 @@ last_reviewed: 2026-09-20
 ## Overview
 
 The GENIE.AI admin dashboard is a single-file Vue 3 component,
-[`AdminDashboard.vue`](https://opensource.unicc.org/un/itu/genie-ai/-/blob/main/components/gov-chat-frontend/src/components/AdminDashboard.vue)
+[`AdminDashboard.vue`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-frontend/src/components/AdminDashboard.vue)
 (4465 lines, Options API) that renders a left sidebar, four stat tiles, and a
 tabbed content area. The eight tabs cover everything an operator needs to run
 the platform: **System Health**, **Knowledge Hierarchy**, **Document

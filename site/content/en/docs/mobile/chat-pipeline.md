@@ -42,7 +42,7 @@ For full request/response shapes and error codes, see [API Contracts (backend)](
 |-------------|-------------------|---------|---------------------------|
 | `SseChunkEvent` | `chunk` | `content: string` | Incremental LLM token — drives the typewriter animation |
 | `SseMetadataEvent` | `metadata` | `sourceDocuments: [...], confidenceScore: number, isGrounded: bool, responseTime?: number` | After retrieval completes — drives the Related Documents sidebar |
-| `SseTranslationEvent` | `translation` | `content: string` | Streaming translation replaces the partial stream mid-flow ([issue #829](https://opensource.unicc.org/un/itu/genie-ai/-/issues/829)) |
+| `SseTranslationEvent` | `translation` | `content: string` | Streaming translation replaces the partial stream mid-flow ([issue #829](https://gitlab.com/international-telecommunications-union/genie-ai/-/issues/829)) |
 | `SseDoneEvent` | `done` | `queryId: string` | Stream complete — finalises the message bubble and the related-documents sidebar |
 | `SseErrorEvent` | `error` | `message: string` | Backend stream-level error — surfaces a retry banner |
 
@@ -228,7 +228,7 @@ Notifications (UI toasts), Theme (light / dark / system), Language, Reset data, 
 | Symptom | Likely cause | First check |
 |---------|--------------|-------------|
 | Stream never emits a `chunk` event | Backend OPEA pipeline stalled | Trace via VictoriaTraces — see [Operations — Tracing](/docs/operate/tracing-howto/) |
-| `translation` event corrupts markdown | Old non-AST translation logic | Confirm the backend has the streaming-translation fix ([issue #829](https://opensource.unicc.org/un/itu/genie-ai/-/issues/829)); check `routes/query-routes.js` for the `STREAMING_TRANSLATION_ENABLED` branch |
+| `translation` event corrupts markdown | Old non-AST translation logic | Confirm the backend has the streaming-translation fix ([issue #829](https://gitlab.com/international-telecommunications-union/genie-ai/-/issues/829)); check `routes/query-routes.js` for the `STREAMING_TRANSLATION_ENABLED` branch |
 | Feedback POST returns 404 | Backend cleared the in-memory query before the user submitted | Increase backend retention or submit feedback sooner after the message lands |
 | PDF export fails on web | `web_file_utils.dart` blocked by browser download permissions | Use a non-incognito tab; allow downloads for the app origin |
 | Quick Help buttons missing | `assets/config/genie-ai-config.json` failed to load | Check `GenieAIConfig` logs for the parse error |

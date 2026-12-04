@@ -40,7 +40,7 @@ or identifiable natural person*:
 | `LOCATION` | Location data | spaCy NER |
 | `EMAIL_ADDRESS` | Online identifier | deterministic |
 | `IP_ADDRESS` | Online identifier (Recital 30; CJEU *Breyer*) | deterministic |
-| `URL` | Online identifier (Recital 30) | profile paths, user pages; added for [#2247](https://opensource.unicc.org/un/itu/genie-ai/-/issues/2247) |
+| `URL` | Online identifier (Recital 30) | profile paths, user pages; added for [#2247](https://gitlab.com/international-telecommunications-union/genie-ai/-/issues/2247) |
 | `PHONE_NUMBER` | Identification number | deterministic |
 | `CREDIT_CARD`, `IBAN_CODE` | Identification number (financial) | deterministic |
 | `DATE_TIME` | Identification data | birth dates and other dates; the scanner flags the date, the reviewer judges whether it identifies someone |
@@ -84,7 +84,7 @@ recorded before this pinning existed suppresses nothing and must be re-made
 once; this is deliberate (the same rule that made the legacy
 repo-wide marker inert): a record that cannot prove what it reviewed must not
 mask findings forever. See issue
-[#2245](https://opensource.unicc.org/un/itu/genie-ai/-/issues/2245).
+[#2245](https://gitlab.com/international-telecommunications-union/genie-ai/-/issues/2245).
 
 ## What no regex can adjudicate
 

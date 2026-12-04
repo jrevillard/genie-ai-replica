@@ -131,7 +131,7 @@ can run the orchestrators locally and point them at a remote GPU node (see
 ## Step 1: Clone the repository
 
 ```bash
-git clone https://opensource.unicc.org/un/itu/genie-ai.git
+git clone https://gitlab.com/international-telecommunications-union/genie-ai.git
 cd genie-ai
 ```
 

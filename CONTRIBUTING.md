@@ -121,8 +121,8 @@ If you're participating in the **GenAI for Good Challenge**, please note:
 
 ## 💬 Community and Communication
 
-- **GitLab Repository**: https://opensource.unicc.org/un/itu/genie-ai/
-- **Issue Tracker**: https://opensource.unicc.org/un/itu/genie-ai/-/issues
+- **GitLab Repository**: https://gitlab.com/international-telecommunications-union/genie-ai/
+- **Issue Tracker**: https://gitlab.com/international-telecommunications-union/genie-ai/-/issues
 - **Challenge Website**: https://ieeeht.org/get-involved/funding-opportunities/genai-for-good/
 
 For questions about contributions, please open an issue in the GitLab repository or contact the GENIE.AI Project Team. 

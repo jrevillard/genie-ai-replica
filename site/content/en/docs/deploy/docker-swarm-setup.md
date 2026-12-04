@@ -37,7 +37,7 @@ root. All services deploy via `docker stack deploy`.
   gossip), UDP **4789** (overlay network VXLAN). Open these between every
   pair of nodes in the cluster.
 - **Registry credentials** — every node must authenticate to the GitLab
-  Container Registry (`docker login registry.opensource.unicc.org/un/itu/genie-ai`)
+  Container Registry (`docker login registry.gitlab.com/international-telecommunications-union/genie-ai`)
   before `docker stack deploy` can pull images
 
 For full system context, see
@@ -156,13 +156,13 @@ docker node update --label-add gpu=true $(hostname)
 ## Step 3: Configure registry authentication
 
 GENIE.AI images are **pre-built by CI** and published to the GitLab Container
-Registry (`registry.opensource.unicc.org/un/itu/genie-ai`). `docker stack
+Registry (`registry.gitlab.com/international-telecommunications-union/genie-ai`). `docker stack
 deploy` pulls them automatically — no local build or push required.
 
 On every Swarm node that will pull images:
 
 ```bash
-docker login registry.opensource.unicc.org/un/itu/genie-ai
+docker login registry.gitlab.com/international-telecommunications-union/genie-ai
 ```
 
 Ansible handles this automatically across nodes; for manual deployments, run
@@ -223,7 +223,7 @@ automatically.
 ### 5a. Verify image availability
 
 ```bash
-docker pull registry.opensource.unicc.org/un/itu/genie-ai/genie-ai-frontend:main
+docker pull registry.gitlab.com/international-telecommunications-union/genie-ai/genie-ai-frontend:main
 ```
 
 Replace `main` with your target `GENIE_AI_IMAGE_TAG` value.
@@ -234,7 +234,7 @@ Image references use a two-variable pattern per service, defined in `env`
 **Section 13** (Docker Swarm Multi-Node):
 
 ```
-GENIE_AI_<NAME>_IMAGE=registry.opensource.unicc.org/un/itu/genie-ai/genie-ai-<name>
+GENIE_AI_<NAME>_IMAGE=registry.gitlab.com/international-telecommunications-union/genie-ai/genie-ai-<name>
 GENIE_AI_<NAME>_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-latest}}
 ```
 
@@ -624,7 +624,7 @@ docker node update --label-add gpu=true $(hostname)
 docker node update --label-add genieai=true $(hostname)
 
 # Authenticate to GitLab Container Registry
-docker login registry.opensource.unicc.org/un/itu/genie-ai
+docker login registry.gitlab.com/international-telecommunications-union/genie-ai
 
 # Configure .env
 cp env .env
@@ -653,7 +653,7 @@ docker node update --label-add gpu=true $(hostname)
 docker node update --label-add genieai=true $(hostname)
 
 # 2. Authenticate to GitLab Container Registry
-docker login registry.opensource.unicc.org/un/itu/genie-ai
+docker login registry.gitlab.com/international-telecommunications-union/genie-ai
 
 # 3. Configure environment
 cp env .env

@@ -94,9 +94,9 @@ Backend routes are organized by domain:
 
 ### GitLab & glab
 *~1,500 tokens/session saved*
-- GitLab self-hosted: host `opensource.unicc.org`, project `un/itu/genie-ai` (numeric id `90`), remote `opensource.unicc.org:un/itu/genie-ai.git`.
+- GitLab.com (source of truth since 2026-12-04): host `gitlab.com`, project `international-telecommunications-union/genie-ai` (numeric id `89865120`), remote `git@gitlab.com:international-telecommunications-union/genie-ai.git`. UNICC mirror target: `un/itu/genie-ai`, id `90`.
 - Prefer `glab api "projects/:id/<endpoint>"` — the `:id` placeholder auto-resolves and avoids the 2-vs-90 id confusion and `--output=json | python3` KeyErrors that `glab mr view --output=json` produces.
-- glab CLI subcommands (`mr`, `ci`) often fail auth — prefix with `GITLAB_HOST=opensource.unicc.org`. `glab api` with `:id` works without the prefix.
+- glab CLI subcommands (`mr`, `ci`) often fail auth — prefix with `GITLAB_HOST=gitlab.com`. `glab api` with `:id` works without the prefix.
 
 ### Deployment Hosts (SSH)
 *~1,500 tokens/session saved*

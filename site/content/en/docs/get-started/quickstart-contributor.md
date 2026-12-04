@@ -16,9 +16,9 @@ passes CI on a one-line change, and assigned it to a maintainer**.
 ## Prerequisites
 
 - A **GitLab account** (sign up at
-  [opensource.unicc.org](https://opensource.unicc.org)).
+  [gitlab.com](https://gitlab.com)).
 - **git 2.40+** locally.
-- **glab CLI** authenticated (`glab auth login --hostname opensource.unicc.org`).
+- **glab CLI** authenticated (`glab auth login --hostname gitlab.com`).
 - The repository cloned (see the deployer quickstart, step 1).
 
 {{< callout type="tip" >}}
@@ -36,15 +36,15 @@ If you don't already have a fork:
 ```bash
 glab repo fork un/itu/genie-ai --remote
 git remote -v
-# origin  git@opensource.unicc.org:<you>/genie-ai.git
-# upstream    opensource.unicc.org:un/itu/genie-ai.git (fetch)
+# origin  git@gitlab.com:<you>/genie-ai.git
+# upstream    gitlab.com:international-telecommunications-union/genie-ai.git (fetch)
 ```
 
 `upstream` is configured by `--remote`. If you forked via the web UI, add it
 manually:
 
 ```bash
-git remote add upstream https://opensource.unicc.org/un/itu/genie-ai.git
+git remote add upstream https://gitlab.com/international-telecommunications-union/genie-ai.git
 ```
 
 ## Step 2 — Create a feature branch and a tiny change
@@ -64,7 +64,7 @@ git commit -m "docs: fix typo in <page>"
 git push -u origin docs/<your-handle>/one-typo-fix
 ```
 
-**Verify** — the push succeeds and the URL `https://opensource.unicc.org/<you>/genie-ai/-/tree/docs/<your-handle>/one-typo-fix`
+**Verify** — the push succeeds and the URL `https://gitlab.com/<you>/genie-ai/-/tree/docs/<your-handle>/one-typo-fix`
 shows your change.
 
 ## Step 3 — Open the MR and watch CI
@@ -98,7 +98,7 @@ formatting nit (Prettier / Ruff).
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| `glab mr create` asks for an SSH password | glab not authenticated | `glab auth login --hostname opensource.unicc.org` |
+| `glab mr create` asks for an SSH password | glab not authenticated | `glab auth login --hostname gitlab.com` |
 | CI fails on `lint` | Prettier / Ruff found a style nit | `npm run format && npm run format:py` then re-push |
 | CI fails on `verify:overlay-locks:retriever` or `verify:overlay-locks:reranker` | `genie-ai-overlay/{retriever,reranker}/requirements-cpu.txt` out of date | Run `make lock-retriever` or `make lock-reranker`, commit the updated `requirements-cpu.txt`, and re-push. See [Contribute → Dev workflow](/docs/contribute/dev-workflow/#dependencies) |
 | MR shows `Draft` | Template didn't auto-fill | Add the **What & why** + **How to test** sections manually |

@@ -116,7 +116,7 @@ npm test            # every required env var is documented in the site
   query VictoriaTraces via Grafana. See
   [Operations → Tracing](/docs/operate/tracing-howto/).
 - **Inspect a per-chunk ingestion log** → the `ingestion_log` collection in
-  ArangoDB. See [Debugging with Tracing & Logs](https://opensource.unicc.org/un/itu/genie-ai/-/blob/main/.claude/rules/DEBUGGING-TRACING.md).
+  ArangoDB. See [Debugging with Tracing & Logs](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/.claude/rules/DEBUGGING-TRACING.md).
 - **Reset the dependency stack** → `docker compose down -v && docker compose up -d`.
 
 ## Dependencies

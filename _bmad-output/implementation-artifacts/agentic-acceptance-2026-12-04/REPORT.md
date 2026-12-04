@@ -257,6 +257,71 @@ operator's reconcile could hand the flag to the pod.
 | the `agent-pause-secret` Secret | the pause mints an unsigned continuation without it | delete |
 | the observability tier (if enabled) | the telemetry row | restore the overlay's `observability` block |
 
+## 6b. The GPU-return re-measurement (passes 2 and 3, same day)
+
+The GPU node returned in the afternoon and both blocked passes were measured
+(the battery: `scripts/acceptance/`, in-repo since this update). The corpus
+stayed the controlled constant — the census after both passes: **13 Ingested /
+8 Ingestion Error / 1 Pending**, unchanged.
+
+| measure | pass 2 (pydantic-ai) | pass 3 (deep-agents) |
+|---|---|---|
+| row 4 EN — status / ttfb / total / frames | 200 / 5.7 s / 46.3 s / 17 | 200 / 19.0 s / 42.8 s / 10 |
+| row 4 grounding | the answer cites the corpus by `file_id` | the answer cites the corpus |
+| row 5 FR — status / total / frames | 200 / 32.8 s / 11 | 200 / 21.3 s / 10 |
+| row 5 language | **French** | **French** |
+| row 6 approval / pause | pause frame + pauseId + done | pause frame + pauseId + done |
+| row 11 burst of 3 | 2 × 429 (`Retry-After: 1`) + 1 × 200 | 2 × 429 (`Retry-After: 1`) + 1 × 200 |
+
+Two probe defects were found and fixed during this pass — both are probe
+bugs, neither is a product defect, and both are now contracts in
+`scripts/acceptance/README.md`:
+
+1. **the request language travels at `context.language`** — the probe sent
+   `language` at the body's top level; the backend reads
+   `normalizeRequestedLanguage(queryData?.context?.language)` and resolved
+   NO target language, so the FR rows streamed English with status 200. The
+   GPU translation legs were healthy the whole time (the agent service's own
+   logs show the question-translation calls returning 200; the direct
+   endpoint probe `/translation/v1/chat/completions` translates correctly).
+   An earlier finding in this report said "the `/translation` route is gone
+   from the GPU gateway" — that claim was WRONG: probing the route ROOT
+   returns a FastAPI 404 even when the vLLM translation server behind it is
+   healthy; the real paths (`/translation/v1/models`,
+   `/translation/v1/chat/completions`) answer 200.
+2. **the probes write their own report** — pointing the shell's stdout
+   redirect at the report path put two writers on one inode (the `print` and
+   the `json.dump`, different offsets) and appended a trailing fragment the
+   JSON reader refuses. The rows' DATA was never affected; only the summary
+   lines printed FAILED. The redirects now target `.log` files.
+
+### The venue incidents of the re-measurement window (none are product defects)
+
+- **the envoy edge answered 404 on everything for ~2 h.** The envoy-gateway
+  CP was SIGTERM'd at 13:18 (the same window as the GPU outage); its
+  replacement pod ran half-wedged — the reconciler logged "reconciled
+  gateways successfully" while its gRPC servers refused connections on
+  18000/9443 from inside the cluster, so no xDS ever reached the proxy,
+  which served `route_not_found` for every host. Remediation: restart the
+  CP + the proxy deployment; the fresh proxy dialed the healthy CP and
+  received full config (verified via the admin 19000 `config_dump`:
+  listeners active, clusters active). The campaign never exercises the edge
+  (the probes go direct to the backend), which is why the outage stayed
+  invisible for two hours — the live-validation set is the only edge check.
+- **the edge hostname on this venue is `genieai-forge.local`**, not the
+  `genieai.local` the live-validation doc names (that is the LAPTOP
+  overlay's). Curl through the edge must carry the hostname in the URL (SNI)
+  AND the Host header: `curl -sk --resolve genieai-forge.local:4443:127.0.0.1
+  https://genieai-forge.local:4443/...`.
+- **the harness rotation moved to the deployment level.** Patching the HR
+  for the deep-agents tag triggered a re-render and the source chart at
+  `3f47d8d8` failed its post-render with the duplicate-`extraArgs` error §4
+  already documents (the venue's values carry `observability.logs.extraArgs`
+  for the mmap remedy, which arms both template blocks). The HR is suspended;
+  the rotation mutates the Deployment directly and holds because the failing
+  controller never writes deployments. When chart 0.2.200 lands and the HR
+  reconciles, the overlay owns the tags again.
+
 ## 6. The cleanup contract
 
 1. revert the HelmRelease patch (backup: `/tmp/hr-genieai-backup.yaml`)

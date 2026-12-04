@@ -215,5 +215,5 @@ record; the completion tally reports the batches that failed.
   for the waits this page sizes.
 - [Environment variables](/docs/reference/env-vars/) — the full variable
   reference.
-- [Import capacity — sizing for a host](https://opensource.unicc.org/un/itu/genie-ai/-/blob/main/.claude/rules/ENVIRONMENT.md#import-capacity--sizing-for-a-host)
+- [Import capacity — sizing for a host](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/.claude/rules/ENVIRONMENT.md#import-capacity--sizing-for-a-host)
   — the companion table for the import and drain lanes.

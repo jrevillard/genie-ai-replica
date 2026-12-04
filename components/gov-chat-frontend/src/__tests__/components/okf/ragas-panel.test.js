@@ -2246,3 +2246,209 @@ describe('RagasPanel context carrier selection (#2201)', () => {
     expect(hint.text()).toContain('2');
   });
 });
+
+describe('RagasPanel — every action carries its tip (David, 2026-12-02)', () => {
+  test('the primary actions row carries tips for Run / Export / Add question', async () => {
+    const { mount } = require('@vue/test-utils');
+    const RagasPanel = (await import('@/components/okf/editor/RagasPanel.vue')).default;
+    const w = mount(RagasPanel, {
+      global: {
+        mocks: {
+          $i18n: { t: (k) => k, locale: 'en' },
+          $store: { dispatch: jest.fn().mockResolvedValue([]), state: {}, getters: {} }
+        },
+        stubs: {
+          DsButton: {
+            props: ['variant', 'small', 'disabled', 'tag'],
+            template: '<button :disabled="disabled"><slot /></button>'
+          },
+          DsPill: { props: ['variant'], template: '<span class="pill"><slot /></span>' },
+          DsSpinner: { props: ['size'], template: '<span class="spinner" />' },
+          DsProgress: { props: ['value', 'indeterminate'], template: '<span class="progress" />' },
+          DsStatusTag: { props: ['variant', 'small'], template: '<span class="status-tag"><slot /></span>' },
+          DsSelect: { props: ['modelValue', 'options'], template: '<select />' },
+          DsInput: { props: ['modelValue', 'type'], template: '<input />' },
+          DsCombobox: { props: ['modelValue'], template: '<input />' },
+          DsDialog: { props: ['visible'], template: '<div v-if="visible"><slot /></div>' },
+          DsInfoTip: {
+            props: ['text', 'label'],
+            template: '<span class="ds-infotip"><span class="ds-infotip__text">{{ text }}</span></span>'
+          },
+          teleport: true
+        }
+      }
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    // the benchmark actions row lives inside the v-if="suite" section — load
+    // a minimal suite into state so the row renders
+    await w.setData({ suite: { suite_key: 'bench-1', payload: {} } });
+    await new Promise((r) => setTimeout(r, 0));
+    // the panel has TWO .okf-ragas__actions rows (generate / run) — target
+    // the row that carries the benchmark actions
+    const rows = w.findAll('.okf-ragas__actions');
+    expect(rows.length).toBeGreaterThanOrEqual(1);
+    const actions = rows.find((r) => r.text().includes('Run benchmark'));
+    expect(actions).toBeTruthy();
+    expect(actions.findAll('.ds-infotip').length).toBeGreaterThanOrEqual(3);
+    expect(actions.text()).toContain('recorded in History'); // the Run tip
+    w.unmount();
+  });
+});
+
+describe('tips hide/show with their controls (David, 2026-12-03 — the stop tips strayed)', () => {
+  it('idle + canEdit: the actionable tips render, the stop tips do not', async () => {
+    const w2 = mount(RagasPanel, {
+      props: { repo: { repo_id: 'me', name: 'Agri' }, readOnly: false },
+      global: {
+        mocks: { $store: fakeStore() },
+        stubs: {
+          DsButton: { template: '<button><slot /></button>' },
+          DsPill: { props: ['variant'], template: '<span class="pill"><slot /></span>' },
+          DsSpinner: true,
+          DsProgress: true,
+          DsDialog: { props: ['visible'], template: '<div v-if="visible"><slot /></div>' },
+          apexchart: { props: ['options', 'series', 'type', 'height'], template: '<div />' },
+          DsInfoTip: { props: ['text'], template: '<span class="tipvis">{{ text }}</span>' }
+        }
+      }
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    await w2.vm.$nextTick();
+    await w2.vm.$nextTick();
+    const text = w2.text();
+    expect(text).toContain('grounded in the carrier'); // tipGenerate
+    expect(text).toContain('recorded in History'); // tipRun
+    expect(text).toContain('Adds your own benchmark question'); // tipAddQuestion
+    expect(text).toContain('Downloads the suite'); // tipExportSuite (always-rendered button)
+    expect(text).not.toContain('Stops the generation'); // tipCancelGenerate — button hidden
+    expect(text).not.toContain('Stops the running benchmark'); // tipCancelRun — button hidden
+    await w2.unmount();
+  });
+
+  it('readOnly: the curated-only tips vanish with their buttons; the export tips stay', async () => {
+    const w = mount(RagasPanel, {
+      props: { repo: { repo_id: 'me', name: 'Agri' }, readOnly: true },
+      global: {
+        mocks: { $store: fakeStore() },
+        stubs: {
+          DsButton: { template: '<button><slot /></button>' },
+          DsPill: { props: ['variant'], template: '<span class="pill"><slot /></span>' },
+          DsSpinner: true,
+          DsProgress: true,
+          DsDialog: { props: ['visible'], template: '<div v-if="visible"><slot /></div>' },
+          apexchart: { props: ['options', 'series', 'type', 'height'], template: '<div />' },
+          DsInfoTip: { props: ['text'], template: '<span class="tipvis">{{ text }}</span>' }
+        }
+      }
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    await w.vm.$nextTick();
+    await w.vm.$nextTick();
+    const text = w.text();
+    expect(text).not.toContain('grounded in the carrier'); // tipGenerate
+    expect(text).not.toContain('Loads a suite exported elsewhere'); // tipImportSuite
+    expect(text).not.toContain('recorded in History'); // tipRun
+    expect(text).not.toContain('Adds your own benchmark question'); // tipAddQuestion
+    expect(text).not.toContain('ONE judge call over the failing questions'); // tipExplain
+    expect(text).toContain('Downloads the suite'); // tipExportSuite — button unconditional
+    expect(text).toContain('printable report'); // tipPdf — button unconditional
+    expect(text).toContain('one row per question'); // tipExportResults — button unconditional
+    await w.unmount();
+  });
+
+  it('generating: the cancel tip shows exactly while the Cancel button does', async () => {
+    const w = mount(RagasPanel, {
+      props: { repo: { repo_id: 'me', name: 'Agri' }, readOnly: false },
+      global: {
+        mocks: { $store: fakeStore() },
+        stubs: {
+          DsButton: { template: '<button><slot /></button>' },
+          DsPill: { props: ['variant'], template: '<span class="pill"><slot /></span>' },
+          DsSpinner: true,
+          DsProgress: true,
+          DsDialog: { props: ['visible'], template: '<div v-if="visible"><slot /></div>' },
+          apexchart: { props: ['options', 'series', 'type', 'height'], template: '<div />' },
+          DsInfoTip: { props: ['text'], template: '<span class="tipvis">{{ text }}</span>' }
+        }
+      }
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    await w.vm.$nextTick();
+    expect(w.text()).not.toContain('Stops the generation');
+    w.vm.generateBusy = true;
+    w.vm.generatingKey = 'gen-1';
+    await w.vm.$nextTick();
+    expect(w.text()).toContain('Stops the generation');
+    await w.unmount();
+  });
+
+  it('running: the cancel-run tip shows exactly while the Cancel run button does', async () => {
+    const w = mount(RagasPanel, {
+      props: { repo: { repo_id: 'me', name: 'Agri' }, readOnly: false },
+      global: {
+        mocks: { $store: fakeStore() },
+        stubs: {
+          DsButton: { template: '<button><slot /></button>' },
+          DsPill: { props: ['variant'], template: '<span class="pill"><slot /></span>' },
+          DsSpinner: true,
+          DsProgress: true,
+          DsDialog: { props: ['visible'], template: '<div v-if="visible"><slot /></div>' },
+          apexchart: { props: ['options', 'series', 'type', 'height'], template: '<div />' },
+          DsInfoTip: { props: ['text'], template: '<span class="tipvis">{{ text }}</span>' }
+        }
+      }
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    await w.vm.$nextTick();
+    await w.vm.$nextTick();
+    expect(w.text()).not.toContain('Stops the running benchmark');
+    w.vm.runBusy = true;
+    w.vm.runningRunKey = 'run-1';
+    await w.vm.$nextTick();
+    expect(w.text()).toContain('Stops the running benchmark');
+    await w.unmount();
+  });
+});
+
+describe('#2322 — the template download (RAGAS tab)', () => {
+  let oldCreate;
+  let oldRevoke;
+  beforeAll(() => {
+    oldCreate = URL.createObjectURL;
+    oldRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = jest.fn(() => 'blob:test');
+    URL.revokeObjectURL = jest.fn();
+    HTMLAnchorElement.prototype.click = jest.fn();
+  });
+  afterAll(() => {
+    URL.createObjectURL = oldCreate;
+    URL.revokeObjectURL = oldRevoke;
+  });
+
+  function templateButton(w) {
+    return w.findAll('button').find((b) => b.text().includes('Download template'));
+  }
+
+  it('renders the template control beside Export suite, with its tip, in readOnly too', async () => {
+    const w = mountPanel({ readOnly: true });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(templateButton(w)).toBeTruthy();
+    expect(w.findAll('button').some((b) => b.text().includes('Export suite'))).toBe(true);
+    // tips follow buttons (2026-12-03): the template tip carries the control
+    const tips = w.findAllComponents({ name: 'DsInfoTip' }).map((t) => String(t.props('text') || ''));
+    expect(tips.some((t) => t.includes('template'))).toBe(true);
+  });
+
+  it('clicking it dispatches okf/ragasDownloadTemplate and downloads suite-template.xlsx', async () => {
+    const w = mountPanel();
+    await new Promise((r) => setTimeout(r, 0));
+    dispatch.mockImplementationOnce(async (action, payload) => {
+      expect(action).toBe('okf/ragasDownloadTemplate');
+      expect(payload).toEqual({ repoId: 'me' });
+      return { ok: true, data: new Uint8Array([1, 2, 3]) };
+    });
+    await templateButton(w).trigger('click');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(URL.createObjectURL).toHaveBeenCalled();
+  });
+});

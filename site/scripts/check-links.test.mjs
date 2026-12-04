@@ -176,7 +176,7 @@ test('accepts a link to the project on the self-hosted GitLab', () => {
   const root = fixture();
   writeFileSync(
     join(root, 'docs/operate/page.md'),
-    '---\ntitle: "Page"\n---\n\n# Page\n\n[src](https://opensource.unicc.org/un/itu/genie-ai/-/blob/main/x.js)\n'
+    '---\ntitle: "Page"\n---\n\n# Page\n\n[src](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/x.js)\n'
   );
   const r = run(root);
   assert.equal(r.code, 0, r.out);

@@ -12,7 +12,7 @@ aliases:
 ---
 
 > **For backend developers and deployers.** This page explains the
-> `STREAMING_TRANSLATION_ENABLED` toggle that fixes [issue #829](https://opensource.unicc.org/un/itu/genie-ai/-/issues/829):
+> `STREAMING_TRANSLATION_ENABLED` toggle that fixes [issue #829](https://gitlab.com/international-telecommunications-union/genie-ai/-/issues/829):
 > when a user asks in Spanish, the chat must show Spanish text **as it
 > streams**, not an English stream that flips at the end. The flag is
 > off by default — turning it on requires the GPU translation service and
@@ -74,7 +74,7 @@ would have arrived.
 ## How unit boundaries are detected
 
 The boundary detector lives in
-[`components/gov-chat-backend/services/translation/stream-boundary.js`](https://opensource.unicc.org/un/itu/genie-ai/-/blob/main/components/gov-chat-backend/services/translation/stream-boundary.js).
+[`components/gov-chat-backend/services/translation/stream-boundary.js`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/services/translation/stream-boundary.js).
 It picks the **latest** of these boundaries in the current buffer:
 
 1. **Paragraph break** (`\n\n`) — Markdown blank line; commits at the
@@ -102,7 +102,7 @@ line 30).
 
 ## How structure survives translation
 
-`translationService.translateMarkdown` ([`services/translation/`](https://opensource.unicc.org/un/itu/genie-ai/-/tree/main/components/gov-chat-backend/services/translation))
+`translationService.translateMarkdown` ([`services/translation/`](https://gitlab.com/international-telecommunications-union/genie-ai/-/tree/main/components/gov-chat-backend/services/translation))
 parses the unit as Markdown, translates **only the text leaf nodes**, and
 reassembles the AST — so structure **within** the unit (bold, lists,
 inner paragraphs) is preserved by the skeleton, never left to the model.
@@ -162,7 +162,7 @@ consumes the window in one attempt and lands on CPU after a single probe —
 the one-shot behavior, never worse.
 
 The flag is **read on every request** at
-[`query-routes.js:208`](https://opensource.unicc.org/un/itu/genie-ai/-/blob/main/components/gov-chat-backend/routes/query-routes.js#L208)
+[`query-routes.js:208`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/routes/query-routes.js#L208)
 — no service restart needed. Restart only if you also change the
 underlying model or backend.
 
@@ -170,7 +170,7 @@ underlying model or backend.
 
 The feature is **request-scoped**, not deployment-wide. It activates only
 when **all three** conditions are met
-([`query-routes.js:208-213`](https://opensource.unicc.org/un/itu/genie-ai/-/blob/main/components/gov-chat-backend/routes/query-routes.js#L208)):
+([`query-routes.js:208-213`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/routes/query-routes.js#L208)):
 
 ```javascript
 const streamingTranslationEnabled = ['1', 'true'].includes(

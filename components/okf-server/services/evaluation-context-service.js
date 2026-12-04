@@ -34,6 +34,8 @@
 const nodeCrypto = require('crypto');
 const dbService = require('../shared-lib/db-connection-service');
 const { resolveGraphSet } = require('./authz-resolver-service');
+const { deriveReadAuthz } = require('./scope-authz-service');
+const { callerMayTraverseRepo } = require('./access-control-service');
 const { servingRepos } = require('./retrieval-config-service');
 const { parseOkfScope } = require('./scope-authz-service');
 const keycloakAccess = require('./keycloak-access-service');
@@ -280,6 +282,35 @@ async function headVersionsFor(db, repoIds) {
 }
 
 /**
+ * The DECLARED repositories for a principal's authority: every repository the
+ * deployment holds that the authority names — the exact scope segments in
+ * closed mode, the whole (acl-admitted) set in open mode or for a privileged
+ * principal — regardless of serving state and ingestion state (#2274). The
+ * per-repo restriction gate applies identically to the declared set: a
+ * RESTRICTED repository is declared only to a privileged or granted
+ * principal, the same rule resolveGraphSet applies to serving rows.
+ *
+ * @param {string[]} okfScopes - the effective scopes the context resolved from
+ * @param {boolean} isSuperAdmin - the principal's derived privilege
+ * @returns {Promise<Array<{repo_id, name, domain, graph_name: null, serving: false}>>}
+ */
+async function declaredRepos(okfScopes, isSuperAdmin) {
+  const db = await dbService.getConnection();
+  const rows = await (
+    await db.query(
+      'FOR r IN okf_repositories FILTER r.deleted_at == null SORT r.name ASC ' +
+        "RETURN KEEP(r, ['repo_id', 'name', 'domain', 'version', 'acl'])"
+    )
+  ).all();
+  const { authorizedRepoIds, scopeMode } = deriveReadAuthz(okfScopes, isSuperAdmin);
+  const privileged = authorizedRepoIds === null;
+  const named = privileged || scopeMode === 'open' ? rows : rows.filter((r) => authorizedRepoIds.has(r.repo_id));
+  return named
+    .filter((r) => callerMayTraverseRepo(r, okfScopes, privileged))
+    .map((r) => ({ repo_id: r.repo_id, name: r.name, domain: r.domain || null, graph_name: null, serving: false }));
+}
+
+/**
  * RESOLVE a context's inputs into a snapshot. The authority's answer is used
  * verbatim — no recomposition.
  *
@@ -294,6 +325,17 @@ async function resolveContext(input = {}) {
     const view = await resolveGraphSet({ okfScopes: effective, isSuperAdmin });
 
     const openContext = effective.length === 0 && principalRefs.length === 0;
+    // #2274 — the DECLARED set: the repositories the authority NAMES, captured
+    // regardless of serving state and ingestion state. Heads compile from
+    // frontmatter alone and the routing suite is head arithmetic, so the
+    // pre-launch tuning loop must bind on a deployment where nothing serves
+    // yet. Serving rows win the merge (they carry the live graph name);
+    // declared-unserved rows freeze with graph_name null and serving: false —
+    // the marker the staleness gate and the narrowing read.
+    const declaredRows = await declaredRepos(effective, isSuperAdmin);
+    const declaredById = new Map(declaredRows.map((r) => [r.repo_id, r]));
+    for (const r of view.repos) declaredById.delete(r.repo_id);
+    const repos = [...view.repos, ...declaredById.values()];
     const warnings = [];
     if (unreadable.length) {
       // The principal could not be read. The resolution below is whatever the
@@ -335,7 +377,7 @@ async function resolveContext(input = {}) {
           'what you meant, the group holds no scope.'
       );
     }
-    if (!openContext && view.repos.length === 0) {
+    if (!openContext && repos.length === 0) {
       // Live 2026-11-25 (David's generate refusal): a FENCED context that
       // resolves to nothing is not a quiet zero — a suite minted for it is
       // refused at run time ("the evaluation context names none of them").
@@ -359,10 +401,10 @@ async function resolveContext(input = {}) {
     return {
       scopes: effective,
       graph_names: view.graph_names,
-      repos: view.repos,
+      repos,
       scope_mode: view.scope_mode,
       resolved_at: view.generated_at,
-      hash: repoSetHash(view.repos),
+      hash: repoSetHash(repos),
       warnings,
       open_context: openContext,
       unreadable,
@@ -839,7 +881,7 @@ async function carrierOf(contextId) {
  *
  * @param {{context: object, repos: Array}} carrier
  */
-async function assertCarrierCurrent(carrier, allowed = null) {
+async function assertCarrierCurrent(carrier, allowed = null, { isSuperAdmin = false } = {}) {
   const rows = Array.isArray(carrier.repos) ? carrier.repos : [];
   if (!rows.length) return; // nothing frozen to check
   const serving = await servingRepos();
@@ -847,7 +889,29 @@ async function assertCarrierCurrent(carrier, allowed = null) {
   const stale = [];
   for (const row of rows) {
     const liveName = live.get(row.repo_id);
-    if (!liveName) {
+    if (isSuperAdmin) {
+      // #2274 — for the superadmin the DECLARED set is measurable regardless
+      // of serving state: a repository that serves nothing has no corpus to
+      // be stale about (the head is the measurement; RAGAS skips on the
+      // empty pool). Only a RENAMED serving graph is stale — the corpus
+      // moved, and measuring it would score a corpus the context never
+      // froze.
+      if (liveName && liveName !== row.graph_name) {
+        stale.push({
+          repo_id: row.repo_id,
+          repo: row.name || row.repo_id,
+          frozen: row.graph_name || null,
+          live: liveName
+        });
+      }
+    } else if (row.serving === false) {
+      // #2274 — a row DECLARED unserved at resolve time is not stale: there
+      // is nothing for it to be stale about, and it drops out of every
+      // repo-scoped caller's measured set at the narrowing. A row WITHOUT
+      // the marker whose repository stopped serving is still a retraction —
+      // the corpus vanished, and the refusal below stands.
+      continue;
+    } else if (!liveName) {
       stale.push({
         repo_id: row.repo_id,
         repo: row.name || row.repo_id,
@@ -942,16 +1006,34 @@ async function narrowCarrier(carrier, caller = {}, authority = null) {
   // CALLER'S AUTHORITY is resolved first so the gate can WITHHOLD what is
   // outside their reach: the check still sees it, the refusal does not
   // describe it.
-  await assertCarrierCurrent(carrier, allowed);
-  const rows = (carrier.repos || []).filter((r) => allowed.has(r.repo_id));
+  // #2274 — the superadmin may see everything (the superadmin powers), so
+  // the staleness refusal never withholds a name from them.
+  await assertCarrierCurrent(carrier, isSuperAdmin ? null : allowed, { isSuperAdmin });
+  let rows;
+  if (isSuperAdmin) {
+    // #2274 — the superadmin's carrier is the context's DECLARED set: every
+    // frozen row, REGARDLESS OF SERVING STATE AND INGESTION STATE. The
+    // pre-launch tuning loop (author head → run suite → read verdict → tune
+    // → re-run) binds before any corpus lands; a repo-scoped caller's
+    // traversal rules are unchanged below.
+    rows = (carrier.repos || []).slice();
+  } else {
+    rows = (carrier.repos || []).filter((r) => allowed.has(r.repo_id));
+  }
   if (!rows.length) {
     throw new EvalContextError(
       'CARRIER_NOT_TRAVERSABLE',
-      allowed.size
-        ? `this caller may traverse ${allowed.size} serving repository(ies) and the evaluation context ` +
+      isSuperAdmin
+        ? 'the evaluation context declares no repository, so there is nothing to measure'
+        : allowed.size
+          ? `this caller may traverse ${allowed.size} serving repository(ies) and the evaluation context ` +
             'names none of them, so the run would measure nothing this caller may read'
-        : 'this caller may traverse no serving repository, so the evaluation context measures ' + 'nothing it can read',
-      403
+          : 'this caller may traverse no serving repository, so the evaluation context measures ' +
+            'nothing it can read',
+      403,
+      // #2275 — the evaluated sets travel with the refusal: the response is
+      // the pairing VERDICT the UI renders, not a bare message.
+      { allowed_serving_count: allowed.size, carrier_named_count: (carrier.repos || []).length }
     );
   }
   return {

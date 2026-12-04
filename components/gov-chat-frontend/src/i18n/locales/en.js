@@ -1658,6 +1658,24 @@ export default {
       unknownVersion: 'unknown version'
     },
     debt: {
+      tip: {
+        title:
+          'Outstanding curation debt across all repositories you can read: open conformance issues, stale concepts and unresolved PII hits — one row per repository. Read-only: clicking a row opens that repository to fix it.',
+        repoCount:
+          'How many repositories with concepts this panel aggregated — the same default-deny view of the catalog your login has.',
+        refresh: 'Re-reads the debt table from the server.',
+        col: {
+          repo: 'The repository that owes the debt, with its subject area.',
+          concepts: 'How many concepts the repository holds — the denominator for the debt numbers beside it.',
+          issues:
+            'Open conformance issues — validation findings not yet fixed. Click the number to read the actual issue list without leaving this panel.',
+          stale:
+            'Concepts whose labels are stale: the repository changed after they were last labeled, so they may not reflect its current content.',
+          pii: 'Unresolved PII hits in the repository’s content. Non-zero means personal data may still be present and needs review.',
+          state:
+            'The repository’s lifecycle state — where it sits in the curation loop (draft, in review, published, ingested, retracted).'
+        }
+      },
       title: 'Conformance debt',
       loading: 'Reading…',
       repoCount: '{n} repo(s) with concepts',
@@ -1684,6 +1702,37 @@ export default {
       }
     },
     retrieval: {
+      tip: {
+        posture:
+          'What this card shows: the retrieval posture the chat path actually runs under, read live from the server — not a saved default. Every fact here is GLOBAL: it changes how all questions are grounded, for every user.',
+        engagement:
+          'Grounding active means OKF graphs contribute to answers; Not contributing means the mode is on but nothing usable is serving. The pill reflects this login’s own view and refreshes with the card.',
+        servingCount:
+          'How many OKF graphs currently serve answers. The set refreshes from the server about every 30 seconds, so a publish or ingest can take up to a minute to appear here.',
+        refresh:
+          'Re-reads the posture from the server. Use it after a publish or ingest, or whenever the pills look out of date — the card never renders a guess.',
+        provenance:
+          'Where the posture came from and who last changed it: the read-model source, its revision number, and the timestamp and actor of the last change. A governed row means the values live in the config store, not in a default.',
+        servingList:
+          'The exact graphs answering queries for your scopes right now — repository, subject area and graph name. What this list shows is what your questions can cite.',
+        mode: 'The governance posture for every query: legacy ignores OKF graphs, okf_only answers only from them, hybrid grounds in OKF first and lets free-form context still contribute. The change is global and live within about 30 seconds.',
+        advanced:
+          'The fan-out caps of retrieval — how widely each question searches the graphs. Higher caps find more but answer slower; each field shows the range the server allows.',
+        save: 'Applies only the fields you changed, after a before→after confirmation. The change is global and takes effect within about 30 seconds — the card then re-reads the server and shows its truth, never a guess.',
+        revert: 'Discards your draft values and restores what the server last reported. Nothing is sent.',
+        audit:
+          'Who changed the global posture, when, and what moved — one trail across all admins, read from the server’s audit log.',
+        max_fanout_graphs:
+          'How many OKF graphs a single question may search at once. More graphs means broader grounding but slower answers and more load on the model services.',
+        spine_max_hops:
+          'How many relationship hops the retrieval may walk along a graph’s curated topic spine. More hops pull in more distant — and possibly less relevant — content.',
+        extracted_hop_cap:
+          'The cap on hops through extracted links — connections mined from the content rather than the curated spine. It keeps exploratory walks from fanning out without bound.',
+        candidate_cap_per_graph:
+          'The most candidate passages one graph may contribute per question. It stops a single dominant graph from crowding out the others.',
+        candidate_cap_global:
+          'The total candidate passages across all graphs per question, before reranking picks the final few. This is the main lever on answer latency.'
+      },
       title: 'Retrieval posture',
       refresh: 'Refresh',
       loading: 'Reading…',
@@ -1851,7 +1900,227 @@ export default {
       empty: 'No model configurations yet — the deployment default (env) model is in use.',
       adminOnly: 'Model configurations require the platform admin role.'
     },
+    labGuide: {
+      title: 'How the Testing Lab works',
+      intro:
+        'The Testing Lab is the pre-launch tuning loop: bind a principal, run the routing suite, read the verdict, tune the head or tags, and re-run. These chapters cover the order, the vocabulary, and what each outcome means.',
+      close: 'Close',
+      more: 'Full documentation: the Testing Lab',
+      labels: {
+        do: 'Do this',
+        dont: "Don't",
+        expect: 'What to expect'
+      },
+      chapters: {
+        workflow: {
+          title: 'The workflow order',
+          intro:
+            'The Lab exists for the tuning loop: bind, run, read, tune, re-run — before any corpus is ingested and before the deployment opens.',
+          d1: 'Bind an evaluation context first (Contexts tab) when the run must stand for a principal’s scope.',
+          d2: 'Run the head suite after every tag or head change and read the verdict fields, not just the pass rate.',
+          d3: 'Tune one thing at a time — tags, thresholds or context — so a verdict change has one cause.',
+          d4: 'Re-run the SAME suite after a change to compare like with like; the run history keeps both.',
+          x1: 'Don’t compare runs across different contexts — a cross-context run is refused or flagged as an experiment.',
+          x2: 'Don’t read a pass rate without its universe and pairing statement.',
+          x3: 'Don’t tune from the corpus column alone — it probes the ingested corpus, not the routing heads.',
+          expect:
+            'A small suite runs in seconds to a couple of minutes; the progress bar counts real queries. Re-runs of an unchanged configuration are bit-stable.'
+        },
+        context: {
+          title: 'Evaluation contexts — the frozen principal',
+          intro:
+            'An evaluation context is a FROZEN principal: a named snapshot of group memberships and scopes, resolved once and never silently re-resolved.',
+          d1: 'Compose the context in the Contexts tab from scopes and group references; the preview shows exactly what it freezes.',
+          d2: 'Bind a suite to the context it must measure — binding names the principal the run stands for.',
+          d3: 'Refresh the context when repositories publish, retract or re-publish; frozen graph names otherwise go stale and the carrier is refused.',
+          d4: 'A superadmin can bind a PRE-INGESTION context (declared repositories, zero batches) and tune heads before any corpus lands.',
+          x1: 'Don’t expect a context to follow live membership changes — it is frozen; refresh it deliberately.',
+          x2: 'Don’t lift a cross-context block casually — the experiment is recorded and is never comparable.',
+          x3: 'Don’t bind a suite to a context whose repositories the run’s caller cannot traverse.',
+          expect:
+            'Two runs are comparable when the measured set and the head versions match — the verdict fields say which.'
+        },
+        pairing: {
+          title: 'Pairing tiers and comparability',
+          intro:
+            'Every run states whether it measures what the suite was minted for: the pairing tier is ok, unbound, experiment or blocked.',
+          d1: 'Read the verdict fields first: comparable yes/no, the pairing reasons, the skipped rows and the pool coverage.',
+          d2: 'Treat comparable: false as a different measurement — the carrier grew, the pool shrank, or the serving set or head vectors drifted.',
+          d3: 'Skipped rows carry their reason and are counted — a run with skips is never comparable to one without.',
+          d4: 'A refusal (blocked) creates no run: empty carrier, pool evaporated past the floor, or the subject repository missing.',
+          x1: 'Don’t average a comparable run with a not-comparable one.',
+          x2: 'Don’t read “boundary: not measured” as “the scope held” — null means it was never measured.',
+          x3: 'Don’t refresh the context mid-comparison; the refresh moves the measurement.',
+          expect:
+            'A comparable run’s numbers can be compared with the same suite’s other comparable runs — nothing else.'
+        },
+        ragas: {
+          title: 'The RAGAS benchmark’s data dependency',
+          intro:
+            'The RAGAS benchmark measures the SERVED system over INGESTED content — answers, retrieval and the judge score them.',
+          d1: 'Ingest and drain first; a benchmark over an empty corpus refuses to invent numbers.',
+          d2: 'On a fresh deployment every question records pool_evaporated with its remedy — that is the skip working, not a failure.',
+          d3: 'Generate questions from the carrier’s repositories; questions minted from repositories outside the carrier are skipped.',
+          d4: 'Read the coverage fraction beside every mean — 0.87 over 55 of 100 rows is a different number.',
+          x1: 'Don’t run benchmarks against a corpus that is still draining.',
+          x2: 'Don’t compare RAGAS runs across different serving configurations without flagging the change.',
+          x3: 'Don’t treat an abstention as a zero — it was never judged.',
+          expect:
+            'The routing suite needs no corpus and runs today; the benchmark becomes meaningful the moment content lands.'
+        },
+        superadmin: {
+          title: 'Superadmin-only capabilities',
+          intro:
+            'Two powers belong to superadmins only — the tools-admin realm role or an okf:*:*:admin wildcard — never to a repo-scoped admin.',
+          d1: 'Compose and refresh evaluation contexts for any principal; the catalogue is deployment-wide.',
+          d2: 'Bind contexts to repositories with no ingested content (pre-ingestion head tuning).',
+          d3: 'Record a deliberate cross-context experiment (allow + a reason) when a cross-context run is genuinely needed.',
+          d4: 'Grant and revoke okf scopes and per-repository restriction from the Access panel.',
+          d5: 'Create additional superadmin accounts: grant the tools-admin realm role and add the user to the eval-tuning-admins group — group membership, never a direct role alone, because contexts declare groups.',
+          x1: 'Don’t expect repo-scoped admins to see the Contexts tab — a context may name ANY repository.',
+          x2: 'Don’t record experiments casually — their results are never comparable.',
+          x3: 'Don’t widen a context beyond the principal it stands for.',
+          x4: 'Don’t expect YOUR tools-admin role to transfer into a context — the declared groups decide; a user-level role is invisible to the context you compose.',
+          expect: 'The superadmin powers are the deployment-wide ones; everything else is repo-scoped.'
+        },
+        rerun: {
+          title: 'What requires a re-run to stay comparable',
+          intro:
+            'Comparability is anchored to what changed: the verdict fields name the drift, and some changes REQUIRE a re-run to mean anything.',
+          d1: 'Re-run after rebuilding the head — old runs describe the old vector.',
+          d2: 'Re-run after tag changes — the forbidden tags veto at run time.',
+          d3: 'Re-run after threshold or route-knob changes — the run stores which knobs produced it.',
+          d4: 'Re-run the same suite for the comparison; the tripwire flags a same-suite positive drop.',
+          x1: 'Don’t trust a pass rate measured before the change you just made.',
+          x2: 'Don’t mix suites when comparing — same suite, same context.',
+          x3: 'Don’t forget the corpus probe verdicts are per-ingest — re-probe after re-ingesting.',
+          expect: 'Same-configuration re-runs are bit-stable; any verdict difference across them names a real change.'
+        }
+      }
+    },
     testingLab: {
+      guide: {
+        open: 'How the Testing Lab works'
+      },
+      tips: {
+        explainSuggest:
+          'Asks the model why this query passes the head and which forbidden tags would exclude it — screened by the guardrail so a tag that would suppress the repository’s own subject is never proposed.',
+        rebuildRerunTest:
+          'One head rebuild, then the same query re-run, so the verdict reflects the taught tags. The suite history is untouched — this re-runs the single probe.',
+        tripwireRevert:
+          'The tripwire fired: re-running the same suite dropped positives. Opens the frontmatter save history so the previous tags can be restored.',
+        flipPositive:
+          'The corpus itself answers this negative — flipping it to positive makes the suite match reality. Applied with the next rebuild.',
+        manualQuery:
+          'Type your own probe query here, pick what it asserts with the selector beside, then add it to the suite.',
+        contextPicker:
+          'Names the evaluation context (the frozen principal) the next suite is minted FOR. A suite minted for a context is measured over that principal’s scope — never over the whole deployment. Empty = the open context.',
+        runTest:
+          'One query against every head in the deployment: the head scores, the gate verdict (Floor / Forbidden tags / Margin) and who wins. Use it to sanity-check one routing decision before running a whole suite.',
+        suiteName:
+          'An optional display name for the next generated suite. The suite key stays the identity; the name is what the Saved-suites table shows.',
+        exportSuite:
+          'Downloads the current suite as a workbook — positives blank-classed, every negative probe with its class, expected repo and reason.',
+        importSuite:
+          'Loads a filled workbook as a NEW suite. Blank class rows become positives; classified rows become negative probes. The import is unbound — runs are diagnostic until bound.',
+        downloadTemplate:
+          'Downloads a fill-in Excel template — a Read me sheet explains every column and the class vocabulary beside one example row.',
+        runSuite:
+          'Scores every suite query against the competing heads. The verdict fields (comparability, skips, pool coverage) ride the run record — read them beside the pass rate. Rebuilding the head or changing tags invalidates previous run comparisons; re-run after every change.',
+        counts:
+          'How many queries the LLM writes per class: should-route positives, confusable negatives, random negatives, system-noise meta queries and near-miss negatives. Larger counts cost more LLM calls and take longer.',
+        manualKind:
+          'What your own query asserts: positive = should route here; negative classes = should NOT (near-miss, confusable, off-domain, meta).',
+        addQuery:
+          'Adds your own query to the current suite as a permanent row. It participates in every later run of this suite.',
+        explainFailures:
+          'ONE model call for every failing row of the last run: it proposes forbidden tags that fix the failures, screened by the guardrail. Available when the run has failing negatives or positives.',
+        advisor:
+          'The comprehensive advisor simulates every proposed tag change against recent runs BEFORE recommending it, so you see the predicted pass-rate effect. Apply is one rebuild + one re-run.',
+        revert:
+          "Restores the frontmatter snapshot saved at this timestamp, then offers Rebuild & re-run. The cycle's undo — every save is snapshotted server-side.",
+        addAll:
+          'Adds every guardrail-approved suggested tag to the forbidden list in one save. The rejected proposals stay visible below with their reason.',
+        rivalApply: 'One click adds this forbidden tag to the rival repository’s forbidden list.',
+        rebuildRerun:
+          "Rebuilds the head from the stored tags (one embed call per tag field) and re-runs the same query. This is the fix loop's last click — the verdict after it reflects the new tags.",
+        rebuildRerunSuite:
+          'Rebuilds the head and re-runs the WHOLE suite, so the pass rate reflects the tag changes. WARNING: previous run comparisons of this suite are invalidated — the run history keeps both for the record.',
+        advisorApply:
+          'Applies every selected tag change in ONE frontmatter save, rebuilds the head and re-runs the suite — the whole advisor cycle in one click.',
+        load: "Pulls this saved suite's full rows back as the current suite. A head suite loads here; a RAGAS suite loads in the Benchmarks tab."
+      },
+      outcome: {
+        reasonLabel: 'What happened',
+        actionLabel: 'Required next action',
+        PAIRING_BLOCKED: {
+          reason:
+            'This run was refused: the suite and the carrier are not about the same thing — the repository under test is missing from the carrier, or more than half of the pool the suite was minted for is gone.',
+          action:
+            'Refresh the evaluation context (Contexts tab), or mint the suite again against the carrier as it stands.'
+        },
+        CROSS_CONTEXT_BLOCKED: {
+          reason: 'This suite was minted for a different evaluation context than the one this run measures over.',
+          action:
+            'Run the suite against the context it was minted for; a superadmin may record a deliberate cross-context experiment.'
+        },
+        EVAL_CONTEXT_STALE: {
+          reason:
+            'The evaluation context froze serving graph names that are no longer current — a repository re-published or retracted after the freeze.',
+          action:
+            'Refresh the evaluation context (Contexts tab → Refresh), then run again. A publish in progress also reads this way.'
+        },
+        CARRIER_NOT_TRAVERSABLE: {
+          reason:
+            'This caller may traverse no serving repository the evaluation context names — the run would measure nothing this caller may read.',
+          action: 'Bind the suite to a context whose repositories this caller may traverse, or run without a context.'
+        },
+        EMPTY_CARRIER: {
+          reason: 'The evaluation context resolves no serving repository — there is nothing to serve.',
+          action: 'Grant the context a repository that is published and drained, then run again.'
+        },
+        NO_GRAPH: {
+          reason: 'The selected repositories have no ingested graphs yet.',
+          action: 'Publish and wait for the drain to finish, then run again.'
+        },
+        POOL_EVAPORATED: {
+          reason:
+            'Nothing was measured: the corpus has not landed — the repositories this suite was minted from have no ingested content (pool_evaporated).',
+          action:
+            'Expected before ingest. The routing suite (Suites tab) needs no corpus and already runs; the RAGAS benchmark becomes available once content is ingested — ingest and drain, then re-run.'
+        },
+        NOTHING_MEASURED: {
+          reason:
+            'None of the questions could be measured — every one was skipped because its repository is not in the carrier.',
+          action: 'Refresh or widen the evaluation context, then run again.'
+        },
+        REPO_NOT_INGESTED: {
+          reason: 'The corpus probe searches the INGESTED corpus, and this repository has none yet.',
+          action: 'Ingest the repository first; the head verdicts above still stand.'
+        },
+        SUITE_RUN_FAILED: {
+          reason: 'The suite run failed.',
+          action: 'Check the service logs for the cause, then re-run the suite.'
+        },
+        RUN_FAILED: {
+          reason: 'The benchmark run failed.',
+          action: 'Check the service logs for the cause, then re-run the benchmark.'
+        }
+      },
+      verdict: {
+        comparable: 'comparable measurement',
+        notComparable: 'NOT comparable',
+        skipped: 'skipped: {n}',
+        poolCoverage: 'pool coverage: {pct}%'
+      },
+      pairing: {
+        unbound_suite: 'unbound suite — minted before contexts existed (diagnostic only)',
+        cross_context: 'cross-context run',
+        carrier_grew: 'the carrier grew — it holds repositories the suite never saw',
+        pool_not_in_carrier: 'part of the suite pool is no longer in the carrier',
+        repo_set_drift: 'the serving set drifted since the suite was minted',
+        head_version_drift: 'the head vectors moved since the suite was minted'
+      },
       title: 'Testing Lab',
       cta: 'Testing Lab',
       badge: {
@@ -1865,9 +2134,28 @@ export default {
         test: 'Test',
         suites: 'Suites & analytics',
         ragas: 'RAGAS Benchmarks',
+        steal: 'Steal matrix',
         contexts: 'Evaluation contexts'
       },
       contexts: {
+        superadminRule:
+          'Your own tools-admin role does NOT transfer into a context — the context resolves as superadmin only when a declared group carries it (eval-tuning-admins). The context\u2019s declared principals decide.',
+        docsLink: 'Superadmin accounts — the full guide',
+        tipCatalogue:
+          'Each entry is a frozen principal: the groups it holds, what that union reaches, its version and the set hash identifying the exact resolution. Refresh re-resolves (the version bumps), Edit loads it into the composer, Delete is refused while a suite is bound to it.',
+        tipName:
+          'A display name for this principal, e.g. ministry-a readers. It is NOT a Keycloak user — nothing can log in as it; it only names the frozen scope on the run record.',
+        tipMembership:
+          'Pick a realm group: the context becomes a dummy user holding it, and the union of the groups’ grants is what it resolves to. With no membership it resolves to the whole deployment (the open context).',
+        tipPreview:
+          'Resolves the union right now, without saving: which repositories the memberships reach, plus any group that could not be read. Nothing is written.',
+        tipCreate:
+          'The server resolves the memberships once, freezes the snapshot and mints version 1, audited. In edit mode this saves the changes and re-resolves — the version bumps.',
+        titleRefresh: 'Re-resolves the memberships now; the version bumps.',
+        titleEdit: 'Loads this context into the composer.',
+        titleDelete: 'Removes the context — refused while a suite is bound to it.',
+        titleRemoveMembership: 'Remove this membership from the context.',
+        titleCancelEdit: 'Discard the edit and restore the composer.',
         catalogue: 'Evaluation contexts',
         catalogueHint:
           'A context is a named principal: a set of group memberships, resolved once and frozen. A suite minted for a context is measured over that context — never over the whole deployment.',
@@ -1999,6 +2287,9 @@ export default {
       suites: {
         loading: 'Loading the suite…',
         generate: 'Generate test suite',
+        exportSuite: 'Export suite (.xlsx)',
+        importSuite: 'Import suite (.xlsx)',
+        downloadTemplate: 'Download template',
         generateTip:
           'The LLM writes the queries in batches of 30 per class — a large ask (100+) takes a few minutes. The suite lands here and in Saved suites when done.',
         generating: 'Generating in batches — large asks take a few minutes…',
@@ -2057,6 +2348,13 @@ export default {
         addAll: 'Add all',
         rebuildRerun: 'Rebuild head & re-run suite',
         positiveFailuresTitle: 'Why positives stopped passing',
+        classification:
+          'Lost positives: {steal} stolen by a rival, {veto} vetoed by own tags, {margin} margin-killed, {nowin} unclaimed.',
+        pairAdviceTitle: 'Stolen positives — ranked by recoverable failures',
+        pairRecovers: 'Fixing this pair recovers {n} of {m} lost positives',
+        sharpeningTitle: 'Additive sharpening — claim tags and head terms for this repository',
+        sharpeningRejected:
+          'Screened out — a term must neither suppress this repository’s positives nor poach the rival’s.',
         positiveFailures:
           '{n} positive test(s) were suppressed this run — the forbidden tags over-match the repository scope.',
         vetoedBy: 'Vetoed by',
@@ -2066,6 +2364,20 @@ export default {
         tripwire: 'This cycle broke {n} positive tests — the added tags over-suppress. Revert?',
         tripwireRevert: 'View revert options',
         staleSnapshot: 'Tags changed since this suite was generated — regenerate for fresh forbidden rows.',
+        ledger: {
+          title: 'Applied-edit ledger',
+          tip: 'Every applied frontmatter edit is recorded with its evidence and rationale. The machine-readable TSV export rides the repo endpoint; rollback stays in the Revert panel above.',
+          empty: 'No frontmatter edits recorded yet.',
+          loadError: 'Could not load the applied-edit ledger.',
+          col: {
+            when: 'When',
+            field: 'Field',
+            action: 'Action',
+            change: 'Change',
+            run: 'Run',
+            rationale: 'Rationale'
+          }
+        },
         revertTitle: 'Revert tags',
         revertForbiddenCount: '{n} forbidden tags',
         revertAction: 'Revert',
@@ -2184,7 +2496,65 @@ export default {
         dedupPrune: 'Removing duplicate concepts'
       }
     },
+    stealMatrix: {
+      title: 'Steal matrix',
+      subtitle: 'Who wins the positive queries of this repository, and by how narrow a margin.',
+      col: {
+        rival: 'Winning rival',
+        stolen: 'Stolen',
+        margin: 'Narrowest margin',
+        carrier: 'Carrier',
+        lastRun: 'Last run'
+      },
+      inCarrier: 'in carrier',
+      outCarrier: 'outside carrier',
+      noThieves: 'No rival won any positive query of this repository in the latest run.',
+      noRun: 'Run the suite first — the matrix is measured from run results.',
+      totalLine: 'Positive queries lost: {n} · rivals: {m} · carrier: {c}',
+      refresh: 'Refresh',
+      drawer: {
+        title: 'Stolen by: {rival}',
+        queries: 'Stolen queries ({n})',
+        victimScope: 'Scope of this repository',
+        rivalScope: 'Scope of {rival}',
+        scopeError: "The rival's scope could not be loaded — try again.",
+        restricted: 'This rival is outside your access — its scope is not shown.'
+      },
+      tips: {
+        matrix:
+          'Each row is a rival repository that won positive queries meant for this one, measured in the latest run. Click a row for the stolen queries and both scopes. A rival marked outside the carrier cannot be tuned from here — fix access first.',
+        margin:
+          'The smallest winning margin the rival had over this repository on any stolen query. A near-zero margin means the router settled the query on embedding noise.'
+      }
+    },
     ragas: {
+      template: {
+        download: 'Download template'
+      },
+      tips: {
+        tipGenerate:
+          'The model writes the benchmark questions from this repository’s content — grounded in the carrier’s repositories, with abstention probes for the excluded ones. Takes minutes; progress streams below.',
+        tipCancelGenerate: 'Stops the generation. Nothing is kept — Generate starts a fresh suite.',
+        tipImportSuite:
+          'Loads a suite exported elsewhere (questions, expected answers, passages) as a new local suite.',
+        tipRun:
+          'Runs every question of the loaded suite against the retrieval pipeline and scores the answers with the judge — grounded-answer quality plus routing abstention. The run is recorded in History.',
+        tipExportSuite:
+          'Downloads the suite’s questions and references as a workbook — portable to another deployment or for review.',
+        tipDownloadTemplate:
+          'Downloads a fill-in Excel template for this suite format — a Read me sheet explains every column (class, expected repo, reason included) beside one clearly-marked example row.',
+        tipAddQuestion:
+          'Adds your own benchmark question, with its expected answer and reference passages, to the suite.',
+        tipCancelRun: 'Stops the running benchmark. The partial run is recorded as failed — the history keeps it.',
+        tipPdf:
+          'The scored run as a printable report: per-question verdicts, metric means and the comparability statement.',
+        tipExportResults: 'The run’s per-question results as a workbook — one row per question with its metric scores.',
+        tipExplain:
+          'ONE judge call over the failing questions: it names why each answer missed and what to change in the suite or the repository.',
+        titleLoadRun: 'Show this recorded run’s full results.',
+        titleDeleteRun: 'Delete this recorded run.',
+        titleRescoreRun: 'Re-score the same answers with another judge — the answers are reused verbatim.'
+      },
       repos: {
         reason: {
           not_ingested: 'Not ingested — publish it and let the drain finish',
@@ -3207,6 +3577,37 @@ export default {
       paneLabel: 'View pane'
     },
     dashboard: {
+      filterTip: {
+        domain:
+          'Narrow the board to one subject area. The options come from the curated Knowledge Hierarchy — not free text.',
+        search: 'Filters the board by repository name as you type; combine it with the subject-area filter.'
+      },
+      /* #2257 wave 1 — the tip vocabulary: every dashboard term carries its explanation. */
+      tipTitle:
+        'Every curated knowledge repository in one place. Each card sits in a lifecycle lane — the lane tells you whether the repository can serve answers yet.',
+      tipLifecycle:
+        'The next lifecycle step for this repository: Submit for review, Approve, Publish (mints a version), Ingest (makes it serve answers) or Retract (stops serving).',
+      tipTestingLab:
+        'Tests whether chat questions route to this repository and whether its content can answer them — run it before hand-off.',
+      tipVersions:
+        'Every frozen snapshot of this repository, with its zip package and whether it reached the search index.',
+      tipExport:
+        'Downloads the repository as a zip bundle (topics, structure, metadata) for backup or moving to another system.',
+      tipUnpublish:
+        'Returns a published repository to In review for fixes. It stops being published; the zip and version history are kept.',
+      tipReingest: 'Retries indexing for only the topics that failed; already-searchable topics are untouched.',
+      laneTip: {
+        draft:
+          'New repositories land here while their source files are converted into topics. Each card shows its health ring (a 0–100 tidiness score), its topic count and progress chips. When building finishes, the card moves to In review.',
+        in_review:
+          'Waiting for a reviewer. Approve, then Publish mints a frozen version of the topics. Nothing serves to answers from this lane.',
+        published:
+          'A version is minted and its zip stored, but it does not answer queries yet. Ingest moves it to the Ingested lane.',
+        ingested:
+          'Live: chat answers read and cite this repository. A Re-draining chip refreshes its search index; a red Ingest failed chip means some topics are not citable yet — Re-ingest failed retries only those.',
+        retracted:
+          'Out of service on purpose — no query reaches it. History and the zip are kept; Submit for review starts the loop again.'
+      },
       health: {
         ariaNone: 'No metrics',
         aria: 'Health: {pct} percent, {n} concepts'
@@ -3829,6 +4230,7 @@ export default {
         embedHint:
           'Review and improve each topic: fix the text, set its type and Knowledge-Hierarchy label, add or remove topics. Everything you fix here is what the assistant will cite later.',
         noRepo: 'No repository yet — go back to Entry and create or choose one first.',
+        unsavedTags: 'Unsaved tag changes — click Save tags before continuing.',
         title: 'Review the topics',
         hint: 'Each topic is a small, citable unit of knowledge. Edit the title and description.',
         placeholder: 'Curator tree + editor ship in Story 3-8.'
@@ -3855,7 +4257,7 @@ export default {
         state: 'Lifecycle state',
         labelsSet: 'set per topic in Curate',
         browserHint:
-          'Final look before you hand off: every file below, its markdown and its labels — exactly as the assistant will cite them.',
+          'Final look before you hand off — read-only here: every file below, its markdown and its labels, exactly as the assistant will cite them. Whatever your review turns up — frontmatter, body edits, flagged personal data — is actioned in the Editor.',
         noRepo: 'No repository yet — the file review appears here once a repository exists.',
         ritualOutside:
           'The review ritual happens in the Editor and the Studio dashboard, one button at a time — not here. Open the Editor to finish.',
@@ -4024,6 +4426,17 @@ export default {
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',
       indexFailed: 'Re-index failed — edit or re-split the page.',
+      dedup: {
+        title: 'Bulk de-duplication',
+        tip: 'Exact duplicates (identical text) can be removed in one action — one copy per group is kept. Near-duplicates (similar text) are never removed in bulk: review each group and delete individually.',
+        scan: 'Scan for duplicate concepts',
+        scanning: 'Scanning…',
+        bulkAction: 'Remove {n} duplicate copies — one copy per exact group is kept',
+        bulkConfirm: 'Confirm — remove {n} copies',
+        nearSummary:
+          'Near-duplicate group(s): {groups} — review each one below or in the editor; near-duplicates are never removed in bulk.',
+        done: 'Removed {n} duplicate copies.'
+      },
       indexFailedRemedy:
         'Open the page in the editor and save it (a save re-indexes), or re-split the repository from its source.',
       severity: {

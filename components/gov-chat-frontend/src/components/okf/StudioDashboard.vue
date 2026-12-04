@@ -9,6 +9,14 @@
     <header class="okf-dashboard__bar">
       <div class="okf-dashboard__bar-left">
         <h3 class="okf-dashboard__title">{{ translate('okf.dashboard.title', 'Repositories') }}</h3>
+        <DsInfoTip
+          :text="
+            translate(
+              'okf.dashboard.tipTitle',
+              'Every curated knowledge repository in one place. Each card sits in a lifecycle lane — the lane tells you whether the repository can serve answers yet.'
+            )
+          "
+        />
         <span class="okf-dashboard__count">{{ totalCount }}</span>
         <span v-if="actionError" class="okf-dashboard__action-error">{{ actionError }}</span>
       </div>
@@ -29,7 +37,23 @@
           {{ opt.value === '' ? translate('okf.dashboard.filter.allDomains', opt.label) : opt.label }}
         </option>
       </DsSelect>
+      <DsInfoTip
+        :text="
+          translate(
+            'okf.dashboard.filterTip.domain',
+            'Narrow the board to one subject area. The options come from the curated Knowledge Hierarchy — not free text.'
+          )
+        "
+      />
       <DsInput v-model="filters.search" :placeholder="translate('okf.dashboard.search', 'Search...')" />
+      <DsInfoTip
+        :text="
+          translate(
+            'okf.dashboard.filterTip.search',
+            'Filters the board by repository name as you type; combine it with the subject-area filter.'
+          )
+        "
+      />
       <DsButton variant="ghost" small @click="refreshAll">{{ translate('common.refresh', 'Refresh') }}</DsButton>
     </div>
 
@@ -37,6 +61,7 @@
       <section v-for="lane in lanes" :key="lane.key" class="okf-dashboard__lane">
         <header class="okf-dashboard__lane-header">
           <h4>{{ translate('okf.dashboard.lane.' + lane.key, lane.label) }}</h4>
+          <DsInfoTip :text="translate('okf.dashboard.laneTip.' + lane.key, lane.tip)" />
           <span class="okf-dashboard__lane-count">{{ reposInLane(lane.key).length }}</span>
         </header>
         <p v-if="reposInLane(lane.key).length === 0" class="okf-dashboard__empty">
@@ -113,6 +138,14 @@
             <DsButton v-else variant="secondary" small :disabled="actionBusy" @click.stop="onLifecycle(r)">
               {{ contextualLabel(r) }}
             </DsButton>
+            <DsInfoTip
+              :text="
+                translate(
+                  'okf.dashboard.tipLifecycle',
+                  'The next lifecycle step for this repository: Submit for review, Approve, Publish (mints a version), Ingest (makes it serve answers) or Retract (stops serving).'
+                )
+              "
+            />
             <!-- BROWSE (the dashboard's entry into the W9 concept-tree
               browser): read-only, so unlike the lifecycle verbs it is
               offered on EVERY card in EVERY state — a Building or Draining
@@ -140,6 +173,15 @@
             >
               {{ translate('okf.lifecycle.unpublish', 'Unpublish') }}
             </DsButton>
+            <DsInfoTip
+              v-if="r.lifecycle_state === 'publish' && !isServing(r) && !isImporting(r) && !isDraining(r)"
+              :text="
+                translate(
+                  'okf.dashboard.tipUnpublish',
+                  'Returns a published repository to In review for fixes. It stops being published; the zip and version history are kept.'
+                )
+              "
+            />
             <!-- RE-INGEST FAILED CONCEPTS (David, 2026-10-14). Visible ONLY on an
               ingested repo — "the Re-Ingest menu must only be available after a
               repo is ingested". The condition is deliberately the SAME expression
@@ -156,6 +198,15 @@
                 )
               }}
             </DsButton>
+            <DsInfoTip
+              v-if="canReingest(r)"
+              :text="
+                translate(
+                  'okf.dashboard.tipReingest',
+                  'Retries indexing for only the topics that failed; already-searchable topics are untouched.'
+                )
+              "
+            />
             <!-- Story 1-8 (2026-10-08): the Testing Lab. Visible
                  on the Published AND Ingested lanes (both are lifecycle_state
                  'publish'; ingested_at splits them) — testing the vectorized
@@ -170,15 +221,40 @@
             >
               {{ translate('okf.dashboard.card.testingLab', 'Testing Lab') }}
             </DsButton>
+            <DsInfoTip
+              v-if="r.lifecycle_state === 'publish' && !isImporting(r) && !isDraining(r)"
+              :text="
+                translate(
+                  'okf.dashboard.tipTestingLab',
+                  'Tests whether chat questions route to this repository and whether its content can answer them — run it before hand-off.'
+                )
+              "
+            />
             <DsButton variant="ghost" small :disabled="actionBusy" @click.stop="onVersions(r)">
               {{ translate('okf.dashboard.card.versions', 'Versions') }}
             </DsButton>
+            <DsInfoTip
+              :text="
+                translate(
+                  'okf.dashboard.tipVersions',
+                  'Every frozen snapshot of this repository, with its zip package and whether it reached the search index.'
+                )
+              "
+            />
             <DsButton variant="ghost" small :disabled="actionBusy" @click.stop="onLogs(r)">
               {{ translate('okf.dashboard.card.logs', 'Logs') }}
             </DsButton>
             <DsButton variant="ghost" small :disabled="exportBusy" @click.stop="onExport(r)">
               {{ translate('okf.dashboard.card.export', 'Export') }}
             </DsButton>
+            <DsInfoTip
+              :text="
+                translate(
+                  'okf.dashboard.tipExport',
+                  'Downloads the repository as a zip bundle (topics, structure, metadata) for backup or moving to another system.'
+                )
+              "
+            />
             <!-- Rename/Delete stay disabled while an import (Building) or drain
               (Ingesting) holds repo identity — same reasoning as the disabled
               lifecycle chip above: the server refuses mid-flight transitions;
@@ -426,6 +502,7 @@ import DsInput from '../ds/Input.vue';
 import DsSelect from '../ds/Select.vue';
 import DsHealthRing from '../ds/HealthRing.vue';
 import DsSpinner from '../ds/Spinner.vue';
+import DsInfoTip from '../ds/InfoTip.vue';
 import OkfVersionsDialog from './editor/VersionsDialog.vue';
 import OkfTestingLabDialog from './editor/TestingLabDialog.vue';
 import OkfLogsDialog from './editor/LogsDialog.vue';
@@ -435,11 +512,36 @@ import OkfPiiReviewSummary from './editor/PiiReviewSummary.vue';
 import okfRepoOps from '../../services/okfRepoOps';
 
 const LANES = [
-  { key: 'draft', label: 'Import', emptyText: 'Nothing importing yet' },
-  { key: 'in_review', label: 'In review', emptyText: 'Nothing in review' },
-  { key: 'published', label: 'Published', emptyText: 'No published repositories yet' },
-  { key: 'ingested', label: 'Ingested', emptyText: 'Nothing ingested yet' },
-  { key: 'retracted', label: 'Retracted', emptyText: 'Nothing retracted' }
+  {
+    key: 'draft',
+    label: 'Import',
+    emptyText: 'Nothing importing yet',
+    tip: 'New repositories land here while their source files are converted into topics. Each card shows its health ring (a 0–100 tidiness score), its topic count and progress chips. When building finishes, the card moves to In review.'
+  },
+  {
+    key: 'in_review',
+    label: 'In review',
+    emptyText: 'Nothing in review',
+    tip: 'Waiting for a reviewer. Approve, then Publish mints a frozen version of the topics. Nothing serves to answers from this lane.'
+  },
+  {
+    key: 'published',
+    label: 'Published',
+    emptyText: 'No published repositories yet',
+    tip: 'A version is minted and its zip stored, but it does not answer queries yet. Ingest moves it to the Ingested lane.'
+  },
+  {
+    key: 'ingested',
+    label: 'Ingested',
+    emptyText: 'Nothing ingested yet',
+    tip: 'Live: chat answers read and cite this repository. A Re-draining chip refreshes its search index; a red Ingest failed chip means some topics are not citable yet — Re-ingest failed retries only those.'
+  },
+  {
+    key: 'retracted',
+    label: 'Retracted',
+    emptyText: 'Nothing retracted',
+    tip: 'Out of service on purpose — no query reaches it. History and the zip are kept; Submit for review starts the loop again.'
+  }
 ];
 
 // Subject-area filter options load from the Knowledge Hierarchy
@@ -467,6 +569,7 @@ export default {
   components: {
     DsButton,
     DsDialog,
+    DsInfoTip,
     DsInput,
     DsSelect,
     DsHealthRing,

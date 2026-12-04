@@ -273,6 +273,19 @@
           </div>
         </div>
       </div>
+      <!-- #2242 (David): the markdown viewer/editor is ABOVE the PII
+           (flagged-entities) panel in ALL contexts — the curator reads the
+           document first, the remediation panel sits below it. -->
+      <DsOkfMarkdownEditor
+        ref="mdEditor"
+        :value="markdown"
+        :mode="view === 'rendered' ? 'preview' : view"
+        :readonly="view === 'rendered' || readOnly"
+        :enable-frontmatter="false"
+        :aria-label="conceptTitle"
+        @update:mode="view = $event"
+        @update:value="onEdit"
+      />
       <OkfPiiOccurrences
         v-if="piiVisible"
         ref="piiPanel"
@@ -286,16 +299,7 @@
         @applied="onPiiApplied"
         @scanned="onPiiScanned"
         @locate="onPiiLocate"
-      />
-      <DsOkfMarkdownEditor
-        ref="mdEditor"
-        :value="markdown"
-        :mode="view === 'rendered' ? 'preview' : view"
-        :readonly="view === 'rendered' || readOnly"
-        :enable-frontmatter="false"
-        :aria-label="conceptTitle"
-        @update:mode="view = $event"
-        @update:value="onEdit"
+        @repo-rescanned="onRepoPiiRescanned"
       />
       <!-- THE CONCEPT-DOCUMENT CEILING — the live advisory (the plan's §8:
            "the UI tells the user what happened"). The rule is visible while
@@ -863,6 +867,14 @@ export default {
       this.updatePiiCache(id, { pii_state: state, occurrences: e.occurrences || [], resolutions: e.resolutions || [] });
       if (Array.isArray(e.resolutions) && e.resolutions.length) this.piiResolutions = e.resolutions;
     },
+    // REPO-WIDE RE-SCAN finished server-side (the panel-header control,
+    // #2246). The rows carry fresh verdicts; the repository's scan marker and
+    // acknowledgement may have moved with them — refresh so the publish
+    // banner and any repo-fed surface stop showing the pre-scan truth.
+    // (Formerly the right-rail control's handler in RepoEditor.)
+    onRepoPiiRescanned() {
+      this.$store.dispatch('okf/fetchRepos');
+    },
     // ── PII REMEDIATION (David, 2026-09-09) ─────────────────────────────────
     // The panel applies fixes server-side; before each action we flush a
     // pending save so the server splices the freshest saved content, and
@@ -1232,6 +1244,13 @@ export default {
               (repoErr && repoErr.message) ||
               this.translate('okf.fm.perRepoRepoErr', 'Saved locally; the repo doc field write failed — retry.');
           }
+          // #2240 — this dialog bypasses the two-write action (it saves the
+          // concept YAML + the doc field in its own order), so it MUST
+          // refresh the shared frontmatter state afterwards: the mounted
+          // chip panels re-read the doc field and stop showing stale tags.
+          if (this.$store && this.$store.state && this.$store.state.okf) {
+            this.$store.dispatch('okf/loadFrontmatterShape', { repoId: this.repoId });
+          }
         }
         // Mirror the merge locally so the source pane never diverges (null
         // keys drop out of the mirror too).
@@ -1287,6 +1306,15 @@ export default {
   gap: var(--space-sm);
   min-width: 0;
   min-height: 0;
+}
+/* #2242 follow-up — inside a BOUNDED center pane (.okf-re__center scrolls
+   in the wizard embeds) flex children SHRINK to fit before the container
+   scrolls. The markdown editor's box shrank and its own overflow:hidden
+   clipped the preview pane: the toolbar stayed visible, the markdown
+   vanished, and the PII panel appeared right below the toolbar. Every
+   stacked block refuses to shrink — the container scrolls instead. */
+.okf-ce > * {
+  flex-shrink: 0;
 }
 .okf-ce__toolbar {
   display: flex;

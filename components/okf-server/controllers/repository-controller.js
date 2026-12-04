@@ -28,7 +28,8 @@ const {
   updateSchema,
   cloneSchema,
   lifecycleSchema,
-  piiAckSchema
+  piiAckSchema,
+  sinceQuerySchema
 } = require('../validators/repository-validator');
 const lifecycleService = require('../services/lifecycle-service');
 const { intentName, nameFromSource, slugFor } = require('../services/slug');
@@ -195,6 +196,8 @@ const call =
 // The service-call opts, spelled twice instead of ~80 times.
 const adminOpts = (req) => ({ authz: authzForService(req), actor: actorFrom(req) });
 const readOpts = (req) => ({ authz: authzForService(req) });
+// #2335 WI-4a — the bulk ledger's gate reuses the ONE superadmin authority.
+const { isSuperadminCaller } = require('./evaluation-context-controller');
 
 async function createRepo(req, res, next) {
   try {
@@ -2537,7 +2540,9 @@ const recommendTagSet = call(
  * The async advisor's poll: {status:'running'} | {status:'failed', error}
  * | the finished advice in `payload`.
  */
-const recommendJob = call((req) => headSuiteService.getRecommendJob(req.params.repo_id, req.params.job_key));
+const recommendJob = call((req) =>
+  headSuiteService.getRecommendJob(req.params.repo_id, req.params.job_key, readOpts(req))
+);
 /**
  * Story 1-8d — GET /api/okf/repos/:repo_id/frontmatter/history.
  * Bounded save history for the Lab's Revert-tags panel (read scope).
@@ -2760,7 +2765,7 @@ const explainTestSuiteFailures = call(
  * listing and the load-one-run path).
  */
 const getExplainFailures = call((req) =>
-  headSuiteService.getExplainFailures(req.params.repo_id, req.params.suite_key, req.params.run_key)
+  headSuiteService.getExplainFailures(req.params.repo_id, req.params.suite_key, req.params.run_key, readOpts(req))
 );
 /**
  * Story 1-8 MR-B — GET /repos/:repo_id/routing-testsuite/runs?limit&kind.
@@ -2769,8 +2774,98 @@ const getExplainFailures = call((req) =>
  * Read scope.
  */
 const listTestSuiteRuns = call(async (req) => ({
-  runs: await headSuiteService.listRuns(req.params.repo_id, req.query || {})
+  runs: await headSuiteService.listRuns(req.params.repo_id, req.query || {}, readOpts(req))
 }));
+/**
+ * #2332 WI-1 — GET /repos/:repo_id/routing-steal-matrix?run_key=.
+ * The carrier-wide worklist: one run's lost positives aggregated by
+ * winner — rival identity + counts + the victim's own stolen queries +
+ * the measured minimum margin + the carrier state (the out-of-carrier
+ * rows carry the fix-access note). Read scope. NO rival content is
+ * bundled here — the drawer fetches the rival's frontmatter through the
+ * rival's own read-scoped path (baseline for-the-record #1).
+ */
+const stealMatrix = call((req) =>
+  headSuiteService.stealMatrix(req.params.repo_id, {
+    runKey: (req.query && req.query.run_key) || undefined,
+    ...readOpts(req)
+  })
+);
+/**
+ * #2335 WI-4a — GET /repos/:repo_id/head-tuning-ledger (read scope).
+ * JSON rows by default; ?format=tsv answers the STABLE external contract
+ * (text/tab-separated-values, columns repo/field/action/was/now/run_key/
+ * rationale — owner: David FORDEN, 2026-12-04; changing it is a
+ * coordinated cross-repo change, never a drive-by).
+ */
+async function headTuningLedger(req, res, next) {
+  try {
+    const format = req.query && req.query.format;
+    const out = await repoService.headTuningLedger(req.params.repo_id, readOpts(req));
+    if (format === 'tsv') {
+      const tsv = repoService.headTuningLedgerTsv(out.rows, {
+        [out.repo_id]: out.repo_name
+      });
+      return sendAttachment(res, {
+        body: tsv,
+        filename: 'head-tuning-ledger-' + req.params.repo_id + '.tsv',
+        contentType: 'text/tab-separated-values; charset=utf-8'
+      });
+    }
+    return res.status(200).json(out);
+  } catch (err) {
+    next(err);
+  }
+}
+/**
+ * #2335 WI-4a — the bulk ledger's OWN superadmin gate (the SAME authority
+ * as the eval-context surfaces — the #2102 posture — but the refusal
+ * speaks for the LEDGER: the operator whose export was refused must not
+ * be sent hunting in the eval-context UI).
+ */
+function requireSuperadminLedger(req, res, next) {
+  if (isSuperadminCaller(req)) return next();
+  return res.status(403).json({
+    error: 'FORBIDDEN_SCOPE',
+    message:
+      'the bulk head-tuning ledger crosses repositories — a superadmin (the tools-admin role or a wildcard okf:*:*:admin scope) is required'
+  });
+}
+
+async function headTuningLedgerBulk(req, res, next) {
+  try {
+    // the cursor is validated at the house Joi seam (sinceQuerySchema) —
+    // an unvalidated since is a silently wrong export window (AQL compares
+    // strings) AND rides the Content-Disposition header (CR/LF -> 500).
+    validate(sinceQuerySchema, { since: req.query && req.query.since });
+    const since = (req.query && req.query.since) || '1970-01-01T00:00:00.000Z';
+    const { rows, nameById } = await repoService.headTuningLedgerSince(since, readOpts(req));
+    const tsv = repoService.headTuningLedgerTsv(rows, nameById || {});
+    return sendAttachment(res, {
+      body: tsv,
+      filename: 'head-tuning-ledger-' + since.slice(0, 10) + '.tsv',
+      contentType: 'text/tab-separated-values; charset=utf-8'
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+/**
+ * #2334 WI-3 — GET /repos/:repo_id/routing-forbidden-collisions?run_key=.
+ * The standalone forbidden-collision repo card: token/lemma overlap
+ * between the repo's own forbidden tags and its queries, with the run's
+ * MEASURED forbidden_cosine as evidence. Read scope (the same run data
+ * GET .../runs/:run_key already serves, minus the suite address). No run
+ * answers 200 with cards: [] + a note — nothing measured is not the claim
+ * "no collisions"; a named run_key from another repo is the family's
+ * anti-enumeration 404.
+ */
+const routingForbiddenCollisions = call((req) =>
+  headSuiteService.forbiddenCollisionCards(req.params.repo_id, {
+    runKey: (req.query && req.query.run_key) || undefined,
+    ...readOpts(req)
+  })
+);
 // ---------- Story 8-6 — RAGAS benchmark suites (ADR-okf-043) --------------
 // Thin wrappers over ragas-suite-service, mirroring the head-suite shapes:
 // 202+poll for the three async jobs (generate / run / explain), 200 JSON
@@ -2881,12 +2976,35 @@ const getRagasExplainFailures = call((req) =>
 const probeRagasEntry = call((req) =>
   ragasSuiteService.probeEntry(req.params.repo_id, req.params.suite_key, req.body || {}, adminOpts(req))
 );
+// #2322 review round: ONE xlsx response shape and ONE upload prologue for
+// every xlsx handler — the header pair had grown to four hand-copied
+// triples and the empty-upload guard to two, free to drift. #2335 /simplify:
+// the transport half is content-type-parameterized (sendAttachment) so the
+// TSV ledger exports share it instead of re-copying the triple.
+function sendAttachment(res, { body, filename, contentType }) {
+  res.setHeader('Content-Type', contentType);
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.status(200).send(body);
+}
+const XLSX_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+function sendXlsx(res, { body, filename }) {
+  sendAttachment(res, { body, filename, contentType: XLSX_CONTENT_TYPE });
+}
+
+function xlsxUploadBytes(req) {
+  const bytes = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || []);
+  if (!bytes.length) {
+    const err = new Error('empty upload — expected the suite xlsx as the request body');
+    err.code = 'VALIDATION_ERROR';
+    err.status = 400;
+    throw err;
+  }
+  return bytes;
+}
+
 async function exportRagasSuiteXlsx(req, res, next) {
   try {
-    const { body, filename } = await ragasSuiteService.exportSuiteXlsx(req.params.repo_id, req.params.suite_key);
-    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-    res.status(200).send(body);
+    sendXlsx(res, await ragasSuiteService.exportSuiteXlsx(req.params.repo_id, req.params.suite_key));
   } catch (err) {
     next(err);
   }
@@ -2894,14 +3012,7 @@ async function exportRagasSuiteXlsx(req, res, next) {
 
 async function importRagasSuiteXlsx(req, res, next) {
   try {
-    const bytes = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || []);
-    if (!bytes.length) {
-      const err = new Error('empty upload — expected the suite xlsx as the request body');
-      err.code = 'VALIDATION_ERROR';
-      err.status = 400;
-      return next(err);
-    }
-    const suite = await ragasSuiteService.importSuiteXlsx(req.params.repo_id, bytes, {
+    const suite = await ragasSuiteService.importSuiteXlsx(req.params.repo_id, xlsxUploadBytes(req), {
       authz: authzForService(req),
       actor: actorFrom(req)
     });
@@ -2911,12 +3022,43 @@ async function importRagasSuiteXlsx(req, res, next) {
   }
 }
 
+// #2322 — the Suites-tab xlsx mirrors the RAGAS siblings byte-for-byte.
+async function exportTestSuiteXlsx(req, res, next) {
+  try {
+    sendXlsx(
+      res,
+      await headSuiteService.exportSuiteXlsx(req.params.repo_id, req.params.suite_key, { authz: authzForService(req) })
+    );
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function importTestSuiteXlsx(req, res, next) {
+  try {
+    const out = await headSuiteService.importSuiteXlsx(req.params.repo_id, xlsxUploadBytes(req), {
+      authz: authzForService(req),
+      actor: actorFrom(req)
+    });
+    res.status(201).json(out);
+  } catch (err) {
+    next(err);
+  }
+}
+
+// ONE template for BOTH tabs — the fill-in workbook is the shared layout's
+// own documentation; two routes, one implementation.
+async function exportSuiteTemplate(req, res, next) {
+  try {
+    sendXlsx(res, await ragasSuiteService.exportSuiteTemplate());
+  } catch (err) {
+    next(err);
+  }
+}
+
 async function exportRagasResultsXlsx(req, res, next) {
   try {
-    const { body, filename } = await ragasSuiteService.exportResultsXlsx(req.params.repo_id, req.body || {});
-    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-    res.status(200).send(body);
+    sendXlsx(res, await ragasSuiteService.exportResultsXlsx(req.params.repo_id, req.body || {}));
   } catch (err) {
     next(err);
   }
@@ -2957,6 +3099,11 @@ module.exports = {
   explainTestSuiteFailures,
   getExplainFailures,
   listTestSuiteRuns,
+  routingForbiddenCollisions,
+  stealMatrix,
+  headTuningLedger,
+  headTuningLedgerBulk,
+  requireSuperadminLedger,
   generateRagasSuite,
   getRagasSuite,
   cancelRagasSuiteGeneration,
@@ -2975,6 +3122,9 @@ module.exports = {
   probeRagasEntry,
   exportRagasSuiteXlsx,
   importRagasSuiteXlsx,
+  exportTestSuiteXlsx,
+  importTestSuiteXlsx,
+  exportSuiteTemplate,
   exportRagasResultsXlsx,
   piiScan,
   getPiiConceptScan,

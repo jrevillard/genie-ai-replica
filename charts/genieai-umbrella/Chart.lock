@@ -9,4 +9,4 @@ dependencies:
   repository: oci://docker.io/envoyproxy
   version: v1.9.2
 digest: sha256:571261896efd468f5bbcf1fae8692a718a4629c37a295ffa40cc8c8046cc35bc
-generated: "2026-12-02T16:28:23.253773143+01:00"
+generated: "2026-12-04T18:25:09.906028925+01:00"

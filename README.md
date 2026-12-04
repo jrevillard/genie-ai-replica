@@ -1,9 +1,9 @@
-[![pipeline status](https://opensource.unicc.org/un/itu/genie-ai/badges/main/pipeline.svg)](https://opensource.unicc.org/un/itu/genie-ai/-/pipelines?ref=main)
-[![coverage report](https://opensource.unicc.org/un/itu/genie-ai/badges/main/coverage.svg)](https://opensource.unicc.org/un/itu/genie-ai/-/graphs/main/charts)
+[![pipeline status](https://gitlab.com/international-telecommunications-union/genie-ai/badges/main/pipeline.svg)](https://gitlab.com/international-telecommunications-union/genie-ai/-/pipelines?ref=main)
+[![coverage report](https://gitlab.com/international-telecommunications-union/genie-ai/badges/main/coverage.svg)](https://gitlab.com/international-telecommunications-union/genie-ai/-/graphs/main/charts)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](./LICENSE)
 [![Digital Public Good](https://img.shields.io/badge/DPG-aligned-0089D6.svg)](https://www.digitalpublicgoods.net/standard)
 [![OSI Open Source AI](https://img.shields.io/badge/OSI%20Open%20Source%20AI-compliant-3DA639.svg)](https://opensource.org/ai/open-source-ai-definition)
-[![documentation](https://img.shields.io/badge/docs-GENIE.AI-FF6A00.svg)](https://genie-ai-7e342b.opensource.unicc.org/)
+[![documentation](https://img.shields.io/badge/docs-GENIE.AI-FF6A00.svg)](https://international-telecommunications-union.gitlab.io/genie-ai/)
 
 # GENIE.AI
 
@@ -18,7 +18,7 @@ It is compliant with the [OSI Open Source AI Definition](https://opensource.org/
 - **Standards-based, no lock-in** — OIDC identity, OpenTelemetry observability, OpenAI-compatible model APIs, W3C trace context.
 - **Multilingual** — English as RAG source of truth, translated UI and answer streams (11+ languages).
 
-→ Full context: [About GENIE.AI](https://genie-ai-7e342b.opensource.unicc.org/about/) and [Project overview](https://genie-ai-7e342b.opensource.unicc.org/docs/core/project-overview/).
+→ Full context: [About GENIE.AI](https://international-telecommunications-union.gitlab.io/genie-ai/about/) and [Project overview](https://international-telecommunications-union.gitlab.io/genie-ai/docs/core/project-overview/).
 
 ---
 
@@ -26,7 +26,7 @@ It is compliant with the [OSI Open Source AI Definition](https://opensource.org/
 
 ```bash
 # 1. Clone
-git clone https://opensource.unicc.org/un/itu/genie-ai.git
+git clone https://gitlab.com/international-telecommunications-union/genie-ai.git
 cd genie-ai
 
 # 2. Configure (secrets: ARANGO_PASSWORD, KEYCLOAK_ADMIN_PASSWORD,
@@ -43,20 +43,20 @@ docker compose --env-file .env --env-file env.t4 --profile opea --profile gpu-mo
 
 Access the Web UI at **https://localhost/** and the API docs at **/api-docs**.
 
-For the complete procedure (GPU setup, Swarm, Ansible, knowledge-base population), read the [Installation & Configuration Guide](https://genie-ai-7e342b.opensource.unicc.org/docs/deployment/install-guide/).
+For the complete procedure (GPU setup, Swarm, Ansible, knowledge-base population), read the [Installation & Configuration Guide](https://international-telecommunications-union.gitlab.io/genie-ai/docs/deployment/install-guide/).
 
 ---
 
 ## Documentation
 
-The full documentation lives on the **[GENIE.AI Docs site](https://genie-ai-7e342b.opensource.unicc.org/)** — architecture, RAG pipeline, knowledge-base management, deployment, operations, observability, and API contracts. Start by audience:
+The full documentation lives on the **[GENIE.AI Docs site](https://international-telecommunications-union.gitlab.io/genie-ai/)** — architecture, RAG pipeline, knowledge-base management, deployment, operations, observability, and API contracts. Start by audience:
 
 | You are… | Start here |
 |---|---|
-| Evaluating / deciding | [About](https://genie-ai-7e342b.opensource.unicc.org/about/) + [Project overview](https://genie-ai-7e342b.opensource.unicc.org/docs/core/project-overview/) |
-| Deploying / operating | [Deployment](https://genie-ai-7e342b.opensource.unicc.org/docs/deployment/) + [Operations](https://genie-ai-7e342b.opensource.unicc.org/docs/operations/) |
-| Managing the knowledge base | [Knowledge base](https://genie-ai-7e342b.opensource.unicc.org/docs/knowledge-base/) |
-| Developing / integrating | [Architecture](https://genie-ai-7e342b.opensource.unicc.org/docs/architecture/) + [RAG pipeline](https://genie-ai-7e342b.opensource.unicc.org/docs/rag/) |
+| Evaluating / deciding | [About](https://international-telecommunications-union.gitlab.io/genie-ai/about/) + [Project overview](https://international-telecommunications-union.gitlab.io/genie-ai/docs/core/project-overview/) |
+| Deploying / operating | [Deployment](https://international-telecommunications-union.gitlab.io/genie-ai/docs/deployment/) + [Operations](https://international-telecommunications-union.gitlab.io/genie-ai/docs/operations/) |
+| Managing the knowledge base | [Knowledge base](https://international-telecommunications-union.gitlab.io/genie-ai/docs/knowledge-base/) |
+| Developing / integrating | [Architecture](https://international-telecommunications-union.gitlab.io/genie-ai/docs/architecture/) + [RAG pipeline](https://international-telecommunications-union.gitlab.io/genie-ai/docs/rag/) |
 
 In this repository: [CONTRIBUTING.md](CONTRIBUTING.md) · [STANDARDS.md](STANDARDS.md) · [CLA.md](CLA.md) · [THIRD_PARTY.md](THIRD_PARTY.md) · [Code Management Process](UNICC-ITU-Genie-AI%20Code%20Management%20Process.md) · [`site/`](./site) (docs source) · [`docs/`](./docs) (internal engineering docs).
 

@@ -1675,6 +1675,24 @@ export default {
       unknownVersion: 'unbekannte Version'
     },
     debt: {
+      tip: {
+        title:
+          'Offene Kuratierungsschulden über alle lesbaren Repositories: offene Konformitätsfindings, veraltete Konzepte und unbearbeitete PII-Treffer — eine Zeile pro Repository. Nur Lesen: ein Klick öffnet das Repository zur Behebung.',
+        repoCount:
+          'Wie viele Repositories mit Konzepten diese Tafel zusammengefasst hat — dieselbe Default-deny-Sicht Ihres Logins.',
+        refresh: 'Liest die Schuldentabelle erneut vom Server.',
+        col: {
+          repo: 'Das Repository, das die Schulden trägt, mit seinem Fachgebiet.',
+          concepts: 'Wie viele Konzepte das Repository hält — der Nenner für die Schuldenzahlen daneben.',
+          issues:
+            'Offene Konformitätsfindings — noch nicht behobene Validierungsbefunde. Klicken Sie die Zahl, um die Issue-Liste ohne Wechsel zu lesen.',
+          stale:
+            'Konzepte mit veralteten Labels: das Repository änderte sich nach der letzten Labelung; sie spiegeln möglicherweise nicht den aktuellen Inhalt.',
+          pii: 'Unbearbeitete PII-Treffer im Inhalt des Repositorys. Nicht null heißt: personenbezogene Daten könnten noch vorhanden sein und müssen geprüft werden.',
+          state:
+            'Der Lebenszyklus-Zustand des Repositorys — wo es im Kuratierungszyklus steht (Entwurf, Prüfung, Veröffentlicht, Ingestiert, Zurückgezogen).'
+        }
+      },
       title: 'Konformitätsrückstand',
       loading: 'Wird gelesen…',
       repoCount: '{n} Repository(-ies) mit Konzepten',
@@ -1701,6 +1719,37 @@ export default {
       }
     },
     retrieval: {
+      tip: {
+        posture:
+          'Was diese Karte zeigt: die Retrieval-Position, unter der der Chat-Pfad tatsächlich läuft — live vom Server gelesen, kein gespeicherter Standard. Alles hier ist GLOBAL: es ändert, wie alle Fragen für alle Nutzer geerdet werden.',
+        engagement:
+          'Grounding aktiv bedeutet: OKF-Graphen fließen in Antworten ein; Kein Beitrag heißt: der Modus ist an, aber nichts Verwertbares dient. Die Pille zeigt die Sicht dieses Logins und aktualisiert sich mit der Karte.',
+        servingCount:
+          'Wie viele OKF-Graphen derzeit Antworten beliefern. Die Menge aktualisiert sich etwa alle 30 Sekunden — ein Publish oder Ingest kann bis zu eine Minute dauern, bis er hier erscheint.',
+        refresh:
+          'Liest die Position erneut vom Server. Nutzen Sie es nach Publish oder Ingest, wenn die Pillen veraltet wirken — die Karte rät nie.',
+        provenance:
+          'Woher die Position stammt und wer sie zuletzt änderte: Quelle des Read-Modells, Revisionsnummer, Zeitstempel und Akteur der letzten Änderung. Governed row heißt: die Werte liegen im Config-Speicher, nicht in einem Standard.',
+        servingList:
+          'Die exakten Graphen, die gerade für Ihre Scopes Antworten liefern — Repository, Fachgebiet und Graphname. Was hier steht, können Ihre Fragen zitieren.',
+        mode: 'Die Governance-Position jeder Frage: legacy ignoriert OKF-Graphen, okf_only antwortet nur aus ihnen, hybrid erdet zuerst in OKF und lässt freien Kontext weiter beitragen. Die Änderung ist global und wirkt in ca. 30 Sekunden.',
+        advanced:
+          'Die Fan-out-Grenzen des Retrieval — wie weit eine Frage die Graphen durchsucht. Höhere Grenzen finden mehr, antworten aber langsamer; jedes Feld zeigt den vom Server erlaubten Bereich.',
+        save: 'Wendet nur die geänderten Felder an, nach einer Vorher→Nachher-Bestätigung. Die Änderung ist global und wirkt in ca. 30 Sekunden — die Karte liest danach den Server neu und zeigt dessen Wahrheit.',
+        revert: 'Verwirft Ihre Entwurfswerte und stellt den letzten Serverstand wieder her. Es wird nichts gesendet.',
+        audit:
+          'Wer die globale Position wann änderte und was sich bewegte — eine Spur über alle Admins, aus dem Audit-Log des Servers.',
+        max_fanout_graphs:
+          'Wie viele OKF-Graphen eine einzelne Frage gleichzeitig durchsuchen darf. Mehr Graphen heißt breitere Erdung, aber langsamere Antworten und mehr Last auf den Modelldiensten.',
+        spine_max_hops:
+          'Wie viele Beziehungsschritte das Retrieval entlang des kuratierten Themen-Kerns eines Graphen gehen darf. Mehr Schritte ziehen entferntere — möglicherweise weniger relevante — Inhalte hinein.',
+        extracted_hop_cap:
+          'Die Grenze für Schritte über extrahierte Verknüpfungen — aus Inhalten gewonnene statt kuratierter Verbindungen. Sie hält Erkundungsläufe im Rahmen.',
+        candidate_cap_per_graph:
+          'Die meisten Kandidaten-Passagen, die ein Graph pro Frage beisteuern darf. Sie verhindert, dass ein dominanter Graph die anderen verdrängt.',
+        candidate_cap_global:
+          'Die Gesamtkandidaten über alle Graphen pro Frage, bevor das Reranking die finalen wählt. Der Haupthebel für die Antwortlatenz.'
+      },
       title: 'Abruf-Haltung',
       refresh: 'Aktualisieren',
       loading: 'Wird gelesen…',
@@ -2305,6 +2354,38 @@ export default {
       }
     },
     dashboard: {
+      filterTip: {
+        domain:
+          ' Begrenzt die Tafel auf ein Fachgebiet. Die Optionen stammen aus der kuratierten Knowledge Hierarchy — kein Freitext.',
+        search: 'Filtert die Tafel beim Tippen nach Repository-Name; kombinierbar mit dem Fachgebietsfilter.'
+      },
+      /* #2257 wave 1 — the tip vocabulary: every dashboard term carries its explanation. */
+      tipTitle:
+        'Alle kuratierten Wissens-Repositories an einem Ort. Jede Karte steht in einer Lebenslauf-Spalte — die Spalte sagt Ihnen, ob das Repository bereits Antworten liefern kann.',
+      tipLifecycle:
+        'Der nächste Lebenslauf-Schritt für dieses Repository: Zur Prüfung einreichen, Genehmigen, Veröffentlichen (erzeugt eine Version), Aufnehmen (liefert Antworten) oder Zurückziehen (stoppt die Bereitstellung).',
+      tipTestingLab:
+        'Prüft, ob Chat-Fragen zu diesem Repository geleitet werden und ob sein Inhalt sie beantworten kann — vor der Übergabe ausführen.',
+      tipVersions:
+        'Jede eingefrorene Momentaufnahme dieses Repositorys, mit ihrem Zip-Paket und ob sie den Suchindex erreicht hat.',
+      tipExport:
+        'Lädt das Repository als Zip-Bündel herunter (Themen, Struktur, Metadaten) — für Sicherung oder Umzug in ein anderes System.',
+      tipUnpublish:
+        'Gibt ein veröffentlichtes Repository zur Korrektur in die Prüfung zurück. Es gilt nicht mehr als veröffentlicht; Zip und Versionsgeschichte bleiben erhalten.',
+      tipReingest:
+        'Indexiert nur die Themen neu, die fehlgeschlagen sind; bereits auffindbare Themen bleiben unberührt.',
+      laneTip: {
+        draft:
+          'Neue Repositories landen hier, während ihre Quelldateien in Themen umgewandelt werden. Jede Karte zeigt ihren Gesundheitsring (Werte von 0–100), ihre Themenzahl und Fortschritts-Marker. Ist der Aufbau fertig, wandert die Karte in die Überprüfung.',
+        in_review:
+          'Wartet auf einen Prüfer. Genehmigen, dann Veröffentlichen erzeugt eine eingefrorene Version der Themen. Nichts davon liefert Antworten.',
+        published:
+          'Eine Version ist erzeugt und ihr Zip gespeichert, aber sie beantwortet noch keine Anfragen. Die Aufnahme bringt sie zur Spalte Aufgenommen.',
+        ingested:
+          'Live: Chat-Antworten lesen und zitieren dieses Repository. Ein Re-Draining-Marker aktualisiert den Suchindex; ein roter Aufnahme-fehlgeschlagen-Marker bedeutet, dass einige Themen noch nicht zitierbar sind — Aufnahme wiederholen nimmt nur diese erneut auf.',
+        retracted:
+          'Absichtlich außer Betrieb — keine Anfrage erreicht es. Geschichte und Zip bleiben erhalten; Zur Prüfung einreichen startet den Kreislauf erneut.'
+      },
       health: {
         ariaNone: 'Keine Metriken',
         aria: 'Zustand: {pct} Prozent, {n} Konzepte'
@@ -2939,6 +3020,7 @@ export default {
         embedHint:
           'Prüfen und verbessern Sie jedes Thema: korrigieren Sie den Text, setzen Sie Typ und Label der Wissenshierarchie, fügen Sie Themen hinzu oder entfernen Sie sie. Alles, was Sie hier korrigieren, wird der Assistent später zitieren.',
         noRepo: 'Noch kein Repository — gehen Sie zurück zu Entry und erstellen oder wählen Sie zuerst eines.',
+        unsavedTags: 'Ungespeicherte Tag-Änderungen — klicken Sie vor dem Weitergehen auf „Tags speichern“.',
         title: 'Themen überprüfen',
         hint: 'Jedes Thema ist eine kleine, zitierfähige Wissenseinheit. Titel und Beschreibung bearbeiten.',
         placeholder: 'Kuratierungs-Baumstruktur + Editor folgen in Story 3-8.'
@@ -2965,7 +3047,7 @@ export default {
         state: 'Lifecycle state',
         labelsSet: 'set per topic in Curate',
         browserHint:
-          'Letzter Blick vor der Übergabe: jede Datei unten, ihr Markdown und ihre Labels — exakt so, wie der Assistent sie zitieren wird.',
+          'Letzter Blick vor der Übergabe — hier read-only: jede Datei unten, ihr Markdown und ihre Labels, exakt so, wie der Assistent sie zitieren wird. Was Ihre Prüfung findet — Frontmatter, Textänderungen, markierte personenbezogene Daten — wird im Editor bearbeitet.',
         noRepo: 'Noch kein Repository — die Dateiprüfung erscheint hier, sobald ein Repository existiert.',
         ritualOutside:
           'Der Review-Ritus findet im Editor und im Studio-Dashboard statt, jeweils ein Schritt pro Schaltfläche — nicht hier. Öffnen Sie den Editor, um abzuschließen.',
@@ -3139,6 +3221,17 @@ export default {
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',
       indexFailed: 'Erneute Indizierung fehlgeschlagen — Seite bearbeiten oder neu aufteilen.',
+      dedup: {
+        title: 'Massen-Deduplizierung',
+        tip: 'Exakte Dubletten (identischer Text) lassen sich in einer Aktion entfernen — pro Gruppe bleibt eine Kopie erhalten. Nahe Dubletten (ähnlicher Text) werden niemals massenweise entfernt: jede Gruppe einzeln prüfen und einzeln löschen.',
+        scan: 'Nach doppelten Konzepten suchen',
+        scanning: 'Suche läuft…',
+        bulkAction: '{n} doppelte Kopien entfernen — pro exakter Gruppe bleibt eine Kopie erhalten',
+        bulkConfirm: 'Bestätigen — {n} Kopien entfernen',
+        nearSummary:
+          'Nahe-Dubletten-Gruppe(n): {groups} — jede einzeln prüfen (unten oder im Editor); nahe Dubletten werden niemals massenweise entfernt.',
+        done: '{n} doppelte Kopien entfernt.'
+      },
       indexFailedRemedy:
         'Öffnen Sie die Seite im Editor und speichern Sie sie (ein Speichern indiziert neu), oder teilen Sie das Repository aus seiner Quelle neu auf.',
       severity: {
@@ -3378,7 +3471,229 @@ export default {
         keyword: 'Keyword'
       }
     },
+    labGuide: {
+      title: 'So funktioniert das Testlabor',
+      intro:
+        'Das Testlabor ist die Tuning-Schleife vor dem Start: einen Prinzipal binden, die Routing-Suite laufen lassen, das Urteil lesen, Head oder Tags justieren — und erneut laufen lassen. Diese Kapitel decken die Reihenfolge, das Vokabular und die Bedeutung jedes Ergebnisses ab.',
+      close: 'Schließen',
+      more: 'Vollständige Dokumentation: das Testlabor',
+      labels: {
+        do: 'So machen Sie es',
+        dont: 'Nicht tun',
+        expect: 'Was Sie erwarten dürfen'
+      },
+      chapters: {
+        workflow: {
+          title: 'Die Reihenfolge des Ablaufs',
+          intro:
+            'Das Testlabor existiert für die Tuning-Schleife: binden, laufen lassen, lesen, justieren, erneut — bevor irgendein Korpus ingestiert ist und bevor das Deployment öffnet.',
+          d1: 'Binden Sie zuerst einen Evaluation-Kontext (Tab Kontexte), wenn das Ergebnis für den Geltungsbereich eines Prinzipals stehen soll.',
+          d2: 'Lassen Sie die Head-Suite nach jeder Tag- oder Head-Änderung laufen und lesen Sie die Urteilsfelder, nicht nur die Erfolgsquote.',
+          d3: 'Justieren Sie eine Sache nach der anderen — Tags, Schwellenwerte oder Kontext — damit eine Urteilsänderung eine Ursache hat.',
+          d4: 'Lassen Sie dieselbe Suite nach einer Änderung erneut laufen, um Gleiches mit Gleichem zu vergleichen; die Lauf-Historie behält beide.',
+          x1: 'Vergleichen Sie keine Läufe über verschiedene Kontexte hinweg — ein kontextfremdes Lauf wird abgelehnt oder als Experiment markiert.',
+          x2: 'Lesen Sie keine Erfolgsquote ohne Universum und Pairing-Angabe.',
+          x3: 'Justieren Sie nicht allein anhand der Korpus-Spalte — sie prüft den ingestierten Korpus, nicht die Routing-Heads.',
+          expect:
+            'Eine kleine Suite läuft in Sekunden bis wenigen Minuten; der Fortschrittsbalken zählt echte Fragen. Erneute Läufe unveränderter Konfiguration sind bitstabil.'
+        },
+        context: {
+          title: 'Evaluation-Kontexte — der eingefrorene Prinzipal',
+          intro:
+            'Ein Evaluation-Kontext ist ein EINGEFRORENER Prinzipal: ein benannter Schnappschuss von Gruppenmitgliedschaften und Scopes, einmal aufgelöst und nie stillschweigend neu aufgelöst.',
+          d1: 'Stellen Sie den Kontext im Tab Kontexte aus Scopes und Gruppenreferenzen zusammen; die Vorschau zeigt genau, was er einfriert.',
+          d2: 'Binden Sie eine Suite an den Kontext, den sie messen soll — die Bindung nennt den Prinzipal, für den das Ergebnis steht.',
+          d3: 'Aktualisieren Sie den Kontext, wenn Repositorien publizieren, zurückgezogen werden oder erneut publizieren; eingefrorene Graphnamen werden sonst veraltet und der Träger wird abgelehnt.',
+          d4: 'Ein Superadmin kann einen VOR-INGESTION-Kontext binden (deklarierte Repositorien, null Batches) und Heads justieren, bevor irgendein Korpus landet.',
+          x1: 'Erwarten Sie nicht, dass ein Kontext Live-Änderungen der Mitgliedschaften folgt — er ist eingefroren; aktualisieren Sie ihn bewusst.',
+          x2: 'Lösen Sie eine kontextübergreifende Sperre nicht beiläufig — das Experiment wird aufgezeichnet und ist nie vergleichbar.',
+          x3: 'Binden Sie keine Suite an einen Kontext, dessen Repositorien der Aufrufer nicht durchqueren darf.',
+          expect:
+            'Zwei Läufe sind vergleichbar, wenn gemessene Menge und Head-Versionen übereinstimmen — die Urteilsfelder sagen, welche.'
+        },
+        pairing: {
+          title: 'Pairing-Stufen und Vergleichbarkeit',
+          intro:
+            'Jedes Lauf gibt an, ob es misst, wofür die Suite geprägt wurde: die Pairing-Stufe ist ok, unbound, experiment oder blocked.',
+          d1: 'Lesen Sie zuerst die Urteilsfelder: vergleichbar ja/nein, die Pairing-Gründe, die übersprungenen Zeilen und die Pool-Abdeckung.',
+          d2: 'Behandeln Sie „nicht vergleichbar“ als eine andere Messung — der Träger ist gewachsen, der Pool geschrumpft, oder Serving-Set bzw. Head-Vektoren sind gedriftet.',
+          d3: 'Übersprungene Zeilen tragen ihren Grund und werden gezählt — ein Lauf mit Übersprüngen ist nie mit einem ohne vergleichbar.',
+          d4: 'Eine Ablehnung (blocked) erzeugt kein Lauf: leerer Träger, verdunsteter Pool unter dem Minimum oder das fehlende Ziel-Repository.',
+          x1: 'Mitteln Sie keine vergleichbaren mit nicht vergleichbaren Läufen.',
+          x2: '„Grenze: nicht gemessen“ heißt nicht „die Grenze hielt“ — null bedeutet, sie wurde nie gemessen.',
+          x3: 'Aktualisieren Sie den Kontext nicht mitten im Vergleich; die Aktualisierung verschiebt die Messung.',
+          expect:
+            'Die Zahlen eines vergleichbaren Laufs dürfen mit denen anderer vergleichbarer Läufe derselben Suite verglichen werden — nichts sonst.'
+        },
+        ragas: {
+          title: 'Die Datenabhängigkeit des RAGAS-Benchmarks',
+          intro:
+            'Der RAGAS-Benchmark misst das SERVIERTE System über INGESTIERTE Inhalte — Antworten, Retrieval und der Richter bewerten sie.',
+          d1: 'Ingestieren und drainieren Sie zuerst; ein Benchmark über einen leeren Korpus erfindet keine Zahlen.',
+          d2: 'Auf einem frischen Deployment zeichnet jede Frage pool_evaporated mit ihrer Abhilfe auf — das ist der Sprung am Werk, kein Fehler.',
+          d3: 'Erzeugen Sie Fragen aus den Repositorien des Trägers; Fragen aus Repositorien außerhalb des Trägers werden übersprungen.',
+          d4: 'Lesen Sie die Abdeckungsfraktion neben jedem Mittelwert — 0,87 über 55 von 100 Zeilen ist eine andere Zahl.',
+          x1: 'Lassen Sie Benchmarks nicht über einen Korpus laufen, der noch drainiert.',
+          x2: 'Vergleichen Sie RAGAS-Läufe über verschiedene Serving-Konfigurationen nicht ohne Kennzeichnung der Änderung.',
+          x3: 'Behandeln Sie eine Enthaltung nicht als Null — sie wurde nie bewertet.',
+          expect:
+            'Die Routing-Suite braucht keinen Korpus und läuft bereits heute; der Benchmark wird bedeutsam, sobald Inhalt landet.'
+        },
+        superadmin: {
+          title: 'Nur-Superadmin-Fähigkeiten',
+          intro:
+            'Zwei Befugnisse gehören allein den Superadmins — die Realm-Rolle tools-admin oder ein okf:*:*:admin-Wildcard — niemals einem Repo-Admin.',
+          d1: 'Stellen Sie Evaluation-Kontexte für beliebige Prinzipale zusammen und aktualisieren Sie sie; der Katalog ist deploymentweit.',
+          d2: 'Binden Sie Kontexte an Repositorien ohne ingestierten Inhalt (Head-Tuning vor der Ingestion).',
+          d3: 'Zeichnen Sie ein bewusstes kontextübergreifendes Experiment auf (erlauben + Begründung), wenn ein solches Lauf wirklich nötig ist.',
+          d4: 'Gewähren und entziehen Sie okf-Scopes und die Repository-Beschränkung über das Access-Panel.',
+          d5: 'Zusätzliche Superadmin-Konten anlegen: der Realm-Rolle tools-admin zuordnen und den Nutzer in die Gruppe eval-tuning-admins aufnehmen — Gruppenmitgliedschaft, nie eine direkte Rolle allein, denn Kontexte deklarieren Gruppen.',
+          x1: 'Erwarten Sie nicht, dass Repo-Admins den Tab Kontexte sehen — ein Kontext darf JEDES Repository nennen.',
+          x2: 'Zeichnen Sie Experimente nicht beiläufig auf — ihre Ergebnisse sind nie vergleichbar.',
+          x3: 'Erweitern Sie einen Kontext nicht über den Prinzipal hinaus, für den er steht.',
+          x4: 'Erwarte nicht, dass DEINE tools-admin-Rolle in einen Kontext übertragen wird — die deklarierten Gruppen entscheiden; eine rollenbasierte Zuordnung ist für den Kontext unsichtbar.',
+          expect: 'Die Superadmin-Befugnisse sind die deploymentweiten; alles andere ist repo-scoped.'
+        },
+        rerun: {
+          title: 'Was für Vergleichbarkeit erneut laufen muss',
+          intro:
+            'Vergleichbarkeit hängt davon ab, was sich geändert hat: die Urteilsfelder nennen die Drift, und manche Änderungen ERFORDERN ein erneutes Lauf.',
+          d1: 'Laufen Sie erneut nach dem Neuaufbau des Heads — alte Läufe beschreiben den alten Vektor.',
+          d2: 'Laufen Sie erneut nach Tag-Änderungen — die verbotenen Tags legen bei jedem Lauf ein Veto ein.',
+          d3: 'Laufen Sie erneut nach Schwellenwert- oder Route-Knob-Änderungen — das Lauf speichert, welche Knobs es erzeugt haben.',
+          d4: 'Lassen Sie dieselbe Suite für den Vergleich laufen; der Tripwire markiert einen Same-Suite-Positiv-Abfall.',
+          x1: 'Vertrauen Sie keiner Erfolgsquote, die vor der Änderung gemessen wurde, die Sie gerade vorgenommen haben.',
+          x2: 'Mischen Sie beim Vergleich keine Suiten — dieselbe Suite, derselbe Kontext.',
+          x3: 'Vergessen Sie nicht: Korpus-Testurteile gelten pro Ingestion — prüfen Sie nach jeder erneuten Ingestion erneut.',
+          expect:
+            'Erneute Läufe derselben Konfiguration sind bitstabil; jede Urteilsdifferenz nennt eine echte Änderung.'
+        }
+      }
+    },
     testingLab: {
+      guide: {
+        open: 'So funktioniert das Testlabor'
+      },
+      tips: {
+        explainSuggest:
+          'Fragt das Modell, warum diese Frage den Kopf besteht und welche Forbidden-Tags sie ausschließen würden — guardrail-geprüft, damit ein Tag, der das eigene Fachgebiet des Repositorys unterdrücken würde, nie vorgeschlagen wird.',
+        rebuildRerunTest:
+          'Ein Kopf-Neubau, dann dieselbe Frage erneut — das Urteil spiegelt die gelernten Tags. Die Suite-Historie bleibt unberührt; nur der einzelne Probe-Lauf wiederholt sich.',
+        tripwireRevert:
+          'Die Tripwire hat ausgelöst: dieselbe Suite verlor Positive. Öffnet die Frontmatter-Speicherhistorie, um die früheren Tags wiederherzustellen.',
+        flipPositive:
+          'Der Korpus selbst beantwortet diese Negativen — die Umkehrung zur Positiven lässt die Suite der Realität entsprechen. Wirkt beim nächsten Neubau.',
+        manualQuery:
+          'Tippen Sie hier Ihre eigene Probe-Frage, wählen Sie daneben, was sie behauptet, und fügen Sie sie der Suite hinzu.',
+        contextPicker:
+          'Benennt den Evaluation-Kontext (den eingefrorenen Prinzipal), für den die nächste Suite geprägt wird. Eine für einen Kontext geprägte Suite wird über den Geltungsbereich dieses Prinzipals gemessen — nie über das ganze Deployment. Leer = der offene Kontext.',
+        runTest:
+          'Eine Anfrage gegen jeden Head des Deployments: die Head-Scores, das Gate-Urteil (Floor / Forbidden tags / Margin) und wer gewinnt. Nutzen Sie es, um eine einzelne Routing-Entscheidung zu prüfen, bevor Sie eine ganze Suite laufen lassen.',
+        suiteName:
+          'Ein optionaler Anzeigename für die nächste erzeugte Suite. Der Suite-Schlüssel bleibt die Identität; der Name steht in der Tabelle Gespeicherte Suiten.',
+        exportSuite:
+          'Lädt die aktuelle Suite als Arbeitsmappe herunter — Positive ohne Klasse, jede Negative mit Klasse, erwartetem Repo und Grund.',
+        importSuite:
+          'Lädt eine ausgefüllte Arbeitsmappe als NEUE Suite. Zeilen ohne Klasse werden Positive; klassifizierte Zeilen werden Negative-Probes. Der Import ist ungebunden — Runs sind diagnostisch, bis er gebunden wird.',
+        downloadTemplate:
+          'Lädt eine ausfüllbare Excel-Vorlage herunter — ein Read-me-Blatt erklärt jede Spalte und das Klassen-Vokabular neben einer Beispielzeile.',
+        runSuite:
+          'Bewertet jede Suite-Frage gegen die konkurrierenden Heads. Die Urteilsfelder (Vergleichbarkeit, Übersprünge, Pool-Abdeckung) liegen im Lauf-Datensatz — lesen Sie sie neben der Erfolgsquote. Neuaufbau des Heads oder Tag-Änderungen machen frühere Laufvergleiche ungültig; nach jeder Änderung erneut laufen lassen.',
+        counts:
+          'Wie viele Fragen das LLM pro Klasse schreibt: Should-route-Positive, verwchselbare Negative, zufällige Negative, Meta-Systemrauschen und Near-Miss-Negative. Größere Zahlen kosten mehr LLM-Aufrufe und dauern länger.',
+        manualKind:
+          'Was Ihre eigene Anfrage behauptet: positiv = sollte hierhin routen; negative Klassen = sollte NICHT (Near-Miss, Confusable, Off-Domain, Meta).',
+        addQuery:
+          'Fügt Ihre eigene Anfrage als dauerhafte Zeile zur aktuellen Suite hinzu. Sie nimmt an jedem späteren Lauf dieser Suite teil.',
+        explainFailures:
+          'EIN Modellaufruf für jede fehlgeschlagene Zeile des letzten Laufs: es schlägt verbotene Tags vor, die die Fehler beheben, vom Guardrail geprüft. Verfügbar, wenn der Lauf fehlgeschlagene Negative oder Positive hat.',
+        advisor:
+          'Der umfassende Advisor simuliert jeden vorgeschlagenen Tag-Wechsel gegen frühere Läufe, BEVOR er ihn empfiehlt — Sie sehen die vorhergesagte Auswirkung auf die Erfolgsquote. Anwenden ist ein Neuaufbau + ein Lauf.',
+        revert:
+          'Stellt den zu diesem Zeitstempel gesicherten Frontmatter-Schnappschuss wieder her und bietet anschließend Rebuild & Re-run an. Das Undo des Zyklus — jede Sicherung wird serverseitig snapshotert.',
+        addAll:
+          'Fügt alle vom Guardrail genehmigten vorgeschlagenen Tags mit einer Sicherung zur verbotenen Liste hinzu. Die abgelehnten Vorschläge bleiben unten mit Begründung sichtbar.',
+        rivalApply: 'Ein Klick fügt diesen Forbidden-Tag zur Forbidden-Liste des Rivalen hinzu.',
+        rebuildRerun:
+          'Baut den Head aus den gespeicherten Tags neu auf (ein Embed-Aufruf pro Tag-Feld) und führt dieselbe Anfrage erneut aus. Das ist der letzte Klick der Korrekturschleife — das Urteil danach spiegelt die neuen Tags.',
+        rebuildRerunSuite:
+          'Baut den Head neu auf und führt die GANZE Suite erneut aus, sodass die Erfolgsquote die Tag-Änderungen widerspiegelt. ACHTUNG: frühere Laufvergleiche dieser Suite werden ungültig — die Lauf-Historie behält beide.',
+        advisorApply:
+          'Wendet alle ausgewählten Tag-Änderungen in EINER Frontmatter-Sicherung an, baut den Head neu auf und führt die Suite erneut aus — der ganze Advisor-Zyklus in einem Klick.',
+        load: 'Lädt die vollständigen Zeilen dieser gespeicherten Suite als aktuelle Suite. Eine Head-Suite lädt hier; eine RAGAS-Suite lädt im Benchmarks-Tab.'
+      },
+      outcome: {
+        reasonLabel: 'Was passiert ist',
+        actionLabel: 'Erforderliche nächste Aktion',
+        PAIRING_BLOCKED: {
+          reason:
+            'Dieses Lauf wurde abgelehnt: Suite und Träger sind nicht dasselbe — das Ziel-Repository fehlt im Träger, oder mehr als die Hälfte des Pools ist weg.',
+          action:
+            'Aktualisieren Sie den Evaluation-Kontext (Tab Kontexte) oder prägen Sie die Suite erneut gegen den Träger, wie er jetzt steht.'
+        },
+        CROSS_CONTEXT_BLOCKED: {
+          reason: 'Diese Suite wurde für einen anderen Evaluation-Kontext geprägt als der, über den dieses Lauf misst.',
+          action:
+            'Lassen Sie die Suite über den Kontext laufen, für den sie geprägt wurde; ein Superadmin kann ein bewusstes Experiment aufzeichnen.'
+        },
+        EVAL_CONTEXT_STALE: {
+          reason:
+            'Der Evaluation-Kontext hat Serving-Graphnamen eingefroren, die nicht mehr aktuell sind — ein Repository wurde nach dem Einfrieren erneut publiziert oder zurückgezogen.',
+          action:
+            'Aktualisieren Sie den Evaluation-Kontext (Tab Kontexte → Aktualisieren) und laufen Sie erneut. Eine laufende Publikation liest sich genauso.'
+        },
+        CARRIER_NOT_TRAVERSABLE: {
+          reason:
+            'Dieser Aufrufer darf kein einziges Serving-Repository durchqueren, das der Evaluation-Kontext nennt — das Lauf würde nichts messen, was dieser Aufrufer lesen darf.',
+          action:
+            'Binden Sie die Suite an einen Kontext, dessen Repositorien dieser Aufrufer durchqueren darf, oder laufen Sie ohne Kontext.'
+        },
+        EMPTY_CARRIER: {
+          reason: 'Der Evaluation-Kontext löst kein Serving-Repository auf — es gibt nichts zu servieren.',
+          action: 'Geben Sie dem Kontext ein publiziertes und drainiertes Repository und laufen Sie erneut.'
+        },
+        NO_GRAPH: {
+          reason: 'Die gewählten Repositorien haben noch keine ingestierten Graphen.',
+          action: 'Publizieren Sie, warten Sie auf das Ende des Drains und laufen Sie erneut.'
+        },
+        POOL_EVAPORATED: {
+          reason:
+            'Nichts wurde gemessen: der Korpus ist nicht gelandet — die Repositorien dieser Suite haben keinen ingestierten Inhalt (pool_evaporated).',
+          action:
+            'Vor der Ingestion erwartet. Die Routing-Suite (Tab Suites) braucht keinen Korpus und läuft bereits; der RAGAS-Benchmark wird verfügbar, sobald Inhalt ingestiert ist — ingestieren, drainieren, erneut laufen.'
+        },
+        NOTHING_MEASURED: {
+          reason:
+            'Keine der Fragen konnte gemessen werden — jede wurde übersprungen, weil ihr Repository nicht im Träger ist.',
+          action: 'Aktualisieren oder erweitern Sie den Evaluation-Kontext und laufen Sie erneut.'
+        },
+        REPO_NOT_INGESTED: {
+          reason: 'Der Korpus-Test durchsucht den INGESTIERTEN Korpus, und dieses Repository hat noch keinen.',
+          action: 'Ingestieren Sie das Repository zuerst; die Head-Urteile oben gelten weiter.'
+        },
+        SUITE_RUN_FAILED: {
+          reason: 'Der Suite-Lauf ist fehlgeschlagen.',
+          action: 'Prüfen Sie die Servicelogs auf die Ursache und lassen Sie die Suite erneut laufen.'
+        },
+        RUN_FAILED: {
+          reason: 'Der Benchmark-Lauf ist fehlgeschlagen.',
+          action: 'Prüfen Sie die Servicelogs auf die Ursache und lassen Sie den Benchmark erneut laufen.'
+        }
+      },
+      verdict: {
+        comparable: 'vergleichbare Messung',
+        notComparable: 'NICHT vergleichbar',
+        skipped: 'übersprungen: {n}',
+        poolCoverage: 'Pool-Abdeckung: {pct}%'
+      },
+      pairing: {
+        unbound_suite: 'ungebundene Suite — vor den Kontexten geprägt (nur Diagnose)',
+        cross_context: 'kontextübergreifendes Lauf',
+        carrier_grew: 'der Träger ist gewachsen — er enthält Repositorien, die die Suite nie sah',
+        pool_not_in_carrier: 'ein Teil des Suite-Pools ist nicht mehr im Träger',
+        repo_set_drift: 'das Serving-Set hat sich seit dem Prägen der Suite verschoben',
+        head_version_drift: 'die Head-Vektoren haben sich seit dem Prägen der Suite bewegt'
+      },
       title: 'Testing Lab',
       cta: 'Testing Lab',
       badge: {
@@ -3392,9 +3707,28 @@ export default {
         test: 'Test',
         suites: 'Suites & analytics',
         ragas: 'RAGAS-Vergleichstests',
+        steal: 'Diebstahl-Matrix',
         contexts: 'Evaluation contexts'
       },
       contexts: {
+        superadminRule:
+          'Deine eigene tools-admin-Rolle geht NICHT in einen Kontext über — der Kontext löst sich nur dann als Superadmin auf, wenn eine deklarierte Gruppe sie trägt (eval-tuning-admins). Die deklarierten Principals entscheiden.',
+        docsLink: 'Superadmin-Konten — die vollständige Anleitung',
+        tipCatalogue:
+          'Jeder Eintrag ist ein eingefrorener Principal: seine Gruppen, was deren Vereinigung erreicht, seine Version und der Set-Hash der exakten Auflösung. Refresh löst neu auf (Version erhöht sich), Edit lädt ihn in den Composer, Delete wird verweigert, solange eine Suite daran hängt.',
+        tipName:
+          'Ein Anzeigename für diesen Principal, z. B. ministry-a readers. Kein Keycloak-Benutzer — niemand kann sich als er anmelden; er benennt nur den eingefrorenen Scope im Laufprotokoll.',
+        tipMembership:
+          'Wählen Sie eine Realm-Gruppe: der Kontext wird ein Platzhalter-Benutzer mit ihr, und die Vereinigung der Gruppen-Berechtigungen ist seine Auflösung. Ohne Mitgliedschaft löst er zur ganzen Deployment auf (offener Kontext).',
+        tipPreview:
+          'Löst die Vereinigung sofort auf, ohne zu speichern: welche Repositories die Mitgliedschaften erreichen, plus jede nicht lesbare Gruppe. Nichts wird geschrieben.',
+        tipCreate:
+          'Der Server löst die Mitgliedschaften einmal auf, friert den Snapshot und müntet Version 1, auditiert. Im Bearbeiten-Modus speichert er die Änderungen und löst neu auf — die Version erhöht sich.',
+        titleRefresh: 'Löst die Mitgliedschaften jetzt neu auf; die Version erhöht sich.',
+        titleEdit: 'Lädt diesen Kontext in den Composer.',
+        titleDelete: 'Entfernt den Kontext — verweigert, solange eine Suite daran hängt.',
+        titleRemoveMembership: 'Entfernt diese Mitgliedschaft aus dem Kontext.',
+        titleCancelEdit: 'Verwirft die Bearbeitung und stellt den Composer wieder her.',
         catalogue: 'Evaluation contexts',
         catalogueHint:
           'Ein Kontext ist ein benannter Principal: eine Menge von Gruppenmitgliedschaften, einmal aufgelöst und eingefroren. Eine für einen Kontext erzeugte Suite wird über diesem Kontext gemessen — nie über die gesamte Bereitstellung.',
@@ -3533,6 +3867,9 @@ export default {
       suites: {
         loading: 'Suite wird geladen…',
         generate: 'Generate test suite',
+        exportSuite: 'Suite exportieren (.xlsx)',
+        importSuite: 'Suite importieren (.xlsx)',
+        downloadTemplate: 'Vorlage herunterladen',
         generateTip:
           'Das LLM schreibt die Abfragen in 30er-Stapeln pro Klasse — eine große Anfrage (100+) dauert einige Minuten. Die Suite erscheint hier und in den gespeicherten Suiten, sobald sie fertig ist.',
         generating: 'Stapelweise Generierung — große Anfragen dauern einige Minuten…',
@@ -3592,6 +3929,13 @@ export default {
         addAll: 'Alle hinzufügen',
         rebuildRerun: 'Head neu bauen & Suite erneut ausführen',
         positiveFailuresTitle: 'Warum die Positivfälle nicht mehr bestehen',
+        classification:
+          'Verlorene Positive: {steal} von einem Rivalen gestohlen, {veto} durch eigene Tags vetoiert, {margin} an der Marge getötet, {nowin} unbeantwortet.',
+        pairAdviceTitle: 'Gestohlene Positive — sortiert nach wiedererlangbaren Fehlern',
+        pairRecovers: 'Die Behebung dieses Paares erlangt {n} von {m} verlorenen Positive zurück',
+        sharpeningTitle: 'Additives Schärfen — Claim-Tags und Head-Begriffe für dieses Repository',
+        sharpeningRejected:
+          'Ausgesiebt — ein Begriff darf die Positive dieses Repositorys weder unterdrücken noch die des Rivalen stehlen.',
         positiveFailures:
           'In diesem Durchlauf wurde(n) {n} Positiv-Test(s) unterdrückt — die verbotenen Tags treffen über den Umfang des Repositorys hinaus zu.',
         vetoedBy: 'Veto durch',
@@ -3603,6 +3947,20 @@ export default {
         tripwireRevert: 'Wiederherstellungsoptionen ansehen',
         staleSnapshot:
           'Die Tags wurden seit der Erzeugung dieser Suite geändert — für aktuelle verbotene Zeilen neu erzeugen.',
+        ledger: {
+          title: 'Änderungsprotokoll',
+          tip: 'Jede angewendete Frontmatter-Änderung wird mit Beleg und Begründung aufgezeichnet. Der maschinenlesbare TSV-Export läuft über den Repo-Endpunkt; das Zurücksetzen bleibt im Panel oben.',
+          empty: 'Noch keine Frontmatter-Änderungen aufgezeichnet.',
+          loadError: 'Das Änderungsprotokoll konnte nicht geladen werden.',
+          col: {
+            when: 'Wann',
+            field: 'Feld',
+            action: 'Aktion',
+            change: 'Änderung',
+            run: 'Lauf',
+            rationale: 'Begründung'
+          }
+        },
         revertTitle: 'Tags zurücksetzen',
         revertForbiddenCount: '{n} verbotene Tags',
         revertAction: 'Zurücksetzen',
@@ -3725,7 +4083,67 @@ export default {
         dedupPrune: 'Entferne doppelte Konzepte'
       }
     },
+    stealMatrix: {
+      title: 'Diebstahl-Matrix',
+      subtitle: 'Wer gewinnt die positiven Abfragen dieses Repositorys — und mit wie knappem Vorsprung.',
+      col: {
+        rival: 'Gewinnender Rivale',
+        stolen: 'Gestohlen',
+        margin: 'Schmalster Vorsprung',
+        carrier: 'Carrier',
+        lastRun: 'Letzter Lauf'
+      },
+      inCarrier: 'im Carrier',
+      outCarrier: 'außerhalb des Carriers',
+      noThieves: 'Kein Rivale hat im letzten Lauf eine positive Abfrage dieses Repositorys gewonnen.',
+      noRun: 'Führen Sie zuerst die Suite aus — die Matrix wird aus den Laufergebnissen gemessen.',
+      totalLine: 'Verlorene positive Abfragen: {n} · Rivalen: {m} · Carrier: {c}',
+      refresh: 'Aktualisieren',
+      drawer: {
+        title: 'Gestohlen von: {rival}',
+        queries: 'Gestohlene Abfragen ({n})',
+        victimScope: 'Umfang dieses Repositorys',
+        rivalScope: 'Umfang von {rival}',
+        scopeError: 'Der Umfang des Rivalen konnte nicht geladen werden — bitte erneut versuchen.',
+        restricted: 'Dieser Rivale liegt außerhalb Ihres Zugriffs — sein Umfang wird nicht angezeigt.'
+      },
+      tips: {
+        matrix:
+          'Jede Zeile ist ein Rivalen-Repository, das positive Abfragen gewonnen hat, die für dieses bestimmt waren — gemessen im letzten Lauf. Klicken Sie auf eine Zeile für die gestohlenen Abfragen und beide Umfänge. Ein Rivale, der als außerhalb des Carriers markiert ist, lässt sich von hier nicht anpassen — korrigieren Sie zuerst den Zugriff.',
+        margin:
+          'Der kleinste Vorsprung, mit dem der Rivale dieses Repository bei einer gestohlenen Abfrage übertroffen hat. Ein Vorsprung nahe null bedeutet, dass der Router die Abfrage aufgrund von Embedding-Rauschen entschieden hat.'
+      }
+    },
     ragas: {
+      template: {
+        download: 'Vorlage herunterladen'
+      },
+      tips: {
+        tipGenerate:
+          'Das Modell schreibt die Benchmark-Fragen aus dem Inhalt dieses Repositorys — geerdet in den Carrier-Repositories, mit Abstention-Probes für die ausgeschlossenen. Dauert Minuten; der Fortschritt streamt unten.',
+        tipCancelGenerate: 'Stoppt die Generierung. Nichts bleibt erhalten — Generate startet eine frische Suite.',
+        tipImportSuite:
+          'Lädt eine anderswo exportierte Suite (Fragen, erwartete Antworten, Passagen) als neue lokale Suite.',
+        tipRun:
+          'Führt jede Frage der geladenen Suite gegen die Retrieval-Pipeline aus und bewertet die Antworten mit dem Judge — Antwortqualität plus Routing-Abstention. Der Lauf landet in der Historie.',
+        tipExportSuite:
+          'Lädt die Fragen und Referenzen der Suite als Arbeitsmappe herunter — portabel zu einem anderen Deployment oder zur Prüfung.',
+        tipDownloadTemplate:
+          'Lädt eine ausfüllbare Excel-Vorlage für dieses Suite-Format herunter — ein Read-me-Blatt erklärt jede Spalte (inkl. Klasse, erwartetes Repo und Grund) neben einer klar markierten Beispielzeile.',
+        tipAddQuestion: 'Fügt Ihre eigene Benchmark-Frage mit erwarteter Antwort und Referenzpassagen der Suite hinzu.',
+        tipCancelRun:
+          'Stoppt den laufenden Benchmark. Der Teillauf wird als fehlgeschlagen aufgezeichnet — die Historie behält ihn.',
+        tipPdf:
+          'Der bewertete Lauf als druckbarer Bericht: Urteile pro Frage, Metrik-Mittelwerte und die Vergleichbarkeitsaussage.',
+        tipExportResults:
+          'Die Ergebnisse des Laufs pro Frage als Arbeitsmappe — eine Zeile pro Frage mit ihren Metrikwerten.',
+        tipExplain:
+          'EIN Judge-Aufruf über die fehlgeschlagenen Fragen: er nennt, warum jede Antwort danebenliegt und was an Suite oder Repository zu ändern ist.',
+        titleLoadRun: 'Zeigt die vollständigen Ergebnisse dieses aufgezeichneten Laufs.',
+        titleDeleteRun: 'Löscht diesen aufgezeichneten Lauf.',
+        titleRescoreRun:
+          'Bewertet dieselben Antworten mit einem anderen Judge neu — die Antworten werden unverändert wiederverwendet.'
+      },
       repos: {
         reason: {
           not_ingested: 'Nicht ingestiert — veröffentliche ihn und lass die Aufnahme abschließen',

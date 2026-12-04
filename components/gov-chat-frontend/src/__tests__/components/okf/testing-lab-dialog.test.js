@@ -120,13 +120,14 @@ beforeEach(() => {
   dispatch.mockResolvedValue({ ok: true, runs: [] });
 });
 
-it('renders the four tabs and a fresh-head badge', async () => {
+it('renders the five tabs and a fresh-head badge', async () => {
   const w = mountDialog();
   await w.vm.$nextTick();
   // Story 8-6: the fourth tab (Benchmarks) hosts the RAGAS panel. The Models
-  // tab moved to the Admin Dashboard (David 2026-10-20).
+  // tab moved to the Admin Dashboard (David 2026-10-20). #2332 WI-1 adds the
+  // fifth tab (Steal matrix) — the carrier-wide worklist.
   const tabs = w.vm.tabDefs.map((t) => t.value);
-  expect(tabs).toEqual(['head', 'test', 'suites', 'ragas']);
+  expect(tabs).toEqual(['head', 'test', 'suites', 'steal', 'ragas']);
   expect(w.vm.headStatus).toBe('present');
 });
 
@@ -585,7 +586,8 @@ it('1-8c: explain flow renders suggestion chips, saves via the shared two-write 
   await w.vm.$nextTick();
   expect(dispatch).toHaveBeenCalledWith('okf/saveFrontmatter', {
     repoId: 'r-1',
-    shape: expect.objectContaining({ forbidden: ['mental-health', 'communicable-disease'] })
+    shape: expect.objectContaining({ forbidden: ['mental-health', 'communicable-disease'] }),
+    ledgerMeta: expect.anything()
   });
   expect(w.vm.taughtTags).toEqual(['communicable-disease']);
   // 4. Rebuild head & re-run → headRebuild + routing-test for the SAME query
@@ -691,7 +693,8 @@ it('1-8c: batch advice — Explain failures renders add-all chips and saves them
   await w.vm.$nextTick();
   expect(dispatch).toHaveBeenCalledWith('okf/saveFrontmatter', {
     repoId: 'r-1',
-    shape: expect.objectContaining({ forbidden: ['mental-health', 'communicable-disease', 'hiv'] })
+    shape: expect.objectContaining({ forbidden: ['mental-health', 'communicable-disease', 'hiv'] }),
+    ledgerMeta: expect.anything()
   });
   // Rebuild head & re-run suite is now offered
   const rerun = w.findAll('button').find((b) => b.text().includes('Rebuild head & re-run suite'));
@@ -886,7 +889,8 @@ it('1-8d: removal chips — positive-failure attribution renders and a click fil
   await w.vm.$nextTick();
   expect(dispatch).toHaveBeenCalledWith('okf/saveFrontmatter', {
     repoId: 'r-1',
-    shape: expect.objectContaining({ forbidden: ['mental-health'] })
+    shape: expect.objectContaining({ forbidden: ['mental-health'] }),
+    ledgerMeta: expect.anything()
   });
   expect(w.vm.removedTags).toEqual(['lung-cancer']);
   // After a removal the rebuild & re-run flow is offered.
@@ -937,7 +941,7 @@ it('1-8d: tripwire — a same-suite positive-pass-rate drop raises the strip and
   await w.vm.showRevertPanel();
   expect(w.vm.revertHighlight).toBe(true);
   expect(w.vm.revertEntries).toHaveLength(1);
-  expect(dispatch).toHaveBeenLastCalledWith('okf/frontmatterHistory', { repoId: 'r-1' });
+  expect(dispatch).toHaveBeenCalledWith('okf/frontmatterHistory', { repoId: 'r-1' }); // the ledger read rides after it (#2335 WI-4a)
   // A different suite never compares across identities: regenerating clears it.
   dispatch.mockResolvedValueOnce({ ok: true, result: { suite_key: 's2' } });
   dispatch.mockResolvedValueOnce({ ok: true, runs: [] });
@@ -1318,7 +1322,12 @@ it('1-8f2: a FAILED suite envelope maps to a failed doc (not the timeout branch)
     return Promise.resolve({ ok: true });
   });
   const suite = await w.vm.pollForSuite('s-bad');
-  expect(suite).toEqual({ status: 'failed', error: { message: 'okf.labErrors.suiteGenFailed' } });
+  // #2276: the failed envelope carries the machine CODE beside the message —
+  // the outcome band resolves it to reason + required action.
+  expect(suite).toEqual({
+    status: 'failed',
+    error: { code: 'SUITE_GEN_FAILED', message: 'okf.labErrors.suiteGenFailed' }
+  });
   // The timeout family still maps to null (the friendly server-side branch).
   dispatch.mockImplementation((action) => {
     if (action === 'okf/pollHeadSuite') {
@@ -1516,6 +1525,12 @@ it('1-8g-t: suite deletion requires the confirm dialog — cancel keeps, confirm
  * ANY other control held it — no queue, no retry, no error — and the pane
  * then rendered a confident empty state for a request that never ran.
  * ---------------------------------------------------------------------- */
+
+// #2335 /simplify: ONE flushes for the wave's describes (the extra
+// ticks are harmless — a longer settle, never a shorter one)
+async function flushes(w, n = 6) {
+  for (let i = 0; i < n; i++) await w.vm.$nextTick();
+}
 
 describe('#932: the labels-stale pill mirrors the edit-to-drain window', () => {
   it('shows the pill only when the repo republished after a prior drain and has not re-drained', async () => {
@@ -2196,5 +2211,576 @@ describe('#1647: the Lab opens under the launch overlay, timed per leg', () => {
       expect.arrayContaining(['lab-open-runs', 'lab-open-ragas', 'lab-open-fm-history', 'lab-open'])
     );
     debugSpy.mockRestore();
+  });
+});
+
+describe('#2303 — the Advisor names the thief: steal pairs, rival chips, sharpening', () => {
+  const STEAL_ADVICE = {
+    suite_key: 's1',
+    run_key: 'r9',
+    failing_count: 0,
+    failing_queries: [],
+    suggested_tags: [],
+    rejected: [],
+    removal_suggestions: [],
+    positive_failures: { count: 5, veto_counts: {}, margin_killed: 1 },
+    failure_classification: { steal: 4, veto_kill: 0, margin_kill: 1, no_winner: 0 },
+    pair_advice: [
+      {
+        by_repo: 'rival',
+        by_name: 'Rival',
+        count: 4,
+        recoverable: 4,
+        in_carrier: true,
+        queries: ['s1', 's2', 's3', 's4'],
+        proposed_tags: ['vat-forms'],
+        rejected: [{ tag: 'claims-processing', reason: 'too close to the rival subject' }],
+        source: 'llm'
+      },
+      {
+        by_repo: 'outside',
+        by_name: 'Outside',
+        count: 1,
+        recoverable: 1,
+        in_carrier: false,
+        queries: ['s5'],
+        note: 'rival lies outside the bound carrier — it cannot be tuned from here'
+      }
+    ],
+    sharpening: {
+      claim_tags: ['settlement-workflow'],
+      head_terms: [],
+      rejected: [{ term: 'near-rival-term', channel: 'claim_tag', reason: 'would poach the rival’s positives' }],
+      note: ''
+    }
+  };
+
+  async function mountWithAdvice() {
+    const w = mountDialog({ initialTab: 'suites' });
+    await w.vm.$nextTick();
+    w.vm.suite = { suite_key: 's1', payload: { positive: [], negative: [] } };
+    await w.vm.$nextTick();
+    w.vm.batchAdvice = JSON.parse(JSON.stringify(STEAL_ADVICE));
+    await w.vm.$nextTick();
+    return w;
+  }
+
+  it('renders the failure classification as counts', async () => {
+    const w = await mountWithAdvice();
+    expect(w.vm.failureClassification).toEqual({ steal: 4, veto_kill: 0, margin_kill: 1, no_winner: 0 });
+    expect(w.text()).toContain('vat-forms'); // the rival chips came with it
+    w.unmount();
+  });
+
+  it('the dominant rival’s proposals are one-click applicable to THE RIVAL’s forbidden list', async () => {
+    const w = await mountWithAdvice();
+    dispatch.mockClear();
+    const chip = w.find('.okf-headtest__rival-chip');
+    expect(chip.exists()).toBe(true);
+    await chip.trigger('click');
+    await w.vm.$nextTick();
+    const call = dispatch.mock.calls.find((c) => c[0] === 'okf/applyForbiddenToRepo');
+    expect(call).toBeTruthy();
+    expect(call[1]).toEqual({
+      repoId: 'rival',
+      tags: ['vat-forms'],
+      ledgerMeta: { rationale: 'teach-rival', run_key: undefined }
+    });
+    w.unmount();
+  });
+
+  it('the out-of-carrier pair states the carrier note and mints no chips', async () => {
+    const w = await mountWithAdvice();
+    expect(w.text()).toContain('outside the bound carrier');
+    dispatch.mockClear();
+    // the only rival chip belongs to the in-carrier pair — nothing clickable for 'outside'
+    const chips = w.findAll('.okf-headtest__rival-chip');
+    for (const c of chips) expect(c.text()).not.toContain('outside');
+    w.unmount();
+  });
+
+  it('the rival’s screened-out proposals render muted with their reason', async () => {
+    const w = await mountWithAdvice();
+    expect(w.text()).toContain('claims-processing');
+    expect(w.text()).toContain('too close to the rival subject');
+    w.unmount();
+  });
+
+  it('sharpening renders its terms and its rejected reasons', async () => {
+    const w = await mountWithAdvice();
+    expect(w.vm.sharpening).toMatchObject({ claim_tags: ['settlement-workflow'] });
+    expect(w.text()).toContain('settlement-workflow');
+    expect(w.text()).toContain('would poach the rival’s positives');
+    w.unmount();
+  });
+
+  it('legacy advice (no new fields) renders unchanged, no crash, no pair block', async () => {
+    const w = mountDialog({ initialTab: 'suites' });
+    await w.vm.$nextTick();
+    w.vm.suite = { suite_key: 's1', payload: { positive: [], negative: [] } };
+    await w.vm.$nextTick();
+    w.vm.batchAdvice = {
+      suite_key: 's1',
+      suggested_tags: ['old-tag'],
+      rejected: [],
+      removal_suggestions: [],
+      positive_failures: { count: 1, veto_counts: { t: 1 }, margin_killed: 0 }
+    };
+    await w.vm.$nextTick();
+    expect(w.vm.pairAdvice).toEqual([]);
+    expect(w.vm.failureClassification).toBeNull();
+    expect(w.vm.sharpening).toBeNull();
+    expect(w.text()).toContain('old-tag');
+    w.unmount();
+  });
+});
+
+describe('the advisorApply tip hides with its Apply button (David, 2026-12-03)', () => {
+  // the real DsInfoTip hides its bubble until hover — the stub renders the
+  // copy so presence/absence is assertable as text
+  async function mountAdvisor(advisor) {
+    const w = mount(OkfTestingLabDialog, {
+      global: {
+        mocks: { $store: fakeStore() },
+        stubs: {
+          DsDialog: { template: '<div><slot /></div>' },
+          DsTabs: { template: '<div><slot /></div>' },
+          DsInfoTip: { props: ['text'], template: '<span class="tipvis">{{ text }}</span>' }
+        }
+      },
+      props: { visible: true, repo: REPO, initialTab: 'suites' }
+    });
+    await w.vm.$nextTick();
+    w.vm.suite = { suite_key: 's1', payload: { positive: [], negative: [] } };
+    await w.vm.$nextTick();
+    if (advisor !== undefined) w.vm.advisor = JSON.parse(JSON.stringify(advisor));
+    await w.vm.$nextTick();
+    return w;
+  }
+  const APPLY_TIP = 'Applies every selected tag change';
+
+  it('an advisor with changes: button and tip render together', async () => {
+    const w = await mountAdvisor({ changes: { add: ['new-tag'], remove: [] }, add_eval: [], remove_eval: [] });
+    expect(w.text()).toContain(APPLY_TIP);
+    w.unmount();
+  });
+
+  it('an advisor with NO changes: the button hides and the tip must hide with it', async () => {
+    const w = await mountAdvisor({ changes: { add: [], remove: [] }, add_eval: [], remove_eval: [] });
+    expect(w.text()).not.toContain('Apply changes & rebuild & re-run suite'); // the button is gone
+    expect(w.text()).not.toContain(APPLY_TIP); // the tip must not stray
+    w.unmount();
+  });
+});
+
+describe('#2322 — the suites xlsx controls', () => {
+  const SUITE = {
+    _key: 's1',
+    suite_key: 's1',
+    repo_id: 'r-1',
+    kind: 'suite',
+    name: 'NCD suite 1',
+    payload: { generator: 'llm:g', positive: [], negative: [] }
+  };
+
+  let oldCreate;
+  let oldRevoke;
+  beforeAll(() => {
+    oldCreate = URL.createObjectURL;
+    oldRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = jest.fn(() => 'blob:test');
+    URL.revokeObjectURL = jest.fn();
+    HTMLAnchorElement.prototype.click = jest.fn();
+  });
+  afterAll(() => {
+    URL.createObjectURL = oldCreate;
+    URL.revokeObjectURL = oldRevoke;
+  });
+
+  async function suitesDialog(props = {}) {
+    const w = mountDialog(props);
+    w.vm.tab = 'suites';
+    await w.vm.$nextTick();
+    return w;
+  }
+
+  function btn(w, label) {
+    // the import control is a real DsButton with tag="span" inside a label —
+    // search both elements
+    return w.findAll('button, span').find((b) => b.text().includes(label));
+  }
+
+  it('renders Export suite / Import suite / Download template beside Generate', async () => {
+    const w = await suitesDialog();
+    w.vm.suite = SUITE;
+    await w.vm.$nextTick();
+    expect(btn(w, 'Export suite')).toBeTruthy();
+    expect(btn(w, 'Import suite')).toBeTruthy();
+    expect(btn(w, 'Download template')).toBeTruthy();
+  });
+
+  it('readOnly hides the import but keeps export + template (read-scope)', async () => {
+    const w = await suitesDialog({ readOnly: true });
+    w.vm.suite = SUITE;
+    await w.vm.$nextTick();
+    expect(btn(w, 'Import suite')).toBeFalsy();
+    expect(btn(w, 'Export suite')).toBeTruthy();
+    expect(btn(w, 'Download template')).toBeTruthy();
+  });
+
+  it('export dispatches okf/headSuiteExportXlsx with the current suite', async () => {
+    const w = await suitesDialog();
+    w.vm.suite = SUITE;
+    await w.vm.$nextTick();
+    dispatch.mockImplementationOnce(async (action, payload) => {
+      expect(action).toBe('okf/headSuiteExportXlsx');
+      expect(payload).toEqual({ repoId: 'r-1', suiteKey: 's1' });
+      return { ok: true, data: new Uint8Array([1]) };
+    });
+    await btn(w, 'Export suite').trigger('click');
+    await w.vm.$nextTick();
+    expect(URL.createObjectURL).toHaveBeenCalled();
+  });
+
+  it('template dispatches okf/headSuiteDownloadTemplate', async () => {
+    const w = await suitesDialog();
+    dispatch.mockImplementationOnce(async (action, payload) => {
+      expect(action).toBe('okf/headSuiteDownloadTemplate');
+      expect(payload).toEqual({ repoId: 'r-1' });
+      return { ok: true, data: new Uint8Array([1]) };
+    });
+    await btn(w, 'Download template').trigger('click');
+    await w.vm.$nextTick();
+    expect(URL.createObjectURL).toHaveBeenCalled();
+  });
+
+  it('import uploads the file, loads the created UNBOUND suite as current, and resets the run panels', async () => {
+    const w = await suitesDialog();
+    dispatch.mockImplementation(async (action, payload) => {
+      if (action === 'okf/headSuiteImportXlsx') {
+        expect(payload.arrayBuffer).toBe(123);
+        return { ok: true, result: { suite_key: 's9', added: 3, unbound: true } };
+      }
+      if (action === 'okf/headSuiteGet') {
+        expect(payload).toEqual({ repoId: 'r-1', suiteKey: 's9' });
+        return { ok: true, result: { ...SUITE, suite_key: 's9' } };
+      }
+      return { ok: true, runs: [] };
+    });
+    // the file input rides the button inside a label — drive the method via
+    // the input change event with a fake File
+    const input = w.findAll('input[type="file"]').find((i) => i.attributes('accept') === '.xlsx');
+    expect(input).toBeTruthy();
+    Object.defineProperty(input.element, 'files', { value: [{ arrayBuffer: async () => 123 }] });
+    await input.trigger('change');
+    await w.vm.$nextTick();
+    await w.vm.$nextTick();
+    expect(w.vm.suite.suite_key).toBe('s9');
+    expect(w.vm.batchAdvice).toBeNull();
+    expect(w.vm.lastRunSummary).toBeNull();
+  });
+
+  it('import bumps suiteEpoch and resets the advisor state (the adopt doctrine)', async () => {
+    // the dialog's doctrine: suiteEpoch is bumped BY ANYTHING THAT SWAPS
+    // this.suite, and a subject swap resets the advisor panel — generation
+    // and load-suite both do; the import path (this wave) must too.
+    const w = await suitesDialog();
+    w.vm.suite = { ...SUITE };
+    w.vm.suiteEpoch = 7;
+    w.vm.advisor = { stale: 'from the previous suite' };
+    w.vm.advisorLoaded = true;
+    w.vm.advisorExtraRemove = ['x'];
+    w.vm.advisorNarrowPairs = [{ pair: 'old' }];
+    dispatch.mockImplementation(async (action) => {
+      if (action === 'okf/headSuiteImportXlsx') {
+        return { ok: true, result: { suite_key: 's9', added: 3, unbound: true } };
+      }
+      if (action === 'okf/headSuiteGet') {
+        return { ok: true, result: { ...SUITE, suite_key: 's9' } };
+      }
+      return { ok: true, runs: [] };
+    });
+    const input = w.findAll('input[type="file"]').find((i) => i.attributes('accept') === '.xlsx');
+    Object.defineProperty(input.element, 'files', { value: [{ arrayBuffer: async () => 9 }] });
+    await input.trigger('change');
+    await w.vm.$nextTick();
+    await w.vm.$nextTick();
+    expect(w.vm.suiteEpoch).toBe(8); // the stale-answer guard advanced
+    expect(w.vm.advisor).toBeNull();
+    expect(w.vm.advisorLoaded).toBe(false);
+    expect(w.vm.advisorExtraRemove).toEqual([]);
+    expect(w.vm.advisorNarrowPairs).toEqual([]);
+  });
+});
+
+// ---------- #2332 WI-1: the steal matrix tab ------------------------------
+
+describe('#2332 WI-1 — the steal matrix tab', () => {
+  const MATRIX = {
+    ok: true,
+    result: {
+      repo_id: 'r-1',
+      run_key: 'sm1',
+      total_stolen: 3,
+      carrier_size: 4,
+      rows: [
+        {
+          rival_repo: 'rival-1',
+          rival_name: 'Rival One',
+          stolen_count: 2,
+          stolen_queries: ['Victim q one', 'Victim q two'],
+          margin_min: 0.05,
+          in_carrier: true,
+          last_run: '2026-12-03T10:00:00.000Z',
+          note: null
+        },
+        {
+          rival_repo: 'rival-out',
+          rival_name: 'Rival Out',
+          stolen_count: 1,
+          stolen_queries: ['Victim q three'],
+          margin_min: 0.3,
+          in_carrier: false,
+          last_run: '2026-12-03T10:00:00.000Z',
+          note: "rival lies outside the bound carrier — fix access, don't tune heads"
+        }
+      ]
+    }
+  };
+
+  async function flushes(w, n = 4) {
+    for (let i = 0; i < n; i++) await w.vm.$nextTick();
+  }
+
+  it('the tab fetches on activation and renders the rows in the server sort order', async () => {
+    dispatch.mockImplementation(async (action) => (action === 'okf/headStealMatrix' ? MATRIX : { ok: true, runs: [] }));
+    const w = mountDialog({ initialTab: 'steal' });
+    await flushes(w);
+    expect(dispatch).toHaveBeenCalledWith('okf/headStealMatrix', { repoId: 'r-1', runKey: undefined });
+    expect(w.find('[data-test-id="steal-matrix-table"]').exists()).toBe(true);
+    const rowIds = w.findAll('[data-test-id^="steal-matrix-row-"]').map((x) => x.attributes('data-test-id'));
+    expect(rowIds).toEqual(['steal-matrix-row-rival-1', 'steal-matrix-row-rival-out']); // server order preserved
+    expect(w.text()).toContain('Rival One');
+    expect(w.text()).toContain("rival lies outside the bound carrier — fix access, don't tune heads");
+  });
+
+  it('row click opens the drawer: victim queries + self scope + the rival scope fetched through its own path', async () => {
+    dispatch.mockImplementation(async (action, p) => {
+      if (action === 'okf/headStealMatrix') return MATRIX;
+      if (action === 'okf/headRivalScope') {
+        expect(p).toEqual({ repoId: 'rival-1' });
+        return { ok: true, result: { name: 'Rival One', frontmatter: { topic: ['rival-topic'] } } };
+      }
+      return { ok: true, runs: [] };
+    });
+    const w = mountDialog({ initialTab: 'steal' });
+    await flushes(w);
+    await w.find('[data-test-id="steal-matrix-row-rival-1"]').trigger('click');
+    await flushes(w);
+    expect(dispatch).toHaveBeenCalledWith('okf/headRivalScope', { repoId: 'rival-1' });
+    expect(w.find('[data-test-id="steal-matrix-drawer-queries"]').exists()).toBe(true);
+    expect(w.text()).toContain('Victim q one');
+    expect(w.text()).toContain('cancer-screening'); // the victim's own scope renders
+    expect(w.text()).toContain('rival-topic'); // the rival's scope renders
+    expect(w.find('[data-test-id="steal-matrix-rival-restricted"]').exists()).toBe(false);
+  });
+
+  it('a fenced rival renders the honest restricted note (the 404 the fence gives everyone)', async () => {
+    dispatch.mockImplementation(async (action) => {
+      if (action === 'okf/headStealMatrix') return MATRIX;
+      if (action === 'okf/headRivalScope') return { ok: false, code: 'REPO_NOT_FOUND' };
+      return { ok: true, runs: [] };
+    });
+    const w = mountDialog({ initialTab: 'steal' });
+    await flushes(w);
+    await w.find('[data-test-id="steal-matrix-row-rival-1"]').trigger('click');
+    await flushes(w);
+    expect(w.find('[data-test-id="steal-matrix-rival-restricted"]').exists()).toBe(true);
+  });
+
+  it('an empty matrix renders the honest no-thieves line — never a fake zero', async () => {
+    dispatch.mockImplementation(async (action) =>
+      action === 'okf/headStealMatrix'
+        ? { ok: true, result: { repo_id: 'r-1', run_key: 'sm1', rows: [], total_stolen: 0, carrier_size: 4 } }
+        : { ok: true, runs: [] }
+    );
+    const w = mountDialog({ initialTab: 'steal' });
+    await flushes(w);
+    expect(w.find('[data-test-id="steal-matrix-table"]').exists()).toBe(false);
+    expect(w.find('[data-test-id="steal-matrix-empty"]').exists()).toBe(true);
+  });
+
+  it('the panel does not fetch until the tab is active (a lazy read, not a churn-per-open)', async () => {
+    dispatch.mockImplementation(async (action) => (action === 'okf/headStealMatrix' ? MATRIX : { ok: true, runs: [] }));
+    const w = mountDialog(); // head tab
+    await flushes(w);
+    const stealCalls = dispatch.mock.calls.filter(([a]) => a === 'okf/headStealMatrix');
+    expect(stealCalls).toHaveLength(0);
+  });
+
+  it('a rival-scope failure that is NOT the fence (500, network) is a retryable error — never "outside your access"', async () => {
+    dispatch.mockImplementation(async (action) => {
+      if (action === 'okf/headStealMatrix') return MATRIX;
+      if (action === 'okf/headRivalScope') return { ok: false, code: 'RIVAL_SCOPE_FAILED', message: 'upstream 500' };
+      return { ok: true, runs: [] };
+    });
+    const w = mountDialog({ initialTab: 'steal' });
+    await flushes(w);
+    await w.find('[data-test-id="steal-matrix-row-rival-1"]').trigger('click');
+    await flushes(w);
+    expect(w.find('[data-test-id="steal-matrix-rival-restricted"]').exists()).toBe(false);
+    expect(w.find('[data-test-id="steal-matrix-rival-error"]').exists()).toBe(true);
+  });
+
+  it("a STALE rival-scope response never flips the newer request's spinner off (guard runs before the reset)", async () => {
+    const pending = [];
+    dispatch.mockImplementation(async (action) => {
+      if (action === 'okf/headStealMatrix') return MATRIX;
+      if (action === 'okf/headRivalScope') return new Promise((resolve) => pending.push(resolve));
+      return { ok: true, runs: [] };
+    });
+    const w = mountDialog({ initialTab: 'steal' });
+    await flushes(w);
+    const panel = w.findComponent({ name: 'StealMatrixPanel' });
+    await panel.find('[data-test-id="steal-matrix-row-rival-1"]').trigger('click');
+    await flushes(w);
+    await panel.find('[data-test-id="steal-matrix-row-rival-out"]').trigger('click');
+    await flushes(w);
+    expect(pending).toHaveLength(2); // two requests in flight: A then B
+    pending[0]({ ok: true, result: { name: 'Rival One', frontmatter: {} } }); // A resolves LAST-in-order
+    await flushes(w);
+    expect(panel.vm.rivalScopeLoading).toBe(true); // the stale answer reset nothing
+    expect(panel.vm.openRow.rival_repo).toBe('rival-out'); // B is the drawer's row
+    pending[1]({ ok: true, result: { name: 'Rival Out', frontmatter: {} } });
+    await flushes(w);
+    expect(panel.vm.rivalScopeLoading).toBe(false);
+    expect(panel.vm.openRow.rival_repo).toBe('rival-out');
+    expect(panel.vm.rivalScope.name).toBe('Rival Out');
+  });
+});
+
+// ---------- #2335 WI-4a — the applied-edit ledger ---------------------------
+
+describe('#2335 WI-4a — the applied-edit ledger in the Lab', () => {
+  const LEDGER_ROWS = [
+    {
+      repo_id: 'r-1',
+      field: 'topic',
+      action: 'add',
+      was: ['a'],
+      now: ['a', 'cancer'],
+      evidence: { run_key: 'run-42', query: null },
+      applied_by: 'steward-1',
+      applied_at: '2026-12-04T00:00:00.000Z',
+      rationale: 'teach-tag'
+    },
+    {
+      repo_id: 'r-1',
+      field: 'summary',
+      action: 'reword',
+      was: 'Old.',
+      now: 'New.',
+      evidence: { run_key: null, query: null },
+      applied_by: 'steward-1',
+      applied_at: '2026-12-04T00:00:00.000Z',
+      rationale: 'editor-save'
+    }
+  ];
+
+  it('the ledger renders below the Revert panel: who, field, change, run, rationale', async () => {
+    dispatch.mockImplementation(async (action) => {
+      if (action === 'okf/headLedger')
+        return { ok: true, result: { repo_id: 'r-1', repo_name: 'R', rows: LEDGER_ROWS } };
+      if (action === 'okf/frontmatterHistory') return { ok: true, entries: [] };
+      return { ok: true, runs: [] };
+    });
+    const w = mountDialog({ initialTab: 'suites' });
+    await flushes(w, 6);
+    const table = w.find('[data-test-id="okf-lab-ledger-table"]');
+    expect(table.exists()).toBe(true);
+    expect(w.text()).toContain('teach-tag');
+    expect(w.text()).toContain('editor-save');
+    expect(w.text()).toContain('cancer'); // the now-value renders
+    expect(w.text()).toContain('run-42'); // the evidence run renders
+  });
+
+  it('an empty ledger renders the honest empty line — never a fake table', async () => {
+    dispatch.mockImplementation(async (action) => {
+      if (action === 'okf/headLedger') return { ok: true, result: { repo_id: 'r-1', repo_name: 'R', rows: [] } };
+      if (action === 'okf/frontmatterHistory') return { ok: true, entries: [] };
+      return { ok: true, runs: [] };
+    });
+    const w = mountDialog({ initialTab: 'suites' });
+    await flushes(w, 6);
+    expect(w.find('[data-test-id="okf-lab-ledger-table"]').exists()).toBe(false);
+    expect(w.find('[data-test-id="okf-lab-ledger-empty"]').exists()).toBe(true);
+  });
+
+  it('the teach-tag save carries its evidence envelope (rationale + the shown run)', async () => {
+    dispatch.mockImplementation(async (action) => {
+      if (action === 'okf/saveFrontmatter') {
+        return { ok: true, step: 'done', yaml: {}, doc: {} };
+      }
+      if (action === 'okf/headLedger') return { ok: true, result: { repo_id: 'r-1', repo_name: 'R', rows: [] } };
+      if (action === 'okf/frontmatterHistory') return { ok: true, entries: [] };
+      if (action === 'okf/headRunsList') return { ok: true, runs: [{ run_key: 'run-42' }] };
+      return { ok: true, runs: [] };
+    });
+    const w = mountDialog({ initialTab: 'suites' });
+    await flushes(w, 6);
+    w.vm.batchTags = ['cancer-screening'];
+    await w.vm.onTeachTag('cancer-screening');
+    await flushes(w);
+    const saveCall = dispatch.mock.calls.find(([a]) => a === 'okf/saveFrontmatter');
+    expect(saveCall).toBeTruthy();
+    expect(saveCall[1].ledgerMeta).toMatchObject({ rationale: 'teach-tag' });
+  });
+
+  it('the chip REMOVE save carries the chip-remove envelope', async () => {
+    dispatch.mockImplementation(async (action) => {
+      if (action === 'okf/saveFrontmatter') return { ok: true, step: 'done', yaml: {}, doc: {} };
+      if (action === 'okf/headLedger') return { ok: true, result: { repo_id: 'r-1', repo_name: 'R', rows: [] } };
+      if (action === 'okf/frontmatterHistory') return { ok: true, entries: [] };
+      return { ok: true, runs: [] };
+    });
+    const w = mountDialog({ initialTab: 'suites' });
+    await flushes(w, 6);
+    w.vm.suite = { suite_key: 's1' };
+    await w.vm.onRemoveTag('nutrition');
+    await flushes(w);
+    const saveCall = dispatch.mock.calls.find(([a]) => a === 'okf/saveFrontmatter');
+    expect(saveCall).toBeTruthy();
+    expect(saveCall[1].ledgerMeta).toMatchObject({ rationale: 'chip-remove' });
+  });
+});
+
+describe('#2335 WI-4a review round — the ledger load is honest', () => {
+  it('a failed ledger read surfaces the error — never a fabricated empty audit', async () => {
+    dispatch.mockImplementation(async (action) => {
+      if (action === 'okf/headLedger') return { ok: false, code: 'LEDGER_FAILED', message: 'ledger store down' };
+      if (action === 'okf/frontmatterHistory') return { ok: true, entries: [] };
+      return { ok: true, runs: [] };
+    });
+    const w = mountDialog({ initialTab: 'suites' });
+    await flushes(w);
+    expect(w.text()).toContain('ledger store down');
+    expect(w.find('[data-test-id="okf-lab-ledger-empty"]').exists()).toBe(false);
+  });
+
+  it('a successful save RELOADS the ledger (the row the save just minted shows up)', async () => {
+    dispatch.mockImplementation(async (action) => {
+      if (action === 'okf/saveFrontmatter') return { ok: true, step: 'done', yaml: {}, doc: {} };
+      if (action === 'okf/headLedger') return { ok: true, result: { repo_id: 'r-1', repo_name: 'R', rows: [] } };
+      if (action === 'okf/frontmatterHistory') return { ok: true, entries: [] };
+      return { ok: true, runs: [] };
+    });
+    const w = mountDialog({ initialTab: 'suites' });
+    await flushes(w);
+    dispatch.mockClear();
+    w.vm.batchTags = ['cancer-screening'];
+    await w.vm.onTeachTag('cancer-screening');
+    await flushes(w);
+    const ledgerLoads = dispatch.mock.calls.filter(([a]) => a === 'okf/headLedger');
+    expect(ledgerLoads.length).toBeGreaterThanOrEqual(1); // the save reloaded the ledger
   });
 });

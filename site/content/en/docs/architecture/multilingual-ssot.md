@@ -15,7 +15,7 @@ aliases:
 > **For contributors and deployers.** This page documents the verified
 > multilingual design of the RAG pipeline, audited on the El Salvador
 > deployment in September 2026
-> ([issue #1027](https://opensource.unicc.org/un/itu/genie-ai/-/issues/1027)).
+> ([issue #1027](https://gitlab.com/international-telecommunications-union/genie-ai/-/issues/1027)).
 > Read it before proposing any change to the retrieval language
 > configuration — the "obvious" fixes (switching the BM25 analyzer, adding a
 > translator node) break retrieval in ways that are hard to diagnose.
@@ -35,7 +35,7 @@ Every stage of the pipeline operates in English:
 
 No translator node exists inside the RAG graph. The megaservice graph built
 by `_build_rag_graph` in
-[`genie-ai-overlay/chatqna/genieai_chatqna.py`](https://opensource.unicc.org/un/itu/genie-ai/-/blob/main/genie-ai-overlay/chatqna/genieai_chatqna.py)
+[`genie-ai-overlay/chatqna/genieai_chatqna.py`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/genie-ai-overlay/chatqna/genieai_chatqna.py)
 is strictly `embedding → retriever → [rerank] → llm`.
 
 ```mermaid
@@ -65,7 +65,7 @@ English corpus text is enforced for the standard text-bearing document types
 (PDF, Word, Markdown, HTML, plain text). Three mechanisms provide it:
 
 1. **Offline preprocessing.** The
-   [`document-translation/`](https://opensource.unicc.org/un/itu/genie-ai/-/tree/main/document-translation)
+   [`document-translation/`](https://gitlab.com/international-telecommunications-union/genie-ai/-/tree/main/document-translation)
    directory ships an operator-run utility (`genieai_pdf_translator.py`)
    that converts source PDFs to Markdown (Docling + OCR) and translates the
    Markdown to English, using the deployment's translation service
@@ -76,7 +76,7 @@ English corpus text is enforced for the standard text-bearing document types
    microservice, and translating source documents is a deliberate,
    human-triggered step.
 2. **The ingest language gate.** On upload,
-   [`document-repository`](https://opensource.unicc.org/un/itu/genie-ai/-/tree/main/components/document-repository)
+   [`document-repository`](https://gitlab.com/international-telecommunications-union/genie-ai/-/tree/main/components/document-repository)
    extracts text from the file, detects the language (`langdetect.detectOne`)
    and **rejects the upload** when the detected language does not match
    `DOCUMENT_INGESTION_LANGUAGE` (default `en`) — including when nothing can
@@ -141,7 +141,7 @@ view `<GRAPH>_BM25_VIEW` over `<GRAPH>_SOURCE.text`. The English analyzer is
 correct **because the corpus is English by construction** — the gate and the
 preprocessing above are what make it correct. Functional probes run during
 the September 2026 audit on the El Salvador deployment (recorded in
-[issue #1027](https://opensource.unicc.org/un/itu/genie-ai/-/issues/1027);
+[issue #1027](https://gitlab.com/international-telecommunications-union/genie-ai/-/issues/1027);
 point-in-time observations, not a reproducible repo artifact) showed the
 split: a Spanish query against the `text_en` view returned 5 corpus hits;
 the same query against a `text_es` view returned 0. If the corpus or the

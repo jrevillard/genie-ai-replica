@@ -1660,6 +1660,23 @@ export default {
       unknownVersion: 'toleo lisilojulikana'
     },
     debt: {
+      tip: {
+        title:
+          'Deni la ukamilishaji lisilolipwa kwenye hazina zote unazoweza kusoma: masuala ya ufuasi yaliyofunguliwa, dhana zilizozeeka na mapigo ya PII yasiyosuluhishwa — safu moja kwa kila hazina. Kusoma tu: kubofya safu kunafungua hazina hiyo kurekebisha.',
+        repoCount: 'Hazina ngapi zenye dhana paneli hii imekusanya — mtazamo huwo wa default-deny wa kuingia kwako.',
+        refresh: 'Inasoma jedwali la deni tena kutoka kwa seva.',
+        col: {
+          repo: 'Hazina inayodení, pamoja na eneo lake.',
+          concepts: 'Dhana ngapi hazina inashikilia — mshirika wa namba za deni jirani.',
+          issues:
+            'Masuala ya ufuasi yaliyofunguliwa — matokeo ya uhakiki ambayo bado hayajarekebishwa. Bofya namba kusoma orodha bila kutoka panelini.',
+          stale:
+            'Dhana zenye lebo zilizozeeka: hazina ilibadilika baada ya lebo yao ya mwisho; huenda zisionyishe maudhui ya sasa.',
+          pii: 'Mapigo ya PII yasiyosuluhishwa kwenye maudhui ya hazina. Si sifuri = data za kibinafsi zinaweza bado kuwepo na zinahitaji uhakiki.',
+          state:
+            'Hali ya mzunguko wa maisha ya hazina — nafasi yake katika mzunguko wa ukamilishaji (rasimu, inakaguliwa, iliyochapishwa, iliyoingizwa, iliyovutwa).'
+        }
+      },
       title: 'Deni la ufuasi',
       loading: 'Inasoma…',
       repoCount: 'Repo {n} zenye dhana',
@@ -1686,6 +1703,37 @@ export default {
       }
     },
     retrieval: {
+      tip: {
+        posture:
+          'Kile hii kadi inaonyesha: hali ya urelevali ambayo njia ya mazungumzo inafanya kazi chini yake kwa kweli, iliyosomwa moja kwa moja kutoka kwa seva — si chaguo-msingi lililohifadhiwa. Kila kitu hapa ni GLOBAL: hubadilisha jina maswali yote yanavyosimama, kwa kila mtumiaji.',
+        engagement:
+          'Grounding active inamaanisha grafu za OKF zinachangia majibu; Not contributing inamaanisha hali imewashwa lakini hakuna kitu kinachotumika kinachohudumiwa. Pilli inaonyesha mtazamo wa kuingia hii na hujisasisha na kadi.',
+        servingCount:
+          'Grafu ngapi za OKF zinatoa majibu kwa sasa. Seti inajisasisha takriban kila sekunde 30 — kuchapisha au kuingiza kunaweza kuchukua dakika moja kabla ya kuonekana hapa.',
+        refresh:
+          'Inasoma hali tena kutoka kwa seva. Tumia baada ya publish au ingest, au pilli zinapoonekana kuwa zamani — kadi hailiki kamwe.',
+        provenance:
+          'Hali ilitoka wapi na nani alibadilisha mwisho: chanzo cha mfano wa kusoma, namba yake ya marekebisho, na muda na mtendaji wa mabadiliko ya mwisho. Safu iliyosimamiwa = maana ziko katika hifadhi ya usanidi, si katika chaguo-msingi.',
+        servingList:
+          'Grafu zinazofanya kazi kwa ukamilifu zinazojibu maswali ya scopes zako kwa sasa — hazina, eneo na jina la grafu. Yaliyo kwenye orodha hii ndiyo maswali yako yanaweza kutaja.',
+        mode: 'Hali ya utawala kwa kila swali: legacy inapuuza grafu za OKF, okf_only inajibu kutoka kwazo tu, hybrid inasimama kwanza kwenye OKF na kuruhusu muktadha huria kuchangia. Mabadiliko ni ya kimataifa na yanaanza kutumika ndani ya sekunde ~30.',
+        advanced:
+          'Mipaka ya fan-out ya urelevali — maswali yanatafuta kwa upana gani katika grafu. Juu zaidi inapata zaidi lakini hujibu polepole; kila uga unaonyesha wigo unaoruhusiwa na seva.',
+        save: 'Inatumia tu maeneo uliyobadilisha, baada ya uthibitisho kabla→baada. Mabadiliko ni ya kimataifa na yanaanza ndani ya sekunde ~30 — kadi kisha inasoma seva tena na kuonyesha ukweli wake, si tafsiri.',
+        revert: 'Inatupa thamani zako za rasimu na kurejesha alizyoripotiwa mwisho na seva. Hakuna kinachotumwa.',
+        audit:
+          'Nani alibadilisha hali ya kimataifa, lini, na kilichosonga — njia moja yamewadia admins wote, kutoka kwenye kumbukumbu ya ukaguzi ya seva.',
+        max_fanout_graphs:
+          'Grafu ngapi za OKF swali moja linaweza kutafuta kwa wakati mmoja. Grafu zaidi = misingi mipana lakini majibu ya polepole na mzigo mkubwa kwa huduma za mifano.',
+        spine_max_hops:
+          'Hatua ngapi za uhusiano urelevali unaweza kutembea kwenye mnyororo wa mada uliopangwa wa grafu. Hatua zaidi zinavuta maudhui ya mbali — na labda yenye uhusiano mdogo.',
+        extracted_hop_cap:
+          'Kikomo cha hatua kupitia viungo vilivyotolewa — miunganisho iliyochimbwa kutoka maudhui badala ya mnyororo uliopangwa. Inazuia safari za utafiti zisizoelekea zaidi ya kiasi.',
+        candidate_cap_per_graph:
+          'Idadi kubwa ya vipande vinavyogombea ambavyo grafu moja inaweza kutoa kwa swali. Inazuia grafu moja kubwa kuziba nyingine.',
+        candidate_cap_global:
+          'Jumla ya wagombea kutoka grafu zote kwa swali, kabla ya upangaji-upya kuchagua za mwisho. Usukani mkuu wa ucheleweshaji wa jibu.'
+      },
       title: 'Hali ya u retrieval',
       refresh: 'Onyesha Upya',
       loading: 'Inasoma…',
@@ -2279,6 +2327,37 @@ export default {
       }
     },
     dashboard: {
+      filterTip: {
+        domain:
+          'Inaya aya ya bodi kwa eneo moja. Chaguo zinatoka kwenye Knowledge Hierarchy iliyopangwa — si maandishi huru.',
+        search: 'Inachuja bodi kwa jina la hazina unapotype; inachanganyika na chuja cha eneo.'
+      },
+      /* #2257 wave 1 — the tip vocabulary: every dashboard term carries its explanation. */
+      tipTitle:
+        'Maghala yote ya maarifa yaliyopangwa mahali pamoja. Kila kadi iko safu ya mzunguko wa maisha — safu inakuambia iwapo ghala linaweza kutoa majibu bado.',
+      tipLifecycle:
+        'Hatua inayofuata ya mzunguko wa maisha kwa ghala hili: Tuma kwa uhakiki, Idhinisha, Chapisha (hutengeneza toleo), Ingest (huifanya itoe majibu) au Kuteua (huacha kutoa).',
+      tipTestingLab:
+        'Hujaribu iwapo maswali ya gumzo yanaelekezwa kwa ghala hili na iwapo maudhui yake yanaweza kuyajibu — iendeshe kabla ya kutoa.',
+      tipVersions:
+        'Kila picha iliyogandishwa ya ghala hili, na kifurushi chake cha zip na iwapo kimefika kwenye faharasa ya utafutaji.',
+      tipExport:
+        'Hupakua ghala kama kifurushi cha zip (mada, muundo, metadata) kwa ajili ya hifadhi au kuhamisha kwenye mfumo mwingine.',
+      tipUnpublish:
+        'Huwarudu ghala lililochapishwa kwenye uhakiki kwa marekebisho. Linacha kuchapishwa; zip na historia ya matoleo hifadhiwa.',
+      tipReingest: 'Huorodhesa tena mada zilizoshindikana tu; mada tayari zinazopatikana kwenye utafutaji haziguswi.',
+      laneTip: {
+        draft:
+          'Maghala mapya huwasilisha hapa haziwa vipande vyao vya chanzo vinageuzwa mada. Kila kadi huonyesha pete yake ya afya (alama ya usafi 0–100), idadi ya mada na alama za maendeleo. Ujenzi ukikamilika, kadi huenda kwenye uhakiki.',
+        in_review:
+          'Inasubiri mkaguzi. Idhinisha, kisha Chapisha hutengeneza toleo lililogandishwa la mada. Hakuna kitu kinachotoa majibu kutoka safu hii.',
+        published:
+          'Toleo limetengenezwa na zip yake imehifadhiwa, lakini halijibu maswali bado. Ingest huhamisha kwenye safu ya Yaliyoingizwa.',
+        ingested:
+          'Moja kwa moja: majibu ya gumzo husoma na kukadiria ghala hili. Alama ya re-draining hunadhi faharasa yake ya utafutaji; alama nyekundu ya ingest imeshindikana inamaanisha baadhi ya mada bado haziwezi kutajwa — ingiza tena zilizoshindikana hujaribu hizo tu.',
+        retracted:
+          'Imetolewa kwa makusudi — swali lipisi linalifikia. Historia na zip huhifadhiwa; tuma kwa uhakiki huanza mzunguko tena.'
+      },
       health: {
         ariaNone: 'Hakuna vipimo',
         aria: 'Afya: asilimia {pct}, dhana {n}'
@@ -2902,6 +2981,7 @@ export default {
         embedHint:
           'Kagua na boresha kila mada: rekebisha maandishi, weka aina yake na lebo ya Muundo wa Maarifa, ongeza au ondoa mada. Kila unachorekebisha hapa ndicho msaidizi atakachotaja baadaye.',
         noRepo: 'Bado hakuna hazina — rudi kwenye Entry uunde au uchague kwanza.',
+        unsavedTags: 'Mabadiliko ya lebo hayajahifadhiwa — bofya «Hifadhi lebo» kabla ya kuendelea.',
         title: 'Kagua mada',
         hint: 'Kila mada ni kipande kidogo cha maarifa kinachoweza kutajwa. Hariri kichwa na maelezo.',
         placeholder: 'Mti wa uratibu + kihariri vitatolewa katika Kisa cha 3-8.'
@@ -2928,7 +3008,7 @@ export default {
         state: 'Lifecycle state',
         labelsSet: 'set per topic in Curate',
         browserHint:
-          'Tazama la mwisho kabla ya kuhamisha: kila faili hapa chini, markdown yake na lebo zake — hasa kama msaidizi atakavyozitaja.',
+          'Tazama la mwisho kabla ya kuhamisha — kusoma tu hapa: kila faili hapa chini, markdown yake na lebo zake — hasa kama msaidizi atakavyozitaja. Kila kitu ukaguzi wako unachokipata — frontmatter, mabadiliko ya maudhui, data ya kibinafsi iliyoflagiwa — hufanywa kwenye Kihariri.',
         noRepo: 'Bado hakuna hazina — ukaguzi wa faili utaonekana hapa mara hazina ikianza kuwepo.',
         ritualOutside:
           'Taratibu wa ukaguzi hufanyika kwenye mhariri na dashibodi ya Studio, kitufe kimoja kwa hatua moja — si hapa. Fungua mhariri ili ukamilishe.',
@@ -3102,6 +3182,17 @@ export default {
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',
       indexFailed: 'Kuorodhesha upya kumeshindwa — hariri au ugawanye upya ukurasa.',
+      dedup: {
+        title: 'Ondoa nakala kwa wingi',
+        tip: 'Nakala kamili (maandishi yaliyosawazishwa) inaweza kuondolewa kwa hatua moja — nakala moja ya kundi linahifadhiwa. Nakala inayofanana (maandishi yanayofanana) haiondolewi kwa wingi: kagua kundi kimoja kimoja ukipunguza kimoja kimoja.',
+        scan: 'Tafuta dhana zinazofanana',
+        scanning: 'Inatafuta…',
+        bulkAction: 'Ondoa nakala {n} — nakala moja ya kundi kamili linahifadhiwa',
+        bulkConfirm: 'Thibitisha — ondoa nakala {n}',
+        nearSummary:
+          'Makundi ya nakala inayofanana: {groups} — kagua kila kundi chini au kwenye kihariri; nakala inayofanana haiondolewi kwa wingi.',
+        done: 'Nakala {n} zimeondolewa.'
+      },
       indexFailedRemedy:
         'Fungua ukurasa kwenye mhariri kisha uhifadhi (kuhifadhi kunarudia uorodheshaji), au ugawanye upya hazina kutoka kwenye chanzo chake.',
       severity: {
@@ -3335,7 +3426,224 @@ export default {
         keyword: 'Keyword'
       }
     },
+    labGuide: {
+      title: 'Jinsi Lab ya Majaribio inavyofanya kazi',
+      intro:
+        'Lab ya Majaribio ni mzunguko wa urekebishaji kabla ya kuzindua: funga mteja-mkuu, endesha seti ya uelekezaji, soma uamuzi, rekebisha kichwa au lebo, kisha endesha tena. Sura hizi zinaeleza mpangilio, istilahi, na maana ya kila matokeo.',
+      close: 'Funga',
+      more: 'Nyaraka kamili: Lab ya Majaribio',
+      labels: {
+        do: 'Fanya hivi',
+        dont: 'Usifanye',
+        expect: 'Utakachotarajia'
+      },
+      chapters: {
+        workflow: {
+          title: 'Mpangilio wa mtiririko wa kazi',
+          intro:
+            'Lab ipo kwa ajili ya mzunguko wa urekebishaji: funga, endesha, soma, rekebisha, rudia — kabla ya corpus yoyote kuingizwa na kabla ya deployment kufunguliwa.',
+          d1: 'Funga kwanza muktadha wa tathmini (tab ya Contexts) uamuzi ukiwa unapasku kwenda kwa wigo wa mteja-mkuu fulani.',
+          d2: 'Endesha seti ya vichwa baada ya kila mabadiliko ya lebo au kichwa, na soma mashamba ya uamuzi — si tu kiwango cha mafanikio.',
+          d3: 'Rekebisha jambo moja kwa wakati — lebo, viwango-vikomo, au muktadha — ili kila mabadiliko ya uamuzi yawe na sababu moja.',
+          d4: 'Endesha tena SETI ileile baada ya mabadiliko ili ulinganishe jilio na jilio; historia inahifadhi yote mawili.',
+          x1: 'Usilinganishe runs za muktadha tofauti — run ya kuvuka muktadha hukataliwa au huwekwa alama kama jaribio.',
+          x2: 'Usisome kiwango cha mafanikio bila ulimwengu wake na taarifa yake ya uunganishaji.',
+          x3: 'Usirekebishe kwa safu ya corpus pekee — inafuatilia corpus iliyoingizwa, si vichwa vya uelekezaji.',
+          expect:
+            'Seti ndogo huendeshwa kwa sekunde hadi dakika chache; kipimo cha maendeleo kinahesabu maswali halisi. Runs Rudia za usanidi usiobadilika ni thabiti-kwa-bit.'
+        },
+        context: {
+          title: 'Muktadha wa tathmini — mteja-mkuu aliyekezwa baridi',
+          intro:
+            'Muktadha wa tathmini ni mteja-mkuu ALIYEKAZWA: picha iliyopewa jina ya uanachama wa vikundi na scopes, imetatuliwa mara moja na kamwe haitatuliwa tena kimya.',
+          d1: 'Unda muktadha kwenye tab ya Contexts kutoka scopes na marejeleo ya vikundi; hakiki inaonyesha hasa anachokeza.',
+          d2: 'Funga seti kwenye muktadha anapaswa kupima — uunganisho unataja mteja-mkuu ambao run unuwakilisha.',
+          d3: 'Onyesha upya muktadha repos zinapochapisha, kujiondoa, au kuchapisha tena; vinginevyo majina ya grafu yaliyokezwa hukuwa yaliyopitwa na wakati na carrier hukataliwa.',
+          d4: 'Superadmin anaweza kufunga muktadha wa KABLA-YA-INGESTION (repos zilizotangazwa, batch zero) na kurekebisha vichwa kabla corpus yoyote kufika.',
+          x1: 'Usitarajie muktadha kufuata mabadiliko ya uanachama ya moja-kwa-moja — yeye yamekazwa; onyesha upya kwa makusudi.',
+          x2: 'Usiondoe kizuizi cha kuvuka-muktadha bila kuzingatia — jaribio hurekodiwa na kamwe hulinganiki.',
+          x3: 'Usifunge seti kwenye muktadha ambao mwaitaji hawezi kuvuka repos zake.',
+          expect:
+            'Runs mbili zinafanana ukipima zikizwa seti na toleo za vichwa vikilingana — mashamba ya uamuzi yanayabainisha.'
+        },
+        pairing: {
+          title: 'Ngazi za pairing na uwezo wa kulinganishwa',
+          intro:
+            'Kila run unaonyesha kama anapima ile seti iliyotengenezwa kwake: ngazi ya pairing ni ok, unbound, experiment au blocked.',
+          d1: 'Soma kwanza mashamba ya uamuzi: inalinganishwa ndiyo/hapana, sababu za pairing, safu zilzoruka, na coverage ya pool.',
+          d2: 'Mkite "haulinganishwi" kama kipimo tofauti — carrier imekua, pool imepungua, au seti inayotolewa au vector za vichwa zimeleea.',
+          d3: 'Safu zilzoruka zinabeba sababu zao na huhesabiwa — run zenye kuruka kamwe hazilinganiki na zenye hakuna.',
+          d4: 'Ukataaji (blocked) haumbi run yoyote: carrier tupu, pool iliyopotea chini ya sakafu, au repo ya lengo ikosekana.',
+          x1: 'Usichanganye wastani wa runs zinaolinganishwa na zisizo.',
+          x2: '"Mpaka: haupimwi" si maana yake "mpaka umeshikilia" — null inamaanasha haupimwi kamwe.',
+          x3: 'Usionyeshe upya muktadha katikati ya ulinganisho; kuonyesha upya kunahamisha kipimo.',
+          expect:
+            'Namba za run inaolinganishwa zinaweza kulinganishwa na runs zinaolinganishwa nyingine za seti ileile — si chochotekingine.'
+        },
+        ragas: {
+          title: 'Utegemezi wa data wa benchmark ya RAGAS',
+          intro:
+            'Benchmark ya RAGAS inapima mfumo ULIOTOLEWA juu ya maudhui YALYOINGIZWA — majibu, utafutaji, na jaji huyapima.',
+          d1: 'Ingiza na kwanza weka mafuta; benchmark juu ya corpus tupu haibuni namba.',
+          d2: 'Katika deployment mpya kila swali huandika pool_evaporated na tiba yake — ndiyo kuruka kunafanya kazi, si kushindwa.',
+          d3: 'Tengeneza maswali kutoka repos za carrier; maswali kutoka repos nje ya carrier huwa yanaruka.',
+          d4: 'Soma sehemu ya coverage kando ya kila wastani — 0.87 juu ya 55 kati ya 100 ni namba nyingine.',
+          x1: 'Usiendeshe benchmarks juu ya corpus bado inakorodoka.',
+          x2: 'Usilinganishe runs za RAGAS kati ya usanidi tofauti wa huduma bila kuonyesha mabadiliko.',
+          x3: 'Usitreatie kujiepusha kama sifuri — haikupimwa kamwe.',
+          expect:
+            'Seti ya uelekezaji haihitaji corpus na inafanya kazi leo; benchmark ina maana mara maudhui yanapofika.'
+        },
+        superadmin: {
+          title: 'Uwezo wa superadmin pekee',
+          intro:
+            'Nguvu mbili ni za superadmin tu — wadhifa wa realm tools-admin au wildcard okf:*:*:admin — si kwa msimamizi wa repo kamwe.',
+          d1: 'Unda na onyesha upya muktadha wa tathmini kwa mteja-mkuu wowote; katalogi ni ya deployment nzima.',
+          d2: 'Funga muktadha kwenye repos bila maudhui yaliyoingizwa (urekebishaji wa vichwa kabla ya ingestion).',
+          d3: 'Rekodi jaribio la kuvuka-muktadha kwa makusudi (ruhusu + sababu) run ya kuvuka-muktadha inapohitajika kweli.',
+          d4: 'To na ondoa scopes za okf na vikwazo vya kila-repo kutoka paneli ya Access.',
+          d5: 'Kutengeneza akaunti za ziada za superadmin:ipa jukumu la realm la tools-admin na uongeze mtumiaji kwenye kundi la eval-tuning-admins — uanachama wa kundi, si jukumu la moja kwa moja pekee, kwa kuwa muktadha unatangaza makundi.',
+          x1: 'Usitarajie wasimamizi wa repo kuona tab ya Contexts — muktadha unaweza kutaja repo YOYOTE.',
+          x2: 'Usirekodi majaribio bila kuzingatia — matokeo yao kamwe hayalinganiki.',
+          x3: 'Usipanue muktadha zaidi ya mteja-mkuu unayemwakilisha.',
+          x4: 'Usitaje jukumu lako la tools-admin litakasohamia kwenye muktadha — makundi yaliyotangazwa yanaamua; jukumu la mtumiaji halionekani kwa muktadha unaounda.',
+          expect: 'Nguvu za superadmin ni za deployment nzima; yote mengine yanakatabika kwa repo.'
+        },
+        rerun: {
+          title: 'Kinachohitaji run tena ili kubaki linaolinganishwa',
+          intro:
+            'Uwezo wa kulinganishwa umeegemezwa kile kilichobadilika: mashamba ya uamuzi yanataja mleeo, na mabadiliko mengine YANAHITAJI run tena.',
+          d1: 'Endesha tena baada ya kujenga upya kichwa — runs za zamani zinaelezea vector ya zamani.',
+          d2: 'Endesha tena baada ya mabadiliko ya lebo — lebo zilizokatazwa huweka veto kila run.',
+          d3: 'Endesha tena baada ya mabadiliko ya viwango-vikomo au vipingamishi vya njia — run inahifadhi vipingamishi vilivyoiunda.',
+          d4: 'Endesha tena seti ileile kwa ulinganisho; tripwire inaonyesha mporomoko wa positives katika seti ileile.',
+          x1: 'Usiamini kiwango kilichopimwa kabla ya mabadiliko uliyoyafanya sasa hivi.',
+          x2: 'Usichanganye seti unapolinganisha — seti ileile, muktadha uleule.',
+          x3: 'Usisahau: mihutara ya corpus ina maana kwa kila ingestion — fanya upya uchunguzi baada ya kila re-ingestion.',
+          expect: 'Runs rudia za usanidi uleule ni thabiti-kwa-bit; tofauti yoyote ya uamuzi inataja mabadiliko halisi.'
+        }
+      }
+    },
     testingLab: {
+      guide: {
+        open: 'Jinsi Lab ya Majaribio inavyofanya kazi'
+      },
+      tips: {
+        explainSuggest:
+          'Huuliza modeli kwa nini swali hili linapita kichwani na ni tagi zipi zinazokatazwa zinazoweza kulitenga — zimechujwa na ulinzi ili tagi isiyozuia mada ya hazina yenyewe isiwezekane kupendekezwa.',
+        rebuildRerunTest:
+          'Ujenzi mmoja wa kichwa, kisha swali lilelile linarudiwa — hukumu inaonyesha tagi zilizofundishwa. Historia ya suite haiwigusi — ni jaribio moja tu linalorudiwa.',
+        tripwireRevert:
+          'Kitendo cha tahadhari kimefanya kazi: kurudia suite ileile kulipoteza chanya. Huifungua historia ya kuhifadhi frontmatter ili kurejesha tagi za awali.',
+        flipPositive:
+          'Korpus wenyewe hujibu hii hasi — kuigeuzwa kuwa chanya kunafanana suite na halisi. Inatumika kwenye ujenzi ujao.',
+        manualQuery: 'Andika swali lako la majaribio hapa, chagua kando yake linalodai, kisha liongeze kwenye suite.',
+        contextPicker:
+          'Inataja muktadha wa tathmini (mteja-mkuu aliyekezwa baridi) ambao seti ijayo itatengenezwa kwake. Seti iliyotengenezwa kwa muktadha hupimwa kwa wigo wa mteja-mkuu huyo — si deployment nzima kamwe. Tupu = muktadha wazi.',
+        runTest:
+          'Swali moja dhidi ya kila kichwa katika deployment: alama za vichwa, uamuzi wa gate (Floor / Forbidden tags / Margin) na nani anashinda. Itumie kuhakiki uamuzi mmoja wa uelekezaji kabla ya kuendesha seti nzima.',
+        suiteName:
+          'Jina la kuonyesha la hiari kwa seti inayotengenezwa ijayo. Ufunguo wa seti unabaki utambulisho; jina ndilo jedwali la Saved-suites linaloonyesha.',
+        exportSuite:
+          'Hupakua suite ya sasa kama kitabu cha kazi — positive bila class, kila negative na class yake, repo tarajiwa na sababu yake.',
+        importSuite:
+          'Hupakia kitabu cha kazi kilichojazwa kama suite MPYA. Mistari bila class inakuwa positive; mistari yenye class inakuwa probe za negative. Uingizaji haujafungwa — run ni za utambuzi hadi ifungwe.',
+        downloadTemplate:
+          'Hupakua kigezo cha Excel kinachojazwa — ukurasa wa Read me unaeleza safu wima na msamiati wa class kando ya mstari mfano.',
+        runSuite:
+          'Hupima kila swali la seti dhidi ya vichwa vinavyoshindana. Mashamba ya uamuzi (uwezo wa kulinganishwa, zilzoruka, coverage ya pool) husafiri na rekodi ya run — yasome kando ya kiwango cha mafanikio. Kujenga upya kichwa au kubadilisha lebo kunahalalisha ulinganisho wa runs za awali; endesha tena baada ya kila mabadiliko.',
+        counts:
+          'Ngapi maswali LLM huandika kwa kila darasa: positives za should-route, negatives za confusable, negatives za nasibu, meta-kelele za mfumo, na negatives za near-miss. Idadi kubwa zaidi = miito zaidi ya LLM na muda mrefu zaidi.',
+        manualKind:
+          'Swali lako lenyewe linafadhi nini: positive = inapaswa kuelekezwa hapa; madarasa ya negative = hayapaswi (near-miss, confusable, off-domain, meta).',
+        addQuery:
+          'Inaongeza swali lako kwenye seti ya sasa kama safu ya kudumu. Lime Shiriki katika kila run ijayo la seti hii.',
+        explainFailures:
+          'Miito MOJA ya modeli kwa kila safu iliyoshindwa ya run iliyopita: inapendekeza lebo zilizokatazwa zinazorekebisha mashindwa, zilizochujwa na guardrail. Inapatikana run ikiwa na negatives au positives zilizoshindwa.',
+        advisor:
+          'Advisor wa kina hubainisha simulasi kila mabadiliko ya lebo yaliyopendekezwa dhidi ya runs za hivi karibuni KABLA ya kuipendekeza — unaona athari iliyotabiriwa ya kiwango cha mafanikio. Kuomba = ujenzi-upya mmoja + run mmoja.',
+        revert:
+          'Inarejesha picha ya frontmatter iliyohifadhiwa wakati huu, kisha inatoa Rebuild & re-run. Kufuta ya mzunguko — kila hifadhi inapigwa picha upande wa server.',
+        addAll:
+          'Inaongeza lebo zote zilizopendekezwa zilizoidhinishwa na guardrail kwenye orodha ya makatazwa kwa hifadhi moja. Mapendekezo yaliyokataliwa yanaendelea kuonekana chini na sababu zao.',
+        rivalApply: 'Bofya moja linaongeza tag hii iliyokatazwa kwenye orodha ya hifadhi ya mdhibiti.',
+        rebuildRerun:
+          'Hujenga upya kichwa kutoka lebo zilizohifadhiwa (miito moja ya embed kwa kila shamba la lebo) na kuendesha tena swalileile. Hii ni bofya la mwisho la mzunguko wa urekebishaji — uamuzi baada yake unaonyesha lebo mpya.',
+        rebuildRerunSuite:
+          'Hujenga upya kichwa na kuendesha tena seti NZIMA, ili kiwango cha mafanikio kionyeshe mabadiliko ya lebo. TAHADHARI: ulinganisho wa runs za awali wa seti hii unahalalisha — historia inahifadhi yote mawili.',
+        advisorApply:
+          'Inatekeleza mabadiliko yote ya lebo yaliyochaguliwa kwa HIFADHI moja ya frontmatter, inajenga upya kichwa na kuendesha tena seti — mzunguko mzima wa advisor kwa bofya moja.',
+        load: 'Inavuta safu kamili za seti hii iliyohifadhiwa kama seti ya sasa. Seti ya vichwa inapakiwa hapa; seti ya RAGAS inapakiwa kwenye tab ya Benchmarks.'
+      },
+      outcome: {
+        reasonLabel: 'Kilichotokea',
+        actionLabel: 'Hatua inayofuata inayohitajika',
+        PAIRING_BLOCKED: {
+          reason:
+            'Run hii ilikataliwa: seti na carrier hawazungumzi kitu kimoja — repo inayopimwa haipo kwenye carrier, au zaidi ya nusu ya pool imepotea.',
+          action:
+            'Onyesha upya muktadha wa tathmini (tab ya Contexts), au tengeneza seti tena dhidi ya carrier kama ilivyo.'
+        },
+        CROSS_CONTEXT_BLOCKED: {
+          reason: 'Seti hii ilitengenezwa kwa muktadha wa tathmini tofauti na unaoipima run hii.',
+          action: 'Endesha seti kwenye muktadha iliotengenezwa kwake; superadmin anaweza kurekodi jaribio la makusudi.'
+        },
+        EVAL_CONTEXT_STALE: {
+          reason:
+            'Muktadha wa tathmini umekeza majina ya grafu zinazotolewa yasiyo ya sasa — repo imechapisha tena au imejiondoa baada ya picha.',
+          action:
+            'Onyesha upya muktadha wa tathmini (tab ya Contexts → Onyesha upya), kisha endesha tena. Uchapishaji unaoendelea husomeka hivi pia.'
+        },
+        CARRIER_NOT_TRAVERSABLE: {
+          reason:
+            'Mwaitaji huyu hawezi kuvuka repo yoyote inayotolewa ambayo muktadha wa tathmini unaitaja — run haitapima chochote mwaitaji huyu anachoweza kusoma.',
+          action: 'Funga seti kwenye muktadha ambao mwaitaji huyu anaweza kuvuka repos zake, au endesha bila muktadha.'
+        },
+        EMPTY_CARRIER: {
+          reason: 'Muktadha wa tathmini hautatui repo yoyote inayotolewa — hakuna cha kutolewa.',
+          action: 'Mpa muktadha repo iliyochapishwa na kukorodoka, kisha endesha tena.'
+        },
+        NO_GRAPH: {
+          reason: 'Repos zilizochaguliwa hazina grafu zilizoingizwa bado.',
+          action: 'Chapisha, subiri kukorodoka kikamilike, kisha endesha tena.'
+        },
+        POOL_EVAPORATED: {
+          reason:
+            'Hakuna kilichopimwa: corpus haijafika — repos za seti hii hazina maudhui yaliyoingizwa (pool_evaporated).',
+          action:
+            'Yatarajiwa kabla ya ingestion. Seti ya uelekezaji (tab ya Sets) haihitaji corpus na inafanya kazi tayari; benchmark ya RAGAS itapatikana mara maudhui yakiwa yameingizwa — ingiza, korodoka, endesha tena.'
+        },
+        NOTHING_MEASURED: {
+          reason: 'Hakuna swali lililopimwa — kila moja lilaruka kwa sababu repo yake haipo kwenye carrier.',
+          action: 'Onyesha upya au panua muktadha wa tathmini, kisha endesha tena.'
+        },
+        REPO_NOT_INGESTED: {
+          reason: 'Mchunguzi wa corpus hutafuta corpus ILIYOINGIZWA, na repo hii haipwa bado.',
+          action: 'Ingiza repo kwanza; mihutara ya vichwa hapo juu inabaki.'
+        },
+        SUITE_RUN_FAILED: {
+          reason: 'Run ya seti imeshindikana.',
+          action: 'Angalia kumbakumbu za huduma kwa sababu, kisha endesha seti tena.'
+        },
+        RUN_FAILED: {
+          reason: 'Run ya benchmark imeshindikana.',
+          action: 'Angalia kumbakumbu za huduma kwa sababu, kisha endesha benchmark tena.'
+        }
+      },
+      verdict: {
+        comparable: 'kipimo kinacholinganishwa',
+        notComparable: 'HAKILINGANISHWI',
+        skipped: 'zilzoruka: {n}',
+        poolCoverage: 'coverage ya pool: {pct}%'
+      },
+      pairing: {
+        unbound_suite: 'seti isiyofungwa — ilitengenezwa kabla ya muktadha (utambulisho tu)',
+        cross_context: 'run ya kuvuka-muktadha',
+        carrier_grew: 'carrier imekua — ina repos ambazo seti haikuwahi kuziona',
+        pool_not_in_carrier: 'sehemu ya pool ya seti haipo tena kwenye carrier',
+        repo_set_drift: 'seti inayotolewa imeleea tangu seti kutengenezwa',
+        head_version_drift: 'vector za vichwa zimehamia tangu seti kutengenezwa'
+      },
       title: 'Testing Lab',
       cta: 'Testing Lab',
       badge: {
@@ -3349,9 +3657,28 @@ export default {
         test: 'Test',
         suites: 'Suites & analytics',
         ragas: 'Vipimo vya kulinganisha vya RAGAS',
+        steal: 'Matriki ya wizi',
         contexts: 'Evaluation contexts'
       },
       contexts: {
+        superadminRule:
+          'Jukumu lako la tools-admin halisohami kwenye muktadha — muktadha unazatuliwa kama superadmin tu wakati kundi lililotangazwa linalibeba (eval-tuning-admins). Wateule waliotangazwa ndio wanaamua.',
+        docsLink: 'Akaunti za superadmin — mwongozo kamili',
+        tipCatalogue:
+          'Kila ingizo ni mteule aliyegandishwa: makundi anayoshikilia, ambayo muungano wake unafikia, toleo lake, na hash ya seti inayotambua utatuzi kamili. Refresh inautatua tena (toleo laongezeka), Edit inamweka kwenye kivunja, Delete inakataliwa wakati suite imefungwa nayo.',
+        tipName:
+          'Jina la kuonyesha kwa mteule huyu, mf. ministry-a readers. SI mtumiaji wa Keycloak — hakuna anayeweza kuingia kwa jina lake; huita tu scope iliyegandishwa kwenye rekodi ya run.',
+        tipMembership:
+          'Chagua kundi la realm: muktadhi unakuwa mtumiaji-bandia akiushikilia, na muungano wa ruhusa za makundi ndiyo unaozatuliwa. Bila wanachama unazatuliwa kwa deployment nzima (muktadha wazi).',
+        tipPreview:
+          'Inazatua muungano sasa, bila kuhifadhi: hazina zipi wanachama wanazifikia, pamoja na kundi lolote lisilosomeka. Hakuna kinachoandikwa.',
+        tipCreate:
+          'Seva inazatulia wanachama mara moja, inagandisha picha na kutengeneza toleo 1, kwa ukaguzi. Katika hali ya kuhariri inahifadhi mabadiliko na kuutatua tena — toleo laongezeka.',
+        titleRefresh: 'Inazatulia wanachama sasa; toleo laongezeka.',
+        titleEdit: 'Inamweka muktadha huu kwenye kivunja.',
+        titleDelete: 'Inaondoa muktadha — inakataliwa wakati suite imefungwa nayo.',
+        titleRemoveMembership: 'Inaondoa uanachama huu kutoka kwenye muktadha.',
+        titleCancelEdit: 'Inatupa uhariri na kurejesha kivunja.',
         catalogue: 'Evaluation contexts',
         catalogueHint:
           'Muktadha ni mkuu aliyeitwa: mkusanyiko wa uanachama wa kikundi, unaotatuliwa mara moja kisha kugandishwa. Suite iliyounganishwa kwa muktadha hupimwa katika muktadha huo — kamwe katika upelekaji mzima.',
@@ -3486,6 +3813,9 @@ export default {
       suites: {
         loading: 'Inapakia seti…',
         generate: 'Generate test suite',
+        exportSuite: 'Hamisha suite (.xlsx)',
+        importSuite: 'Ingiza suite (.xlsx)',
+        downloadTemplate: 'Pakua kigezo',
         generateTip:
           'LLM huandika maswali kwa vipande vya 30 kwa kila aina — ombi kubwa (100+) huchukua dakika chache. Kipima hutokea hapa na kwenye vilivyohifadhiwa ikikamilika.',
         generating: 'Inatengeneza kwa vipande — maombi makubwa huchukua dakika…',
@@ -3545,6 +3875,12 @@ export default {
         addAll: 'Ongeza zote',
         rebuildRerun: 'Jenga upya kichwa & endesha tena mtihani',
         positiveFailuresTitle: 'Kwa nini chanya zimeacha kupita',
+        classification:
+          'Positive zilizopotea: {steal} ziliba na mdhibiti, {veto} zilikataliwa na v tags vyenyewe, {margin} zilifufuliwa na margin, {nowin} hakuna mdaai.',
+        pairAdviceTitle: 'Positive ziliba — zimetungwa kwa ajili za zinarudishwa',
+        pairRecovers: 'Kurekebisha jozi hii inarudisha {n} kati ya {m} positive zilizopotea',
+        sharpeningTitle: 'Kunoa kwa kuongeza — tags za claim na maneno ya head kwa hifadhi hii',
+        sharpeningRejected: 'Imechujwa — neno halipasi kuficha positive za hifadhi hii wala kuiba za mdhibiti.',
         positiveFailures:
           '{n} jaribio chanya vimezuiwa katika uendeshaji huu — lebo zilizozuiwa zinalingana zaidi na wigo wa hifadhi.',
         vetoedBy: 'Imezuiwa na',
@@ -3554,6 +3890,20 @@ export default {
         tripwire: 'Mzunguko huu umevunja majaribio {n} chanya — lebo zilizoongezwa zinazuia kupita kiasi. Rejesha?',
         tripwireRevert: 'Chaguo za kurejesha',
         staleSnapshot: 'Lebo zimebadilika tangu suite hii itengenezwe — tengeneza upya kwa safu mpya za zuio.',
+        ledger: {
+          title: 'Rekodi ya marekebisho',
+          tip: 'Kila marekebisho ya frontmatter yaliyotumika huandikwa na ushahidi na sababu yake. Hamisho la TSV linalosomwa na mashine linapitia endpoint ya repo; kurejesha kunabaki kwenye paneli ya juu.',
+          empty: 'Hakuna marekebisho ya frontmatter yaliyorekodiwa bado.',
+          loadError: 'Haikupakia rekodi ya marekebisho yaliyotekelezwa.',
+          col: {
+            when: 'Wakati',
+            field: 'Uga',
+            action: 'Kitendo',
+            change: 'Mabadiliko',
+            run: 'Run',
+            rationale: 'Sababu'
+          }
+        },
         revertTitle: 'Rejesha lebo',
         revertForbiddenCount: 'lebo zilizozuiwa: {n}',
         revertAction: 'Rejesha',
@@ -3673,7 +4023,67 @@ export default {
         dedupPrune: 'Inaondoa dhana zinazofanana'
       }
     },
+    stealMatrix: {
+      title: 'Matriki ya wizi',
+      subtitle: 'Nani anashinda maswali chanya ya hifadhi hii, na kwa ukingo mwembamba kiasi gani.',
+      col: {
+        rival: 'Mshindani mshindi',
+        stolen: 'Zilizoibwa',
+        margin: 'Ukingo mwembamba zaidi',
+        carrier: 'Carrier',
+        lastRun: 'Uendeshaji wa mwisho'
+      },
+      inCarrier: 'ndani ya carrier',
+      outCarrier: 'nje ya carrier',
+      noThieves: 'Hakuna mshindani alioshinda swali lolote chanya la hifadhi hii katika uendeshaji wa mwisho.',
+      noRun: 'Endesha kifurushi kwanza — matriki hupimwa kutoka matokeo ya uendeshaji.',
+      totalLine: 'Maswali chanya yaliyopotea: {n} · washindani: {m} · carrier: {c}',
+      refresh: 'Sasisha',
+      drawer: {
+        title: 'Yaliyoibwa na: {rival}',
+        queries: 'Maswali yaliyoibwa ({n})',
+        victimScope: 'Wigo wa hifadhi hii',
+        rivalScope: 'Wigo wa {rival}',
+        scopeError: 'Wigo wa mshindani haukupakiwa — jaribu tena.',
+        restricted: 'Mshindani huyu yupo nje ya ufikiaji wako — wigo wake haonyeshwi.'
+      },
+      tips: {
+        matrix:
+          'Kila safu ni hifadhi-mshindani iliyoshinda maswali chanya yaliyokusudiwa hifadhi hii, yaliyopimwa katika uendeshaji wa mwisho. Bofya safu ili kuona maswali yaliyoibwa na wigo wa pande zote mbili. Mshindani aliyeonyeshwa kuwa nje ya carrier hawezi kurekebishwa kutoka hapa — rekebisha ufikiaji kwanza.',
+        margin:
+          'Ukingo mwembamba zaidi ambao mshindani aliupata juu ya hifadhi hii katika swali lolote liliyoibwa. Ukingo karibu na sifuri unamaanisha router iliamua swali kwenye kelele za embedding.'
+      }
+    },
     ragas: {
+      template: {
+        download: 'Pakua kigezo'
+      },
+      tips: {
+        tipGenerate:
+          'Modeli huandika maswali ya kigezo kutoka maudhui ya hazina hii — yamesimama kwenye hazina za carrier, na vipimo vya kuepuka kwa zilizotengwa. Hutumia dakika; maendeleo yanatiririka chini.',
+        tipCancelGenerate: 'Inasimamisha utengenezaji. Hakuna kinachohifadhiwa — Generate inaanza suite mpya kabisa.',
+        tipImportSuite:
+          'Inamweka suite iliyosounezwa mahali pengine (maswali, majibu tarajiwa, vipande) kama suite mpya ya hapa.',
+        tipRun:
+          'Inauendesha kila swali la suite iliyomweka kupitia mstari wa urelevali na kupima majibu kwa jaji — ubora wa majibu pamoja na kuepuka njia. Run inarekodiwa kwenye History.',
+        tipExportSuite:
+          'Inapakua maswali na marejeleo ya suite kama kitabu cha kazi — kinaweza kusafirishwa kwenye deployment nyingine au kwa uhakiki.',
+        tipDownloadTemplate:
+          'Hupakua kigezo cha Excel kinachojazwa kwa umbizo la suite hii — ukurasa wa Read me unaeleza safu wima kila moja (pamoja na class, repo tarajiwa na sababu) kando ya mstari mfano uliotambulika wazi.',
+        tipAddQuestion:
+          'Inaongeza kwenye suite swali lako la kigezo, pamoja na jibu tarajiwa na vipande vya marejeleo.',
+        tipCancelRun:
+          'Inasimamisha kigezo kinachofanya kazi. Run ya sehemu inarekodiwa kama imeshindikana — historia inaihifadhi.',
+        tipPdf:
+          'Run iliyopimwa kama ripoti inayochapika: mabaki ya kila swali, wastani wa vipimo na taarifa ya ulinganifu.',
+        tipExportResults:
+          'Matokeo ya run kwa kila swali kama kitabu cha kazi — safu moja kwa kila swali na alama zake.',
+        tipExplain:
+          'Mkakato mmoja wa jaji kwenye maswali yaliyoshindikana: hubainisha kwa nini kila jibu lilikosa na nini kubadilisha kwenye suite au hazina.',
+        titleLoadRun: 'Inaonyesha matokeo kamili ya run hii iliyorekodiwa.',
+        titleDeleteRun: 'Inafuta run hii iliyorekodiwa.',
+        titleRescoreRun: 'Inapima tena majibu yaleyale na jaji mwingine — majibu yanatumika tena kama yalivyo.'
+      },
       repos: {
         reason: {
           not_ingested: 'Haijumingezwi — chapisha na acha mchakato wa kuingizaji ukamilike',

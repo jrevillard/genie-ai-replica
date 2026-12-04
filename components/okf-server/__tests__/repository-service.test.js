@@ -26,6 +26,23 @@ const { RepoError } = repoService;
 
 const ACTOR = { sub: 'steward-1', name: 'Steward', source_ip: '127.0.0.1' };
 
+// the mock db does NOT execute FILTERed AQL — the family convention is
+// to program db.query with a store-filtering implementation per test.
+// ONE copy for both ledger describes (#2335 /simplify: the second copy's
+// sort had already drifted — the DESC branch was inert).
+function mockLedgerQuery() {
+  db.query.mockImplementation(async (aql, vars) => {
+    let out;
+    if (aql.includes('okf_repositories')) out = Object.values(db._stores.okf_repositories || {});
+    else out = Object.values(db._stores.okf_head_tuning_ledger || {});
+    if (aql.includes('@k')) out = out.filter((r) => r.repo_id === vars.k);
+    if (aql.includes('@since')) out = out.filter((r) => r.applied_at >= vars.since);
+    const desc = aql.includes('DESC');
+    out.sort((x, y) => (x.applied_at < y.applied_at ? -1 : x.applied_at > y.applied_at ? 1 : 0) * (desc ? -1 : 1));
+    return { all: async () => out };
+  });
+}
+
 function validCreateInput(overrides = {}) {
   return { name: 'Social Policy', domain: 'social', acl: { required_scopes: ['okf:t:social:admin'] }, ...overrides };
 }
@@ -1271,5 +1288,346 @@ describe('summary head sub-projection + explicit conditional GET (#2191 live rou
     const h = result.items[0].head;
     expect(h.version).toBe('v1');
     expect(!h.vector).toBe(true); // the 'missing' gate stays honest
+  });
+});
+
+// ---------- #2335 WI-4a: the head-tuning ledger --------------------------
+// Every applied frontmatter edit through update() appends immutable rows to
+// okf_head_tuning_ledger; the TSV export shape is the STABLE EXTERNAL
+// CONTRACT (David owns it — changing it is a coordinated change, never a
+// drive-by).
+
+describe('head-tuning ledger (#2335 WI-4a — the applied-edit ledger)', () => {
+  beforeEach(() => {
+    db._reset();
+    // luxon's DateTime.now() reads Date.now(): step the clock 50 ms per
+    // read so consecutive saves never share an applied_at — the mocked
+    // AQL sort is order-ambiguous on ties
+    let t = 1700000000000;
+    jest.spyOn(Date, 'now').mockImplementation(() => (t += 50));
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  async function makeRepo() {
+    const repo = await repoService.create(validCreateInput(), ACTOR);
+    // an initial frontmatter so later writes have a real diff base
+    await repoService.update(
+      repo.repo_id,
+      { frontmatter: { topic: ['screening'], scope: 'health', forbidden: ['nutrition'], summary: 'Guidance.' } },
+      ACTOR
+    );
+    await repoService.update(
+      repo.repo_id,
+      { frontmatter: { topic: ['screening'], scope: 'health', forbidden: ['nutrition'], summary: 'Guidance.' } },
+      ACTOR
+    );
+    return repo;
+  }
+
+  test('one row per CHANGED field: add / remove / reword with was + now', async () => {
+    const repo = await makeRepo();
+    await repoService.update(
+      repo.repo_id,
+      { frontmatter: { topic: ['screening', 'cancer'], scope: 'health', forbidden: [], summary: 'Cancer guidance.' } },
+      ACTOR
+    );
+    mockLedgerQuery();
+    const { rows } = await repoService.headTuningLedger(repo.repo_id, {});
+    // rows are DESC (recent first) — first hit per field IS the latest
+    const byField = {};
+    for (const r of rows) if (!byField[r.field]) byField[r.field] = r;
+    expect(byField.topic).toMatchObject({
+      field: 'topic',
+      action: 'add',
+      was: ['screening'],
+      now: ['screening', 'cancer'],
+      applied_by: 'steward-1',
+      rationale: 'editor-save'
+    });
+    expect(byField.forbidden).toMatchObject({ action: 'remove', was: ['nutrition'], now: [] });
+    expect(byField.summary).toMatchObject({ action: 'reword', was: 'Guidance.', now: 'Cancer guidance.' });
+    // scope was set at makeRepo and unchanged since — its ONLY row is the
+    // initial add; the diff save must not have minted a second one.
+    expect(rows.filter((r) => r.field === 'scope')).toHaveLength(1);
+    expect(rows.filter((r) => r.field === 'topic')).toHaveLength(2); // initial add + the gain
+  });
+
+  test('the ledger_meta envelope is captured AND stripped from the persisted doc', async () => {
+    const repo = await makeRepo();
+    await repoService.update(
+      repo.repo_id,
+      {
+        frontmatter: {
+          topic: ['screening', 'cancer'],
+          scope: 'health',
+          forbidden: ['nutrition'],
+          summary: 'Guidance.'
+        },
+        ledger_meta: { run_key: 'run-42', query: 'Victim query alpha', rationale: 'teach-rival' }
+      },
+      ACTOR
+    );
+    const stored = db._stores.okf_repositories[repo.repo_id];
+    expect(stored.ledger_meta).toBeUndefined(); // never persisted
+    mockLedgerQuery();
+    const { rows } = await repoService.headTuningLedger(repo.repo_id, {});
+    expect(rows.find((r) => r.field === 'topic' && r.now.includes('cancer'))).toMatchObject({
+      action: 'add',
+      evidence: { run_key: 'run-42', query: 'Victim query alpha' },
+      rationale: 'teach-rival'
+    });
+  });
+
+  test('a no-diff save writes ZERO rows (nothing measured is not rows)', async () => {
+    const repo = await makeRepo();
+    mockLedgerQuery();
+    const before = (await repoService.headTuningLedger(repo.repo_id, {})).rows.length;
+    await repoService.update(
+      repo.repo_id,
+      { frontmatter: { topic: ['screening'], scope: 'health', forbidden: ['nutrition'], summary: 'Guidance.' } },
+      ACTOR
+    );
+    mockLedgerQuery();
+    const { rows } = await repoService.headTuningLedger(repo.repo_id, {});
+    expect(rows).toHaveLength(before);
+  });
+
+  test('a revert is an apply too: its own rows with rationale "revert"', async () => {
+    const repo = await makeRepo();
+    // second save: topic gains 'cancer'
+    await repoService.update(
+      repo.repo_id,
+      {
+        frontmatter: { topic: ['screening', 'cancer'], scope: 'health', forbidden: ['nutrition'], summary: 'Guidance.' }
+      },
+      ACTOR
+    );
+    const history = await repoService.frontmatterHistory(repo.repo_id);
+    // pick by CONTENT, not position: snapshots carry the shape field
+    const firstEntry = history.entries.find(
+      (e) => e.shape && JSON.stringify(e.shape.topic) === JSON.stringify(['screening'])
+    );
+    if (!firstEntry) throw new Error('the screening-only snapshot exists');
+    await repoService.revertFrontmatter(repo.repo_id, firstEntry.saved_at, ACTOR);
+    mockLedgerQuery();
+    const { rows } = await repoService.headTuningLedger(repo.repo_id, {});
+    const revertRow = rows.find((r) => r.rationale === 'revert'); // exactly one
+    expect(rows.filter((r) => r.rationale === 'revert')).toHaveLength(1);
+    expect(revertRow).toMatchObject({
+      field: 'topic',
+      action: 'remove',
+      was: ['screening', 'cancer'],
+      now: ['screening'],
+      rationale: 'revert'
+    });
+  });
+
+  test('the ledger is append-only: rows accumulate across saves', async () => {
+    const repo = await makeRepo();
+    mockLedgerQuery();
+    const first = (await repoService.headTuningLedger(repo.repo_id, {})).rows.length;
+    await repoService.update(
+      repo.repo_id,
+      {
+        frontmatter: { topic: ['screening', 'cancer'], scope: 'health', forbidden: ['nutrition'], summary: 'Guidance.' }
+      },
+      ACTOR
+    );
+    mockLedgerQuery();
+    const second = (await repoService.headTuningLedger(repo.repo_id, {})).rows;
+    expect(second.length).toBe(first + 1);
+    expect(second[0].field).toBe('topic');
+  });
+
+  test('fail-soft: a ledger write failure does NOT fail the save', async () => {
+    const repo = await makeRepo();
+    const origSave = db.collection;
+    db.collection = (name) => {
+      if (name === 'okf_head_tuning_ledger') throw new Error('ledger store down');
+      return origSave(name);
+    };
+    try {
+      const out = await repoService.update(
+        repo.repo_id,
+        {
+          frontmatter: {
+            topic: ['screening', 'cancer'],
+            scope: 'health',
+            forbidden: ['nutrition'],
+            summary: 'Guidance.'
+          }
+        },
+        ACTOR
+      );
+      expect(out.frontmatter.topic).toEqual(['screening', 'cancer']); // the SAVE succeeded
+      const { logger } = require('../shared-lib/logger');
+      const spy = jest.spyOn(logger, 'error');
+      // re-run a save with the spy in place (the first failure already fired)
+      await repoService.update(
+        repo.repo_id,
+        {
+          frontmatter: {
+            topic: ['screening', 'cancer', 'extra'],
+            scope: 'health',
+            forbidden: ['nutrition'],
+            summary: 'Guidance.'
+          }
+        },
+        ACTOR
+      );
+      const errs = spy.mock.calls.filter(([evt]) => evt === 'okf.repo.ledger_write_failed');
+      expect(errs.length).toBeGreaterThanOrEqual(1);
+      spy.mockRestore();
+    } finally {
+      db.collection = origSave;
+    }
+  });
+
+  test('TSV CONTRACT: byte-exact header + golden rows (arrays comma-joined, empty cells)', () => {
+    const tsv = repoService.headTuningLedgerTsv(
+      [
+        {
+          repo_id: 'r1',
+          field: 'topic',
+          action: 'add',
+          was: ['a', 'b'],
+          now: ['a', 'b', 'c'],
+          evidence: { run_key: 'run-42', query: 'Victim q' },
+          rationale: 'teach-rival'
+        },
+        {
+          repo_id: 'r2',
+          field: 'summary',
+          action: 'reword',
+          was: 'Old.',
+          now: 'New.',
+          evidence: {},
+          rationale: 'editor-save'
+        }
+      ],
+      { r1: 'Cancer Screening', r2: 'CVD Guidance' }
+    );
+    const lines = tsv.split('\n');
+    expect(lines[0]).toBe('repo\tfield\taction\twas\tnow\trun_key\trationale');
+    expect(lines[1]).toBe('Cancer Screening\ttopic\tadd\ta, b\ta, b, c\trun-42\tteach-rival');
+    expect(lines[2]).toBe('CVD Guidance\tsummary\treword\tOld.\tNew.\t\teditor-save');
+    expect(lines[3]).toBe(''); // trailing newline
+  });
+
+  test('TSV safety: tabs and newlines inside cell values become spaces', () => {
+    const tsv = repoService.headTuningLedgerTsv(
+      [{ repo_id: 'r1', field: 'summary', action: 'reword', was: 'a\tb', now: 'x\ny', evidence: {}, rationale: 'r' }],
+      { r1: 'Repo' }
+    );
+    const lines = tsv.split('\n');
+    expect(lines).toHaveLength(3); // header + ONE data line + the trailing-newline empty
+    expect(lines[1]).toContain('a b');
+    expect(lines[1]).toContain('x y');
+    expect(lines[2]).toBe('');
+  });
+
+  test('bulk since: only rows at/after the watermark, across repos', async () => {
+    const a = await makeRepo();
+    const b = await repoService.create(validCreateInput({ name: 'Other', domain: 'social' }), ACTOR);
+    await repoService.update(
+      b.repo_id,
+      { frontmatter: { topic: ['other-tag'], scope: 'health', forbidden: ['nutrition'], summary: 'Guidance.' } },
+      ACTOR
+    );
+    mockLedgerQuery();
+    const { rows } = await repoService.headTuningLedgerSince('2000-01-01T00:00:00.000Z', {});
+    const repos = new Set(rows.map((r) => r.repo_id));
+    expect(repos.has(a.repo_id)).toBe(true);
+    expect(repos.has(b.repo_id)).toBe(true);
+    mockLedgerQuery();
+    const { rows: fresh } = await repoService.headTuningLedgerSince('2999-01-01T00:00:00.000Z', {});
+    expect(fresh).toHaveLength(0);
+    // the bulk answer carries the display names the TSV contract needs
+    mockLedgerQuery();
+    const named = await repoService.headTuningLedgerSince('2000-01-01T00:00:00.000Z', {});
+    expect(named.nameById[a.repo_id]).toBe(validCreateInput().name);
+  });
+});
+
+describe('head-tuning ledger (#2335 review round — the regressions)', () => {
+  beforeEach(() => db._reset());
+
+  test('the envelope rides the INGESTED repo: ledger_meta never trips the serving read-only gate', async () => {
+    const repo = await repoService.create(validCreateInput(), ACTOR);
+    await repoService.update(
+      repo.repo_id,
+      { frontmatter: { topic: ['a'], scope: 'health', forbidden: ['x'], summary: 'S' } },
+      ACTOR
+    );
+    // ingest it — the Lab exists to tune exactly these
+    const stored = db._stores.okf_repositories[repo.repo_id];
+    stored.ingested_at = '2026-12-04T00:00:00.000Z';
+    const out = await repoService.update(
+      repo.repo_id,
+      {
+        frontmatter: { topic: ['a', 'cancer'], scope: 'health', forbidden: ['x'], summary: 'S' },
+        ledger_meta: { run_key: 'r9', rationale: 'teach-tag' }
+      },
+      ACTOR
+    );
+    expect(out.frontmatter.topic).toEqual(['a', 'cancer']); // the save LANDED on the serving repo
+    mockLedgerQuery();
+    const { rows } = await repoService.headTuningLedger(repo.repo_id, {});
+    expect(rows.find((r) => r.field === 'topic')).toBeTruthy();
+  });
+
+  test('rows land only AFTER the doc write: a failed update leaves NO phantom rows', async () => {
+    const repo = await repoService.create(validCreateInput(), ACTOR);
+    await repoService.update(
+      repo.repo_id,
+      { frontmatter: { topic: ['a'], scope: 'health', forbidden: ['x'], summary: 'S' } },
+      ACTOR
+    );
+    const handle = db.collection('okf_repositories');
+    const realUpdate = handle.update.getMockImplementation();
+    const rowsBefore = Object.values(db._stores.okf_head_tuning_ledger || {}).length;
+    handle.update.mockImplementationOnce(async () => {
+      throw new Error('doc write died');
+    });
+    await expect(
+      repoService.update(
+        repo.repo_id,
+        { frontmatter: { topic: ['a', 'b'], scope: 'health', forbidden: ['x'], summary: 'S' } },
+        ACTOR
+      )
+    ).rejects.toThrow('doc write died');
+    // the FAILED write minted nothing: the count is exactly what the
+    // earlier successful update legitimately produced
+    expect(Object.values(db._stores.okf_head_tuning_ledger || {})).toHaveLength(rowsBefore);
+    expect(Object.values(db._stores.okf_head_tuning_ledger || {}).every((r) => !r.now.includes('b'))).toBe(true);
+    handle.update.mockImplementation(realUpdate);
+  });
+
+  test('the collection bootstrap knows okf_head_tuning_ledger (deploy safety)', () => {
+    const collections = require('../db/collections');
+    expect(collections.COLLECTIONS).toContain('okf_head_tuning_ledger');
+    expect(collections.INDEXES.okf_head_tuning_ledger).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ fields: ['repo_id'] }),
+        expect.objectContaining({ fields: ['applied_at'] })
+      ])
+    );
+  });
+
+  test('a bare ledger_meta PATCH (no frontmatter) is a clean no-op — never phantom removes', async () => {
+    const repo = await repoService.create(validCreateInput(), ACTOR);
+    await repoService.update(
+      repo.repo_id,
+      { frontmatter: { topic: ['a'], scope: 'health', forbidden: ['x'], summary: 'S' } },
+      ACTOR
+    );
+    const before = Object.values(db._stores.okf_head_tuning_ledger || {}).length;
+    const out = await repoService.update(
+      repo.repo_id,
+      { ledger_meta: { run_key: 'r-ghost', rationale: 'ghost' } },
+      ACTOR
+    );
+    expect(out.frontmatter.topic).toEqual(['a']); // the doc untouched
+    expect(Object.values(db._stores.okf_head_tuning_ledger || {})).toHaveLength(before); // no rows minted
   });
 });

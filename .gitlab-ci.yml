@@ -1289,9 +1289,143 @@ gemnasium-dependency_scanning:
 gemnasium-python-dependency_scanning:
   rules: *security_run_rules
   artifacts: *security_report_artifacts
+# --- Per-lock gemnasium-python jobs (issue #2241) ---
+# gemnasium-python analyzes ONE dependency root per run and picks the root
+# itself. On this repository that root has been components/pii-service (or
+# the overlay's uv.lock test extras) — NEVER the OPEA locks that actually
+# ship in the dataprep/retriever/reranker images. The licences that reach
+# the published images (AGPL, GPL-3.0, proprietary NVIDIA wheels — the
+# fat-lock entries disclosed in THIRD_PARTY.md) were invisible to the
+# licence report and therefore to the licence approval rule.
+#
+# One job per published lock. PIP_REQUIREMENTS_FILE selects the file; the
+# analyzer (with the filename-only caveat it prints itself: "should not
+# have a directory component") locates the directory carrying it and scans
+# that root — verified live on pipeline 19993: the dataprep-slim job
+# reported 'Detected supported dependency files in genie-ai-overlay/dataprep'
+# and produced a pypi-pip SBOM with 154 components from the slim lock. The
+# default gemnasium-python job above is kept: it continues to cover the
+# pii-service root it has always analysed.
+#
+# CPU LOCKS NOT SCANNED, DELIBERATELY NO JOBS (was 3 permanently-red jobs,
+# removed 2026-12): the v1 analyzer pip-installs the lock into a scratch
+# environment, and the fat locks are not installable in the analyzer image
+# (mariadb needs libmariadb-dev it does not carry; torch CUDA pulls the
+# whole nvidia wheel set). The image-level CVE net for the fat images is
+# the existing per-image Trivy scans (scan:dataprep-arango,
+# scan:retriever-arango, scan:reranker), which inventory installed pip
+# packages; the fat-lock licence visibility is the THIRD_PARTY.md
+# disclosure. The proper lock-level fix is the Dependency-Scanning.v2
+# template (lockfile-based, parses pip-compile requirements WITHOUT
+# installing) — available from GitLab 18.5, enabled by default in 18.10,
+# GA in 19.0; this instance runs 18.2.8-ee. Track the migration in #2244.
+#
+# Same advisory posture as the template jobs: the reports are advisory
+# inputs to the licence rule (fallback_behavior: fail: open), so a job
+# failing to parse a lock degrades coverage — it does not fail the
+# pipeline.
+# One hidden base carries the shared shape (same idiom as
+# .verify-overlay-lock-base); each real job is name + lock path only.
+.gemnasium-per-lock-base:
+  extends: gemnasium-python-dependency_scanning
+  rules: *security_run_rules
+  artifacts: *security_report_artifacts
+gemnasium-python-dataprep-slim:
+  extends: .gemnasium-per-lock-base
+  variables:
+    PIP_REQUIREMENTS_FILE: "genie-ai-overlay/dataprep/requirements-slim.txt"
+gemnasium-python-retriever-slim:
+  extends: .gemnasium-per-lock-base
+  variables:
+    PIP_REQUIREMENTS_FILE: "genie-ai-overlay/retriever/requirements-slim.txt"
+gemnasium-python-reranker-slim:
+  extends: .gemnasium-per-lock-base
+  variables:
+    PIP_REQUIREMENTS_FILE: "genie-ai-overlay/reranker/requirements-slim.txt"
 kics-iac-sast:
   rules: *security_run_rules
   artifacts: *security_report_artifacts
+# The "review any new licence type" check the deny-list rule cannot express
+# (issue #2241, Option B constraint 3). The policy project's licence rule is
+# a DENY-list (match_on_inclusion_license: true) matching exact catalogue
+# names only — a licence invented in the future, or one the package DB
+# cannot resolve, escapes it. This job reads the licence types carried by
+# the scanner artifacts of THIS pipeline and of the last successful
+# pipeline on the merge target, and FAILS when a type is INTRODUCED for the
+# first time — whatever its terms. A type that only appears because the MR
+# grew scan coverage (its jobs are absent from the target pipeline) is
+# printed loudly as "newly visible" and does not fail.
+#
+# TRANSPORT (fix review rounds 2-3, live-proven on pipelines 19993/19990):
+# both sides fetch each gemnasium job's artifacts ZIP through the API and
+# mine its gl-sbom-*.cdx.json members — per-JOB identity end to end. Full
+# rationale: the detector's module docstring (scripts/dependencies/
+# new_licence_type_detector.py) carries the whole story, including why the
+# needs: workspace and the typed DS report were rejected.
+#
+# AUTH: a CI job token cannot read the pipelines/jobs endpoints here — both
+# side reads want a project access token in the GITLAB_API_TOKEN CI
+# variable (api scope). Without it the job SKIPs loudly naming the remedy;
+# it never reads a skip as a pass. Source-side coverage is still enforced:
+# no readable scanner artifact from THIS pipeline's gemnasium jobs is
+# exit 1.
+#
+# The gate is INERT today (SBOMs carry zero licences on this instance —
+# GitLab resolves licences into its own report, not the analyzer SBOM); it
+# says so loudly and activates the day licences start flowing.
+#
+# This inverts #2182 (which plans to retire the custom licence gate as
+# redundant with the policy rule): with the deny-list the custom check
+# becomes the guarantee the rule cannot carry. #2182 stays open with that
+# new disposition. MR pipelines only — there is no target branch to diff
+# against on main or release/*.
+licence:new-type-detector:
+  image: python:3.11-slim
+  stage: scan
+  interruptible: true
+  script:
+    - python3 scripts/dependencies/new_licence_type_detector.py
+      --source-pipeline "$CI_PIPELINE_ID"
+      --project-id "$CI_PROJECT_ID"
+      --target-ref "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+      --api-url "$CI_API_V4_URL"
+      --token "${GITLAB_API_TOKEN:-$CI_JOB_TOKEN}"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+
+# Unit tests of the new-licence-type detector (issue #2241): parsing,
+# normalisation, the introduced-vs-newly-visible classification, pagination
+# and the auth-failure contract. Without this job the detector ships its
+# logic unprotected — the lint lane only ruff-checks it.
+test:dependencies-scripts:
+  image: python:3.11-slim
+  stage: test
+  interruptible: true
+  before_script:
+    - pip install --cache-dir .cache/pip pytest
+  cache:
+    - key: test-dependencies-scripts
+      paths:
+        - .cache/pip/
+      fallback_keys:
+        - "test-dependencies-scripts-$CI_DEFAULT_BRANCH"
+  script:
+    - mkdir -p reports
+    - pytest tests/dependencies/ -v --junitxml=reports/pytest-dependencies-scripts.xml
+  artifacts:
+    when: always
+    expire_in: *retention_short
+    reports:
+      junit: reports/pytest-dependencies-scripts.xml
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - "scripts/dependencies/**/*"
+        - "tests/dependencies/**/*"
+        - ".gitlab-ci.yml"
+      when: on_success
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
+      when: on_success
 # Container scanning: override the template's default `test` stage and
 # `allow_failure: true` so scans block promotion (the promote:IMAGE job
 # `needs:` the scan:IMAGE job and fails if it didn't produce a valid
@@ -1723,11 +1857,24 @@ container_scanning:
       else
         echo "WARN: gl-sbom-*.cdx.json not found — SBOM tab will not be populated for ${IMAGE_NAME}"
       fi
+      # release:create archives one SBOM and one scan report per released image.
+      # Every promote:IMAGE job writes the same two file names, so each copy
+      # goes under its image's name (the slim variant keeps its suffix).
+      mkdir -p sbom
+      cp gl-container-scanning-report.json "sbom/${IMAGE_NAME}${TAG_SUFFIX:-}.container-scanning.json"
+      if [ -n "$SBOM_FILE" ] && [ -f "$SBOM_FILE" ]; then
+        cp "$SBOM_FILE" "sbom/${IMAGE_NAME}${TAG_SUFFIX:-}.cdx.json"
+      else
+        # The scan produced no SBOM (its own WARN above). The gap travels
+        # with the bundle: an auditor sees the .MISSING marker in the archive.
+        echo "no gl-sbom-*.cdx.json was produced for this image" > "sbom/${IMAGE_NAME}${TAG_SUFFIX:-}.MISSING"
+      fi
   artifacts:
     expire_in: *retention_reports
     paths:
-      - gl-container-scanning-report.json
-      - gl-sbom-*.cdx.json
+      # One copy per image, under its name; the typed reports below read the
+      # files in the workspace, not the archive.
+      - sbom/
     reports:
       container_scanning: gl-container-scanning-report.json
       cyclonedx: gl-sbom-*.cdx.json
@@ -3365,7 +3512,7 @@ build:dataprep-arango:
     # unstructured, graspologic, whisper — the heavy four of its lock).
     SLIM_REQUIREMENTS_FILE: "requirements-slim.txt"
     SLIM_EXTRA_PIP_ARGS: ""
-    SLIM_SMOKE_IMPORTS: "import aiofiles; import cairosvg; import cv2; import docx; import docx2txt; import fitz; import numpy; import pandas; import pptx; import pytesseract; import bs4; import langchain; import langchain_community"
+    SLIM_SMOKE_IMPORTS: "import aiofiles; import cairosvg; import cv2; import docx; import docx2txt; import pypdf; import numpy; import pandas; import pptx; import pytesseract; import bs4; import langchain; import langchain_community"
     # The JVM is pyspark's, and pyspark is only in the fat lock — the slim
     # lock has none, so it needs no JVM (194 MB).
     SLIM_INSTALL_JRE: "false"
@@ -4238,6 +4385,8 @@ release:create:
   stage: release
   image: registry.gitlab.com/gitlab-org/release-cli:v0.24.0
   script:
+    # The pinned release-cli image is Alpine; curl is added for the package upload.
+    - apk add --no-cache curl
     - |
       VERSION="${CI_COMMIT_TAG#v}"
       VERSION_ESC=$(echo "${VERSION}" | sed 's/\./\\./g')
@@ -4247,10 +4396,64 @@ release:create:
         echo "WARNING: No changelog content found for ${VERSION}, creating release with tag only."
         echo "Release ${CI_COMMIT_TAG}" > release-notes.md
       fi
+    # SBOM bundle: the CycloneDX SBOM and the container-scanning report of
+    # every image promote:IMAGE released under this tag, each copied into
+    # sbom/ under its image's name. Published as a generic package, which
+    # does not expire, and linked from the release — the release stays
+    # self-contained after the pipeline artifacts are gone.
+    #
+    # No needs: is declared, so the job downloads every earlier stage's
+    # artifacts and the promote archives' sbom/ files merge into one
+    # directory here. A pipeline that skipped build/scan/promote (Run
+    # Pipeline on a tag, a schedule) has no sbom/: the release is still
+    # created, without the bundle and with an asset link that does not
+    # resolve — the WARN below names it.
+    - |
+      BUNDLE="genie-ai-sbom-${CI_COMMIT_TAG}.tar.gz"
+      URL="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/genie-ai-sbom/${CI_COMMIT_TAG}/${BUNDLE}"
+      if ! ls sbom/*.json > /dev/null 2>&1; then
+        echo "WARN: no sbom/ artifacts — build/scan/promote did not run; creating the release without the SBOM bundle (its asset link will not resolve)"
+      else
+        # SHA256SUMS covers every per-image file, gap markers included.
+        (cd sbom && ls genie-ai-* | sort | xargs sha256sum > SHA256SUMS)
+        # The archive unpacks into its own top-level directory (an auditor
+        # extracting it in a busy cwd does not get 40 loose files).
+        STAGE="genie-ai-sbom-${CI_COMMIT_TAG}"
+        mkdir "$STAGE" && cp sbom/* "$STAGE"/
+        tar -czf "$BUNDLE" "$STAGE"
+        sha256sum "$BUNDLE" > "${BUNDLE}.sha256"
+        # Generic packages accept duplicate uploads by default (HTTP 201): a
+        # retried job re-publishes the same archive, and a re-pushed tag
+        # re-publishes the new bundle at the same URL — the copy of record
+        # follows the tag. A 409 only fires when an Owner disables
+        # duplicates: the URL would then keep serving the previous archive,
+        # which is a wrong-SBOM release — fail loud, not publish.
+        put() {
+          STATUS=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            --retry 3 --retry-delay 5 --connect-timeout 15 --max-time 600 \
+            --request PUT --user "gitlab-ci-token:${CI_JOB_TOKEN}" \
+            --upload-file "$1" "$2") || STATUS=000
+          case "$STATUS" in
+            200|201) echo "published $1 (HTTP ${STATUS})" ;;
+            409) echo "SBOM upload failed for $1 (HTTP 409 — duplicates disabled, the existing file at the URL was kept); delete the stale package file or re-enable duplicates, then retry"; exit 1 ;;
+            *) echo "SBOM upload failed for $1 (HTTP ${STATUS})"; exit 1 ;;
+          esac
+        }
+        put "$BUNDLE" "$URL"
+        put "${BUNDLE}.sha256" "${URL}.sha256"
+      fi
     - echo "GitLab Release created for ${CI_COMMIT_TAG}."
   release:
     tag_name: $CI_COMMIT_TAG
     description: release-notes.md
+    assets:
+      links:
+        # Keep in sync with BUNDLE/URL in the script above — the keyword only
+        # expands CI variables and cannot see the script's own variables.
+        - name: SBOM bundle (CycloneDX SBOM and container-scanning report per image)
+          url: '${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/genie-ai-sbom/${CI_COMMIT_TAG}/genie-ai-sbom-${CI_COMMIT_TAG}.tar.gz'
+        - name: SBOM bundle checksum (sha256)
+          url: '${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/genie-ai-sbom/${CI_COMMIT_TAG}/genie-ai-sbom-${CI_COMMIT_TAG}.tar.gz.sha256'
   rules:
     - if: '$CI_COMMIT_TAG =~ /^v/'
 
@@ -4535,15 +4738,20 @@ lint:python:
     - ruff check genie-ai-overlay/
     - ruff format --check genie-ai-overlay/
     # The provisioning harness ships Python too — outside every gate before
-    # this line existed, so style debt accumulated invisibly.
+    # this line existed, so style debt accumulated invisibly. Same for the
+    # dependency scripts and their tests (#2241).
     - ruff check tests/ci-provisioning/
     - ruff format --check tests/ci-provisioning/
+    - ruff check scripts/dependencies/ tests/dependencies/
+    - ruff format --check scripts/dependencies/ tests/dependencies/
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
         - "genie-ai-overlay/**/*.py"
         - "genie-ai-overlay/pyproject.toml"
         - "tests/ci-provisioning/**/*.py"
+        - "scripts/dependencies/**/*.py"
+        - "tests/dependencies/**/*.py"
         - ".gitlab-ci.yml"
       when: on_success
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'

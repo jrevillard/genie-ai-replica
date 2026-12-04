@@ -2,7 +2,36 @@
 // SPDX-License-Identifier: Apache-2.0
 const { logger } = require('../shared-lib/logger');
 
+// The pairing-class EvalContextErrors (#2275): a REFUSAL is an expected,
+// structured outcome of the pairing contract, not a fault — it answers 409
+// with the verdict the Testing Lab UI renders (machine reason, evaluated
+// sets, pairing tier), before any run document exists. Logged at WARN with
+// the structured fields; never an error-level stack.
+const PAIRING_REASONS = {
+  CARRIER_NOT_TRAVERSABLE: 'empty_carrier',
+  POOL_EVAPORATED: 'pool_evaporated',
+  SUBJECT_MISSING: 'subject_missing',
+  PAIRING_BLOCKED: 'blocked'
+};
+
 function errorHandler(err, req, res, next) {
+  if (err && err.name === 'EvalContextError' && PAIRING_REASONS[err.code]) {
+    const reason = PAIRING_REASONS[err.code];
+    logger.warn('evaluation-context pairing refused', {
+      reason,
+      code: err.code,
+      path: req.path,
+      method: req.method,
+      details: err.details || null
+    });
+    if (res.headersSent) return next(err);
+    return res.status(409).json({
+      error: 'pairing_blocked',
+      reason,
+      message: err.message,
+      details: { tier: 'blocked', ...(err.details || {}) }
+    });
+  }
   // Interpolate into the message — the shared log format drops the meta object,
   // which hid a live 500's root cause ("db.query(...).all is not a function")
   // behind a bare "Unhandled OKF error" line for over an hour (2026-09-12).

@@ -67,7 +67,8 @@ const TAG_LIMITS = {
   forbidden: 24,
   keyword: 20,
   tagLength: 64,
-  summaryLength: 1024
+  summaryLength: 1024,
+  scopeLength: 64
 };
 
 const tagString = () => Joi.string().min(1).max(TAG_LIMITS.tagLength);
@@ -75,7 +76,7 @@ const tagString = () => Joi.string().min(1).max(TAG_LIMITS.tagLength);
 const frontmatterSchema = Joi.object({
   topic: Joi.array().items(tagString()).min(0).max(TAG_LIMITS.topic),
   entity: Joi.array().items(tagString()).max(TAG_LIMITS.entity),
-  scope: Joi.string().allow('').max(64),
+  scope: Joi.string().allow('').max(TAG_LIMITS.scopeLength),
   forbidden: Joi.array().items(tagString()).min(0).max(TAG_LIMITS.forbidden),
   summary: Joi.string().allow('').max(TAG_LIMITS.summaryLength),
   keyword: Joi.array().items(tagString()).max(TAG_LIMITS.keyword),
@@ -143,6 +144,12 @@ const piiAckSchema = Joi.object({
   acknowledge: Joi.boolean().required()
 });
 
+// #2335 WI-4a: the bulk head-tuning ledger's `since` cursor — one
+// definition of "valid ISO" (the house Joi seam), not a controller regex.
+const sinceQuerySchema = Joi.object({
+  since: Joi.string().isoDate()
+});
+
 module.exports = {
   createSchema,
   updateSchema,
@@ -151,5 +158,6 @@ module.exports = {
   sourceSchema,
   lifecycleSchema,
   piiAckSchema,
+  sinceQuerySchema,
   TAG_LIMITS
 };

@@ -1646,6 +1646,23 @@ export default {
       unknownVersion: 'Locaa gynnydd'
     },
     debt: {
+      tip: {
+        title:
+          'Sɛnka a ɛda soɔ wɔ dɔteɛpoɔ nyinaa a wutumi kenkan mu: nsɛmmisa a ɛfa nnwuma ho a wɔabue, nsɛm a wɔagyae, ne PII a wɔanhunu — ɛwɔ dɔteɛpoɔ biara hɔ. Hwɛ kɔkɔ: klik wɔ nkyekyɛm so bue dɔteɛpoɔ no ma wɔasiw.',
+        repoCount: 'Dɔteɛpoɔ a ɛwɔ nsɛm dodow a bɔɔ no wɔ ye nkyekyɛm mu — nea wobɛhunu ne wo din a wokɔe.',
+        refresh: 'Ɔsan kan sɛnka tablɔ firi sɔftwee hɔ.',
+        col: {
+          repo: 'Dɔteɛpoɔ a ɛwɔ sɛnka no so, ne asetena nso.',
+          concepts: 'Nsɛm dodow a dɔteɛpoɔ wɔ — deɛ ɛwɔ sɛnka nkyerɛwee no ho.',
+          issues:
+            'Nsɛmmisa a ɛfa nnwuma ho a wɔabue — nhwehwɛmu a wɔansi so seisei. Klik nkontabuo hɔ kenkan nea ɛwɔ mu na wonsan ntɔkwa.',
+          stale:
+            'Nsɛm a wɔakyekyɛ ne nkyerɛwee akyi: dɔteɛpoɔ sesaa wɔ wɔn akyirekyi nsɛm no akyi; ebia ɛnnkyerɛ ne nsɛm a ɛwɔ hɔ seisei.',
+          pii: 'PII a wɔanhunu wɔ dɔteɛpoɔ nsɛm mu. Sɛ ɛnyɛ zero a, obiara nea wɔde kyerɛwfoɔ nkaeɛ bɛtumi aka ho asɛm — ɛhia hwɛ.',
+          state:
+            'Dɔteɛpoɔ nkɔsoɔ gyinapɛn — bea a ɔwɔ sɛnso nkyerɛwee mu (nsiesie, nhwehwɛmu, atintin, wɔde kɔɔ mu, wɔagyaw).'
+        }
+      },
       title: 'I janfaŋ njeng',
       loading: 'Ndeŋ…',
       repoCount: '{n} repo(ri) nie cuŋgo',
@@ -1672,6 +1689,37 @@ export default {
       }
     },
     retrieval: {
+      tip: {
+        posture:
+          'Karamu ɛ na a wɔda: ɔkwan a sɛnso nkyerɛwee fa gyina soɔ pa ampɔn mu dwuma seseRE ɛ so, kan no a ɛfiri sɔftwee no so tiaa — ɛnyɛ deɛ wɔasisie. Biara ɛwɔ ha nkyɛn nyinaa ye akeseɛ: ɛsesa sɛn amansan nsɛmmisa nyinaa gyina, obiara nkyɛn.',
+        engagement:
+          'Grounding active kyerɛ sɛ OKF mfoni ye ma mma ano; Not contributing kyerɛ sɛ ɔkwan so ye nanso biribi a wɔde bɛtumi adwuma nso nnipa. Dɔte no kyerɛ wo din a wokɔe ne nhwehwɛmu na ɛyɛ foforo ne karamu no.',
+        servingCount:
+          'OKF mfoni a ɛde mma ano besɛm dedaw pii. Nkyekyɛm no yɛ foforo bɛyɛ ɛdɔnkyɛm 30 biara — publish anaa ingest betumi atena dɔnkyɛm korɔ ansa na ɔda hɔ.',
+        refresh:
+          'Ɔsan kan gyinapɛn firi sɔftwee hɔ. Fa di dwuma wɔ publish anaa ingest akyi, anaa sɛ dɔte no ye dedaw — karamu no nsusu me da.',
+        provenance:
+          'Gyinapɛn firi he na dwan pɛɛ no sesaa no: kan ho mfiase, nkyekyɛm dodoɔ, ne bere ne obi a ɔsesaa kɔda no. governed row kyerɛ sɛ mfaso wɔ hɔ a wɔasisie mu, ɛnyɛ deɛ ɔwɔ hɔ ansa na.',
+        servingList:
+          'Mfoni pɛpɛɛpɛ a ɛgyina sɛn nsɛmmisa ma wo scopes seisei ara — dɔteɛpoɔ, asetena ne mfoni din. Dɛɛ bɔ mu nnwuma wɔ ha no ne deɛ wo nsɛmmisa bɛtumi ate aka ho.',
+        mode: 'Nkɔsoɔ gyinapɛn ma nsɛmmisa biara: legacy twa OKF mfoni mu, okf_only gyina sɛnso korɔ mu, hybrid si OKF mu kɔ mu nanso ma mmeae a wɔahu no so kɔ so. Sesa no ye amansan na ɛdi so bɛyɛ sɛkɛnd 30 mu.',
+        advanced:
+          'Nnyinasoɔ anaa fan-out akyire — nsɛmmisa biara hu fɛfɛɛfɛ a ɔhwehwɛ kɔɔ mfoni mu. Soro kye sɛ ɔhunu pii nanso ɔgya ntɛm, na biara kyerɛ bea a sɔftwee gye tom.',
+        save: 'Fa nkyerɛkyerɛ a wo sesaa nkoɔ so di dwuma, wɔ pɛn a ɛfa ansa→akyi akyi. Sesa no ye amansan na ɛdi so bɛyɛ sɛkɛnd 30 — karamu no san kan sɔftwee na ɔkyerɛ ne nokorɛ, ɛnsɛ sɛ ɔyɛ nkyerɛkyerɛ.',
+        revert: 'Tow wo mfaso a wɔabɔ no so hyɛ no hwɛ na san fa deɛ sɔftwee kyerɛe no bra. Biara nsisi so kɔ.',
+        audit:
+          'Hwan na ɔsesaa amansan gyinapɛn na bere bɛn na dɛn na ɛsɔree — akwankyerɛ baako a ɛfa amansɔɔ nyinaa so, firi sɔftwee no akwantu mu.',
+        max_fanout_graphs:
+          'Sɛn na nsɛmmisa baako tumi hwehwɛ OKF mfoni dodow pɛnkorɔ so. Mfoni pii kyerɛ sɛ gyinapɛn trɛw nanso mmuaeɛ sla kɛseɛ na nkɛntɛn so wɔ mfonini nkyerɛwdeɛ so.',
+        spine_max_hops:
+          'Sɛn abusuabɔ ananmu na sɛnso tumi nam mfoni nkyerɛwee a wɔapaw mu. Ananmu pii tu nnɛɛ a ɛwɔ akyire — na ebia ɛnyɛ deɛ ɛfata kɛseɛ — bra.',
+        extracted_hop_cap:
+          'Soro ananmu a wɔafiri mu nwoma mu — nsusuii a wɔtuu firi nsɛm mu sen wɔ a wɔapaw. Ɛma hwɛsoɔ ntɛm nkyɛn so nkyɛn.',
+        candidate_cap_per_graph:
+          'Mfoni baako tumi ma nsɛm a ɛwɔ soso dodow a ɛtumi afi nsɛmmisa biara mu. Ɛsi mfoni a ɛde no ho ma wɔn afoforo nkɔsoɔ.',
+        candidate_cap_global:
+          'Nsɛm a ɛwɔ soso nyinaa firi mfoni nyinaa mu ma nsɛmmisa biara, ansa na wɔsan hwɛ sɛ wɔbɛpaw deɛ ɛdi mu. Akwan kɛseɛ a ɛma mmuaeɛ sla.'
+      },
       title: 'Gbangbang njeng',
       refresh: 'Kurandi',
       loading: 'Ndeŋ…',
@@ -2249,6 +2297,30 @@ export default {
       }
     },
     dashboard: {
+      filterTip: {
+        domain:
+          'Ɛkyekyɛ tablɔ no ma asetena baako. Nkyerɛaseɛ firi Knowledge Hierarchy a wɔapaw mu — ɛnyɛ nsɛm a obiara bɛtumi akyerɛw.',
+        search: 'Ɛkyekyɛ tablɔ no wɔ dɔteɛpoɔ din so berɛ a worekyerɛw; ka ho asetena a wɔapaw ho.'
+      },
+      /* #2257 wave 1 — the tip vocabulary: every dashboard term carries its explanation. */
+      tipTitle:
+        'Jikin kakwōn ko rej kōṇōono jān ņa: kāālet jān jen̄, kōm̦m̦an̄ulok wōt jen we ien — jen̄ eo ej ālktata ea jikin kakwōn ej maroň in kabūro jerkake nañinmej.',
+      tipLifecycle:
+        'Kīļō ņa jen jen̄ eļaņ: kaļalok Ivan ko ñan kōṇā, kajur (ea Ilo eļaņ), publish, ingest ko ñan jerkake, ak pull eo ñan bwe enaj jerak.',
+      tipTestingLab: 'E kōṇōono kajur ko ilo chat renālem mum̸a, kōṇōono baj e jerak ñan jikin kakwōn.',
+      tipVersions: 'Kōjjābaarok kōn keļa ea jikin kakwōn, kōn zip ko, koṇōono baj jeḷā jān index eo ñan kajur.',
+      tipExport: 'Enaj kōm̦m̦ane jikin kakwōn ilo zip — ko jān kōṇā ko, kōṇōono ko, ko jān metadata.',
+      tipUnpublish: 'Enaj kōṇōono jikin kakwōn eo likūbu ñan kajur eo ñan kōṇā jen jen̄.',
+      tipReingest: 'E jerkake bwe enaj kōṇā jen kajur ko jān likūbu; kajur ko jān kōṇōono kōṇa iien.',
+      laneTip: {
+        draft:
+          'Jikin kakwōn ko bar ko ej bwir ilo jen̄ eo ej jeḷā, eļaņ ej bōd kōṇā ko ilo konsepti ko. Kōjjābaarok e kōṇōono alhaloo ko (0–100), kōn konsepti ko, ko jān bar ko. Jen̄ eo ej kōṇā, e nañinmej ñan kajur.',
+        in_review: 'Ilo jibwe: kōṇā jen kōjparok kajur, kōṇōono jen̄ ko. Kajur eļaņ, iien eļaņ jān Ilo.',
+        published: 'Ej kōṇā jen̄ ko, zip eo kōnā: bwe enaj kōṇo̦k ņa kōṇā jen̄ ko kōn kōṇōono.',
+        ingested:
+          'Ej kōṇā jen jerkake ko ilo chat: baj in baṇ kajur ko jerak, ānelikkuṇ kajur ko jān ejerak. Eļaņ jerkake — kōṇōono ejerak.',
+        retracted: 'Ej baṇ ilo kajjen, jerak ko ij ab-eñe: ānelikkuṇ ijo jerak, bar ko eļaņ eṇṇe. Ej baṇ iien ilo baṇ.'
+      },
       health: {
         ariaNone: 'Ejjel̦o̦k metrik',
         aria: 'Menin: {pct} percent, {n} concept'
@@ -2866,6 +2938,7 @@ export default {
         embedHint:
           'Topic kiling etale ani a improvement: kumaa fix, a type ani Knowledge-Hierarchy label set, topic kafu wala fiti. I fixu ninyu bee, assistantoo na u cite koto.',
         noRepo: 'Repository ti je saaying — Entry murung ka kura dada wala kili ceng folo.',
+        unsavedTags: 'I tagow ma sauwali — fo «Tagow sau» ka taa binkanni je.',
         title: 'Etale un ko',
         hint: 'Kajojo un ej juon m̦ōttan dik in jel̦āl̦o̦kjen̦ me kwomaron̦ kōjerbale. Jeje āt im melele eo.',
         placeholder: 'Wōjke in ri-karōk + ri-jeje enaj itok ilo Bwebwenato 3-8.'
@@ -2892,7 +2965,7 @@ export default {
         state: 'Lifecycle state',
         labelsSet: 'set per topic in Curate',
         browserHint:
-          'Hand-off kaben etoo labang: fayilu bee juu kono, a markdown ani a labelu — assistantoo cite cogo min la o waa.',
+          'Hand-off kaben etoo labang — jiney suulu dəgə: fayilu bee juu kono, a markdown ani a labelu — assistantoo cite cogo min la o waa. Reviewoo ka findo bee — frontmatter, body kunnadiya, pii flagu — editoroo kona.',
         noRepo: 'Repository ti je saaying — repository kelen na, fayil reviewoo jang na wuli.',
         ritualOutside:
           'Review ritual ej run editor im Studio dashboard la, button tok ba mis tok — noon ilo ni. Komałoktok editor in nan kōnono.',
@@ -3063,6 +3136,17 @@ export default {
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',
       indexFailed: 'Re-index filita — page dada wala a farra.',
+      dedup: {
+        title: 'Šiŋmaa zeera bôyeyan',
+        tip: 'Zeero tanaofanana (boru tanaofanana) šiŋmaa ga tee ka bôye — hanse kulu ra zeero foo ga tee. Zeero kaŋ ga nda šiŋmaa (boru kaŋ ga nda šiŋmaa) šiŋmaa ga bôyeyan — hanfuna kulu ka füllaneyan ka bôye yeeti.',
+        scan: 'Konsepti zeera šiŋ',
+        scanning: 'Ga šiŋ…',
+        bulkAction: 'Zeera izni {n} bôye — hanse tanaofanana kulu ra zeero foo ga tee',
+        bulkConfirm: 'Afû — izni {n} bôye',
+        nearSummary:
+          'Hanse zeero kaŋ ga nda šiŋmaa: {groups} — fondaa ga hirey nda šiŋmaa; zeero kaŋ ga nda šiŋmaa šiŋmaa ga bôyeyan.',
+        done: 'Zeera izni {n} bôyeyan.'
+      },
       indexFailedRemedy: 'Pageoo editor kono yeeli ka mara (mara re-index ke), wala repository source kono farra.',
       severity: {
         blocker: 'Blocking',
@@ -3293,7 +3377,212 @@ export default {
         keyword: 'Keyword'
       }
     },
+    labGuide: {
+      title: 'Kōṃṃane an Testing Lab ewōr',
+      intro:
+        'Testing Lab ewōr an kōṃṃan ṃōñā kōjparmen ij lañōḷ ikijen kajjinjōk: kilōj juon principal, aōḷōñ_routing suite, kōmman jipañ, ṇabulhead ak ṇabul tag, im kōṃṃan baamle. Kapitel kōn kōṃṃan ṇa kōk kōṃṃan kōjjon ke kōjparman, kōṃṃan ṇa kōjmanit, im kōṃṃan kōjjoḷōk ilo juon aō ṇa result.',
+      close: 'Kōṃṃan kōjparman',
+      more: 'Kōṃṃan kōjjoḷōk: Testing Lab',
+      labels: {
+        do: 'Ṃōñā ṇa kōṃṃan',
+        dont: 'Kōj ṇa ṃōñā',
+        expect: 'Ṇa kōṃṃan'
+      },
+      chapters: {
+        workflow: {
+          title: 'Kōjparman kōn an kōṃṃan ṇa kōjjon',
+          intro:
+            'Testing Lab kajjinjōk kōjparmen: kilōj, aōḷōñ, kōmman, ṇabul, ṃōñā — kin ṇa korpus juon ingestion im kin ṇa deployment ṇa itukot.',
+          d1: 'Kilōj an evaluation context (Contexts tab) loe oktak ṇa kōjparman an result ṇa kōjparman ṇa scope an juon principal.',
+          d2: 'Aōḷōñ head suite ṃoktaoko tag ak head kōṃṃan ṇa ṃōñā, im kōmman jipañ an verdict fields — kōṃṃan pass rate kein.',
+          d3: 'Ṇabul juon ṃōñā ilo wa ke juon — tag, thresholds ak context — kōjparman juon verdict kōṃṃan juon jipañ.',
+          d4: 'Aōḷōñ SAME suite baamle ṃōñā kōjparman ṇa kōjparman; run history ṇa kōjparman kōṃṃan ṃōñā.',
+          x1: 'Kōj ṇa kōjparman runs kein kōn contexts kōttar — cross-context run ṇa kōjparman ak ṇa experiment.',
+          x2: 'Kōj ṇa kōmman pass rate nāṇnij universe im pairing statement an.',
+          x3: 'Kōj ṇa ṇabul kōn corpus column — āne probe ingested corpus, ṇa routing heads.',
+          expect:
+            'Suite kōjjabōk aōḷōñ ilo seconds ak minutes; progress bar ṇa kōjjoḷōk questions ṇa ṃōñā. Rerun kōṃṃan config kōjjabōk ṃōñā bit-stable.'
+        },
+        context: {
+          title: 'Evaluation contexts — principal kōṃṃan ṇa frozen',
+          intro:
+            'Evaluation context ewōr principal frozen: snapshot kōṃṃan ṇa memberships im scopes, resolved juon wa im ṇa kōj kōṃṃan resolve baamle.',
+          d1: 'Ṃōñā context ilo Contexts tab kōn scopes im group references; preview ṇa kōṃṃan kajjinjōk an freeze.',
+          d2: 'Kilōj suite ak context an kōṃṃan measure — binding ṇa kōjparman principal an run.',
+          d3: 'Refresh context repos kōṃṃan publish, retract ak republish; frozen graph names kōṃṃan stale im carrier kōjparman refused.',
+          d4: 'Superadmin ṇa kilōj PRE-INGESTION context (declared repos, zero batches) im ṇabul heads kin ṇa korpus juon.',
+          x1: 'Kōj ṇa expect context follow live membership changes — frozen; refresh deliberate.',
+          x2: 'Kōj ṇa lift cross-context block casual — experiment recorded ṇa comparable.',
+          x3: 'Kōj ṇa bind suite context caller ṇa kōj traverse repos.',
+          expect: 'Runs comparable loe measured set im head versions match — verdict fields ṇa.'
+        },
+        pairing: {
+          title: 'Pairing tiers im comparability',
+          intro:
+            'Run juon juon ṇa kōjparman suite measure kōṃṃan minted: pairing tier ok, unbound, experiment ak blocked.',
+          d1: 'Kōmman verdict fields an kōjparman: comparable yes/no, pairing reasons, skipped rows im pool coverage.',
+          d2: 'Ṇa "not comparable" measurement kōttar — carrier grew, pool shrank, serving set ak head vectors drifted.',
+          d3: 'Skipped rows ṇa reason im counted — run kōṃṃan skips ṇa kōj kōṃṃan comparable kōn run kōṃṃan skips.',
+          d4: 'Refusal (blocked) kōṃṃan run: carrier empty, pool evaporated below floor, subject repo ṇa kōj.',
+          x1: 'Kōj ṇa average comparable runs kōṃṃan not comparable.',
+          x2: '"Boundary: not measured" ṇa kōj "boundary held" — null ṇa never measured.',
+          x3: 'Kōj ṇa refresh context mid-comparison; refresh moves measurement.',
+          expect: 'Comparable run numbers ṇa comparable with other comparable runs same suite — nothing else.'
+        },
+        ragas: {
+          title: 'RAGAS benchmark an kōṃṃan data',
+          intro:
+            'RAGAS benchmark ṇa kōjparman SERVED system kōn INGESTED content — answers, retrieval im judge ṇa kōjparman score.',
+          d1: 'Ingest im drain kōjparman; benchmark kōn empty corpus ṇa kōj ṇa kōṃṃan numbers.',
+          d2: 'Deployment fresh juon, question juon juon ṇa pool_evaporated im remedy — skip kōṃṃan failure.',
+          d3: 'Generate questions kōn carrier repos; questions kōn repos kōttar carrier ṇa skipped.',
+          d4: 'Kōmman coverage fraction kōn mean juon juon — 0.87 kōn 55 kōn 100 ṇa kōttar number.',
+          x1: 'Kōj ṇa run benchmarks corpus still draining.',
+          x2: 'Kōj ṇa compare RAGAS runs serving configs ṇa flag change.',
+          x3: 'Kōj ṇa treat abstention zero — never judged.',
+          expect: 'Routing suite ṇa kōj corpus im runs today; benchmark meaningful kin content lands.'
+        },
+        superadmin: {
+          title: 'Superadmin-only powers',
+          intro: 'Ṃōñā powers ṇa superadmin — tools-admin realm role ak okf:*:*:admin wildcard — ṇa kōj repo admin.',
+          d1: 'Ṃōñā im refresh evaluation contexts kōn principal juon juon; catalogue deployment-wide.',
+          d2: 'Kilōj contexts repos kōṃṃan ingested content (pre-ingestion head tuning).',
+          d3: 'Record cross-context experiment deliberate (allow + reason) loe cross-context run ṇa kōṃṃan.',
+          d4: undefined,
+          d5: 'Kɛ su superadmin akawntu wɔ: tools-admin realm din ma karamu so, kɛ o kɔ eval-tuning-admins dɔwusu mu — dɔwusu mɛndinyɛ, kosɛe nsɛm a ɔgyina ma wɔn yɛ dɔwusu.',
+          x1: 'Kōj ṇa repo admins ṇa kōmman Contexts tab — context ṇa name ANY repo.',
+          x2: 'Kōj ṇa record experiments casual — results ṇa comparable.',
+          x3: 'Kōj ṇa widen context principal an.',
+          x4: 'Nsusu den sɛ wo tools-admin din bɛkɔ nsɛm mu — dɔwusu a wɔagyina nea so na wɔgye; obi din din ntumi nhun nsɛm a woregyina no mu.',
+          expect: 'Superadmin powers deployment-wide; kōttar repo-scoped.'
+        },
+        rerun: {
+          title: 'Ṇa ṇa rerun kōjparman comparable',
+          intro: 'Comparability ṇa kōṃṃan changed: verdict fields ṇa drift, im changes kōṃṃan REQUIRE rerun.',
+          d1: 'Rerun kin rebuild head — old runs ṇa old vector.',
+          d2: 'Rerun kin tag changes — forbidden tags veto juon wa.',
+          d3: 'Rerun kin threshold ak route-knob changes — run ṇa knobs an.',
+          d4: 'Rerun same suite ṇa comparison; tripwire ṇa same-suite positive drop.',
+          x1: 'Kōj ṇa trust pass rate measured kin change.',
+          x2: 'Kōj ṇa mix suites comparison — same suite, same context.',
+          x3: 'Kōj ṇa forget corpus probe verdicts per-ingest — re-probe kin re-ingest.',
+          expect: 'Rerun same config bit-stable; verdict ṇa kōttar ṇa real change.'
+        }
+      }
+    },
     testingLab: {
+      guide: {
+        open: 'Kōṃṃan an Testing Lab ewōr'
+      },
+      tips: {
+        explainSuggest:
+          'Bisa mfoni sɛdeɛ nsɛmmisa yi di head so ne nkyekyɛm a wɔatwa mu a wobɛtwa mu — na wɔasiw so ne wɔɔdwera a ɛbɛtumi asɛe dɔteɛpoɔ ankasa asɛm da.',
+        rebuildRerunTest:
+          'Sɛ wɔsan sisi head pɛnkorɔ na wɔsan di nsɛmmisa koro no so dwuma akyi — nsɛm no bɛkyerɛ nkyekyɛm a wɔsua. Suite nkɔmmɔdateɛ nka ho hwee — yɛn nkɔmmɔ baako nko ara na ɛsan ba.',
+        tripwireRevert:
+          'Kɔkɔbɔ bɔɔ wɔwɔ: sɛ wɔsan di suite koro no so dwuma a, ebia wɔagu nsɛm pa. Ɛbue frontmatter nsisi ho nkyerɛwee ma wɔasan fa nkyekyɛm a ɛtwaam no bra.',
+        flipPositive:
+          'Nkyekyɛm ankasa de ma saa nsɛmmisa yi so — wobɛdane no ma ɛyɛ pa, ma suite ne nokorɛ. Wɔde bɛyɛ wɔ wɔsan sisi mu daakye.',
+        manualQuery: 'Kyerɛw wo ankasa nsɛmmisa hɔ, paw nea ɛkyerɛ ne ho, na fa kɔ suite mu.',
+        contextPicker:
+          'Names evaluation context (frozen principal) next suite minted for. Suite minted for context measured over that principal scope — never whole deployment. Empty = open context.',
+        runTest:
+          'Question juon ṇa kōṃṃan head juon juon deployment: head scores, gate verdict (Floor / Forbidden tags / Margin) im ṇa win. Ṇa kōṃṃan check juon routing decision kin suite ṇa run.',
+        suiteName: 'Optional display name ṇa suite ṇa generate. Suite key ṇa identity; name ṇa Saved-suites table.',
+        exportSuite:
+          'Ṇa download suite kōṃṃan workbook — positives blank class, negatives im class, expected repo im reason.',
+        importSuite:
+          'Ṇa load workbook juon kōṃṃan NEW suite. Rows blank class ṇa positives; classified rows ṇa negative probes. Import ṇa unbound — runs diagnostic kōṃṃan bind.',
+        downloadTemplate:
+          'Ṇa download template Excel fill-in — Read me sheet ṇa explain columns im class vocabulary im example row.',
+        runSuite:
+          'Ṇa score every suite question kōṃṃan competing heads. Verdict fields (comparability, skips, pool coverage) ṇa run record — kōmman pass rate. Rebuild head ak tag changes ṇa kōṃṃan previous comparisons; rerun kin change juon juon.',
+        counts:
+          'Ṇa questions LLM writes per class: should-route positives, confusable negatives, random negatives, meta noise im near-miss negatives. Bigger counts ṇa kōṃṃan LLM calls im time.',
+        manualKind:
+          'Question ṇa kōṃṃan: positive = ṇa route here; negative classes = ṇa (near-miss, confusable, off-domain, meta).',
+        addQuery: 'Adds question ak current suite permanent row. Runs kin suite ṇa kōṃṃan.',
+        explainFailures:
+          'ONE model call per failing row last run: proposes forbidden tags fix failures, guardrail screened. Available loe run failing negatives ak positives.',
+        advisor:
+          'Comprehensive advisor simulates proposed tag changes ṇa recent runs BEFORE recommend — predicted pass-rate effect. Apply = rebuild + run.',
+        revert:
+          'Restores frontmatter snapshot saved timestamp, ṇa offers Rebuild & re-run. Cycle undo — save ṇa snapshot server-side.',
+        addAll:
+          'Adds guardrail-approved suggested tags forbidden list one save. Rejected proposals visible below reason.',
+        rivalApply: 'Click baako de tag a wɔagyae no kɔ sani repo list so.',
+        rebuildRerun:
+          'Rebuilds head stored tags (embed call per tag field) im re-runs same query. Fix loop last click — verdict reflects new tags.',
+        rebuildRerunSuite:
+          'Rebuilds head im re-runs WHOLE suite — pass rate reflects tag changes. WARNING: previous comparisons invalidated — history keeps both.',
+        advisorApply:
+          'Applies selected tag changes ONE frontmatter save, rebuilds head, re-runs suite — advisor cycle one click.',
+        load: 'Pulls saved suite full rows current suite. Head suite loads here; RAGAS suite Benchmarks tab.'
+      },
+      outcome: {
+        reasonLabel: 'Ṇa kōṃṃan',
+        actionLabel: 'Next action ṇa kōjparman',
+        PAIRING_BLOCKED: {
+          reason: 'Run ṇa refused: suite im carrier ṇa kōṃṃan — repo under test ṇa kōj carrier, ak pool ṇa kōj.',
+          action: 'Refresh evaluation context (Contexts tab), ak re-mint suite kōn carrier eṇṇō.'
+        },
+        CROSS_CONTEXT_BLOCKED: {
+          reason: 'Suite ṇa minted kōn evaluation context kōttar run ṇa measure.',
+          action: 'Run suite kōn context minted; superadmin ṇa record deliberate experiment.'
+        },
+        EVAL_CONTEXT_STALE: {
+          reason:
+            'Evaluation context frozen serving graph names ṇa kōj current — repo republish ak retract kin snapshot.',
+          action: 'Refresh evaluation context (Contexts tab → Refresh), im rerun. Publish ṇa kōṃṃan eṇṇō.'
+        },
+        CARRIER_NOT_TRAVERSABLE: {
+          reason: 'Caller ṇa kōj traverse serving repos ṇa context names — run ṇa measure nothing caller ṇa kōj read.',
+          action: 'Kilōj suite context caller ṇa traverse repos, ak run kōṃṃan context.'
+        },
+        EMPTY_CARRIER: {
+          reason: 'Evaluation context ṇa resolve serving repos — ṇa kōj serve.',
+          action: 'Neha context repo published im drained, im rerun.'
+        },
+        NO_GRAPH: {
+          reason: 'Selected repos ṇa kōj ingested graphs.',
+          action: 'Publish, wait drain, im rerun.'
+        },
+        POOL_EVAPORATED: {
+          reason: 'Ṇa kōṃṃan measured: corpus ṇa kōj fika — repos suite ṇa kōj ingested content (pool_evaporated).',
+          action:
+            'Expected kin ingest. Routing suite (Sets tab) ṇa kōj corpus im ṇa run; RAGAS benchmark ṇa available kin content ingest — ingest, drain, rerun.'
+        },
+        NOTHING_MEASURED: {
+          reason: 'Ṇa questions measured — juon juon skipped repo ṇa kōj carrier.',
+          action: 'Refresh ak widen evaluation context, im rerun.'
+        },
+        REPO_NOT_INGESTED: {
+          reason: 'Corpus probe ṇa kōj INGESTED corpus, repo ṇa kōj.',
+          action: 'Ingest repo kōjparman; head verdicts ṇa kōṃṃan.'
+        },
+        SUITE_RUN_FAILED: {
+          reason: 'Suite run ṇa failed.',
+          action: 'Kōmman service logs ṇa cause, im rerun suite.'
+        },
+        RUN_FAILED: {
+          reason: 'Benchmark run ṇa failed.',
+          action: 'Kōmman service logs ṇa cause, im rerun benchmark.'
+        }
+      },
+      verdict: {
+        comparable: 'measurement comparable',
+        notComparable: 'ṆA comparable',
+        skipped: 'skipped: {n}',
+        poolCoverage: 'pool coverage: {pct}%'
+      },
+      pairing: {
+        unbound_suite: 'suite unbound — minted kin contexts (diagnostic)',
+        cross_context: 'run cross-context',
+        carrier_grew: 'carrier grew — repos suite ṇa kōj kōmman',
+        pool_not_in_carrier: 'pool suite ṇa kōj carrier',
+        repo_set_drift: 'serving set drifted kin suite minted',
+        head_version_drift: 'head vectors moved kin suite minted'
+      },
       title: 'Testing Lab',
       cta: 'Testing Lab',
       badge: {
@@ -3307,9 +3596,28 @@ export default {
         test: 'Test',
         suites: 'Suites & analytics',
         ragas: 'RAGAS Benchmarks',
+        steal: 'Suwoo matrix',
         contexts: 'Evaluation contexts'
       },
       contexts: {
+        superadminRule:
+          'Wo ankasa tools-admin din nkɔ nsɛm mu — nsɛm bɛgye din sɛ superadmin sɛɛ dɔwusu a wɔagyina nea so ɛso (eval-tuning-admins). Wɔn a wɔagyina wɔn mu na wɔgye.',
+        docsLink: 'Superadmin akawntu — nwoma a ɛkɔm fia',
+        tipCatalogue:
+          'Nkyerɛaseɛ biara ne obi a wɔagye no ato hɔ: akuo a ɔwɔ, deɛ wɔn mu nyinaa bɛdu, ne din ne seti hash a ɛkyerɛ nea ɔbuee pɛpɛɛpɛ. Refresh san bue (din kɔ so), Edit fa no kɔ kyerɛwfoɔ hɔ, Delete yɛ tiawa berɛ a suite bi aka ne ho.',
+        tipName:
+          'Din a yɛbɛda obi no so, sɛ ministry-a readers. ƐNYƐ Keycloak obi — obiara ntumi nkɔ mu ne din; ɛkyerɛ nkoɔ sɛ bea a wɔagye no ato hɔ wɔ nsɛm a ɛdi mu no mu.',
+        tipMembership:
+          'Paw akuo bi firi realm mu: nsɛm bɛyɛ obi a onni nokorɛ dua a ɔwɔ no, na akuo tumi nyinaa ne deɛ ɔbuee. Sɛ obiara nni hɔ a, ɛbuee sɛ wɔde amansan nyinaa bɛgye.',
+        tipPreview:
+          'Ɔbuee wɔn nyinaa seisei ara, ɛnsisi hɔ: dɔteɛpoɔ bɛn na wɔatu fo bɛdu, ne akuo a wɔantumiankenkan. Biara nsisi hɔ.',
+        tipCreate:
+          'Sɔftwee bue akuo no pɛnkorɔ, gyina ne nyansapee na ɔma din baako, na wɔahwɛ so. Berɛ a woresesa mu yi no kyerɛw nea wɔsesaa na ɔsan bue — din kɔ so.',
+        titleRefresh: 'Ɔsan bue akuo seisei ara; din kɔ so.',
+        titleEdit: 'Ɔfa nsɛm yi kɔ kyerɛwfoɔ hɔ.',
+        titleDelete: 'Ɔtwa nsɛm yi — yɛ tiawa berɛ a suite bi aka ne ho.',
+        titleRemoveMembership: 'Ɔtwa akuo yi firi nsɛm yi mu.',
+        titleCancelEdit: 'Ɔtwa sesa na ɔsan fa kyerɛwfoɔ bra.',
         catalogue: 'Evaluation contexts',
         catalogueHint:
           'Kontext ye moodo min nye dina: gulu uwanama kɔlɔ, a tarandi kilin ko saaying, a be kɛ kanden ye. Kontextoo la suite minted, a test kontextoo la — wili deploymentoo ti bɛɛ.',
@@ -3442,6 +3750,9 @@ export default {
       suites: {
         loading: 'Loading the suite…',
         generate: 'Generate test suite',
+        exportSuite: 'Export suite (.xlsx)',
+        importSuite: 'Import suite (.xlsx)',
+        downloadTemplate: 'Download template',
         generateTip:
           'LLMoo bɛ querylu sili batch 30 class kili la — askoo min ba (100+), a bɛ kɛ miniti fuu. Suiteoo na jang ani Saved suites kono landing ni a benta.',
         generating: 'A bɛ generate batch la — asku baalu bɛ kɛ miniti fuu…',
@@ -3499,6 +3810,12 @@ export default {
         addAll: 'Add all',
         rebuildRerun: 'Head rebuild & suite run tugung',
         positiveFailuresTitle: 'Mun na positivelu pasa ke kura',
+        classification:
+          'Positive a si: {steal} nya wɔ sani, {veto} wo hyeɛ no too, {margin} margin kun, {nowin} obi nkyea.',
+        pairAdviceTitle: 'Positive a wɔnya — wɔ hyehyɛ sɛ wobetu',
+        pairRecovers: 'Sɛ wobesa pillar yi a, {n} firi {m} positive a asa bɛba',
+        sharpeningTitle: 'Sharp bio — claim tags ne nsɛmfua a ɛfa repo yi ho',
+        sharpeningRejected: 'Wotuu mu — asɛmfua no nnyae positive a ɛwɔ repo yi mu, na ɛnsoro sani.',
         positiveFailures:
           'Positive testu {n} nying run kono suppress benta — forbidden tagolu bɛ repository scope diming baa.',
         vetoedBy: 'Vetoed by',
@@ -3508,6 +3825,20 @@ export default {
         tripwire: 'Nying cycle bɛ positive testu {n} jaŋ — tag kafuta bɛ o-suppress ke. A fitindi?',
         tripwireRevert: 'View revert options',
         staleSnapshot: 'Tagolu yailamata suite generate koto — forbidden row kura lafiya a regenerate.',
+        ledger: {
+          title: 'Deftere baydi',
+          tip: 'Kala baydi frontmatter aadaade winndaama e ɗuum e sabaabu mum. Yaltingo TSV machinedon yahata e endpoint repo; firooto ina remi e panel dow.',
+          empty: 'Alaa baydi frontmatter winndaaka goo.',
+          loadError: 'I tolli foŋ nde maŋ ɓey jiiri ɗum.',
+          col: {
+            when: 'Nde',
+            field: 'Fannu',
+            action: 'Baawre',
+            change: 'Baylagol',
+            run: 'Run',
+            rationale: 'Sabaabu'
+          }
+        },
         revertTitle: 'Revert tags',
         revertForbiddenCount: '{n} forbidden tags',
         revertAction: 'Revert',
@@ -3624,7 +3955,66 @@ export default {
         dedupPrune: 'Ga baa konsepti zeera'
       }
     },
+    stealMatrix: {
+      title: 'Suwoo matrix',
+      subtitle: 'Joo le repositoryoo positive query lu fonŋo, aŋ margin diyaa ka jamar.',
+      col: {
+        rival: 'Fonŋo rival',
+        stolen: 'Suwota',
+        margin: 'Margin diyaa',
+        carrier: 'Carrier',
+        lastRun: 'Run kotoo'
+      },
+      inCarrier: 'carrier kono',
+      outCarrier: 'carrier kata',
+      noThieves: 'Run kotoo kono, rival fonŋota tee positive query repositoryoo fonŋo.',
+      noRun: 'Run suite diŋ — matrix be run results lu la.',
+      totalLine: 'Positive query lu damuta: {n} · rival lu: {m} · carrier: {c}',
+      refresh: 'Refresh',
+      drawer: {
+        title: 'Suwoo: {rival} ye',
+        queries: 'Suwoo query lu ({n})',
+        victimScope: 'Repositoryoo scope',
+        rivalScope: '{rival} scope',
+        scopeError: 'Rival scope te jibiya — try again.',
+        restricted: 'Rival teŋ i yeŋ la — a scope te jibiya.'
+      },
+      tips: {
+        matrix:
+          'Laa kono baa baa suŋo rival repositoryoo — a fonŋota positive query lu repositoryoo fonŋo, run kotoo kono. Laaŋ boŋ diŋ: suwoo query lu aŋ scope bee jibiya. Rival suŋo carrier kata a teŋ laŋa — access yaaba diŋ.',
+        margin:
+          'Margin diyaa le rival fonŋota repositoryoo fonŋo suwoo query kono. Margin zero kata ye — router query embedding noise kono fonŋo.'
+      }
+    },
     ragas: {
+      template: {
+        download: 'Download template'
+      },
+      tips: {
+        tipGenerate:
+          'Mfoni kyerɛw nsɛmmisa a ɛfiri dɔteɛpoɔ yi nsɛm mu — wobɛgye wɔn ato hɔ wɔ carrier dɔteɛpoɔ so, na wɔde nsusu nea wɔatwa mu ho bɛgye. Ɛgyina mmerɛ kakra; nkɔsoɔ bɛda ase.',
+        tipCancelGenerate: 'Ɔgya sɛ wɔrebɛkyerɛw. Biara nsisi hɔ — Generate bɛhyɛ suite foforɔ ase.',
+        tipImportSuite:
+          'Ɔfa suite a wɔatwa mu firi baabi (nsɛmmisa, mmuaeɛ a wɔrehwɛ, nsɛm) ma ɛyɛ suite foforɔ wɔ ha.',
+        tipRun:
+          'Ɔdi nsɛmmisa biara a ɛwɔ suite a wɔatwa mu so dwuma wɔ sɛnso nkyerɛwee so na ɔma nsɛm so wɔ jaji mu — mmuaeɛ ne sɛnso mma ano. Wɔbɛkyerɛw run no wɔ History mu.',
+        tipExportSuite:
+          'Ɔtɔn nsɛmmisa ne wɔn a wɔakyerɛw suite mu sɛ nwoma — wɔtumi de kɔɔ nsusu bea foforɔ anaa ma wɔnhwɛ so.',
+        tipDownloadTemplate:
+          'Ṇa download template Excel fill-in kōṃṃan suite format — Read me sheet ṇa explain column juon juon (class, expected repo im reason) im example row.',
+        tipAddQuestion:
+          'Ɔde wo ankasa nsɛmmisa a ɛfa ho, ne mmuaeɛ a wɔrehwɛ ne nsɛm a wɔakyerɛw, ka ho asɛm kɔ suite mu.',
+        tipCancelRun: 'Ɔgya benchmark a ɛrekɔ so. Ɛwɔ sɛ wɔbɛkyerɛw run no sɛ wɔadi mwui — nkyerɛwee no bɛkɔ so.',
+        tipPdf:
+          'Run no wɔ akontabuo sɛ atwerɛ a wɔbɛtumi atintin: nsɛmmisa biara nsɛm, nkyekyɛm mmeaeɛ ne nokorɛ a wɔtumi toto ho.',
+        tipExportResults:
+          'Run no mmuaeɛ wɔ nsɛmmisa biara so sɛ nwoma — nkyekyɛm baako ma nsɛmmisa biara ne ne mmeaeɛ.',
+        tipExplain:
+          'Jaji bi nkɔmmɔ baako wɔ nsɛmmisa a wɔadi mwui so: ɔkyerɛ sɛn na mmuaeɛ biara di mwui ne dɛn ɛsɛ sɛ wɔsesaa wɔ suite anaa dɔteɛpoɔ mu.',
+        titleLoadRun: 'Ɔda run yi mmuaeɛ nyinaa adi.',
+        titleDeleteRun: 'Ɔtwa run yi a wɔakyerɛw no fi hɔ.',
+        titleRescoreRun: 'Ɔsan ma mmuaeɛ koro no so wɔ jaji foforɔ mu — mmuaeɛ no kɔso sɛdeɛ wɔakyerɛw no.'
+      },
       repos: {
         reason: {
           not_ingested: 'ingest ndone — a publish ka, drain bɛɛ na',

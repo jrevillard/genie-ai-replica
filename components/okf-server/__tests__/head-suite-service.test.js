@@ -30,6 +30,8 @@ jest.mock('../services/repository-service', () => ({
 jest.mock('../services/head-test-service', () => ({
   routingTest: jest.fn(),
   guardSuggestions: jest.fn(),
+  // #2333 WI-2 — the removal guardrail, mocked like its sibling
+  guardRemovals: jest.fn(),
   // #78665: runSuite prefetches the static per-row context through this
   // export — the run tests below assert on routingTest behavior, not the
   // sibling scan, so the default is an empty universe.
@@ -2309,7 +2311,13 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
 
   it('a failing worker writes status:"failed" with a STRING code and the MINT created_at, and clears the lock', async () => {
     const suite = await seedSuite({ positive: 1 });
-    repositoryService.getById.mockRejectedValue(new Error('db exploded mid-run'));
+    // the failure seam is getById — but only from its SECOND call on: the
+    // family pre-flight consumes the first (the #2332 review-round
+    // contract), and the worker's own getById call explodes the run the
+    // way it always did
+    repositoryService.getById
+      .mockResolvedValueOnce({ _key: 'me', name: 'NCD Information', version: 3, head: { version: 42 } })
+      .mockRejectedValue(new Error('db exploded mid-run'));
     const handle = runHandle();
     const savesAfterSeed = handle.save.mock.calls.length;
     const { run_key, done } = await svc.beginRunSuite('me', suite._key, {});
@@ -2591,5 +2599,1564 @@ describe('suite generator — model-id provenance (!631 policy)', () => {
     const s = await svc.generateSuite('me', {}, {});
     expect(require('axios').get).not.toHaveBeenCalled(); // the stamp needs no probe
     expect(s.payload.generator).toBe('llm:frontier/tagger-stamped');
+  });
+});
+
+// ============================================================================
+// #2303 — steal attribution, rival advice, sharpening, matrix ranking.
+//
+// The Advisor explained only over-suppression (veto counts) and margin kills;
+// the most common failure shape — a positive STOLEN by a rival repository —
+// produced no advice at all. The run's rows already carry the winner; the
+// advisor now reads it: classifies every lost positive, ranks the steal
+// pairs, mints guardrailed proposals FOR THE RIVAL, proposes additive
+// sharpening terms for SELF, and states when a dominant rival lies outside
+// the bound evaluation context's carrier.
+// ============================================================================
+// #2333 WI-2: hoisted to module scope — the #2303 describe kept these
+// local; the WI-2 legs describe shares them (one fixture vocabulary, not
+// two drifted copies).
+function stealRun(results, carrier) {
+  return {
+    _key: 'r9',
+    repo_id: 'me',
+    kind: 'run',
+    suite_key: 's1',
+    created_at: '2026-12-03T00:00:00.000Z',
+    payload: { results, carrier: carrier === undefined ? null : carrier, summary: { pass_rate: 0.4 } }
+  };
+}
+
+// The query router: the SELF run lookup (the pre-existing AQL) vs the
+// RIVAL latest-run lookup (the new marker comment).
+function routeQuery({ selfRun, rivalRuns = {} }) {
+  __mockDb.query.mockImplementation(async (aql, binds) => {
+    if (aql.includes('/* rival-latest-run */')) {
+      const doc = rivalRuns[binds && binds.rival];
+      return { all: async () => (doc ? [doc] : []) };
+    }
+    if (aql.includes('r.kind == "run"')) return { all: async () => (selfRun ? [selfRun] : []) };
+    return { all: async () => [] };
+  });
+}
+
+describe('#2303 — steal attribution, rival advice, sharpening, matrix ranking', () => {
+  const RIVAL_FM = {
+    topic: ['insurance-claims'],
+    entity: ['claims-data'],
+    scope: 'social-security',
+    forbidden: ['tax'],
+    summary: 'Insurance claims processing.',
+    keyword: ['claims']
+  };
+  const SELF_FM = FM;
+
+  beforeEach(() => {
+    frontmatterService.readFrontmatterFromRepoDoc.mockImplementation((id) => (id === 'rival' ? RIVAL_FM : SELF_FM));
+    frontmatterService.vllmChatCompletions.mockReset();
+    frontmatterService.teiEmbed.mockReset();
+    headTestService.guardSuggestions.mockReset();
+    repositoryService.getById.mockReset();
+  });
+
+  it('classifies every lost positive: steal / veto-kill / margin-kill / no-winner, counted before advice', async () => {
+    routeQuery({
+      selfRun: stealRun(
+        [
+          // stolen by a rival (winner set, self did not win)
+          { query: 's1', kind: 'positive', head_claimed: false, winner: 'rival', winner_name: 'Rival' },
+          { query: 's2', kind: 'positive', head_claimed: false, winner: 'rival', winner_name: 'Rival' },
+          // vetoed by the repo's own forbidden tag
+          { query: 'v1', kind: 'positive', head_claimed: false, tag_veto: 'lung-cancer' },
+          // margin-killed: the gate rejected, nobody won
+          { query: 'm1', kind: 'positive', head_claimed: false },
+          // no-winner: nobody claimed and nobody won the rank
+          { query: 'n1', kind: 'positive', head_claimed: null },
+          // passing positive
+          { query: 'ok1', kind: 'positive', head_claimed: true, under_test_wins_head: true }
+        ],
+        { repo_ids: ['me'] }
+      )
+    });
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    expect(out.failure_classification).toEqual({
+      steal: 2,
+      veto_kill: 1,
+      margin_kill: 1,
+      no_winner: 1
+    });
+    // margin_killed is the TRUE margin-kill count — a stolen positive is not
+    // a margin kill (it used to be counted there, hiding the steals)
+    expect(out.positive_failures).toMatchObject({ count: 5, margin_killed: 1, veto_counts: { 'lung-cancer': 1 } });
+    // no in-carrier rival → classification only; no model leg ran
+    expect(frontmatterService.vllmChatCompletions).not.toHaveBeenCalled();
+    expect(headTestService.guardSuggestions).not.toHaveBeenCalled();
+  });
+
+  it('ranks the steal pairs by count, names the rival, lists the queries, flags the carrier', async () => {
+    routeQuery({
+      selfRun: stealRun(
+        [
+          { query: 's1', kind: 'positive', head_claimed: false, winner: 'rival', winner_name: 'Rival' },
+          { query: 's2', kind: 'positive', head_claimed: false, winner: 'rival', winner_name: 'Rival' },
+          { query: 's3', kind: 'positive', head_claimed: false, winner: 'other' }
+        ],
+        { repo_ids: ['me'] }
+      )
+    });
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    expect(out.pair_advice).toEqual([
+      {
+        by_repo: 'rival',
+        by_name: 'Rival',
+        count: 2,
+        recoverable: 2,
+        in_carrier: false,
+        queries: ['s1', 's2'],
+        note: 'rival lies outside the bound carrier — it cannot be tuned from here'
+      },
+      {
+        by_repo: 'other',
+        by_name: null,
+        count: 1,
+        recoverable: 1,
+        in_carrier: false,
+        queries: ['s3'],
+        note: 'rival lies outside the bound carrier — it cannot be tuned from here'
+      }
+    ]);
+  });
+
+  it('a dominant rival outside the bound carrier is STATED — no proposals are minted for it', async () => {
+    routeQuery({
+      selfRun: stealRun(
+        [{ query: 's1', kind: 'positive', head_claimed: false, winner: 'outsider', winner_name: 'Outsider' }],
+        { repo_ids: ['me', 'rival'] }
+      )
+    });
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    expect(out.pair_advice[0]).toMatchObject({ by_repo: 'outsider', in_carrier: false });
+    expect(out.pair_advice[0].note).toMatch(/carrier/i);
+    expect(out.pair_advice[0].proposed_tags).toBeUndefined();
+    // the whole advisor stayed read-only: no model call for an out-of-carrier rival
+    expect(frontmatterService.vllmChatCompletions).not.toHaveBeenCalled();
+    expect(headTestService.guardSuggestions).not.toHaveBeenCalled();
+    expect(out.sharpening).toBeNull();
+  });
+
+  it('mints the dominant pair\u2019s proposals FOR THE RIVAL, guardrailed against the rival\u2019s own positives', async () => {
+    const selfRun = stealRun(
+      [
+        { query: 's1', kind: 'positive', head_claimed: false, winner: 'rival', winner_name: 'Rival' },
+        { query: 's2', kind: 'positive', head_claimed: false, winner: 'rival', winner_name: 'Rival' },
+        { query: 's3', kind: 'positive', head_claimed: false, winner: 'rival', winner_name: 'Rival' },
+        { query: 'ok1', kind: 'positive', head_claimed: true, under_test_wins_head: true }
+      ],
+      { repo_ids: ['me', 'rival'] }
+    );
+    routeQuery({
+      selfRun,
+      rivalRuns: {
+        rival: {
+          _key: 'rr1',
+          repo_id: 'rival',
+          kind: 'run',
+          payload: {
+            results: [
+              { query: 'rp1', kind: 'positive' },
+              { query: 'rp2', kind: 'positive' }
+            ]
+          }
+        }
+      }
+    });
+    frontmatterService.vllmChatCompletions
+      .mockResolvedValueOnce(
+        llmResponse({ tags: ['VAT Forms', 'Claims Processing'], notes: 'excludes the insurance subject' })
+      )
+      // #2333 WI-2: the two new legs answer between the additions stub and
+      // the sharpening stub — a no-op removal set and a no-op scope keep
+      // this test's #2303 assertions untouched
+      .mockResolvedValueOnce(llmResponse({ removals: [], notes: '' }))
+      .mockResolvedValueOnce(llmResponse({ scope: '', notes: '' }))
+      .mockResolvedValueOnce(
+        llmResponse({ claim_tags: ['claims-processing'], head_terms: ['settlement workflow'], notes: '' })
+      );
+    headTestService.guardSuggestions.mockImplementation((repoId) =>
+      repoId === 'rival'
+        ? {
+            accepted: ['vat-forms'],
+            rejected: [{ tag: 'claims-processing', reason: "too close to the repository's own subject" }]
+          }
+        : { accepted: ['settlement-workflow'], rejected: [] }
+    );
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    // the rival leg: the prompt is written for THE RIVAL (its scope, the stolen queries)
+    expect(frontmatterService.vllmChatCompletions).toHaveBeenCalledTimes(4); // additions + removals + scope + sharpening (#2333 WI-2)
+    const [rivalMessages] = frontmatterService.vllmChatCompletions.mock.calls[0];
+    expect(rivalMessages[0].content).toContain('insurance-claims');
+    expect(rivalMessages[0].content).toContain('Rival');
+    expect(rivalMessages[0].content).toContain('s1');
+    expect(rivalMessages[0].content).toContain('s3');
+    // the rival's guardrail sim ran against the RIVAL's own positive tests
+    expect(headTestService.guardSuggestions).toHaveBeenCalledWith('rival', ['vat-forms', 'claims-processing'], {
+      positiveQueries: ['rp1', 'rp2']
+    });
+    expect(out.pair_advice[0]).toMatchObject({
+      by_repo: 'rival',
+      by_name: 'Rival',
+      count: 3,
+      recoverable: 3,
+      in_carrier: true,
+      proposed_tags: ['vat-forms'],
+      source: 'llm'
+    });
+    expect(out.pair_advice[0].rejected).toEqual([
+      { tag: 'claims-processing', reason: "too close to the repository's own subject" }
+    ]);
+    // the sharpening leg: additive terms for SELF, guardrailed against self's positives
+    expect(headTestService.guardSuggestions).toHaveBeenCalledWith('me', ['claims-processing', 'settlement-workflow'], {
+      positiveQueries: ['s1', 's2', 's3', 'ok1']
+    });
+    // 'settlement-workflow' is the kebab of the HEAD TERM — the channel
+    // survives the combined guard call
+    expect(out.sharpening).toMatchObject({ claim_tags: [], head_terms: ['settlement-workflow'] });
+    // persisted for the audit trail
+    const explain = Object.values(__mockDb._stores.okf_head_test_runs).find((d) => d.kind === 'explain');
+    expect(explain.payload.pair_advice[0].proposed_tags).toEqual(['vat-forms']);
+    expect(explain.payload.sharpening).toMatchObject({ head_terms: ['settlement-workflow'] });
+  });
+
+  it('a fully-screened rival proposal set lands as rejected — a poisoned chip never forms (rival side)', async () => {
+    routeQuery({
+      selfRun: stealRun(
+        [{ query: 's1', kind: 'positive', head_claimed: false, winner: 'rival', winner_name: 'Rival' }],
+        { repo_ids: ['me', 'rival'] }
+      ),
+      rivalRuns: { rival: { _key: 'rr1', repo_id: 'rival', kind: 'run', payload: { results: [] } } }
+    });
+    frontmatterService.vllmChatCompletions
+      .mockResolvedValueOnce(llmResponse({ tags: ['Claims Processing'], notes: '' }))
+      .mockResolvedValue(llmResponse({ removals: [], notes: '' }))
+      .mockResolvedValue(llmResponse({ scope: '', notes: '' }))
+      .mockResolvedValue(llmResponse({ claim_tags: [], head_terms: [], notes: '' }));
+    headTestService.guardSuggestions.mockImplementation((repoId) =>
+      repoId === 'rival'
+        ? { accepted: [], rejected: [{ tag: 'claims-processing', reason: 'would suppress 1 positive test' }] }
+        : { accepted: [], rejected: [] }
+    );
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    expect(out.pair_advice[0].proposed_tags).toEqual([]);
+    expect(out.pair_advice[0].rejected).toEqual([
+      { tag: 'claims-processing', reason: 'would suppress 1 positive test' }
+    ]);
+    expect(out.pair_advice[0].source).toBe('guardrail');
+  });
+
+  it('sharpening rejects a term that would poach the rival\u2019s positives', async () => {
+    routeQuery({
+      selfRun: stealRun(
+        [
+          { query: 's1', kind: 'positive', head_claimed: false, winner: 'rival', winner_name: 'Rival' },
+          { query: 'ok1', kind: 'positive', head_claimed: true, under_test_wins_head: true }
+        ],
+        { repo_ids: ['me', 'rival'] }
+      ),
+      rivalRuns: {
+        rival: {
+          _key: 'rr1',
+          repo_id: 'rival',
+          kind: 'run',
+          payload: {
+            results: [
+              { query: 'rp1', kind: 'positive' },
+              { query: 'rp2', kind: 'positive' }
+            ]
+          }
+        }
+      }
+    });
+    frontmatterService.vllmChatCompletions
+      .mockResolvedValueOnce(llmResponse({ tags: ['VAT Forms'], notes: '' }))
+      .mockResolvedValue(llmResponse({ removals: [], notes: '' }))
+      .mockResolvedValue(llmResponse({ scope: '', notes: '' }))
+      .mockResolvedValue(llmResponse({ claim_tags: ['near-rival-term', 'distinct-term'], head_terms: [], notes: '' }));
+    headTestService.guardSuggestions.mockResolvedValue({
+      accepted: ['near-rival-term', 'distinct-term'],
+      rejected: []
+    });
+    // one embed call: the candidates then the rival's positives. Vectors in
+    // the same 2-D space: near-rival-term is parallel to the rival positives
+    // (cosine ~1.0 >= 0.55 — poaching); distinct-term sits at ~0.45 (below
+    // the ROUTE_FORBIDDEN_TAG_MAX default) — safe.
+    frontmatterService.teiEmbed.mockResolvedValue([
+      [1, 0.001],
+      [0.45, 0.893],
+      [1, 0],
+      [1, 0]
+    ]);
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    expect(frontmatterService.teiEmbed).toHaveBeenCalledWith(['near-rival-term', 'distinct-term', 'rp1', 'rp2']);
+    expect(out.sharpening.claim_tags).toEqual(['distinct-term']);
+    expect(out.sharpening.rejected).toEqual([
+      { term: 'near-rival-term', channel: 'claim_tag', reason: expect.stringMatching(/rival/i) }
+    ]);
+  });
+
+  it('no steals: the classification is zeros, the advice blocks are null, no model leg runs', async () => {
+    routeQuery({
+      selfRun: stealRun(
+        [
+          { query: 'ok1', kind: 'positive', head_claimed: true, under_test_wins_head: true },
+          { query: 'neg1', kind: 'negative', cls: 'forbidden', head_claimed: false }
+        ],
+        { repo_ids: ['me', 'rival'] }
+      )
+    });
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    expect(out.failure_classification).toEqual({ steal: 0, veto_kill: 0, margin_kill: 0, no_winner: 0 });
+    expect(out.pair_advice).toBeNull();
+    expect(out.sharpening).toBeNull();
+    expect(frontmatterService.vllmChatCompletions).not.toHaveBeenCalled();
+    expect(headTestService.guardSuggestions).not.toHaveBeenCalled();
+  });
+
+  it('legacy failing-negatives advice is preserved alongside the new fields', async () => {
+    routeQuery({
+      selfRun: stealRun([{ query: 'q1', kind: 'negative', cls: 'near-miss', head_claimed: true, head_claim: 'claim' }])
+    });
+    frontmatterService.vllmChatCompletions.mockResolvedValue(llmResponse({ tags: ['Insurance'], notes: 'n' }));
+    headTestService.guardSuggestions.mockResolvedValue({ accepted: ['insurance'], rejected: [] });
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    // the 1-8c contract, unchanged
+    expect(out.suggested_tags).toEqual(['insurance']);
+    expect(out.source).toBe('llm');
+    // ...coexisting with the honest zeros of the new accounting
+    expect(out.failure_classification).toEqual({ steal: 0, veto_kill: 0, margin_kill: 0, no_winner: 0 });
+    expect(out.pair_advice).toBeNull();
+    expect(out.sharpening).toBeNull();
+  });
+});
+
+// ─── #2322: the Suites-tab xlsx export/import ───────────────────────────────
+
+describe('#2322: exportSuiteXlsx + importSuiteXlsx', () => {
+  const xlsxBytes = new Uint8Array([80, 75, 3, 4]); // a fake xlsx lead
+
+  function sidecarJson(payload) {
+    return Promise.resolve({
+      ok: true,
+      json: async () => payload,
+      arrayBuffer: async () => xlsxBytes.buffer.slice(xlsxBytes.byteOffset, xlsxBytes.byteOffset + xlsxBytes.byteLength)
+    });
+  }
+
+  // one suite carrying every negative class — the export must not drop one
+  function fullSuite() {
+    return {
+      _key: 'sx1',
+      repo_id: 'me',
+      kind: 'suite',
+      suite_key: 'sx1',
+      name: 'Full suite',
+      repo_version: 3,
+      head_version: 42,
+      created_at: '2026-12-03T00:00:00.000Z',
+      created_by: 'u1',
+      payload: {
+        generator: 'llm:g',
+        sibling_names: ['Other'],
+        off_domain_topics: [],
+        forbidden_snapshot: ['mental-health'],
+        positive: [{ query: 'breast cancer screening guidance', kind: 'positive', source: 'llm', reason: 'r' }],
+        negative: [
+          {
+            query: 'insurance plans cover screening',
+            kind: 'negative',
+            cls: 'confusable',
+            source: 'llm',
+            expected_repo: 'Other',
+            reason: 'sibling'
+          },
+          {
+            query: 'forbidden nutrition advice',
+            kind: 'negative',
+            cls: 'forbidden',
+            source: 'llm',
+            expected_repo: null,
+            reason: 'tag'
+          },
+          {
+            query: 'best football teams',
+            kind: 'negative',
+            cls: 'off-domain',
+            source: 'llm',
+            expected_repo: null,
+            reason: ''
+          },
+          {
+            query: 'what is the noise gate',
+            kind: 'negative',
+            cls: 'meta',
+            source: 'llm',
+            expected_repo: null,
+            reason: ''
+          },
+          {
+            query: 'vaccination schedules nearby',
+            kind: 'negative',
+            cls: 'near-miss',
+            source: 'llm',
+            expected_repo: null,
+            reason: ''
+          },
+          {
+            query: 'ministry contact number',
+            kind: 'negative',
+            cls: 'abstention',
+            source: 'llm',
+            expected_repo: null,
+            intended_carrier: 'out',
+            out_repo: 'Excluded',
+            reason: 'out pool'
+          }
+        ],
+        keywords: [],
+        notes: []
+      }
+    };
+  }
+
+  function entry(over = {}) {
+    return {
+      id: 'new-1',
+      query: 'q',
+      reference_answer: '',
+      reference_passages: [],
+      source_doc: '',
+      difficulty: '',
+      oos: false,
+      cls: '',
+      expected_repo: '',
+      reason: '',
+      ...over
+    };
+  }
+
+  function savedDocs() {
+    return Object.values(__mockDb._stores.okf_head_test_runs || {});
+  }
+
+  it('exportSuiteXlsx maps every class to the sidecar entries (out_repo rides column H)', async () => {
+    await Promise.resolve(__mockDb.collection('okf_head_test_runs').save(fullSuite()));
+    global.fetch = jest.fn(() => sidecarJson({}));
+    const out = await svc.exportSuiteXlsx('me', 'sx1', {});
+    expect(String(global.fetch.mock.calls[0][0])).toContain('/xlsx/export-suite');
+    const sent = JSON.parse(global.fetch.mock.calls[0][1].body);
+    expect(out.filename).toBe('suite-sx1.xlsx');
+    expect(Buffer.from(out.body).equals(Buffer.from(xlsxBytes))).toBe(true);
+    const ents = sent.entries;
+    expect(ents).toHaveLength(7);
+    expect(ents[0]).toMatchObject({
+      query: 'breast cancer screening guidance',
+      cls: '',
+      expected_repo: '',
+      reason: 'r'
+    });
+    const byCls = Object.fromEntries(ents.filter((e) => e.cls).map((e) => [e.cls, e]));
+    expect(byCls.confusable).toMatchObject({ expected_repo: 'Other', reason: 'sibling' });
+    expect(byCls.abstention).toMatchObject({ expected_repo: 'Excluded', reason: 'out pool' });
+    expect(byCls['near-miss']).toMatchObject({ expected_repo: '', reason: '' });
+    expect(byCls['off-domain']).toMatchObject({ expected_repo: '', reason: '' });
+  });
+
+  it('exportSuiteXlsx 404s an unknown suite', async () => {
+    await expect(svc.exportSuiteXlsx('me', 'nope', {})).rejects.toMatchObject({ code: 'SUITE_NOT_FOUND' });
+  });
+
+  it('exportSuiteXlsx 404s a suite key that belongs to ANOTHER repo (anti-enumeration)', async () => {
+    // the review's Important #1: loadSuiteDoc fetches by _key alone — a read-
+    // scoped caller on repo A could stream repo B's suite as a workbook
+    const other = fullSuite();
+    other._key = 'sx-other';
+    other.suite_key = 'sx-other';
+    other.repo_id = 'other-repo';
+    await Promise.resolve(__mockDb.collection('okf_head_test_runs').save(other));
+    await expect(svc.exportSuiteXlsx('me', 'sx-other', {})).rejects.toMatchObject({
+      code: 'SUITE_NOT_FOUND',
+      status: 404
+    });
+    // and a doc that exists under THIS repo but is not a suite (a run doc,
+    // a ragas_suite) is equally "not found" — never exported as an empty book
+    const runDoc = { _key: 'rx1', repo_id: 'me', kind: 'run', suite_key: 'sx1', payload: {} };
+    await Promise.resolve(__mockDb.collection('okf_head_test_runs').save(runDoc));
+    await expect(svc.exportSuiteXlsx('me', 'rx1', {})).rejects.toMatchObject({
+      code: 'SUITE_NOT_FOUND',
+      status: 404
+    });
+    // NOTHING leaked: the sidecar was never called
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it('exportSuiteXlsx REFUSES a suite whose negatives carry no class (the kind-inversion guard)', async () => {
+    // the review's Important #2: updateSuiteRows' kind flip writes cls:null,
+    // and pre-1-8g suites can hold cls-less negatives — blank class in the
+    // shared format REIMPORTS as a positive, silently inverting the probe.
+    const s1 = fullSuite();
+    s1._key = 'sx-clsless';
+    s1.suite_key = 'sx-clsless';
+    s1.payload.negative.push({
+      query: 'flipped forbidden query',
+      kind: 'negative',
+      cls: null,
+      source: 'manual',
+      reason: ''
+    });
+    await Promise.resolve(__mockDb.collection('okf_head_test_runs').save(s1));
+    global.fetch = jest.fn(() => sidecarJson({}));
+    await expect(svc.exportSuiteXlsx('me', 'sx-clsless', {})).rejects.toMatchObject({ status: 409 });
+    await expect(svc.exportSuiteXlsx('me', 'sx-clsless', {})).rejects.toThrow(/1 negative row/);
+    await expect(svc.exportSuiteXlsx('me', 'sx-clsless', {})).rejects.toThrow(/flipped forbidden query/);
+    expect(global.fetch).not.toHaveBeenCalled(); // refused BEFORE the sidecar call
+  });
+
+  it('importSuiteXlsx rejects a blank-class row carrying expected_repo (no silent probe loss)', async () => {
+    // the review's nit 4, promoted: a curator who fills column H but forgets
+    // the class loses the intended probe SILENTLY today — the response must
+    // refuse with the row instead.
+    global.fetch = jest.fn(() =>
+      sidecarJson({
+        entries: [entry({ id: 'new-1', query: 'half-classified', cls: '', expected_repo: 'Other', reason: '' })],
+        n_skipped_no_query: 0
+      })
+    );
+    await expect(svc.importSuiteXlsx('me', Buffer.from('x'), {})).rejects.toThrow(/row 2/);
+    await expect(svc.importSuiteXlsx('me', Buffer.from('x'), {})).rejects.toThrow(/class/);
+    expect(savedDocs()).toHaveLength(0);
+  });
+
+  it('importSuiteXlsx saves an unbound suite with the exact row mapping', async () => {
+    global.fetch = jest.fn(() =>
+      sidecarJson({
+        entries: [
+          entry({ id: 'new-1', query: 'benchmark q', cls: '', expected_repo: '', reason: '' }),
+          entry({ id: 'new-2', query: 'confusable q', cls: 'confusable', expected_repo: 'Other', reason: 'sib' }),
+          entry({ id: 'new-3', query: 'abstention q', cls: 'abstention', expected_repo: 'Excluded', reason: 'out' })
+        ],
+        n_skipped_no_query: 2
+      })
+    );
+    const out = await svc.importSuiteXlsx('me', Buffer.from('xlsx'), { actor: { user_id: 'u9' } });
+    expect(out.unbound).toBe(true);
+    expect(out.added).toBe(3);
+    expect(out.duplicates_dropped).toBe(0);
+    expect(out.n_skipped_no_query).toBe(2);
+    const saved = savedDocs()[0];
+    expect(saved.kind).toBe('suite');
+    expect(saved.repo_id).toBe('me');
+    expect(saved.payload.generator).toBe('import:xlsx');
+    expect(saved.created_by).toBe('u9');
+    expect(saved.payload.context).toBeUndefined(); // unbound: no context block
+    expect(saved.payload.positive).toEqual([
+      { query: 'benchmark q', kind: 'positive', source: 'import:xlsx', reason: '' }
+    ]);
+    expect(saved.payload.negative[0]).toEqual({
+      query: 'confusable q',
+      kind: 'negative',
+      cls: 'confusable',
+      source: 'import:xlsx',
+      expected_repo: 'Other',
+      reason: 'sib'
+    });
+    expect(saved.payload.negative[1]).toEqual({
+      query: 'abstention q',
+      kind: 'negative',
+      cls: 'abstention',
+      source: 'import:xlsx',
+      expected_repo: null,
+      intended_carrier: 'out',
+      out_repo: 'Excluded',
+      reason: 'out'
+    });
+  });
+
+  it('importSuiteXlsx rejects an unknown class naming the row + the vocabulary', async () => {
+    global.fetch = jest.fn(() => sidecarJson({ entries: [entry({ cls: 'positives' })], n_skipped_no_query: 0 }));
+    await expect(svc.importSuiteXlsx('me', Buffer.from('x'), {})).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      status: 400
+    });
+    await expect(svc.importSuiteXlsx('me', Buffer.from('x'), {})).rejects.toThrow(/row 2/);
+    await expect(svc.importSuiteXlsx('me', Buffer.from('x'), {})).rejects.toThrow(/near-miss/);
+    expect(savedDocs()).toHaveLength(0);
+  });
+
+  it('importSuiteXlsx rejects an abstention row with no repo (row numbered)', async () => {
+    global.fetch = jest.fn(() =>
+      sidecarJson({
+        entries: [entry({ id: 'new-1', query: 'a', cls: '' }), entry({ cls: 'abstention', expected_repo: '' })],
+        n_skipped_no_query: 0
+      })
+    );
+    await expect(svc.importSuiteXlsx('me', Buffer.from('x'), {})).rejects.toThrow(/row 3/);
+    await expect(svc.importSuiteXlsx('me', Buffer.from('x'), {})).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      status: 400
+    });
+  });
+
+  it('import rejections carry PHYSICAL sheet rows (skipped rows do not shift them)', async () => {
+    // the reader owns worksheet geometry: a blank row above the offender
+    // occupies a sheet row, and the entry index does not — the rejection
+    // must name the row the curator sees in Excel.
+    global.fetch = jest.fn(() =>
+      sidecarJson({
+        entries: [
+          { id: 'new-1', query: 'good q', cls: '', expected_repo: '', reason: '', sheet_row: 2 },
+          { id: 'new-2', query: 'bad class', cls: 'positives', expected_repo: '', reason: '', sheet_row: 4 }
+        ],
+        n_skipped_no_query: 0
+      })
+    );
+    await expect(svc.importSuiteXlsx('me', Buffer.from('x'), {})).rejects.toThrow(/row 4/);
+  });
+
+  it('importSuiteXlsx ACCEPTS a repo-less confusable (generic negative)', async () => {
+    global.fetch = jest.fn(() =>
+      sidecarJson({ entries: [entry({ cls: 'confusable', expected_repo: '' })], n_skipped_no_query: 0 })
+    );
+    const out = await svc.importSuiteXlsx('me', Buffer.from('x'), {});
+    expect(out.added).toBe(1);
+    expect(savedDocs()[0].payload.negative[0].expected_repo).toBeNull();
+  });
+
+  it('importSuiteXlsx enforces the PER-CLASS caps (501 meta rows -> 400 naming meta)', async () => {
+    const rows = Array.from({ length: 501 }, (_, i) => entry({ id: `n${i}`, query: `meta q ${i}`, cls: 'meta' }));
+    global.fetch = jest.fn(() => sidecarJson({ entries: rows, n_skipped_no_query: 0 }));
+    await expect(svc.importSuiteXlsx('me', Buffer.from('x'), {})).rejects.toThrow(/meta/);
+    await expect(svc.importSuiteXlsx('me', Buffer.from('x'), {})).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      status: 400
+    });
+    expect(savedDocs()).toHaveLength(0);
+  });
+
+  it('importSuiteXlsx dedups by normalized text and reports the drops', async () => {
+    global.fetch = jest.fn(() =>
+      sidecarJson({
+        entries: [
+          entry({ id: 'new-1', query: 'Same Query', cls: '' }),
+          entry({ id: 'new-2', query: 'same query', cls: '' })
+        ],
+        n_skipped_no_query: 0
+      })
+    );
+    const out = await svc.importSuiteXlsx('me', Buffer.from('x'), {});
+    expect(out.added).toBe(1);
+    expect(out.duplicates_dropped).toBe(1);
+  });
+});
+
+// ---------- #2334 WI-3: the forbidden-collision cards ride the explain ----
+
+// #2334 /simplify — ONE run-doc builder for both WI-3 describes.
+function makeRunDoc(key, results, extra = {}) {
+  return {
+    _key: key,
+    repo_id: 'me',
+    kind: 'run',
+    suite_key: 's1',
+    created_at: '2026-12-03T00:00:00.000Z',
+    payload: { results, ...extra }
+  };
+}
+
+// Shared explain-doc seeder + the canonical locked-rival error (one copy;
+// the redaction describes both consumed their own — #2332 /simplify).
+const LOCK_ERR = () =>
+  Object.assign(new Error('Repository rival-locked not found'), {
+    code: 'REPO_NOT_FOUND',
+    status: 404
+  });
+
+function seedExplainDoc(key, pairAdvice) {
+  // _reset() empties the stores — create the bucket if missing
+  if (!__mockDb._stores.okf_head_test_runs) __mockDb._stores.okf_head_test_runs = {};
+  __mockDb._stores.okf_head_test_runs[key] = {
+    _key: key,
+    repo_id: 'me',
+    kind: 'explain',
+    suite_key: 's1',
+    status: 'done',
+    created_at: '2026-12-03T10:00:00.000Z',
+    updated_at: '2026-12-03T10:05:00.000Z',
+    payload: { pair_advice: pairAdvice }
+  };
+}
+
+describe('explainSuiteFailures (#2334 WI-3 — forbidden_collision_cards)', () => {
+  const seedWi3Run = (results, key = 'wi3r1') => makeRunDoc(key, results, { summary: { pass_rate: 0.75 } });
+  const WI3_ROWS = [
+    {
+      query: 'Nutrition guidelines for school meals',
+      kind: 'positive',
+      under_test_wins_head: true,
+      forbidden_cosine: 0.58,
+      tag_veto: null
+    },
+    {
+      query: 'National nutrition surveillance report',
+      kind: 'positive',
+      under_test_wins_head: true,
+      forbidden_cosine: 0.49,
+      tag_veto: null
+    },
+    {
+      query: 'Community nutrition programme data',
+      kind: 'positive',
+      under_test_wins_head: true,
+      forbidden_cosine: null,
+      tag_veto: null
+    },
+    { query: 'Capital of France', kind: 'negative', cls: 'off-domain', head_claimed: false, head_claim: 'floor' }
+  ];
+
+  it('the explain payload carries the deterministic cards computed from THIS run (no LLM leg)', async () => {
+    __mockDb.query.mockImplementation(async (aql) => {
+      if (aql.includes('r.kind == "run"')) return { all: async () => [seedWi3Run(WI3_ROWS)] };
+      return { all: async () => [] };
+    });
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    expect(Array.isArray(out.forbidden_collision_cards)).toBe(true);
+    expect(out.forbidden_collision_cards).toHaveLength(1); // FM forbidden: mental-health/nutrition/exercise — only nutrition collides
+    const c = out.forbidden_collision_cards[0];
+    expect(c.forbidden_tag).toBe('nutrition');
+    expect(c.colliding_queries).toHaveLength(3);
+    expect(c.colliding_queries.every((q) => q.lost === false)).toBe(true);
+    expect(c.max_cosine).toBe(0.58); // the issue's number, measured from the run rows
+  });
+
+  it('a run with no lexical collisions carries an empty card list — never undefined', async () => {
+    __mockDb.query.mockImplementation(async (aql) => {
+      if (aql.includes('r.kind == "run"')) {
+        return {
+          all: async () => [
+            seedWi3Run([
+              {
+                query: 'Unrelated query about whales',
+                kind: 'positive',
+                under_test_wins_head: true,
+                forbidden_cosine: 0.01
+              }
+            ])
+          ]
+        };
+      }
+      return { all: async () => [] };
+    });
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    expect(out.forbidden_collision_cards).toEqual([]);
+  });
+
+  it('the cards compute BEFORE the empty-run early return — a clean run with a latent collision still warns', async () => {
+    // No failing negatives, no lost positives: the explainer used to stop
+    // at the early return; the card is the early warning on PASSING queries.
+    __mockDb.query.mockImplementation(async (aql) => {
+      if (aql.includes('r.kind == "run"')) {
+        return {
+          all: async () => [
+            seedWi3Run([
+              {
+                query: 'Nutrition guidelines for school meals',
+                kind: 'positive',
+                under_test_wins_head: true,
+                forbidden_cosine: 0.58,
+                tag_veto: null
+              }
+            ])
+          ]
+        };
+      }
+      return { all: async () => [] };
+    });
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    expect(out.note).toContain('no failures');
+    expect(out.forbidden_collision_cards).toHaveLength(1);
+    expect(out.forbidden_collision_cards[0].forbidden_tag).toBe('nutrition');
+  });
+});
+
+// ---------- #2334 WI-3: the standalone forbidden-collision repo card -------
+
+describe('forbiddenCollisionCards (#2334 WI-3 — the standalone repo card)', () => {
+  const seedCardRun = (key, results) => makeRunDoc(key, results);
+
+  it('latest run: cards computed with measured cosines + forbidden count', async () => {
+    __mockDb.query.mockImplementation(async (aql) => {
+      if (aql.includes('r.kind == "run"')) {
+        return {
+          all: async () => [
+            seedCardRun('cr1', [
+              {
+                query: 'Nutrition guidelines for schools',
+                kind: 'positive',
+                under_test_wins_head: true,
+                forbidden_cosine: 0.58,
+                tag_veto: null
+              },
+              {
+                query: 'Whale migration map',
+                kind: 'positive',
+                under_test_wins_head: true,
+                forbidden_cosine: 0.02,
+                tag_veto: null
+              }
+            ])
+          ]
+        };
+      }
+      return { all: async () => [] };
+    });
+    const out = await svc.forbiddenCollisionCards('me', {});
+    expect(out).toMatchObject({ repo_id: 'me', run_key: 'cr1', forbidden_count: 3 });
+    expect(out.cards).toHaveLength(1);
+    expect(out.cards[0]).toMatchObject({ forbidden_tag: 'nutrition', max_cosine: 0.58 });
+    expect(out.cards[0].colliding_queries).toHaveLength(1);
+  });
+
+  it('named run_key: resolved for the owning repo', async () => {
+    __mockDb.query.mockImplementation(async (aql) => {
+      if (aql.includes('@rk')) {
+        return {
+          all: async () => [
+            seedCardRun('n1', [
+              {
+                query: 'Exercise safety for seniors',
+                kind: 'positive',
+                under_test_wins_head: true,
+                forbidden_cosine: 0.57,
+                tag_veto: null
+              }
+            ])
+          ]
+        };
+      }
+      return { all: async () => [] };
+    });
+    const out = await svc.forbiddenCollisionCards('me', { runKey: 'n1' });
+    expect(out).toMatchObject({ repo_id: 'me', run_key: 'n1' });
+    expect(out.cards).toHaveLength(1);
+    expect(out.cards[0].forbidden_tag).toBe('exercise');
+  });
+
+  it('a named run from ANOTHER repo is RUN_NOT_FOUND 404 (anti-enumeration)', async () => {
+    __mockDb.query.mockImplementation(async (aql) => {
+      if (aql.includes('@rk')) {
+        return {
+          all: async () => [
+            { _key: 'n2', repo_id: 'OTHER', kind: 'run', suite_key: 'zz', created_at: 'T', payload: { results: [] } }
+          ]
+        };
+      }
+      return { all: async () => [] };
+    });
+    await expect(svc.forbiddenCollisionCards('me', { runKey: 'n2' })).rejects.toMatchObject({
+      code: 'RUN_NOT_FOUND',
+      status: 404
+    });
+  });
+
+  it('no run at all: empty cards + honest note — nothing measured is not "no collisions"', async () => {
+    __mockDb.query.mockImplementation(async () => ({ all: async () => [] }));
+    const out = await svc.forbiddenCollisionCards('me', {});
+    expect(out).toMatchObject({ repo_id: 'me', run_key: null, cards: [], forbidden_count: 3 });
+    expect(out.note).toBeTruthy();
+  });
+});
+
+describe('forbiddenCollisionCards (#2334 fix round — the repo pre-flight)', () => {
+  it('a nonexistent repo is REPO_NOT_FOUND 404 — never a 200 empty card list', async () => {
+    repositoryService.getById.mockRejectedValue(
+      Object.assign(new Error('Repository ghost not found'), { code: 'REPO_NOT_FOUND', status: 404 })
+    );
+    await expect(svc.forbiddenCollisionCards('ghost', {})).rejects.toMatchObject({
+      code: 'REPO_NOT_FOUND',
+      status: 404
+    });
+  });
+
+  it('the caller authz rides the pre-flight getById (the family invariant)', async () => {
+    __mockDb.query.mockImplementation(async () => ({ all: async () => [] }));
+    const authz = { scopes: ['okf:t:r:read'], isSuperAdmin: false };
+    await svc.forbiddenCollisionCards('me', { authz });
+    expect(repositoryService.getById).toHaveBeenCalledWith('me', { authz });
+  });
+});
+
+// ---------- #2332 WI-1: the steal matrix (carrier-wide worklist) ----------
+
+describe('stealMatrix (#2332 WI-1 — who stole what, carrier-wide)', () => {
+  // The issue's fixture: a carrier of 4+ siblings; two rivals steal 2 and 1
+  // positives from the under-test; one rival sits OUTSIDE the bound carrier.
+  function seedStealRun(key, results, extra) {
+    // ONE run-doc builder (makeRunDoc) — only the payload's summary/carrier
+    // and the mint time differ.
+    return {
+      ...makeRunDoc(key, results, {
+        summary: {
+          steals: [
+            { by_repo: 'rival-1', by_name: 'Rival One', count: 2 },
+            { by_repo: 'rival-2', by_name: 'Rival Two', count: 1 },
+            { by_repo: 'rival-3', by_name: 'Rival Three', count: 1 },
+            { by_repo: 'rival-out', by_name: 'Rival Out', count: 1 }
+          ]
+        },
+        carrier: { repo_ids: ['me', 'rival-1', 'rival-2', 'rival-3', 'sibling-x'] },
+        ...extra
+      }),
+      created_at: '2026-12-03T10:00:00.000Z'
+    };
+  }
+  const STEAL_ROWS = [
+    {
+      query: 'Victim query alpha one',
+      kind: 'positive',
+      under_test_wins_head: false,
+      winner: 'rival-1',
+      winner_name: 'Rival One',
+      margin: 0.12
+    },
+    {
+      query: 'Victim query alpha two',
+      kind: 'positive',
+      under_test_wins_head: false,
+      winner: 'rival-1',
+      winner_name: 'Rival One',
+      margin: 0.05
+    },
+    {
+      query: 'Victim query beta',
+      kind: 'positive',
+      under_test_wins_head: false,
+      winner: 'rival-2',
+      winner_name: 'Rival Two',
+      margin: null
+    },
+    {
+      query: 'Victim query gamma three',
+      kind: 'positive',
+      under_test_wins_head: false,
+      winner: 'rival-3',
+      winner_name: null,
+      margin: 0.2
+    },
+    {
+      query: 'Victim query delta',
+      kind: 'positive',
+      under_test_wins_head: false,
+      winner: 'rival-out',
+      winner_name: 'Rival Out',
+      margin: 0.3
+    },
+    { query: 'Own winner query', kind: 'positive', under_test_wins_head: true, margin: 0.4 },
+    { query: 'Failing negative', kind: 'negative', head_claimed: false, head_claim: 'floor' },
+    { query: 'Self margin kill', kind: 'positive', under_test_wins_head: false, winner: 'me', margin: 0.1 },
+    { query: 'No winner kill', kind: 'positive', under_test_wins_head: false, winner: null }
+  ];
+
+  it('aggregates lost positives by winner: drift law holds (total_stolen == sum summary.steals counts)', async () => {
+    __mockDb.query.mockImplementation(async (aql) =>
+      aql.includes('r.kind == "run"') ? { all: async () => [seedStealRun('sm1', STEAL_ROWS)] } : { all: async () => [] }
+    );
+    const out = await svc.stealMatrix('me', {});
+    expect(out.repo_id).toBe('me');
+    expect(out.run_key).toBe('sm1');
+    // THE DRIFT LAW — the matrix never disagrees with the summary it rode
+    // in on. summaryTotal is DERIVED through the real producer
+    // (summarizeRun over the same rows), not hand-seeded: a producer that
+    // counted a self margin-kill as a steal breaks this line — exactly the
+    // bug the review round caught.
+    const real = svc._internals.summarizeRun(STEAL_ROWS, {
+      repo_id: 'me',
+      repo_name: 'Me',
+      siblings: [
+        { repo_id: 'rival-1', name: 'Rival One' },
+        { repo_id: 'rival-2', name: 'Rival Two' },
+        { repo_id: 'rival-3', name: 'Rival Three' },
+        { repo_id: 'rival-out', name: 'Rival Out' },
+        { repo_id: 'sibling-x', name: 'Sibling X' }
+      ],
+      skipped: 0,
+      knobs: {}
+    });
+    const summaryTotal = (real.steals || []).reduce((a, s) => a + s.count, 0);
+    expect(summaryTotal).toBe(5); // the real producer already excludes self-kills
+    expect((real.steals || []).some((s) => s.by_repo === 'me')).toBe(false);
+    expect(real.lost_self_kills).toBe(1);
+    expect(out.total_stolen).toBe(summaryTotal);
+    expect(out.total_stolen).toBe(5);
+    expect(out.total_stolen).toBe(out.rows.reduce((a, r) => a + r.stolen_count, 0));
+    expect(out.rows).toHaveLength(4); // rival-out aggregated too; self/no-winner excluded
+    expect(out.carrier_size).toBe(5);
+  });
+
+  it('rows sorted stolen_count desc; per-rival queries, measured margin_min, carrier state, the exact out-of-carrier note', async () => {
+    __mockDb.query.mockImplementation(async (aql) =>
+      aql.includes('r.kind == "run"') ? { all: async () => [seedStealRun('sm1', STEAL_ROWS)] } : { all: async () => [] }
+    );
+    const out = await svc.stealMatrix('me', {});
+    expect(out.rows.map((r) => r.rival_repo)).toEqual(['rival-1', 'rival-2', 'rival-3', 'rival-out']);
+    const r1 = out.rows[0];
+    expect(r1.stolen_count).toBe(2);
+    expect(r1.stolen_queries).toEqual(['Victim query alpha one', 'Victim query alpha two']);
+    expect(r1.margin_min).toBe(0.05); // measured, min over the rival's rows
+    expect(r1.in_carrier).toBe(true);
+    expect(r1.note).toBe(null);
+    expect(r1.last_run).toBe('2026-12-03T10:00:00.000Z');
+    const rout = out.rows[3];
+    expect(rout.in_carrier).toBe(false);
+    expect(rout.note).toBe("rival lies outside the bound carrier — fix access, don't tune heads");
+  });
+
+  it('rival_name reconciles from summary.steals when the row only knew the truncated list', async () => {
+    __mockDb.query.mockImplementation(async (aql) =>
+      aql.includes('r.kind == "run"') ? { all: async () => [seedStealRun('sm1', STEAL_ROWS)] } : { all: async () => [] }
+    );
+    const out = await svc.stealMatrix('me', {});
+    expect(out.rows.find((r) => r.rival_repo === 'rival-2').rival_name).toBe('Rival Two'); // row carried it
+    // rival-3's row winner_name is null (the truncated list) — the run's
+    // summary.steals[].by_name resolved it against the FULL sibling list
+    expect(out.rows.find((r) => r.rival_repo === 'rival-3').rival_name).toBe('Rival Three');
+  });
+
+  it('a run with no lost positives answers an EMPTY matrix — 200, honest zero', async () => {
+    __mockDb.query.mockImplementation(async (aql) =>
+      aql.includes('r.kind == "run"')
+        ? {
+            all: async () => [
+              seedStealRun('sm2', [{ query: 'Own winner', kind: 'positive', under_test_wins_head: true }])
+            ]
+          }
+        : { all: async () => [] }
+    );
+    const out = await svc.stealMatrix('me', {});
+    expect(out.rows).toEqual([]);
+    expect(out.total_stolen).toBe(0);
+  });
+
+  it('no run at all: honest envelope with a note — nothing measured is not "no thieves"', async () => {
+    __mockDb.query.mockImplementation(async () => ({ all: async () => [] }));
+    const out = await svc.stealMatrix('me', {});
+    expect(out).toMatchObject({ repo_id: 'me', run_key: null, rows: [] });
+    expect(out.note).toBeTruthy();
+  });
+
+  it('a named run from ANOTHER repo is RUN_NOT_FOUND 404 (anti-enumeration)', async () => {
+    __mockDb.query.mockImplementation(async (aql) =>
+      aql.includes('@rk')
+        ? {
+            all: async () => [
+              { _key: 'x1', repo_id: 'OTHER', kind: 'run', suite_key: 'zz', created_at: 'T', payload: { results: [] } }
+            ]
+          }
+        : { all: async () => [] }
+    );
+    await expect(svc.stealMatrix('me', { runKey: 'x1' })).rejects.toMatchObject({
+      code: 'RUN_NOT_FOUND',
+      status: 404
+    });
+  });
+
+  it('the family pre-flight: an unknown repo propagates getById REPO_NOT_FOUND; the caller authz rides', async () => {
+    repositoryService.getById.mockRejectedValue(
+      Object.assign(new Error('Repository ghost not found'), { code: 'REPO_NOT_FOUND', status: 404 })
+    );
+    const authz = { scopes: ['okf:t:me:read'], isSuperAdmin: false };
+    await expect(svc.stealMatrix('ghost', { authz })).rejects.toMatchObject({ code: 'REPO_NOT_FOUND' });
+    expect(repositoryService.getById).toHaveBeenCalledWith('ghost', { authz });
+  });
+});
+
+// ---------- #2332 baseline round: pre-flights + rival redaction -----------
+
+describe('#2332 baseline round — pre-flights + read-time rival redaction', () => {
+  it('a soft-deleted/unknown repo 404s on ALL FOUR run readers (the family pre-flight restored)', async () => {
+    repositoryService.getById.mockRejectedValue(
+      Object.assign(new Error('Repository me not found'), { code: 'REPO_NOT_FOUND', status: 404 })
+    );
+    await expect(svc.getRunSuite('me', 's1', 'r1', {})).rejects.toMatchObject({ code: 'REPO_NOT_FOUND' });
+    await expect(svc.getExplainFailures('me', 's1', 'x1', {})).rejects.toMatchObject({ code: 'REPO_NOT_FOUND' });
+    await expect(svc.listRuns('me', {}, {})).rejects.toMatchObject({ code: 'REPO_NOT_FOUND' });
+    await expect(svc.getRecommendJob('me', 'jk', {})).rejects.toMatchObject({ code: 'REPO_NOT_FOUND' });
+    expect(repositoryService.getById).toHaveBeenCalledWith('me', { authz: undefined });
+  });
+
+  const PAIRS = [
+    {
+      by_repo: 'rival-locked',
+      by_name: 'Locked Rival',
+      count: 2,
+      recoverable: 2,
+      in_carrier: true,
+      queries: ['Victim q one', 'Victim q two'],
+      proposed_tags: ['locked-subject'],
+      rejected: [
+        {
+          tag: 'locked-subject',
+          reason: 'too close to the rival own subject — closest own tag: topic "secret-tag" (0.91)'
+        }
+      ],
+      llm_note: 'derived from the locked rival frontmatter',
+      source: 'llm'
+    },
+    {
+      by_repo: 'rival-open',
+      by_name: 'Open Rival',
+      count: 1,
+      recoverable: 1,
+      in_carrier: true,
+      queries: ['Victim q three'],
+      proposed_tags: ['open-tag'],
+      rejected: [],
+      llm_note: 'open rival note',
+      source: 'llm'
+    }
+  ];
+
+  it('a rival the caller cannot traverse loses its AUTHORED fields; identity + counts + victim queries stay', async () => {
+    repositoryService.getById.mockImplementation(async (id) => {
+      if (id === 'rival-locked') throw LOCK_ERR();
+      return { _key: id };
+    });
+    seedExplainDoc(
+      'x1',
+      PAIRS.map((p) => JSON.parse(JSON.stringify(p)))
+    );
+    const authz = { scopes: ['okf:t:me:read'], isSuperAdmin: false };
+    const out = await svc.getExplainFailures('me', 's1', 'x1', { authz });
+    const locked = out.payload.pair_advice.find((p) => p.by_repo === 'rival-locked');
+    expect(locked.by_name).toBe('Locked Rival'); // identity stays
+    expect(locked.count).toBe(2); // counts stay
+    expect(locked.queries).toEqual(['Victim q one', 'Victim q two']); // the VICTIM's own queries stay
+    expect(locked.proposed_tags).toBeUndefined(); // rival-authored: gone
+    expect(locked.rejected).toBeUndefined(); // rival-quoted reasons: gone
+    expect(locked.llm_note).toBeUndefined(); // rival-derived: gone
+    expect(locked.source).toBeUndefined();
+    expect(locked.note).toBe('the rival is outside your access — counts and your own queries only');
+    const open = out.payload.pair_advice.find((p) => p.by_repo === 'rival-open');
+    expect(open.proposed_tags).toEqual(['open-tag']); // traversable rival: full view
+    expect(open.llm_note).toBe('open rival note');
+  });
+
+  it('null authz (the superadmin posture) keeps the full view; the out-of-carrier note is not clobbered', async () => {
+    repositoryService.getById.mockResolvedValue({ _key: 'ok' });
+    const pairs = JSON.parse(JSON.stringify(PAIRS));
+    pairs[0].note = "rival lies outside the bound carrier — fix access, don't tune heads";
+    pairs[0].by_repo = 'rival-locked'; // getById above resolves anything — no throw → full view
+    seedExplainDoc('x2', pairs);
+    const out = await svc.getExplainFailures('me', 's1', 'x2', {});
+    expect(out.payload.pair_advice[0].proposed_tags).toEqual(['locked-subject']);
+    expect(out.payload.pair_advice[0].note).toBe("rival lies outside the bound carrier — fix access, don't tune heads");
+  });
+
+  it('a payload with no pair_advice is returned untouched (no redaction pass, no crash)', async () => {
+    if (!__mockDb._stores.okf_head_test_runs) __mockDb._stores.okf_head_test_runs = {};
+    __mockDb._stores.okf_head_test_runs['x3'] = {
+      _key: 'x3',
+      repo_id: 'me',
+      kind: 'explain',
+      suite_key: 's1',
+      status: 'done',
+      payload: { failure_classification: { steal: 0, veto_kill: 0, margin_kill: 0, no_winner: 0 } }
+    };
+    const out = await svc.getExplainFailures('me', 's1', 'x3', {});
+    expect(out.payload.failure_classification).toBeTruthy();
+    expect(out.payload.pair_advice).toBeUndefined();
+  });
+});
+
+// ---------- #2332 fix round (/code-review high) — the run-poll redaction
+// hole, the drift law's producer, the begin pre-flights, the redaction log.
+
+describe('#2332 fix round — run-poll redaction, drift producer, begin pre-flights', () => {
+  const LOCKED_PAIR = [
+    {
+      by_repo: 'rival-locked',
+      by_name: 'Locked Rival',
+      count: 1,
+      recoverable: 1,
+      in_carrier: true,
+      queries: ['Victim q'],
+      proposed_tags: ['locked-subject'],
+      rejected: [{ tag: 'locked-subject', reason: 'closest own tag: topic "secret-tag" (0.91)' }],
+      llm_note: 'rival-derived note',
+      source: 'llm'
+    }
+  ];
+
+  it('IMPORTANT — the RUN poll redacts explain docs too: getRunSuite strips rival-authored fields for a locked rival', async () => {
+    repositoryService.getById.mockImplementation(async (id) => {
+      if (id === 'rival-locked') throw LOCK_ERR();
+      return { _key: id };
+    });
+    seedExplainDoc('x9', JSON.parse(JSON.stringify(LOCKED_PAIR)));
+    const authz = { scopes: ['okf:t:me:read'], isSuperAdmin: false };
+    const out = await svc.getRunSuite('me', 's1', 'x9', { authz });
+    const pair = out.payload.pair_advice[0];
+    expect(pair.by_repo).toBe('rival-locked'); // identity stays
+    expect(pair.queries).toEqual(['Victim q']); // the victim's own queries stay
+    expect(pair.proposed_tags).toBeUndefined();
+    expect(pair.rejected).toBeUndefined();
+    expect(pair.llm_note).toBeUndefined();
+    expect(pair.note).toBe('the rival is outside your access — counts and your own queries only');
+  });
+
+  it('the RUN poll passes RUN DOCS through untouched (a run doc with a locked rival keeps its payload)', async () => {
+    repositoryService.getById.mockImplementation(async (id) => {
+      if (id === 'rival-locked') throw LOCK_ERR();
+      return { _key: id };
+    });
+    if (!__mockDb._stores.okf_head_test_runs) __mockDb._stores.okf_head_test_runs = {};
+    __mockDb._stores.okf_head_test_runs['r9'] = {
+      _key: 'r9',
+      repo_id: 'me',
+      kind: 'run',
+      suite_key: 's1',
+      status: 'done',
+      created_at: 'T',
+      payload: { results: [{ query: 'q', kind: 'positive' }] }
+    };
+    const out = await svc.getRunSuite('me', 's1', 'r9', {});
+    expect(out.kind).toBe('run');
+    expect(out.payload.results).toEqual([{ query: 'q', kind: 'positive' }]);
+    expect(out.payload.pair_advice).toBeUndefined(); // no explain redaction invented content
+  });
+
+  it('IMPORTANT — the DRIFT producer: summarizeRun counts a self margin-kill as NOT a steal (lost_self_kills)', async () => {
+    const rows = [
+      { query: 'Self gate kill', kind: 'positive', under_test_wins_head: false, winner: 'me', margin: 0.1 },
+      { query: 'Truly stolen', kind: 'positive', under_test_wins_head: false, winner: 'rival-1', margin: 0.2 },
+      { query: 'Own win', kind: 'positive', under_test_wins_head: true },
+      { query: 'No winner', kind: 'positive', under_test_wins_head: false, winner: null }
+    ];
+    const summary = svc._internals.summarizeRun(rows, {
+      repo_id: 'me',
+      repo_name: 'Me',
+      siblings: [{ repo_id: 'rival-1', name: 'Rival One' }],
+      skipped: 0,
+      knobs: {}
+    });
+    const stealTotal = (summary.steals || []).reduce((a, s) => a + s.count, 0);
+    expect(stealTotal).toBe(1); // the true steal only
+    expect((summary.steals || []).some((s) => s.by_repo === 'me')).toBe(false);
+    expect(summary.lost_self_kills).toBe(1);
+    expect(summary.lost_no_winner).toBe(1);
+  });
+
+  it('the BEGIN paths carry the family pre-flight: a soft-deleted repo 404s before any work starts', async () => {
+    repositoryService.getById.mockRejectedValue(
+      Object.assign(new Error('Repository me not found'), { code: 'REPO_NOT_FOUND', status: 404 })
+    );
+    await expect(svc.beginRunSuite('me', 's1', {})).rejects.toMatchObject({ code: 'REPO_NOT_FOUND' });
+    await expect(svc.beginExplainFailures('me', 's1', {})).rejects.toMatchObject({ code: 'REPO_NOT_FOUND' });
+    expect(repositoryService.getById).toHaveBeenCalledWith('me', { authz: undefined });
+  });
+
+  it('the redaction logs its redactions (verbose logging law) — a locked rival leaves a warn line naming it', async () => {
+    const { logger } = require('../shared-lib/logger');
+    repositoryService.getById.mockImplementation(async (id) => {
+      if (id === 'rival-locked') throw LOCK_ERR();
+      return { _key: id };
+    });
+    seedExplainDoc('x10', JSON.parse(JSON.stringify(LOCKED_PAIR)));
+    await svc.getExplainFailures('me', 's1', 'x10', {});
+    const warnCalls = logger.warn.mock.calls.filter(([evt]) => evt === 'head-suite.explain.redaction_failed');
+    expect(warnCalls.length).toBeGreaterThanOrEqual(1);
+    expect(warnCalls[0][1]).toMatchObject({ by_repo: 'rival-locked' });
+  });
+});
+
+// ---------- #2333 WI-2 — the rival removal + scope legs ----------
+
+describe('#2333 WI-2 — the rival removal + scope legs', () => {
+  function removalRouteQuery() {
+    routeQuery({
+      selfRun: stealRun(
+        [
+          { query: 's1', kind: 'positive', head_claimed: false, winner: 'rival', winner_name: 'Rival' },
+          { query: 's2', kind: 'positive', head_claimed: false, winner: 'rival', winner_name: 'Rival' },
+          { query: 's3', kind: 'positive', head_claimed: false, winner: 'rival', winner_name: 'Rival' },
+          { query: 'ok1', kind: 'positive', head_claimed: true, under_test_wins_head: true }
+        ],
+        { repo_ids: ['me', 'rival'] }
+      ),
+      rivalRuns: {
+        rival: {
+          _key: 'rr1',
+          repo_id: 'rival',
+          kind: 'run',
+          payload: {
+            results: [
+              { query: 'rp1', kind: 'positive' },
+              { query: 'rp2', kind: 'positive' }
+            ]
+          }
+        }
+      }
+    });
+  }
+
+  beforeEach(() => {
+    // the rival fixture: a commentary repo whose scope echoes the primary
+    // family — one topic to drop (echo-tag), one out-of-family entity,
+    // nothing forbidden yet
+    frontmatterService.readFrontmatterFromRepoDoc.mockImplementation((id) =>
+      id === 'rival'
+        ? { topic: ['echo-tag'], entity: ['advertising'], forbidden: [], summary: 'Commentary on the primary texts.' }
+        : { topic: ['primary-texts'], entity: [], forbidden: [], summary: 'The primary texts.' }
+    );
+    frontmatterService.vllmChatCompletions.mockReset();
+    frontmatterService.teiEmbed.mockReset();
+    headTestService.guardSuggestions.mockReset();
+    headTestService.guardRemovals.mockReset();
+    repositoryService.getById.mockReset();
+  });
+
+  it('mints pair.removals + pair.scope additively — the additions contract untouched', async () => {
+    removalRouteQuery();
+    frontmatterService.vllmChatCompletions
+      .mockResolvedValueOnce(llmResponse({ tags: ['VAT Forms'], notes: 'excludes the insurance subject' }))
+      .mockResolvedValueOnce(
+        llmResponse({
+          removals: [{ field: 'topic', value: 'echo-tag' }],
+          notes: 'the echo tag advertises outside its family'
+        })
+      )
+      .mockResolvedValueOnce(llmResponse({ scope: 'primary texts', notes: 'the family is primary texts' }))
+      .mockResolvedValueOnce(llmResponse({ claim_tags: [], head_terms: [], notes: '' }));
+    headTestService.guardSuggestions.mockImplementation((repoId) =>
+      repoId === 'rival' ? { accepted: ['vat-forms'], rejected: [] } : { accepted: [], rejected: [] }
+    );
+    headTestService.guardRemovals.mockResolvedValue({
+      accepted: [{ field: 'topic', value: 'echo-tag' }],
+      rejected: [{ field: 'entity', value: 'advertising', reason: 'would degrade the rival own positive "rp1"' }]
+    });
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    // the additions contract holds exactly as #2303 shipped it
+    expect(out.pair_advice[0].proposed_tags).toEqual(['vat-forms']);
+    expect(out.pair_advice[0].source).toBe('llm');
+    // NEW: the removal leg, guarded against the rival's own positives
+    expect(headTestService.guardRemovals).toHaveBeenCalledWith('rival', [{ field: 'topic', value: 'echo-tag' }], {
+      positiveQueries: ['rp1', 'rp2']
+    });
+    expect(out.pair_advice[0].removals).toEqual({
+      proposed: [{ field: 'topic', value: 'echo-tag' }],
+      rejected: [{ field: 'entity', value: 'advertising', reason: 'would degrade the rival own positive "rp1"' }],
+      note: 'the echo tag advertises outside its family'
+    });
+    // NEW: the scope leg — proposed + mandatory rationale, no rejection
+    expect(out.pair_advice[0].scope).toEqual({
+      proposed: 'primary texts',
+      notes: 'the family is primary texts',
+      rejected_reason: null
+    });
+    // persisted for the audit trail
+    const explain = Object.values(__mockDb._stores.okf_head_test_runs).find((d) => d.kind === 'explain');
+    expect(explain.payload.pair_advice[0].removals.proposed).toEqual([{ field: 'topic', value: 'echo-tag' }]);
+    expect(explain.payload.pair_advice[0].scope.proposed).toBe('primary texts');
+  });
+
+  it('the scope leg refuses a proposal without the mandatory rationale and honors a pinned vocabulary', async () => {
+    removalRouteQuery();
+    process.env.OKF_SCOPE_VOCABULARY = 'primary texts, commentary';
+    try {
+      frontmatterService.vllmChatCompletions
+        .mockResolvedValueOnce(llmResponse({ tags: ['VAT Forms'], notes: '' }))
+        .mockResolvedValueOnce(llmResponse({ removals: [], notes: '' }))
+        .mockResolvedValueOnce(llmResponse({ scope: 'primary-texts', notes: '' }))
+        .mockResolvedValue(llmResponse({ claim_tags: [], head_terms: [], notes: '' }));
+      headTestService.guardSuggestions.mockReturnValue({ accepted: ['vat-forms'], rejected: [] });
+      headTestService.guardRemovals.mockResolvedValue({ accepted: [], rejected: [] });
+      const out = await svc.explainSuiteFailures('me', 's1', {});
+      const scope = out.pair_advice[0].scope;
+      expect(scope.proposed).toBeNull();
+      expect(scope.notes).toBe('');
+      expect(scope.rejected_reason).toContain('rationale');
+    } finally {
+      delete process.env.OKF_SCOPE_VOCABULARY;
+    }
+  });
+
+  it('a failing removal leg is fail-soft — the pair keeps its additions advice', async () => {
+    removalRouteQuery();
+    frontmatterService.vllmChatCompletions
+      .mockResolvedValueOnce(llmResponse({ tags: ['VAT Forms'], notes: '' }))
+      .mockResolvedValueOnce(llmResponse({ removals: [{ field: 'topic', value: 'echo-tag' }], notes: '' }))
+      .mockResolvedValueOnce(llmResponse({ scope: 'primary texts', notes: 'the family' }))
+      .mockResolvedValue(llmResponse({ claim_tags: [], head_terms: [], notes: '' }));
+    headTestService.guardSuggestions.mockReturnValue({ accepted: ['vat-forms'], rejected: [] });
+    headTestService.guardRemovals.mockRejectedValue(new Error('embed service down'));
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    expect(out.pair_advice[0].proposed_tags).toEqual(['vat-forms']);
+    expect(out.pair_advice[0].removals).toMatchObject({ proposed: [], rejected: [] });
+    expect(out.pair_advice[0].removals.note || '').toMatch(/unreachable|failed/i);
+    // the scope leg still ran — one leg's failure must not kill the next
+    expect(out.pair_advice[0].scope.proposed).toBe('primary texts');
+  });
+
+  it('the pinned vocabulary is exercised on a passing rationale — outside rejected, case-insensitive inside accepted', async () => {
+    // review round IMP-5: the rationale check short-circuits the chain —
+    // the vocab branch needs its own passing-rationale probes
+    removalRouteQuery();
+    process.env.OKF_SCOPE_VOCABULARY = 'primary texts, commentary';
+    try {
+      headTestService.guardSuggestions.mockReturnValue({ accepted: ['vat-forms'], rejected: [] });
+      headTestService.guardRemovals.mockResolvedValue({ accepted: [], rejected: [] });
+      // explain 1: a passing rationale but a scope outside the pin
+      frontmatterService.vllmChatCompletions
+        .mockResolvedValueOnce(llmResponse({ tags: ['VAT Forms'], notes: '' }))
+        .mockResolvedValueOnce(llmResponse({ removals: [], notes: '' }))
+        .mockResolvedValueOnce(llmResponse({ scope: 'off-family scope', notes: 'the family is named' }))
+        .mockResolvedValue(llmResponse({ claim_tags: [], head_terms: [], notes: '' }));
+      const out1 = await svc.explainSuiteFailures('me', 's1', {});
+      expect(out1.pair_advice[0].scope.proposed).toBeNull();
+      expect(out1.pair_advice[0].scope.rejected_reason).toContain('pinned scope vocabulary');
+      // explain 2: inside the pin, CASED differently — the compare is
+      // case-insensitive
+      frontmatterService.vllmChatCompletions
+        .mockResolvedValueOnce(llmResponse({ tags: ['VAT Forms'], notes: '' }))
+        .mockResolvedValueOnce(llmResponse({ removals: [], notes: '' }))
+        .mockResolvedValueOnce(llmResponse({ scope: 'PRIMARY TEXTS', notes: 'the family, upper-cased' }))
+        .mockResolvedValue(llmResponse({ claim_tags: [], head_terms: [], notes: '' }));
+      const out2 = await svc.explainSuiteFailures('me', 's1', {});
+      expect(out2.pair_advice[0].scope.proposed).toBe('PRIMARY TEXTS');
+      expect(out2.pair_advice[0].scope.rejected_reason).toBeNull();
+    } finally {
+      delete process.env.OKF_SCOPE_VOCABULARY;
+    }
+  });
+
+  it('a rival whose repo-doc read fails fails ALONE — the loop continues and the explain still completes', async () => {
+    // review round MB-3: the hoisted reads sit outside the additions try;
+    // one rival's transient read error must cost ITS advice only, never
+    // the whole explain (the stranded-placeholder path was engineered away
+    // once already — it must not come back through a hoist)
+    routeQuery({
+      selfRun: stealRun(
+        [
+          { query: 's1', kind: 'positive', head_claimed: false, winner: 'rival', winner_name: 'Rival' },
+          { query: 's2', kind: 'positive', head_claimed: false, winner: 'rival2', winner_name: 'Rival2' },
+          { query: 'ok1', kind: 'positive', head_claimed: true, under_test_wins_head: true }
+        ],
+        { repo_ids: ['me', 'rival', 'rival2'] }
+      ),
+      rivalRuns: {
+        rival: {
+          _key: 'rr1',
+          repo_id: 'rival',
+          kind: 'run',
+          payload: { results: [{ query: 'rp1', kind: 'positive' }] }
+        },
+        rival2: {
+          _key: 'rr2',
+          repo_id: 'rival2',
+          kind: 'run',
+          payload: { results: [{ query: 'rp2', kind: 'positive' }] }
+        }
+      }
+    });
+    frontmatterService.readFrontmatterFromRepoDoc.mockImplementation((id) => {
+      // ONLY rival2's doc read dies — the SELF read and the first rival
+      // must succeed, or the failure escapes the pair loop and this test
+      // proves the wrong fence
+      if (id === 'rival2') {
+        return Promise.reject(new Error('doc read died'));
+      }
+      return Promise.resolve({ topic: ['echo-tag'], entity: [], forbidden: [], summary: 'Commentary' });
+    });
+    frontmatterService.vllmChatCompletions
+      .mockResolvedValueOnce(llmResponse({ tags: ['VAT Forms'], notes: '' }))
+      .mockResolvedValueOnce(llmResponse({ removals: [{ field: 'topic', value: 'echo-tag' }], notes: 'drop the echo' }))
+      .mockResolvedValueOnce(llmResponse({ scope: 'primary texts', notes: 'the family' }))
+      .mockResolvedValue(llmResponse({ claim_tags: [], head_terms: [], notes: '' }));
+    headTestService.guardSuggestions.mockReturnValue({ accepted: ['vat-forms'], rejected: [] });
+    headTestService.guardRemovals.mockResolvedValue({ accepted: [], rejected: [] });
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    const rows = out.pair_advice || [];
+    expect(rows).toHaveLength(2);
+    expect(rows[0].proposed_tags).toEqual(['vat-forms']);
+    expect(rows[0].removals.proposed).toEqual([]);
+    expect(rows[1].note || '').toMatch(/unreachable|failed/i);
+    // the run reached its terminal bookkeeping — the audit trail landed
+    const explain = Object.values(__mockDb._stores.okf_head_test_runs).find((d) => d.kind === 'explain');
+    expect(explain.status).toBe('done');
+  });
+
+  it('the fail-closed redaction strips the WI-2 keys with the rival-authored additions fields', async () => {
+    // review round MB-2: removals.rejected[].reason embeds the RIVAL's
+    // positive query text verbatim; scope.proposed/notes are rival-authored
+    // — a caller without the rival's traversal gets NONE of it
+    routeQuery({
+      selfRun: stealRun(
+        [{ query: 's1', kind: 'positive', head_claimed: false, winner: 'rival', winner_name: 'Rival' }],
+        { repo_ids: ['me'] }
+      ),
+      rivalRuns: { rival: { _key: 'rr1', repo_id: 'rival', kind: 'run', payload: { results: [] } } }
+    });
+    const runKey = 'x-redact-2333';
+    // the store exists only after a handle was handed out (the mock creates
+    // it lazily and _reset() wipes it) — touch the handle before writing
+    __mockDb.collection('okf_head_test_runs');
+    __mockDb._stores.okf_head_test_runs[runKey] = {
+      _key: runKey,
+      repo_id: 'me',
+      kind: 'explain',
+      status: 'done',
+      suite_key: 's1',
+      created_at: '2026-12-04T00:00:00.000Z',
+      payload: {
+        pair_advice: [
+          {
+            by_repo: 'rival',
+            by_name: 'Rival',
+            count: 1,
+            queries: ['s1'],
+            in_carrier: true,
+            proposed_tags: ['vat-forms'],
+            rejected: [{ tag: 'x', reason: 'rival content' }],
+            llm_note: 'rival note',
+            source: 'llm',
+            removals: {
+              proposed: [{ field: 'topic', value: 'rival-topic' }],
+              rejected: [
+                { field: 'entity', value: 'rival-entity', reason: 'would degrade the rival own positive "rp1"' }
+              ],
+              note: 'rival rationale'
+            },
+            scope: { proposed: 'rival scope', notes: 'rival reasoning', rejected_reason: null }
+          }
+        ]
+      },
+      created_by: 'test'
+    };
+    // the caller cannot traverse the rival
+    repositoryService.getById.mockImplementation((id, _o) => {
+      if (id === 'rival') {
+        const err = new Error('not found');
+        err.code = 'REPO_NOT_FOUND';
+        err.status = 404;
+        return Promise.reject(err);
+      }
+      return Promise.resolve({ _key: 'me', name: 'Me' });
+    });
+    const out = await svc.getExplainFailures('me', 's1', runKey, { authz: { sub: 'someone' } });
+    const row = out.payload.pair_advice[0];
+    expect(row.note).toContain('outside your access');
+    expect(row.proposed_tags).toBeUndefined();
+    expect(row.removals).toBeUndefined();
+    expect(row.scope).toBeUndefined();
+    // identity + the victim's own queries survive (the accepted posture)
+    expect(row.count).toBe(1);
+    expect(row.queries).toEqual(['s1']);
   });
 });

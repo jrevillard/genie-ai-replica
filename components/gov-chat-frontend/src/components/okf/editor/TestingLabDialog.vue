@@ -79,6 +79,32 @@
       </span>
     </p>
 
+    <!-- #2276: the embedded-help affordance + the PERSISTENT outcome band.
+         Both sit OUTSIDE the tab panes on purpose: the outcome must survive
+         tab switches (Req 3 — it never rides on the pane being open), and
+         help must be reachable from every tab. -->
+    <div class="okf-headtest__labhead">
+      <DsButton variant="secondary" small data-test-id="okf-lab-help" @click="guideVisible = true">
+        {{ translate('okf.testingLab.guide.open', 'How the Testing Lab works') }}
+      </DsButton>
+    </div>
+    <div
+      v-if="runOutcome"
+      class="okf-headtest__outcome"
+      :class="'okf-headtest__outcome--' + runOutcome.variant"
+      data-test-id="okf-lab-outcome"
+      role="alert"
+    >
+      <div class="okf-headtest__outcome-line">
+        <strong>{{ translate('okf.testingLab.outcome.reasonLabel', 'What happened') }}</strong>
+        {{ runOutcome.reason }}
+      </div>
+      <div class="okf-headtest__outcome-line">
+        <strong>{{ translate('okf.testingLab.outcome.actionLabel', 'Required next action') }}</strong>
+        {{ runOutcome.action }}
+      </div>
+    </div>
+
     <DsTabs v-model="tab" :tabs="tabDefs" class="okf-headtest__tabs" data-test-id="okf-lab-tabs">
       <!-- ───────────────────────── TAB 1: HEAD ───────────────────────── -->
       <div v-show="tab === 'head'" class="okf-headtest__pane" data-test-id="okf-lab-pane-head">
@@ -153,6 +179,14 @@
           <DsButton variant="primary" small :disabled="busy !== null || !query.trim()" @click="onRunTest">
             {{ translate('okf.testingLab.test.run', 'Run test') }}
           </DsButton>
+          <DsInfoTip
+            :text="
+              translate(
+                'okf.testingLab.tips.runTest',
+                'One query against every head in the deployment: the head scores, the gate verdict (Floor / Forbidden tags / Margin) and who wins. Use it to sanity-check one routing decision before running a whole suite.'
+              )
+            "
+          />
         </div>
         <label class="okf-headtest__adversarial">
           <input v-model="adversarial" type="checkbox" />
@@ -279,6 +313,14 @@
               <DsButton variant="secondary" small :disabled="busy !== null || explainLoading" @click="onExplainClaim">
                 {{ translate('okf.testingLab.teach.explain', 'Explain & suggest') }}
               </DsButton>
+              <DsInfoTip
+                :text="
+                  translate(
+                    'okf.testingLab.tips.explainSuggest',
+                    'Asks the model why this query passes the head and which forbidden tags would exclude it — screened by the guardrail so a tag that would suppress the repository\u2019s own subject is never proposed.'
+                  )
+                "
+              />
               <DsSpinner v-if="explainLoading" size="sm" class="okf-headtest__busy">
                 {{
                   translate('okf.testingLab.teach.explainBusy', 'Explaining — the model is proposing forbidden tags…')
@@ -346,6 +388,14 @@
                   <DsButton variant="primary" small :disabled="busy !== null" @click="onRebuildRerun">
                     {{ translate('okf.testingLab.teach.rebuildRerun', 'Rebuild head & re-run') }}
                   </DsButton>
+                  <DsInfoTip
+                    :text="
+                      translate(
+                        'okf.testingLab.tips.rebuildRerunTest',
+                        'One head rebuild, then the same query re-run, so the verdict reflects the taught tags. The suite history is untouched — this re-runs the single probe.'
+                      )
+                    "
+                  />
                   <DsSpinner
                     v-if="busy === 'save-tag' || busy === 'rebuild-rerun' || busy === 'advisor-apply'"
                     size="sm"
@@ -416,6 +466,14 @@
                 <DsButton variant="secondary" small :disabled="busy !== null" @click="onRevertTo(e)">
                   {{ translate('okf.testingLab.suites.revertAction', 'Revert') }}
                 </DsButton>
+                <DsInfoTip
+                  :text="
+                    translate(
+                      'okf.testingLab.tips.revert',
+                      'Restores the frontmatter snapshot saved at this timestamp, then offers Rebuild & re-run. The cycle\'s undo — every save is snapshotted server-side.'
+                    )
+                  "
+                />
               </li>
             </ul>
             <p v-else class="okf-headtest__teach-text okf-headtest__empty">
@@ -438,6 +496,14 @@
               <DsButton variant="primary" small :disabled="busy !== null" @click="onRebuildRerun">
                 {{ translate('okf.testingLab.teach.rebuildRerun', 'Rebuild head & re-run') }}
               </DsButton>
+              <DsInfoTip
+                :text="
+                  translate(
+                    'okf.testingLab.tips.rebuildRerunTest',
+                    'One head rebuild, then the same query re-run, so the verdict reflects the taught tags. The suite history is untouched — this re-runs the single probe.'
+                  )
+                "
+              />
             </div>
           </template>
         </div>
@@ -457,6 +523,14 @@
             "
             :maxlength="80"
           />
+          <DsInfoTip
+            :text="
+              translate(
+                'okf.testingLab.tips.suiteName',
+                'An optional display name for the next generated suite. The suite key stays the identity; the name is what the Saved-suites table shows.'
+              )
+            "
+          />
         </div>
         <!-- #2061 phase 4 (E-5): the Evaluation Context this suite is minted
              FOR. Without it the suite is minted against the whole
@@ -475,12 +549,60 @@
               )
             "
           />
+          <!-- #2322 — the suite xlsx (ONE layout with the RAGAS tab): export
+               + template are read-scope (visible to a read-only viewer);
+               the import is an admin mutation. Tips follow buttons. -->
+          <DsButton v-if="suite" variant="secondary" small :disabled="busy !== null" @click="onExportSuiteXlsx">
+            {{ translate('okf.testingLab.suites.exportSuite', 'Export suite (.xlsx)') }}
+          </DsButton>
+          <DsInfoTip
+            :text="
+              translate(
+                'okf.testingLab.tips.exportSuite',
+                'Downloads the current suite as a workbook — positives blank-classed, every negative probe with its class, expected repo and reason. Fills the same template the RAGAS tab uses.'
+              )
+            "
+          />
+          <label v-if="!readOnly" class="okf-headtest__file-label">
+            <input type="file" accept=".xlsx" :disabled="busy !== null" @change="onImportSuiteXlsx" />
+            <DsButton variant="secondary" small tag="span" :disabled="busy !== null">
+              {{ translate('okf.testingLab.suites.importSuite', 'Import suite (.xlsx)') }}
+            </DsButton>
+          </label>
+          <DsInfoTip
+            v-if="!readOnly"
+            :text="
+              translate(
+                'okf.testingLab.tips.importSuite',
+                'Loads a filled workbook as a NEW suite. Blank class rows become positives; forbidden, confusable, off-domain, meta, near-miss and abstention rows become negative probes. The import is unbound — runs are diagnostic until a superadmin binds it.'
+              )
+            "
+          />
+          <DsButton variant="secondary" small :disabled="busy !== null" @click="onDownloadSuiteTemplate">
+            {{ translate('okf.testingLab.suites.downloadTemplate', 'Download template') }}
+          </DsButton>
+          <DsInfoTip
+            :text="
+              translate(
+                'okf.testingLab.tips.downloadTemplate',
+                'Downloads a fill-in Excel template — a Read me sheet explains every column and the class vocabulary beside one clearly-marked example row.'
+              )
+            "
+          />
         </div>
         <!-- 1-8c: user-controlled query counts per class (David: "give the
              lab user the ability to control the number of test queries").
              The forbidden-derived class is deliberately absent — it scales
              with the repo's forbidden tag count, not a user knob. -->
         <div class="okf-headtest__counts">
+          <DsInfoTip
+            :text="
+              translate(
+                'okf.testingLab.tips.counts',
+                'How many queries the LLM writes per class: should-route positives, confusable negatives, random negatives, system-noise meta queries and near-miss negatives. Larger counts cost more LLM calls and take longer.'
+              )
+            "
+          />
           <label v-for="c in countControls" :key="c.key" class="okf-headtest__count">
             <span class="okf-headtest__count-label">{{ c.label }}</span>
             <DsInput
@@ -613,6 +735,14 @@
             <DsButton variant="secondary" small :disabled="busy !== null" @click="onRunSuite">
               {{ translate('okf.testingLab.suites.run', 'Run all queries') }}
             </DsButton>
+            <DsInfoTip
+              :text="
+                translate(
+                  'okf.testingLab.tips.runSuite',
+                  'Scores every suite query against the competing heads. The verdict fields (comparability, skips, pool coverage) ride the run record — read them beside the pass rate. Rebuilding the head or changing tags invalidates previous run comparisons; re-run after every change.'
+                )
+              "
+            />
             <!-- 1-8d: the suite's forbidden rows were derived from the
                  forbidden list AT GENERATION TIME — after any tag change
                  they no longer match the repo (say it, don't hide it). -->
@@ -809,6 +939,41 @@
               {{ translate('okf.testingLab.suites.stealsNotMeasured', 'Steals: not measured') }}
             </span>
           </div>
+          <!-- #2276 Req3: the VERDICT FIELDS of the completed run — the
+               comparability statement, its pairing reasons, the skipped rows
+               and the pool coverage — rendered BESIDE the pass rate, never
+               folded into it. -->
+          <div v-if="lastRunPairing" class="okf-headtest__verdict-fields" data-test-id="okf-lab-verdict">
+            <DsPill :variant="lastRunPairing.comparable ? 'success' : 'warning'">
+              {{
+                lastRunPairing.comparable
+                  ? translate('okf.testingLab.verdict.comparable', 'comparable measurement')
+                  : translate('okf.testingLab.verdict.notComparable', 'NOT comparable')
+              }}
+            </DsPill>
+            <span v-for="reason in lastRunPairing.reasons || []" :key="reason" class="okf-headtest__muted">
+              {{ pairingReasonLabel(reason) }}
+            </span>
+            <span v-if="lastRunSummary && lastRunSummary.n_skipped" class="okf-headtest__muted">
+              {{
+                translate('okf.testingLab.verdict.skipped', 'skipped: {n}').replace(
+                  '{n}',
+                  String(lastRunSummary.n_skipped)
+                )
+              }}
+            </span>
+            <span
+              v-if="lastRunPairing.pool_coverage !== null && lastRunPairing.pool_coverage !== undefined"
+              class="okf-headtest__muted"
+            >
+              {{
+                translate('okf.testingLab.verdict.poolCoverage', 'pool coverage: {pct}%').replace(
+                  '{pct}',
+                  String(Math.round((lastRunPairing.pool_coverage || 0) * 100))
+                )
+              }}
+            </span>
+          </div>
           <!-- #2061: when the deployment's route knobs make the Lab's
                verdict NOT stand for production, the run says so here
                instead of certifying a parity that does not hold. -->
@@ -869,6 +1034,14 @@
             <DsButton variant="secondary" small :disabled="busy !== null" @click="showRevertPanel">
               {{ translate('okf.testingLab.suites.tripwireRevert', 'View revert options') }}
             </DsButton>
+            <DsInfoTip
+              :text="
+                translate(
+                  'okf.testingLab.tips.tripwireRevert',
+                  'The tripwire fired: re-running the same suite dropped positives. Opens the frontmatter save history so the previous tags can be restored.'
+                )
+              "
+            />
           </div>
           <!-- 1-8c: BATCH advice — the anti-treadmill (David: this must
                never become a per-query full-time job). One review per run:
@@ -886,6 +1059,14 @@
             >
               {{ translate('okf.testingLab.suites.explainFailures', 'Explain failures') }}
             </DsButton>
+            <DsInfoTip
+              :text="
+                translate(
+                  'okf.testingLab.tips.explainFailures',
+                  'ONE model call for every failing row of the last run: it proposes forbidden tags that fix the failures, screened by the guardrail. Available when the run has failing negatives or positives.'
+                )
+              "
+            />
             <DsSpinner v-if="explainFailuresLoading" size="sm" class="okf-headtest__busy">
               {{
                 translate(
@@ -902,6 +1083,14 @@
             <DsButton variant="secondary" small :disabled="busy !== null || advisorLoading" @click="onRecommend">
               {{ translate('okf.testingLab.advisor.run', 'Advisor: recommend tag changes') }}
             </DsButton>
+            <DsInfoTip
+              :text="
+                translate(
+                  'okf.testingLab.tips.advisor',
+                  'The comprehensive advisor simulates every proposed tag change against recent runs BEFORE recommending it, so you see the predicted pass-rate effect. Apply is one rebuild + one re-run.'
+                )
+              "
+            />
             <DsSpinner v-if="advisorLoading" size="sm" class="okf-headtest__busy">
               {{ translate('okf.testingLab.advisor.busy', 'Simulating tag changes across recent runs…') }}
             </DsSpinner>
@@ -1011,6 +1200,14 @@
                   <DsButton variant="secondary" small :disabled="busy !== null" @click="onAdvisorFlip(ra)">
                     {{ translate('okf.testingLab.advisor.flipToPositive', 'Flip to positive') }}
                   </DsButton>
+                  <DsInfoTip
+                    :text="
+                      translate(
+                        'okf.testingLab.tips.flipPositive',
+                        'The corpus itself answers this negative — flipping it to positive makes the suite match reality. Applied with the next rebuild.'
+                      )
+                    "
+                  />
                 </li>
               </ul>
             </template>
@@ -1045,6 +1242,20 @@
               >
                 {{ translate('okf.testingLab.advisor.apply', 'Apply changes & rebuild & re-run suite') }}
               </DsButton>
+              <DsInfoTip
+                v-if="
+                  advisorAddTags.length ||
+                  advisorRemoveTags.length ||
+                  advisorExtraRemove.length ||
+                  advisorNarrowPairs.length
+                "
+                :text="
+                  translate(
+                    'okf.testingLab.tips.advisorApply',
+                    'Applies every selected tag change in ONE frontmatter save, rebuilds the head and re-runs the suite — the whole advisor cycle in one click.'
+                  )
+                "
+              />
             </div>
           </div>
           <!-- The advisor RAN and returned nothing (advisorLoaded, set only
@@ -1108,6 +1319,14 @@
                 <DsButton variant="secondary" small :disabled="busy !== null" @click="onTeachAllTags">
                   {{ translate('okf.testingLab.suites.addAll', 'Add all') }}
                 </DsButton>
+                <DsInfoTip
+                  :text="
+                    translate(
+                      'okf.testingLab.tips.addAll',
+                      'Adds every guardrail-approved suggested tag to the forbidden list in one save. The rejected proposals stay visible below with their reason.'
+                    )
+                  "
+                />
                 <DsButton
                   v-if="taughtTags.length || removedTags.length"
                   variant="primary"
@@ -1117,6 +1336,14 @@
                 >
                   {{ translate('okf.testingLab.suites.rebuildRerun', 'Rebuild head & re-run suite') }}
                 </DsButton>
+                <DsInfoTip
+                  :text="
+                    translate(
+                      'okf.testingLab.tips.rebuildRerunSuite',
+                      'Rebuilds the head and re-runs the WHOLE suite, so the pass rate reflects the tag changes. WARNING: previous run comparisons of this suite are invalidated — the run history keeps both for the record.'
+                    )
+                  "
+                />
                 <DsSpinner
                   v-if="busy === 'save-tag' || busy === 'rebuild-rerun' || busy === 'advisor-apply'"
                   size="sm"
@@ -1180,10 +1407,148 @@
                 <DsButton variant="primary" small :disabled="busy !== null" @click="onRebuildSuiteRerun">
                   {{ translate('okf.testingLab.suites.rebuildRerun', 'Rebuild head & re-run suite') }}
                 </DsButton>
+                <DsInfoTip
+                  :text="
+                    translate(
+                      'okf.testingLab.tips.rebuildRerunSuite',
+                      'Rebuilds the head and re-runs the WHOLE suite, so the pass rate reflects the tag changes. WARNING: previous run comparisons of this suite are invalidated — the run history keeps both for the record.'
+                    )
+                  "
+                />
               </div>
             </div>
+            <!-- #2303: the Advisor names the thief — the four-way
+                 accounting of the lost positives, the ranked steal pairs
+                 (the dominant rival's proposals are ONE-CLICK applicable
+                 to THAT rival's forbidden list), and the additive
+                 sharpening terms. -->
+            <div v-if="failureClassification" class="okf-headtest__classification">
+              <p class="okf-headtest__teach-text okf-headtest__empty">
+                {{
+                  translate(
+                    'okf.testingLab.suites.classification',
+                    'Lost positives: {steal} stolen by a rival, {veto} vetoed by own tags, {margin} margin-killed, {nowin} unclaimed.'
+                  )
+                    .replace('{steal}', String(failureClassification.steal))
+                    .replace('{veto}', String(failureClassification.veto_kill))
+                    .replace('{margin}', String(failureClassification.margin_kill))
+                    .replace('{nowin}', String(failureClassification.no_winner))
+                }}
+              </p>
+            </div>
+            <div v-if="pairAdvice.length" class="okf-headtest__pairs">
+              <p class="okf-headtest__teach-text okf-headtest__empty">
+                {{
+                  translate(
+                    'okf.testingLab.suites.pairAdviceTitle',
+                    'Stolen positives — ranked by recoverable failures'
+                  )
+                }}
+              </p>
+              <div v-for="pair in pairAdvice" :key="'pair-' + pair.by_repo" class="okf-headtest__pair">
+                <p class="okf-headtest__teach-text">
+                  {{
+                    translate(
+                      'okf.testingLab.suites.pairRecovers',
+                      'Fixing this pair recovers {n} of {m} lost positives'
+                    )
+                      .replace('{n}', String(pair.recoverable))
+                      .replace('{m}', String(classificationStealTotal))
+                  }}
+                  — {{ pair.by_name || pair.by_repo }}
+                  <span v-if="!pair.in_carrier">{{ pair.note }}</span>
+                </p>
+                <div v-if="pair.proposed_tags && pair.proposed_tags.length" class="okf-headtest__chips">
+                  <DsTag
+                    v-for="t in pair.proposed_tags"
+                    :key="'rival-' + pair.by_repo + '-' + t"
+                    :variant="isRivalTaught(pair.by_repo, t) ? 'success' : 'accent'"
+                    class="okf-headtest__rival-chip"
+                    role="button"
+                    :title="
+                      translate(
+                        'okf.testingLab.tips.rivalApply',
+                        'One click adds this forbidden tag to the rival repository’s forbidden list.'
+                      )
+                    "
+                    @click="onTeachRivalTag(t, pair)"
+                  >
+                    {{ isRivalTaught(pair.by_repo, t) ? '✓' : '+' }} {{ t }}
+                  </DsTag>
+                </div>
+                <div v-if="pair.rejected && pair.rejected.length" class="okf-headtest__chips">
+                  <DsTag
+                    v-for="r in pair.rejected"
+                    :key="'rivalrej-' + pair.by_repo + '-' + r.tag"
+                    variant="neutral"
+                    class="okf-headtest__rejected-chip"
+                    :title="r.reason"
+                  >
+                    ✕ {{ r.tag }}<span v-if="r.reason" class="okf-headtest__rejected-reason"> — {{ r.reason }}</span>
+                  </DsTag>
+                </div>
+              </div>
+            </div>
+            <div v-if="sharpening" class="okf-headtest__sharpening">
+              <p class="okf-headtest__teach-text okf-headtest__empty">
+                {{
+                  translate(
+                    'okf.testingLab.suites.sharpeningTitle',
+                    'Additive sharpening — claim tags and head terms for this repository'
+                  )
+                }}
+              </p>
+              <div v-if="sharpening.claim_tags && sharpening.claim_tags.length" class="okf-headtest__chips">
+                <DsTag
+                  v-for="t in sharpening.claim_tags"
+                  :key="'shp-' + t"
+                  variant="accent"
+                  class="okf-headtest__rejected-chip"
+                >
+                  {{ t }}
+                </DsTag>
+              </div>
+              <div v-if="sharpening.head_terms && sharpening.head_terms.length" class="okf-headtest__chips">
+                <DsTag
+                  v-for="t in sharpening.head_terms"
+                  :key="'sht-' + t"
+                  variant="accent"
+                  class="okf-headtest__rejected-chip"
+                >
+                  {{ t }}
+                </DsTag>
+              </div>
+              <div v-if="sharpening.rejected && sharpening.rejected.length" class="okf-headtest__chips">
+                <DsTag
+                  v-for="r in sharpening.rejected"
+                  :key="'shr-' + r.term"
+                  variant="neutral"
+                  class="okf-headtest__rejected-chip"
+                  :title="r.reason"
+                >
+                  ✕ {{ r.term }}<span v-if="r.reason" class="okf-headtest__rejected-reason"> — {{ r.reason }}</span>
+                </DsTag>
+              </div>
+              <p
+                v-if="sharpening.rejected && sharpening.rejected.length"
+                class="okf-headtest__teach-text okf-headtest__empty"
+              >
+                {{
+                  translate(
+                    'okf.testingLab.suites.sharpeningRejected',
+                    'Screened out — a term must neither suppress this repository’s positives nor poach the rival’s.'
+                  )
+                }}
+              </p>
+            </div>
             <p
-              v-if="!batchTags.length && !removalSuggestions.length && !batchRejected.length"
+              v-if="
+                !batchTags.length &&
+                !removalSuggestions.length &&
+                !batchRejected.length &&
+                !pairAdvice.length &&
+                !sharpening
+              "
               class="okf-headtest__teach-text okf-headtest__empty"
             >
               {{
@@ -1218,7 +1583,23 @@
             :placeholder="translate('okf.testingLab.suites.addPlaceholder', 'Your own probe query…')"
             class="okf-headtest__query-input"
           />
+          <DsInfoTip
+            :text="
+              translate(
+                'okf.testingLab.tips.manualQuery',
+                'Type your own probe query here, pick what it asserts with the selector beside, then add it to the suite.'
+              )
+            "
+          />
           <DsSelect v-model="manualKind" :options="manualKindOptions" class="okf-headtest__kind-select" />
+          <DsInfoTip
+            :text="
+              translate(
+                'okf.testingLab.tips.manualKind',
+                'What your own query asserts: positive = should route here; negative classes = should NOT (near-miss, confusable, off-domain, meta).'
+              )
+            "
+          />
           <DsButton
             variant="secondary"
             small
@@ -1227,6 +1608,14 @@
           >
             {{ translate('okf.testingLab.suites.add', 'Add to suite') }}
           </DsButton>
+          <DsInfoTip
+            :text="
+              translate(
+                'okf.testingLab.tips.addQuery',
+                'Adds your own query to the current suite as a permanent row. It participates in every later run of this suite.'
+              )
+            "
+          />
         </div>
 
         <!-- 1-8d: Revert tags — the cycle's undo, requirement (3). Every
@@ -1260,6 +1649,14 @@
                 <DsButton variant="secondary" small :disabled="busy !== null" @click="onRevertTo(e)">
                   {{ translate('okf.testingLab.suites.revertAction', 'Revert') }}
                 </DsButton>
+                <DsInfoTip
+                  :text="
+                    translate(
+                      'okf.testingLab.tips.revert',
+                      'Restores the frontmatter snapshot saved at this timestamp, then offers Rebuild & re-run. The cycle\'s undo — every save is snapshotted server-side.'
+                    )
+                  "
+                />
               </li>
             </ul>
             <p v-else class="okf-headtest__teach-text okf-headtest__empty">
@@ -1282,8 +1679,70 @@
               <DsButton variant="primary" small :disabled="busy !== null" @click="onRebuildSuiteRerun">
                 {{ translate('okf.testingLab.suites.rebuildRerun', 'Rebuild head & re-run suite') }}
               </DsButton>
+              <DsInfoTip
+                :text="
+                  translate(
+                    'okf.testingLab.tips.rebuildRerunSuite',
+                    'Rebuilds the head and re-runs the WHOLE suite, so the pass rate reflects the tag changes. WARNING: previous run comparisons of this suite are invalidated — the run history keeps both for the record.'
+                  )
+                "
+              />
             </div>
           </template>
+        </div>
+
+        <!-- #2335 WI-4a: the applied-edit ledger — every APPLIED
+             frontmatter edit with its evidence (run) and rationale. The
+             TSV contract's human face; rollback stays in the Revert
+             panel above. -->
+        <div class="okf-headtest__ledger">
+          <span class="okf-headtest__teach-title">
+            {{ translate('okf.testingLab.suites.ledger.title', 'Applied-edit ledger') }}
+          </span>
+          <DsSpinner v-if="ledgerLoading" size="sm" class="okf-headtest__busy" />
+          <template v-else>
+            <table
+              v-if="ledgerRows && ledgerRows.length"
+              class="okf-headtest__scores"
+              data-test-id="okf-lab-ledger-table"
+            >
+              <thead>
+                <tr>
+                  <th>{{ translate('okf.testingLab.suites.ledger.col.when', 'When') }}</th>
+                  <th>{{ translate('okf.testingLab.suites.ledger.col.field', 'Field') }}</th>
+                  <th>{{ translate('okf.testingLab.suites.ledger.col.action', 'Action') }}</th>
+                  <th>{{ translate('okf.testingLab.suites.ledger.col.change', 'Change') }}</th>
+                  <th>{{ translate('okf.testingLab.suites.ledger.col.run', 'Run') }}</th>
+                  <th>{{ translate('okf.testingLab.suites.ledger.col.rationale', 'Rationale') }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(r, ri) in ledgerRows" :key="r.applied_at + r.field + ri">
+                  <td>{{ shortDate(r.applied_at) }}</td>
+                  <td>{{ r.field }}</td>
+                  <td>{{ r.action }}</td>
+                  <td>{{ ledgerChange(r) }}</td>
+                  <td>{{ (r.evidence && r.evidence.run_key) || '—' }}</td>
+                  <td>{{ r.rationale }}</td>
+                </tr>
+              </tbody>
+            </table>
+            <p
+              v-else-if="ledgerRows !== null"
+              class="okf-headtest__teach-text okf-headtest__empty"
+              data-test-id="okf-lab-ledger-empty"
+            >
+              {{ translate('okf.testingLab.suites.ledger.empty', 'No frontmatter edits recorded yet.') }}
+            </p>
+          </template>
+          <DsInfoTip
+            :text="
+              translate(
+                'okf.testingLab.suites.ledger.tip',
+                'Every applied frontmatter edit is recorded with its evidence and rationale. The machine-readable TSV export rides the repo endpoint; rollback stays in the Revert panel above.'
+              )
+            "
+          />
         </div>
 
         <h4 class="okf-headtest__suite-title">
@@ -1407,6 +1866,14 @@
                   >
                     {{ translate('okf.testingLab.suites.load', 'Load') }}
                   </DsButton>
+                  <DsInfoTip
+                    :text="
+                      translate(
+                        'okf.testingLab.tips.load',
+                        'Pulls this saved suite\'s full rows back as the current suite. A head suite loads here; a RAGAS suite loads in the Benchmarks tab.'
+                      )
+                    "
+                  />
                   <button
                     type="button"
                     class="okf-headtest__row-btn okf-headtest__row-btn--danger"
@@ -1427,6 +1894,11 @@
            panel owns its generate/run/results/explain/import/export UI);
            the dialog only supplies the repo + read-only posture and merges
            the panel's suites into the shared saved list above. -->
+      <!-- #2332 WI-1 — the steal matrix: who wins the positives of this
+           repository, carrier-wide. Lazy fetch on first activation. -->
+      <div v-show="tab === 'steal'" class="okf-headtest__pane" data-test-id="okf-lab-pane-steal">
+        <StealMatrixPanel :repo="repo" :tab-now="tab" />
+      </div>
       <div v-show="tab === 'ragas'" class="okf-headtest__pane">
         <OkfRagasPanel ref="ragasPanel" :repo="repo" :read-only="readOnly" @changed="refreshRagasSuites()" />
       </div>
@@ -1480,14 +1952,21 @@
         </p>
       </DsDialog>
     </DsTabs>
+
+    <!-- #2276 Req2: the embedded Lab guide (the RagasGuideDialog idiom —
+         chapters for the workflow, the context, the pairing tiers, the
+         RAGAS data dependency, the superadmin powers, the re-run rules). -->
+    <OkfLabGuideDialog :visible="guideVisible" @close="guideVisible = false" />
   </DsDialog>
 </template>
 
 <script>
 import translateMixin from '../../../mixins/translateMixin';
 import evalContextSurfaceMixin from '../../../mixins/evalContextSurfaceMixin';
-import { translateLabError, isLabelsStale } from '../../../services/okfRepoOps';
+import { translateLabError, isLabelsStale, labOutcomeText, pairingReasonText } from '../../../services/okfRepoOps';
 import { toEpochMs } from '../piiReview.js';
+import { fieldsOf as fieldsOfShared } from './frontmatterFields';
+import { saveBlob } from '../../../utils/fileDownload';
 import DsDialog from '../../ds/Dialog.vue';
 import DsTabs from '../../ds/Tabs.vue';
 import OkfRagasPanel from './RagasPanel.vue';
@@ -1504,18 +1983,14 @@ import DsProgress from '../../ds/Progress.vue';
 // and the picker that names the context a suite is minted FOR.
 import EvalContextPanel from './EvalContextPanel.vue';
 import EvalContextPicker from './EvalContextPicker.vue';
+import OkfLabGuideDialog from './LabGuideDialog.vue';
+// #2332 WI-1 — the steal matrix: the carrier-wide worklist, its own pane
+// component (the RagasPanel idiom).
+import StealMatrixPanel from './StealMatrixPanel.vue';
 
 // The head text is assembled server-side as "Label: v1, v2. …" lines; the
 // panel re-renders each frontmatter field from the STORED frontmatter on
 // the repo doc (the head text itself stays verbatim in the tooltip).
-const HEAD_FIELDS = [
-  { key: 'topic', labelKey: 'okf.frontmatter.field.topic', label: 'Topics' },
-  { key: 'entity', labelKey: 'okf.frontmatter.field.entity', label: 'Entities' },
-  { key: 'keyword', labelKey: 'okf.frontmatter.field.keyword', label: 'Keywords' },
-  { key: 'scope', labelKey: 'okf.frontmatter.field.scope', label: 'Scope' },
-  { key: 'forbidden', labelKey: 'okf.frontmatter.field.forbidden', label: 'Not about' }
-];
-
 export default {
   name: 'OkfTestingLabDialog',
   components: {
@@ -1532,7 +2007,9 @@ export default {
     DsProgress,
     OkfRagasPanel,
     EvalContextPanel,
-    EvalContextPicker
+    EvalContextPicker,
+    OkfLabGuideDialog,
+    StealMatrixPanel
   },
   mixins: [translateMixin, evalContextSurfaceMixin],
   props: {
@@ -1566,6 +2043,17 @@ export default {
       // so a fast load does not flash. Per-leg timings ride legTiming.
       openLoading: false,
       error: '',
+      // #2276 Req3: the structured outcome of the last refused/failed
+      // operation — {code, variant, reason, action}. Rendered in the
+      // persistent band ABOVE the tabs (it survives tab switches); cleared
+      // by the next dispatch of the same family. Never the only carrier —
+      // this.error keeps the verbatim server message beside it.
+      runOutcome: null,
+      // #2276 Req3: the PAIRING of the adopted run — comparability, reasons,
+      // skips, pool coverage — rendered as the verdict fields.
+      lastRunPairing: null,
+      // #2276 Req2: the embedded Lab guide.
+      guideVisible: false,
       query: '',
       adversarial: false,
       lastResult: null,
@@ -1602,6 +2090,8 @@ export default {
       advisorExtraRemove: [],
       advisorNarrowPairs: [],
       taughtTags: [],
+      // #2303: the rival chips applied this session ('repoId:tag' keys)
+      taughtRivalTags: [],
       // 1-8d: the guarded cycle — removedTags mirrors taughtTags for the
       // removal chips; tripwire holds a positive-regression detection for
       // the last same-suite re-run (dropped count); the Revert panel's
@@ -1611,6 +2101,9 @@ export default {
       tripwire: null,
       lastRunSuiteKey: null,
       fmHistory: [],
+      // #2335 WI-4a — the applied-edit ledger
+      ledgerRows: null,
+      ledgerLoading: false,
       // STALE-ANSWER GUARD. Bumped whenever the SUBJECT of an in-flight read
       // changes: `suiteEpoch` by anything that swaps this.suite, `queryEpoch`
       // by anything that re-runs or rewrites this.query. A read captures the
@@ -1711,6 +2204,7 @@ export default {
         { value: 'head', label: this.translate('okf.testingLab.tab.head', 'Head') },
         { value: 'test', label: this.translate('okf.testingLab.tab.test', 'Test') },
         { value: 'suites', label: this.translate('okf.testingLab.tab.suites', 'Suites & analytics') },
+        { value: 'steal', label: this.translate('okf.testingLab.tab.steal', 'Steal matrix') },
         { value: 'ragas', label: this.translate('okf.testingLab.tab.ragas', 'RAGAS Benchmarks') }
       ];
       // #2061 phase 4 (E-5): the Evaluation Context composer tab. It is
@@ -1738,12 +2232,9 @@ export default {
       return [...head, ...ragas].sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
     },
     headFields() {
-      const fm = (this.repo && this.repo.frontmatter) || {};
-      return HEAD_FIELDS.map((f) => ({
-        ...f,
-        label: this.translate(f.labelKey, f.label),
-        values: Array.isArray(fm[f.key]) ? fm[f.key] : fm[f.key] ? [String(fm[f.key])] : []
-      }));
+      // the SHARED vocabulary + normalizer (frontmatterFields) — the same
+      // table the steal matrix's drawer renders
+      return fieldsOfShared((this.repo && this.repo.frontmatter) || {}, (k, fb) => this.translate(k, fb));
     },
     scoreRows() {
       if (!this.lastResult) return [];
@@ -2167,6 +2658,27 @@ export default {
     positiveFailures() {
       return this.batchAdvice && this.batchAdvice.positive_failures ? this.batchAdvice.positive_failures : null;
     },
+    /** #2303: the four-way classification of the lost positives — null on
+     * legacy responses (never a crash). */
+    failureClassification() {
+      return this.batchAdvice && this.batchAdvice.failure_classification
+        ? this.batchAdvice.failure_classification
+        : null;
+    },
+    /** #2303: the ranked steal-pair advisory — every pair names the rival,
+     * the recoverable mass, its carrier state and (when minted) the
+     * guardrailed proposals. */
+    pairAdvice() {
+      return (this.batchAdvice && Array.isArray(this.batchAdvice.pair_advice) && this.batchAdvice.pair_advice) || [];
+    },
+    /** #2303: the additive sharpening block — null on legacy responses. */
+    sharpening() {
+      return this.batchAdvice && this.batchAdvice.sharpening ? this.batchAdvice.sharpening : null;
+    },
+    /** #2303: the total stolen mass the pair ranking divides by. */
+    classificationStealTotal() {
+      return this.failureClassification ? this.failureClassification.steal : 0;
+    },
     /** 1-8d: the veto attribution as one line ("Vetoed by: lung-cancer ×2,
      * non-smoking ×1") — the exact tags that over-suppressed. */
     vetoCountsText() {
@@ -2402,6 +2914,22 @@ export default {
     this.pollSignal.aborted = true;
   },
   methods: {
+    /** #2276 Req3: resolve a machine code to the structured outcome — the
+     * translated plain-language reason + the required next action. Unknown
+     * codes answer null (the plain error line carries them). The EN strings
+     * are the translate() FALLBACKS: product copy, never blank. */
+    outcomeFor(code) {
+      return labOutcomeText(code, this.translate);
+    },
+    /** #2276 Req3: a pairing reason, in plain admin language. */
+    pairingReasonLabel(reason) {
+      return pairingReasonText(reason, this.translate);
+    },
+    /** #2276 Req3: set the outcome band when a dispatch surfaces a machine
+     * code; the verbatim message stays in this.error beside it. */
+    setOutcome(code) {
+      this.runOutcome = code ? this.outcomeFor(code) : null;
+    },
     /** 1-8b: translated label for a head_claim token (floor | veto |
      * margin | claim) — used by the claims column, the banner suffix and
      * the gate breakdown. */
@@ -2441,6 +2969,15 @@ export default {
       // null = UNKNOWN (the intended repository could not be resolved) —
       // neither right nor wrong, so it is not painted as wrong.
       return !!(c && c.correct === false);
+    },
+    ledgerRunKey() {
+      // the MEASURED run the curator is looking at — the evidence the
+      // ledger row carries (never an estimate)
+      return (this.runs && this.runs[0] && this.runs[0].run_key) || undefined;
+    },
+    ledgerChange(r) {
+      const fmt = (v) => (v === undefined || v === null ? '—' : Array.isArray(v) ? v.join(', ') : String(v));
+      return fmt(r.was) + ' → ' + fmt(r.now);
     },
     shortDate(iso) {
       try {
@@ -2591,8 +3128,10 @@ export default {
       this.error = '';
       const res = await this.$store.dispatch('okf/saveFrontmatter', {
         repoId: this.repo.repo_id,
-        shape: this.buildFrontmatterShape([], [tag])
+        shape: this.buildFrontmatterShape([], [tag]),
+        ledgerMeta: { rationale: 'chip-remove', run_key: this.ledgerRunKey() }
       });
+      if (res && res.ok) this.loadFrontmatterHistory(); // the ledger shows the row it just minted
       this.busy = null;
       if (!res || !res.ok) {
         this.error =
@@ -2635,13 +3174,33 @@ export default {
       // drop is not.
       this.error = '';
       this.historyLoading = true;
-      const res = await this.$store.dispatch('okf/frontmatterHistory', { repoId: this.repo.repo_id });
+      // #2335 WI-4a — the ledger rides the same load (a cheap idempotent
+      // read; a duplicate is harmless, a silent drop is not).
+      // #2335 /simplify: the two reads are INDEPENDENT — disjoint state
+      // slots, disjoint loading flags, neither claims the shared busy
+      // slot — so they overlap; each failure surfaces independently, the
+      // history's first. A failed ledger read must still surface — a
+      // silent drop would render a fabricated "no edits recorded" audit
+      // (the exact drop class the history load fixed before this).
+      const [res, led] = await Promise.all([
+        this.$store.dispatch('okf/frontmatterHistory', { repoId: this.repo.repo_id }),
+        this.$store.dispatch('okf/headLedger', { repoId: this.repo.repo_id })
+      ]);
       this.historyLoading = false;
-      if (!res.ok) {
-        this.error = res.message || this.translate('okf.testingLab.error.history', 'Could not load the save history');
+      this.ledgerLoading = false;
+      if (!res || !res.ok) {
+        this.error =
+          (res && res.message) || this.translate('okf.testingLab.error.history', 'Could not load the save history');
         return;
       }
       this.fmHistory = res.entries || [];
+      if (!led || !led.ok) {
+        this.error =
+          (led && led.message) ||
+          this.translate('okf.testingLab.suites.ledger.loadError', 'Could not load the applied-edit ledger');
+        return;
+      }
+      this.ledgerRows = (led.result && led.result.rows) || [];
     },
     /** 1-8d: the tripwire's "Revert?" affordance — jump to the Revert
      * panel (Suites tab), highlight it, and make sure its data is in. */
@@ -2695,8 +3254,10 @@ export default {
       const t0 = Date.now();
       const res = await this.$store.dispatch('okf/saveFrontmatter', {
         repoId: this.repo.repo_id,
-        shape: this.buildFrontmatterShape([tag])
+        shape: this.buildFrontmatterShape([tag]),
+        ledgerMeta: { rationale: 'teach-tag', run_key: this.ledgerRunKey() }
       });
+      if (res && res.ok) this.loadFrontmatterHistory(); // the ledger shows the row it just minted
       this.legTiming('teach-tag-save', t0);
       this.busy = null;
       if (!res || !res.ok) {
@@ -2716,8 +3277,10 @@ export default {
       const t0 = Date.now();
       const res = await this.$store.dispatch('okf/saveFrontmatter', {
         repoId: this.repo.repo_id,
-        shape: this.buildFrontmatterShape(pending)
+        shape: this.buildFrontmatterShape(pending),
+        ledgerMeta: { rationale: 'teach-all', run_key: this.ledgerRunKey() }
       });
+      if (res && res.ok) this.loadFrontmatterHistory(); // the ledger shows the row it just minted
       this.legTiming('teach-all-save', t0, { tags: pending.length });
       this.busy = null;
       if (!res || !res.ok) {
@@ -2727,6 +3290,32 @@ export default {
       }
       for (const t of pending) if (!this.taughtTags.includes(t)) this.taughtTags.push(t);
       this.$emit('changed', { frontmatter: true });
+    },
+    /** #2303: ONE CLICK adds the rival-proposed tag to THAT rival's
+     * forbidden list — applyForbiddenToRepo builds the shape from the
+     * rival's own frontmatter, never from this repo's. */
+    async onTeachRivalTag(tag, pair) {
+      if (!tag || !pair || !pair.by_repo || this.isRivalTaught(pair.by_repo, tag) || this.busy !== null) return;
+      this.busy = 'advisor-apply';
+      this.error = '';
+      const t0 = Date.now();
+      const res = await this.$store.dispatch('okf/applyForbiddenToRepo', {
+        ledgerMeta: { rationale: 'teach-rival', run_key: this.ledgerRunKey() },
+        repoId: pair.by_repo,
+        tags: [tag]
+      });
+      this.legTiming('rival-tag-save', t0, { rival: pair.by_repo });
+      this.busy = null;
+      if (!res || !res.ok) {
+        this.error =
+          (res && res.message) || this.translate('okf.testingLab.error.saveTag', 'Could not save the forbidden tag');
+        return;
+      }
+      this.taughtRivalTags.push(pair.by_repo + ':' + tag);
+    },
+    /** #2303: a rival chip counts as applied when clicked this session. */
+    isRivalTaught(repoId, tag) {
+      return this.taughtRivalTags.includes(repoId + ':' + tag);
     },
     /** 1-8d: the COMPREHENSIVE advisor — one call aggregates every query
      * class across the last N runs, simulates tag-set configurations
@@ -2838,7 +3427,8 @@ export default {
       const t0 = Date.now();
       const save = await this.$store.dispatch('okf/saveFrontmatter', {
         repoId: this.repo.repo_id,
-        shape: this.buildFrontmatterShape(addTags, removeTags)
+        shape: this.buildFrontmatterShape(addTags, removeTags),
+        ledgerMeta: { rationale: 'advisor-apply', run_key: this.ledgerRunKey() }
       });
       this.legTiming('advisor-save', t0, { add: addTags.length, remove: removeTags.length });
       if (!save || !save.ok) {
@@ -2916,6 +3506,10 @@ export default {
       // run for THIS run either.
       this.batchAdviceLoaded = false;
       this.refreshRuns();
+      // the ledger reload rides the leg END (a mid-leg dispatch would
+      // interleave with the leg's own calls): the table shows the row the
+      // apply just minted
+      this.loadFrontmatterHistory();
     },
     /** 1-8c: the fix loop's last leg — rebuild the head from the just-
      * saved tags, then re-run the SAME query through routing-test so the
@@ -2942,6 +3536,102 @@ export default {
       }
       this.lastResult = res.result;
       this.explanation = null; // the old advice is spent — re-explain if it still claims
+    },
+    // ─── #2322: the suite xlsx ───────────────────────────────────────────────
+    async onExportSuiteXlsx() {
+      if (!this.suite) return;
+      this.busy = 'xlsx-export';
+      this.error = '';
+      try {
+        const res = await this.$store.dispatch('okf/headSuiteExportXlsx', {
+          repoId: this.repo.repo_id,
+          suiteKey: this.suite.suite_key
+        });
+        if (res.ok) this.downloadWorkbook(res.data, `${this.suite.name || 'suite'}.xlsx`);
+        else this.error = res.message;
+      } finally {
+        this.busy = null;
+      }
+    },
+    async onDownloadSuiteTemplate() {
+      this.busy = 'xlsx-template';
+      this.error = '';
+      try {
+        const res = await this.$store.dispatch('okf/headSuiteDownloadTemplate', { repoId: this.repo.repo_id });
+        if (res.ok) this.downloadWorkbook(res.data, 'suite-template.xlsx');
+        else this.error = res.message;
+      } finally {
+        this.busy = null;
+      }
+    },
+    async onImportSuiteXlsx(ev) {
+      const file = ev.target.files && ev.target.files[0];
+      ev.target.value = '';
+      if (!file) return;
+      this.busy = 'xlsx-import';
+      this.error = '';
+      try {
+        const buf = await file.arrayBuffer();
+        const res = await this.$store.dispatch('okf/headSuiteImportXlsx', {
+          repoId: this.repo.repo_id,
+          arrayBuffer: buf
+        });
+        if (!res.ok) {
+          this.error = res.message;
+          return;
+        }
+        // the import response is the receipt, not the doc — load the created
+        // suite (necessarily UNBOUND) as current, resetting the run panels
+        // exactly like a fresh generation does
+        const got = await this.$store.dispatch('okf/headSuiteGet', {
+          repoId: this.repo.repo_id,
+          suiteKey: res.result.suite_key
+        });
+        if (got.ok) {
+          // the import response is the receipt, not the doc — adopt the
+          // created suite (necessarily UNBOUND) through the SAME door as
+          // generation and load-suite: epoch bump, run/advisor resets
+          this.adoptSuite(got.result);
+          this.refreshRuns();
+        } else {
+          this.error = got.message;
+        }
+      } finally {
+        this.busy = null;
+      }
+    },
+    downloadWorkbook(data, filename) {
+      // the shared util (utils/fileDownload.js) — its revoke-on-the-next-task
+      // rule is the house pattern; a same-task revoke can cancel the
+      // browser's async blob snapshot and the download arrives empty.
+      saveBlob(
+        new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+        filename
+      );
+    },
+    /** #2322 review round: ONE door for "the current suite changed" —
+     * generation, load-suite and import all swap this.suite, and each had
+     * its own hand-copied reset that was already diverging (the import copy
+     * dropped the epoch bump and the advisor resets). The doctrine (data):
+     * suiteEpoch is bumped BY ANYTHING THAT SWAPS this.suite, and a subject
+     * swap resets the run/advisor panels — the advice belongs to the suite
+     * we just left. Sites keep their own refreshRuns/loadLatestRunForSuite. */
+    adoptSuite(suite) {
+      // STALE-ANSWER GUARD: the subject every in-flight suiteEpoch read is
+      // about has changed — their late answers must be discarded on return.
+      this.suiteEpoch += 1;
+      this.suite = suite;
+      this.lastRunSummary = null;
+      this.lastRunPairing = null; // #2276: the verdict fields follow the summary
+      this.lastRunSummaryRows = [];
+      this.batchAdvice = null;
+      this.batchAdviceLoaded = false;
+      this.tripwire = null;
+      this.advisor = null;
+      this.advisorLoaded = false;
+      this.advisorExtraRemove = [];
+      this.advisorNarrowPairs = [];
+      this.lastRunSuiteKey = this.suite ? this.suite.suite_key : null;
     },
     async onGenerateSuite() {
       // STALE-ANSWER GUARD: this changes the SUBJECT every in-flight suiteEpoch read
@@ -3006,16 +3696,7 @@ export default {
         this.refreshRuns();
         return;
       }
-      this.suite = suite;
-      this.lastRunSummary = null;
-      this.lastRunSummaryRows = [];
-      this.batchAdvice = null;
-      // A regenerated suite is a new benchmark — the explain has not run on it.
-      this.batchAdviceLoaded = false;
-      // 1-8d: regeneration creates a NEW benchmark identity — no tripwire
-      // carry-over, and the baseline key follows the new suite.
-      this.tripwire = null;
-      this.lastRunSuiteKey = this.suite ? this.suite.suite_key : null;
+      this.adoptSuite(suite);
       this.refreshRuns();
       // 1-8g-v: a REgenerated suite is new (no runs yet), but the async
       // generation may have raced older runs — adopting the latest keeps
@@ -3040,7 +3721,7 @@ export default {
       // SUITE_GEN_TIMEOUT fall through to null → the dialog's friendly
       // "still running server-side" branch, exactly like pollForRun.
       if (res && res.code && res.code !== 'POLL_ABORTED' && res.code !== 'SUITE_GEN_TIMEOUT') {
-        return { status: 'failed', error: { message: res.message } };
+        return { status: 'failed', error: { code: res.code, message: res.message } };
       }
       return null;
     },
@@ -3051,6 +3732,9 @@ export default {
       // 1-8g-x: never show the previous run's counts while the new one starts.
       this.runProgress = null;
       this.error = '';
+      // #2276 Req3: the band resets with the run — it never describes a
+      // dispatch that is no longer in flight.
+      this.runOutcome = null;
       // STALE-ANSWER GUARD (round 17, #80355): capture the epoch the run
       // STARTED under. A suite loaded while this run polls must not receive
       // the OLD run's verdicts — merging them corrupted the outcome column
@@ -3078,6 +3762,8 @@ export default {
       if (!res.ok) {
         this.busy = null;
         this.error = res.message || this.translate('okf.testingLab.error.run', 'Suite run failed');
+        // #2276 Req3: the structured band beside the verbatim message.
+        this.setOutcome(res.code);
         return;
       }
       // 1-8g-v: the run is ASYNC (202 + poll) — large suites outlive the
@@ -3095,6 +3781,9 @@ export default {
           this.error =
             translateLabError(runDoc.error && runDoc.error.message, this.translate) ||
             this.translate('okf.testingLab.error.run', 'Suite run failed');
+          // #2276 Req3: the machine code rides the failed envelope now
+          // (pollForRun carries it), so the band names the reason + action.
+          this.setOutcome(runDoc.error && runDoc.error.code);
           this.refreshRuns();
           return;
         }
@@ -3110,6 +3799,7 @@ export default {
           'okf.testingLab.error.runTimeout',
           'The run is taking unusually long — it keeps going server-side and will appear in the runs history; reopen this suite in a minute.'
         );
+        this.setOutcome(runDoc && runDoc.error ? runDoc.error.code : null);
         this.refreshRuns();
         return;
       }
@@ -3141,7 +3831,9 @@ export default {
       // POLL_ABORTED / RUN_TIMEOUT fall through to null → the dialog's
       // friendly "still running server-side" timeout branch.
       if (res && res.code && res.code !== 'POLL_ABORTED' && res.code !== 'RUN_TIMEOUT') {
-        return { status: 'failed', error: { message: res.message } };
+        // #2276 Req3: the machine code travels with the envelope — the
+        // outcome band needs it (POOL_EVAPORATED, SUITE_RUN_FAILED, …).
+        return { status: 'failed', error: { code: res.code, message: res.message } };
       }
       return null;
     },
@@ -3150,6 +3842,9 @@ export default {
      * Shared by the async run and the load-latest-run path. */
     adoptRunDoc(runDoc) {
       this.lastRunSummary = runDoc.payload.summary;
+      // #2276 Req3: the pairing rides the run doc — the verdict fields render
+      // from it (comparability, reasons, skips, pool coverage).
+      this.lastRunPairing = runDoc.payload.pairing || null;
       this.lastRunSuiteKey = runDoc.suite_key || (this.suite && this.suite.suite_key) || null;
       // Map the summary onto the suite's queries for the outcome column.
       const results = runDoc.payload.results || [];
@@ -3419,6 +4114,7 @@ export default {
       if (this.suite && this.suite.suite_key === s._key) {
         this.suite = null;
         this.lastRunSummary = null;
+        this.lastRunPairing = null; // #2276: the verdict fields follow the summary
         this.lastRunSuiteKey = null;
       }
     },
@@ -3492,20 +4188,7 @@ export default {
           (res && res.message) || this.translate('okf.testingLab.error.suiteLoad', 'Could not load the suite');
         return;
       }
-      this.suite = res.result;
-      this.lastRunSummary = null;
-      this.lastRunSummaryRows = [];
-      this.batchAdvice = null;
-      this.tripwire = null;
-      this.advisor = null;
-      // The advice belongs to the suite we just left — so does the evidence
-      // that it was ever computed for THIS suite. Without these two the new
-      // suite would inherit the previous one's "the advisor already ran" line.
-      this.batchAdviceLoaded = false;
-      this.advisorLoaded = false;
-      this.advisorExtraRemove = [];
-      this.advisorNarrowPairs = [];
-      this.lastRunSuiteKey = this.suite ? this.suite.suite_key : null;
+      this.adoptSuite(res.result);
       // 1-8g-v: loading a suite ADOPTS its latest completed run — a run
       // that timed out at the gateway (or predates the session) still
       // fills the Outcome/Corpus columns instead of reading as dashes.
@@ -3697,6 +4380,17 @@ export default {
   background: color-mix(in oklab, var(--accent) 8%, transparent);
 }
 /* 1-8f: per-row edit controls (flip kind / remove row). */
+.okf-headtest__file-label {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.okf-headtest__file-label input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
 .okf-headtest__name-input {
   flex: 1 1 240px;
   min-width: 200px;
@@ -4114,5 +4808,42 @@ export default {
   color: var(--danger);
   font-size: var(--text-sm);
   margin: 0;
+}
+/* #2276: the help affordance row + the persistent outcome band. */
+.okf-headtest__labhead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  margin: var(--space-xs) 0;
+}
+.okf-headtest__outcome {
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--warning);
+  border-radius: var(--radius-sm, 4px);
+  padding: var(--space-sm) var(--space-md);
+  margin: var(--space-xs) 0 var(--space-sm);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+.okf-headtest__outcome--danger {
+  border-left-color: var(--danger);
+}
+.okf-headtest__outcome--info {
+  border-left-color: var(--info, var(--accent));
+}
+.okf-headtest__outcome-line {
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+.okf-headtest__outcome-line strong {
+  margin-right: var(--space-xs);
+}
+.okf-headtest__verdict-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  margin-top: var(--space-xs);
 }
 </style>

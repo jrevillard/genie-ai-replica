@@ -33,6 +33,11 @@ const availabilityService = require('./ragas-availability-service');
 const { intentName } = require('./slug');
 
 const COLLECTION = 'okf_repositories';
+// #2335 WI-4a — the head-tuning ledger: append-only applied-edit rows.
+const LEDGER_COLLECTION = 'okf_head_tuning_ledger';
+const LEDGER_ARRAY_FIELDS = ['topic', 'entity', 'keyword', 'forbidden'];
+const LEDGER_SCALAR_FIELDS = ['scope', 'summary'];
+const nodeCrypto = require('node:crypto');
 // The concept meta rows — the per-repo counts the list's body carries
 // (concept_count, failed_count, indexing_pending). The catalogue's marker
 // covers them too, or a 304 would certify a body whose counts moved.
@@ -929,7 +934,7 @@ async function update(repo_id, patch, actor) {
     // serving graph or its NAME — a rename orphans `OKF_<name-slug>_v<N>`,
     // and content/structure mutations belong to retract → edit → publish.
     if (existing.ingested_at) {
-      const disallowed = Object.keys(patch).filter((k) => k !== 'frontmatter');
+      const disallowed = Object.keys(patch).filter((k) => k !== 'frontmatter' && k !== 'ledger_meta');
       if (disallowed.length) {
         recordOp('update', 'read_only');
         throw new RepoError(
@@ -1005,17 +1010,19 @@ async function update(repo_id, patch, actor) {
     // teaching loop's cycle (add tags -> rebuild -> test) is then reversible
     // in one click (David 2026-10-09: "we can revert the changes if
     // necessary in the lab"). Capped at 10 entries.
+    const ledgerActor = (actor && (actor.sub || actor.user_id || actor.name)) || 'system';
     if (Object.prototype.hasOwnProperty.call(setFields, 'frontmatter')) {
       const prev = Array.isArray(existing.frontmatter_history) ? existing.frontmatter_history : [];
       setFields.frontmatter_history = [
         {
           saved_at: nowIso(),
-          actor: (actor && (actor.sub || actor.user_id || actor.name)) || 'system',
+          actor: ledgerActor,
           shape: setFields.frontmatter
         },
         ...prev
       ].slice(0, FRONTMATTER_HISTORY_LIMIT);
     }
+    const ledgerMeta = patch.ledger_meta && typeof patch.ledger_meta === 'object' ? patch.ledger_meta : null;
     const nameChanged = Object.prototype.hasOwnProperty.call(setFields, 'name') && setFields.name !== existing.name;
     const oldName = existing.name;
     setFields.updated_at = nowIso();
@@ -1028,6 +1035,48 @@ async function update(repo_id, patch, actor) {
         throw new RepoError('DUPLICATE_REPO', `Repository name already exists in this domain`, 409);
       }
       throw err;
+    }
+
+    // #2335 WI-4a — the APPLIED-EDIT ledger: one row per field change,
+    // written only AFTER the doc write landed (a failed save must never
+    // leave phantom audit rows — the ledger is append-only, no correction
+    // path). patch.ledger_meta is the knowing caller's evidence envelope
+    // (the Lab's chip apply, teach loop and advisor passes
+    // run_key/query/rationale; the plain editor save omits it →
+    // 'editor-save'). UPDATABLE_FIELDS never persists it; the serving-repo
+    // gate above allows the envelope through (it is maintenance metadata,
+    // not a content mutation). Fail-soft: the ledger is an audit surface —
+    // its own failure must not fail the curator's save. NOTE (contract):
+    // the lifecycle publish's LLM auto-suggest write-through
+    // (frontmatter-service.writeFrontmatterToRepoDoc) does NOT produce
+    // ledger rows by design — the ledger records APPLIED GUI EDITS, the
+    // publish path is lifecycle territory; the exported TSV therefore
+    // reproduces the GUI-edit history, not wholesale auto-suggested sets.
+    // runs ONLY on a real frontmatter write: a bare ledger_meta PATCH
+    // (no frontmatter) must be a clean no-op — running the diff with
+    // newFm undefined would mint phantom "remove" rows for every field
+    if (Object.prototype.hasOwnProperty.call(setFields, 'frontmatter')) {
+      const rows = ledgerRowsFor(
+        repo_id,
+        existing.frontmatter,
+        setFields.frontmatter,
+        ledgerMeta,
+        ledgerActor,
+        nowIso()
+      );
+      if (rows.length) {
+        try {
+          const ledgerCol = db.collection(LEDGER_COLLECTION);
+          for (const row of rows) await ledgerCol.save(row);
+          logger.info('OKF head-tuning ledger rows appended', {
+            repo_id,
+            rows: rows.length,
+            rationale: (ledgerMeta && ledgerMeta.rationale) || 'editor-save'
+          });
+        } catch (err) {
+          logger.error('okf.repo.ledger_write_failed', { repo_id, error: err.message });
+        }
+      }
     }
 
     // THE HEAD MUST TRACK THE FRONTMATTER (David, 2026-10-12: "the test still
@@ -1356,13 +1405,142 @@ async function revertFrontmatter(repo_id, saved_at, actor) {
     if (!entry || !entry.shape) {
       throw new RepoError('HISTORY_ENTRY_NOT_FOUND', `no frontmatter history entry at ${saved_at}`, 404);
     }
-    await update(repo_id, { frontmatter: entry.shape }, actor);
+    await update(
+      repo_id,
+      { frontmatter: entry.shape, ledger_meta: { rationale: 'revert', reverted_to: saved_at } },
+      actor
+    );
     logger.info('OKF frontmatter reverted', { repo_id, to: saved_at, actor: (actor && actor.sub) || null });
     return { repo_id, reverted_to: saved_at, frontmatter: entry.shape };
   });
 }
 
+// ---------- #2335 WI-4a — the head-tuning ledger --------------------------
+// Append-only record of every APPLIED frontmatter edit. The TSV
+// serialization is the STABLE EXTERNAL CONTRACT (owner: David FORDEN,
+// 2026-12-04) — changing the columns is a coordinated cross-repo change
+// with a pinned drift test, never a drive-by.
+
+/**
+ * The per-field diff: one ledger row per CHANGED field. Array fields
+ * compare element-wise (gained/lost → add/remove/reword); scalars compare
+ * directly. No diff → no rows.
+ */
+function ledgerRowsFor(repo_id, oldFm, newFm, meta, appliedBy, appliedAt) {
+  const rows = [];
+  const evidence = {
+    run_key: (meta && meta.run_key) || null,
+    query: (meta && meta.query) || null
+  };
+  const rationale = (meta && meta.rationale) || 'editor-save';
+  // ONE row shape — the external TSV contract pins these ten fields; a
+  // future column lands here once, not in two near-identical literals
+  const row = (field, action, was, now) => ({
+    _key: nodeCrypto.randomUUID(),
+    repo_id,
+    field,
+    action,
+    was,
+    now,
+    evidence,
+    applied_by: appliedBy,
+    applied_at: appliedAt,
+    rationale
+  });
+  for (const field of [...LEDGER_ARRAY_FIELDS, ...LEDGER_SCALAR_FIELDS]) {
+    const was = oldFm ? oldFm[field] : undefined;
+    const now = newFm ? newFm[field] : undefined;
+    if (LEDGER_ARRAY_FIELDS.includes(field)) {
+      const w = Array.isArray(was) ? was : was ? [String(was)] : [];
+      const n = Array.isArray(now) ? now : now ? [String(now)] : [];
+      const gained = n.filter((x) => !w.includes(x));
+      const lost = w.filter((x) => !n.includes(x));
+      if (!gained.length && !lost.length) continue;
+      const action = gained.length && lost.length ? 'reword' : gained.length ? 'add' : 'remove';
+      rows.push(row(field, action, w, n));
+    } else {
+      const w = was === undefined || was === null ? undefined : String(was);
+      const n = now === undefined || now === null ? undefined : String(now);
+      if (w === n) continue;
+      const action = w === undefined ? 'add' : n === undefined ? 'remove' : 'reword';
+      rows.push(row(field, action, w === undefined ? null : w, n === undefined ? null : n));
+    }
+  }
+  return rows;
+}
+
+/** Per-repo ledger read: recent first, with the repo display name. */
+async function headTuningLedger(repo_id, _opts = {}) {
+  const db = await getDb();
+  // #2335 /simplify: project the ONE scalar in the query (#2191 house
+  // rule) — the repo doc carries a ~162 KB head payload this read never
+  // needed; an unknown repo still answers REPO_NOT_FOUND (FIRST → null).
+  const named = await (
+    await db.query('FOR d IN okf_repositories FILTER d._key == @k LIMIT 1 RETURN KEEP(d, "name")', {
+      k: repo_id
+    })
+  ).all();
+  if (!named.length || !named[0]) {
+    throw new RepoError('REPO_NOT_FOUND', 'Repository ' + repo_id + ' not found', 404);
+  }
+  const rows = await (
+    await db.query('FOR r IN okf_head_tuning_ledger FILTER r.repo_id == @k SORT r.applied_at DESC RETURN r', {
+      k: repo_id
+    })
+  ).all();
+  return { repo_id, repo_name: named[0].name || null, rows };
+}
+
+/** Bulk cross-repo read (the ROUTE gates the caller — superadmin posture). */
+async function headTuningLedgerSince(since, _opts = {}) {
+  const db = await getDb();
+  const rows = await (
+    await db.query('FOR r IN okf_head_tuning_ledger FILTER r.applied_at >= @since SORT r.applied_at ASC RETURN r', {
+      since
+    })
+  ).all();
+  // the TSV contract names REPOS by their display name — one names read
+  // rides the bulk export
+  const nameRows = await (await db.query('FOR r IN okf_repositories RETURN KEEP(r, "repo_id", "name")', {})).all();
+  const nameById = {};
+  for (const r of nameRows) nameById[r.repo_id] = r.name || null;
+  return { rows, nameById };
+}
+
+/**
+ * THE CONTRACT — stable TSV serialization. Columns, in order:
+ * repo, field, action, was, now, run_key, rationale. The repo column is
+ * the deployment display name. Array cells comma-space-joined; tabs and
+ * newlines inside any cell become spaces (TSV safety); missing → empty.
+ */
+function headTuningLedgerTsv(rows, nameById = {}) {
+  const HEADER = 'repo\tfield\taction\twas\tnow\trun_key\trationale';
+  const cell = (v) => {
+    if (v === undefined || v === null) return '';
+    const s = Array.isArray(v) ? v.join(', ') : String(v);
+    return s.replace(/[\t\n\r]+/g, ' ');
+  };
+  const lines = [HEADER];
+  for (const r of rows) {
+    lines.push(
+      [
+        cell((nameById && nameById[r.repo_id]) || r.repo_id),
+        cell(r.field),
+        cell(r.action),
+        cell(r.was),
+        cell(r.now),
+        cell(r.evidence && r.evidence.run_key),
+        cell(r.rationale)
+      ].join('\t')
+    );
+  }
+  return lines.join('\n') + '\n';
+}
+
 module.exports = {
+  headTuningLedger,
+  headTuningLedgerSince,
+  headTuningLedgerTsv,
   create,
   cloneRepository,
   list,

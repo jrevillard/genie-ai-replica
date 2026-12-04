@@ -420,6 +420,14 @@ router.use('/model-configs', require('./model-config-routes'));
 // non-superadmin caller has no business reading. The consumers are the
 // operator surfaces (the Studio editor, the Lab), which are admin-gated.
 const evalContextController = require('../controllers/evaluation-context-controller');
+const repositoryController = require('../controllers/repository-controller');
+// #2335 WI-4a — the BULK head-tuning ledger: cross-repo, so the caller
+// must be a superadmin (the same posture the eval-context surfaces use).
+router.get(
+  '/head-tuning-ledger',
+  repositoryController.requireSuperadminLedger,
+  repositoryController.headTuningLedgerBulk
+);
 router.post('/eval-contexts', evalContextController.requireSuperadmin, evalContextController.createContext);
 router.get('/eval-contexts', evalContextController.requireSuperadmin, evalContextController.listContexts);
 // #2061 phase 4 (E-5) — the composer's two reads. THE LITERAL ROUTES COME

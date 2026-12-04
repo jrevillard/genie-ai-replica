@@ -32,10 +32,19 @@ const COLLECTIONS = [
   // snapshot-resolved authorization principals. One doc per context; the
   // resolved graph set is a SNAPSHOT (the authority's answer, frozen), never
   // a hand-listed set.
-  'okf_evaluation_contexts'
+  'okf_evaluation_contexts',
+  // #2335 WI-4a: the head-tuning ledger — append-only applied-edit rows.
+  // One row per field change; queried by repo (the Lab's drawer) and by
+  // applied_at (the bulk TSV export's since cursor).
+  'okf_head_tuning_ledger'
 ];
 
 const INDEXES = {
+  // #2335 WI-4a: the ledger's two read shapes.
+  okf_head_tuning_ledger: [
+    { type: 'persistent', fields: ['repo_id'] },
+    { type: 'persistent', fields: ['applied_at'] }
+  ],
   okf_repositories: [
     { type: 'persistent', fields: ['graph_name'], unique: true },
     { type: 'persistent', fields: ['domain'] },

@@ -55,7 +55,7 @@ import yaml
 
 # The GENIE.AI image repositories the chart owns: every image under the
 # chart's registry is one of these; the upstream images are not.
-OWNED = "registry.opensource.unicc.org/un/itu/genie-ai/"
+OWNED = "registry.gitlab.com/international-telecommunications-union/genie-ai/"
 
 # The images the CI publishes a slim build of. The set is a BUILD FACT —
 # the slim lanes in .gitlab-ci.yml exist for exactly these three — so a

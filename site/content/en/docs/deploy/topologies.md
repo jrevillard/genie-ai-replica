@@ -68,7 +68,7 @@ flowchart TD
 GENIE.AI places every service on a Swarm node by **label**. The labels
 `gateway`, `genieai`, `gpu` are applied with `docker node update --label-add`
 and consumed by `placement.constraints` in
-[`docker-compose.yaml`](https://opensource.unicc.org/un/itu/genie-ai/-/blob/main/docker-compose.yaml).
+[`docker-compose.yaml`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/docker-compose.yaml).
 
 A single node can carry multiple labels — most production topologies run
 two or three labels on the same physical host.
@@ -201,7 +201,7 @@ docker node update --label-add genieai=true  $(hostname)
 docker node update --label-add gpu=true     $(hostname)
 
 # Auth to the registry (one-time)
-docker login registry.opensource.unicc.org/un/itu/genie-ai
+docker login registry.gitlab.com/international-telecommunications-union/genie-ai
 
 # Deploy
 set -a && source .env && set +a

@@ -1,0 +1,215 @@
+'use strict';
+
+/**
+ * STEP-7 BULK DE-DUPLICATION (#2258, David 2026-12-02: "Step 7 of the wizard
+ * does not have a bulk de-duplication control. This must be in place during
+ * this step in an OBVIOUS location. For near-duplicates, these are not to be
+ * de-duped in bulk.").
+ *
+ * The contract:
+ *   - an obvious bulk de-dup card sits at the TOP of the Validate step,
+ *     before the issue list;
+ *   - it drives the #2232 machinery (okf/dedupAnalyze → groups with the
+ *     suggested keeper; okf/dedupPrune per group — the same cascade and the
+ *     same one-audit-row-per-group contract as the editor's DedupPanel);
+ *   - EXACT groups (signal === 'exact') are bulk-pruneable in ONE action:
+ *     every group's non-keeper members, keeper = the server's suggestion;
+ *     the destructive click is a two-step confirm (arm, then run);
+ *   - NEAR groups are NEVER bulk-pruned — they render review-only, and no
+ *     prune dispatch may name a near-group member;
+ *   - a capped scan says so (near_dup_complete: false);
+ *   - a frozen repo offers nothing (the prune endpoint would 409).
+ */
+
+const { mount } = require('@vue/test-utils');
+const Vuex = require('vuex');
+
+jest.mock('@/components/okf/editor/PiiOccurrences.vue', () => ({
+  name: 'OkfPiiOccurrences',
+  props: ['repoId', 'conceptId', 'revision', 'readOnly'],
+  template: '<div class="pii-stub" />'
+}));
+
+const Validate = require('@/components/okf/steps/Validate.vue').default;
+
+const settle = async (w, ticks = 4) => {
+  for (let i = 0; i < ticks; i++) {
+    await w.vm.$nextTick();
+    await Promise.resolve();
+  }
+};
+
+// Two exact groups (a/b/c keep a; d/e keep d) and one near group (x/y).
+const GROUPS = [
+  {
+    members: [
+      { concept_id: 'a', title: 'Alpha', body_len: 100 },
+      { concept_id: 'b', title: 'Alpha copy', body_len: 100 },
+      { concept_id: 'c', title: 'Alpha copy 2', body_len: 100 }
+    ],
+    keeper: 'a',
+    signal: 'exact'
+  },
+  {
+    members: [
+      { concept_id: 'd', title: 'Delta', body_len: 50 },
+      { concept_id: 'e', title: 'Delta copy', body_len: 50 }
+    ],
+    keeper: 'd',
+    signal: 'exact'
+  },
+  {
+    members: [
+      { concept_id: 'x', title: 'X ray', body_len: 900 },
+      { concept_id: 'y', title: 'X ray variant', body_len: 890 }
+    ],
+    keeper: 'x',
+    signal: 'near'
+  }
+];
+
+const ENVELOPE = { ok: true, repo_id: 'r1', groups: GROUPS, near_dup_complete: true };
+
+function mountStep(overrides = {}, repo = { repo_id: 'r1', lifecycle_state: 'draft' }) {
+  const dispatched = [];
+  const store = new Vuex.Store({
+    modules: {
+      okf: {
+        namespaced: true,
+        getters: { repoById: () => () => repo, isExpert: () => false }
+      }
+    }
+  });
+  store.dispatch = (type, payload) => {
+    dispatched.push({ type, payload });
+    if (type === 'okf/fetchConcepts') return Promise.resolve({ ok: true, concepts: [] });
+    if (type === 'okf/fetchRepoMetrics') return Promise.resolve({ ok: true, metrics: null });
+    if (type === 'okf/fetchValidation')
+      return Promise.resolve({ ok: true, report: { issues: [], summary: { total: 0 } } });
+    if (overrides[type]) return Promise.resolve(overrides[type](payload));
+    return Promise.resolve({ ok: false });
+  };
+  const w = mount(Validate, {
+    props: { draft: { repo_id: 'r1', concept_count: 5 }, expert: false },
+    global: { plugins: [store] }
+  });
+  return { w, dispatched };
+}
+
+const card = (w) => w.find('[data-test-id="okf-validate-dedup"]');
+
+describe('OkfStepValidate — the bulk de-duplication control (#2258)', () => {
+  it('sits at the TOP of the step, before the issue list', async () => {
+    const { w } = mountStep();
+    await settle(w);
+    expect(card(w).exists()).toBe(true);
+    const issues = w.element.querySelector('.okf-step-validate__issues');
+    expect(issues).not.toBeNull();
+    // the issue list FOLLOWS the card in document order
+    expect(!!(card(w).element.compareDocumentPosition(issues) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+  });
+
+  it('scans via okf/dedupAnalyze and renders the group counts', async () => {
+    const { w, dispatched } = mountStep({ 'okf/dedupAnalyze': () => ENVELOPE });
+    await settle(w);
+    await w.vm.onBulkDedupScan();
+    await settle(w);
+    expect(dispatched.find((d) => d.type === 'okf/dedupAnalyze').payload).toEqual({ repoId: 'r1' });
+    // 3 exact prunable copies (b, c, e); the near pair is not counted
+    expect(w.vm.exactPrunableCount).toBe(3);
+    expect(w.vm.nearGroups.length).toBe(1);
+  });
+
+  it('bulk-prunes the EXACT groups only — one dispatch per group, keeper kept', async () => {
+    const prunes = [];
+    const { w } = mountStep({
+      'okf/dedupAnalyze': () => ENVELOPE,
+      'okf/dedupPrune': (p) => {
+        prunes.push(p);
+        return { ok: true, pruned: p.prune, results: [] };
+      }
+    });
+    await settle(w);
+    await w.vm.onBulkDedupScan();
+    await settle(w);
+
+    // two-step confirm: first click arms, second runs
+    await w.vm.onBulkDedupPrune();
+    expect(w.vm.dedupArmed).toBe(true);
+    expect(prunes.length).toBe(0);
+    await w.vm.onBulkDedupPrune();
+
+    expect(prunes.length).toBe(2);
+    expect(prunes[0]).toEqual({ repoId: 'r1', group: ['a', 'b', 'c'], keeper: 'a', prune: ['b', 'c'] });
+    expect(prunes[1]).toEqual({ repoId: 'r1', group: ['d', 'e'], keeper: 'd', prune: ['e'] });
+    // done state: the note names the count, the run re-scanned
+    expect(w.vm.dedupNote).toContain('3');
+    expect(w.vm.dedupArmed).toBe(false);
+  });
+
+  it('never dispatches a prune that names a near-group member', async () => {
+    const prunes = [];
+    const { w } = mountStep({
+      'okf/dedupAnalyze': () => ENVELOPE,
+      'okf/dedupPrune': (p) => {
+        prunes.push(p);
+        return { ok: true, pruned: p.prune, results: [] };
+      }
+    });
+    await settle(w);
+    await w.vm.onBulkDedupScan();
+    await settle(w);
+    await w.vm.onBulkDedupPrune();
+    await w.vm.onBulkDedupPrune();
+
+    const touched = prunes.flatMap((p) => p.prune.concat([p.keeper]));
+    expect(touched).not.toContain('x');
+    expect(touched).not.toContain('y');
+    // the near section says the review-only rule out loud
+    expect(w.find('[data-test-id="okf-validate-dedup-near-note"]').exists()).toBe(true);
+  });
+
+  it('says when the scan hit its comparison cap', async () => {
+    const { w } = mountStep({
+      'okf/dedupAnalyze': () => ({ ...ENVELOPE, near_dup_complete: false, cap: 20000 })
+    });
+    await settle(w);
+    await w.vm.onBulkDedupScan();
+    await settle(w);
+    expect(w.vm.dedupComplete).toBe(false);
+    expect(w.text()).toContain('comparison cap');
+  });
+
+  it('a failed scan surfaces the failure, a failed prune stops the loop', async () => {
+    const { w } = mountStep({ 'okf/dedupAnalyze': () => ({ ok: false, message: 'boom' }) });
+    await settle(w);
+    await w.vm.onBulkDedupScan();
+    await settle(w);
+    expect(w.vm.dedupError).toContain('boom');
+
+    const prunes = [];
+    const w2 = mountStep({
+      'okf/dedupAnalyze': () => ENVELOPE,
+      'okf/dedupPrune': (p) => {
+        prunes.push(p);
+        return p.keeper === 'a' ? { ok: false, message: 'denied' } : { ok: true, pruned: p.prune };
+      }
+    }).w;
+    await settle(w2);
+    await w2.vm.onBulkDedupScan();
+    await settle(w2);
+    await w2.vm.onBulkDedupPrune();
+    await w2.vm.onBulkDedupPrune();
+    expect(prunes.length).toBe(1); // the loop stopped at the failure
+    expect(w2.vm.dedupError).toContain('denied');
+  });
+
+  it('a frozen repo offers no bulk controls at all', async () => {
+    const { w } = mountStep(
+      { 'okf/dedupAnalyze': () => ENVELOPE },
+      { repo_id: 'r1', lifecycle_state: 'publish', version: 2 }
+    );
+    await settle(w);
+    expect(card(w).exists()).toBe(false);
+  });
+});

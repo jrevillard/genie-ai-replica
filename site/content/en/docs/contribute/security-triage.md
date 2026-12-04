@@ -22,7 +22,8 @@ decision — a scanner or a single web page is not proof.
    the same base image. If the installed version equals the repo candidate,
    no package bump helps.
 2. **Trivy `fix[]` empty?** Extract from the promote-stage
-   `gl-container-scanning-report.json` artifact.
+   `sbom/<image>.container-scanning.json` artifact — the per-image copy
+   every `promote:IMAGE` job archives for the release SBOM bundle.
 3. **Debian Security Tracker** (`security-tracker.debian.org/tracker/<CVE>`):
    `vulnerable` / `postponed` vs `fixed in <version>` per suite (bookworm
    vs trixie differ).
@@ -97,11 +98,12 @@ Never conflate the two.
 ## Monthly loop
 
 - **Pipeline schedule** (cron `0 4 1 * *` Europe/Paris) sets
-  `FORCE_IMAGE_REBUILD=true`: rebuilds all 15 images, rescans, promotes,
+  `FORCE_IMAGE_REBUILD=true`: rebuilds all 18 images (21 variants with the
+  `-slim` ones), rescans, promotes,
   then the E2E suite validates the fresh images.
 - **Manual trigger**:
   ```bash
-  GITLAB_HOST=opensource.unicc.org glab ci run -b main \
+  GITLAB_HOST=gitlab.com glab ci run -b main \
     --variables 'FORCE_IMAGE_REBUILD:true'
   ```
 - **After each monthly rebuild**: re-triage. Any finding with a fix that
@@ -142,5 +144,5 @@ Never conflate the two.
 ## Related
 
 - [How to open a MR](/docs/contribute/how-to-mr/)
-- [Internal → CVE-REMEDIATION.md](https://opensource.unicc.org/un/itu/genie-ai/-/blob/main/.claude/rules/CVE-REMEDIATION.md)
-- [Internal → security triage doc](https://opensource.unicc.org/un/itu/genie-ai/-/blob/main/docs/security/cve-triage-2026q3.md)
+- [Internal → CVE-REMEDIATION.md](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/.claude/rules/CVE-REMEDIATION.md)
+- [Internal → security triage doc](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/docs/security/cve-triage-2026q3.md)

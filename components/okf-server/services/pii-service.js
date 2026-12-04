@@ -214,7 +214,23 @@ async function scanConcept(repo_id, concept_id, frontmatter = {}, body = '') {
       // suppress their occurrence — redact/replace/remove change the text so
       // the re-scan drops them naturally; only 'accept' needs the subtraction.
       const accepted = (await listResolutions(repo_id, concept_id)).filter(isSuppressingAccept);
-      const unresolved = subtractAccepted(insp.occurrences, accepted);
+      const currentSig = findingsSignature(flattenFrontmatter(frontmatter).join('\n'), body);
+      const unresolved = subtractAccepted(insp.occurrences, accepted, currentSig);
+      // #2245 visibility: a whole-concept accept that no longer applies
+      // (content edited after the acceptance, or a pre-pin legacy entry) is
+      // the curator's signal to review again — say so in the log, once.
+      const voidedWildcard = accepted.find(
+        (a) => a && a.action === ACCEPT_ALL_FINDINGS && (!a.accepted_sig || a.accepted_sig !== currentSig)
+      );
+      if (voidedWildcard && insp.occurrences.length > 0) {
+        logger.info('PII whole-concept accept voided — content changed since acceptance', {
+          repo_id,
+          concept_id,
+          accepted_at: voidedWildcard.at || null,
+          had_sig: Boolean(voidedWildcard.accepted_sig),
+          outstanding: insp.occurrences.length
+        });
+      }
       const summary = countByType(unresolved);
       const state = unresolved.length > 0 ? 'hit' : 'clean';
       const at = new Date().toISOString();
@@ -284,7 +300,7 @@ async function inspectConcept(repo_id, concept_id, frontmatter = {}, body = '', 
             };
           });
           const accepted = (await listResolutions(repo_id, concept_id)).filter(isSuppressingAccept);
-          const unresolved = subtractAccepted(withExcerpts, accepted);
+          const unresolved = subtractAccepted(withExcerpts, accepted, f.content_sig);
           recordOp('inspect', 'cache');
           span.setAttribute('okf.pii_cached', true);
           return { state: 'ok', occurrences: unresolved, counts_by_type: f.counts_by_type || countByType(unresolved) };
@@ -412,13 +428,22 @@ function isSuppressingAccept(resolution) {
   return !!resolution && SUPPRESSING_ACCEPT_ACTIONS.has(resolution.action);
 }
 
-function subtractAccepted(occurrences, accepted) {
+function subtractAccepted(occurrences, accepted, currentSig) {
   if (!accepted || accepted.length === 0) return occurrences || [];
-  // Whole-concept acceptance covers EVERY current finding, so nothing is left
-  // outstanding. The ledger entry stays either way, so the panel keeps rendering
-  // accepted items GREEN: suppression drops them from the OUTSTANDING count and
-  // never hides the record of the decision.
-  if (accepted.some((a) => a && a.action === ACCEPT_ALL_FINDINGS)) return [];
+  // Whole-concept acceptance covers EVERY finding of the content the curator
+  // REVIEWED — and only that content (#2245, live case 2026-12-01: an
+  // accept-all written 03:12 suppressed a personal-data finding ADDED the
+  // next day; the gate stayed blind to unreviewed PII). The entry therefore
+  // pins accepted_sig (the findings signature at acceptance) and suppresses
+  // only while the scanned content still carries that signature. A LEGACY
+  // entry (written before accepted_sig existed) suppresses nothing — the
+  // same precedent as the deliberately inert accept_repo: re-accept, one
+  // click, and the new entry pins. The ledger record stays either way, so
+  // the panel keeps rendering accepted items GREEN; per-item value pins in
+  // the same ledger still apply below.
+  if (accepted.some((a) => a && a.action === ACCEPT_ALL_FINDINGS && a.accepted_sig && a.accepted_sig === currentSig)) {
+    return [];
+  }
   const keys = new Set(accepted.map((a) => [a.where, a.type, a.before].join('\u0000')));
   return (occurrences || []).filter((o) => !keys.has([o.where, o.type, o.excerpt && o.excerpt.hit].join('\u0000')));
 }
@@ -998,6 +1023,11 @@ async function repoBulkAction(repo_id, payload, actor, opts = {}) {
           where: null,
           before: null,
           after: 'accepted (all findings on this concept)',
+          // #2245: pin WHAT was accepted — the findings signature of this
+          // concept's content right now. The suppression survives rescans of
+          // UNCHANGED content and voids itself the moment the content moves
+          // (a later scan re-flags everything; the curator reviews again).
+          accepted_sig: findingsSignature(flattenFrontmatter(doc.frontmatter || {}).join('\n'), String(doc.body || '')),
           hits_summary: prevSummary,
           at: now,
           actor: by

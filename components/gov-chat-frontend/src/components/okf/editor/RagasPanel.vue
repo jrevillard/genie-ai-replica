@@ -209,6 +209,15 @@
         >
           {{ translate('okf.ragas.generate.button', 'Generate') }}
         </DsButton>
+        <DsInfoTip
+          v-if="!readOnly"
+          :text="
+            translate(
+              'okf.ragas.tips.tipGenerate',
+              'The model writes the benchmark questions from this repository\u2019s content — grounded in the carrier\u2019s repositories, with abstention probes for the excluded ones. Takes minutes; progress streams below.'
+            )
+          "
+        />
         <!-- #2202 — the current repository's own row says why it cannot be
              measured; this says it where the operator presses Generate. Its
              checkbox is disabled (the subject of the measurement is never
@@ -273,6 +282,15 @@
         >
           {{ translate('okf.ragas.generate.cancel', 'Cancel') }}
         </DsButton>
+        <DsInfoTip
+          v-if="generateBusy && generatingKey"
+          :text="
+            translate(
+              'okf.ragas.tips.tipCancelGenerate',
+              'Stops the generation. Nothing is kept — Generate starts a fresh suite.'
+            )
+          "
+        />
         <DsSpinner v-if="cancelBusy" size="sm">
           {{ translate('okf.ragas.generate.cancelling', 'Cancelling…') }}
         </DsSpinner>
@@ -282,6 +300,15 @@
             {{ translate('okf.ragas.import.button', 'Import suite (.xlsx)') }}
           </DsButton>
         </label>
+        <DsInfoTip
+          v-if="!readOnly"
+          :text="
+            translate(
+              'okf.ragas.tips.tipImportSuite',
+              'Loads a suite exported elsewhere (questions, expected answers, passages) as a new local suite.'
+            )
+          "
+        />
         <DsSpinner v-if="importBusy" size="sm">{{ translate('okf.ragas.import.working', 'Importing…') }}</DsSpinner>
       </div>
       <div v-if="generateBusy && genProgress" class="okf-ragas__progress">
@@ -384,12 +411,49 @@
         <DsButton v-if="!readOnly" variant="primary" small :disabled="runBusy" @click="onRun">
           {{ translate('okf.ragas.run.button', 'Run benchmark') }}
         </DsButton>
+        <DsInfoTip
+          v-if="!readOnly"
+          :text="
+            translate(
+              'okf.ragas.tips.tipRun',
+              'Runs every question of the loaded suite against the retrieval pipeline and scores the answers with the judge — grounded-answer quality plus routing abstention. The run is recorded in History.'
+            )
+          "
+        />
         <DsButton variant="secondary" small :disabled="exportBusy" @click="onExportSuite">
           {{ translate('okf.ragas.export.suite', 'Export suite (.xlsx)') }}
         </DsButton>
+        <DsInfoTip
+          :text="
+            translate(
+              'okf.ragas.tips.tipExportSuite',
+              'Downloads the suite\u2019s questions and references as a workbook — portable to another deployment or for review.'
+            )
+          "
+        />
+        <DsButton variant="secondary" small :disabled="templateBusy" @click="onDownloadTemplate">
+          {{ translate('okf.ragas.template.download', 'Download template') }}
+        </DsButton>
+        <DsInfoTip
+          :text="
+            translate(
+              'okf.ragas.tips.tipDownloadTemplate',
+              'Downloads a fill-in Excel template for this suite format — a Read me sheet explains every column (class, expected repo, reason included) beside one clearly-marked example row.'
+            )
+          "
+        />
         <DsButton v-if="!readOnly" variant="secondary" small :disabled="runBusy" @click="onAddQuery">
           {{ translate('okf.ragas.suite.add', 'Add question') }}
         </DsButton>
+        <DsInfoTip
+          v-if="!readOnly"
+          :text="
+            translate(
+              'okf.ragas.tips.tipAddQuestion',
+              'Adds your own benchmark question, with its expected answer and reference passages, to the suite.'
+            )
+          "
+        />
         <DsSpinner v-if="runBusy" size="sm">
           {{ runProgressLabel }}
         </DsSpinner>
@@ -402,6 +466,15 @@
         >
           {{ translate('okf.ragas.run.cancel', 'Cancel run') }}
         </DsButton>
+        <DsInfoTip
+          v-if="runBusy && runningRunKey"
+          :text="
+            translate(
+              'okf.ragas.tips.tipCancelRun',
+              'Stops the running benchmark. The partial run is recorded as failed — the history keeps it.'
+            )
+          "
+        />
       </div>
       <div v-if="runProgress" class="okf-ragas__progress" data-test-id="ragas-run-progress">
         <DsProgress :value="progressPct" />
@@ -513,6 +586,26 @@
            result. It used to render as normal-looking zeros (or as an
            "all passing" pill) — the admin read a broken run as a failing
            system. The banner states the truth before any number is shown. -->
+      <!-- #2276 Req3: the PERSISTENT outcome band — the run envelope's
+           machine reason (pool_evaporated, NOTHING_MEASURED, pairing
+           refusals) in plain admin language with the REQUIRED NEXT ACTION,
+           rendered above any numbers and never as a toast-only surface. -->
+      <div
+        v-if="runEnvelopeOutcome"
+        class="okf-headtest__outcome"
+        :class="'okf-headtest__outcome--' + runOutcome.variant"
+        data-test-id="okf-ragas-outcome"
+        role="alert"
+      >
+        <div class="okf-headtest__outcome-line">
+          <strong>{{ translate('okf.testingLab.outcome.reasonLabel', 'What happened') }}</strong>
+          {{ runEnvelopeOutcome.reason }}
+        </div>
+        <div class="okf-headtest__outcome-line">
+          <strong>{{ translate('okf.testingLab.outcome.actionLabel', 'Required next action') }}</strong>
+          {{ runEnvelopeOutcome.action }}
+        </div>
+      </div>
       <div v-if="invalidRunReason" class="okf-ragas__invalid-run">
         <strong>{{ translate('okf.ragas.results.invalidTitle', 'This run is not a valid measurement') }}</strong>
         <span>{{ invalidRunReason }}</span>
@@ -539,12 +632,37 @@
         <DsButton variant="secondary" small :disabled="pdfBusy" @click="downloadPdf">
           {{ translate('okf.ragas.results.pdf', 'Export PDF report') }}
         </DsButton>
+        <DsInfoTip
+          :text="
+            translate(
+              'okf.ragas.tips.tipPdf',
+              'The scored run as a printable report: per-question verdicts, metric means and the comparability statement.'
+            )
+          "
+        />
         <DsButton variant="secondary" small :disabled="exportBusy" @click="onExportResults">
           {{ translate('okf.ragas.export.results', 'Export results (.xlsx)') }}
         </DsButton>
+        <DsInfoTip
+          :text="
+            translate(
+              'okf.ragas.tips.tipExportResults',
+              'The run\u2019s per-question results as a workbook — one row per question with its metric scores.'
+            )
+          "
+        />
         <DsButton v-if="!readOnly" variant="secondary" small :disabled="explainBusy" @click="onExplain">
           {{ translate('okf.ragas.explain.button', 'Explain failures') }}
         </DsButton>
+        <DsInfoTip
+          v-if="!readOnly"
+          :text="
+            translate(
+              'okf.ragas.tips.tipExplain',
+              'ONE judge call over the failing questions: it names why each answer missed and what to change in the suite or the repository.'
+            )
+          "
+        />
       </div>
 
       <!-- #2061 E-5: the evidence line — the binding (which principal this
@@ -557,6 +675,41 @@
           {{ attributionOutsideLabel }}
         </span>
       </div>
+      <!-- #2276 Req3: the VERDICT FIELDS of the completed run — the
+           comparability statement, its pairing reasons, the skipped rows and
+           the pool coverage — rendered beside the scores, never folded into
+           them. -->
+      <div v-if="runPairing" class="okf-headtest__verdict-fields" data-test-id="okf-ragas-verdict">
+        <DsPill :variant="runPairing.comparable ? 'success' : 'warning'">
+          {{
+            runPairing.comparable
+              ? translate('okf.testingLab.verdict.comparable', 'comparable measurement')
+              : translate('okf.testingLab.verdict.notComparable', 'NOT comparable')
+          }}
+        </DsPill>
+        <span v-for="reason in runPairing.reasons || []" :key="reason" class="okf-headtest__muted">
+          {{ pairingReasonLabel(reason) }}
+        </span>
+        <span v-if="runDoc.payload.summary && runDoc.payload.summary.n_skipped" class="okf-headtest__muted">
+          {{
+            translate('okf.testingLab.verdict.skipped', 'skipped: {n}').replace(
+              '{n}',
+              String(runDoc.payload.summary.n_skipped)
+            )
+          }}
+        </span>
+        <span
+          v-if="runPairing.pool_coverage !== null && runPairing.pool_coverage !== undefined"
+          class="okf-headtest__muted"
+        >
+          {{
+            translate('okf.testingLab.verdict.poolCoverage', 'pool coverage: {pct}%').replace(
+              '{pct}',
+              String(Math.round((runPairing.pool_coverage || 0) * 100))
+            )
+          }}
+        </span>
+      </div>
 
       <!-- advisor hint — rows are failing and no advisor output is on screen;
            the admin should not have to discover the Explain button exists -->
@@ -565,6 +718,15 @@
         <DsButton v-if="!readOnly" small :disabled="explainBusy" @click="onExplain">
           {{ translate('okf.ragas.explain.button', 'Explain failures') }}
         </DsButton>
+        <DsInfoTip
+          v-if="!readOnly"
+          :text="
+            translate(
+              'okf.ragas.tips.tipExplain',
+              'ONE judge call over the failing questions: it names why each answer missed and what to change in the suite or the repository.'
+            )
+          "
+        />
       </div>
 
       <!-- explain progress (2026-10-21): the advisor is ONE reasoning-judge
@@ -904,7 +1066,13 @@
             </td>
             <td>
               <div class="okf-ragas__row-actions">
-                <DsButton variant="secondary" small :disabled="runBusy" @click="onLoadRun(h._key, h.suite_key)">
+                <DsButton
+                  variant="secondary"
+                  small
+                  :disabled="runBusy"
+                  :title="translate('okf.ragas.tips.titleLoadRun', 'Show this recorded run\u2019s full results.')"
+                  @click="onLoadRun(h._key, h.suite_key)"
+                >
                   {{ translate('okf.ragas.history.load', 'View') }}
                 </DsButton>
                 <DsButton
@@ -912,6 +1080,7 @@
                   variant="secondary"
                   small
                   :disabled="runBusy || runDeleteBusy || h.status === 'running'"
+                  :title="translate('okf.ragas.tips.titleDeleteRun', 'Delete this recorded run.')"
                   @click="runDeleteAsk = h"
                 >
                   {{ translate('okf.ragas.history.delete', 'Delete') }}
@@ -923,6 +1092,12 @@
                   variant="secondary"
                   small
                   :disabled="runBusy || rescoreBusy || h.status !== 'done'"
+                  :title="
+                    translate(
+                      'okf.ragas.tips.titleRescoreRun',
+                      'Re-score the same answers with another judge — the answers are reused verbatim.'
+                    )
+                  "
                   @click="onRescoreOpen(h)"
                 >
                   {{ translate('okf.ragas.history.rescore', 'Re-score') }}
@@ -1028,8 +1203,9 @@ import RagasGuideDialog from './RagasGuideDialog.vue';
 import EvalContextPicker from './EvalContextPicker.vue';
 import translateMixin from '../../../mixins/translateMixin';
 import evalContextSurfaceMixin from '../../../mixins/evalContextSurfaceMixin';
-import { translateLabError } from '../../../services/okfRepoOps';
+import { translateLabError, labOutcomeText, pairingReasonText } from '../../../services/okfRepoOps';
 import { useChartTheme } from '@/composables/useChartTheme';
+import { saveBlob } from '../../../utils/fileDownload';
 
 const DEFAULT_METRICS = ['faithfulness', 'context_precision', 'context_recall', 'answer_relevancy'];
 // Sentinel the backend's model-config service defines for "System default
@@ -1162,6 +1338,7 @@ export default {
       explainProgress: null, // {phase, failing, elapsed_s} from the explain job's poll
       importBusy: false,
       exportBusy: false,
+      templateBusy: false,
       pdfBusy: false,
       probeBusy: '',
       runProgress: null,
@@ -1776,6 +1953,20 @@ export default {
      *   - the judge measured only part of the suite (a judge that died on
      *     some rows) → the mean is over the survivors.
      */
+    /** #2276 Req3: the structured outcome of the run envelope — machine
+     * reason + required action (null when the doc carries no mapped code). */
+    runEnvelopeOutcome() {
+      const code = this.runDoc && this.runDoc.error && this.runDoc.error.code;
+      return code ? labOutcomeText(code, this.translate) : null;
+    },
+    /** #2276 Req3: the pairing of the adopted run — comparability, reasons,
+     * skips, pool coverage. */
+    runPairing() {
+      return (this.runDoc && this.runDoc.payload && this.runDoc.payload.pairing) || null;
+    },
+    pairingReasonLabel(reason) {
+      return pairingReasonText(reason, this.translate);
+    },
     invalidRunReason() {
       const p = this.runDoc && this.runDoc.payload;
       if (!p) return '';
@@ -3009,6 +3200,18 @@ export default {
         this.explainProgress = null;
       }
     },
+    async onDownloadTemplate() {
+      this.templateBusy = true;
+      try {
+        const res = await this.$store.dispatch('okf/ragasDownloadTemplate', {
+          repoId: this.repo && this.repo.repo_id
+        });
+        if (res.ok) this.downloadBlob(res.data, 'suite-template.xlsx');
+        else this.error = res.message;
+      } finally {
+        this.templateBusy = false;
+      }
+    },
     async onExportSuite() {
       this.exportBusy = true;
       try {
@@ -3058,15 +3261,14 @@ export default {
       }
     },
     downloadBlob(data, filename) {
-      const blob = new Blob([data], {
-        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-      });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      a.click();
-      URL.revokeObjectURL(url);
+      // the shared util (utils/fileDownload.js) — its revoke-on-the-next-task
+      // rule is the house pattern; the previous inline copy revoked in the
+      // same task as the click, which can cancel the browser's async blob
+      // snapshot and arrive empty.
+      saveBlob(
+        new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+        filename
+      );
     },
     /** The PDF report: tables + gauge images, built client-side (jsPDF is
      * an existing dependency — no server-side rendering, per the spec). */
@@ -3686,5 +3888,38 @@ export default {
   font-size: 10px;
   text-transform: uppercase;
   color: var(--muted);
+}
+/* #2276: the outcome band + verdict fields (same vocabulary as the
+   Testing Lab dialog — the classes are duplicated because both components
+   style them SCOPED). */
+.okf-headtest__outcome {
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--warning);
+  border-radius: var(--radius-sm, 4px);
+  padding: var(--space-sm) var(--space-md);
+  margin: var(--space-xs) 0 var(--space-sm);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+.okf-headtest__outcome--danger {
+  border-left-color: var(--danger);
+}
+.okf-headtest__outcome--info {
+  border-left-color: var(--info, var(--accent));
+}
+.okf-headtest__outcome-line {
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+.okf-headtest__outcome-line strong {
+  margin-right: var(--space-xs);
+}
+.okf-headtest__verdict-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  margin-top: var(--space-xs);
 }
 </style>

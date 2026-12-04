@@ -157,19 +157,27 @@ licensing reviewer in
 
 ### ArangoDB
 **Component Type:** Multi-Model Database (Graph + Vector)
-**Version:** 3.12.4 (Docker image: arangodb/arangodb:3.12.4)
+**Version:** 3.12.14 (Docker image: library/arangodb:3.12.14)
 **Repository:** https://www.arangodb.com/
-**License:**
-- **Version 3.12.4:** Apache 2.0 License
-- **Newer Versions (4.x+):** Business Source License (BSL) / Community License
-
-**Important License Change:**
-- Versions 3.12.x and earlier: Apache 2.0 - free for all use cases
-- Versions 4.0 and later: BSL with usage limitations (e.g., >100GB data may require commercial license)
-
+**License:** Business Source License 1.1 (BSL 1.1) + ArangoDB Community License
 **License URLs:**
-- Apache 2.0 (3.12.x): https://www.arangodb.com/legal/arangodb-license-faq/
-- BSL (4.x+): https://www.arangodb.com/legal/arangodb-community-license/
+- BSL 1.1: https://www.arangodb.com/legal/arangodb-community-license/
+- Licence FAQ: https://www.arangodb.com/legal/arangodb-license-faq/
+
+**Important Licence Facts (corrected 2026-12, issue #2241):**
+- ArangoDB moved from Apache 2.0 to BSL 1.1 **with version 3.12** — 3.11 was the
+  last Apache-2.0 line. The BSL converts to Apache 2.0 at the change date
+  (approximately March 2028, four years after the release date of the licensed
+  work), and only for the source.
+- The Community Edition container images additionally carry the **ArangoDB
+  Community License**: a **< 100 GB aggregated dataset** limit in production,
+  use restricted to **internal business purposes**, no redistribution or
+  embedding of the image, no combination with the Enterprise Edition, plus an
+  audit right and binding arbitration.
+- **Deployment constraint:** the 100 GB production dataset cap is a real
+  operational ceiling. Deployments planning larger datasets need the ArangoDB
+  Enterprise edition — nothing in the repository records the dataset size a
+  deployment targets, so this must be evaluated per deployment.
 
 **Usage:** Primary graph and vector database for knowledge graph, document storage, and vector similarity search. The experimental vector index feature is enabled.
 
@@ -177,10 +185,18 @@ licensing reviewer in
 
 ### Redis
 **Component Type:** In-Memory Cache & Data Store
-**Version:** 7-alpine (Docker image: redis:7-alpine)
+**Version:** 7.2-alpine, pinned (Docker image: redis:7.2-alpine)
 **Repository:** https://redis.io/
 **License:** BSD 3-Clause
 **License URL:** https://github.com/redis/redis/blob/COPYING
+
+**Important License Change (corrected 2026-12, issue #2241):**
+- Redis >= 7.4 ships under a dual **RSALv2 / SSPLv1** licence (source-available,
+  **not** OSI-approved). The previously used floating `redis:7-alpine` tag
+  crossed that line underneath us, which is why this document once said
+  BSD 3-Clause for a tag that no longer carried it. The pin is now
+  **7.2-alpine**, the last BSD-3-Clause line (7.2.17).
+- The Python/Node Redis clients in the dependency locks are MIT and unaffected.
 
 **Usage:** Translation cache, session storage, and high-performance caching layer.
 
@@ -196,19 +212,6 @@ licensing reviewer in
 **Usage:**
 - PostgreSQL 13: Backend database for Kong API Gateway
 - PostgreSQL 15: Backend database for Keycloak authentication server
-
----
-
-### MongoDB
-**Component Type:** NoSQL Document Database
-**Version:** 4.4 (Docker image: mongo:4.4)
-**Repository:** https://www.mongodb.com/
-**License:** SSPL (Server Side Public License)
-**License URL:** https://www.mongodb.com/licensing/server-side-public-license
-
-**Important:** SSPL is not OSI-approved open source. Commercial license may be required for certain use cases.
-
-**Usage:** Backend storage for Konga (Kong management UI).
 
 ---
 
@@ -327,7 +330,7 @@ licensing reviewer in
 
 ### Kong
 **Component Type:** API Gateway & Management
-**Version:** latest (Docker image: kong:latest)
+**Version:** 3.9.3, pinned (Docker image: kong:3.9.3)
 **Repository:** https://konghq.com/kong/
 **License:** Apache 2.0
 **License URL:** https://github.com/Kong/kong/blob/master/LICENSE
@@ -344,17 +347,6 @@ licensing reviewer in
 **License URL:** https://nginx.org/LICENSE
 
 **Usage:** Reverse proxy, SSL termination, and static file serving.
-
----
-
-### Konga
-**Component Type:** Kong GUI Manager
-**Version:** 0.14.9 (Docker image: pantsel/konga:0.14.9)
-**Repository:** https://github.com/pantsel/konga
-**License:** Apache 2.0
-**License URL:** https://github.com/pantsel/konga/blob/master/LICENSE
-
-**Usage:** Graphical user interface for Kong API Gateway management.
 
 ---
 
@@ -387,6 +379,66 @@ licensing reviewer in
 **License URL:** https://github.com/kubernetes/kubernetes/blob/master/LICENSE
 
 **Usage:** Production-grade container orchestration (optional deployment target).
+
+---
+
+### Grafana
+**Component Type:** Observability Dashboards
+**Version:** 12.4 (Docker image: grafana/grafana:12.4)
+**Repository:** https://grafana.com/
+**License:** AGPL-3.0
+**License URL:** https://github.com/grafana/grafana/blob/main/LICENSE
+
+**Important Licence Fact:** AGPL-3.0 is OSI-approved. Grafana ships as an
+**unmodified upstream container** run as a separate process — there is no
+linkage to this project's code, so the AGPL network-interaction obligation
+(§13) attaches to Grafana itself, not to GENIE.AI.
+
+**Usage:** Pre-built dashboards for the observability stack (metrics, logs, traces), reached through the gateway with Keycloak SSO.
+
+---
+
+### VictoriaMetrics stack
+**Component Type:** Metrics / Logs / Traces Storage
+**Version:** victoria-metrics v1.138.0, victoria-logs v1.50.0, victoria-traces v0.9.2 (Docker images: `victoriametrics/victoria-metrics:v1.138.0`, `victoriametrics/victoria-logs:v1.50.0`, `victoriametrics/victoria-traces:v0.9.2`)
+**Repository:** https://victoriametrics.com/
+**License:** Apache 2.0
+**License URL:** https://github.com/VictoriaMetrics/VictoriaMetrics/blob/master/LICENSE
+
+**Usage:** Time-series storage for the observability stack (metrics, logs, traces).
+
+---
+
+### OpenTelemetry Collector (contrib)
+**Component Type:** Telemetry Collector
+**Version:** 0.152.0 (Docker image: otel/opentelemetry-collector-contrib:0.152.0)
+**Repository:** https://github.com/open-telemetry/opentelemetry-collector-contrib
+**License:** Apache 2.0
+**License URL:** https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/LICENSE
+
+**Usage:** Receives OTLP traces/metrics and fluentd-forwarded container logs; applies the PII redaction transform before VictoriaLogs.
+
+---
+
+### BusyBox
+**Component Type:** Utility Container (tooling tier)
+**Version:** 1.38.0 (Docker image: busybox:1.38.0)
+**Repository:** https://busybox.net/
+**License:** GPL-2.0-only (the BusyBox GPL variant)
+**License URL:** https://busybox.net/license.html
+
+**Usage:** Minimal tooling image for chart test pods and maintenance jobs. Runs unmodified as a separate container.
+
+---
+
+### Certbot
+**Component Type:** TLS Certificate Provisioning
+**Version:** v5.7.0 (Docker image: certbot/certbot:v5.7.0)
+**Repository:** https://github.com/certbot/certbot
+**License:** MPL-2.0
+**License URL:** https://github.com/certbot/certbot/blob/master/LICENSE
+
+**Usage:** ACME certificate issuance and renewal for the edge (optional, disabled by default).
 
 ---
 
@@ -480,6 +532,35 @@ licensing reviewer in
 **License URL:** https://github.com/mozilla/pdf.js/blob/main/LICENSE
 
 **Usage:** PDF rendering and viewing in browser.
+
+---
+
+### pypdf
+**Component Type:** PDF Text Extraction (dataprep, Python)
+**Version:** 6.15.0 (locked in the dataprep/retriever requirement locks)
+**Repository:** https://github.com/py-pdf/pypdf
+**License:** BSD-3-Clause
+**License URL:** https://github.com/py-pdf/pypdf/blob/main/LICENSE
+
+**Usage:** Pure-Python PDF text and embedded-image extraction on the dataprep ingest path.
+
+---
+
+### PyMuPDF (removed)
+**Component Type:** PDF Extraction (former dataprep dependency)
+**Status:** **Removed from the shipped images** (issue #2241, December 2026)
+**Repository:** https://github.com/pymupdf/PyMuPDF
+**License:** Dual AGPL-3.0 **or** Artifex commercial licence
+**License URL:** https://pymupdf.readthedocs.io/en/stable/zlib/index.html
+
+**Why it was removed:** PyMuPDF 1.28.2 was imported at module level by the
+dataprep PDF path and shipped in every published dataprep and retriever
+image. GENIE.AI is Apache-2.0 and redistributes those images; linking an
+AGPL library into them contradicts the licence the project declares. The
+extractor now runs on **pypdf** (BSD-3-Clause, above), and the vendored
+OPEA dataprep utility is rewritten onto the same library at image build
+time. No PyMuPDF code ships in any published image, and no Artifex
+commercial licence is held.
 
 ---
 
@@ -652,6 +733,46 @@ imports no I/O library and nothing of another layer. A test-only dependency of
 the agent service - it never reaches a runtime image. Its one requirement,
 `networkx` (3.6.1, BSD-3-Clause), is pinned to the last line that accepts
 Python 3.11.
+### html2text (fat lock only)
+**Component Type:** HTML-to-Markdown Converter (Python, transitive)
+**Version:** 2025.4.15 (in the fat `requirements-cpu.txt` lock of the dataprep image)
+**Repository:** https://github.com/Alir3zai/html2text
+**License:** GPL-3.0
+**License URL:** https://github.com/Alir3zai/html2text/blob/master/LICENSE
+
+**Important Licence Fact:** GPL-3.0. html2text is **pinned and installed in
+the fat dataprep image** but is **not imported by GENIE.AI code** — no
+linkage. It is inherited from the OPEA v1.5 compiled lock. The slim image
+does not carry it.
+
+---
+
+### gensim (fat lock only)
+**Component Type:** Topic Modelling (Python, transitive)
+**Version:** 4.4.0 (in the fat `requirements-cpu.txt` locks)
+**Repository:** https://github.com/piskvorky/gensim
+**License:** LGPL-2.1-only
+**License URL:** https://github.com/piskvorky/gensim/blob/develop/LICENSE
+
+**Usage:** Installed as part of the OPEA v1.5 compiled lock (graspologic
+dependency); not imported by GENIE.AI code. Weak (library) copyleft —
+dynamically linking it would not obligate the caller, and GENIE.AI does not
+link it.
+
+---
+
+### NVIDIA CUDA wheels (fat lock only)
+**Component Type:** GPU Runtime Libraries (PyTorch dependency chain)
+**Version:** the `nvidia-*` wheels pinned in the fat `requirements-cpu.txt` (e.g. `nvidia-cublas==13.1.1.3`)
+**Repository:** https://developer.nvidia.com/
+**License:** NVIDIA Proprietary redistributable licences (non-OSI)
+**License URL:** https://docs.nvidia.com/cuda/eula/
+
+**Important Licence Fact:** the fat dataprep image resolves `torch` to the
+CUDA build, which pulls the NVIDIA runtime wheels. They are proprietary
+redistributables governed by the NVIDIA CUDA EULA shipped with the wheels —
+not open-source licences. The slim image carries the CPU torch build and
+none of them.
 
 ---
 
@@ -1381,9 +1502,9 @@ supply-chain gap in
 ## License Summary
 
 ### Permissive Licenses (Most Business-Friendly)
-- **MIT License**: Vue.js, Express, Axios, Socket.io,大多数Node.js库, Flutter, Dart; the BAAI bge models (bge-large-en-v1.5, bge-reranker-v2-m3)
-- **Apache 2.0**: OPEA, vLLM, ArangoDB 3.12.x, Kong, Hugging Face libraries, Keycloak, Nginx, Kubernetes, ECharts; IBM Granite (granite-4.1-8b)
-- **BSD 2-Clause/3-Clause**: Redis, PostgreSQL, NGINX, ioredis, geoip-lite, Flutter/Dart packages
+- **MIT License**: Vue.js, Express, Axios, Socket.io, most Node.js libraries, Flutter, Dart; the BAAI bge models (bge-large-en-v1.5, bge-reranker-v2-m3)
+- **Apache 2.0**: OPEA, vLLM, ArangoDB 3.12.x, VictoriaMetrics, OTel Collector, Kong, Hugging Face libraries, Keycloak, Nginx, Kubernetes, ECharts; IBM Granite (granite-4.1-8b)
+- **BSD 2-Clause/3-Clause**: Redis 7.2 (pinned), PostgreSQL, NGINX, ioredis, geoip-lite, pypdf, Flutter/Dart packages
 - **ISC License**: D3.js
 
 ### Custom / Restricted-Terms Model Licences
@@ -1391,11 +1512,20 @@ supply-chain gap in
 
 ### Copyleft Licenses (Require Attribution/Derivative Works)
 - **GPL 2.0**: ClamAV - requires derivative works to be licensed under GPL
-- **MPL 2.0**: DOMPurify - file-level copyleft
+- **GPL 2.0-only**: BusyBox tooling container - runs unmodified, as a separate process
+- **AGPL-3.0**: Grafana - unmodified upstream container, separate process, no linkage to GENIE.AI code
+- **GPL-3.0**: html2text (fat dataprep lock only) - pinned and installed, never imported by GENIE.AI code
+- **LGPL-2.1-only**: gensim (fat lock only) - not imported by GENIE.AI code
+- **MPL 2.0**: DOMPurify, Certbot - file-level copyleft
 
-### Non-Open Source / Custom Licenses
-- **SSPL**: MongoDB 4.4 - not OSI-approved, may require commercial license
-- **BSL**: ArangoDB 4.x+ - usage limits may apply (e.g., >100GB data)
+### Source-Available / Proprietary / Custom Licenses
+- **BSL 1.1 + ArangoDB Community License**: ArangoDB (3.12+) - **< 100 GB aggregated dataset** cap in
+  production, internal-business-purposes only, no redistribution or embedding of the image; converts to
+  Apache 2.0 at the change date (~ March 2028), source only. Evaluate the Enterprise edition for
+  deployments that may exceed the cap.
+- **NVIDIA proprietary**: the nvidia-* CUDA wheels of the fat dataprep lock - governed by the NVIDIA CUDA
+  EULA, not open-source. Absent from the slim images.
+- **AGPL-3.0 / Artifex commercial (dual)**: PyMuPDF - **removed** from the shipped images (#2241), replaced by pypdf.
 
 ### Creative Commons
 - **CC BY 4.0**: FontAwesome icons (requires attribution)
@@ -1422,14 +1552,20 @@ License: https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 
 ## Important License Change Warnings
 
 ### ArangoDB
-- **Version 3.12.4 (Used)**: Apache 2.0 - Free for all use cases
-- **Version 4.0+**: Changed to BSL (Business Source License) with usage restrictions
-- **Recommendation**: Carefully evaluate before upgrading beyond 3.12.x
+- **Version 3.12+ (including the pinned 3.12.14)**: **BSL 1.1 + ArangoDB Community License** — NOT Apache 2.0.
+  3.11 was the last Apache-2.0 line. The Community License caps production datasets at **< 100 GB**
+  (aggregated), restricts use to internal business purposes and forbids redistribution/embedding of the
+  image. BSL converts to Apache 2.0 at the change date (~ March 2028), for the source only.
+- **Recommendation**: any deployment that may exceed the 100 GB cap needs the ArangoDB Enterprise edition —
+  evaluate before scaling, not after.
 
-### MongoDB
-- **Version 4.4 (Used)**: SSPL - Not OSI-approved open source
-- **Impact**: May require commercial license for production use cases
-- **Alternative**: Consider MongoDB alternatives (PostgreSQL, etc.) for strict open-source compliance
+### Redis
+- **Version >= 7.4**: re-licensed to **RSALv2 / SSPLv1** (source-available, not OSI-approved).
+- **Impact**: the floating `redis:7-alpine` tag silently crossed that line — the licence of the shipped
+  cache changed without any action on our side.
+- **Mitigation**: the deployment now pins **redis:7.2-alpine** (7.2.17), the last BSD-3-Clause line.
+  Do not raise the pin past 7.2.x without re-checking the licence; Valkey (Apache-2.0) is the drop-in
+  alternative if a newer line is ever needed.
 
 ---
 
@@ -1459,8 +1595,8 @@ License: https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 
 
 ## Version Information
 
-**Document Version:** 1.0
-**Last Updated:** 2025-02-25
+**Document Version:** 1.1
+**Last Updated:** 2026-12-01
 **Project:** GENIE.AI
 **Maintained By:** ITU (International Telecommunication Union)
 

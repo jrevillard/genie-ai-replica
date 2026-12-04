@@ -164,7 +164,7 @@
            the whole point of the Testing Lab loop. readOnly is false
            unconditionally; content (concepts) below keeps the lock. -->
       <FrontmatterPanel
-        v-if="repoId"
+        v-if="repoId && showFrontmatterPanel"
         :repo-id="repoId"
         :read-only="false"
         :show-title="true"
@@ -194,23 +194,9 @@
         @close="headTestOpen = false"
         @changed="onHeadTestChanged"
       />
-      <!-- REPO-WIDE PII RE-SCAN, IN THE EDITOR (2026-10-13). The re-scan used
-           to live on the Validate step only, so a curator with a concept
-           stuck on a scan ERROR — the one pii_state that blocks the hand-off
-           and that no per-occurrence action can clear — had to leave the
-           editor to fix it. Same store actions as the Validate step; no new
-           endpoint. Sits under the concept list's PII affordances so it
-           reads as part of that surface, and is always mounted (not gated on
-           the selected concept) because the RUN is repository-scoped. -->
-      <div v-if="repoId" class="okf-re__pii-rescan">
-        <span class="okf-re__pii-rescan-label">{{ translate('okf.editor.piiRescan.label', 'Personal data') }}</span>
-        <OkfPiiRepoRescan
-          :repo-id="repoId"
-          :concept-id="selectedId || ''"
-          :read-only="readOnly"
-          @rescanned="onRepoPiiRescanned"
-        />
-      </div>
+      <!-- REPO-WIDE PII RE-SCAN moved onto the PII panel header (#2246): a
+           curator managing PII looks at the panel, not the meta rail. One
+           repo-wide control per visible screen. -->
       <template v-if="selectedRow">
         <h4 class="okf-re__meta-title">{{ translate('okf.editor.meta.label', 'Concept metadata') }}</h4>
 
@@ -485,7 +471,6 @@ import okfRepoOps from '../../../services/okfRepoOps';
 import OkfAutocorrectPanel from './AutocorrectPanel.vue';
 import OkfTestingLabDialog from './TestingLabDialog.vue';
 import OkfAccessPanel from './AccessPanel.vue';
-import OkfPiiRepoRescan from './PiiRepoRescan.vue';
 // #80930: the bulk-PII failure composer is SHARED with steps/Input.vue (the
 // verbatim duplicate catch is how the round-19 fix missed one copy).
 import { bulkPiiFailureMessage } from '../steps/failureMessages';
@@ -517,8 +502,7 @@ export default {
     FrontmatterPanel,
     OkfAutocorrectPanel,
     OkfTestingLabDialog,
-    OkfAccessPanel,
-    OkfPiiRepoRescan
+    OkfAccessPanel
   },
   mixins: [translateMixin],
   props: {
@@ -534,7 +518,13 @@ export default {
     // don't truncate and the PII panel has room. The curator can
     // still toggle the metadata rail open if they want to inspect a
     // concept's labels.
-    compact: { type: Boolean, default: false }
+    compact: { type: Boolean, default: false },
+    // #2240 — one frontmatter surface per context. The standalone editor
+    // keeps its sidebar panel; the wizard's Curate step embeds THIS
+    // component with showFrontmatterPanel:false so the step's own top
+    // panel is the ONLY chip surface (the tags can no longer be edited
+    // in two places at once inside the wizard).
+    showFrontmatterPanel: { type: Boolean, default: true }
   },
   emits: ['resplit-done'],
   data() {
@@ -605,9 +595,15 @@ export default {
     gridStyle() {
       // R1: the metadata tracks vanish when the pane is collapsed — the
       // center column then stretches across the full remaining width.
+      // #2243 — the widths persist per browser: a size dragged on a wide
+      // viewport must not blow the layout in a narrow embed (the wizard's
+      // Review step). minmax(0, Npx) lets the CONTAINER shrink every fixed
+      // track; the drag experience is unchanged at normal widths.
       return this.metaCollapsed
-        ? { gridTemplateColumns: `${this.railWidth}px 6px minmax(0, 1fr)` }
-        : { gridTemplateColumns: `${this.railWidth}px 6px minmax(0, 1fr) 6px ${this.metaWidth}px` };
+        ? { gridTemplateColumns: `minmax(0, ${this.railWidth}px) 6px minmax(0, 1fr)` }
+        : {
+            gridTemplateColumns: `minmax(0, ${this.railWidth}px) 6px minmax(0, 1fr) 6px minmax(0, ${this.metaWidth}px)`
+          };
     },
     concepts() {
       return this.conceptsByRepo(this.repoId);
@@ -850,14 +846,6 @@ export default {
     // Story 1-8: a head rebuild inside the Testing Lab rewrites the repo
     // doc — refresh the cached repo so the badge + gates re-evaluate.
     onHeadTestChanged() {
-      this.$store.dispatch('okf/fetchRepos');
-    },
-    // A repo-wide PII re-scan finished server-side. The concept rows now
-    // carry fresh verdicts (the control already re-read the list), and the
-    // repository's own scan marker / acknowledgement may have moved with
-    // them — refresh both so the rail and the publish banner stop showing
-    // the pre-scan truth.
-    onRepoPiiRescanned() {
       this.$store.dispatch('okf/fetchRepos');
     },
     // Public entry point for the wizard's Curate step. The wizard
@@ -1419,6 +1407,14 @@ export default {
   display: grid;
   gap: 0;
   min-height: 560px;
+  /* #2243 — the bounded embeds (the wizard's Review step caps this box at
+     640px) must NEVER spill: the row tracks the container and the box
+     clips, so a tall pane scrolls INSIDE instead of painting over the
+     content that follows the editor. In unbounded contexts (the
+     standalone editor) 1fr of an auto-height grid is content-sized —
+     unchanged behaviour. */
+  grid-auto-rows: minmax(0, 1fr);
+  overflow: hidden;
 }
 /* FLEXIBLE COLUMNS (David, 2026-09-09): the vertical drag handle between the
    file rail and the editor, and between the editor and the metadata rail. */
@@ -1440,6 +1436,10 @@ export default {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  /* #2243 — files + Access panel exceed the bounded height in the wizard
+     embeds; the column scrolls instead of spilling (the screenshot bug). */
+  overflow-y: auto;
+  min-width: 0;
 }
 .okf-re__rail {
   max-height: 640px;
@@ -1448,6 +1448,10 @@ export default {
   margin-top: 8px;
   max-height: 340px;
   overflow-y: auto;
+  /* #2243 — the rail's text must flow with its controls: long tokens wrap
+     instead of pushing the pane wide. */
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .okf-re__view-toggle {
   display: inline-flex;
@@ -1458,6 +1462,10 @@ export default {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  /* #2243 — in a bounded embed the center scrolls inside its row (the
+     toolbar + frontmatter + markdown + PII stack exceeds 640px). */
+  min-height: 0;
+  overflow-y: auto;
 }
 /* LONG-ACTION STRIP: slim non-blocking indicator with live elapsed seconds. */
 .okf-re__long {
@@ -1500,6 +1508,9 @@ export default {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: var(--space-md);
+  /* #2243 — bounded embeds: the metadata rail scrolls internally. */
+  min-width: 0;
+  overflow-y: auto;
 }
 .okf-re__meta-title {
   margin: 0;
@@ -1528,25 +1539,6 @@ export default {
 .okf-re__head-badge-btn:hover {
   border-color: var(--accent);
   color: var(--fg);
-}
-/* Repo-wide PII re-scan (2026-10-13): a repository-scoped control in the
-   right rail, so it reads as a property of the repo rather than of whichever
-   concept happens to be open. */
-.okf-re__pii-rescan {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-xs);
-  margin-bottom: var(--space-sm);
-  padding-bottom: var(--space-sm);
-  border-bottom: 1px dashed var(--border);
-  width: 100%;
-}
-.okf-re__pii-rescan-label {
-  font-size: var(--text-xs);
-  font-weight: 600;
-  color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.02em;
 }
 .okf-re__head-dot {
   width: 8px;

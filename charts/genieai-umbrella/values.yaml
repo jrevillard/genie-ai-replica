@@ -1239,6 +1239,18 @@ okf:
 # AGENT_ENABLED row is DERIVED from this one, never a second switch.
 agent:
   enabled: false
+  # The VARIANT suffix for the agent-server image's tag — the runtime
+  # variant the CI publishes per harness (the per-target lanes of the
+  # publishing tier):
+  #   ""             = the default build (the base runtime)
+  #   "-pydantic-ai" = the pydantic-ai runtime build
+  #   "-deep-agents" = the deep-agents runtime build
+  # It applies to THIS ONE image and to nothing else — the CI publishes a
+  # variant build for exactly one agent image, so the set is a build fact,
+  # not a knob (the same rule opea.imageTagSuffix follows for the slim
+  # builds). The suffix composes onto the version tag; a per-service pin
+  # (agent.server.image.tag) names the EXACT tag and never receives it.
+  imageTagSuffix: ""
   server:
     # The image this service runs. The tag is the chart's global
     # `imageTag` (one line to bump the whole stack); a literal tag here

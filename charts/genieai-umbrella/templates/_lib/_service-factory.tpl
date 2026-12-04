@@ -99,8 +99,21 @@ spec:
       {{- /* The pull policy judges MUTABILITY, and the variant suffix must
       not change it: "main-slim" is as mutable as "main", "v2.1.0-slim" as
       immutable as "v2.1.0". The policy therefore reads the BASE tag. */}}
+      {{- /* The strip tries EACH tier's suffix straight from the values
+      (the OPEA tier's knob, then the agent tier's — the same paths the
+      tier helpers compose FROM, so one channel carries the value):
+      imageTagBase strips only when the tag actually carries it, so a
+      service never carries both and a tier at "" changes nothing. A
+      third variant tier costs one symmetric line here and its own
+      composition helper — nothing else. The values.schema enums keep
+      the two vocabularies tail-disjoint: a custom suffix that is a
+      TAIL of the other tier's (opea "-agents" inside agent
+      "-deep-agents") would let the first strip eat the second's tail
+      and flip the pull policy. */}}
       {{- $opeaVals := $ctx.Values.opea | default dict }}
       {{- $baseTag := include "genieai-umbrella.imageTagBase" (dict "tag" $imgTag "suffix" ($opeaVals.imageTagSuffix | default "")) }}
+      {{- $agentVals := $ctx.Values.agent | default dict }}
+      {{- $baseTag := include "genieai-umbrella.imageTagBase" (dict "tag" $baseTag "suffix" ($agentVals.imageTagSuffix | default "")) }}
       containers:
         - name: {{ $objectName }}
           image: {{- if $registry }} {{ $registry }}/{{ $svc.image.repository }}{{ else }} {{ $svc.image.repository }}{{ end }}:{{ $imgTag }}

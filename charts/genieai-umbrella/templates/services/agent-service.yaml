@@ -205,8 +205,13 @@
   is a hard install error there, not the last-wins merge plain kubectl
   performs (issue #1362). */ -}}
 {{- $existingRows := include "genieai-umbrella.envMapRows" ($agentServer.env | default dict) | fromJsonArray -}}
+{{- /* The PIN lives in the merge, not the helper: sprig merge keeps a
+  NON-EMPTY existing value, so an operator's tag wins verbatim and the
+  composed tag lands only when the values' tag is empty — the same
+  over-empty mechanism every OPEA image row rides. Changing this merge
+  to mergeOverwrite would compose the suffix ONTO the pin. */ -}}
 {{- $svcVals := dict
-    "image" ($agentServer.image | default dict)
+    "image" (merge (deepCopy ($agentServer.image | default dict)) (dict "tag" (include "genieai-umbrella.agentImageTag" (dict "root" . "serviceTag" (($agentServer.image).tag | default "")))))
     "port" $port
     "replicas" (int ($agentServer.replicas | default 1))
     "resources" ($agentServer.resources | default dict)

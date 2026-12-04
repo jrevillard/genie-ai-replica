@@ -340,6 +340,16 @@ images the suffix applies to is a build fact, not a value: the CI's slim
 lanes exist for exactly those three. See
 [Slim Image Variants](/docs/deploy/slim-images/).
 
+**`agent.imageTagSuffix`** — the runtime variant of the agent-server
+image, the same rule on the agentic tier's own knob: `""` is the default
+build (the base runtime), `-pydantic-ai` and `-deep-agents` are the
+runtime variants the CI publishes per harness. The set of images it
+applies to is a build fact (the publishing tier's variant lanes exist for
+exactly one image), a per-service pin (`agent.server.image.tag`) names
+the exact tag and never receives the suffix, and the pull policy judges
+the base tag like every variant. On Compose there is no suffix knob: set
+`GENIE_AI_AGENT_SERVER_IMAGE_TAG=v1.2.3-deep-agents` directly.
+
 **`opea.enabled`** and **`opea.gpu.mode`** — enable the six OPEA
 orchestrators (chatqna, retriever, dataprep, reranker, embedding,
 translation) and pick the model-source world:

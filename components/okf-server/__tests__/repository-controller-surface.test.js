@@ -24,6 +24,10 @@ jest.mock('../services/repository-service', () => ({
   remove: jest.fn().mockResolvedValue({ repo_id: 'r1', status: 'deleted', deletion_reason: null }),
   frontmatterHistory: jest.fn().mockResolvedValue({ entries: [] }),
   revertFrontmatter: jest.fn().mockResolvedValue({ ok: true }),
+  // #2335 WI-4a — the head-tuning ledger endpoints
+  headTuningLedger: jest.fn(),
+  headTuningLedgerSince: jest.fn(),
+  headTuningLedgerTsv: jest.fn(),
   // CAP-2 fence: the controller destructures RepoError from this module to
   // mirror getById's denial byte-for-byte (real export: repository-service:1050).
   RepoError: class RepoError extends Error {
@@ -34,6 +38,17 @@ jest.mock('../services/repository-service', () => ({
     }
   }
 }));
+jest.mock('../controllers/evaluation-context-controller', () => {
+  const actual = jest.requireActual('../controllers/evaluation-context-controller');
+  return {
+    ...actual,
+    __esModule: true,
+    // delegate by default — the controller binds THIS exported name, so a
+    // bare jest.fn would 403 every real superadmin path; only the ledger
+    // gate test pins it deliberately.
+    isSuperadminCaller: jest.fn((...a) => actual.isSuperadminCaller(...a))
+  };
+});
 jest.mock('../services/audit-service', () => ({
   writeAudit: jest.fn().mockResolvedValue(null),
   listRepoLogs: jest.fn().mockResolvedValue([])
@@ -269,7 +284,7 @@ function fakeRes() {
     return res;
   });
   res.setHeader = jest.fn((k, v) => {
-    res.headers[k] = v;
+    res.headers[k.toLowerCase()] = v; // express stores headers case-insensitively
   });
   // #2190/#2191 — sendConditional stamps validators via res.set (the express
   // alias for setHeader); the mock must carry it or the hot routes throw.
@@ -464,15 +479,15 @@ describe('repository-controller — RAGAS handlers (call() surface)', () => {
 
   it('xlsx routes set attachment headers and send bytes', async () => {
     const a = await drive(controller.exportRagasSuiteXlsx);
-    expect(a.res.headers['Content-Type']).toContain('spreadsheetml');
-    expect(a.res.headers['Content-Disposition']).toContain('s.xlsx');
+    expect(a.res.headers['content-type']).toContain('spreadsheetml');
+    expect(a.res.headers['content-disposition']).toContain('s.xlsx');
     const b = await drive(controller.importRagasSuiteXlsx, { body: Buffer.from('zip') });
     expect(b.res.statusCode).toBe(201);
     expect(ragasSuiteService.importSuiteXlsx).toHaveBeenCalledWith('r1', expect.any(Buffer), expect.anything());
     const empty = await drive(controller.importRagasSuiteXlsx, { body: Buffer.alloc(0) });
     expect(empty.next).toHaveBeenCalledWith(expect.objectContaining({ code: 'VALIDATION_ERROR' }));
     const c = await drive(controller.exportRagasResultsXlsx, { body: {} });
-    expect(c.res.headers['Content-Disposition']).toContain('r.xlsx');
+    expect(c.res.headers['content-disposition']).toContain('r.xlsx');
   });
 });
 
@@ -878,8 +893,8 @@ describe('repository-controller — pii / lifecycle / export / autocorrect surfa
   it('exportRepoZip streams the bundle with attachment headers', async () => {
     const { res } = await drive(controller.exportRepoZip);
     expect(res.statusCode).toBe(200);
-    expect(res.headers['Content-Type']).toBe('application/zip');
-    expect(res.headers['Content-Disposition']).toContain('repo-v3.zip');
+    expect(res.headers['content-type']).toBe('application/zip');
+    expect(res.headers['content-disposition']).toContain('repo-v3.zip');
     expect(res.body).toEqual(Buffer.from('zip-bytes'));
   });
 
@@ -1917,8 +1932,8 @@ describe('#2322 — the suite xlsx controllers (both tabs)', () => {
     const { res, next } = await drive(controller.exportTestSuiteXlsx);
     expect(headSuiteService.exportSuiteXlsx).toHaveBeenCalledWith('r1', 'sk', expect.anything());
     expect(res.statusCode).toBe(200);
-    expect(res.headers['Content-Type']).toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    expect(res.headers['Content-Disposition']).toContain('suite-sk.xlsx');
+    expect(res.headers['content-type']).toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    expect(res.headers['content-disposition']).toContain('suite-sk.xlsx');
     expect(Buffer.from(res.body).equals(Buffer.from([1, 2]))).toBe(true);
     expect(next).not.toHaveBeenCalled();
   });
@@ -1942,8 +1957,8 @@ describe('#2322 — the suite xlsx controllers (both tabs)', () => {
     const a = await drive(controller.exportSuiteTemplate);
     expect(ragasSuiteService.exportSuiteTemplate).toHaveBeenCalledTimes(1);
     expect(a.res.statusCode).toBe(200);
-    expect(a.res.headers['Content-Type']).toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    expect(a.res.headers['Content-Disposition']).toContain('suite-template.xlsx');
+    expect(a.res.headers['content-type']).toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    expect(a.res.headers['content-disposition']).toContain('suite-template.xlsx');
     const b = await drive(controller.exportSuiteTemplate);
     expect(b.res.statusCode).toBe(200);
     expect(ragasSuiteService.exportSuiteTemplate).toHaveBeenCalledTimes(2);
@@ -2015,5 +2030,113 @@ describe('#2332 WI-1 — the steal-matrix endpoint', () => {
     expect(layer).toBeTruthy();
     expect(layer.route.methods.get).toBe(true);
     expect(layer.route.stack.length).toBe(2);
+  });
+});
+
+// ---------- #2335 WI-4a — the head-tuning-ledger endpoints ----------------
+
+describe('#2335 WI-4a — the head-tuning-ledger endpoints', () => {
+  const LEDGER_ROW = {
+    repo_id: 'r1',
+    field: 'topic',
+    action: 'add',
+    was: ['a'],
+    now: ['a', 'b'],
+    evidence: { run_key: 'rk', query: null },
+    applied_by: 'steward-1',
+    applied_at: '2026-12-04T00:00:00.000Z',
+    rationale: 'teach-rival'
+  };
+
+  it('headTuningLedger passthrough: JSON default carries rows + repo_name', async () => {
+    repoService.headTuningLedger.mockResolvedValueOnce({
+      repo_id: 'r1',
+      repo_name: 'Cancer Screening',
+      rows: [LEDGER_ROW]
+    });
+    const { res, next } = await drive(controller.headTuningLedger, { params: { repo_id: 'r1' }, query: {} });
+    expect(repoService.headTuningLedger).toHaveBeenCalledWith('r1', expect.objectContaining({}));
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toMatchObject({ repo_id: 'r1', repo_name: 'Cancer Screening' });
+    expect(res.body.rows).toHaveLength(1);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('?format=tsv answers text/tab-separated-values with the contract body', async () => {
+    repoService.headTuningLedger.mockResolvedValueOnce({
+      repo_id: 'r1',
+      repo_name: 'Cancer Screening',
+      rows: [LEDGER_ROW]
+    });
+    // the serializer is SYNC — the mock must return the contract body
+    repoService.headTuningLedgerTsv.mockReturnValueOnce(
+      'repo\tfield\taction\twas\tnow\trun_key\trationale\n' + 'Cancer Screening\ttopic\tadd\ta\ta, b\trk\tteach-rival\n'
+    );
+    const { res } = await drive(controller.headTuningLedger, { params: { repo_id: 'r1' }, query: { format: 'tsv' } });
+    expect(repoService.headTuningLedgerTsv).toHaveBeenCalledTimes(1);
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-type']).toMatch(/text\/tab-separated-values/);
+    expect(res.body).toContain('repo\tfield\taction\twas\tnow\trun_key\trationale');
+    expect(res.body).toContain('Cancer Screening\ttopic\tadd\ta\ta, b\trk\tteach-rival');
+  });
+
+  it('headTuningLedgerBulk defaults since and answers TSV always', async () => {
+    repoService.headTuningLedgerSince.mockResolvedValueOnce({
+      rows: [{ ...LEDGER_ROW, repo_id: 'r1' }],
+      nameById: { r1: 'Cancer Screening' }
+    });
+    repoService.headTuningLedgerTsv.mockReturnValueOnce(
+      'repo\tfield\taction\twas\tnow\trun_key\trationale\n' + 'Cancer Screening\ttopic\tadd\ta\ta, b\trk\tteach-rival\n'
+    );
+    const { res } = await drive(controller.headTuningLedgerBulk, { query: {} });
+    expect(repoService.headTuningLedgerSince).toHaveBeenCalledWith(
+      '1970-01-01T00:00:00.000Z',
+      expect.objectContaining({})
+    );
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-type']).toMatch(/text\/tab-separated-values/);
+    expect(res.body).toContain('Cancer Screening\ttopic\tadd\ta\ta, b\trk\tteach-rival');
+  });
+
+  it('route pins: per-repo READ-scoped literal + bulk GET registered', () => {
+    const repoRouter = require('../routes/repos-routes');
+    const layer = repoRouter.stack.find((l) => l.route && l.route.path === '/:repo_id/head-tuning-ledger');
+    expect(layer).toBeTruthy();
+    expect(layer.route.methods.get).toBe(true);
+    expect(layer.route.stack.length).toBe(2); // scope middleware + handler
+    // okf-routes' require chain pulls an ESM module jest cannot parse —
+    // the middleware is not what this pin asserts (the controllers are
+    // driven directly everywhere in this file), so it is mocked out.
+    jest.mock('../middleware/require-scope', () => ({
+      requireScope: jest.fn(() => (req, res, next) => next()),
+      requireRepoScope: jest.fn(() => (req, res, next) => next())
+    }));
+    jest.mock('../middleware/auth', () => ({ authenticate: jest.fn((req, res, next) => next()) }));
+    jest.mock('../middleware/require-role', () => ({ requireRole: jest.fn(() => (req, res, next) => next()) }));
+    const okfRouter = require('../routes/okf-routes');
+    const bulk = okfRouter.stack.find((l) => l.route && l.route.path === '/head-tuning-ledger');
+    expect(bulk).toBeTruthy();
+    expect(bulk.route.methods.get).toBe(true);
+  });
+});
+
+describe('#2335 WI-4a review round — bulk gate + since validation', () => {
+  it('since=banana is a 400 VALIDATION_ERROR — never a silently empty export', async () => {
+    const { res, next } = await drive(controller.headTuningLedgerBulk, { query: { since: 'banana' } });
+    expect(next).toHaveBeenCalled();
+    expect(next.mock.calls[0][0]).toMatchObject({ code: 'VALIDATION_ERROR', status: 400 });
+    expect(res.statusCode).toBe(0);
+  });
+
+  it('the ledger bulk gate speaks for ITSELF: a scoped caller gets the ledger message, not eval-contexts', async () => {
+    const { isSuperadminCaller } = require('../controllers/evaluation-context-controller');
+    isSuperadminCaller.mockReturnValue(false);
+    const { res, next } = await drive(controller.requireSuperadminLedger, {});
+    expect(res.statusCode).toBe(403);
+    expect(res.body.message).toContain('head-tuning ledger');
+    expect(next).not.toHaveBeenCalled();
+    isSuperadminCaller.mockReturnValue(true);
+    const ok = await drive(controller.requireSuperadminLedger, {});
+    expect(ok.next).toHaveBeenCalled();
   });
 });

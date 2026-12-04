@@ -125,8 +125,20 @@ export async function suggestFrontmatter(repoId) {
  * the same shape as the doc field (the validator accepts it and the
  * service updates the doc atomically).
  */
-export async function patchFrontmatter(repoId, frontmatter) {
-  const res = await httpService.patch(repoUrl(repoId), { frontmatter });
+export async function patchFrontmatter(repoId, frontmatter, ledgerMeta) {
+  // #2335 WI-4a — the knowing caller's evidence envelope rides the doc
+  // PATCH (ledger_meta); the plain editor save omits it. UPDATABLE_FIELDS
+  // on the server never persists it — the ledger consumes it.
+  const body = ledgerMeta ? { frontmatter, ledger_meta: ledgerMeta } : { frontmatter };
+  const res = await httpService.patch(repoUrl(repoId), body);
+  return res.data;
+}
+
+/**
+ * #2335 WI-4a — the applied-edit ledger (JSON rows, recent first).
+ */
+export async function headLedger(repoId) {
+  const res = await httpService.get(repoUrl(repoId) + '/head-tuning-ledger');
   return res.data;
 }
 

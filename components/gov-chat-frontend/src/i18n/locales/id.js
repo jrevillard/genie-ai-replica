@@ -3865,6 +3865,20 @@ export default {
         tripwire: 'Siklus ini merusak {n} tes positif — tag yang ditambahkan terlalu menekan. Kembalikan?',
         tripwireRevert: 'Lihat opsi pengembalian',
         staleSnapshot: 'Tag berubah sejak suite ini dibuat — buat ulang untuk baris terlarang yang terbaru.',
+        ledger: {
+          title: 'Buku besar suntingan',
+          tip: 'Setiap penyuntingan frontmatter yang diterapkan dicatat dengan bukti dan alasannya. Ekspor TSV yang dapat dibaca mesin lewat endpoint repo; pemulihan tetap di panel di atas.',
+          empty: 'Belum ada penyuntingan frontmatter yang tercatat.',
+          loadError: 'Tidak dapat memuat buku besar suntingan yang diterapkan.',
+          col: {
+            when: 'Kapan',
+            field: 'Kolom',
+            action: 'Aksi',
+            change: 'Perubahan',
+            run: 'Run',
+            rationale: 'Alasan'
+          }
+        },
         revertTitle: 'Kembalikan tag',
         revertForbiddenCount: '{n} tag terlarang',
         revertAction: 'Kembalikan',

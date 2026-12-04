@@ -3901,6 +3901,20 @@ export default {
         tripwireRevert: 'Ver opciones de reversión',
         staleSnapshot:
           'Las etiquetas cambiaron desde que se generó esta suite — regenere para obtener filas prohibidas actualizadas.',
+        ledger: {
+          title: 'Registro de ediciones',
+          tip: 'Cada edición de frontmatter aplicada se registra con su evidencia y justificación. La exportación TSV legible por máquina va por el endpoint del repositorio; la reversión sigue en el panel de arriba.',
+          empty: 'Aún no hay ediciones de frontmatter registradas.',
+          loadError: 'No se pudo cargar el registro de cambios aplicados.',
+          col: {
+            when: 'Cuándo',
+            field: 'Campo',
+            action: 'Acción',
+            change: 'Cambio',
+            run: 'Ejecución',
+            rationale: 'Justificación'
+          }
+        },
         revertTitle: 'Revertir etiquetas',
         revertForbiddenCount: '{n} etiquetas prohibidas',
         revertAction: 'Revertir',

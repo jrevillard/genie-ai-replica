@@ -56,7 +56,7 @@ const dbService = require('../shared-lib/db-connection-service');
 const frontmatterService = require('./frontmatter-service');
 // #2333 WI-2 — the head weights ONE source (the simulation must weigh
 // fields exactly as the real build does)
-const { FIELD_RANGES } = require('./frontmatter-service');
+const { averageVectors, combinePerFieldVectors } = require('./frontmatter-service');
 const repositoryService = require('./repository-service');
 
 // ---------- embedding model / query-instruction prefix ----------
@@ -113,7 +113,7 @@ function queryInstructionFor(modelId) {
 //              the averaged forbidden centroid but not its single dominant
 //              forbidden tag. Legit claims never exceed 0.529 on any forbidden
 //              tag -> 0.55 separates.
-const { routeKnobs } = require('./route-knobs');
+const { routeKnobs, floatEnv } = require('./route-knobs');
 const SIBLING_LIMIT = parseInt(process.env.OKF_HEAD_TEST_SIBLING_LIMIT || '20', 10);
 
 // ---------- math helpers ----------
@@ -822,10 +822,10 @@ const GUARD_SELF_SUBJECT = parseFloat(process.env.OKF_GUARD_SELF_SUBJECT || '0.5
 const GUARD_DUPLICATE_FORBIDDEN = parseFloat(process.env.OKF_GUARD_DUPLICATE_FORBIDDEN || '0.9');
 // #2333 WI-2 — the removal guardrail's tolerance: a removal may not move
 // any of the rival's own positive scores down by more than this.
-const GUARD_REMOVALS_EPSILONRaw = parseFloat(process.env.OKF_GUARD_REMOVALS_EPSILON || '0.03');
 // garbage env must not silently disable the guard (drop > NaN is always
-// false = every removal accepted unverified)
-const GUARD_REMOVALS_EPSILON = Number.isFinite(GUARD_REMOVALS_EPSILONRaw) ? GUARD_REMOVALS_EPSILONRaw : 0.03;
+// false = every removal accepted unverified) — floatEnv degrades to the
+// default instead (the shared route-knobs parser)
+const GUARD_REMOVALS_EPSILON = floatEnv(process.env.OKF_GUARD_REMOVALS_EPSILON, 0.03);
 // only these fields may lose a value — the forbidden list is untouchable
 // by construction (a removal is not a fence change; the additions leg owns
 // that field).
@@ -992,13 +992,16 @@ async function guardRemovals(repoId, removals, opts = {}) {
     }
     return { accepted, rejected };
   }
+  // one read of the stored frontmatter for the whole guard (the sibling
+  // guardSuggestions hoists it the same way)
+  const fm = fmOf(repo);
   for (const item of wanted) {
-    const values = Array.isArray(fmOf(repo)[item.field]) ? fmOf(repo)[item.field] : [];
+    const values = Array.isArray(fm[item.field]) ? fm[item.field] : [];
     // EXACT match: the removal names a stored value verbatim (the prompt
     // says "EXACTLY as they appear"), and a duplicated value means ONE
     // occurrence — a case-insensitive find would alias two stored
     // spellings onto the first and simulate dropping the wrong tag
-    const stored = (Array.isArray(values) ? values.map((v) => String(v)) : []).find((v) => v === item.value.trim());
+    const stored = values.map((v) => String(v)).find((v) => v === item.value.trim());
     if (!stored) {
       rejected.push({
         field: item.field,
@@ -1010,17 +1013,25 @@ async function guardRemovals(repoId, removals, opts = {}) {
     valid.push({ field: item.field, value: stored });
   }
   if (!valid.length) return { accepted, rejected };
-  // ONE fresh embedding pass over every affected field's values
+  // ONE fresh embedding pass over every affected field's values — and the
+  // rival-positives pass rides the same Promise.all (the two are
+  // independent; one round-trip of added latency instead of two)
   const affected = [...new Set(valid.map((v) => v.field))];
   const embedTexts = [];
   for (const f of affected) {
-    for (const v of Array.isArray(fmOf(repo)[f]) ? fmOf(repo)[f] : []) embedTexts.push(String(v));
+    for (const v of Array.isArray(fm[f]) ? fm[f] : []) embedTexts.push(String(v));
   }
-  const fieldVecs = await frontmatterService.teiEmbed(embedTexts);
+  const positives = (Array.isArray(opts.positiveQueries) ? opts.positiveQueries : [])
+    .filter(Boolean)
+    .map((q) => q.query || q);
+  const [fieldVecs, posBatch] = await Promise.all([
+    frontmatterService.teiEmbed(embedTexts),
+    positives.length ? embedQueryBatch(positives) : Promise.resolve({ vectors: [] })
+  ]);
   const tagged = [];
   let ti = 0;
   for (const f of affected) {
-    const fieldValues = Array.isArray(fmOf(repo)[f]) ? fmOf(repo)[f] : [];
+    const fieldValues = Array.isArray(fm[f]) ? fm[f] : [];
     let nullCount = 0;
     for (const v of fieldValues) {
       const vec = fieldVecs && Array.isArray(fieldVecs[ti]) ? fieldVecs[ti] : null;
@@ -1040,53 +1051,66 @@ async function guardRemovals(repoId, removals, opts = {}) {
       });
     }
   }
-  const mean = (vecs) => {
-    const ok = vecs.filter(Array.isArray);
-    if (!ok.length) return null;
-    const acc = new Array(ok[0].length).fill(0);
-    for (const v of ok) for (let i = 0; i < acc.length; i += 1) acc[i] += v[i];
-    return acc.map((x) => x / ok.length);
-  };
-  const headFrom = (centroids) => {
-    const acc = new Array(head.dim).fill(0);
-    let totalW = 0;
-    for (const f of POSITIVE_FIELDS) {
-      const c = centroids[f];
-      if (!Array.isArray(c)) continue;
-      const w = (FIELD_RANGES[f] && FIELD_RANGES[f].default_weight) || 0;
-      if (w === 0) continue;
-      for (let i = 0; i < acc.length; i += 1) acc[i] += c[i] * w;
-      totalW += w;
-    }
-    return totalW ? acc.map((x) => x / totalW) : null;
-  };
+  // the centroid + combine primitives ARE the production arithmetic
+  // (frontmatter-service's averageVectors + buildVectorizedHead's combine
+  // step): the simulation measures the routing function a real rebuild
+  // computes, and the two cannot drift apart. centroidOf only pre-filters
+  // partially-failed embeddings the persisted build never sees.
+  const centroidOf = (rows) =>
+    averageVectors(
+      rows.filter((r) => Array.isArray(r.vector)),
+      1
+    );
+  const headFrom = (centroids) => combinePerFieldVectors(centroids);
   const baseline = {};
   for (const f of POSITIVE_FIELDS) {
     baseline[f] = affected.includes(f)
-      ? mean(tagged.filter((t) => t.field === f).map((t) => t.vector))
+      ? centroidOf(tagged.filter((t) => t.field === f))
       : head && head.per_field
         ? head.per_field[f] || null
         : null;
   }
   const baseHead = headFrom(baseline);
-  // the rival positives, embedded like the gate itself (the prefixed
-  // contract — 1-8g-b)
-  const positives = (Array.isArray(opts.positiveQueries) ? opts.positiveQueries : [])
-    .filter(Boolean)
-    .map((q) => q.query || q);
-  const posBatch = positives.length ? await embedQueryBatch(positives) : { vectors: [] };
+  // the per-positive baseline scores are loop-invariant — computed once
+  // and shared by the per-item and joint scans
+  const baseScores = positives.map((q, i) => {
+    const qv = posBatch && posBatch.vectors && posBatch.vectors[i];
+    return Array.isArray(qv) && Array.isArray(baseHead) ? cosine(baseHead, qv) : null;
+  });
+  // an unembeddable affected field (or head) leaves every check
+  // unverified — the loop rejects instead of silently accepting
+  const unverifiable = affected.some((f) => !Array.isArray(baseline[f])) || !Array.isArray(baseHead);
+  // the degradation scan is ONE routine shared by the per-item and joint
+  // passes (worst positive drop vs the precomputed baseline scores), so a
+  // change to the drop criterion lands in both verdicts at once
+  const worstDrop = (virtHead) => {
+    let worst = null;
+    for (let i = 0; i < positives.length; i += 1) {
+      const cur = baseScores[i];
+      if (cur === null) continue; // an unembeddable positive leaves its check unverified — the honest gap
+      const virt = cosine(virtHead, posBatch.vectors[i]);
+      if (virt === null) continue;
+      const drop = cur - virt;
+      if (drop > GUARD_REMOVALS_EPSILON && (!worst || drop > worst.drop)) worst = { drop, query: positives[i] };
+    }
+    return worst;
+  };
+  const degradeReason = (worst, joint) =>
+    (joint ? 'the removals jointly degrade the rival’s own positive "' : 'would degrade the rival’s own positive "') +
+    String(worst.query).slice(0, 60) +
+    '" (score drop ' +
+    worst.drop.toFixed(2) +
+    ' > ' +
+    GUARD_REMOVALS_EPSILON +
+    (joint ? ') — apply fewer at once' : ')');
   for (const item of valid) {
     // the virtual centroid of THIS field only — the other affected field
     // stays at its baseline (a cross-field mean would measure a routing
     // function production never computes); exact match: a duplicated
     // stored value simulates removing ONE occurrence, the real edit's size
     const remaining = tagged.filter((t) => t.field === item.field && t.value !== item.value);
-    const virtHead = headFrom({ ...baseline, [item.field]: mean(remaining.map((t) => t.vector)) });
-    // the affected fields' fresh embeddings are the simulation's basis:
-    // when they are ALL null the removal is unverifiable — rejected, never
-    // accepted on stored-centroid residue from the untouched fields
-    const affectedUnembeddable = affected.some((f) => !Array.isArray(baseline[f]));
-    if (affectedUnembeddable || !Array.isArray(baseHead) || !Array.isArray(virtHead)) {
+    const virtHead = headFrom({ ...baseline, [item.field]: centroidOf(remaining) });
+    if (unverifiable || !Array.isArray(virtHead)) {
       rejected.push({
         field: item.field,
         value: item.value,
@@ -1094,29 +1118,9 @@ async function guardRemovals(repoId, removals, opts = {}) {
       });
       continue;
     }
-    let worst = null;
-    for (let i = 0; i < positives.length; i += 1) {
-      const qv = posBatch && posBatch.vectors && posBatch.vectors[i];
-      if (!Array.isArray(qv)) continue; // an unembeddable positive leaves its check unverified — the honest gap
-      const cur = cosine(baseHead, qv);
-      const virt = cosine(virtHead, qv);
-      if (cur === null || virt === null) continue;
-      const drop = cur - virt;
-      if (drop > GUARD_REMOVALS_EPSILON && (!worst || drop > worst.drop)) worst = { drop, query: positives[i] };
-    }
+    const worst = worstDrop(virtHead);
     if (worst) {
-      rejected.push({
-        field: item.field,
-        value: item.value,
-        reason:
-          'would degrade the rival’s own positive "' +
-          String(worst.query).slice(0, 60) +
-          '" (score drop ' +
-          worst.drop.toFixed(2) +
-          ' > ' +
-          GUARD_REMOVALS_EPSILON +
-          ')'
-      });
+      rejected.push({ field: item.field, value: item.value, reason: degradeReason(worst, false) });
     } else {
       accepted.push({ field: item.field, value: item.value });
     }
@@ -1130,29 +1134,12 @@ async function guardRemovals(repoId, removals, opts = {}) {
     const jointRemaining = tagged.filter((t) => !accepted.some((a) => a.field === t.field && a.value === t.value));
     const jointCentroids = {};
     for (const f of affected) {
-      jointCentroids[f] = mean(jointRemaining.filter((t) => t.field === f).map((t) => t.vector));
+      jointCentroids[f] = centroidOf(jointRemaining.filter((t) => t.field === f));
     }
     const jointHead = headFrom({ ...baseline, ...jointCentroids });
-    let jointWorst = null;
-    for (let i = 0; i < positives.length; i += 1) {
-      const qv = posBatch && posBatch.vectors && posBatch.vectors[i];
-      if (!Array.isArray(qv) || !Array.isArray(jointHead)) continue;
-      const cur = cosine(baseHead, qv);
-      const virt = cosine(jointHead, qv);
-      if (cur === null || virt === null) continue;
-      const drop = cur - virt;
-      if (drop > GUARD_REMOVALS_EPSILON && (!jointWorst || drop > jointWorst.drop))
-        jointWorst = { drop, query: positives[i] };
-    }
+    const jointWorst = Array.isArray(jointHead) ? worstDrop(jointHead) : null;
     if (jointWorst) {
-      const jointReason =
-        'the removals jointly degrade the rival’s own positive "' +
-        String(jointWorst.query).slice(0, 60) +
-        '" (score drop ' +
-        jointWorst.drop.toFixed(2) +
-        ' > ' +
-        GUARD_REMOVALS_EPSILON +
-        ') — apply fewer at once';
+      const jointReason = degradeReason(jointWorst, true);
       return { accepted: [], rejected: rejected.concat(accepted.map((a) => ({ ...a, reason: jointReason }))) };
     }
   }

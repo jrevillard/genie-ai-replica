@@ -36,6 +36,28 @@ PLAN_INSTRUCTION = (
     "Write the queries in the question's language."
 )
 
+# The plan step's request-level output constraint: guided JSON shaped to
+# the array `parse_plan_queries` accepts — the 1-to-4 bound lives in the
+# SCHEMA (the endpoint refuses a fifth query) as well as in the parser,
+# and item-level minLength matches the parser's blank-item drop (a
+# schema-valid all-blank array would otherwise be a step failure). The
+# step is TOOLLESS (tools=(), one model call): plain guided JSON, the
+# same shape the grounding judge rides — no tool-call interplay. A
+# TOOL-CARRYING step must not take a response_format at all: the
+# grammar would suppress the tool call (run_agent_step refuses it).
+PLAN_RESPONSE_FORMAT = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "search_plan",
+        "schema": {
+            "type": "array",
+            "items": {"type": "string", "minLength": 1},
+            "minItems": 1,
+            "maxItems": PLAN_MAX_QUERIES,
+        },
+    },
+}
+
 SEARCH_INSTRUCTION = (
     "You search the web for one query. Call the search tools you are given, "
     "then reply with a compact summary of what you found (facts + their "
@@ -90,6 +112,7 @@ def bind_executors(base_inputs, model_client, verifier, scoped) -> dict:
             verifier,
             instruction=PLAN_INSTRUCTION,
             question=step_input["question"],
+            response_format=PLAN_RESPONSE_FORMAT,
         )
         return json.dumps(parse_plan_queries(raw))
 

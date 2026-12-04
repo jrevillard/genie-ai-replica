@@ -256,11 +256,13 @@ def files_via_arango():
     """Token-expiry fallback: read demo file statuses straight from ArangoDB
     through the backend pod (arangojs + its own service credentials). The
     script is written OUTSIDE the pod image, so node must resolve arangojs
-    from the backend's own /app."""
+    from the backend's own /app — node resolves a bare require() from the
+    SCRIPT's directory, not the working directory, hence NODE_PATH."""
     import base64, subprocess
     b64 = base64.b64encode(ARANGO_NODE_JS.encode()).decode()
     cmd = (f"echo {b64} | base64 -d > /tmp/demo-files.js && "
-           f"cd /app && node /tmp/demo-files.js {DEMO_MARKER}")
+           f"cd /app && NODE_PATH=/app/node_modules "
+           f"node /tmp/demo-files.js {DEMO_MARKER}")
     out = subprocess.run(['kubectl', 'exec', '-n', KUBE_NS, KUBE_BE, '--',
                           'sh', '-c', cmd], capture_output=True, text=True)
     if out.returncode != 0:
@@ -270,18 +272,28 @@ def files_via_arango():
 
 def list_demo_files():
     """All demo files, PAGINATED — GET /api/files defaults to page size 10,
-    which silently hides everything past the first page. A 401 past page 1
-    re-mints and RETRIES the page: returning a partial list here would
-    leave old demo files unpurged (duplicates on the next run)."""
+    which silently hides everything past the first page. A 401 re-mints and
+    RETRIES the page: returning a partial list here would leave old demo
+    files unpurged (duplicates on the next run). The re-mint is the STRONGER
+    reader (the API with a live admin token); the ArangoDB fallback runs only
+    when no token can be minted at all."""
     out = []
     page = 1
     minted = 0
     while True:
         st, body = http_json(DOCREPO, f'/api/files?page={page}&limit=50')
         if st in (401, 403):
+            before = TOKEN
+            fresh_token()
+            if TOKEN != before:
+                minted += 1
+                if minted > 3:
+                    sys.exit('token keeps expiring mid-pagination — aborting '
+                             'rather than purging/uploading against a PARTIAL '
+                             'file list')
+                continue
             if page == 1:
                 return files_via_arango()
-            fresh_token()
             minted += 1
             if minted > 3:
                 sys.exit('token keeps expiring mid-pagination — aborting rather '

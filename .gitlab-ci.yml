@@ -6558,6 +6558,44 @@ verify:agent-service-lock:
         paths: *agent_service_lock_changes
 
 
+# The demo seed's OWN contracts: the token-refresh path and the ArangoDB
+# status fallback. Both broke on the 2026-12-04 acceptance campaign — the
+# seed died mid-poll on each, leaving a half-seeded corpus and nothing
+# saying why. A seed that cannot re-mint and cannot read the statuses is
+# the gate that hides the corpus's own failures, so its gates are TESTED
+# (the same idiom the lock checker above follows).
+test:demo-seed:
+  stage: config
+  image: python:3.11-slim
+  interruptible: true
+  dependencies: []
+  before_script:
+    # node: the fallback's proof is EXECUTED against a real node process
+    # (the module resolution the payload's module path buys). A lane
+    # without node would skip that proof on every run — a permanently
+    # skipping gate that reads as green.
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends nodejs
+    - pip install --no-cache-dir "pytest==${PYTEST_VERSION}"
+  script:
+    - python3 -m pytest "${CI_PROJECT_DIR}/deploy/demo-seed/test_genie_demo_seed.py" -q
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: &demo_seed_changes
+          - "deploy/demo-seed/**/*"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        paths: *demo_seed_changes
+    - if: $CI_COMMIT_BRANCH =~ /^release\//
+      changes:
+        paths: *demo_seed_changes
+
+
 # The SLIM locks (issue #2000) are verified for all three modules in ONE job:
 # each slim lock must resolve without re-resolution (uv pip sync --dry-run),
 # and each slim requirements.in must be covered by its slim lock — the same

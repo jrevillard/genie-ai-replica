@@ -2058,6 +2058,9 @@ describe('the concept version pin (#2113)', () => {
       query: { bundle_version: 'bv-3' }
     });
     expect(second.res.body.bundle_version_mismatch).toEqual({ requested: 'bv-3', served: null });
+  });
+});
+
 describe('#2322 — the suite xlsx controllers (both tabs)', () => {
   it('exportTestSuiteXlsx streams the head-suite workbook with the xlsx headers', async () => {
     headSuiteService.exportSuiteXlsx.mockResolvedValue({ body: Buffer.from([1, 2]), filename: 'suite-sk.xlsx' });

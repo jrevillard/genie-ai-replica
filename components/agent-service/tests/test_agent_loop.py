@@ -752,7 +752,7 @@ def test_the_judge_runs_after_the_text_events_never_before_the_first_chunk():
     sequence: list[str] = []
 
     class RecordingJudgeModel:
-        async def complete(self, messages, tool_definitions, *, max_output_tokens):
+        async def complete(self, messages, tool_definitions, *, max_output_tokens, response_format=None):
             sequence.append("judge-call")
             return ModelTurn(content='{"verdict": "grounded"}')
 

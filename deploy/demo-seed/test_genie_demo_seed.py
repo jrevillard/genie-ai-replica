@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Unit tests for the demo seed's token-refresh and status-fallback paths.
 
-Two contracts, both learned the hard way on the 2026-12-04 acceptance
-campaign (the seed died mid-poll on each of them):
+Two contracts, both learned the hard way on an acceptance campaign
+(the seed died mid-poll on each of them):
 
   * a 401 on the FIRST page must RE-MINT through the KC_* self-mint path,
     not jump to the ArangoDB fallback — the fallback exists for a token

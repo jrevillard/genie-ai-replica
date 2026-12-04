@@ -6772,7 +6772,7 @@ verify:agent-service-lock:
 
 
 # The demo seed's OWN contracts: the token-refresh path and the ArangoDB
-# status fallback. Both broke on the 2026-12-04 acceptance campaign — the
+# status fallback. Both broke on an acceptance campaign — the
 # seed died mid-poll on each, leaving a half-seeded corpus and nothing
 # saying why. A seed that cannot re-mint and cannot read the statuses is
 # the gate that hides the corpus's own failures, so its gates are TESTED

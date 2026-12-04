@@ -54,6 +54,9 @@ const dbService = require('../shared-lib/db-connection-service');
 // re-implementing them (teiEmbed already carries the credential chain,
 // timeout and retry; buildVectorizedHead is the single head writer).
 const frontmatterService = require('./frontmatter-service');
+// #2333 WI-2 — the head weights ONE source (the simulation must weigh
+// fields exactly as the real build does)
+const { averageVectors, combinePerFieldVectors } = require('./frontmatter-service');
 const repositoryService = require('./repository-service');
 
 // ---------- embedding model / query-instruction prefix ----------
@@ -110,7 +113,7 @@ function queryInstructionFor(modelId) {
 //              the averaged forbidden centroid but not its single dominant
 //              forbidden tag. Legit claims never exceed 0.529 on any forbidden
 //              tag -> 0.55 separates.
-const { routeKnobs } = require('./route-knobs');
+const { routeKnobs, floatEnv } = require('./route-knobs');
 const SIBLING_LIMIT = parseInt(process.env.OKF_HEAD_TEST_SIBLING_LIMIT || '20', 10);
 
 // ---------- math helpers ----------
@@ -817,6 +820,16 @@ object: {"tags": ["...", "..."]}`;
 // tags are rejected too (nothing new to learn).
 const GUARD_SELF_SUBJECT = parseFloat(process.env.OKF_GUARD_SELF_SUBJECT || '0.55');
 const GUARD_DUPLICATE_FORBIDDEN = parseFloat(process.env.OKF_GUARD_DUPLICATE_FORBIDDEN || '0.9');
+// #2333 WI-2 — the removal guardrail's tolerance: a removal may not move
+// any of the rival's own positive scores down by more than this.
+// garbage env must not silently disable the guard (drop > NaN is always
+// false = every removal accepted unverified) — floatEnv degrades to the
+// default instead (the shared route-knobs parser)
+const GUARD_REMOVALS_EPSILON = floatEnv(process.env.OKF_GUARD_REMOVALS_EPSILON, 0.03);
+// only these fields may lose a value — the forbidden list is untouchable
+// by construction (a removal is not a fence change; the additions leg owns
+// that field).
+const GUARD_REMOVABLE_FIELDS = ['topic', 'entity'];
 
 /**
  * Screen candidate forbidden tags against the repo's own head vectors AND,
@@ -923,12 +936,227 @@ async function guardSuggestions(repoId, candidates, opts = {}) {
   return { accepted, rejected };
 }
 
+/**
+ * #2333 WI-2 — the REMOVAL guardrail: each proposed drop (a topic/entity
+ * value) is simulated as the ONLY change against the rival's head, and the
+ * simulation NEVER WRITES — buildVectorizedHead persists the head it
+ * builds, so the virtual heads are computed arithmetically: a field
+ * centroid is the plain mean of that field's tag vectors (the field weight
+ * cancels inside averageVectors), and the head vector is the
+ * default-weight average over the present fields (FIELD_RANGES — ONE
+ * source, exported by frontmatter-service). Both sides of every
+ * current-vs-virtual delta embed in ONE fresh pass (mixing embedding
+ * generations would measure model drift, not the removal's effect); the
+ * fields a removal cannot touch ride their STORED centroids unchanged. The
+ * rival positives embed through embedQueryBatch — anything that simulates
+ * the gate must embed like the gate (1-8g-b). A positive whose head score
+ * drops more than OKF_GUARD_REMOVALS_EPSILON rejects THAT removal, with
+ * the degraded query named. A removal whose field/value is absent from the
+ * rival's frontmatter is rejected structurally; a value that survives every
+ * check with no positive measuring a degradation is accepted.
+ */
+async function guardRemovals(repoId, removals, opts = {}) {
+  const accepted = [];
+  const rejected = [];
+  const valid = [];
+  // the wrong-FIELD rejections are structural — they need no repo access,
+  // and an empty proposal short-circuits BEFORE any repo or TEI call (the
+  // guardSuggestions sibling contract)
+  const wanted = [];
+  for (const item of Array.isArray(removals) ? removals : []) {
+    if (!item || typeof item.field !== 'string' || typeof item.value !== 'string') continue;
+    if (!GUARD_REMOVABLE_FIELDS.includes(item.field)) {
+      rejected.push({
+        field: item.field,
+        value: item.value,
+        reason: 'only topic/entity removals are proposed — the forbidden list is untouchable'
+      });
+      continue;
+    }
+    wanted.push(item);
+  }
+  if (!wanted.length) return { accepted, rejected };
+  // the same authz pre-gate every admin repo action uses (anti-enumeration)
+  const repo = await repositoryService.getById(repoId, { authz: opts.authz });
+  const head = repo && repo.head;
+  // a rival without a usable head (never rebuilt, or a corrupt older one)
+  // cannot be simulated against: an undefined dim would shrink the
+  // accumulator and silently accept everything via cosine null mismatches
+  if (!head || !Number.isInteger(head.dim) || head.dim < 1) {
+    for (const item of wanted) {
+      rejected.push({
+        field: item.field,
+        value: item.value,
+        reason: 'repository has no usable routing head — cannot verify the removal'
+      });
+    }
+    return { accepted, rejected };
+  }
+  // one read of the stored frontmatter for the whole guard (the sibling
+  // guardSuggestions hoists it the same way)
+  const fm = fmOf(repo);
+  for (const item of wanted) {
+    const values = Array.isArray(fm[item.field]) ? fm[item.field] : [];
+    // EXACT match: the removal names a stored value verbatim (the prompt
+    // says "EXACTLY as they appear"), and a duplicated value means ONE
+    // occurrence — a case-insensitive find would alias two stored
+    // spellings onto the first and simulate dropping the wrong tag
+    const stored = values.map((v) => String(v)).find((v) => v === item.value.trim());
+    if (!stored) {
+      rejected.push({
+        field: item.field,
+        value: item.value,
+        reason: "not one of the repository's " + item.field + ' tags'
+      });
+      continue;
+    }
+    valid.push({ field: item.field, value: stored });
+  }
+  if (!valid.length) return { accepted, rejected };
+  // ONE fresh embedding pass over every affected field's values — and the
+  // rival-positives pass rides the same Promise.all (the two are
+  // independent; one round-trip of added latency instead of two)
+  const affected = [...new Set(valid.map((v) => v.field))];
+  const embedTexts = [];
+  for (const f of affected) {
+    for (const v of Array.isArray(fm[f]) ? fm[f] : []) embedTexts.push(String(v));
+  }
+  const positives = (Array.isArray(opts.positiveQueries) ? opts.positiveQueries : [])
+    .filter(Boolean)
+    .map((q) => q.query || q);
+  const [fieldVecs, posBatch] = await Promise.all([
+    frontmatterService.teiEmbed(embedTexts),
+    positives.length ? embedQueryBatch(positives) : Promise.resolve({ vectors: [] })
+  ]);
+  const tagged = [];
+  let ti = 0;
+  for (const f of affected) {
+    const fieldValues = Array.isArray(fm[f]) ? fm[f] : [];
+    let nullCount = 0;
+    for (const v of fieldValues) {
+      const vec = fieldVecs && Array.isArray(fieldVecs[ti]) ? fieldVecs[ti] : null;
+      if (!vec) nullCount += 1;
+      tagged.push({ field: f, value: String(v), vector: vec });
+      ti += 1;
+    }
+    // a PARTIALLY failed pass yields a centroid over the embeddable subset
+    // while the stored head was built over ALL values — measurable, but
+    // never silently: the log names the field and the dropped count
+    if (nullCount > 0 && nullCount < fieldValues.length) {
+      logger.warn('head-suite.guard_removals.partial_embeddings', {
+        repo_id: repoId,
+        field: f,
+        dropped: nullCount,
+        total: fieldValues.length
+      });
+    }
+  }
+  // the centroid + combine primitives ARE the production arithmetic
+  // (frontmatter-service's averageVectors + buildVectorizedHead's combine
+  // step): the simulation measures the routing function a real rebuild
+  // computes, and the two cannot drift apart. centroidOf only pre-filters
+  // partially-failed embeddings the persisted build never sees.
+  const centroidOf = (rows) =>
+    averageVectors(
+      rows.filter((r) => Array.isArray(r.vector)),
+      1
+    );
+  const headFrom = (centroids) => combinePerFieldVectors(centroids);
+  const baseline = {};
+  for (const f of POSITIVE_FIELDS) {
+    baseline[f] = affected.includes(f)
+      ? centroidOf(tagged.filter((t) => t.field === f))
+      : head && head.per_field
+        ? head.per_field[f] || null
+        : null;
+  }
+  const baseHead = headFrom(baseline);
+  // the per-positive baseline scores are loop-invariant — computed once
+  // and shared by the per-item and joint scans
+  const baseScores = positives.map((q, i) => {
+    const qv = posBatch && posBatch.vectors && posBatch.vectors[i];
+    return Array.isArray(qv) && Array.isArray(baseHead) ? cosine(baseHead, qv) : null;
+  });
+  // an unembeddable affected field (or head) leaves every check
+  // unverified — the loop rejects instead of silently accepting
+  const unverifiable = affected.some((f) => !Array.isArray(baseline[f])) || !Array.isArray(baseHead);
+  // the degradation scan is ONE routine shared by the per-item and joint
+  // passes (worst positive drop vs the precomputed baseline scores), so a
+  // change to the drop criterion lands in both verdicts at once
+  const worstDrop = (virtHead) => {
+    let worst = null;
+    for (let i = 0; i < positives.length; i += 1) {
+      const cur = baseScores[i];
+      if (cur === null) continue; // an unembeddable positive leaves its check unverified — the honest gap
+      const virt = cosine(virtHead, posBatch.vectors[i]);
+      if (virt === null) continue;
+      const drop = cur - virt;
+      if (drop > GUARD_REMOVALS_EPSILON && (!worst || drop > worst.drop)) worst = { drop, query: positives[i] };
+    }
+    return worst;
+  };
+  const degradeReason = (worst, joint) =>
+    (joint ? 'the removals jointly degrade the rival’s own positive "' : 'would degrade the rival’s own positive "') +
+    String(worst.query).slice(0, 60) +
+    '" (score drop ' +
+    worst.drop.toFixed(2) +
+    ' > ' +
+    GUARD_REMOVALS_EPSILON +
+    (joint ? ') — apply fewer at once' : ')');
+  for (const item of valid) {
+    // the virtual centroid of THIS field only — the other affected field
+    // stays at its baseline (a cross-field mean would measure a routing
+    // function production never computes); exact match: a duplicated
+    // stored value simulates removing ONE occurrence, the real edit's size
+    const remaining = tagged.filter((t) => t.field === item.field && t.value !== item.value);
+    const virtHead = headFrom({ ...baseline, [item.field]: centroidOf(remaining) });
+    if (unverifiable || !Array.isArray(virtHead)) {
+      rejected.push({
+        field: item.field,
+        value: item.value,
+        reason: 'embedding failed — cannot verify the removal’s impact'
+      });
+      continue;
+    }
+    const worst = worstDrop(virtHead);
+    if (worst) {
+      rejected.push({ field: item.field, value: item.value, reason: degradeReason(worst, false) });
+    } else {
+      accepted.push({ field: item.field, value: item.value });
+    }
+  }
+  // the JOINT pass: two individually-safe removals can together swing a
+  // positive past epsilon — one extra headFrom over every accepted item at
+  // once (no new embedding; the same fresh pass), and a joint degradation
+  // refuses the WHOLE set with the reason. The applying admin approves a
+  // set, so the set is what must be measured before it ships.
+  if (accepted.length) {
+    const jointRemaining = tagged.filter((t) => !accepted.some((a) => a.field === t.field && a.value === t.value));
+    const jointCentroids = {};
+    for (const f of affected) {
+      jointCentroids[f] = centroidOf(jointRemaining.filter((t) => t.field === f));
+    }
+    const jointHead = headFrom({ ...baseline, ...jointCentroids });
+    const jointWorst = Array.isArray(jointHead) ? worstDrop(jointHead) : null;
+    if (jointWorst) {
+      const jointReason = degradeReason(jointWorst, true);
+      return { accepted: [], rejected: rejected.concat(accepted.map((a) => ({ ...a, reason: jointReason }))) };
+    }
+  }
+  return { accepted, rejected };
+}
+// the rival's stored frontmatter, tolerant of a missing doc field
+function fmOf(repo) {
+  return (repo && repo.frontmatter) || {};
+}
+
 module.exports = {
   rebuildHead,
   routingTest,
   loadSiblings,
   explainRouting,
   guardSuggestions,
+  guardRemovals,
   embedQuery,
   embedQueryBatch,
   // test surface — ONLY the helpers the specs actually drive; everything

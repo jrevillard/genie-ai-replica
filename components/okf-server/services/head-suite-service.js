@@ -3179,6 +3179,13 @@ async function redactPairAdvice(payload, opts = {}) {
         delete keep.rejected;
         delete keep.llm_note;
         delete keep.source;
+        // #2333 WI-2 review round: the new legs are rival-authored too —
+        // removals.rejected[].reason embeds the RIVAL's positive query text
+        // verbatim, and scope.proposed/notes are minted from the rival's
+        // scope. The strip list grows WITH the payload, or the fail-closed
+        // fence leaks through its own exception.
+        delete keep.removals;
+        delete keep.scope;
         keep.note = keep.note || 'the rival is outside your access — counts and your own queries only';
         redacted.push(keep);
         continue;
@@ -3704,12 +3711,31 @@ subject tags over query-specific ones. Respond with ONLY a JSON object:
       const legs = pairs.filter((p) => p.in_carrier).slice(0, ADVISOR_MAX_RIVAL_PAIRS);
       let sharpeningContext = null;
       for (const pair of legs) {
+        // #2333 WI-2: the pair bindings live at LOOP scope — the removal
+        // and scope legs run after the additions catch and need the same
+        // reads. The reads keep their OWN fail-soft: a rival whose repo
+        // doc (or latest-run lookup) hiccups loses ITS advice with a note,
+        // never the whole explain — the stranded-placeholder path was
+        // engineered away once and must not return through a hoist.
+        let rivalFm = null;
+        let rivalPositives;
         try {
-          const rivalFm = await frontmatterService.readFrontmatterFromRepoDoc(pair.by_repo);
-          const rivalPositives = await loadRivalLatestPositives(db, pair.by_repo);
+          rivalFm = await frontmatterService.readFrontmatterFromRepoDoc(pair.by_repo);
+          rivalPositives = await loadRivalLatestPositives(db, pair.by_repo);
           if (pair === pairs[0]) sharpeningContext = { rivalFm, rivalPositives };
-          const rivalName = pair.by_name || pair.by_repo;
-          const stolenList = pair.queries.map((q, i) => `${i + 1}. ${q}`).join('\n');
+        } catch (e) {
+          pair.note = pair.note || 'the rival’s scope read failed — review the rival’s scope manually';
+          logger.warn('head-suite.explain_failures.rival_read_failed', {
+            repo_id: repoId,
+            suite_key: suiteKey,
+            rival: pair.by_repo,
+            error: e.message
+          });
+          continue;
+        }
+        const rivalName = pair.by_name || pair.by_repo;
+        const stolenList = pair.queries.map((q, i) => `${i + 1}. ${q}`).join('\n');
+        try {
           const prompt = `A retrieval repository's routing test suite shows its positive queries being STOLEN by the repository "${rivalName}": the stolen queries route to THAT repository, and the rival's routing must exclude their subject.
 
 THE STOLEN REPOSITORY (the loser) scope — topics: ${(fm.topic || []).join(', ')}; entities: ${(fm.entity || []).join(', ')}
@@ -3763,6 +3789,143 @@ Propose UP TO 5 NEW forbidden tags for THE WINNING REPOSITORY (lowercase kebab-c
         } catch (e) {
           pair.note = pair.note || 'the suggestion model is unreachable — review the rival’s scope manually';
           logger.warn('head-suite.explain_failures.rival_advice_failed', {
+            repo_id: repoId,
+            suite_key: suiteKey,
+            rival: pair.by_repo,
+            error: e.message
+          });
+        }
+        // #2333 WI-2 — the REMOVAL leg: the rival may be tuned DOWN as well
+        // as fenced. Echo/out-of-family tokens need removals, which the
+        // additions prompt cannot express. Fail-soft per pair.
+        let rNote = '';
+        try {
+          const removalPrompt =
+            'A retrieval repository ("' +
+            rivalName +
+            '") is winning queries that belong to another repository because parts of ITS OWN scope echo the other family. Its routing head should not advertise subject matter outside its own family.' +
+            '\n\nTHE RIVAL "' +
+            rivalName +
+            '" scope — topics: ' +
+            ((rivalFm && rivalFm.topic) || []).join(', ') +
+            '; entities: ' +
+            ((rivalFm && rivalFm.entity) || []).join(', ') +
+            '; already forbidden: ' +
+            ((rivalFm && rivalFm.forbidden) || []).join(', ') +
+            '; summary: ' +
+            ((rivalFm && rivalFm.summary) || '') +
+            '\n\nTHE STOLEN QUERIES (they route here, wrongly):\n' +
+            stolenList +
+            '\n\nPropose UP TO 5 topics or entities to DROP from this repository (values EXACTLY as they appear in its scope above — dropping a value removes its pull from the routing head). Only topic/entity values; never the already-forbidden list. Respond with ONLY a JSON object:' +
+            '\n{"removals": [{"field": "topic" or "entity", "value": "..."}], "notes": "<one sentence covering rationale>"}';
+          const rResp = await frontmatterService.vllmChatCompletions([{ role: 'user', content: removalPrompt }], {
+            maxTokens: 800,
+            temperature: 0.2
+          });
+          const rContent =
+            rResp && rResp.data && rResp.data.choices && rResp.data.choices[0] && rResp.data.choices[0].message;
+          const rParsed = parseJsonObject(rContent && rContent.content);
+          rNote = rParsed && typeof rParsed.notes === 'string' ? rParsed.notes : '';
+          const rawRemovals = ((rParsed && rParsed.removals) || [])
+            .filter((r) => r && typeof r.field === 'string' && typeof r.value === 'string' && r.value.trim())
+            .map((r) => ({ field: r.field.trim().toLowerCase(), value: r.value.trim() }))
+            .slice(0, 5);
+          pair.removals = { proposed: [], rejected: [], note: rNote };
+          if (rawRemovals.length) {
+            // the guardrail re-embeds the virtual head WITHOUT the dropped
+            // values: the rival's own latest positives must not degrade
+            const guard = await headTestService.guardRemovals(pair.by_repo, rawRemovals, {
+              ...opts,
+              positiveQueries: rivalPositives
+            });
+            pair.removals.proposed = guard.accepted || [];
+            pair.removals.rejected = guard.rejected || [];
+          }
+          logger.info('head-suite.explain_failures.rival_removals', {
+            repo_id: repoId,
+            suite_key: suiteKey,
+            rival: pair.by_repo,
+            proposed: (pair.removals.proposed || []).length,
+            rejected: (pair.removals.rejected || []).length
+          });
+        } catch (e) {
+          // the LLM's rationale survives its own leg's failure — the admin
+          // loses "why was this proposed" exactly when the guard failed
+          pair.removals = {
+            proposed: [],
+            rejected: [],
+            note: rNote
+              ? rNote + ' (the removal leg failed — ' + ((e && e.message) || 'unknown') + ')'
+              : 'the removal leg failed — ' + ((e && e.message) || 'unknown')
+          };
+          logger.warn('head-suite.explain_failures.rival_removals_failed', {
+            repo_id: repoId,
+            suite_key: suiteKey,
+            rival: pair.by_repo,
+            error: e.message
+          });
+        }
+        // #2333 WI-2 — the SCOPE-TIGHTENING leg: the family-precise scope
+        // reword. Admins approve REASONS, not tags — the rationale is
+        // mandatory; a deployment may pin the scope vocabulary.
+        try {
+          const scopePrompt =
+            'A retrieval repository ("' +
+            rivalName +
+            '") is winning queries outside its own family because its scope statement is GENERIC — it names no family at all.' +
+            '\n\nTHE RIVAL "' +
+            rivalName +
+            '" — topics: ' +
+            ((rivalFm && rivalFm.topic) || []).join(', ') +
+            '; entities: ' +
+            ((rivalFm && rivalFm.entity) || []).join(', ') +
+            '; current scope: ' +
+            ((rivalFm && rivalFm.scope) || '(none)') +
+            '; summary: ' +
+            ((rivalFm && rivalFm.summary) || '') +
+            '\n\nTHE STOLEN QUERIES (they route here, wrongly):\n' +
+            stolenList +
+            '\n\nPropose ONE tighter scope statement (up to 64 characters) that names this repository\u2019s ACTUAL family and excludes the stolen queries\u2019 subject. Respond with ONLY a JSON object:' +
+            '\n{"scope": "<the family-precise scope>", "notes": "<the reason this scope is right — MANDATORY>"}';
+          const sResp = await frontmatterService.vllmChatCompletions([{ role: 'user', content: scopePrompt }], {
+            maxTokens: 400,
+            temperature: 0.2
+          });
+          const sContent =
+            sResp && sResp.data && sResp.data.choices && sResp.data.choices[0] && sResp.data.choices[0].message;
+          const sParsed = parseJsonObject(sContent && sContent.content);
+          const sScope = sParsed && typeof sParsed.scope === 'string' ? sParsed.scope.trim() : '';
+          const sNotes = sParsed && typeof sParsed.notes === 'string' ? sParsed.notes.trim() : '';
+          let scopeReason = null;
+          if (!sNotes) scopeReason = 'no rationale — admins approve reasons, not tags';
+          else if (!sScope) scopeReason = 'no scope proposed';
+          else if (sScope.length > 64) scopeReason = 'the proposed scope exceeds the frontmatter limit (64 characters)';
+          else {
+            const vocab = (process.env.OKF_SCOPE_VOCABULARY || '')
+              .split(',')
+              .map((v) => v.trim().toLowerCase())
+              .filter(Boolean);
+            if (vocab.length && !vocab.includes(sScope.toLowerCase())) {
+              scopeReason = 'not in the pinned scope vocabulary';
+            }
+          }
+          pair.scope = scopeReason
+            ? { proposed: null, notes: sNotes, rejected_reason: scopeReason }
+            : { proposed: sScope, notes: sNotes, rejected_reason: null };
+          logger.info('head-suite.explain_failures.rival_scope', {
+            repo_id: repoId,
+            suite_key: suiteKey,
+            rival: pair.by_repo,
+            proposed: pair.scope.proposed,
+            rejected_reason: pair.scope.rejected_reason
+          });
+        } catch (e) {
+          pair.scope = {
+            proposed: null,
+            notes: '',
+            rejected_reason: 'the scope leg failed — ' + ((e && e.message) || 'unknown')
+          };
+          logger.warn('head-suite.explain_failures.rival_scope_failed', {
             repo_id: repoId,
             suite_key: suiteKey,
             rival: pair.by_repo,

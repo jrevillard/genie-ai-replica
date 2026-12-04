@@ -1,53 +1,53 @@
-# OKF Testing Lab — probe scripts (salvaged 2026-10-08)
+# OKF Testing Lab — evaluation tooling
 
-Reference implementations from the Story 1.3 calibration and the 1.6/1.8
-tag-routing experiments. They lived as untracked scratch in the local
-build root (C:\Dev\builds\main) and were salvaged into the repo so the
-next build re-sync cannot destroy them. They are NOT wired to CI.
+Read-only analysis views over stored RAGAS runs, the drivers that re-score or
+repair suites, and the fixtures for scoped-Testing-Lab work. Not wired to CI.
+The RAGAS surface they drive lives in the okf-server + the RAGAS sidecar.
+
+**This README is the directory's manifest**: every script in the tree carries
+a row here, and CI refuses a script the tables do not name
+(`scripts/ci/lab-inventory-check.py`). Scratch does not land in this tree:
+experiment code either productizes like `head-test-service.js` did, or stays
+out of the repo. The 19 one-shot probes and incident repairs removed on
+2026-12-04 live in git history (see DW-440).
+
+## Analysis views (read-only)
 
 | Script | What it does |
 |---|---|
-| `probe1.3.py` | Deploy smoke probe: embeds via the remote TEI (https://ai.assembly.govstack.global:444/embed, Bearer VLLM_API_KEY) and calls the retriever `/v1/retrieval` directly with a 9-graph carrier |
-| `routing_probe.js` | Asks Arango (localhost:8529, `_db/genie-ai`) what the current routing would select for several bali queries |
-| `routing_probe2.js` | Deterministic synthetic-embedding bali routing demo (no live TEI) |
-| `tag_dryrun.py` | Dry-run: LLM auto-tags 4 repos, then simulates routing for 4 user queries using ONLY the generated tags (the bali-misroute bug-class measurement) |
+| `ragas-probe.js` | Read-only shape probe — repos, suites, runs and their metrics |
+| `ragas-diff.js` | Read-only row-by-row comparison of two runs: per-metric means, the answer-changed set, per-row deltas |
+| `ragas-compare-runs.js` | Read-only: compare two stored RAGAS runs |
+| `ragas-precision-analysis.js` | Read-only: why `context_precision` dropped between two runs |
+| `ragas-row-inspector.js` | Read-only: the run-doc fields for named failing rows |
+| `ragas-why-scored-low.js` | Read-only: for the judge-stage rows, what is actually missing (reference content vs retrieved context) |
+| `ragas-entity-probe.js` | Read-only probe: score rows' `context_entities_recall` with different judges |
+| `ragas-job-result.js` | Read-only: fetch a finished (or in-flight) sidecar job and report what it measured |
+| `ragas-judge-coverage.js` | Read-only: how much each judge actually scored, and on which rows |
+| `ragas-judge-verdict.js` | Read-only: the verdict on the judge-stage rows |
+| `ragas-ladder-crosstab.js` | Read-only: cross-tabulate the attribution stage against the ladder's verdict for the same rows |
+| `ragas-baseline-by-stage.js` | Read-only: the stored (original-judge) scores of a run, sliced by the failure-attribution stage |
+| `ragas-compare-judges.js` | Read-only: compare a finished re-score job against the stored scores of the run it re-scored |
+| `run-judge-baseline.js` | Read-only: the recent runs with their judge, row count and per-metric means |
+| `row-peek.js` / `run-peek.js` / `run-results.js` | Read-only Arango views: rows of a run, newest runs of a suite, full summary of one run |
 
-**Known fidelity gap (fixed in the 1-8 service, kept here for the
-record):** these probes embed the RAW query without the BGE
-query-instruction prefix. Production chatqna embeds WITH the prefix
-(`Represent this sentence for searching relevant passages: ` —
-`genie-ai-overlay/core/embedding_query_prefix.py`). The Story 1-8
-`head-test-service.js` applies the prefix; numbers from these scripts
-are therefore not byte-faithful to production routing.
-
-The productized version of these experiments lives in
-`components/okf-server/services/head-test-service.js`
-(POST `/api/okf/repos/:id/routing-test`).
-
-## Story 8-6 — RAGAS benchmarking lab
-
-Added for the RAGAS benchmarking work (2026-10). The scripts above are
-**read-only probes of the local build**; the ones below either read Arango
-directly, drive a live benchmark, or repair stored state.
+## Drivers (write or re-score)
 
 | Script | What it does |
 |---|---|
 | `smoke-8-6.js` | Live smoke of the whole RAGAS surface against the deployed stack (sidecar + okf-server + remote GPU judge) |
 | `ragas-compare.js` | Re-runs an existing suite and compares the new run against the stored one |
-| `ragas-diff.js` | Read-only row-by-row comparison of two runs: per-metric means, the answer-changed set, per-row deltas |
-| `ragas-precision-analysis.js` | Read-only: why `context_precision` dropped between two runs |
-| `ragas-probe.js` | Read-only shape probe — repos, suites, runs and their metrics |
-| `ragas-row-inspector.js` | Read-only: the run-doc fields for named failing rows |
-| `ragas-rescore-judge.js` | Re-score a **stored** run with a **different** judge (needs `x-ragas-secret`) |
-| `ragas-compare-judges.js` | Read-only: compare a **finished** re-score job against the stored scores of the run it re-scored — the mean-per-metric table and the biggest movers |
-| `ragas-abstention-backfill.js` | One-off repair: re-flag every stored run with the authoritative abstention detector |
-| `trigger-explain.js` | Run **inside** the okf-server container: regenerate attribution + advisor advice for one run against the deployed code |
-| `run-judge-baseline.js` | Read-only: the recent runs with their judge, row count and per-metric means |
-| `row-peek.js` / `run-peek.js` / `run-results.js` | Read-only Arango views: rows of a run, newest runs of a suite, full summary of one run |
-| `ragas-regenerate-reference.js` | Run **inside** the okf-server container: rewrite a suite entry's reference answer so it is grounded in the corpus VERBATIM, and write it only if `context_entities_recall` on the rewrite scores BETTER than on the original |
-| `ragas-gate-audit.js` | Run inside the okf-server container: read-only — score a suite's ORIGINAL references with the same metric the regeneration gate uses, and list the ones the corpus cannot ground |
-| `ragas-regenerate-entry.js` | Run **inside** the okf-server container: regenerate an ENTRY (question + expected passage + answer) against the published corpus, for the rows whose reference cannot be grounded at all. `--audit` lists which entries need it; `--judge env` picks the env judge (the suite's own judge cannot always drive RAGAS's synthesizer) |
-| `ropc-verify-revert.js` | One-shot: mint a master token, force ROPC off, verify — the hardening the earlier harness left unchecked |
+| `ragas-rescore-judge.js` | Re-score a stored run with a different judge (needs `x-ragas-secret`) |
+| `ragas-rescore-env-judge.js` | Re-score a stored run's rows with the env judge for one metric, over all rows |
+| `ragas-product-rescore.js` | Run the product re-score path in-container — the same code the UI button calls, landing as a real run doc |
+| `ragas-regenerate-reference.js` | Run inside the okf-server container: rewrite a suite entry's reference answer so it is grounded in the corpus VERBATIM, written only if `context_entities_recall` scores better than the original |
+| `ragas-regenerate-entry.js` | Run inside the okf-server container: regenerate an entry (question + expected passage + answer) for rows whose reference cannot be grounded; `--audit` lists them, `--judge env` picks the env judge |
+| `ragas-gate-audit.js` | Run inside the okf-server container: read-only — score a suite's original references with the regeneration gate's metric and list the ones the corpus cannot ground |
+| `trigger-explain.js` | Run inside the okf-server container: regenerate attribution + advisor advice for one run against the deployed code |
+| `run-explain-advice.js` | Read-only: view the attribution + advisor advice stored for one run |
+
+The regenerate/gate-audit pair is the reference-repair workflow: `--audit`
+first, regenerate what the audit cannot ground.
 
 **Sidecar-internal scripts.** `ragas-rescore-judge.js` and `trigger-explain.js`
 call the RAGAS sidecar / the deployed service directly and expect

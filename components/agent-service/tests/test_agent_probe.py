@@ -290,6 +290,25 @@ def test_complete_sends_the_recorded_payload_and_parses_a_tool_call_turn():
     assert payload["tools"] == [{"type": "function"}]
     assert payload["tool_choice"] == "auto"
     assert "max_tokens" not in payload  # the bound was None: the field is omitted
+    assert "response_format" not in payload  # no format asked, no field sent
+
+
+def test_complete_rides_the_json_object_format_when_the_caller_asks_for_it():
+    """The caller's response format rides the request verbatim."""
+    transport = _transport((200, _chat_body(content="ok")))
+    client = VllmModelClient(verifier_config(), transport=transport)
+    turn = asyncio.run(
+        client.complete(
+            [{"role": "user", "content": "q"}],
+            (),
+            max_output_tokens=None,
+            response_format={"type": "json_object"},
+        )
+    )
+
+    assert turn.content == "ok"
+    payload = transport.calls[-1]["payload"]
+    assert payload["response_format"] == {"type": "json_object"}
 
 
 @pytest.mark.parametrize(

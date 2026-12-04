@@ -135,6 +135,13 @@ async def _paused_errand(tmp_path, adapter):
     )
     assert record.outcome == OUTCOME_PAUSED
     assert record.error is None
+    # The find step carries TOOLS (list_slots) — no response_format on its
+    # request: the format's grammar applies to the whole completion and
+    # would suppress the tool call (the model would answer the schema
+    # instead of calling the tool, fabricating slot ids with no error
+    # anywhere). The tool loop answers by prompt contract; a shaped
+    # output on this step requires SPLITTING it.
+    assert model.requests[0]["response_format"] is None
     payload = next(event.payload for event in events if event.kind.value == "pause_requested")
     continuation = parse_continuation(payload["continuation"], secret=PAUSE_SECRET)
     assert continuation is not None

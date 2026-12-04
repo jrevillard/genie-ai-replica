@@ -143,10 +143,19 @@ class LoopModelClient(Protocol):
     there is no room — because a cumulative RUN allowance may exceed the
     endpoint's window, and an unanchored ``max_tokens`` is rejected
     outright.
+
+    ``response_format`` is the caller's request-level output constraint
+    (the OpenAI-compatible ``{"type": "json_object"}`` shape): sent
+    verbatim when given, omitted otherwise.
     """
 
     async def complete(
-        self, messages: list[dict], tool_definitions: tuple[dict, ...], *, max_output_tokens: int | None
+        self,
+        messages: list[dict],
+        tool_definitions: tuple[dict, ...],
+        *,
+        max_output_tokens: int | None,
+        response_format: dict | None = None,
     ) -> ModelTurn: ...
 
 

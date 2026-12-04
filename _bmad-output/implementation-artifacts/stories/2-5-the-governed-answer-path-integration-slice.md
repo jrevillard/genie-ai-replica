@@ -41,7 +41,7 @@ context:
 - No BFF production change: no agentic route, no frame writer, no routing helper, no disconnect-detection work (story 2.4's, in progress), no non-streaming JSON path (2.4b).
 - No client frame emission from agent-service; no new event kinds; no activity-line or UI work (2.7/2.8); no e2e envelope extension (2.9).
 - No live GPU/model dependency in suites — `LoopModelClient` doubles and injected transports only (the deployed vLLM tool-calling gap is #2052, not this story).
-- No `comps` import, no new runtime dependency, no `response_format` protocol change on `LoopModelClient`.
+- No `comps` import, no new runtime dependency, no `response_format` protocol change on `LoopModelClient`. **(superseded 2026-12-04 — the protocol carries an optional `response_format` now; see the implementation note in 2-6.)**
 - No legacy no-agent lane behavior change — the envelope extraction preserves byte-identical output (existing suites stay green unmodified).
 
 ## I/O & Edge-Case Matrix

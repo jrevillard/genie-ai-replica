@@ -61,6 +61,15 @@ FIND_INSTRUCTION = (
     '(e.g. ["s1", "s2"]), no prose, no code fence.'
 )
 
+# NO response_format on the find step: the step's loop CALLS TOOLS
+# (list_slots) before it answers, and a format's grammar applies to the
+# whole completion — with tools and a schema on one request the
+# tool-call start token can never be emitted, the model answers the
+# schema instead of calling the tool, and the step fabricates slot ids
+# from nothing (no 400, no error anywhere). The shaped-output remedy for
+# a tool-carrying step is a SPLIT: the tool loop, then a toolless step
+# carrying the schema. run_agent_step refuses the combination by name.
+
 SLOT_ID_MAX_CHARS = 64
 """The per-item bound the find step's parse applies: slot ids are short
 server identifiers, 64 chars sits far above any real one, and the bound

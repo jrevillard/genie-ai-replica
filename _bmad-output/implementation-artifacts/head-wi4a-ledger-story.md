@@ -101,3 +101,30 @@ reloads the ledger after each knowing save — the advisor's reload rides the le
   exports: the per-repo read returns every row, the bulk export every row since the
   cursor. Rows are one-per-field-change (small), append-only, and the deployment's
   own indexes bound the two read shapes. Revisit only with the contract owner.
+
+## /simplify round (2026-12-04, four agents: reuse / simplification / efficiency / altitude)
+
+Applied (deduped): the ledger block now runs ONLY on a real frontmatter write — a bare
+`ledger_meta` PATCH reached the diff with the new shape undefined and minted phantom
+full-wipe remove rows (two agents flagged it independently; the regression test watched
+RED first). One row builder in ledgerRowsFor. The per-repo ledger read projects the one
+scalar in the query (#2191 house rule — the ~162 KB head payload rode every drawer open
+and teach save); the bulk names query KEEPs two fields (~16 MB → ~5 KB per export on
+100 repos); the Lab overlaps its two independent reads. ONE sendAttachment transport
+(sendXlsx delegates); the bulk `since` cursor validates at the house Joi seam. ONE
+shared mockLedgerQuery (the duplicate's DESC sort had already drifted inert) and ONE
+hoisted flushes; the ledger describe steps the clock 50 ms/read (same-ms ties made the
+mock sort order-ambiguous); the revert test picks its snapshot by content (entries
+carry `shape`); fakeRes stores headers case-insensitively. suites.ledger.loadError in
+all 14 locales — the ledger failure no longer blames the save history.
+
+Skipped with cause: a superadmin-gate FACTORY (four copies of the authority rule exist
+across two transports, but two of them are inline throws inside pre-existing #2061
+flows — outside this diff; follow-up candidate); the store's arity-honest ternary
+(kept honest by six pre-existing payload-shape pins).
+
+Altitude verdicts on the wave's four design questions: the one-seam ledger hook in
+update() is the right depth (every GUI write lands on it, including the editor's
+store-bypassing save); the TSV serializer's home beside the row schema matches the
+bundle-export precedent; the per-caller post-save reloads are the right depth (a
+store-action reload would tax saves whose UI never renders the ledger).

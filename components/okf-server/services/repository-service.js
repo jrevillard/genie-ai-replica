@@ -1476,11 +1476,11 @@ async function headTuningLedger(repo_id, _opts = {}) {
   // rule) — the repo doc carries a ~162 KB head payload this read never
   // needed; an unknown repo still answers REPO_NOT_FOUND (FIRST → null).
   const named = await (
-    await db.query('FIRST(FOR d IN okf_repositories FILTER d._key == @k LIMIT 1 RETURN KEEP(d, "name"))', {
+    await db.query('FOR d IN okf_repositories FILTER d._key == @k LIMIT 1 RETURN KEEP(d, "name")', {
       k: repo_id
     })
   ).all();
-  if (!named.length || named[0] === null) {
+  if (!named.length || !named[0]) {
     throw new RepoError('REPO_NOT_FOUND', 'Repository ' + repo_id + ' not found', 404);
   }
   const rows = await (

@@ -209,6 +209,27 @@ tier away, missing.
 `fs.disableMmap: "true"` (the venue proved it: with the knob set,
 VictoriaLogs came up).
 
+### The same template renders `extraArgs` TWICE, in the same mapping
+
+`charts/genieai-umbrella/templates/observability/vlsingle.yaml` renders
+the `extraArgs` key twice — once quoted (lines 55-60) and once unquoted
+(lines 62-70) — **inside the same YAML mapping**. Kubernetes' YAML→JSON
+conversion silently keeps the last occurrence, so it works, but the first
+block is dead code and the duplicate key is a defect a strict YAML linter
+would flag (and a reader has to resolve by hand).
+
+### A crashlooping CR blocks every later upgrade (a venue-level deadlock)
+
+The upgrade that carried the mmap knob could not land: helm-controller's
+upgrade waits for the release's resources to become ready, the
+VictoriaMetrics operator's reconcile of the VLSingle waits for ITS pod to
+become ready, and the pod could not become ready because the flag it
+needed was in the render that had not been applied yet. The release sat in
+`pending-upgrade` for 18 minutes.
+
+Unblocked by patching the live CR (`kubectl patch vlsingle …`) so the
+operator's reconcile could hand the flag to the pod.
+
 ## 5. The venue arrangements (and the cleanup they owe)
 
 | what | why | cleanup |

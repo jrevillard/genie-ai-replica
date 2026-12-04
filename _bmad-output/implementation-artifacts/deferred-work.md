@@ -2974,12 +2974,17 @@ location: scripts/okf-testing-lab/
 severity: low (dev-only; the spine encodes live-learned Keycloak rules — a rule change currently means ~15 edits)
 reason: The README's copy-one-file-into-the-container workflow justifies per-file helpers, so the shared spine must be a file copied ALONGSIDE (two-file copy note in the README), not a module import. The reqJson x5 canonical body landed in this MR; the shared-file redesign is the next step if the file count grows.
 status: PARTIALLY RESOLVED (2026-12-04, the one-shot prune): the ~90% clones
-(remove-tags / restore-ncd-tags / repair-ncd-dedup) and the other incident
-one-shots were DELETED from the tree (19 files) — the lab keeps the recurring
-analysis views and drivers (~26 files), so the shared-spine redesign now
-covers fewer scripts; git history keeps the originals. The remaining keepers
-still re-implement the token/client spine, so the _sidecar.js lib remains
-worth doing only if that count grows again.
+and the other incident one-shots were DELETED (19 files, git history keeps
+them). The lab's own shared spine (`lib/harness.js`, whose header said the
+ROPC dance "lives here, once") lost its last two importers in the same prune
+and was deleted with them — so TODAY six survivors hand-roll the dance with
+no shared home: `ragas-probe.js`, `ragas-compare.js`,
+`ragas-precision-analysis.js`, `ragas-row-inspector.js`, `smoke-8-6.js`,
+`lab-scoped-scenario.js`. Adopting them onto one copied-alongside lib is the
+remaining work, under the two-file-copy constraint above. The re-growth
+sensor now exists: `scripts/ci/lab-inventory-check.cjs` refuses a lab script
+the README's manifest does not name, so a new salvage lands loud or not at
+all.
 
 ### DW-441: ragas-service Dockerfile build toolchain unpinned (apt-get install -y python3 make g++ ...) — move build-only tooling into a multi-stage builder (repo slimming playbook) rather than pinning rot-prone exact versions
 origin: !597 Jerome AI review (quality/SAST, thread 59bd811d, 2026-10-29)

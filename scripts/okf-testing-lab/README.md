@@ -4,15 +4,12 @@ Read-only analysis views over stored RAGAS runs, the drivers that re-score or
 repair suites, and the fixtures for scoped-Testing-Lab work. Not wired to CI.
 The RAGAS surface they drive lives in the okf-server + the RAGAS sidecar.
 
-> The salvaged Story-1.3/1.8 routing scratch probes (probe1.3, routing_probe,
-> tag_dryrun, smoke-1-8*) were removed from the tree: their productized
-> successor is `components/okf-server/services/head-test-service.js`
-> (POST `/api/okf/repos/:id/routing-test`), and the copies carried a known
-> fidelity gap (no BGE query-instruction prefix). Git history keeps the
-> originals. The one-shot remediations (NCD tag repairs, the #1667 id
-> normalization, the locale-conflict resolver, the ROPC verify, the
-> abstention backfill) were removed for the same reason: each was an
-> incident-specific fix whose incident is closed.
+**This README is the directory's manifest**: every script in the tree carries
+a row here, and CI refuses a script the tables do not name
+(`scripts/ci/lab-inventory-check.py`). Scratch does not land in this tree:
+experiment code either productizes like `head-test-service.js` did, or stays
+out of the repo. The 19 one-shot probes and incident repairs removed on
+2026-12-04 live in git history (see DW-440).
 
 ## Analysis views (read-only)
 
@@ -47,6 +44,7 @@ The RAGAS surface they drive lives in the okf-server + the RAGAS sidecar.
 | `ragas-regenerate-entry.js` | Run inside the okf-server container: regenerate an entry (question + expected passage + answer) for rows whose reference cannot be grounded; `--audit` lists them, `--judge env` picks the env judge |
 | `ragas-gate-audit.js` | Run inside the okf-server container: read-only — score a suite's original references with the regeneration gate's metric and list the ones the corpus cannot ground |
 | `trigger-explain.js` | Run inside the okf-server container: regenerate attribution + advisor advice for one run against the deployed code |
+| `run-explain-advice.js` | Read-only: view the attribution + advisor advice stored for one run |
 
 The regenerate/gate-audit pair is the reference-repair workflow: `--audit`
 first, regenerate what the audit cannot ground.

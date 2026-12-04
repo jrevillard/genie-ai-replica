@@ -46,3 +46,4 @@ The behavior and performance of the micro-service are governed by the following 
 * **Database**: ArangoDB (supports Document, Graph, and Vector search).
 * **Framework**: OPEA Component architecture with FastAPI.
 * **LLM Integration**: Supports OpenAI and vLLM for embeddings and summarization tasks.
+<!-- rebuild point: the acceptance campaign installs this line at the campaign head (2026-12-04) -->

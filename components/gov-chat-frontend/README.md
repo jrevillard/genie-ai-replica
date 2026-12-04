@@ -1008,3 +1008,4 @@ npm run build
 - **D3.js**: Data manipulation and visualization
 
 ### Development
+<!-- rebuild point: the acceptance campaign installs this line at the campaign head (2026-12-04) -->

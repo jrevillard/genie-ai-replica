@@ -130,3 +130,5 @@ RUN CACHE_BUST=$CACHE_BUST apt-get update -y -o Acquire::Retries=5 && \
 # Step H: Run the new microservice entry point from its new location
 USER user
 CMD ["python", "comps/rerankings/src/opea_reranking_microservice.py"]
+
+# rebuild point: the acceptance campaign installs this line at the campaign head (2026-12-04)

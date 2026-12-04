@@ -1025,3 +1025,4 @@ graph TB
     CHAT_ROUTES --> AUTH_MW
     ANALYTICS_ROUTES --> AUTH_MW
     ADMIN_
+<!-- rebuild point: the acceptance campaign installs this line at the campaign head (2026-12-04) -->

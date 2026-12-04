@@ -949,3 +949,5 @@ Graph storage with [ArangoDB](https://www.arangodb.com/).
 
 **Last Updated**: 2025-02-07
 **Version**: 1.0.0
+
+<!-- rebuild point: the acceptance campaign installs this line at the campaign head (2026-12-04) -->

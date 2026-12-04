@@ -746,3 +746,4 @@ curl -X POST http://localhost:3000/api/files/retract \
 ## License
 
 SPDX-License-Identifier: Apache-2.0
+<!-- rebuild point: the acceptance campaign installs this line at the campaign head (2026-12-04) -->

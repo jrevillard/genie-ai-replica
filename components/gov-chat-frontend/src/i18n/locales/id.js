@@ -3869,7 +3869,7 @@ export default {
           title: 'Buku besar suntingan',
           tip: 'Setiap penyuntingan frontmatter yang diterapkan dicatat dengan bukti dan alasannya. Ekspor TSV yang dapat dibaca mesin lewat endpoint repo; pemulihan tetap di panel di atas.',
           empty: 'Belum ada penyuntingan frontmatter yang tercatat.',
-          loadError: "Tidak dapat memuat buku besar suntingan yang diterapkan.",
+          loadError: 'Tidak dapat memuat buku besar suntingan yang diterapkan.',
           col: {
             when: 'Kapan',
             field: 'Kolom',

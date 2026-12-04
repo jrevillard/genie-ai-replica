@@ -2339,7 +2339,7 @@ export default {
           title: 'Applied-edit ledger',
           tip: 'Every applied frontmatter edit is recorded with its evidence and rationale. The machine-readable TSV export rides the repo endpoint; rollback stays in the Revert panel above.',
           empty: 'No frontmatter edits recorded yet.',
-          loadError: "Could not load the applied-edit ledger.",
+          loadError: 'Could not load the applied-edit ledger.',
           col: {
             when: 'When',
             field: 'Field',

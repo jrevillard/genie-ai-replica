@@ -3801,7 +3801,7 @@ export default {
           title: 'Deftere baydi',
           tip: 'Kala baydi frontmatter aadaade winndaama e ɗuum e sabaabu mum. Yaltingo TSV machinedon yahata e endpoint repo; firooto ina remi e panel dow.',
           empty: 'Alaa baydi frontmatter winndaaka goo.',
-          loadError: "I tolli foŋ nde maŋ ɓey jiiri ɗum.",
+          loadError: 'I tolli foŋ nde maŋ ɓey jiiri ɗum.',
           col: {
             when: 'Nde',
             field: 'Fannu',

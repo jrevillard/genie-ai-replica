@@ -3867,7 +3867,7 @@ export default {
           title: 'Rekodi ya marekebisho',
           tip: 'Kila marekebisho ya frontmatter yaliyotumika huandikwa na ushahidi na sababu yake. Hamisho la TSV linalosomwa na mashine linapitia endpoint ya repo; kurejesha kunabaki kwenye paneli ya juu.',
           empty: 'Hakuna marekebisho ya frontmatter yaliyorekodiwa bado.',
-          loadError: "Haikupakia rekodi ya marekebisho yaliyotekelezwa.",
+          loadError: 'Haikupakia rekodi ya marekebisho yaliyotekelezwa.',
           col: {
             when: 'Wakati',
             field: 'Uga',

@@ -3708,7 +3708,7 @@ export default {
           title: '修改台账',
           tip: '每一条已应用的 frontmatter 修改都会连同证据与理由记录在案。机器可读的 TSV 导出走仓库端点；回滚仍在上方面板。',
           empty: '尚无已记录的 frontmatter 修改。',
-          loadError: "无法加载已应用编辑记录。",
+          loadError: '无法加载已应用编辑记录。',
           col: {
             when: '时间',
             field: '字段',

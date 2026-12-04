@@ -156,4 +156,4 @@ glab mr create --target-branch main
 
 - [How to open a MR](/docs/contribute/how-to-mr/)
 - [Style guide](/docs/contribute/style-guide/)
-- [Site local dev](https://opensource.unicc.org/un/itu/genie-ai/-/raw/main/.claude/rules/SITE-LOCAL-DEV.md) (internal — `.claude/rules/SITE-LOCAL-DEV.md` in the repo)
+- [Site local dev](https://gitlab.com/international-telecommunications-union/genie-ai/-/raw/main/.claude/rules/SITE-LOCAL-DEV.md) (internal — `.claude/rules/SITE-LOCAL-DEV.md` in the repo)

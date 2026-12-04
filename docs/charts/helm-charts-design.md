@@ -859,7 +859,7 @@ GitOps sync layer is **pluggable**, mirroring the per-env config model itself. T
 
 #### 19.3.1 GitLab Agent for Kubernetes (KAS) + Flux — recommended when GitLab Ultimate is available
 
-GENIE.AI's instance runs on `opensource.unicc.org` with **GitLab Ultimate**, which gives us the GitLab Agent for Kubernetes (KAS). The architecture has **two distinct layers** with separate roles — conflating them is a common mistake:
+GENIE.AI's instance runs on `gitlab.com` under the open source program (**GitLab Ultimate**), which gives us the GitLab Agent for Kubernetes (KAS). The architecture has **two distinct layers** with separate roles — conflating them is a common mistake:
 
 **Layer 1 — KAS (outbound, GitLab-side trigger)**:
 The KAS agent runs in-cluster, registers with GitLab over an outbound connection (no inbound K8s API exposure, no webhook tokens). Its role is **connection + CI/CD authentication bridge**:
@@ -940,7 +940,7 @@ metadata:
 spec:
   project: genieai
   source:
-    repoURL: https://opensource.unicc.org/un/itu/genie-ai.git
+    repoURL: https://gitlab.com/international-telecommunications-union/genie-ai.git
     targetRevision: main  # or release/<env>
     path: deploy/environments/dev
   destination:

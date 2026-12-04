@@ -120,7 +120,7 @@ wired.
   re-creates the vector index if it is missing before storing chunks, so
   operators do not need to pre-create the index by hand on a fresh database.
   The helper logs `ensure vector index` (see
-  [`genie-ai-overlay/dataprep/`](https://opensource.unicc.org/un/itu/genie-ai/-/tree/main/genie-ai-overlay/dataprep)
+  [`genie-ai-overlay/dataprep/`](https://gitlab.com/international-telecommunications-union/genie-ai/-/tree/main/genie-ai-overlay/dataprep)
   for the defensive guard). If the helper itself fails, the
   `arango write failure` reason in the per-chunk log names the underlying
   ArangoDB error code.

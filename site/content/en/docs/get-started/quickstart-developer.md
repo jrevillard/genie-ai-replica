@@ -79,7 +79,7 @@ flowchart TB
 ## Step 1 — Clone and seed `.env`
 
 ```bash
-git clone https://opensource.unicc.org/un/itu/genie-ai.git
+git clone https://gitlab.com/international-telecommunications-union/genie-ai.git
 cd genie-ai
 
 cp env .env

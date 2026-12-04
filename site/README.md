@@ -1,6 +1,6 @@
 # GENIE.AI documentation site (Hugo + Docsy)
 
-Published to GitLab Pages: <https://genie-ai-7e342b.opensource.unicc.org/>
+Published to GitLab Pages: <https://international-telecommunications-union.gitlab.io/genie-ai/>
 
 ## Prerequisites
 

@@ -106,7 +106,7 @@ docker compose --env-file .env --env-file env.t4 --profile opea --profile gpu-mo
 ### 1. Clone and install
 
 ```bash
-git clone https://opensource.unicc.org/un/itu/genie-ai.git
+git clone https://gitlab.com/international-telecommunications-union/genie-ai.git
 cd genie-ai
 
 # Root npm install (shared tooling)
@@ -733,7 +733,7 @@ contaminate it). See `genie-ai-overlay/contracts/README.md`.
 ### E2E
 
 Multi-phase Playwright + Patrol tests — see
-[E2E Tests](https://opensource.unicc.org/un/itu/genie-ai/-/raw/main/docs/e2e-tests/README.md) for the full execution order. Each phase has
+[E2E Tests](https://gitlab.com/international-telecommunications-union/genie-ai/-/raw/main/docs/e2e-tests/README.md) for the full execution order. Each phase has
 prerequisites and cleanup steps.
 
 ### Config validator
@@ -858,7 +858,7 @@ npm run lint:dart && npm run format:dart:check
 ```
 
 CI runs the full multi-stage pipeline on every MR — see the canonical
-[`.gitlab-ci.yml`](https://opensource.unicc.org/un/itu/genie-ai/-/raw/main/.gitlab-ci.yml) for the 12-stage structure
+[`.gitlab-ci.yml`](https://gitlab.com/international-telecommunications-union/genie-ai/-/raw/main/.gitlab-ci.yml) for the 12-stage structure
 (`lint → test → config → build → scan → contract-in-image → e2e → promote
 → release → scheduled → manual → deploy`). Cancelling obsolete pipelines
 before triggering new ones saves runner minutes.
@@ -964,10 +964,10 @@ interrupted, or VRAM exhaustion (drop model size or run with
 | Deploy to a real environment | [Deployment](/docs/deploy/) (Ansible recommended) |
 | Add observability (OTel, Grafana, dashboards) | [Observability](/docs/observe/) |
 | Debug a slow chat / failing ingest | [Debugging with Tracing & Logs](/docs/operate/tracing-howto/) |
-| Find the CI/CD pipeline structure | [`.gitlab-ci.yml`](https://opensource.unicc.org/un/itu/genie-ai/-/raw/main/.gitlab-ci.yml) |
+| Find the CI/CD pipeline structure | [`.gitlab-ci.yml`](https://gitlab.com/international-telecommunications-union/genie-ai/-/raw/main/.gitlab-ci.yml) |
 | Look up an environment variable | [Environment variables](/docs/reference/env-vars/) |
 | Understand the C4 architecture | [Architecture Overview](/docs/architecture/architecture/) |
-| Run the multi-phase E2E suite | [E2E Tests](https://opensource.unicc.org/un/itu/genie-ai/-/raw/main/docs/e2e-tests/README.md) |
+| Run the multi-phase E2E suite | [E2E Tests](https://gitlab.com/international-telecommunications-union/genie-ai/-/raw/main/docs/e2e-tests/README.md) |
 | Work on the mobile app | [Mobile](/docs/mobile/) |
 
 You're ready to develop. A natural first end-to-end check is to **run a

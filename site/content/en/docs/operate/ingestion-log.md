@@ -116,7 +116,7 @@ via `_write_ingestion_log(...)`. Learning them saves hours of debugging.
 
 When the admin UI is unavailable (or you want a one-off script), query
 ArangoDB directly. Use the base64 remote-script pattern from
-[`.claude/rules/DEBUGGING-TRACING.md`](https://opensource.unicc.org/un/itu/genie-ai/-/raw/main/.claude/rules/DEBUGGING-TRACING.md) §3 / §5 to keep quoting sane.
+[`.claude/rules/DEBUGGING-TRACING.md`](https://gitlab.com/international-telecommunications-union/genie-ai/-/raw/main/.claude/rules/DEBUGGING-TRACING.md) §3 / §5 to keep quoting sane.
 
 ```python
 # Save as /tmp/analyze_ingestion_log.py, base64-encode, ssh + run on the swarm node
@@ -172,7 +172,7 @@ UI / backend → dataprep. To find the matching trace:
    `failed` / `raw-chunk fallback` ingestion-log rows.
 
 For the trace-fetch recipe (including the `startTime` / `duration` microsecond
-gotcha), see [`.claude/rules/DEBUGGING-TRACING.md`](https://opensource.unicc.org/un/itu/genie-ai/-/raw/main/.claude/rules/DEBUGGING-TRACING.md) §1.
+gotcha), see [`.claude/rules/DEBUGGING-TRACING.md`](https://gitlab.com/international-telecommunications-union/genie-ai/-/raw/main/.claude/rules/DEBUGGING-TRACING.md) §1.
 
 ## When to re-ingest vs when to fix
 
@@ -284,7 +284,7 @@ The labelling LLM returned malformed JSON. Almost always a model issue, not
 a document issue. Steps:
 
 1. Probe the live vLLM with the real `LABEL_SELECTOR_SYSTEM_PROMPT` and a
-   real chunk from the file (see [`.claude/rules/DEBUGGING-TRACING.md`](https://opensource.unicc.org/un/itu/genie-ai/-/raw/main/.claude/rules/DEBUGGING-TRACING.md) §7 —
+   real chunk from the file (see [`.claude/rules/DEBUGGING-TRACING.md`](https://gitlab.com/international-telecommunications-union/genie-ai/-/raw/main/.claude/rules/DEBUGGING-TRACING.md) §7 —
    use the base64 ssh pattern).
 2. If the probe succeeds — check whether the file's content includes very
    long sections that may have hit `DATAPREP_CONTEXTUAL_MAX_TOKENS` (default
@@ -304,7 +304,7 @@ The primary labelling model is degraded or returning malformed JSON for many chu
 3. If vLLM is OOM-killed, scale down concurrency (`VLLM_MAX_NUM_SEQS`) or upgrade GPU memory.
 4. If model supports guided JSON but vLLM is overloaded, lower concurrency and re-ingest.
 
-Two parse-failure modes exist: batch-failures cite the chunk indices and trigger automatic per-chunk fallback; per-chunk failures are silent per-chunk downgrades logged individually. The Dataprep label-fallback flow is documented in [`.claude/rules/DEBUGGING-TRACING.md`](https://opensource.unicc.org/un/itu/genie-ai/-/raw/main/.claude/rules/DEBUGGING-TRACING.md) §3 (ArangoDB `ingestion_log` queries) and §7 (live vLLM probe).
+Two parse-failure modes exist: batch-failures cite the chunk indices and trigger automatic per-chunk fallback; per-chunk failures are silent per-chunk downgrades logged individually. The Dataprep label-fallback flow is documented in [`.claude/rules/DEBUGGING-TRACING.md`](https://gitlab.com/international-telecommunications-union/genie-ai/-/raw/main/.claude/rules/DEBUGGING-TRACING.md) §3 (ArangoDB `ingestion_log` queries) and §7 (live vLLM probe).
 
 ### Symptom: file in `Ingested with Warnings`
 

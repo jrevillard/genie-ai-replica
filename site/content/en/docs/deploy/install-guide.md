@@ -21,7 +21,7 @@ backbone:
 |---|---|---|
 | **Docker Compose** (`docker compose up`) | Local dev, MVP, small single-host production, evaluation | [Docker Compose Setup](/docs/deploy/docker-compose-setup/) |
 | **Docker Swarm** (`docker stack deploy`) | Production multi-node, HA, mixed CPU/GPU node placement | [Docker Swarm Setup](/docs/deploy/docker-swarm-setup/) |
-| **Ansible + Swarm** | Repeatable fleet deploys with per-environment secrets | [Ansible README](https://opensource.unicc.org/un/itu/genie-ai/-/raw/main/deploy/ansible/README.md) |
+| **Ansible + Swarm** | Repeatable fleet deploys with per-environment secrets | [Ansible README](https://gitlab.com/international-telecommunications-union/genie-ai/-/raw/main/deploy/ansible/README.md) |
 | **Remote GPU** (`GPU_NODE_HOST=`) | OPEA orchestrators on CPU node, vLLM/TEI on a separate GPU node | [Remote GPU Node](/docs/deploy/docker-swarm-setup/#remote-gpu-node) |
 | **Kubernetes** (Helm umbrella chart + Flux) | The migration target — a single `helm install` renders the whole stack, reconciled by Flux from the `genie-ai-deploy` repo | [Kubernetes Deployment](/docs/deploy/kubernetes/) |
 
@@ -207,13 +207,13 @@ npm -v    # 10.x
 ## Step 5: Clone the repository
 
 ```bash
-git clone https://opensource.unicc.org/un/itu/genie-ai.git
+git clone https://gitlab.com/international-telecommunications-union/genie-ai.git
 cd genie-ai
 ```
 
 If you plan to commit changes, clone from your fork; check with the
 administrator about which branch is current. The canonical mirror is at
-`https://opensource.unicc.org/un/itu/genie-ai/`.
+`https://gitlab.com/international-telecommunications-union/genie-ai/`.
 
 ## Step 6: Environment configuration
 
@@ -514,7 +514,7 @@ defaults.
 
 For tuning guidance see
 [RAG Pipeline → Retrieval](/docs/rag-pipeline/retrieval/) and the
-[Retriever overview in the source code](https://opensource.unicc.org/un/itu/genie-ai/-/tree/main/genie-ai-overlay/retriever).
+[Retriever overview in the source code](https://gitlab.com/international-telecommunications-union/genie-ai/-/tree/main/genie-ai-overlay/retriever).
 
 #### Network & external services
 

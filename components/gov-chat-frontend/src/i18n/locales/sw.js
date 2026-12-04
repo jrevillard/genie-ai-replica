@@ -4004,8 +4004,7 @@ export default {
         victimScope: 'Wigo wa hifadhi hii',
         rivalScope: 'Wigo wa {rival}',
         scopeError: 'Wigo wa mshindani haukupakiwa — jaribu tena.',
-        restricted: 'Mshindani huyu yupo nje ya ufikiaji wako — wigo wake haonyeshwi.',
-        loadingScope: 'Inapakia wigo wa mshindani…'
+        restricted: 'Mshindani huyu yupo nje ya ufikiaji wako — wigo wake haonyeshwi.'
       },
       tips: {
         matrix:

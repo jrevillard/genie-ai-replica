@@ -3931,8 +3931,7 @@ export default {
         victimScope: 'نطاق هذا المستودع',
         rivalScope: 'نطاق {rival}',
         scopeError: 'تعذّر تحميل نطاق المنافس — أعد المحاولة.',
-        restricted: 'هذا المنافس خارج صلاحياتك — لا يُعرض نطاقه.',
-        loadingScope: 'جارٍ تحميل نطاق المنافس…'
+        restricted: 'هذا المنافس خارج صلاحياتك — لا يُعرض نطاقه.'
       },
       tips: {
         matrix:

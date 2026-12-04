@@ -2637,10 +2637,11 @@ describe('#2332 WI-1 — the steal matrix tab', () => {
     pending[0]({ ok: true, result: { name: 'Rival One', frontmatter: {} } }); // A resolves LAST-in-order
     await flushes(w);
     expect(panel.vm.rivalScopeLoading).toBe(true); // the stale answer reset nothing
-    expect(panel.vm.rivalRepo).toBe('rival-out'); // B is the drawer's row
+    expect(panel.vm.openRow.rival_repo).toBe('rival-out'); // B is the drawer's row
     pending[1]({ ok: true, result: { name: 'Rival Out', frontmatter: {} } });
     await flushes(w);
     expect(panel.vm.rivalScopeLoading).toBe(false);
-    expect(panel.vm.rivalRepo).toBe('rival-out');
+    expect(panel.vm.openRow.rival_repo).toBe('rival-out');
+    expect(panel.vm.rivalScope.name).toBe('Rival Out');
   });
 });

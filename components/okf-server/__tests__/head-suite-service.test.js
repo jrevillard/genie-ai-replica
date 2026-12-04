@@ -3257,6 +3257,29 @@ function makeRunDoc(key, results, extra = {}) {
   };
 }
 
+// Shared explain-doc seeder + the canonical locked-rival error (one copy;
+// the redaction describes both consumed their own — #2332 /simplify).
+const LOCK_ERR = () =>
+  Object.assign(new Error('Repository rival-locked not found'), {
+    code: 'REPO_NOT_FOUND',
+    status: 404
+  });
+
+function seedExplainDoc(key, pairAdvice) {
+  // _reset() empties the stores — create the bucket if missing
+  if (!__mockDb._stores.okf_head_test_runs) __mockDb._stores.okf_head_test_runs = {};
+  __mockDb._stores.okf_head_test_runs[key] = {
+    _key: key,
+    repo_id: 'me',
+    kind: 'explain',
+    suite_key: 's1',
+    status: 'done',
+    created_at: '2026-12-03T10:00:00.000Z',
+    updated_at: '2026-12-03T10:05:00.000Z',
+    payload: { pair_advice: pairAdvice }
+  };
+}
+
 describe('explainSuiteFailures (#2334 WI-3 — forbidden_collision_cards)', () => {
   const seedWi3Run = (results, key = 'wi3r1') => makeRunDoc(key, results, { summary: { pass_rate: 0.75 } });
   const WI3_ROWS = [
@@ -3462,14 +3485,10 @@ describe('stealMatrix (#2332 WI-1 — who stole what, carrier-wide)', () => {
   // The issue's fixture: a carrier of 4+ siblings; two rivals steal 2 and 1
   // positives from the under-test; one rival sits OUTSIDE the bound carrier.
   function seedStealRun(key, results, extra) {
+    // ONE run-doc builder (makeRunDoc) — only the payload's summary/carrier
+    // and the mint time differ.
     return {
-      _key: key,
-      repo_id: 'me',
-      kind: 'run',
-      suite_key: 's1',
-      created_at: '2026-12-03T10:00:00.000Z',
-      payload: {
-        results,
+      ...makeRunDoc(key, results, {
         summary: {
           steals: [
             { by_repo: 'rival-1', by_name: 'Rival One', count: 2 },
@@ -3480,7 +3499,8 @@ describe('stealMatrix (#2332 WI-1 — who stole what, carrier-wide)', () => {
         },
         carrier: { repo_ids: ['me', 'rival-1', 'rival-2', 'rival-3', 'sibling-x'] },
         ...extra
-      }
+      }),
+      created_at: '2026-12-03T10:00:00.000Z'
     };
   }
   const STEAL_ROWS = [
@@ -3646,9 +3666,6 @@ describe('stealMatrix (#2332 WI-1 — who stole what, carrier-wide)', () => {
 // ---------- #2332 baseline round: pre-flights + rival redaction -----------
 
 describe('#2332 baseline round — pre-flights + read-time rival redaction', () => {
-  const LOCK_ERR = () =>
-    Object.assign(new Error('Repository rival-locked not found'), { code: 'REPO_NOT_FOUND', status: 404 });
-
   it('a soft-deleted/unknown repo 404s on ALL FOUR run readers (the family pre-flight restored)', async () => {
     repositoryService.getById.mockRejectedValue(
       Object.assign(new Error('Repository me not found'), { code: 'REPO_NOT_FOUND', status: 404 })
@@ -3659,21 +3676,6 @@ describe('#2332 baseline round — pre-flights + read-time rival redaction', () 
     await expect(svc.getRecommendJob('me', 'jk', {})).rejects.toMatchObject({ code: 'REPO_NOT_FOUND' });
     expect(repositoryService.getById).toHaveBeenCalledWith('me', { authz: undefined });
   });
-
-  function seedExplainDoc(key, pairAdvice) {
-    // _reset() empties the stores — create the bucket if missing
-    if (!__mockDb._stores.okf_head_test_runs) __mockDb._stores.okf_head_test_runs = {};
-    __mockDb._stores.okf_head_test_runs[key] = {
-      _key: key,
-      repo_id: 'me',
-      kind: 'explain',
-      suite_key: 's1',
-      status: 'done',
-      created_at: '2026-12-03T10:00:00.000Z',
-      updated_at: '2026-12-03T10:05:00.000Z',
-      payload: { pair_advice: pairAdvice }
-    };
-  }
 
   const PAIRS = [
     {
@@ -3763,25 +3765,6 @@ describe('#2332 baseline round — pre-flights + read-time rival redaction', () 
 // hole, the drift law's producer, the begin pre-flights, the redaction log.
 
 describe('#2332 fix round — run-poll redaction, drift producer, begin pre-flights', () => {
-  const LOCK_ERR = () =>
-    Object.assign(new Error('Repository rival-locked not found'), {
-      code: 'REPO_NOT_FOUND',
-      status: 404
-    });
-
-  function seedExplain(key, pairAdvice) {
-    if (!__mockDb._stores.okf_head_test_runs) __mockDb._stores.okf_head_test_runs = {};
-    __mockDb._stores.okf_head_test_runs[key] = {
-      _key: key,
-      repo_id: 'me',
-      kind: 'explain',
-      suite_key: 's1',
-      status: 'done',
-      created_at: '2026-12-03T10:00:00.000Z',
-      updated_at: '2026-12-03T10:05:00.000Z',
-      payload: { pair_advice: pairAdvice }
-    };
-  }
   const LOCKED_PAIR = [
     {
       by_repo: 'rival-locked',
@@ -3802,7 +3785,7 @@ describe('#2332 fix round — run-poll redaction, drift producer, begin pre-flig
       if (id === 'rival-locked') throw LOCK_ERR();
       return { _key: id };
     });
-    seedExplain('x9', JSON.parse(JSON.stringify(LOCKED_PAIR)));
+    seedExplainDoc('x9', JSON.parse(JSON.stringify(LOCKED_PAIR)));
     const authz = { scopes: ['okf:t:me:read'], isSuperAdmin: false };
     const out = await svc.getRunSuite('me', 's1', 'x9', { authz });
     const pair = out.payload.pair_advice[0];
@@ -3871,7 +3854,7 @@ describe('#2332 fix round — run-poll redaction, drift producer, begin pre-flig
       if (id === 'rival-locked') throw LOCK_ERR();
       return { _key: id };
     });
-    seedExplain('x10', JSON.parse(JSON.stringify(LOCKED_PAIR)));
+    seedExplainDoc('x10', JSON.parse(JSON.stringify(LOCKED_PAIR)));
     await svc.getExplainFailures('me', 's1', 'x10', {});
     const warnCalls = logger.warn.mock.calls.filter(([evt]) => evt === 'head-suite.explain.redaction_failed');
     expect(warnCalls.length).toBeGreaterThanOrEqual(1);

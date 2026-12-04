@@ -82,7 +82,7 @@ const { sidecar } = require('./ragas-sidecar-client');
 // #2334 WI-3 — the deterministic forbidden-collision detector (pure; no
 // LLM, no DB): token/lemma overlap between a repo's forbidden tags and
 // its queries, with the run's measured forbidden_cosine as evidence.
-const { detectForbiddenCollisions, lostPositive } = require('./forbidden-collision-detector');
+const { detectForbiddenCollisions, isSteal, lostPositive } = require('./forbidden-collision-detector');
 
 const HEAD_TEST_RUNS_COLLECTION = 'okf_head_test_runs';
 // Story 1-8f — per-class generation ceilings ("any number of tests for any
@@ -2900,15 +2900,10 @@ function summarizeRun(results, ctx = {}) {
   let lostSelfKills = 0;
   for (const r of positives) {
     if (r.under_test_wins_head) continue;
-    if (r.winner === repoId) {
-      // #2332 review round (Important): the under-test lost its own gate
-      // but still ranked first — a SELF margin-kill, not a steal. The
-      // steal matrix and the explain classification exclude self-kills;
-      // counting them here minted a "stolen by itself" entry and made the
-      // drift law (total_stolen == sum(summary.steals)) false on any run
-      // that carried one.
-      lostSelfKills += 1;
-    } else if (r.winner) {
+    // #2332 /simplify — the SAME isSteal predicate the matrix and the
+    // failure classification use: the drift law now holds by construction,
+    // not by two hand-spelled filters staying lucky.
+    if (isSteal(r, repoId)) {
       stealMap.set(r.winner, (stealMap.get(r.winner) || 0) + 1);
       // The display name, resolved against the FULL sibling list — the
       // per-row `winner_name` was looked up in the TRUNCATED one, so a
@@ -2916,6 +2911,10 @@ function summarizeRun(results, ctx = {}) {
       // bare id next to a matrix that named it).
       const name = index.idToName.get(r.winner) || r.winner_name || null;
       if (!stealNames.has(r.winner) && name) stealNames.set(r.winner, name);
+    } else if (r.winner === repoId) {
+      // #2332 review round (Important): the under-test lost its own gate
+      // but still ranked first — a SELF margin-kill, not a steal.
+      lostSelfKills += 1;
     } else {
       // Nobody won the leg: the top-ranked head did not claim it. The
       // positive is lost, and it is lost to NOBODY.
@@ -3296,6 +3295,40 @@ function advisoryCosine(a, b) {
  * the family's anti-enumeration 404. NO run at all is 200 with
  * cards: [] + a note: nothing measured is not the claim "no collisions".
  */
+/**
+ * #2332 /simplify — the family run-resolution, extracted. The WI-3
+ * /simplify round explicitly deferred this consolidation to WI-1, which
+ * had instead landed a second byte-identical copy (named/latest run AQL +
+ * anti-enumeration 404). `tag` marks the AQL for trace reads. Throws the
+ * canonical RUN_NOT_FOUND 404 for a named key that is missing or belongs
+ * to another repo; returns null when no run exists at all — the honest
+ * "nothing measured yet" envelope is the caller's.
+ */
+async function loadFamilyRun(db, repoId, runKey, tag) {
+  // .all() is ASYNC — the cursor's rows are awaited here, not at the call
+  // site (the extraction's one trap; the inline copies hid it with an
+  // extra await on a Promise).
+  const rows = await (
+    await db.query(
+      runKey
+        ? 'FOR r IN okf_head_test_runs FILTER r._key == @rk && r.kind == "run" /* ' + tag + '-named-run */ RETURN r'
+        : 'FOR r IN okf_head_test_runs FILTER r.repo_id == @k && r.kind == "run" /* ' +
+            tag +
+            '-latest-run */ SORT r.created_at DESC LIMIT 1 RETURN r',
+      runKey ? { rk: runKey } : { k: repoId }
+    )
+  ).all();
+  const run = rows[0];
+  if (runKey && (!run || run.repo_id !== repoId)) {
+    // A key from another repo is "not found", not 403 (anti-enumeration).
+    const e = new Error(`run ${runKey} not found`);
+    e.code = 'RUN_NOT_FOUND';
+    e.status = 404;
+    throw e;
+  }
+  return run || null;
+}
+
 async function forbiddenCollisionCards(repoId, opts = {}) {
   const db = await dbService.getConnection();
   await ensureCollection(db);
@@ -3304,31 +3337,13 @@ async function forbiddenCollisionCards(repoId, opts = {}) {
   // null path exists), and the caller's authz rides the read like every
   // sibling.
   await repositoryService.getById(repoId, { authz: opts.authz });
-  // #2334 /simplify (efficiency) — the run query and the frontmatter read
-  // are independent; they ride one Promise.all.
-  const runRows = opts.runKey
-    ? (
-        await db.query(
-          'FOR r IN okf_head_test_runs FILTER r._key == @rk && r.kind == "run" /* collision-named-run */ RETURN r',
-          { rk: opts.runKey }
-        )
-      ).all()
-    : (
-        await db.query(
-          'FOR r IN okf_head_test_runs FILTER r.repo_id == @k && r.kind == "run" /* collision-latest-run */ ' +
-            'SORT r.created_at DESC LIMIT 1 RETURN r',
-          { k: repoId }
-        )
-      ).all();
-  const [rows, fm] = await Promise.all([runRows, frontmatterService.readFrontmatterFromRepoDoc(repoId)]);
-  const run = rows[0];
-  if (opts.runKey && (!run || run.repo_id !== repoId)) {
-    // A key from another repo is "not found", not 403 (anti-enumeration).
-    const e = new Error(`run ${opts.runKey} not found`);
-    e.code = 'RUN_NOT_FOUND';
-    e.status = 404;
-    throw e;
-  }
+  // #2332 /simplify — REAL concurrency: the run query RIDES the
+  // Promise.all now (the old form awaited it before the Promise.all
+  // started, so the two reads never actually overlapped).
+  const [run, fm] = await Promise.all([
+    loadFamilyRun(db, repoId, opts.runKey, 'collision'),
+    frontmatterService.readFrontmatterFromRepoDoc(repoId)
+  ]);
   const forbidden = (fm && Array.isArray(fm.forbidden) && fm.forbidden) || [];
   if (!run) {
     return {
@@ -3381,28 +3396,7 @@ async function stealMatrix(repoId, opts = {}) {
   // the family pre-flight: getById throws the canonical REPO_NOT_FOUND 404
   // (missing/soft-deleted/out-of-authz); the caller's authz rides the read.
   await repositoryService.getById(repoId, { authz: opts.authz });
-  const runRows = opts.runKey
-    ? (
-        await db.query(
-          'FOR r IN okf_head_test_runs FILTER r._key == @rk && r.kind == "run" /* steal-named-run */ RETURN r',
-          { rk: opts.runKey }
-        )
-      ).all()
-    : (
-        await db.query(
-          'FOR r IN okf_head_test_runs FILTER r.repo_id == @k && r.kind == "run" /* steal-latest-run */ ' +
-            'SORT r.created_at DESC LIMIT 1 RETURN r',
-          { k: repoId }
-        )
-      ).all();
-  const run = (await runRows)[0];
-  if (opts.runKey && (!run || run.repo_id !== repoId)) {
-    // A key from another repo is "not found", not 403 (anti-enumeration).
-    const e = new Error(`run ${opts.runKey} not found`);
-    e.code = 'RUN_NOT_FOUND';
-    e.status = 404;
-    throw e;
-  }
+  const run = await loadFamilyRun(db, repoId, opts.runKey, 'steal');
   if (!run) {
     return {
       repo_id: repoId,
@@ -3428,8 +3422,7 @@ async function stealMatrix(repoId, opts = {}) {
   const byRival = new Map();
   for (const r of payload.results || []) {
     if (!r || typeof r.query !== 'string' || !r.query) continue;
-    if (!lostPositive(r)) continue; // ONE #2303 lost-positive predicate
-    if (!r.winner || r.winner === repoId) continue; // self margin-kills are not steals
+    if (!isSteal(r, repoId)) continue; // ONE steal predicate — the drift law's shared definition
     let e = byRival.get(r.winner);
     if (!e) {
       e = {
@@ -3516,7 +3509,7 @@ async function explainSuiteFailures(repoId, suiteKey, opts = {}) {
       if (q.tag_veto) {
         failureClassification.veto_kill += 1;
         vetoCounts[q.tag_veto] = (vetoCounts[q.tag_veto] || 0) + 1;
-      } else if (q.winner && q.winner !== repoId) {
+      } else if (isSteal(q, repoId)) {
         failureClassification.steal += 1;
         const taken = stealPairs.get(q.winner) || [];
         taken.push(q.query);

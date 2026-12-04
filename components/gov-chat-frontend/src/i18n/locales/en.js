@@ -2475,8 +2475,7 @@ export default {
         victimScope: 'Scope of this repository',
         rivalScope: 'Scope of {rival}',
         scopeError: "The rival's scope could not be loaded — try again.",
-        restricted: 'This rival is outside your access — its scope is not shown.',
-        loadingScope: 'Loading the rival scope…'
+        restricted: 'This rival is outside your access — its scope is not shown.'
       },
       tips: {
         matrix:

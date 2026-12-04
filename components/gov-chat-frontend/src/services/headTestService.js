@@ -17,6 +17,7 @@
  */
 
 import httpService from './httpService';
+import repoOkfService from './repoOkfService';
 
 function rid(repoId) {
   return encodeURIComponent(repoId);
@@ -313,9 +314,11 @@ const headTestService = {
    *  read-scoped repo GET. A caller who cannot traverse the rival gets the
    *  404 the fence gives everyone; the panel renders the honest restricted
    *  note. NEVER bundle rival frontmatter into another endpoint. */
+  // #2332 /simplify (reuse) — the transport is repoOkfService.get's (the
+  // same endpoint, the same unwrap, one path-encoding spelling); this
+  // projection stays the drawer's contract.
   async rivalScope(repoId) {
-    const res = await httpService.get(`/okf/repos/${rid(repoId)}`);
-    const doc = res && res.data ? res.data : null;
+    const doc = await repoOkfService.get(repoId);
     return doc ? { name: doc.name || null, frontmatter: doc.frontmatter || {} } : null;
   }
 };

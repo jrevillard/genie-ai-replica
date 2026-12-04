@@ -4043,8 +4043,7 @@ export default {
         victimScope: 'Alcance de este repositorio',
         rivalScope: 'Alcance de {rival}',
         scopeError: 'No se pudo cargar el alcance del rival — inténtelo de nuevo.',
-        restricted: 'Este rival está fuera de su acceso — su alcance no se muestra.',
-        loadingScope: 'Cargando el alcance del rival…'
+        restricted: 'Este rival está fuera de su acceso — su alcance no se muestra.'
       },
       tips: {
         matrix:

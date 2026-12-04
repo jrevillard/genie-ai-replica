@@ -4046,8 +4046,7 @@ export default {
         victimScope: 'Périmètre de ce dépôt',
         rivalScope: 'Périmètre de {rival}',
         scopeError: "Le périmètre du rival n'a pas pu être chargé — réessayez.",
-        restricted: "Ce rival est hors de votre accès — son périmètre n'est pas affiché.",
-        loadingScope: 'Chargement du périmètre du rival…'
+        restricted: "Ce rival est hors de votre accès — son périmètre n'est pas affiché."
       },
       tips: {
         matrix:

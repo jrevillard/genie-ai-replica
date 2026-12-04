@@ -3840,8 +3840,7 @@ export default {
         victimScope: '此仓库的范围',
         rivalScope: '{rival} 的范围',
         scopeError: '无法加载对手的范围——请重试。',
-        restricted: '该对手不在您的访问范围内——其范围不显示。',
-        loadingScope: '正在加载对手范围…'
+        restricted: '该对手不在您的访问范围内——其范围不显示。'
       },
       tips: {
         matrix:

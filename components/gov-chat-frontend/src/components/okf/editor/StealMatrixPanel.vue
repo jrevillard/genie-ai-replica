@@ -9,7 +9,14 @@
         {{ translate('okf.stealMatrix.refresh', 'Refresh') }}
       </DsButton>
     </div>
-    <p class="okf-steal__subtitle">{{ translate('okf.stealMatrix.subtitle', SUBTITLE_FALLBACK) }}</p>
+    <p class="okf-steal__subtitle">
+      {{
+        translate(
+          'okf.stealMatrix.subtitle',
+          'Who wins the positive queries of this repository, and by how narrow a margin.'
+        )
+      }}
+    </p>
 
     <DsSpinner v-if="loading" />
     <p v-else-if="errorText" class="okf-steal__empty" data-test-id="steal-matrix-error">{{ errorText }}</p>
@@ -121,23 +128,13 @@
 </template>
 
 <script>
+import { fieldsOf as fieldsOfShared } from './frontmatterFields';
 import DsButton from '../../ds/Button.vue';
 import DsDialog from '../../ds/Dialog.vue';
 import DsSpinner from '../../ds/Spinner.vue';
 import DsStatusTag from '../../ds/StatusTag.vue';
 import DsInfoTip from '../../ds/InfoTip.vue';
 import translateMixin from '../../../mixins/translateMixin';
-
-// The frontmatter fields the drawer shows for BOTH scopes — the same
-// vocabulary the editor's head panel uses (okf.frontmatter.field.* keys
-// already exist in every locale).
-const SCOPE_FIELDS = [
-  { key: 'topic', labelKey: 'okf.frontmatter.field.topic', label: 'Topics' },
-  { key: 'entity', labelKey: 'okf.frontmatter.field.entity', label: 'Entities' },
-  { key: 'keyword', labelKey: 'okf.frontmatter.field.keyword', label: 'Keywords' },
-  { key: 'scope', labelKey: 'okf.frontmatter.field.scope', label: 'Scope' },
-  { key: 'forbidden', labelKey: 'okf.frontmatter.field.forbidden', label: 'Not about' }
-];
 
 export default {
   name: 'StealMatrixPanel',
@@ -155,12 +152,12 @@ export default {
       errorText: '',
       matrix: null,
       openRow: null,
+      // the fetched rival scope { name, frontmatter } — the row's own
+      // identity lives on openRow (one source, not mirrored fields)
+      rivalScope: null,
       rivalScopeLoading: false,
       rivalRestricted: false,
-      rivalError: false,
-      rivalRepo: null,
-      rivalName: null,
-      rivalFm: null
+      rivalError: false
     };
   },
   computed: {
@@ -192,13 +189,18 @@ export default {
       return this.translate('okf.stealMatrix.drawer.title', 'Stolen by: {rival}').replace('{rival}', rival);
     },
     rivalLabel() {
-      return this.rivalName || (this.openRow ? this.openRow.rival_name || this.openRow.rival_repo : '');
+      return (
+        (this.rivalScope && this.rivalScope.name) ||
+        (this.openRow ? this.openRow.rival_name || this.openRow.rival_repo : '')
+      );
     },
     victimFields() {
-      return this.fieldsOf((this.repo && this.repo.frontmatter) || {});
+      return fieldsOfShared((this.repo && this.repo.frontmatter) || {}, (k, fb) => this.translate(k, fb));
     },
     rivalFields() {
-      return this.rivalFm ? this.fieldsOf(this.rivalFm) : null;
+      return this.rivalScope
+        ? fieldsOfShared(this.rivalScope.frontmatter || {}, (k, fb) => this.translate(k, fb))
+        : null;
     }
   },
   watch: {
@@ -230,17 +232,17 @@ export default {
     },
     async open(row) {
       this.openRow = row;
-      this.rivalRepo = row.rival_repo;
-      this.rivalName = row.rival_name;
-      this.rivalFm = null;
+      this.rivalScope = null;
       this.rivalRestricted = false;
       this.rivalError = false;
       this.rivalScopeLoading = true;
       const out = await this.$store.dispatch('okf/headRivalScope', { repoId: row.rival_repo });
       // A STALE response (the drawer closed or another row opened
       // mid-flight) drops out BEFORE touching any state — it must not
-      // flip the newer request's spinner off.
-      if (!this.openRow || this.rivalRepo !== row.rival_repo) return;
+      // flip the newer request's spinner off. Identity, not a string
+      // compare: rows are unique by rival_repo, and the drawer holds the
+      // row OBJECT it was opened for.
+      if (!this.openRow || this.openRow !== row) return;
       this.rivalScopeLoading = false;
       if (!out || !out.ok) {
         // REPO_NOT_FOUND — the fence held; the restricted note is the
@@ -253,21 +255,16 @@ export default {
         }
         return;
       }
-      this.rivalName = (out.result && out.result.name) || this.rivalName;
-      this.rivalFm = (out.result && out.result.frontmatter) || {};
+      this.rivalScope = {
+        name: (out.result && out.result.name) || null,
+        frontmatter: (out.result && out.result.frontmatter) || {}
+      };
     },
     closeDrawer() {
       this.openRow = null;
-      this.rivalFm = null;
+      this.rivalScope = null;
       this.rivalRestricted = false;
       this.rivalError = false;
-    },
-    fieldsOf(fm) {
-      return SCOPE_FIELDS.map((f) => ({
-        key: f.key,
-        label: this.translate(f.labelKey, f.label),
-        values: Array.isArray(fm[f.key]) ? fm[f.key] : fm[f.key] ? [String(fm[f.key])] : []
-      }));
     },
     marginText(m) {
       return typeof m === 'number' ? m.toFixed(3) : '—';

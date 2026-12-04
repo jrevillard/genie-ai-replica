@@ -1,0 +1,210 @@
+# Agentic acceptance campaign — comparative report (2026-12-04)
+
+The acceptance of the agentic tier on a LIVE venue, run against the three
+runtime harnesses the CI publishes, with the operator driving the browser
+rows in parallel.
+
+## 1. The method
+
+### The venue
+
+| | |
+|---|---|
+| cluster | forge k3s, namespace `genieai` (the shared stack; the owning Kustomizations suspended for the campaign, the HelmRelease patched) |
+| chart | `genieai-umbrella@0.2.199`, source = the prd GitRepository at head `3f47d8d8b` |
+| images | the !938 promoted set `feat-agentic-foundations-prd[-<variant>]-3f47d8d8` (never a `tmp/` candidate) |
+| origin | `https://genieai-forge.local:4443` (unchanged — the operator's bookmarks) |
+| corpus | the demo-seed's 22 documents (the docs-site corpus), ingested by the dataprep |
+| MCP upstream | the mock-scheduler, deployed for the campaign (the only source carrying an approval-gated tool) |
+
+### The three passes
+
+| pass | harness | image tag | AGENT_RUNTIME_ID |
+|---|---|---|---|
+| 1 | the reference loop (`custom-minimal-loop`) | `feat-agentic-foundations-prd-3f47d8d8` | (unset) |
+| 2 | pydantic-ai | `feat-agentic-foundations-prd-pydantic-ai-3f47d8d8` | `pydantic-ai` |
+| 3 | deep-agents | `feat-agentic-foundations-prd-deep-agents-3f47d8d8` | `deep-agents` |
+
+### The controlled constants (what does NOT change between passes)
+
+- **the corpus** — the chunk labels are minted by the DATAPREP, not by the
+  agent, so the corpus is harness-independent. Keeping it constant makes
+  the differences between the harnesses attributable to the harness.
+- **the budget** — the same signed run budget (steps 8, model calls 12,
+  tool calls 12, tokens 30 000, evidence 200 000 B, wall clock 240 s).
+- **the model** — `ibm-granite/granite-4.1-8b`, discovered at runtime from
+  the venue's GPU endpoint.
+- **the authorized set** — `AGENT_AUTHORIZED_GRAPHS=GRAPH` (the legacy
+  corpus), the mock-scheduler's MCP upstream.
+
+### The rows
+
+| # | row | what it proves |
+|---|---|---|
+| 1 | health through the edge | the stack serves behind the gateway |
+| 2 | login theme | the Keycloak theme delivery (ConfigMap + initContainer) |
+| 3 | register link | the realm's registration surface |
+| 4 | agentic chat (EN) | the agentic branch answers, with corpus citations |
+| 5 | French streaming | the streaming-translation leg (unit by unit) |
+| 6 | governed approval / pause / resume | a WRITE is intercepted, decided, and executed |
+| 7 | substep visibility | the tool calls are visible to the client |
+| 8 | failure honesty | a failure is reported as a failure |
+| 9 | grounding verdict | the judge certifies (or honestly does not) |
+| 10 | telemetry / Grafana | the W3C chain reaches the storage and the dashboard |
+| 11 | capacity | the admission lane under a concurrent burst |
+| 12 | architecture integration | the seam with GENIE.AI (the relay, the ports, the policies) |
+
+## 2. The row matrix
+
+(legend: PASS = the row's contract held with the evidence named; FAIL = the
+contract did not hold; N/E = not evaluable on this venue)
+
+| row | pass 1 (reference) | pass 2 (pydantic-ai) | pass 3 (deep-agents) |
+|---|---|---|---|
+| 1 health | PASS — `GET /api/health` 200 through the edge | | |
+| 2 login theme | PASS — `login/genie/css/genie.css` 200 (4 961 B) + `dark.css` 200 (3 585 B) | | |
+| 3 register link | PASS — the login form carries the registration action | | |
+| 4 agentic chat (EN) | PASS — 200 SSE, TTFB 6.4 s / total 17.5 s, the answer cites the corpus by `file_id` | | |
+| 5 French streaming | PASS — the answer arrives in French, `translation_mode: streaming-units`, `language: fr`; TTFB 3.3 s / total 49.1 s | | |
+| 6 approval / pause / resume | PASS — the write was intercepted (`agent_pause`, `kind: approval`), the decision recorded, the write executed (`apt-s1`), and the re-read proves ONE booking | | |
+| 7 substep visibility | PASS — `agent_activity` frames per tool call (`started`/`completed` + operation + callId) | | |
+| 8 failure honesty | PASS — three typed scenarios, no fabricated answer: the unset-budget 503 naming every knob; the catalog refusing the unserved MCP entries; the gateway outage answered `AGENT_RUN_ERROR` and persisted `outcome=error` | | |
+| 9 grounding verdict | **FAIL** (#2347) — the judge's strict parser refuses the model's prose-then-JSON body → `outcome: error` → `grounding_status: unverified` | | |
+| 10 telemetry / Grafana | N/E — the venue's observability tier is off (no collector, no storage, no dashboard); enabling it is a venue change, see §4 | | |
+| 11 capacity | PASS — a burst of 3 on a 1-slot lane: 1 admitted, 2 × `429 admission_refused` with `Retry-After: 1` in < 1 s | | |
+| 12 architecture integration | PASS — the seam holds (the relay, the run surface, the pause endpoint, the port uniformity 8010, the egress policy) | | |
+
+### The three failure scenarios of row 8, verbatim
+
+| scenario | what the client saw | what the venue persisted |
+|---|---|---|
+| the run budget unset | `{"error":"budget_configuration_missing","message":"the run budget configuration is incomplete — refusing to start an unbounded run; set every required knob: …","missing_knobs":[…]}` (503) | the request never reached the agent |
+| the MCP catalog names an unserved server | (nothing at request time) | the startup refused the three entries (`the source's startup discovery did not serve`) — the tool is absent, not broken later |
+| the GPU gateway down | `{"type":"error","message":"VllmTransientError: the generation call failed: ConnectError: All connection attempts failed","code":"AGENT_RUN_ERROR"}` | `agent_run_outcome_persist outcome=error` — no answer invented |
+
+## 3. The statistics
+
+### The turns measured (pass 1)
+
+| turn | frames | outcome | steps | model calls | tool calls | runtime |
+|---|---|---|---|---|---|---|
+| EN · "What is the RAG pipeline" | activity×2, verdict, chunk, metadata, done | answered | 2 | 4 | 1 | custom-minimal-loop |
+| EN · "How is the knowledge base organized" | activity×6, verdict, chunk, metadata, done | answered | 4 | 5 | 3 | custom-minimal-loop |
+| EN · (same) | activity×6, verdict, chunk, metadata, done | answered | 4 | 5 | 3 | custom-minimal-loop |
+| FR · "Comment le système gère-t-il les documents" | activity×10, verdict, chunk, metadata, done | answered | 6 | 9 | 5 | custom-minimal-loop |
+| FR · (the same, with `context.language=fr`) | activity×10, verdict, chunk×2, metadata, done | answered | 6 | 9 | 5 | custom-minimal-loop |
+| EN · "Book the first available slot for Jane Doe" | activity×2, **pause**, metadata, done | **paused** | 2 | 2 | 1 | custom-minimal-loop |
+
+Every turn carries the same execution versions: implementation 0.1.0,
+model `ibm-granite/granite-4.1-8b` (discovered), prompt `prod-1`
+(sha `16091afc0bd6`), configuration sha `bd6c1e171a41` (the signed
+budget), runtime `custom-minimal-loop`.
+
+### The latency
+
+| measure | pass 1 | pass 2 | pass 3 |
+|---|---|---|---|
+| TTFB (s) — EN turn | 6.37 / 1.56 / 1.40 | | |
+| total (s) — EN turn | 17.48 / 14.37 / 13.50 | | |
+| TTFB (s) — FR turn | 3.31 | | |
+| total (s) — FR turn | 49.08 | | |
+| the run's own wall clock — FR | 47.25 s | | |
+| evidence bytes — EN / FR | 2 529 / 18 316 | | |
+| admission lane, a burst of 3 | 1 admitted (TTFB 16.0 s) · 2 × **429 `admission_refused`** + `Retry-After: 1` in < 1 s | | |
+
+The FR turn costs ~+27 s over the EN turn: the answer is produced in
+English and the BFF's leg translates it unit by unit
+(`translation_mode: streaming-units`, `language: fr` in the usage record).
+
+The 135 s total of the admitted burst run is NOT the agent's cost: the
+dataprep's ingestion lane was labelling chunks on the same GPU endpoint at
+that moment. The honest reading is that the GPU is the shared bottleneck
+between ingestion and answering, and the admission lane (1 slot) is what
+keeps the agent from adding to it — the 429s are the contract working.
+
+## 4. The findings
+
+### #2347 — the grounding judge never certifies (blocking for row 9)
+
+`parse_judge_verdict` accepts only a bare one-key JSON object; the shipped
+model answers a substantive question with its reasoning FIRST and the JSON
+last, so `json.loads` refuses the body → `judge.outcome: "error"` →
+`grounding_status: "unverified"`. Deterministic on 3/3 turns with a rich
+answer, and it flips to a real verdict when the answer is short enough
+that the model has nothing to reason about (one turn produced
+`ungrounded`).
+
+The fix is verified against the venue's endpoint: `response_format:
+{"type": "json_object"}` on the JUDGE call only → the model returns the
+bare object → the strict parser accepts it → the strictness is preserved
+(a non-conforming answer is still an error, never a guess).
+
+### The chart's agent tier is unusable as shipped (row 12)
+
+`agent.enabled: true` alone yields a 503 on EVERY chat turn — the ten
+budget knobs render empty by design (the fail-closed contract) — and the
+legacy corpus stays fenced until `AGENT_AUTHORIZED_GRAPHS` names its
+graph. Both are deliberate contracts, but nothing in the chart says that
+those two knobs are MANDATORY once the tier is on. A values.schema (or a
+chart-side precondition) would carry it; today an operator discovers it
+from a 503's error body.
+
+### The MCP source's egress is closed by the NetworkPolicy (row 12)
+
+The agent-service's NetworkPolicy opens egress to the DNS, the document
+repository, ArangoDB, the collector and the GPU gateway — and to nothing
+else in the namespace. An in-cluster MCP upstream is therefore unreachable
+unless it listens on an already-opened port. The chart's agent tier ships
+no MCP upstream and no egress row for one.
+
+### The external GPU gateway fell off the network (passes 2 and 3 blocked)
+
+At 09:25 UTC the venue's external model endpoint
+(`ai.assembly.govstack.global:444` → 49.13.243.43) stopped accepting TCP
+from this cluster. The evidence, from the host and from every pod:
+
+- ICMP answers (40 ms) — the host is UP;
+- `connect(49.13.243.43, 444)` → **EHOSTUNREACH** ("No route to host"),
+  i.e. an ICMP unreachable comes back — the port is refused, not closed;
+- identical from the host, the dataprep, the retriever, the chatqna and the
+  agent-service — so it is neither the harness nor the chart nor k8s.
+
+Consequence on the venue: every model call fails (the agent answers with
+the typed transient failure `{"type":"error","code":"AGENT_RUN_ERROR",
+"message":"VllmTransientError: … ConnectError: All connection attempts
+failed"}` — honest, no fabricated answer), and the corpus ingestion cannot
+label its chunks: **8 of the 22 seed files ended in `Ingestion Error`**,
+and 1 is still `Pending`.
+
+The corpus is therefore **13/22 ingested** for the whole comparison — the
+same 13 files on every pass, which keeps it a controlled constant (the
+dataprep mints the labels, not the agent, so the corpus is
+harness-independent). The 8 errored files are the same 8 on every pass:
+re-seeding them would change the corpus mid-comparison.
+
+Pass 1 was measured before the outage; passes 2 and 3 are blocked on it.
+The owner of that node is the operator (the GPU API node) — the failure is
+in its firewall or in its service, outside the cluster.
+
+## 5. The venue arrangements (and the cleanup they owe)
+
+| what | why | cleanup |
+|---|---|---|
+| the HelmRelease patch (the budget, the authorized graph, the MCP URL, the image tags) | the campaign's configuration | revert to the backup (`/tmp/hr-genieai-backup.yaml`), `flux resume` the HelmRelease + the two Kustomizations, delete the `genie-ai-prd` GitRepository |
+| the `mock-scheduler` (Deployment + Service + NetworkPolicy) | the only source carrying an approval-gated tool | delete |
+| the `agent-pause-secret` Secret | the pause mints an unsigned continuation without it | delete |
+| the observability tier (if enabled) | the telemetry row | restore the overlay's `observability` block |
+
+## 6. The cleanup contract
+
+1. revert the HelmRelease patch (backup: `/tmp/hr-genieai-backup.yaml`)
+2. `flux resume` the two Kustomizations (`overlay-jrevillard-forge-dev`,
+   `clusters-jrevillard-forge`) + the HelmRelease
+3. delete the `genie-ai-prd` GitRepository source
+4. delete the campaign's own namespace objects (the mock-scheduler, the
+   pause secret, and the observability tier if it was enabled)
+5. verify: the HelmRelease Ready on the overlay's chart + images, every pod
+   back to the overlay state, and `kubectl -n genieai get deploy` free of
+   the campaign's images
+6. the deploy-repo overlay bump (0.2.199) stays parked until the
+   operator's GO

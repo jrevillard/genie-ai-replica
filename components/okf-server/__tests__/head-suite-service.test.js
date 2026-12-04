@@ -30,6 +30,8 @@ jest.mock('../services/repository-service', () => ({
 jest.mock('../services/head-test-service', () => ({
   routingTest: jest.fn(),
   guardSuggestions: jest.fn(),
+  // #2333 WI-2 — the removal guardrail, mocked like its sibling
+  guardRemovals: jest.fn(),
   // #78665: runSuite prefetches the static per-row context through this
   // export — the run tests below assert on routingTest behavior, not the
   // sibling scan, so the default is an empty universe.
@@ -2611,6 +2613,33 @@ describe('suite generator — model-id provenance (!631 policy)', () => {
 // sharpening terms for SELF, and states when a dominant rival lies outside
 // the bound evaluation context's carrier.
 // ============================================================================
+// #2333 WI-2: hoisted to module scope — the #2303 describe kept these
+// local; the WI-2 legs describe shares them (one fixture vocabulary, not
+// two drifted copies).
+function stealRun(results, carrier) {
+  return {
+    _key: 'r9',
+    repo_id: 'me',
+    kind: 'run',
+    suite_key: 's1',
+    created_at: '2026-12-03T00:00:00.000Z',
+    payload: { results, carrier: carrier === undefined ? null : carrier, summary: { pass_rate: 0.4 } }
+  };
+}
+
+// The query router: the SELF run lookup (the pre-existing AQL) vs the
+// RIVAL latest-run lookup (the new marker comment).
+function routeQuery({ selfRun, rivalRuns = {} }) {
+  __mockDb.query.mockImplementation(async (aql, binds) => {
+    if (aql.includes('/* rival-latest-run */')) {
+      const doc = rivalRuns[binds && binds.rival];
+      return { all: async () => (doc ? [doc] : []) };
+    }
+    if (aql.includes('r.kind == "run"')) return { all: async () => (selfRun ? [selfRun] : []) };
+    return { all: async () => [] };
+  });
+}
+
 describe('#2303 — steal attribution, rival advice, sharpening, matrix ranking', () => {
   const RIVAL_FM = {
     topic: ['insurance-claims'],
@@ -2621,30 +2650,6 @@ describe('#2303 — steal attribution, rival advice, sharpening, matrix ranking'
     keyword: ['claims']
   };
   const SELF_FM = FM;
-
-  function stealRun(results, carrier) {
-    return {
-      _key: 'r9',
-      repo_id: 'me',
-      kind: 'run',
-      suite_key: 's1',
-      created_at: '2026-12-03T00:00:00.000Z',
-      payload: { results, carrier: carrier === undefined ? null : carrier, summary: { pass_rate: 0.4 } }
-    };
-  }
-
-  // The query router: the SELF run lookup (the pre-existing AQL) vs the
-  // RIVAL latest-run lookup (the new marker comment).
-  function routeQuery({ selfRun, rivalRuns = {} }) {
-    __mockDb.query.mockImplementation(async (aql, binds) => {
-      if (aql.includes('/* rival-latest-run */')) {
-        const doc = rivalRuns[binds && binds.rival];
-        return { all: async () => (doc ? [doc] : []) };
-      }
-      if (aql.includes('r.kind == "run"')) return { all: async () => (selfRun ? [selfRun] : []) };
-      return { all: async () => [] };
-    });
-  }
 
   beforeEach(() => {
     frontmatterService.readFrontmatterFromRepoDoc.mockImplementation((id) => (id === 'rival' ? RIVAL_FM : SELF_FM));
@@ -2769,6 +2774,11 @@ describe('#2303 — steal attribution, rival advice, sharpening, matrix ranking'
       .mockResolvedValueOnce(
         llmResponse({ tags: ['VAT Forms', 'Claims Processing'], notes: 'excludes the insurance subject' })
       )
+      // #2333 WI-2: the two new legs answer between the additions stub and
+      // the sharpening stub — a no-op removal set and a no-op scope keep
+      // this test's #2303 assertions untouched
+      .mockResolvedValueOnce(llmResponse({ removals: [], notes: '' }))
+      .mockResolvedValueOnce(llmResponse({ scope: '', notes: '' }))
       .mockResolvedValueOnce(
         llmResponse({ claim_tags: ['claims-processing'], head_terms: ['settlement workflow'], notes: '' })
       );
@@ -2782,7 +2792,7 @@ describe('#2303 — steal attribution, rival advice, sharpening, matrix ranking'
     );
     const out = await svc.explainSuiteFailures('me', 's1', {});
     // the rival leg: the prompt is written for THE RIVAL (its scope, the stolen queries)
-    expect(frontmatterService.vllmChatCompletions).toHaveBeenCalledTimes(2);
+    expect(frontmatterService.vllmChatCompletions).toHaveBeenCalledTimes(4); // additions + removals + scope + sharpening (#2333 WI-2)
     const [rivalMessages] = frontmatterService.vllmChatCompletions.mock.calls[0];
     expect(rivalMessages[0].content).toContain('insurance-claims');
     expect(rivalMessages[0].content).toContain('Rival');
@@ -2827,6 +2837,8 @@ describe('#2303 — steal attribution, rival advice, sharpening, matrix ranking'
     });
     frontmatterService.vllmChatCompletions
       .mockResolvedValueOnce(llmResponse({ tags: ['Claims Processing'], notes: '' }))
+      .mockResolvedValue(llmResponse({ removals: [], notes: '' }))
+      .mockResolvedValue(llmResponse({ scope: '', notes: '' }))
       .mockResolvedValue(llmResponse({ claim_tags: [], head_terms: [], notes: '' }));
     headTestService.guardSuggestions.mockImplementation((repoId) =>
       repoId === 'rival'
@@ -2866,6 +2878,8 @@ describe('#2303 — steal attribution, rival advice, sharpening, matrix ranking'
     });
     frontmatterService.vllmChatCompletions
       .mockResolvedValueOnce(llmResponse({ tags: ['VAT Forms'], notes: '' }))
+      .mockResolvedValue(llmResponse({ removals: [], notes: '' }))
+      .mockResolvedValue(llmResponse({ scope: '', notes: '' }))
       .mockResolvedValue(llmResponse({ claim_tags: ['near-rival-term', 'distinct-term'], head_terms: [], notes: '' }));
     headTestService.guardSuggestions.mockResolvedValue({
       accepted: ['near-rival-term', 'distinct-term'],
@@ -3859,5 +3873,134 @@ describe('#2332 fix round — run-poll redaction, drift producer, begin pre-flig
     const warnCalls = logger.warn.mock.calls.filter(([evt]) => evt === 'head-suite.explain.redaction_failed');
     expect(warnCalls.length).toBeGreaterThanOrEqual(1);
     expect(warnCalls[0][1]).toMatchObject({ by_repo: 'rival-locked' });
+  });
+});
+
+// ---------- #2333 WI-2 — the rival removal + scope legs ----------
+
+describe('#2333 WI-2 — the rival removal + scope legs', () => {
+  function removalRouteQuery() {
+    routeQuery({
+      selfRun: stealRun(
+        [
+          { query: 's1', kind: 'positive', head_claimed: false, winner: 'rival', winner_name: 'Rival' },
+          { query: 's2', kind: 'positive', head_claimed: false, winner: 'rival', winner_name: 'Rival' },
+          { query: 's3', kind: 'positive', head_claimed: false, winner: 'rival', winner_name: 'Rival' },
+          { query: 'ok1', kind: 'positive', head_claimed: true, under_test_wins_head: true }
+        ],
+        { repo_ids: ['me', 'rival'] }
+      ),
+      rivalRuns: {
+        rival: {
+          _key: 'rr1',
+          repo_id: 'rival',
+          kind: 'run',
+          payload: {
+            results: [
+              { query: 'rp1', kind: 'positive' },
+              { query: 'rp2', kind: 'positive' }
+            ]
+          }
+        }
+      }
+    });
+  }
+
+  beforeEach(() => {
+    // the rival fixture: a commentary repo whose scope echoes the primary
+    // family — one topic to drop (echo-tag), one out-of-family entity,
+    // nothing forbidden yet
+    frontmatterService.readFrontmatterFromRepoDoc.mockImplementation((id) =>
+      id === 'rival'
+        ? { topic: ['echo-tag'], entity: ['advertising'], forbidden: [], summary: 'Commentary on the primary texts.' }
+        : { topic: ['primary-texts'], entity: [], forbidden: [], summary: 'The primary texts.' }
+    );
+    frontmatterService.vllmChatCompletions.mockReset();
+    frontmatterService.teiEmbed.mockReset();
+    headTestService.guardSuggestions.mockReset();
+    headTestService.guardRemovals.mockReset();
+    repositoryService.getById.mockReset();
+  });
+
+  it('mints pair.removals + pair.scope additively — the additions contract untouched', async () => {
+    removalRouteQuery();
+    frontmatterService.vllmChatCompletions
+      .mockResolvedValueOnce(llmResponse({ tags: ['VAT Forms'], notes: 'excludes the insurance subject' }))
+      .mockResolvedValueOnce(
+        llmResponse({
+          removals: [{ field: 'topic', value: 'echo-tag' }],
+          notes: 'the echo tag advertises outside its family'
+        })
+      )
+      .mockResolvedValueOnce(llmResponse({ scope: 'primary texts', notes: 'the family is primary texts' }))
+      .mockResolvedValueOnce(llmResponse({ claim_tags: [], head_terms: [], notes: '' }));
+    headTestService.guardSuggestions.mockImplementation((repoId) =>
+      repoId === 'rival' ? { accepted: ['vat-forms'], rejected: [] } : { accepted: [], rejected: [] }
+    );
+    headTestService.guardRemovals.mockResolvedValue({
+      accepted: [{ field: 'topic', value: 'echo-tag' }],
+      rejected: [{ field: 'entity', value: 'advertising', reason: 'would degrade the rival own positive "rp1"' }]
+    });
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    // the additions contract holds exactly as #2303 shipped it
+    expect(out.pair_advice[0].proposed_tags).toEqual(['vat-forms']);
+    expect(out.pair_advice[0].source).toBe('llm');
+    // NEW: the removal leg, guarded against the rival's own positives
+    expect(headTestService.guardRemovals).toHaveBeenCalledWith('rival', [{ field: 'topic', value: 'echo-tag' }], {
+      positiveQueries: ['rp1', 'rp2']
+    });
+    expect(out.pair_advice[0].removals).toEqual({
+      proposed: [{ field: 'topic', value: 'echo-tag' }],
+      rejected: [{ field: 'entity', value: 'advertising', reason: 'would degrade the rival own positive "rp1"' }],
+      note: 'the echo tag advertises outside its family'
+    });
+    // NEW: the scope leg — proposed + mandatory rationale, no rejection
+    expect(out.pair_advice[0].scope).toEqual({
+      proposed: 'primary texts',
+      notes: 'the family is primary texts',
+      rejected_reason: null
+    });
+    // persisted for the audit trail
+    const explain = Object.values(__mockDb._stores.okf_head_test_runs).find((d) => d.kind === 'explain');
+    expect(explain.payload.pair_advice[0].removals.proposed).toEqual([{ field: 'topic', value: 'echo-tag' }]);
+    expect(explain.payload.pair_advice[0].scope.proposed).toBe('primary texts');
+  });
+
+  it('the scope leg refuses a proposal without the mandatory rationale and honors a pinned vocabulary', async () => {
+    removalRouteQuery();
+    process.env.OKF_SCOPE_VOCABULARY = 'primary texts, commentary';
+    try {
+      frontmatterService.vllmChatCompletions
+        .mockResolvedValueOnce(llmResponse({ tags: ['VAT Forms'], notes: '' }))
+        .mockResolvedValueOnce(llmResponse({ removals: [], notes: '' }))
+        .mockResolvedValueOnce(llmResponse({ scope: 'primary-texts', notes: '' }))
+        .mockResolvedValue(llmResponse({ claim_tags: [], head_terms: [], notes: '' }));
+      headTestService.guardSuggestions.mockReturnValue({ accepted: ['vat-forms'], rejected: [] });
+      headTestService.guardRemovals.mockResolvedValue({ accepted: [], rejected: [] });
+      const out = await svc.explainSuiteFailures('me', 's1', {});
+      const scope = out.pair_advice[0].scope;
+      expect(scope.proposed).toBeNull();
+      expect(scope.notes).toBe('');
+      expect(scope.rejected_reason).toContain('rationale');
+    } finally {
+      delete process.env.OKF_SCOPE_VOCABULARY;
+    }
+  });
+
+  it('a failing removal leg is fail-soft — the pair keeps its additions advice', async () => {
+    removalRouteQuery();
+    frontmatterService.vllmChatCompletions
+      .mockResolvedValueOnce(llmResponse({ tags: ['VAT Forms'], notes: '' }))
+      .mockResolvedValueOnce(llmResponse({ removals: [{ field: 'topic', value: 'echo-tag' }], notes: '' }))
+      .mockResolvedValueOnce(llmResponse({ scope: 'primary texts', notes: 'the family' }))
+      .mockResolvedValue(llmResponse({ claim_tags: [], head_terms: [], notes: '' }));
+    headTestService.guardSuggestions.mockReturnValue({ accepted: ['vat-forms'], rejected: [] });
+    headTestService.guardRemovals.mockRejectedValue(new Error('embed service down'));
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    expect(out.pair_advice[0].proposed_tags).toEqual(['vat-forms']);
+    expect(out.pair_advice[0].removals).toMatchObject({ proposed: [], rejected: [] });
+    expect(out.pair_advice[0].removals.note || '').toMatch(/unreachable|failed/i);
+    // the scope leg still ran — one leg's failure must not kill the next
+    expect(out.pair_advice[0].scope.proposed).toBe('primary texts');
   });
 });

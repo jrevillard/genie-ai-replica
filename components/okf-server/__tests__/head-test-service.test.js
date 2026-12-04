@@ -919,3 +919,119 @@ describe('#2061 phase 3 (E-7): the supersede — a claimed head skips the chunk 
     expect(queries.filter((q) => q.includes('_SOURCE')).length).toBeGreaterThan(0);
   });
 });
+
+// ---------- guardRemovals (#2333 WI-2) ----------
+
+describe('guardRemovals (#2333 WI-2 — a removal may not eat the rival own positives)', () => {
+  // Same axis layout as the guardSuggestions suite: 0 = topic axis,
+  // 1 = entity axis / the echo tag, 2 = the who entity, 5 = a clean
+  // positive query.
+  const GDIM = 6;
+
+  function removalSetup() {
+    const head = makeHead({ vector: unit(GDIM, 0), topic: unit(GDIM, 0) });
+    head.per_field.entity = unit(GDIM, 1);
+    head.dim = GDIM;
+    repositoryService.getById.mockResolvedValue({
+      _key: 'rival',
+      name: 'Rival',
+      head,
+      frontmatter: { topic: ['cancer-screening', 'echo-tag'], entity: ['who'], forbidden: ['vaccines'], summary: 'S' }
+    });
+  }
+
+  function embedMap(map) {
+    // the positives ride the module-internal embedQueryBatch, which
+    // prefixes the query instruction — match by suffix so one map
+    // serves both the raw tag values and the prefixed queries
+    frontmatterService.teiEmbed.mockImplementation(async (texts) =>
+      texts.map((t) => {
+        const k = Object.keys(map).find((key) => t === key || t.endsWith(key));
+        return k ? map[k] : null;
+      })
+    );
+  }
+
+  beforeEach(() => {
+    removalSetup();
+  });
+
+  it('a removal that leaves the rival positives intact is accepted — and never writes a head', async () => {
+    embedMap({
+      'cancer-screening': unit(GDIM, 0),
+      'echo-tag': unit(GDIM, 1),
+      who: unit(GDIM, 2),
+      'postnatal care guidance': unit(GDIM, 5)
+    });
+    const out = await svc.guardRemovals('rival', [{ field: 'topic', value: 'echo-tag' }], {
+      positiveQueries: ['postnatal care guidance']
+    });
+    expect(out.accepted).toEqual([{ field: 'topic', value: 'echo-tag' }]);
+    expect(out.rejected).toEqual([]);
+    // the simulation computes virtual heads arithmetically — it never
+    // persists one (buildVectorizedHead WRITES the head it builds)
+    expect(frontmatterService.buildVectorizedHead).not.toHaveBeenCalled();
+  });
+
+  it('a removal that degrades a rival positive beyond epsilon is rejected with the query named', async () => {
+    embedMap({
+      'cancer-screening': unit(GDIM, 0),
+      'echo-tag': unit(GDIM, 1),
+      who: unit(GDIM, 2),
+      'echo tag subject query': unit(GDIM, 1)
+    });
+    const out = await svc.guardRemovals('rival', [{ field: 'topic', value: 'echo-tag' }], {
+      positiveQueries: ['echo tag subject query']
+    });
+    expect(out.accepted).toEqual([]);
+    expect(out.rejected).toHaveLength(1);
+    expect(out.rejected[0].field).toBe('topic');
+    expect(out.rejected[0].value).toBe('echo-tag');
+    expect(out.rejected[0].reason).toContain('echo tag subject query');
+    expect(out.rejected[0].reason).toContain('degrade');
+  });
+
+  it('only topic/entity removals exist — the forbidden list is untouchable and unknown values rejected', async () => {
+    embedMap({
+      'cancer-screening': unit(GDIM, 0),
+      'echo-tag': unit(GDIM, 1),
+      who: unit(GDIM, 2),
+      'postnatal care guidance': unit(GDIM, 5)
+    });
+    const out = await svc.guardRemovals(
+      'rival',
+      [
+        { field: 'forbidden', value: 'vaccines' },
+        { field: 'topic', value: 'not-a-topic' },
+        { field: 'topic', value: 'cancer-screening' }
+      ],
+      { positiveQueries: ['postnatal care guidance'] }
+    );
+    // the clean removal passes; the two invalid proposals carry reasons
+    expect(out.accepted).toEqual([{ field: 'topic', value: 'cancer-screening' }]);
+    expect(out.rejected).toEqual([
+      { field: 'forbidden', value: 'vaccines', reason: expect.stringContaining('only topic/entity removals') },
+      {
+        field: 'topic',
+        value: 'not-a-topic',
+        reason: expect.stringContaining("not one of the repository's topic tags")
+      }
+    ]);
+  });
+
+  it('a missing embedding is rejected honestly (never silently accepted)', async () => {
+    embedMap({}); // teiEmbed resolves null for every text
+    const out = await svc.guardRemovals('rival', [{ field: 'topic', value: 'echo-tag' }], {
+      positiveQueries: ['postnatal care guidance']
+    });
+    expect(out.accepted).toEqual([]);
+    expect(out.rejected[0].reason).toContain('embedding failed');
+  });
+
+  it('an empty list short-circuits before any repo or TEI access', async () => {
+    const out = await svc.guardRemovals('rival', [], {});
+    expect(out).toEqual({ accepted: [], rejected: [] });
+    expect(repositoryService.getById).not.toHaveBeenCalled();
+    expect(frontmatterService.teiEmbed).not.toHaveBeenCalled();
+  });
+});

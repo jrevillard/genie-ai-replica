@@ -284,7 +284,7 @@ function fakeRes() {
     return res;
   });
   res.setHeader = jest.fn((k, v) => {
-    res.headers[k] = v;
+    res.headers[k.toLowerCase()] = v; // express stores headers case-insensitively
   });
   // #2190/#2191 — sendConditional stamps validators via res.set (the express
   // alias for setHeader); the mock must carry it or the hot routes throw.
@@ -479,15 +479,15 @@ describe('repository-controller — RAGAS handlers (call() surface)', () => {
 
   it('xlsx routes set attachment headers and send bytes', async () => {
     const a = await drive(controller.exportRagasSuiteXlsx);
-    expect(a.res.headers['Content-Type']).toContain('spreadsheetml');
-    expect(a.res.headers['Content-Disposition']).toContain('s.xlsx');
+    expect(a.res.headers['content-type']).toContain('spreadsheetml');
+    expect(a.res.headers['content-disposition']).toContain('s.xlsx');
     const b = await drive(controller.importRagasSuiteXlsx, { body: Buffer.from('zip') });
     expect(b.res.statusCode).toBe(201);
     expect(ragasSuiteService.importSuiteXlsx).toHaveBeenCalledWith('r1', expect.any(Buffer), expect.anything());
     const empty = await drive(controller.importRagasSuiteXlsx, { body: Buffer.alloc(0) });
     expect(empty.next).toHaveBeenCalledWith(expect.objectContaining({ code: 'VALIDATION_ERROR' }));
     const c = await drive(controller.exportRagasResultsXlsx, { body: {} });
-    expect(c.res.headers['Content-Disposition']).toContain('r.xlsx');
+    expect(c.res.headers['content-disposition']).toContain('r.xlsx');
   });
 });
 
@@ -893,8 +893,8 @@ describe('repository-controller — pii / lifecycle / export / autocorrect surfa
   it('exportRepoZip streams the bundle with attachment headers', async () => {
     const { res } = await drive(controller.exportRepoZip);
     expect(res.statusCode).toBe(200);
-    expect(res.headers['Content-Type']).toBe('application/zip');
-    expect(res.headers['Content-Disposition']).toContain('repo-v3.zip');
+    expect(res.headers['content-type']).toBe('application/zip');
+    expect(res.headers['content-disposition']).toContain('repo-v3.zip');
     expect(res.body).toEqual(Buffer.from('zip-bytes'));
   });
 
@@ -1932,8 +1932,8 @@ describe('#2322 — the suite xlsx controllers (both tabs)', () => {
     const { res, next } = await drive(controller.exportTestSuiteXlsx);
     expect(headSuiteService.exportSuiteXlsx).toHaveBeenCalledWith('r1', 'sk', expect.anything());
     expect(res.statusCode).toBe(200);
-    expect(res.headers['Content-Type']).toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    expect(res.headers['Content-Disposition']).toContain('suite-sk.xlsx');
+    expect(res.headers['content-type']).toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    expect(res.headers['content-disposition']).toContain('suite-sk.xlsx');
     expect(Buffer.from(res.body).equals(Buffer.from([1, 2]))).toBe(true);
     expect(next).not.toHaveBeenCalled();
   });
@@ -1957,8 +1957,8 @@ describe('#2322 — the suite xlsx controllers (both tabs)', () => {
     const a = await drive(controller.exportSuiteTemplate);
     expect(ragasSuiteService.exportSuiteTemplate).toHaveBeenCalledTimes(1);
     expect(a.res.statusCode).toBe(200);
-    expect(a.res.headers['Content-Type']).toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    expect(a.res.headers['Content-Disposition']).toContain('suite-template.xlsx');
+    expect(a.res.headers['content-type']).toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    expect(a.res.headers['content-disposition']).toContain('suite-template.xlsx');
     const b = await drive(controller.exportSuiteTemplate);
     expect(b.res.statusCode).toBe(200);
     expect(ragasSuiteService.exportSuiteTemplate).toHaveBeenCalledTimes(2);

@@ -26,6 +26,23 @@ const { RepoError } = repoService;
 
 const ACTOR = { sub: 'steward-1', name: 'Steward', source_ip: '127.0.0.1' };
 
+// the mock db does NOT execute FILTERed AQL — the family convention is
+// to program db.query with a store-filtering implementation per test.
+// ONE copy for both ledger describes (#2335 /simplify: the second copy's
+// sort had already drifted — the DESC branch was inert).
+function mockLedgerQuery() {
+  db.query.mockImplementation(async (aql, vars) => {
+    let out;
+    if (aql.includes('okf_repositories')) out = Object.values(db._stores.okf_repositories || {});
+    else out = Object.values(db._stores.okf_head_tuning_ledger || {});
+    if (aql.includes('@k')) out = out.filter((r) => r.repo_id === vars.k);
+    if (aql.includes('@since')) out = out.filter((r) => r.applied_at >= vars.since);
+    const desc = aql.includes('DESC');
+    out.sort((x, y) => (x.applied_at < y.applied_at ? -1 : x.applied_at > y.applied_at ? 1 : 0) * (desc ? -1 : 1));
+    return { all: async () => out };
+  });
+}
+
 function validCreateInput(overrides = {}) {
   return { name: 'Social Policy', domain: 'social', acl: { required_scopes: ['okf:t:social:admin'] }, ...overrides };
 }
@@ -1281,22 +1298,15 @@ describe('summary head sub-projection + explicit conditional GET (#2191 live rou
 // drive-by).
 
 describe('head-tuning ledger (#2335 WI-4a — the applied-edit ledger)', () => {
-  beforeEach(() => db._reset());
-
-  // the mock db does NOT execute FILTERed AQL — the family convention is
-  // to program db.query with a store-filtering implementation per test
-  function mockLedgerQuery() {
-    db.query.mockImplementation(async (aql, vars) => {
-      let out;
-      if (aql.includes('okf_repositories')) out = Object.values(db._stores.okf_repositories || {});
-      else out = Object.values(db._stores.okf_head_tuning_ledger || {});
-      if (aql.includes('@k')) out = out.filter((r) => r.repo_id === vars.k);
-      if (aql.includes('@since')) out = out.filter((r) => r.applied_at >= vars.since);
-      const desc = aql.includes('DESC');
-      out.sort((x, y) => (x.applied_at < y.applied_at ? -1 : 1) * (desc ? -1 : 1));
-      return { all: async () => out };
-    });
-  }
+  beforeEach(() => {
+    db._reset();
+    // luxon's DateTime.now() reads Date.now(): step the clock 50 ms per
+    // read so consecutive saves never share an applied_at — the mocked
+    // AQL sort is order-ambiguous on ties
+    let t = 1700000000000;
+    jest.spyOn(Date, 'now').mockImplementation(() => (t += 50));
+  });
+  afterEach(() => jest.restoreAllMocks());
 
   async function makeRepo() {
     const repo = await repoService.create(validCreateInput(), ACTOR);
@@ -1393,7 +1403,11 @@ describe('head-tuning ledger (#2335 WI-4a — the applied-edit ledger)', () => {
       ACTOR
     );
     const history = await repoService.frontmatterHistory(repo.repo_id);
-    const firstEntry = history.entries[history.entries.length - 1]; // oldest snapshot
+    // pick by CONTENT, not position: snapshots carry the shape field
+    const firstEntry = history.entries.find(
+      (e) => e.shape && JSON.stringify(e.shape.topic) === JSON.stringify(['screening'])
+    );
+    if (!firstEntry) throw new Error('the screening-only snapshot exists');
     await repoService.revertFrontmatter(repo.repo_id, firstEntry.saved_at, ACTOR);
     mockLedgerQuery();
     const { rows } = await repoService.headTuningLedger(repo.repo_id, {});
@@ -1538,19 +1552,6 @@ describe('head-tuning ledger (#2335 WI-4a — the applied-edit ledger)', () => {
 describe('head-tuning ledger (#2335 review round — the regressions)', () => {
   beforeEach(() => db._reset());
 
-  function mockLedgerQuery() {
-    db.query.mockImplementation(async (aql, vars) => {
-      let out;
-      if (aql.includes('okf_repositories')) out = Object.values(db._stores.okf_repositories || {});
-      else out = Object.values(db._stores.okf_head_tuning_ledger || {});
-      if (aql.includes('@k')) out = out.filter((r) => r.repo_id === vars.k);
-      if (aql.includes('@since')) out = out.filter((r) => r.applied_at >= vars.since);
-      const desc = aql.includes('DESC');
-      out.sort((x, y) => (x.applied_at < y.applied_at ? -1 : 1 * (desc ? -1 : 1)));
-      return { all: async () => out };
-    });
-  }
-
   test('the envelope rides the INGESTED repo: ledger_meta never trips the serving read-only gate', async () => {
     const repo = await repoService.create(validCreateInput(), ACTOR);
     await repoService.update(
@@ -1611,5 +1612,22 @@ describe('head-tuning ledger (#2335 review round — the regressions)', () => {
         expect.objectContaining({ fields: ['applied_at'] })
       ])
     );
+  });
+
+  test('a bare ledger_meta PATCH (no frontmatter) is a clean no-op — never phantom removes', async () => {
+    const repo = await repoService.create(validCreateInput(), ACTOR);
+    await repoService.update(
+      repo.repo_id,
+      { frontmatter: { topic: ['a'], scope: 'health', forbidden: ['x'], summary: 'S' } },
+      ACTOR
+    );
+    const before = Object.values(db._stores.okf_head_tuning_ledger || {}).length;
+    const out = await repoService.update(
+      repo.repo_id,
+      { ledger_meta: { run_key: 'r-ghost', rationale: 'ghost' } },
+      ACTOR
+    );
+    expect(out.frontmatter.topic).toEqual(['a']); // the doc untouched
+    expect(Object.values(db._stores.okf_head_tuning_ledger || {})).toHaveLength(before); // no rows minted
   });
 });

@@ -3909,6 +3909,7 @@ export default {
           title: 'Registre des modifications',
           tip: "Chaque modification de frontmatter appliquée est enregistrée avec sa preuve et sa justification. L'export TSV machine passe par l'endpoint du dépôt ; le retour arrière reste dans le panneau ci-dessus.",
           empty: 'Aucune modification de frontmatter enregistrée.',
+          loadError: "Impossible de charger le journal des modifications.",
           col: {
             when: 'Quand',
             field: 'Champ',

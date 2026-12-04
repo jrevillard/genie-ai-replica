@@ -1526,6 +1526,12 @@ it('1-8g-t: suite deletion requires the confirm dialog — cancel keeps, confirm
  * then rendered a confident empty state for a request that never ran.
  * ---------------------------------------------------------------------- */
 
+// #2335 /simplify: ONE flushes for the wave's describes (the extra
+// ticks are harmless — a longer settle, never a shorter one)
+async function flushes(w, n = 6) {
+  for (let i = 0; i < n; i++) await w.vm.$nextTick();
+}
+
 describe('#932: the labels-stale pill mirrors the edit-to-drain window', () => {
   it('shows the pill only when the repo republished after a prior drain and has not re-drained', async () => {
     const stale = { ...REPO, rag_ingestion: { status: 'completed', requested_at: '2026-11-05T00:00:00Z' } };
@@ -2681,10 +2687,6 @@ describe('#2335 WI-4a — the applied-edit ledger in the Lab', () => {
     }
   ];
 
-  async function flushes(w, n = 4) {
-    for (let i = 0; i < n; i++) await w.vm.$nextTick();
-  }
-
   it('the ledger renders below the Revert panel: who, field, change, run, rationale', async () => {
     dispatch.mockImplementation(async (action) => {
       if (action === 'okf/headLedger')
@@ -2753,10 +2755,6 @@ describe('#2335 WI-4a — the applied-edit ledger in the Lab', () => {
 });
 
 describe('#2335 WI-4a review round — the ledger load is honest', () => {
-  async function flushes(w, n = 6) {
-    for (let i = 0; i < n; i++) await w.vm.$nextTick();
-  }
-
   it('a failed ledger read surfaces the error — never a fabricated empty audit', async () => {
     dispatch.mockImplementation(async (action) => {
       if (action === 'okf/headLedger') return { ok: false, code: 'LEDGER_FAILED', message: 'ledger store down' };

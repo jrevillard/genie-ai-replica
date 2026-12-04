@@ -3891,6 +3891,7 @@ export default {
           title: 'Puka ea liphetoho',
           tip: "Phetoho e nng le e nng ea frontmatter e ngotsoa le bopaki le tlhaloso ea eona. Ts'ōmo ea TSV ea mochini o e-otla ka endpoint ea repo; ho khutlisa ho lula paneleng ea holimo.",
           empty: 'Ha ho na liphetoho tsa frontmatter tse rekotiloeng hangata.',
+          loadError: "Tafole ya diphetoho tse kgetswang ha e kgone ho jaroa.",
           col: {
             when: 'Neng',
             field: 'Sebaka',

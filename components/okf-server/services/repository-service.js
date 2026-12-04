@@ -1052,7 +1052,10 @@ async function update(repo_id, patch, actor) {
     // ledger rows by design — the ledger records APPLIED GUI EDITS, the
     // publish path is lifecycle territory; the exported TSV therefore
     // reproduces the GUI-edit history, not wholesale auto-suggested sets.
-    if (ledgerMeta !== null || Object.prototype.hasOwnProperty.call(setFields, 'frontmatter')) {
+    // runs ONLY on a real frontmatter write: a bare ledger_meta PATCH
+    // (no frontmatter) must be a clean no-op — running the diff with
+    // newFm undefined would mint phantom "remove" rows for every field
+    if (Object.prototype.hasOwnProperty.call(setFields, 'frontmatter')) {
       const rows = ledgerRowsFor(
         repo_id,
         existing.frontmatter,
@@ -1430,6 +1433,20 @@ function ledgerRowsFor(repo_id, oldFm, newFm, meta, appliedBy, appliedAt) {
     query: (meta && meta.query) || null
   };
   const rationale = (meta && meta.rationale) || 'editor-save';
+  // ONE row shape — the external TSV contract pins these ten fields; a
+  // future column lands here once, not in two near-identical literals
+  const row = (field, action, was, now) => ({
+    _key: nodeCrypto.randomUUID(),
+    repo_id,
+    field,
+    action,
+    was,
+    now,
+    evidence,
+    applied_by: appliedBy,
+    applied_at: appliedAt,
+    rationale
+  });
   for (const field of [...LEDGER_ARRAY_FIELDS, ...LEDGER_SCALAR_FIELDS]) {
     const was = oldFm ? oldFm[field] : undefined;
     const now = newFm ? newFm[field] : undefined;
@@ -1440,35 +1457,13 @@ function ledgerRowsFor(repo_id, oldFm, newFm, meta, appliedBy, appliedAt) {
       const lost = w.filter((x) => !n.includes(x));
       if (!gained.length && !lost.length) continue;
       const action = gained.length && lost.length ? 'reword' : gained.length ? 'add' : 'remove';
-      rows.push({
-        _key: nodeCrypto.randomUUID(),
-        repo_id,
-        field,
-        action,
-        was: w,
-        now: n,
-        evidence,
-        applied_by: appliedBy,
-        applied_at: appliedAt,
-        rationale
-      });
+      rows.push(row(field, action, w, n));
     } else {
       const w = was === undefined || was === null ? undefined : String(was);
       const n = now === undefined || now === null ? undefined : String(now);
       if (w === n) continue;
       const action = w === undefined ? 'add' : n === undefined ? 'remove' : 'reword';
-      rows.push({
-        _key: nodeCrypto.randomUUID(),
-        repo_id,
-        field,
-        action,
-        was: w === undefined ? null : w,
-        now: n === undefined ? null : n,
-        evidence,
-        applied_by: appliedBy,
-        applied_at: appliedAt,
-        rationale
-      });
+      rows.push(row(field, action, w === undefined ? null : w, n === undefined ? null : n));
     }
   }
   return rows;
@@ -1477,19 +1472,23 @@ function ledgerRowsFor(repo_id, oldFm, newFm, meta, appliedBy, appliedAt) {
 /** Per-repo ledger read: recent first, with the repo display name. */
 async function headTuningLedger(repo_id, _opts = {}) {
   const db = await getDb();
-  let existing;
-  try {
-    existing = await db.collection(COLLECTION).document(repo_id);
-  } catch (err) {
-    if (ARANGO_NOT_FOUND(err)) throw new RepoError('REPO_NOT_FOUND', 'Repository ' + repo_id + ' not found', 404);
-    throw err;
+  // #2335 /simplify: project the ONE scalar in the query (#2191 house
+  // rule) — the repo doc carries a ~162 KB head payload this read never
+  // needed; an unknown repo still answers REPO_NOT_FOUND (FIRST → null).
+  const named = await (
+    await db.query('FIRST(FOR d IN okf_repositories FILTER d._key == @k LIMIT 1 RETURN KEEP(d, "name"))', {
+      k: repo_id
+    })
+  ).all();
+  if (!named.length || named[0] === null) {
+    throw new RepoError('REPO_NOT_FOUND', 'Repository ' + repo_id + ' not found', 404);
   }
   const rows = await (
     await db.query('FOR r IN okf_head_tuning_ledger FILTER r.repo_id == @k SORT r.applied_at DESC RETURN r', {
       k: repo_id
     })
   ).all();
-  return { repo_id, repo_name: existing.name || null, rows };
+  return { repo_id, repo_name: named[0].name || null, rows };
 }
 
 /** Bulk cross-repo read (the ROUTE gates the caller — superadmin posture). */
@@ -1502,7 +1501,7 @@ async function headTuningLedgerSince(since, _opts = {}) {
   ).all();
   // the TSV contract names REPOS by their display name — one names read
   // rides the bulk export
-  const nameRows = await (await db.query('FOR r IN okf_repositories RETURN r', {})).all();
+  const nameRows = await (await db.query('FOR r IN okf_repositories RETURN KEEP(r, "repo_id", "name")', {})).all();
   const nameById = {};
   for (const r of nameRows) nameById[r.repo_id] = r.name || null;
   return { rows, nameById };
@@ -1525,7 +1524,7 @@ function headTuningLedgerTsv(rows, nameById = {}) {
   for (const r of rows) {
     lines.push(
       [
-        cell((nameById && nameById[r.repo_id]) || r.repo_name || r.repo_id),
+        cell((nameById && nameById[r.repo_id]) || r.repo_id),
         cell(r.field),
         cell(r.action),
         cell(r.was),

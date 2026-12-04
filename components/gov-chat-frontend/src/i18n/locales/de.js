@@ -3922,6 +3922,7 @@ export default {
           title: 'Änderungsprotokoll',
           tip: 'Jede angewendete Frontmatter-Änderung wird mit Beleg und Begründung aufgezeichnet. Der maschinenlesbare TSV-Export läuft über den Repo-Endpunkt; das Zurücksetzen bleibt im Panel oben.',
           empty: 'Noch keine Frontmatter-Änderungen aufgezeichnet.',
+          loadError: "Das Änderungsprotokoll konnte nicht geladen werden.",
           col: {
             when: 'Wann',
             field: 'Feld',

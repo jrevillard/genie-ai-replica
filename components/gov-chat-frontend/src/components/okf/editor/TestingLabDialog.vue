@@ -3174,24 +3174,30 @@ export default {
       // drop is not.
       this.error = '';
       this.historyLoading = true;
-      const res = await this.$store.dispatch('okf/frontmatterHistory', { repoId: this.repo.repo_id });
+      // #2335 WI-4a — the ledger rides the same load (a cheap idempotent
+      // read; a duplicate is harmless, a silent drop is not).
+      // #2335 /simplify: the two reads are INDEPENDENT — disjoint state
+      // slots, disjoint loading flags, neither claims the shared busy
+      // slot — so they overlap; each failure surfaces independently, the
+      // history's first. A failed ledger read must still surface — a
+      // silent drop would render a fabricated "no edits recorded" audit
+      // (the exact drop class the history load fixed before this).
+      const [res, led] = await Promise.all([
+        this.$store.dispatch('okf/frontmatterHistory', { repoId: this.repo.repo_id }),
+        this.$store.dispatch('okf/headLedger', { repoId: this.repo.repo_id })
+      ]);
       this.historyLoading = false;
-      if (!res.ok) {
-        this.error = res.message || this.translate('okf.testingLab.error.history', 'Could not load the save history');
+      this.ledgerLoading = false;
+      if (!res || !res.ok) {
+        this.error =
+          (res && res.message) || this.translate('okf.testingLab.error.history', 'Could not load the save history');
         return;
       }
       this.fmHistory = res.entries || [];
-      // #2335 WI-4a — the ledger rides the same load (a cheap idempotent
-      // read; a duplicate is harmless, a silent drop is not)
-      this.ledgerLoading = true;
-      const led = await this.$store.dispatch('okf/headLedger', { repoId: this.repo.repo_id });
-      this.ledgerLoading = false;
-      // a failed read must surface — a silent drop renders a fabricated
-      // "no edits recorded" audit (the exact drop class the history load
-      // fixed before this)
       if (!led || !led.ok) {
         this.error =
-          (led && led.message) || this.translate('okf.testingLab.error.history', 'Could not load the save history');
+          (led && led.message) ||
+          this.translate('okf.testingLab.suites.ledger.loadError', 'Could not load the applied-edit ledger');
         return;
       }
       this.ledgerRows = (led.result && led.result.rows) || [];

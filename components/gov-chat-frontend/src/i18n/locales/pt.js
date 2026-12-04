@@ -3892,6 +3892,7 @@ export default {
           title: 'Registo de edições',
           tip: 'Cada edição de frontmatter aplicada é registada com a sua evidência e justificação. A exportação TSV legível por máquina vai pelo endpoint do repositório; a reversão mantém-se no painel acima.',
           empty: 'Ainda não há edições de frontmatter registadas.',
+          loadError: "Não foi possível carregar o registo de alterações aplicadas.",
           col: {
             when: 'Quando',
             field: 'Campo',

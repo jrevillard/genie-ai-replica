@@ -143,6 +143,12 @@ const piiAckSchema = Joi.object({
   acknowledge: Joi.boolean().required()
 });
 
+// #2335 WI-4a: the bulk head-tuning ledger's `since` cursor — one
+// definition of "valid ISO" (the house Joi seam), not a controller regex.
+const sinceQuerySchema = Joi.object({
+  since: Joi.string().isoDate()
+});
+
 module.exports = {
   createSchema,
   updateSchema,
@@ -151,5 +157,6 @@ module.exports = {
   sourceSchema,
   lifecycleSchema,
   piiAckSchema,
+  sinceQuerySchema,
   TAG_LIMITS
 };

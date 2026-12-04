@@ -4,7 +4,8 @@
 #   run_rows.sh <pass-number>
 #
 # Rows: agentic chat (EN) · French streaming · governed approval/pause/resume ·
-# capacity burst · corpus census. Every artifact lands in /tmp/pass<N>-*.
+# capacity burst · corpus census. Artifacts land in ${PASS_OUTPUT_DIR:-/tmp}/pass<N>-*
+# — set PASS_OUTPUT_DIR when the comparison must outlive the host's /tmp.
 #
 # The probe credentials are extracted from the venue's own secrets HERE —
 # never inherited from the launching shell (that env dies with sessions and
@@ -18,52 +19,47 @@
 # report with a trailing fragment the JSON reader refuses.
 #
 # The rotation between harnesses is rotate_pass.sh (same directory): the
-# corpus is deliberately NOT re-seeded between passes — the labels are
-# minted by the dataprep, not by the agent, so the corpus stays a controlled
-# constant and the pass differences are attributable to the harness.
+# corpus is a controlled constant across passes (see this directory's README).
 set -uo pipefail
 
 PASS="${1:?usage: run_rows.sh <pass-number>}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SCRIPTS="$(dirname "$HERE")"
+NS="${VENUE_NAMESPACE:-genieai}"
 export KC_ADMIN_USER="${KC_ADMIN_USER:-admin}"
-export KC_ADMIN_PASS="${KC_ADMIN_PASS:-$(kubectl -n genieai get secret keycloak-admin-credentials -o jsonpath='{.data.password}' | base64 -d)}"
-export DEMO_ADMIN_PASS="${DEMO_ADMIN_PASS:-$(kubectl -n genieai get secret keycloak-convergence-credentials -o jsonpath='{.data.GENIE_ADMIN_PASSWORD}' | base64 -d)}"
+export KC_ADMIN_PASS="${KC_ADMIN_PASS:-$(kubectl -n "$NS" get secret keycloak-admin-credentials -o jsonpath='{.data.password}' | base64 -d)}"
+export DEMO_ADMIN_PASS="${DEMO_ADMIN_PASS:-$(kubectl -n "$NS" get secret keycloak-convergence-credentials -o jsonpath='{.data.GENIE_ADMIN_PASSWORD}' | base64 -d)}"
 if [ -z "$KC_ADMIN_PASS" ] || [ -z "$DEMO_ADMIN_PASS" ]; then
   echo "the probe credentials are missing from the cluster secrets" >&2; exit 4
 fi
-OUT="/tmp/pass${PASS}"
+OUT="${PASS_OUTPUT_DIR:-/tmp}/pass${PASS}"
 mkdir -p "$OUT"
 
+summarize_report() { # <report.json> — one summary line per probe report
+  python3 - "$1" <<'PY'
+import json, sys
+try:
+    d = json.load(open(sys.argv[1]))
+except Exception:
+    print("    FAILED (no report)"); raise SystemExit
+print("    status=%s ttfb=%ss total=%ss frames=%s" % (d["status"], d["time_to_first_byte_s"], d["total_s"], d["frames"]))
+print("    answer[:180]:", d["answer"][:180].replace("\n", " "))
+PY
+}
+
 echo "### pass $PASS — the harness actually live:"
-kubectl -n genieai exec deploy/genieai-genieai-umbrella-agentservice -- printenv AGENT_RUNTIME_ID 2>/dev/null | sed 's/^/    runtime=/'
-kubectl -n genieai get deploy genieai-genieai-umbrella-agentservice -o jsonpath='{.spec.template.spec.containers[0].image}' | sed 's/.*:/    image=/'
+kubectl -n "$NS" exec deploy/genieai-genieai-umbrella-agentservice -- printenv AGENT_RUNTIME_ID 2>/dev/null | sed 's/^/    runtime=/'
+kubectl -n "$NS" get deploy genieai-genieai-umbrella-agentservice -o jsonpath='{.spec.template.spec.containers[0].image}' | sed 's/.*:/    image=/'
 
 echo
 echo "### row 4 — agentic chat (EN)"
 python3 -Iu "$HERE/probe_agent_turn.py" "What is the RAG pipeline in this system?" "$OUT-probe-en" en > "$OUT-probe-en.log" 2>&1
-python3 - "$OUT-probe-en.json" <<'PY'
-import json, sys
-try:
-    d = json.load(open(sys.argv[1]))
-except Exception:
-    print("    FAILED (no report)"); raise SystemExit
-print("    status=%s ttfb=%ss total=%ss frames=%s" % (d["status"], d["time_to_first_byte_s"], d["total_s"], d["frames"]))
-print("    answer[:180]:", d["answer"][:180].replace("\n", " "))
-PY
+summarize_report "$OUT-probe-en.json"
 
 echo
 echo "### row 5 — French streaming"
 python3 -Iu "$HERE/probe_agent_turn.py" "Comment le systeme gere-t-il les documents ?" "$OUT-probe-fr" fr > "$OUT-probe-fr.log" 2>&1
-python3 - "$OUT-probe-fr.json" <<'PY'
-import json, sys
-try:
-    d = json.load(open(sys.argv[1]))
-except Exception:
-    print("    FAILED (no report)"); raise SystemExit
-print("    status=%s ttfb=%ss total=%ss frames=%s" % (d["status"], d["time_to_first_byte_s"], d["total_s"], d["frames"]))
-print("    answer[:180]:", d["answer"][:180].replace("\n", " "))
-PY
+summarize_report "$OUT-probe-fr.json"
 
 echo
 echo "### row 6 — governed approval / pause / resume"
@@ -93,12 +89,13 @@ PY
 
 echo
 echo "### the corpus census"
-cd "$SCRIPTS/../deploy/demo-seed" && python3 -I -c "
+python3 -I - "$SCRIPTS/../deploy/demo-seed/genie-demo-seed.py" <<'PY'
 import importlib.util
+import sys
 from collections import Counter
-spec = importlib.util.spec_from_file_location('seed','genie-demo-seed.py')
+spec = importlib.util.spec_from_file_location('seed', sys.argv[1])
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 rows = m.files_via_arango()
 c = Counter((r.get('dataprep') or {}).get('status') for r in rows)
 print('   ', dict(c))
-" 2>&1 | tail -2
+PY

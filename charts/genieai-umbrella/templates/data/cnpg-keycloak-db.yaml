@@ -35,7 +35,7 @@ spec:
   primaryUpdateMethod: switchover
   # Hardcoded to ghcr.io/cloudnative-pg/postgresql:16 — never prefixed
   # by the top-level imageRegistry. The GitLab registry mirror at
-  # registry.opensource.unicc.org/un/itu/genie-ai does not carry
+  # registry.gitlab.com/international-telecommunications-union/genie-ai does not carry
   # cloudnative-pg/postgresql, so the conditional prefix
   # (`<imageRegistry>/cloudnative-pg/postgresql:16`) was producing
   # `manifest unknown` on every fresh install. Operators air-gapping

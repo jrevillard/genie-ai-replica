@@ -65,10 +65,11 @@ metadata:
     genieai.io/data-tier: arangodb
 spec:
   mode: Single
-  # Hardcoded `library/arangodb:3.12.14` (no registry prefix) — the
-  # mirror at registry.opensource.unicc.org does not carry this image
-  # (`docker manifest inspect <mirror>/library/arangodb:3.12.14`
-  # returns "no such manifest"). Same pattern as the CNPG template's
+  # Hardcoded `library/arangodb:3.12.14` (no registry prefix) — neither
+  # registry mirror carries this image (the legacy UNICC mirror nor the
+  # registry.gitlab.com/international-telecommunications-union/genie-ai
+  # one: `docker manifest inspect <mirror>/library/arangodb:3.12.14`
+  # returns "no such manifest" on both). Same pattern as the CNPG template's
   # hardcoded `ghcr.io/cloudnative-pg/postgresql:16`. The upstream
   # docker.io path is reachable; we don't pretend the mirror covers
   # the data tier. The Docker Official Image (`library/`) is the

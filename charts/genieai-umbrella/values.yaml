@@ -215,7 +215,7 @@ observability:
 # every subchart consumes (gateway-helm rewrites its images through it),
 # and this registry only mirrors GENIE.AI images — subchart images
 # (Envoy Gateway) must keep their upstream registry.
-imageRegistry: "registry.opensource.unicc.org/un/itu/genie-ai"
+imageRegistry: "registry.gitlab.com/international-telecommunications-union/genie-ai"
 # The VERSION tag every GENIE.AI image this chart installs carries (a
 # release tag vX.Y.Z, or a branch tag like main). ONE line to bump the
 # whole stack.

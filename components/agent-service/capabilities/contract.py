@@ -563,7 +563,7 @@ async def run_within_deadline(work: Callable[[], Awaitable[_T]], budget: Operati
     The DEADLINE is this function's whole job: the budget's ``timeout_ms``,
     applied as ``asyncio.timeout``. The executor and the memory adapter run
     their leg through here, so the derivation of the deadline cannot drift
-    between them. — and neither does
+    between them — and neither does
     the search capability, which rides this same owner (#2327); only its
     TransientError carrier stays at the call, because a breach there is a
     transient failure, not a soft skip.

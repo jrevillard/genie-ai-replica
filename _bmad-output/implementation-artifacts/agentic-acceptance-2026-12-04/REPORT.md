@@ -207,16 +207,34 @@ tier away, missing.
 
 **The fix**: the logs tier's default carries the same
 `fs.disableMmap: "true"` (the venue proved it: with the knob set,
-VictoriaLogs came up).
+VictoriaLogs came up). Shipped in chart `0.2.200`, branch
+`fix/chart-observability-extraargs`.
 
 ### The same template renders `extraArgs` TWICE, in the same mapping
 
-`charts/genieai-umbrella/templates/observability/vlsingle.yaml` renders
-the `extraArgs` key twice — once quoted (lines 55-60) and once unquoted
-(lines 62-70) — **inside the same YAML mapping**. Kubernetes' YAML→JSON
-conversion silently keeps the last occurrence, so it works, but the first
-block is dead code and the duplicate key is a defect a strict YAML linter
-would flag (and a reader has to resolve by hand).
+`charts/genieai-umbrella/templates/observability/vlsingle.yaml` rendered
+the `extraArgs` key twice — once from a quoted-keys block, once from an
+unquoted-keys block — **inside the same YAML mapping**.
+
+This is **not** cosmetic dead code. Helm's post-render unmarshal is
+strict, and a duplicate mapping key fails the INSTALL ("mapping key
+"extraArgs" already defined at line 27"). Kubernetes' own YAML→JSON
+conversion keeps the last occurrence and works, but the installer never
+reaches it.
+
+The defect was invisible in every render: with the shipped default
+(`extraArgs: {}`), both blocks are guarded by `with` and neither renders,
+so the rendered manifest carried no duplicate key — and the pipeline's
+strict-YAML gate (which DOES refuse a duplicate key) had nothing to
+refuse. The duplicate only exists once an operator sets the knob, which
+is exactly what a venue whose filesystem cannot back the mmap must do.
+
+**The fix** (chart `0.2.200`, branch `fix/chart-observability-extraargs`):
+the template renders `extraArgs` once, and the logs tier's default carries
+the same `fs.disableMmap: "true"` the traces tier carries. The default
+also closes the gate's blind spot — with the knob populated by default,
+the existing gate now fails on the pre-fix template and passes on the
+fixed one (proven on the base, full, prod and in-cluster renders).
 
 ### A crashlooping CR blocks every later upgrade (a venue-level deadlock)
 

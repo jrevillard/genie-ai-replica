@@ -5489,34 +5489,11 @@ chart:lint:
   interruptible: true
   before_script:
     - apk add --no-cache curl bash tar python3 py3-yaml
-    - |
-      cat > /tmp/strict-yaml.py <<'PY'
-      # Helm's rendered output can concatenate documents (a stray `{{- if }}`
-      # trims the newline before a `---`) or emit duplicate mapping keys;
-      # both are invalid Kubernetes YAML and both pass Helm's own parser and
-      # a default YAML load. This checks both, for every render the job made.
-      import re
-      import sys
-      import yaml
-
-      class Strict(yaml.SafeLoader):
-          pass
-
-      def no_dup(loader, node, deep=False):
-          keys = set()
-          for key_node, _ in node.value:
-              key = loader.construct_object(key_node, deep=deep)
-              if key in keys:
-                  raise ValueError("duplicate key %r at line %s" % (key, key_node.start_mark.line + 1))
-              keys.add(key)
-          return yaml.SafeLoader.construct_mapping(loader, node, deep)
-
-      Strict.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, no_dup)
-
-      for path in sys.argv[1:]:
-          docs = [d for d in yaml.load_all(open(path), Loader=Strict) if d]
-          print("%s: %d documents, strict parse OK" % (path, len(docs)))
-      PY
+    # python3 + py3-yaml run scripts/ci/strict-yaml.py, the strict-parse
+    # gate the script steps below invoke over every render this job made
+    # (helm's parser and a default YAML load keep the LAST copy of a
+    # duplicate mapping key silently; the installer's manifest decode
+    # refuses the document).
     - |
       cat > /tmp/cluster-scope-check.py <<'PY'
       # Cluster-scoped resources are the only thing that can make two
@@ -5716,6 +5693,21 @@ chart:lint:
       --set opea.gpu.mode=in-cluster
       --set opea.models.llm.modelId=ibm-granite/granite-3.3-2b-instruct
       > /tmp/rendered-incluster-granite3.yaml
+    # OKF + in-cluster: the ONLY combination where two sections of
+    # networkpolicies.yaml meet across a document separator — the
+    # translation ingress (an in-cluster-only block) ends right before
+    # the OKF tier's first `---`. A `-}}` that trims one newline too
+    # many anywhere in that chain glues `port: 9031` onto the
+    # separator; helm keeps parsing (last document wins), the strict
+    # parse below refuses it, and the vllm-translation-model
+    # NetworkPolicy silently vanishes from a lenient read. No other
+    # gated render turns OKF on beside an in-cluster GPU.
+    - >-
+      helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
+      --set opea.enabled=true
+      --set opea.gpu.mode=in-cluster
+      --set okf.enabled=true
+      > /tmp/rendered-okf-incluster.yaml
     - python3 -c "import yaml; docs=list(yaml.safe_load_all(open('/tmp/rendered-incluster.yaml'))); d=next((x for x in docs if x and x.get('kind')=='Deployment' and x['metadata']['name']=='vllm'), None); assert d is not None, 'vllm Deployment missing from /tmp/rendered-incluster.yaml'; a=d['spec']['template']['spec']['containers'][0]['args']; assert '--tool-call-parser' in a and a[a.index('--tool-call-parser')+1]=='granite4' and '--enable-auto-tool-choice' in a, 'unexpected vllm args in /tmp/rendered-incluster.yaml ' + str(a)"
     - python3 -c "import yaml; docs=list(yaml.safe_load_all(open('/tmp/rendered-incluster-override.yaml'))); d=next((x for x in docs if x and x.get('kind')=='Deployment' and x['metadata']['name']=='vllm'), None); assert d is not None, 'vllm Deployment missing from /tmp/rendered-incluster-override.yaml'; a=d['spec']['template']['spec']['containers'][0]['args']; assert '--tool-call-parser' in a and a[a.index('--tool-call-parser')+1]=='hermes' and '--enable-auto-tool-choice' in a, 'unexpected vllm args in /tmp/rendered-incluster-override.yaml ' + str(a)"
     - python3 -c "import yaml; docs=list(yaml.safe_load_all(open('/tmp/rendered-incluster-granite3.yaml'))); d=next((x for x in docs if x and x.get('kind')=='Deployment' and x['metadata']['name']=='vllm'), None); assert d is not None, 'vllm Deployment missing from /tmp/rendered-incluster-granite3.yaml'; a=d['spec']['template']['spec']['containers'][0]['args']; assert '--tool-call-parser' not in a and '--enable-auto-tool-choice' not in a, 'unexpected tool-call flags in /tmp/rendered-incluster-granite3.yaml ' + str(a)"
@@ -5769,13 +5761,13 @@ chart:lint:
       curl -fsSL
       https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz
       | tar -xz -C /usr/local/bin kubeconform
-    - kubeconform -summary -ignore-missing-schemas -kubernetes-version 1.33.0 /tmp/rendered.yaml /tmp/rendered-full.yaml /tmp/rendered-prod.yaml /tmp/rendered-incluster.yaml /tmp/rendered-incluster-override.yaml /tmp/rendered-incluster-granite3.yaml
+    - kubeconform -summary -ignore-missing-schemas -kubernetes-version 1.33.0 /tmp/rendered.yaml /tmp/rendered-full.yaml /tmp/rendered-prod.yaml /tmp/rendered-incluster.yaml /tmp/rendered-incluster-override.yaml /tmp/rendered-incluster-granite3.yaml /tmp/rendered-okf-incluster.yaml
     # values.yaml goes through the same duplicate-key check as the renders:
     # Helm resolves a repeated key last-wins BEFORE anything downstream sees
     # it, so a `services.<svc>.env` declared twice renders identically whether
     # one copy or two are present — and an operator editing the copy Helm
     # ignores gets no error anywhere.
-    - python3 /tmp/strict-yaml.py charts/genieai-umbrella/values.yaml /tmp/rendered.yaml /tmp/rendered-full.yaml /tmp/rendered-prod.yaml /tmp/rendered-incluster.yaml /tmp/rendered-incluster-override.yaml /tmp/rendered-incluster-granite3.yaml
+    - python3 scripts/ci/strict-yaml.py charts/genieai-umbrella/values.yaml /tmp/rendered.yaml /tmp/rendered-full.yaml /tmp/rendered-prod.yaml /tmp/rendered-incluster.yaml /tmp/rendered-incluster-override.yaml /tmp/rendered-incluster-granite3.yaml /tmp/rendered-okf-incluster.yaml
     # NetworkPolicy cross-check: the chart renders an ingress and an egress
     # side for every component, in different templates, edited
     # independently. A flow declared on one side and absent from the other
@@ -5924,6 +5916,11 @@ chart:contract:
       --set agent.enabled=true
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       > /tmp/rendered.yaml
+    # Same strict parse the lint job runs: this render is this job's own
+    # surface (agent on, OPEA and observability tiers off), and the steps
+    # below read it with safe_load_all, which keeps the LAST copy of a
+    # duplicate key silently.
+    - python3 scripts/ci/strict-yaml.py /tmp/rendered.yaml
     # Extract the gateway OpenTelemetryCollector's inline config map and
     # swap the in-cluster VL endpoint for the smoke's container placeholder.
     - |

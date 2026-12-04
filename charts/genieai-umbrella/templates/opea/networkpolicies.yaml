@@ -831,7 +831,7 @@ was written to allow.
 
 */ -}}
 {{- if eq true (index (.Values.okf | default dict) "enabled") }}
-{{- $ingress := .Values.ingress | default dict -}}
+{{- $ingress := .Values.ingress | default dict }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

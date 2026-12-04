@@ -275,3 +275,10 @@ components/agent-service/measurement/results/s05_pipeline_comparison_2*.json
 
 # The BMAD session scratch (the party-mode memlog) — local, never versioned
 _bmad/output/
+
+# The demo seed's RUN OUTPUTS (written next to the script): the live config
+# fetched from the frontend pod and the config the seed renders from it.
+# Both are per-venue artifacts — committing them would freeze one
+# deployment's configuration into the repo.
+deploy/demo-seed/live-config.json
+deploy/demo-seed/genie-ai-config.json

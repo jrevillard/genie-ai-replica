@@ -186,6 +186,29 @@ Pass 1 was measured before the outage; passes 2 and 3 are blocked on it.
 The owner of that node is the operator (the GPU API node) — the failure is
 in its firewall or in its service, outside the cluster.
 
+### The logs tier lacks the mmap remedy the traces tier carries (chart defect)
+
+Enabling the observability tier on this venue crashed VictoriaLogs in a
+restart loop with the failure the chart's own values.yaml documents for the
+TRACES tier:
+
+    FATAL: cannot mmap "/victoria-logs-data/partitions/20261204/indexdb/…/index.bin":
+    cannot mmap file with size 4096 bytes; already memory mapped files: 0:
+    no such device; try increasing /proc/sys/vm/max_map_count or passing
+    -fs.disableMmap command-line flag to the application
+
+`observability.traces.extraArgs` defaults to `fs.disableMmap: "true"`
+(the values.yaml records the failure as live-verified on a venue where
+BOTH tmpfs and disk storage failed to mmap) — but
+`observability.logs.extraArgs` defaults to `{}`. On a venue whose
+filesystem cannot back the mmap, the logs tier crashloops with exactly
+the failure the traces tier was hardened against: the same remedy, one
+tier away, missing.
+
+**The fix**: the logs tier's default carries the same
+`fs.disableMmap: "true"` (the venue proved it: with the knob set,
+VictoriaLogs came up).
+
 ## 5. The venue arrangements (and the cleanup they owe)
 
 | what | why | cleanup |

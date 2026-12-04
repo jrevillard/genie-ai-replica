@@ -117,6 +117,22 @@ jest.mock('../services/head-suite-service', () => ({
   getRunSuite: jest.fn().mockResolvedValue({ status: 'done' }),
   beginExplainFailures: jest.fn().mockResolvedValue({ run_key: 'rk', done: Promise.resolve() }),
   getExplainFailures: jest.fn().mockResolvedValue({ status: 'done' }),
+  // #2334 WI-3 — the standalone forbidden-collision repo card.
+  forbiddenCollisionCards: jest.fn().mockResolvedValue({
+    repo_id: 'r1',
+    run_key: 'rk',
+    run_created_at: 'T',
+    cards: [],
+    forbidden_count: 0
+  }),
+  // #2332 WI-1 — the steal matrix.
+  stealMatrix: jest.fn().mockResolvedValue({
+    repo_id: 'r1',
+    run_key: 'rk',
+    rows: [],
+    total_stolen: 0,
+    carrier_size: null
+  }),
   listRuns: jest.fn().mockResolvedValue([]),
   beginRecommendTagSet: jest.fn().mockResolvedValue({ job_key: 'jk' }),
   getRecommendJob: jest.fn().mockResolvedValue({ status: 'done' }),
@@ -338,10 +354,10 @@ describe('repository-controller — head/Lab handlers (call() surface)', () => {
     expect(headSuiteService.beginExplainFailures).toHaveBeenCalledWith('r1', 'sk', expect.anything());
     const r3 = await drive(controller.getExplainFailures);
     expect(r3.res.statusCode).toBe(200);
-    expect(headSuiteService.getExplainFailures).toHaveBeenCalledWith('r1', 'sk', 'rk');
+    expect(headSuiteService.getExplainFailures).toHaveBeenCalledWith('r1', 'sk', 'rk', expect.anything());
     const r4 = await drive(controller.listTestSuiteRuns, { query: { kind: 'run', limit: '5' } });
     expect(r4.res.body).toEqual({ runs: [] });
-    expect(headSuiteService.listRuns).toHaveBeenCalledWith('r1', { kind: 'run', limit: '5' });
+    expect(headSuiteService.listRuns).toHaveBeenCalledWith('r1', { kind: 'run', limit: '5' }, expect.anything());
   });
 
   it('recommendTagSet → 202 running; recommendJob reads the job', async () => {
@@ -349,7 +365,7 @@ describe('repository-controller — head/Lab handlers (call() surface)', () => {
     expect(res.statusCode).toBe(202);
     expect(res.body).toEqual({ repo_id: 'r1', job_key: 'jk', status: 'running' });
     await drive(controller.recommendJob);
-    expect(headSuiteService.getRecommendJob).toHaveBeenCalledWith('r1', 'jk');
+    expect(headSuiteService.getRecommendJob).toHaveBeenCalledWith('r1', 'jk', expect.anything());
   });
 
   it('frontmatterHistory reads; revertFrontmatter validates saved_at before anything else', async () => {
@@ -1945,5 +1961,59 @@ describe('#2322 — the suite xlsx controllers (both tabs)', () => {
     expect(idx('/:repo_id/routing-testsuite/template')).toBeLessThan(idx('/:repo_id/routing-testsuite/:suite_key'));
     expect(idx('/:repo_id/ragas-testsuite/template')).toBeGreaterThan(-1);
     expect(idx('/:repo_id/ragas-testsuite/template')).toBeLessThan(idx('/:repo_id/ragas-testsuite/:suite_key'));
+  });
+});
+
+describe('#2334 WI-3 — the forbidden-collision card endpoint', () => {
+  it('routingForbiddenCollisions passes runKey + authz opts through, 200 with the card payload', async () => {
+    headSuiteService.forbiddenCollisionCards.mockResolvedValue({
+      repo_id: 'r1',
+      run_key: 'rk',
+      run_created_at: 'T',
+      cards: [],
+      forbidden_count: 2
+    });
+    const { res, next } = await drive(controller.routingForbiddenCollisions, { query: { run_key: 'rk' } });
+    expect(headSuiteService.forbiddenCollisionCards).toHaveBeenCalledWith(
+      'r1',
+      expect.objectContaining({ runKey: 'rk' })
+    );
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toMatchObject({ repo_id: 'r1', run_key: 'rk', cards: [] });
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('route pin: the card route is a repo-level READ-scoped literal', () => {
+    const router = require('../routes/repos-routes');
+    const layer = router.stack.find((l) => l.route && l.route.path === '/:repo_id/routing-forbidden-collisions');
+    expect(layer).toBeTruthy();
+    expect(layer.route.methods.get).toBe(true);
+    // the scope middleware is part of the chain; the handler is last
+    expect(layer.route.stack.length).toBe(2);
+  });
+});
+
+describe('#2332 WI-1 — the steal-matrix endpoint', () => {
+  it('stealMatrix passes runKey + authz opts through, 200 with the matrix payload', async () => {
+    headSuiteService.stealMatrix.mockResolvedValue({
+      repo_id: 'r1',
+      run_key: 'rk',
+      rows: [],
+      total_stolen: 0,
+      carrier_size: null
+    });
+    const { res, next } = await drive(controller.stealMatrix, { query: { run_key: 'rk' } });
+    expect(headSuiteService.stealMatrix).toHaveBeenCalledWith('r1', expect.objectContaining({ runKey: 'rk' }));
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toMatchObject({ repo_id: 'r1', total_stolen: 0 });
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('route pin: the steal-matrix route is a repo-level READ-scoped literal', () => {
+    const router = require('../routes/repos-routes');
+    const layer = router.stack.find((l) => l.route && l.route.path === '/:repo_id/routing-steal-matrix');
+    expect(layer).toBeTruthy();
+    expect(layer.route.methods.get).toBe(true);
+    expect(layer.route.stack.length).toBe(2);
   });
 });

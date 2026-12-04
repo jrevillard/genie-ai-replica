@@ -2523,7 +2523,9 @@ const recommendTagSet = call(
  * The async advisor's poll: {status:'running'} | {status:'failed', error}
  * | the finished advice in `payload`.
  */
-const recommendJob = call((req) => headSuiteService.getRecommendJob(req.params.repo_id, req.params.job_key));
+const recommendJob = call((req) =>
+  headSuiteService.getRecommendJob(req.params.repo_id, req.params.job_key, readOpts(req))
+);
 /**
  * Story 1-8d — GET /api/okf/repos/:repo_id/frontmatter/history.
  * Bounded save history for the Lab's Revert-tags panel (read scope).
@@ -2746,7 +2748,7 @@ const explainTestSuiteFailures = call(
  * listing and the load-one-run path).
  */
 const getExplainFailures = call((req) =>
-  headSuiteService.getExplainFailures(req.params.repo_id, req.params.suite_key, req.params.run_key)
+  headSuiteService.getExplainFailures(req.params.repo_id, req.params.suite_key, req.params.run_key, readOpts(req))
 );
 /**
  * Story 1-8 MR-B — GET /repos/:repo_id/routing-testsuite/runs?limit&kind.
@@ -2755,8 +2757,39 @@ const getExplainFailures = call((req) =>
  * Read scope.
  */
 const listTestSuiteRuns = call(async (req) => ({
-  runs: await headSuiteService.listRuns(req.params.repo_id, req.query || {})
+  runs: await headSuiteService.listRuns(req.params.repo_id, req.query || {}, readOpts(req))
 }));
+/**
+ * #2332 WI-1 — GET /repos/:repo_id/routing-steal-matrix?run_key=.
+ * The carrier-wide worklist: one run's lost positives aggregated by
+ * winner — rival identity + counts + the victim's own stolen queries +
+ * the measured minimum margin + the carrier state (the out-of-carrier
+ * rows carry the fix-access note). Read scope. NO rival content is
+ * bundled here — the drawer fetches the rival's frontmatter through the
+ * rival's own read-scoped path (baseline for-the-record #1).
+ */
+const stealMatrix = call((req) =>
+  headSuiteService.stealMatrix(req.params.repo_id, {
+    runKey: (req.query && req.query.run_key) || undefined,
+    ...readOpts(req)
+  })
+);
+/**
+ * #2334 WI-3 — GET /repos/:repo_id/routing-forbidden-collisions?run_key=.
+ * The standalone forbidden-collision repo card: token/lemma overlap
+ * between the repo's own forbidden tags and its queries, with the run's
+ * MEASURED forbidden_cosine as evidence. Read scope (the same run data
+ * GET .../runs/:run_key already serves, minus the suite address). No run
+ * answers 200 with cards: [] + a note — nothing measured is not the claim
+ * "no collisions"; a named run_key from another repo is the family's
+ * anti-enumeration 404.
+ */
+const routingForbiddenCollisions = call((req) =>
+  headSuiteService.forbiddenCollisionCards(req.params.repo_id, {
+    runKey: (req.query && req.query.run_key) || undefined,
+    ...readOpts(req)
+  })
+);
 // ---------- Story 8-6 — RAGAS benchmark suites (ADR-okf-043) --------------
 // Thin wrappers over ragas-suite-service, mirroring the head-suite shapes:
 // 202+poll for the three async jobs (generate / run / explain), 200 JSON
@@ -2984,6 +3017,8 @@ module.exports = {
   explainTestSuiteFailures,
   getExplainFailures,
   listTestSuiteRuns,
+  routingForbiddenCollisions,
+  stealMatrix,
   generateRagasSuite,
   getRagasSuite,
   cancelRagasSuiteGeneration,

@@ -3632,6 +3632,7 @@ export default {
         test: 'Test',
         suites: 'Suites & analytics',
         ragas: 'Tolok ukur RAGAS',
+        steal: 'Matriks pencurian',
         contexts: 'Evaluation contexts'
       },
       contexts: {
@@ -3979,6 +3980,37 @@ export default {
         topicLinkStart: 'Memulai penautan topik',
         dedupAnalyze: 'Memindai konsep duplikat',
         dedupPrune: 'Menghapus konsep duplikat'
+      }
+    },
+    stealMatrix: {
+      title: 'Matriks pencurian',
+      subtitle: 'Siapa yang memenangkan kueri positif repositori ini, dan seberapa tipis marginnya.',
+      col: {
+        rival: 'Rival pemenang',
+        stolen: 'Dicuri',
+        margin: 'Margin tersempit',
+        carrier: 'Carrier',
+        lastRun: 'Run terakhir'
+      },
+      inCarrier: 'dalam carrier',
+      outCarrier: 'di luar carrier',
+      noThieves: 'Tidak ada rival yang memenangkan kueri positif repositori ini pada run terakhir.',
+      noRun: 'Jalankan suite terlebih dahulu — matriks diukur dari hasil run.',
+      totalLine: 'Kueri positif hilang: {n} · rival: {m} · carrier: {c}',
+      refresh: 'Muat ulang',
+      drawer: {
+        title: 'Dicuri oleh: {rival}',
+        queries: 'Kueri yang dicuri ({n})',
+        victimScope: 'Cakupan repositori ini',
+        rivalScope: 'Cakupan {rival}',
+        scopeError: 'Cakupan rival tidak dapat dimuat — coba lagi.',
+        restricted: 'Rival ini di luar akses Anda — cakupannya tidak ditampilkan.'
+      },
+      tips: {
+        matrix:
+          'Setiap baris adalah repositori rival yang memenangkan kueri positif yang seharusnya untuk repositori ini, diukur pada run terakhir. Klik satu baris untuk melihat kueri yang dicuri dan kedua cakupan. Rival yang ditandai di luar carrier tidak bisa disetel dari sini — perbaiki aksesnya terlebih dahulu.',
+        margin:
+          'Margin kemenangan terkecil yang dimiliki rival atas repositori ini pada kueri yang dicuri. Margin mendekati nol berarti router memutuskan kueri berdasarkan derau embedding.'
       }
     },
     ragas: {

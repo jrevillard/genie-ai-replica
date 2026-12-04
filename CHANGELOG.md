@@ -9,6 +9,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The Testing Lab finds the thieves: a carrier-wide Steal Matrix** (#2332).
+  Explain Failures is per-repository; with dozens of siblings nobody finds which rival won
+  the stolen positives. One endpoint — `GET /okf/repos/:id/routing-steal-matrix?run_key=`
+  (read scope) — aggregates one run's lost positives by winner: rival identity + stolen
+  counts + the victim's own stolen queries + the MEASURED narrowest margin + the carrier
+  state (rows outside the bound carrier carry the fix-access note — tune heads only for
+  rivals you can reach). `total_stolen` obeys the drift law: it always equals the sum of
+  the run's own `summary.steals[]` counts. The Lab gains a **Steal matrix** tab (rows in
+  the server's sort; row click opens a drawer with the stolen queries and both scopes —
+  the rival's scope fetched through the rival's own read-scoped path, so a fenced rival
+  shows an honest "outside your access" note instead of bundled content). Also landed
+  from the security baseline: the family pre-flight (soft-deleted repos now 404 on the
+  run readers) and read-time redaction of rival-authored detail in explain payloads for
+  callers who do not traverse the rival. i18n in all 14 locales.
+- **The Testing Lab detects forbidden-tag self-sabotage before it eats queries** (#2334).
+  A repository's own `not about` list can collide — token/lemma level — with the very query
+  vocabulary the repo should win (shape: forbidden cosine ~0.58 on queries that should pass),
+  and until now the advisor only saw the veto AFTER the kill. A deterministic, no-LLM detector
+  now mints one card per colliding forbidden tag — `{forbidden_tag, colliding_queries[],
+  max_cosine, proposal}` — where `max_cosine` is always MEASURED (the run's recorded
+  `forbidden_cosine`) and `proposal` is a fixed-dictionary reword (noun-variant swap) or an
+  explicit flag-for-human. The cards ride every Explain Failures payload (computed before the
+  empty-run early return, so a clean run with a latent collision still warns) and are served
+  standalone at `GET /okf/repos/:id/routing-forbidden-collisions?run_key=` (read scope; a
+  foreign run key is the family's anti-enumeration 404; no run answers an honest empty list).
+  Token matching is token-to-token after normalization — never substring ("art" does not match
+  "start") — and stopword-only tags can never mint a card.
 - **Both Testing Lab tabs can import and export test suites as Excel workbooks, and both offer a fill-in template** (#2322).
   The RAGAS Benchmarks tab already exchanged suites as xlsx; the Suites & analytics tab could not, and the two
   formats were unrelated. Both tabs now share ONE layout — the RAGAS "Test Dataset" sheet with three new routing

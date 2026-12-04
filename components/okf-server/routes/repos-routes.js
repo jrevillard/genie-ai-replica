@@ -209,6 +209,21 @@ router.get(
 // sync POST died at the gateway; poll the job endpoint for the result.
 router.post('/:repo_id/routing-advisor', requireRepoScope('repo_id', 'admin'), ctrl.recommendTagSet);
 router.get('/:repo_id/routing-advisor/jobs/:job_key', requireRepoScope('repo_id', 'read'), ctrl.recommendJob);
+// #2334 WI-3 — the standalone forbidden-collision repo card: token/lemma
+// overlap between the repo's own forbidden tags and its queries, with the
+// run's measured forbidden_cosine as evidence. Read scope (the same run
+// data GET .../runs/:run_key already serves, minus the suite address).
+router.get(
+  '/:repo_id/routing-forbidden-collisions',
+  requireRepoScope('repo_id', 'read'),
+  ctrl.routingForbiddenCollisions
+);
+// #2332 WI-1 — the steal matrix: the carrier-wide worklist (one run's
+// lost positives aggregated by winner). Read scope — the same run data
+// GET .../runs/:run_key already serves, aggregated. NO rival content is
+// bundled here (the drawer fetches rival frontmatter through the rival's
+// own read path).
+router.get('/:repo_id/routing-steal-matrix', requireRepoScope('repo_id', 'read'), ctrl.stealMatrix);
 router.post(
   '/:repo_id/routing-testsuite/:suite_key/queries',
   requireRepoScope('repo_id', 'admin'),

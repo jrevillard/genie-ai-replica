@@ -2105,6 +2105,7 @@ export default {
         test: 'Test',
         suites: 'Suites & analytics',
         ragas: 'RAGAS Benchmarks',
+        steal: 'Steal matrix',
         contexts: 'Evaluation contexts'
       },
       contexts: {
@@ -2450,6 +2451,37 @@ export default {
         topicLinkStart: 'Starting topic linking',
         dedupAnalyze: 'Scanning for duplicate concepts',
         dedupPrune: 'Removing duplicate concepts'
+      }
+    },
+    stealMatrix: {
+      title: 'Steal matrix',
+      subtitle: 'Who wins the positive queries of this repository, and by how narrow a margin.',
+      col: {
+        rival: 'Winning rival',
+        stolen: 'Stolen',
+        margin: 'Narrowest margin',
+        carrier: 'Carrier',
+        lastRun: 'Last run'
+      },
+      inCarrier: 'in carrier',
+      outCarrier: 'outside carrier',
+      noThieves: 'No rival won any positive query of this repository in the latest run.',
+      noRun: 'Run the suite first — the matrix is measured from run results.',
+      totalLine: 'Positive queries lost: {n} · rivals: {m} · carrier: {c}',
+      refresh: 'Refresh',
+      drawer: {
+        title: 'Stolen by: {rival}',
+        queries: 'Stolen queries ({n})',
+        victimScope: 'Scope of this repository',
+        rivalScope: 'Scope of {rival}',
+        scopeError: "The rival's scope could not be loaded — try again.",
+        restricted: 'This rival is outside your access — its scope is not shown.'
+      },
+      tips: {
+        matrix:
+          'Each row is a rival repository that won positive queries meant for this one, measured in the latest run. Click a row for the stolen queries and both scopes. A rival marked outside the carrier cannot be tuned from here — fix access first.',
+        margin:
+          'The smallest winning margin the rival had over this repository on any stolen query. A near-zero margin means the router settled the query on embedding noise.'
       }
     },
     ragas: {

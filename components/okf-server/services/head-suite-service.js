@@ -79,6 +79,10 @@ const { rerankTexts } = require('./rerank-client');
 // #2322 — the suite xlsx legs ride the SAME sidecar client as the ragas
 // service (one egress guard, one typed-unavailable mapping).
 const { sidecar } = require('./ragas-sidecar-client');
+// #2334 WI-3 — the deterministic forbidden-collision detector (pure; no
+// LLM, no DB): token/lemma overlap between a repo's forbidden tags and
+// its queries, with the run's measured forbidden_cosine as evidence.
+const { detectForbiddenCollisions, isSteal, lostPositive } = require('./forbidden-collision-detector');
 
 const HEAD_TEST_RUNS_COLLECTION = 'okf_head_test_runs';
 // Story 1-8f — per-class generation ceilings ("any number of tests for any
@@ -2402,6 +2406,9 @@ function suiteRunRunning(suiteKey, runKey) {
 }
 
 async function beginRunSuite(repoId, suiteKey, opts = {}) {
+  // #2332 review round — the family pre-flight: the begin paths minted
+  // work for soft-deleted/out-of-authz repos the readers already 404'd.
+  await repositoryService.getById(repoId, { authz: opts.authz });
   const db = await dbService.getConnection();
   await ensureCollection(db);
   // validate the suite BEFORE minting (sync 404/409 — no phantom keys)
@@ -2516,7 +2523,11 @@ async function beginRunSuite(repoId, suiteKey, opts = {}) {
   return { run_key: runKey, done };
 }
 
-async function getRunSuite(repoId, suiteKey, runKey) {
+async function getRunSuite(repoId, suiteKey, runKey, opts = {}) {
+  // #2332 baseline round — the family pre-flight: getById throws the
+  // canonical REPO_NOT_FOUND 404 for missing/soft-deleted/out-of-authz
+  // repos. The controller already passed readOpts here; it was ignored.
+  await repositoryService.getById(repoId, { authz: opts.authz });
   const db = await dbService.getConnection();
   await ensureCollection(db);
   if (suiteRunRunning(suiteKey, runKey)) {
@@ -2554,6 +2565,16 @@ async function getRunSuite(repoId, suiteKey, runKey) {
   }
   if (doc.status === 'failed') {
     return { run_key: runKey, suite_key: suiteKey, status: 'failed', error: doc.error || null };
+  }
+  // #2332 review round (Important): the RUN poll serves BOTH kinds. An
+  // explain doc returned raw leaked the rival-authored fields past the
+  // getExplainFailures redaction through this path — the same caller, the
+  // same scope, one reader. Run docs carry no pair_advice and pass through
+  // untouched (the kind guard IS the discriminator).
+  if (doc.kind === 'explain') {
+    const payload = doc.payload || {};
+    await redactPairAdvice(payload, opts);
+    return { ...doc, payload };
   }
   return doc;
 }
@@ -2876,9 +2897,13 @@ function summarizeRun(results, ctx = {}) {
   const stealMap = new Map();
   const stealNames = new Map();
   let lostNoWinner = 0;
+  let lostSelfKills = 0;
   for (const r of positives) {
     if (r.under_test_wins_head) continue;
-    if (r.winner) {
+    // #2332 /simplify — the SAME isSteal predicate the matrix and the
+    // failure classification use: the drift law now holds by construction,
+    // not by two hand-spelled filters staying lucky.
+    if (isSteal(r, repoId)) {
       stealMap.set(r.winner, (stealMap.get(r.winner) || 0) + 1);
       // The display name, resolved against the FULL sibling list — the
       // per-row `winner_name` was looked up in the TRUNCATED one, so a
@@ -2886,6 +2911,10 @@ function summarizeRun(results, ctx = {}) {
       // bare id next to a matrix that named it).
       const name = index.idToName.get(r.winner) || r.winner_name || null;
       if (!stealNames.has(r.winner) && name) stealNames.set(r.winner, name);
+    } else if (r.winner === repoId) {
+      // #2332 review round (Important): the under-test lost its own gate
+      // but still ranked first — a SELF margin-kill, not a steal.
+      lostSelfKills += 1;
     } else {
       // Nobody won the leg: the top-ranked head did not claim it. The
       // positive is lost, and it is lost to NOBODY.
@@ -2943,6 +2972,11 @@ function summarizeRun(results, ctx = {}) {
       : null,
     // Positives the run lost with no winner at all.
     lost_no_winner: lostNoWinner,
+    // #2332 review round: positives the under-test lost while still
+    // ranking first — a self margin-kill. Counted APART, never as a
+    // steal (the drift law sums steals only, and the matrix excludes
+    // self-kills by construction).
+    lost_self_kills: lostSelfKills,
     // Negatives the under-test correctly refused that a sibling claimed
     // anyway — the wrong repo answered.
     negative_wrongly_claimed: negWronglyClaimed,
@@ -2961,7 +2995,9 @@ function summarizeRun(results, ctx = {}) {
 
 // ---------- public: list ----------
 
-async function listRuns(repoId, payload = {}) {
+async function listRuns(repoId, payload = {}, opts = {}) {
+  // #2332 baseline round — the family pre-flight.
+  await repositoryService.getById(repoId, { authz: opts.authz });
   const limit = clampCount(payload.limit, 20, 100);
   const kind = ['run', 'suite', 'all'].includes(payload.kind) ? payload.kind : 'run';
   const db = await dbService.getConnection();
@@ -3017,6 +3053,8 @@ const explainInFlight = new Map();
  * mistakes stay instant 404s rather than becoming a 202 that fails later.
  */
 async function beginExplainFailures(repoId, suiteKey, opts = {}) {
+  // #2332 review round — the family pre-flight (same as the readers).
+  await repositoryService.getById(repoId, { authz: opts.authz });
   const db = await dbService.getConnection();
   await ensureCollection(db);
   const suite = await loadSuiteDoc(db, repoId, suiteKey);
@@ -3111,7 +3149,50 @@ async function beginExplainFailures(repoId, suiteKey, opts = {}) {
  * 1-8g-y — the async explain's poll. `{status:'running'}` keep waiting,
  * `{status:'failed', error}`, or the finished advice in `payload`.
  */
-async function getExplainFailures(repoId, suiteKey, runKey) {
+/**
+ * #2332 review round — the explain redaction, extracted so BOTH readers
+ * that hand back an explain payload apply it. getExplainFailures applies
+ * it on its own path; getRunSuite applies it when the polled doc is an
+ * explain doc (the run-poll endpoint serves both kinds, and the raw
+ * `return doc;` let the rival-authored fields through the run path).
+ * Fail-closed: any traversal error strips the rival-authored fields and
+ * keeps identity + counts + the victim's own queries.
+ */
+async function redactPairAdvice(payload, opts = {}) {
+  if (!Array.isArray(payload.pair_advice)) return;
+  const redacted = [];
+  for (const pair of payload.pair_advice) {
+    if (pair && pair.by_repo) {
+      try {
+        await repositoryService.getById(pair.by_repo, { authz: opts.authz });
+        redacted.push(pair);
+        continue;
+      } catch (err) {
+        // The redaction is fail-closed, but it is never SILENT — a fence
+        // that fires tells the log which rival and why (verbose logging).
+        logger.warn('head-suite.explain.redaction_failed', {
+          by_repo: pair.by_repo,
+          code: (err && (err.code || err.errorNum || err.statusCode)) || null
+        });
+        const keep = { ...pair };
+        delete keep.proposed_tags;
+        delete keep.rejected;
+        delete keep.llm_note;
+        delete keep.source;
+        keep.note = keep.note || 'the rival is outside your access — counts and your own queries only';
+        redacted.push(keep);
+        continue;
+      }
+    }
+    redacted.push(pair);
+  }
+  payload.pair_advice = redacted;
+}
+
+async function getExplainFailures(repoId, suiteKey, runKey, opts = {}) {
+  // #2332 baseline round — the family pre-flight (soft-deleted repos
+  // must 404 here like everywhere else).
+  await repositoryService.getById(repoId, { authz: opts.authz });
   const db = await dbService.getConnection();
   await ensureCollection(db);
   if (explainInFlight.get(suiteKey) === runKey) {
@@ -3141,11 +3222,23 @@ async function getExplainFailures(repoId, suiteKey, runKey) {
     e.status = 404;
     throw e;
   }
+  // #2332 baseline round (security Finding 1, FIXED): the rival legs'
+  // authored fields embed the RIVAL's own content — frontmatter tag values
+  // and query-text fragments inside rejected reasons, rival-authored tag
+  // proposals, the rival-derived llm note. The caller may hold ONLY the
+  // under-test's scope. Identity + counts + the victim's own stolen
+  // queries stay (the accepted posture); everything the RIVAL authored is
+  // stripped for any rival the caller does not traverse — and the
+  // traversal check IS the family's own gate (getById with the caller's
+  // authz; null authz keeps the full view, the same superadmin posture
+  // getById applies).
+  const payload = doc.payload || {};
+  await redactPairAdvice(payload, opts);
   return {
     run_key: doc._key,
     kind: 'explain',
     status: doc.status || 'done',
-    payload: doc.payload || {},
+    payload,
     error: doc.error || null,
     created_at: doc.created_at,
     updated_at: doc.updated_at
@@ -3194,6 +3287,187 @@ function advisoryCosine(a, b) {
   return dot / Math.sqrt(na * nb);
 }
 
+/**
+ * #2334 WI-3 — the standalone forbidden-collision repo card. The same
+ * detector the explain payload rides (pure, no LLM), driven by the
+ * repo's LATEST run (or a named one). Read-shaped: a named run_key
+ * resolves only when pinned to THIS repo — a key from another repo is
+ * the family's anti-enumeration 404. NO run at all is 200 with
+ * cards: [] + a note: nothing measured is not the claim "no collisions".
+ */
+/**
+ * #2332 /simplify — the family run-resolution, extracted. The WI-3
+ * /simplify round explicitly deferred this consolidation to WI-1, which
+ * had instead landed a second byte-identical copy (named/latest run AQL +
+ * anti-enumeration 404). `tag` marks the AQL for trace reads. Throws the
+ * canonical RUN_NOT_FOUND 404 for a named key that is missing or belongs
+ * to another repo; returns null when no run exists at all — the honest
+ * "nothing measured yet" envelope is the caller's.
+ */
+async function loadFamilyRun(db, repoId, runKey, tag) {
+  // .all() is ASYNC — the cursor's rows are awaited here, not at the call
+  // site (the extraction's one trap; the inline copies hid it with an
+  // extra await on a Promise).
+  const rows = await (
+    await db.query(
+      runKey
+        ? 'FOR r IN okf_head_test_runs FILTER r._key == @rk && r.kind == "run" /* ' + tag + '-named-run */ RETURN r'
+        : 'FOR r IN okf_head_test_runs FILTER r.repo_id == @k && r.kind == "run" /* ' +
+            tag +
+            '-latest-run */ SORT r.created_at DESC LIMIT 1 RETURN r',
+      runKey ? { rk: runKey } : { k: repoId }
+    )
+  ).all();
+  const run = rows[0];
+  if (runKey && (!run || run.repo_id !== repoId)) {
+    // A key from another repo is "not found", not 403 (anti-enumeration).
+    const e = new Error(`run ${runKey} not found`);
+    e.code = 'RUN_NOT_FOUND';
+    e.status = 404;
+    throw e;
+  }
+  return run || null;
+}
+
+async function forbiddenCollisionCards(repoId, opts = {}) {
+  const db = await dbService.getConnection();
+  await ensureCollection(db);
+  // #2334 — the family pre-flight: getById THROWS the canonical
+  // REPO_NOT_FOUND 404 for missing/soft-deleted/out-of-authz repos (no
+  // null path exists), and the caller's authz rides the read like every
+  // sibling.
+  await repositoryService.getById(repoId, { authz: opts.authz });
+  // #2332 /simplify — REAL concurrency: the run query RIDES the
+  // Promise.all now (the old form awaited it before the Promise.all
+  // started, so the two reads never actually overlapped).
+  const [run, fm] = await Promise.all([
+    loadFamilyRun(db, repoId, opts.runKey, 'collision'),
+    frontmatterService.readFrontmatterFromRepoDoc(repoId)
+  ]);
+  const forbidden = (fm && Array.isArray(fm.forbidden) && fm.forbidden) || [];
+  if (!run) {
+    return {
+      repo_id: repoId,
+      run_key: null,
+      run_created_at: null,
+      cards: [],
+      forbidden_count: forbidden.length,
+      note: 'no run found for this repository — nothing measured yet; the forbidden-collision card needs a run'
+    };
+  }
+  let cards = [];
+  try {
+    cards = detectForbiddenCollisions((run.payload && run.payload.results) || [], forbidden);
+  } catch (e) {
+    logger.warn('head-suite.collision_cards.detector_failed', {
+      repo_id: repoId,
+      run_key: run._key,
+      error: e.message
+    });
+  }
+  logger.info('head-suite.collision_cards', {
+    repo_id: repoId,
+    run_key: run._key,
+    forbidden: forbidden.length,
+    cards: cards.length
+  });
+  return {
+    repo_id: repoId,
+    run_key: run._key,
+    run_created_at: run.created_at,
+    cards,
+    forbidden_count: forbidden.length
+  };
+}
+/**
+ * #2332 WI-1 — the steal matrix: the carrier-wide worklist. ONE run's lost
+ * positives, aggregated by winner — who stole what, how narrow the margin,
+ * and whether the rival is even IN the bound carrier (fix access, don't
+ * tune heads). Read-only; no model calls. total_stolen obeys the DRIFT
+ * LAW: it equals sum(summary.steals[].count) whenever the run recorded
+ * steals — the matrix never disagrees with the summary it rode in on.
+ * stolen_queries[] are the VICTIM's own positive queries — never rival
+ * content (the rival's frontmatter/query text stays behind the rival's
+ * own read path; baseline for-the-record #1).
+ */
+async function stealMatrix(repoId, opts = {}) {
+  const db = await dbService.getConnection();
+  await ensureCollection(db);
+  // the family pre-flight: getById throws the canonical REPO_NOT_FOUND 404
+  // (missing/soft-deleted/out-of-authz); the caller's authz rides the read.
+  await repositoryService.getById(repoId, { authz: opts.authz });
+  const run = await loadFamilyRun(db, repoId, opts.runKey, 'steal');
+  if (!run) {
+    return {
+      repo_id: repoId,
+      run_key: null,
+      run_created_at: null,
+      rows: [],
+      total_stolen: 0,
+      carrier_size: null,
+      note: 'no run found for this repository — nothing measured yet; the steal matrix needs a run'
+    };
+  }
+  const payload = run.payload || {};
+  const carrierIds = payload.carrier && Array.isArray(payload.carrier.repo_ids) ? payload.carrier.repo_ids : null;
+  // Rival display names the run already resolved against the FULL sibling
+  // list (summary.steals[].by_name) — the per-row winner_name came from the
+  // TRUNCATED list and can be null exactly when the winner sat outside it.
+  const summaryNames = new Map(
+    ((payload.summary && Array.isArray(payload.summary.steals) && payload.summary.steals) || []).map((s) => [
+      s.by_repo,
+      s.by_name || null
+    ])
+  );
+  const byRival = new Map();
+  for (const r of payload.results || []) {
+    if (!r || typeof r.query !== 'string' || !r.query) continue;
+    if (!isSteal(r, repoId)) continue; // ONE steal predicate — the drift law's shared definition
+    let e = byRival.get(r.winner);
+    if (!e) {
+      e = {
+        rival_repo: r.winner,
+        rival_name: r.winner_name || summaryNames.get(r.winner) || null,
+        stolen_count: 0,
+        stolen_queries: [],
+        margin_min: null
+      };
+      byRival.set(r.winner, e);
+    }
+    e.stolen_count += 1;
+    e.stolen_queries.push(r.query);
+    if (!e.rival_name && r.winner_name) e.rival_name = r.winner_name;
+    if (typeof r.margin === 'number' && (e.margin_min === null || r.margin < e.margin_min)) {
+      e.margin_min = r.margin;
+    }
+  }
+  const rows = [...byRival.values()].map((e) => {
+    const in_carrier = carrierIds ? carrierIds.includes(e.rival_repo) : true;
+    return {
+      ...e,
+      in_carrier,
+      last_run: run.created_at,
+      note: in_carrier ? null : "rival lies outside the bound carrier — fix access, don't tune heads"
+    };
+  });
+  rows.sort((a, b) => b.stolen_count - a.stolen_count || (a.rival_repo < b.rival_repo ? -1 : 1));
+  const totalStolen = rows.reduce((a, r) => a + r.stolen_count, 0);
+  logger.info('head-suite.steal_matrix', {
+    repo_id: repoId,
+    run_key: run._key,
+    rivals: rows.length,
+    total_stolen: totalStolen
+  });
+  return {
+    repo_id: repoId,
+    run_key: run._key,
+    run_created_at: run.created_at,
+    rows,
+    total_stolen: totalStolen,
+    carrier_size: carrierIds ? carrierIds.length : null
+  };
+}
+
 async function explainSuiteFailures(repoId, suiteKey, opts = {}) {
   return withSpan('okf.headsuite.explain_failures', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
@@ -3217,18 +3491,10 @@ async function explainSuiteFailures(repoId, suiteKey, opts = {}) {
     // Story 1-8d — the loop must see BOTH failure kinds. Killed positives
     // are the over-suppression signature: aggregate their veto attribution
     // so the advice is tag REMOVAL (one-click in the Lab), not addition.
-    const positiveKills = (run.payload.results || []).filter(
-      (q) =>
-        q &&
-        q.kind === 'positive' &&
-        !q.error &&
-        // #2303: a positive is LOST when the under-test did not win it —
-        // gate-era rows carry under_test_wins_head; legacy rows (the field
-        // absent) are lost when the gate did not claim them. A claimed row
-        // the gate let through and a rival outranked is lost too — that is
-        // the steal the old head_claimed-only filter never saw.
-        (q.under_test_wins_head === false || (q.under_test_wins_head === undefined && q.head_claimed !== true))
-    );
+    // #2334 /simplify — ONE #2303 lost-positive predicate: the detector
+    // module owns it (the cards and this accounting must agree on what
+    // "lost" means), the filter just calls it.
+    const positiveKills = (run.payload.results || []).filter((q) => q && lostPositive(q));
     const vetoCounts = {};
     const marginKilled = [];
     // #2303 — every lost positive is CLASSIFIED before any advice: a steal
@@ -3243,7 +3509,7 @@ async function explainSuiteFailures(repoId, suiteKey, opts = {}) {
       if (q.tag_veto) {
         failureClassification.veto_kill += 1;
         vetoCounts[q.tag_veto] = (vetoCounts[q.tag_veto] || 0) + 1;
-      } else if (q.winner && q.winner !== repoId) {
+      } else if (isSteal(q, repoId)) {
         failureClassification.steal += 1;
         const taken = stealPairs.get(q.winner) || [];
         taken.push(q.query);
@@ -3259,6 +3525,22 @@ async function explainSuiteFailures(repoId, suiteKey, opts = {}) {
       .map(([tag, killed]) => ({ tag, killed }))
       .sort((a, b) => b.killed - a.killed);
     const fm = await frontmatterService.readFrontmatterFromRepoDoc(repoId);
+    // #2334 WI-3 — the deterministic forbidden-collision cards (no LLM):
+    // token/lemma overlap between this repo's own forbidden tags and its
+    // queries. Computed BEFORE the empty-run early return — a clean run
+    // with a latent collision is the early warning the card exists for.
+    // Fail-soft like every leg: a detector throw degrades to [], never a
+    // broken explain.
+    let collisionCards = [];
+    try {
+      collisionCards = detectForbiddenCollisions(run.payload.results || [], fm.forbidden || []);
+    } catch (e) {
+      logger.warn('head-suite.explain.collision_detector_failed', {
+        repo_id: repoId,
+        suite_key: suiteKey,
+        error: e.message
+      });
+    }
     const out = {
       suite_key: suiteKey,
       run_key: run._key || run.suite_key,
@@ -3280,6 +3562,9 @@ async function explainSuiteFailures(repoId, suiteKey, opts = {}) {
       // stays null when there were no positives at all: the accounting was
       // not measured, which is not the same claim as "nothing was stolen".
       failure_classification: failureClassification,
+      // #2334 WI-3 — the deterministic collision cards (early warning on
+      // PASSING queries too, not only the killed ones).
+      forbidden_collision_cards: collisionCards,
       pair_advice: null,
       sharpening: null
     };
@@ -4182,7 +4467,9 @@ async function beginRecommendTagSet(repoId, payload = {}, opts = {}) {
 
 /** 2026-10-20 — the async advisor's poll: {status:'running'} keep waiting,
  * {status:'failed', error}, or the finished advice in `payload`. */
-async function getRecommendJob(repoId, jobKey) {
+async function getRecommendJob(repoId, jobKey, opts = {}) {
+  // #2332 baseline round — the family pre-flight.
+  await repositoryService.getById(repoId, { authz: opts.authz });
   const db = await dbService.getConnection();
   await ensureCollection(db);
   if (recommendInFlight.get(repoId) === jobKey) {
@@ -4493,6 +4780,8 @@ module.exports = {
   listRuns,
   explainSuiteFailures,
   beginExplainFailures,
+  forbiddenCollisionCards,
+  stealMatrix,
   getExplainFailures,
   recommendTagSet,
   beginRecommendTagSet,

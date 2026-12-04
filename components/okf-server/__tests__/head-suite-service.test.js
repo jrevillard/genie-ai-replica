@@ -2309,7 +2309,13 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
 
   it('a failing worker writes status:"failed" with a STRING code and the MINT created_at, and clears the lock', async () => {
     const suite = await seedSuite({ positive: 1 });
-    repositoryService.getById.mockRejectedValue(new Error('db exploded mid-run'));
+    // the failure seam is getById — but only from its SECOND call on: the
+    // family pre-flight consumes the first (the #2332 review-round
+    // contract), and the worker's own getById call explodes the run the
+    // way it always did
+    repositoryService.getById
+      .mockResolvedValueOnce({ _key: 'me', name: 'NCD Information', version: 3, head: { version: 42 } })
+      .mockRejectedValue(new Error('db exploded mid-run'));
     const handle = runHandle();
     const savesAfterSeed = handle.save.mock.calls.length;
     const { run_key, done } = await svc.beginRunSuite('me', suite._key, {});
@@ -3234,5 +3240,624 @@ describe('#2322: exportSuiteXlsx + importSuiteXlsx', () => {
     const out = await svc.importSuiteXlsx('me', Buffer.from('x'), {});
     expect(out.added).toBe(1);
     expect(out.duplicates_dropped).toBe(1);
+  });
+});
+
+// ---------- #2334 WI-3: the forbidden-collision cards ride the explain ----
+
+// #2334 /simplify — ONE run-doc builder for both WI-3 describes.
+function makeRunDoc(key, results, extra = {}) {
+  return {
+    _key: key,
+    repo_id: 'me',
+    kind: 'run',
+    suite_key: 's1',
+    created_at: '2026-12-03T00:00:00.000Z',
+    payload: { results, ...extra }
+  };
+}
+
+// Shared explain-doc seeder + the canonical locked-rival error (one copy;
+// the redaction describes both consumed their own — #2332 /simplify).
+const LOCK_ERR = () =>
+  Object.assign(new Error('Repository rival-locked not found'), {
+    code: 'REPO_NOT_FOUND',
+    status: 404
+  });
+
+function seedExplainDoc(key, pairAdvice) {
+  // _reset() empties the stores — create the bucket if missing
+  if (!__mockDb._stores.okf_head_test_runs) __mockDb._stores.okf_head_test_runs = {};
+  __mockDb._stores.okf_head_test_runs[key] = {
+    _key: key,
+    repo_id: 'me',
+    kind: 'explain',
+    suite_key: 's1',
+    status: 'done',
+    created_at: '2026-12-03T10:00:00.000Z',
+    updated_at: '2026-12-03T10:05:00.000Z',
+    payload: { pair_advice: pairAdvice }
+  };
+}
+
+describe('explainSuiteFailures (#2334 WI-3 — forbidden_collision_cards)', () => {
+  const seedWi3Run = (results, key = 'wi3r1') => makeRunDoc(key, results, { summary: { pass_rate: 0.75 } });
+  const WI3_ROWS = [
+    {
+      query: 'Nutrition guidelines for school meals',
+      kind: 'positive',
+      under_test_wins_head: true,
+      forbidden_cosine: 0.58,
+      tag_veto: null
+    },
+    {
+      query: 'National nutrition surveillance report',
+      kind: 'positive',
+      under_test_wins_head: true,
+      forbidden_cosine: 0.49,
+      tag_veto: null
+    },
+    {
+      query: 'Community nutrition programme data',
+      kind: 'positive',
+      under_test_wins_head: true,
+      forbidden_cosine: null,
+      tag_veto: null
+    },
+    { query: 'Capital of France', kind: 'negative', cls: 'off-domain', head_claimed: false, head_claim: 'floor' }
+  ];
+
+  it('the explain payload carries the deterministic cards computed from THIS run (no LLM leg)', async () => {
+    __mockDb.query.mockImplementation(async (aql) => {
+      if (aql.includes('r.kind == "run"')) return { all: async () => [seedWi3Run(WI3_ROWS)] };
+      return { all: async () => [] };
+    });
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    expect(Array.isArray(out.forbidden_collision_cards)).toBe(true);
+    expect(out.forbidden_collision_cards).toHaveLength(1); // FM forbidden: mental-health/nutrition/exercise — only nutrition collides
+    const c = out.forbidden_collision_cards[0];
+    expect(c.forbidden_tag).toBe('nutrition');
+    expect(c.colliding_queries).toHaveLength(3);
+    expect(c.colliding_queries.every((q) => q.lost === false)).toBe(true);
+    expect(c.max_cosine).toBe(0.58); // the issue's number, measured from the run rows
+  });
+
+  it('a run with no lexical collisions carries an empty card list — never undefined', async () => {
+    __mockDb.query.mockImplementation(async (aql) => {
+      if (aql.includes('r.kind == "run"')) {
+        return {
+          all: async () => [
+            seedWi3Run([
+              {
+                query: 'Unrelated query about whales',
+                kind: 'positive',
+                under_test_wins_head: true,
+                forbidden_cosine: 0.01
+              }
+            ])
+          ]
+        };
+      }
+      return { all: async () => [] };
+    });
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    expect(out.forbidden_collision_cards).toEqual([]);
+  });
+
+  it('the cards compute BEFORE the empty-run early return — a clean run with a latent collision still warns', async () => {
+    // No failing negatives, no lost positives: the explainer used to stop
+    // at the early return; the card is the early warning on PASSING queries.
+    __mockDb.query.mockImplementation(async (aql) => {
+      if (aql.includes('r.kind == "run"')) {
+        return {
+          all: async () => [
+            seedWi3Run([
+              {
+                query: 'Nutrition guidelines for school meals',
+                kind: 'positive',
+                under_test_wins_head: true,
+                forbidden_cosine: 0.58,
+                tag_veto: null
+              }
+            ])
+          ]
+        };
+      }
+      return { all: async () => [] };
+    });
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    expect(out.note).toContain('no failures');
+    expect(out.forbidden_collision_cards).toHaveLength(1);
+    expect(out.forbidden_collision_cards[0].forbidden_tag).toBe('nutrition');
+  });
+});
+
+// ---------- #2334 WI-3: the standalone forbidden-collision repo card -------
+
+describe('forbiddenCollisionCards (#2334 WI-3 — the standalone repo card)', () => {
+  const seedCardRun = (key, results) => makeRunDoc(key, results);
+
+  it('latest run: cards computed with measured cosines + forbidden count', async () => {
+    __mockDb.query.mockImplementation(async (aql) => {
+      if (aql.includes('r.kind == "run"')) {
+        return {
+          all: async () => [
+            seedCardRun('cr1', [
+              {
+                query: 'Nutrition guidelines for schools',
+                kind: 'positive',
+                under_test_wins_head: true,
+                forbidden_cosine: 0.58,
+                tag_veto: null
+              },
+              {
+                query: 'Whale migration map',
+                kind: 'positive',
+                under_test_wins_head: true,
+                forbidden_cosine: 0.02,
+                tag_veto: null
+              }
+            ])
+          ]
+        };
+      }
+      return { all: async () => [] };
+    });
+    const out = await svc.forbiddenCollisionCards('me', {});
+    expect(out).toMatchObject({ repo_id: 'me', run_key: 'cr1', forbidden_count: 3 });
+    expect(out.cards).toHaveLength(1);
+    expect(out.cards[0]).toMatchObject({ forbidden_tag: 'nutrition', max_cosine: 0.58 });
+    expect(out.cards[0].colliding_queries).toHaveLength(1);
+  });
+
+  it('named run_key: resolved for the owning repo', async () => {
+    __mockDb.query.mockImplementation(async (aql) => {
+      if (aql.includes('@rk')) {
+        return {
+          all: async () => [
+            seedCardRun('n1', [
+              {
+                query: 'Exercise safety for seniors',
+                kind: 'positive',
+                under_test_wins_head: true,
+                forbidden_cosine: 0.57,
+                tag_veto: null
+              }
+            ])
+          ]
+        };
+      }
+      return { all: async () => [] };
+    });
+    const out = await svc.forbiddenCollisionCards('me', { runKey: 'n1' });
+    expect(out).toMatchObject({ repo_id: 'me', run_key: 'n1' });
+    expect(out.cards).toHaveLength(1);
+    expect(out.cards[0].forbidden_tag).toBe('exercise');
+  });
+
+  it('a named run from ANOTHER repo is RUN_NOT_FOUND 404 (anti-enumeration)', async () => {
+    __mockDb.query.mockImplementation(async (aql) => {
+      if (aql.includes('@rk')) {
+        return {
+          all: async () => [
+            { _key: 'n2', repo_id: 'OTHER', kind: 'run', suite_key: 'zz', created_at: 'T', payload: { results: [] } }
+          ]
+        };
+      }
+      return { all: async () => [] };
+    });
+    await expect(svc.forbiddenCollisionCards('me', { runKey: 'n2' })).rejects.toMatchObject({
+      code: 'RUN_NOT_FOUND',
+      status: 404
+    });
+  });
+
+  it('no run at all: empty cards + honest note — nothing measured is not "no collisions"', async () => {
+    __mockDb.query.mockImplementation(async () => ({ all: async () => [] }));
+    const out = await svc.forbiddenCollisionCards('me', {});
+    expect(out).toMatchObject({ repo_id: 'me', run_key: null, cards: [], forbidden_count: 3 });
+    expect(out.note).toBeTruthy();
+  });
+});
+
+describe('forbiddenCollisionCards (#2334 fix round — the repo pre-flight)', () => {
+  it('a nonexistent repo is REPO_NOT_FOUND 404 — never a 200 empty card list', async () => {
+    repositoryService.getById.mockRejectedValue(
+      Object.assign(new Error('Repository ghost not found'), { code: 'REPO_NOT_FOUND', status: 404 })
+    );
+    await expect(svc.forbiddenCollisionCards('ghost', {})).rejects.toMatchObject({
+      code: 'REPO_NOT_FOUND',
+      status: 404
+    });
+  });
+
+  it('the caller authz rides the pre-flight getById (the family invariant)', async () => {
+    __mockDb.query.mockImplementation(async () => ({ all: async () => [] }));
+    const authz = { scopes: ['okf:t:r:read'], isSuperAdmin: false };
+    await svc.forbiddenCollisionCards('me', { authz });
+    expect(repositoryService.getById).toHaveBeenCalledWith('me', { authz });
+  });
+});
+
+// ---------- #2332 WI-1: the steal matrix (carrier-wide worklist) ----------
+
+describe('stealMatrix (#2332 WI-1 — who stole what, carrier-wide)', () => {
+  // The issue's fixture: a carrier of 4+ siblings; two rivals steal 2 and 1
+  // positives from the under-test; one rival sits OUTSIDE the bound carrier.
+  function seedStealRun(key, results, extra) {
+    // ONE run-doc builder (makeRunDoc) — only the payload's summary/carrier
+    // and the mint time differ.
+    return {
+      ...makeRunDoc(key, results, {
+        summary: {
+          steals: [
+            { by_repo: 'rival-1', by_name: 'Rival One', count: 2 },
+            { by_repo: 'rival-2', by_name: 'Rival Two', count: 1 },
+            { by_repo: 'rival-3', by_name: 'Rival Three', count: 1 },
+            { by_repo: 'rival-out', by_name: 'Rival Out', count: 1 }
+          ]
+        },
+        carrier: { repo_ids: ['me', 'rival-1', 'rival-2', 'rival-3', 'sibling-x'] },
+        ...extra
+      }),
+      created_at: '2026-12-03T10:00:00.000Z'
+    };
+  }
+  const STEAL_ROWS = [
+    {
+      query: 'Victim query alpha one',
+      kind: 'positive',
+      under_test_wins_head: false,
+      winner: 'rival-1',
+      winner_name: 'Rival One',
+      margin: 0.12
+    },
+    {
+      query: 'Victim query alpha two',
+      kind: 'positive',
+      under_test_wins_head: false,
+      winner: 'rival-1',
+      winner_name: 'Rival One',
+      margin: 0.05
+    },
+    {
+      query: 'Victim query beta',
+      kind: 'positive',
+      under_test_wins_head: false,
+      winner: 'rival-2',
+      winner_name: 'Rival Two',
+      margin: null
+    },
+    {
+      query: 'Victim query gamma three',
+      kind: 'positive',
+      under_test_wins_head: false,
+      winner: 'rival-3',
+      winner_name: null,
+      margin: 0.2
+    },
+    {
+      query: 'Victim query delta',
+      kind: 'positive',
+      under_test_wins_head: false,
+      winner: 'rival-out',
+      winner_name: 'Rival Out',
+      margin: 0.3
+    },
+    { query: 'Own winner query', kind: 'positive', under_test_wins_head: true, margin: 0.4 },
+    { query: 'Failing negative', kind: 'negative', head_claimed: false, head_claim: 'floor' },
+    { query: 'Self margin kill', kind: 'positive', under_test_wins_head: false, winner: 'me', margin: 0.1 },
+    { query: 'No winner kill', kind: 'positive', under_test_wins_head: false, winner: null }
+  ];
+
+  it('aggregates lost positives by winner: drift law holds (total_stolen == sum summary.steals counts)', async () => {
+    __mockDb.query.mockImplementation(async (aql) =>
+      aql.includes('r.kind == "run"') ? { all: async () => [seedStealRun('sm1', STEAL_ROWS)] } : { all: async () => [] }
+    );
+    const out = await svc.stealMatrix('me', {});
+    expect(out.repo_id).toBe('me');
+    expect(out.run_key).toBe('sm1');
+    // THE DRIFT LAW — the matrix never disagrees with the summary it rode
+    // in on. summaryTotal is DERIVED through the real producer
+    // (summarizeRun over the same rows), not hand-seeded: a producer that
+    // counted a self margin-kill as a steal breaks this line — exactly the
+    // bug the review round caught.
+    const real = svc._internals.summarizeRun(STEAL_ROWS, {
+      repo_id: 'me',
+      repo_name: 'Me',
+      siblings: [
+        { repo_id: 'rival-1', name: 'Rival One' },
+        { repo_id: 'rival-2', name: 'Rival Two' },
+        { repo_id: 'rival-3', name: 'Rival Three' },
+        { repo_id: 'rival-out', name: 'Rival Out' },
+        { repo_id: 'sibling-x', name: 'Sibling X' }
+      ],
+      skipped: 0,
+      knobs: {}
+    });
+    const summaryTotal = (real.steals || []).reduce((a, s) => a + s.count, 0);
+    expect(summaryTotal).toBe(5); // the real producer already excludes self-kills
+    expect((real.steals || []).some((s) => s.by_repo === 'me')).toBe(false);
+    expect(real.lost_self_kills).toBe(1);
+    expect(out.total_stolen).toBe(summaryTotal);
+    expect(out.total_stolen).toBe(5);
+    expect(out.total_stolen).toBe(out.rows.reduce((a, r) => a + r.stolen_count, 0));
+    expect(out.rows).toHaveLength(4); // rival-out aggregated too; self/no-winner excluded
+    expect(out.carrier_size).toBe(5);
+  });
+
+  it('rows sorted stolen_count desc; per-rival queries, measured margin_min, carrier state, the exact out-of-carrier note', async () => {
+    __mockDb.query.mockImplementation(async (aql) =>
+      aql.includes('r.kind == "run"') ? { all: async () => [seedStealRun('sm1', STEAL_ROWS)] } : { all: async () => [] }
+    );
+    const out = await svc.stealMatrix('me', {});
+    expect(out.rows.map((r) => r.rival_repo)).toEqual(['rival-1', 'rival-2', 'rival-3', 'rival-out']);
+    const r1 = out.rows[0];
+    expect(r1.stolen_count).toBe(2);
+    expect(r1.stolen_queries).toEqual(['Victim query alpha one', 'Victim query alpha two']);
+    expect(r1.margin_min).toBe(0.05); // measured, min over the rival's rows
+    expect(r1.in_carrier).toBe(true);
+    expect(r1.note).toBe(null);
+    expect(r1.last_run).toBe('2026-12-03T10:00:00.000Z');
+    const rout = out.rows[3];
+    expect(rout.in_carrier).toBe(false);
+    expect(rout.note).toBe("rival lies outside the bound carrier — fix access, don't tune heads");
+  });
+
+  it('rival_name reconciles from summary.steals when the row only knew the truncated list', async () => {
+    __mockDb.query.mockImplementation(async (aql) =>
+      aql.includes('r.kind == "run"') ? { all: async () => [seedStealRun('sm1', STEAL_ROWS)] } : { all: async () => [] }
+    );
+    const out = await svc.stealMatrix('me', {});
+    expect(out.rows.find((r) => r.rival_repo === 'rival-2').rival_name).toBe('Rival Two'); // row carried it
+    // rival-3's row winner_name is null (the truncated list) — the run's
+    // summary.steals[].by_name resolved it against the FULL sibling list
+    expect(out.rows.find((r) => r.rival_repo === 'rival-3').rival_name).toBe('Rival Three');
+  });
+
+  it('a run with no lost positives answers an EMPTY matrix — 200, honest zero', async () => {
+    __mockDb.query.mockImplementation(async (aql) =>
+      aql.includes('r.kind == "run"')
+        ? {
+            all: async () => [
+              seedStealRun('sm2', [{ query: 'Own winner', kind: 'positive', under_test_wins_head: true }])
+            ]
+          }
+        : { all: async () => [] }
+    );
+    const out = await svc.stealMatrix('me', {});
+    expect(out.rows).toEqual([]);
+    expect(out.total_stolen).toBe(0);
+  });
+
+  it('no run at all: honest envelope with a note — nothing measured is not "no thieves"', async () => {
+    __mockDb.query.mockImplementation(async () => ({ all: async () => [] }));
+    const out = await svc.stealMatrix('me', {});
+    expect(out).toMatchObject({ repo_id: 'me', run_key: null, rows: [] });
+    expect(out.note).toBeTruthy();
+  });
+
+  it('a named run from ANOTHER repo is RUN_NOT_FOUND 404 (anti-enumeration)', async () => {
+    __mockDb.query.mockImplementation(async (aql) =>
+      aql.includes('@rk')
+        ? {
+            all: async () => [
+              { _key: 'x1', repo_id: 'OTHER', kind: 'run', suite_key: 'zz', created_at: 'T', payload: { results: [] } }
+            ]
+          }
+        : { all: async () => [] }
+    );
+    await expect(svc.stealMatrix('me', { runKey: 'x1' })).rejects.toMatchObject({
+      code: 'RUN_NOT_FOUND',
+      status: 404
+    });
+  });
+
+  it('the family pre-flight: an unknown repo propagates getById REPO_NOT_FOUND; the caller authz rides', async () => {
+    repositoryService.getById.mockRejectedValue(
+      Object.assign(new Error('Repository ghost not found'), { code: 'REPO_NOT_FOUND', status: 404 })
+    );
+    const authz = { scopes: ['okf:t:me:read'], isSuperAdmin: false };
+    await expect(svc.stealMatrix('ghost', { authz })).rejects.toMatchObject({ code: 'REPO_NOT_FOUND' });
+    expect(repositoryService.getById).toHaveBeenCalledWith('ghost', { authz });
+  });
+});
+
+// ---------- #2332 baseline round: pre-flights + rival redaction -----------
+
+describe('#2332 baseline round — pre-flights + read-time rival redaction', () => {
+  it('a soft-deleted/unknown repo 404s on ALL FOUR run readers (the family pre-flight restored)', async () => {
+    repositoryService.getById.mockRejectedValue(
+      Object.assign(new Error('Repository me not found'), { code: 'REPO_NOT_FOUND', status: 404 })
+    );
+    await expect(svc.getRunSuite('me', 's1', 'r1', {})).rejects.toMatchObject({ code: 'REPO_NOT_FOUND' });
+    await expect(svc.getExplainFailures('me', 's1', 'x1', {})).rejects.toMatchObject({ code: 'REPO_NOT_FOUND' });
+    await expect(svc.listRuns('me', {}, {})).rejects.toMatchObject({ code: 'REPO_NOT_FOUND' });
+    await expect(svc.getRecommendJob('me', 'jk', {})).rejects.toMatchObject({ code: 'REPO_NOT_FOUND' });
+    expect(repositoryService.getById).toHaveBeenCalledWith('me', { authz: undefined });
+  });
+
+  const PAIRS = [
+    {
+      by_repo: 'rival-locked',
+      by_name: 'Locked Rival',
+      count: 2,
+      recoverable: 2,
+      in_carrier: true,
+      queries: ['Victim q one', 'Victim q two'],
+      proposed_tags: ['locked-subject'],
+      rejected: [
+        {
+          tag: 'locked-subject',
+          reason: 'too close to the rival own subject — closest own tag: topic "secret-tag" (0.91)'
+        }
+      ],
+      llm_note: 'derived from the locked rival frontmatter',
+      source: 'llm'
+    },
+    {
+      by_repo: 'rival-open',
+      by_name: 'Open Rival',
+      count: 1,
+      recoverable: 1,
+      in_carrier: true,
+      queries: ['Victim q three'],
+      proposed_tags: ['open-tag'],
+      rejected: [],
+      llm_note: 'open rival note',
+      source: 'llm'
+    }
+  ];
+
+  it('a rival the caller cannot traverse loses its AUTHORED fields; identity + counts + victim queries stay', async () => {
+    repositoryService.getById.mockImplementation(async (id) => {
+      if (id === 'rival-locked') throw LOCK_ERR();
+      return { _key: id };
+    });
+    seedExplainDoc(
+      'x1',
+      PAIRS.map((p) => JSON.parse(JSON.stringify(p)))
+    );
+    const authz = { scopes: ['okf:t:me:read'], isSuperAdmin: false };
+    const out = await svc.getExplainFailures('me', 's1', 'x1', { authz });
+    const locked = out.payload.pair_advice.find((p) => p.by_repo === 'rival-locked');
+    expect(locked.by_name).toBe('Locked Rival'); // identity stays
+    expect(locked.count).toBe(2); // counts stay
+    expect(locked.queries).toEqual(['Victim q one', 'Victim q two']); // the VICTIM's own queries stay
+    expect(locked.proposed_tags).toBeUndefined(); // rival-authored: gone
+    expect(locked.rejected).toBeUndefined(); // rival-quoted reasons: gone
+    expect(locked.llm_note).toBeUndefined(); // rival-derived: gone
+    expect(locked.source).toBeUndefined();
+    expect(locked.note).toBe('the rival is outside your access — counts and your own queries only');
+    const open = out.payload.pair_advice.find((p) => p.by_repo === 'rival-open');
+    expect(open.proposed_tags).toEqual(['open-tag']); // traversable rival: full view
+    expect(open.llm_note).toBe('open rival note');
+  });
+
+  it('null authz (the superadmin posture) keeps the full view; the out-of-carrier note is not clobbered', async () => {
+    repositoryService.getById.mockResolvedValue({ _key: 'ok' });
+    const pairs = JSON.parse(JSON.stringify(PAIRS));
+    pairs[0].note = "rival lies outside the bound carrier — fix access, don't tune heads";
+    pairs[0].by_repo = 'rival-locked'; // getById above resolves anything — no throw → full view
+    seedExplainDoc('x2', pairs);
+    const out = await svc.getExplainFailures('me', 's1', 'x2', {});
+    expect(out.payload.pair_advice[0].proposed_tags).toEqual(['locked-subject']);
+    expect(out.payload.pair_advice[0].note).toBe("rival lies outside the bound carrier — fix access, don't tune heads");
+  });
+
+  it('a payload with no pair_advice is returned untouched (no redaction pass, no crash)', async () => {
+    if (!__mockDb._stores.okf_head_test_runs) __mockDb._stores.okf_head_test_runs = {};
+    __mockDb._stores.okf_head_test_runs['x3'] = {
+      _key: 'x3',
+      repo_id: 'me',
+      kind: 'explain',
+      suite_key: 's1',
+      status: 'done',
+      payload: { failure_classification: { steal: 0, veto_kill: 0, margin_kill: 0, no_winner: 0 } }
+    };
+    const out = await svc.getExplainFailures('me', 's1', 'x3', {});
+    expect(out.payload.failure_classification).toBeTruthy();
+    expect(out.payload.pair_advice).toBeUndefined();
+  });
+});
+
+// ---------- #2332 fix round (/code-review high) — the run-poll redaction
+// hole, the drift law's producer, the begin pre-flights, the redaction log.
+
+describe('#2332 fix round — run-poll redaction, drift producer, begin pre-flights', () => {
+  const LOCKED_PAIR = [
+    {
+      by_repo: 'rival-locked',
+      by_name: 'Locked Rival',
+      count: 1,
+      recoverable: 1,
+      in_carrier: true,
+      queries: ['Victim q'],
+      proposed_tags: ['locked-subject'],
+      rejected: [{ tag: 'locked-subject', reason: 'closest own tag: topic "secret-tag" (0.91)' }],
+      llm_note: 'rival-derived note',
+      source: 'llm'
+    }
+  ];
+
+  it('IMPORTANT — the RUN poll redacts explain docs too: getRunSuite strips rival-authored fields for a locked rival', async () => {
+    repositoryService.getById.mockImplementation(async (id) => {
+      if (id === 'rival-locked') throw LOCK_ERR();
+      return { _key: id };
+    });
+    seedExplainDoc('x9', JSON.parse(JSON.stringify(LOCKED_PAIR)));
+    const authz = { scopes: ['okf:t:me:read'], isSuperAdmin: false };
+    const out = await svc.getRunSuite('me', 's1', 'x9', { authz });
+    const pair = out.payload.pair_advice[0];
+    expect(pair.by_repo).toBe('rival-locked'); // identity stays
+    expect(pair.queries).toEqual(['Victim q']); // the victim's own queries stay
+    expect(pair.proposed_tags).toBeUndefined();
+    expect(pair.rejected).toBeUndefined();
+    expect(pair.llm_note).toBeUndefined();
+    expect(pair.note).toBe('the rival is outside your access — counts and your own queries only');
+  });
+
+  it('the RUN poll passes RUN DOCS through untouched (a run doc with a locked rival keeps its payload)', async () => {
+    repositoryService.getById.mockImplementation(async (id) => {
+      if (id === 'rival-locked') throw LOCK_ERR();
+      return { _key: id };
+    });
+    if (!__mockDb._stores.okf_head_test_runs) __mockDb._stores.okf_head_test_runs = {};
+    __mockDb._stores.okf_head_test_runs['r9'] = {
+      _key: 'r9',
+      repo_id: 'me',
+      kind: 'run',
+      suite_key: 's1',
+      status: 'done',
+      created_at: 'T',
+      payload: { results: [{ query: 'q', kind: 'positive' }] }
+    };
+    const out = await svc.getRunSuite('me', 's1', 'r9', {});
+    expect(out.kind).toBe('run');
+    expect(out.payload.results).toEqual([{ query: 'q', kind: 'positive' }]);
+    expect(out.payload.pair_advice).toBeUndefined(); // no explain redaction invented content
+  });
+
+  it('IMPORTANT — the DRIFT producer: summarizeRun counts a self margin-kill as NOT a steal (lost_self_kills)', async () => {
+    const rows = [
+      { query: 'Self gate kill', kind: 'positive', under_test_wins_head: false, winner: 'me', margin: 0.1 },
+      { query: 'Truly stolen', kind: 'positive', under_test_wins_head: false, winner: 'rival-1', margin: 0.2 },
+      { query: 'Own win', kind: 'positive', under_test_wins_head: true },
+      { query: 'No winner', kind: 'positive', under_test_wins_head: false, winner: null }
+    ];
+    const summary = svc._internals.summarizeRun(rows, {
+      repo_id: 'me',
+      repo_name: 'Me',
+      siblings: [{ repo_id: 'rival-1', name: 'Rival One' }],
+      skipped: 0,
+      knobs: {}
+    });
+    const stealTotal = (summary.steals || []).reduce((a, s) => a + s.count, 0);
+    expect(stealTotal).toBe(1); // the true steal only
+    expect((summary.steals || []).some((s) => s.by_repo === 'me')).toBe(false);
+    expect(summary.lost_self_kills).toBe(1);
+    expect(summary.lost_no_winner).toBe(1);
+  });
+
+  it('the BEGIN paths carry the family pre-flight: a soft-deleted repo 404s before any work starts', async () => {
+    repositoryService.getById.mockRejectedValue(
+      Object.assign(new Error('Repository me not found'), { code: 'REPO_NOT_FOUND', status: 404 })
+    );
+    await expect(svc.beginRunSuite('me', 's1', {})).rejects.toMatchObject({ code: 'REPO_NOT_FOUND' });
+    await expect(svc.beginExplainFailures('me', 's1', {})).rejects.toMatchObject({ code: 'REPO_NOT_FOUND' });
+    expect(repositoryService.getById).toHaveBeenCalledWith('me', { authz: undefined });
+  });
+
+  it('the redaction logs its redactions (verbose logging law) — a locked rival leaves a warn line naming it', async () => {
+    const { logger } = require('../shared-lib/logger');
+    repositoryService.getById.mockImplementation(async (id) => {
+      if (id === 'rival-locked') throw LOCK_ERR();
+      return { _key: id };
+    });
+    seedExplainDoc('x10', JSON.parse(JSON.stringify(LOCKED_PAIR)));
+    await svc.getExplainFailures('me', 's1', 'x10', {});
+    const warnCalls = logger.warn.mock.calls.filter(([evt]) => evt === 'head-suite.explain.redaction_failed');
+    expect(warnCalls.length).toBeGreaterThanOrEqual(1);
+    expect(warnCalls[0][1]).toMatchObject({ by_repo: 'rival-locked' });
   });
 });

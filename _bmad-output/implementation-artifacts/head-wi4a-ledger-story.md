@@ -128,3 +128,23 @@ update() is the right depth (every GUI write lands on it, including the editor's
 store-bypassing save); the TSV serializer's home beside the row schema matches the
 bundle-export precedent; the per-caller post-save reloads are the right depth (a
 store-action reload would tax saves whose UI never renders the ledger).
+
+## Live validation (local build, 2026-12-04)
+
+- Deployed the wave images (okf-server + frontend, marker-gated) to the local build; the smoke
+  harness ran `__smoke2335` against the live stack: PASS. Covered: the ledger_meta envelope on a
+  PUBLISHED (ingested) repo does NOT trip the serving read-only gate (the 409 regression); the
+  envelope mints its row (rationale + run_key visible); the per-repo and bulk TSV exports match
+  the pinned byte contract (header + 7 columns); `since=banana` answers 400; an unknown repo
+  answers 404; the Lab renders the ledger section; the smoke restores the taught state.
+- **The live venue caught a defect the mocked suites cannot**: the /simplify projected name read
+  used a bare FIRST(...) expression — valid ArangoDB AQL, rejected by ArcadeDB (the venue's DB)
+  at 1:1. Fixed to the classic FOR .. LIMIT 1 RETURN KEEP form (dddc30198). The unit mocks
+  program db.query per test and never parse the statement — the venue is the instrument that
+  executes it.
+- Venue observation filed as #2341: crawled repos' stored frontmatter carries keys the schema
+  no longer knows (this venue's docs carry `version`) — a verbatim frontmatter PATCH 400s while
+  the Lab works (its shape is projected). Not this wave's defect; operator to choose the remedy.
+- Security review (post-implementation): no high-confidence findings across AQL binding, header
+  injection, both authz chains, the restricted-repo fence, envelope smuggling, XSS, data
+  exposure, logging, route registration.

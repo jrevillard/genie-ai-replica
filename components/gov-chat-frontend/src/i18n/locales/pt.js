@@ -3651,6 +3651,7 @@ export default {
         test: 'Test',
         suites: 'Suites & analytics',
         ragas: 'Testes comparativos de RAGAS',
+        steal: 'Matriz de roubo',
         contexts: 'Evaluation contexts'
       },
       contexts: {
@@ -4003,6 +4004,37 @@ export default {
         topicLinkStart: 'A iniciar a ligação de tópicos',
         dedupAnalyze: 'A procurar conceitos duplicados',
         dedupPrune: 'A remover conceitos duplicados'
+      }
+    },
+    stealMatrix: {
+      title: 'Matriz de roubo',
+      subtitle: 'Quem ganha as consultas positivas deste repositório e por uma margem quão estreita.',
+      col: {
+        rival: 'Rival vencedor',
+        stolen: 'Roubadas',
+        margin: 'Margem mais estreita',
+        carrier: 'Carrier',
+        lastRun: 'Última execução'
+      },
+      inCarrier: 'no carrier',
+      outCarrier: 'fora do carrier',
+      noThieves: 'Nenhum rival ganou alguma consulta positiva deste repositório na última execução.',
+      noRun: 'Execute primeiro a suíte — a matriz é medida a partir dos resultados das execuções.',
+      totalLine: 'Consultas positivas perdidas: {n} · rivais: {m} · carrier: {c}',
+      refresh: 'Atualizar',
+      drawer: {
+        title: 'Roubadas por: {rival}',
+        queries: 'Consultas roubadas ({n})',
+        victimScope: 'Âmbito deste repositório',
+        rivalScope: 'Âmbito de {rival}',
+        scopeError: 'Não foi possível carregar o âmbito do rival — tente novamente.',
+        restricted: 'Este rival está fora do seu acesso — o seu âmbito não é mostrado.'
+      },
+      tips: {
+        matrix:
+          'Cada linha é um repositório rival que ganhou consultas positivas destinadas a este, medido na última execução. Clique em uma linha para ver as consultas roubadas e os dois âmbitos. Um rival marcado fora do carrier não pode ser ajustado daqui — corrija primeiro o acesso.',
+        margin:
+          'A menor margem de vitória que o rival teve sobre este repositório em alguma consulta roubada. Uma margem quase nula significa que o router decidiu a consulta por ruído de embedding.'
       }
     },
     ragas: {

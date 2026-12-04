@@ -184,6 +184,18 @@ function lostPositive(row) {
 }
 
 /**
+ * #2332 /simplify — THE steal predicate, exported beside lostPositive:
+ * the drift law (total_stolen == sum(summary.steals)) forbids the matrix,
+ * the run summary and the failure classification from disagreeing on what
+ * a steal IS. A steal is a lost positive (the family predicate above)
+ * whose rank winner is ANOTHER repository — a self margin-kill is not a
+ * steal.
+ */
+function isSteal(row, repoId) {
+  return lostPositive(row) && !!row.winner && row.winner !== repoId;
+}
+
+/**
  * The card's proposal: reword (every colliding lemma of the tag has a
  * dictionary variant — swap each and name the swaps) or flag (a human
  * decision). One proposal per card; the tag is the remedy's subject.
@@ -291,4 +303,4 @@ function detectForbiddenCollisions(rows, forbiddenTags) {
   return cards;
 }
 
-module.exports = { tokenize, lemmatize, lostPositive, detectForbiddenCollisions };
+module.exports = { tokenize, lemmatize, lostPositive, isSteal, detectForbiddenCollisions };

@@ -3661,6 +3661,7 @@ export default {
         test: 'Test',
         suites: 'Suites & analytics',
         ragas: 'Pruebas comparativas de RAGAS',
+        steal: 'Matriz de robo',
         contexts: 'Evaluation contexts'
       },
       contexts: {
@@ -4018,6 +4019,37 @@ export default {
         topicLinkStart: 'Iniciando la vinculación de temas',
         dedupAnalyze: 'Buscando conceptos duplicados',
         dedupPrune: 'Eliminando conceptos duplicados'
+      }
+    },
+    stealMatrix: {
+      title: 'Matriz de robo',
+      subtitle: 'Quién gana las consultas positivas de este repositorio, y por qué margen tan estrecho.',
+      col: {
+        rival: 'Rival ganador',
+        stolen: 'Robadas',
+        margin: 'Margen más estrecho',
+        carrier: 'Carrier',
+        lastRun: 'Última ejecución'
+      },
+      inCarrier: 'en el carrier',
+      outCarrier: 'fuera del carrier',
+      noThieves: 'Ningún rival ganó alguna consulta positiva de este repositorio en la última ejecución.',
+      noRun: 'Ejecute primero la suite — la matriz se mide a partir de los resultados de ejecución.',
+      totalLine: 'Consultas positivas perdidas: {n} · rivales: {m} · carrier: {c}',
+      refresh: 'Actualizar',
+      drawer: {
+        title: 'Robadas por: {rival}',
+        queries: 'Consultas robadas ({n})',
+        victimScope: 'Alcance de este repositorio',
+        rivalScope: 'Alcance de {rival}',
+        scopeError: 'No se pudo cargar el alcance del rival — inténtelo de nuevo.',
+        restricted: 'Este rival está fuera de su acceso — su alcance no se muestra.'
+      },
+      tips: {
+        matrix:
+          'Cada fila es un repositorio rival que ganó consultas positivas destinadas a este, medido en la última ejecución. Haga clic en una fila para ver las consultas robadas y ambos alcances. Un rival marcado fuera del carrier no puede ajustarse desde aquí — corrija primero el acceso.',
+        margin:
+          'El menor margen de victoria que tuvo el rival sobre este repositorio en alguna consulta robada. Un margen casi nulo significa que el router decidió la consulta por ruido de embedding.'
       }
     },
     ragas: {

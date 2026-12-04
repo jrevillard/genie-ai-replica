@@ -2335,6 +2335,20 @@ export default {
         tripwire: 'This cycle broke {n} positive tests — the added tags over-suppress. Revert?',
         tripwireRevert: 'View revert options',
         staleSnapshot: 'Tags changed since this suite was generated — regenerate for fresh forbidden rows.',
+        ledger: {
+          title: 'Applied-edit ledger',
+          tip: 'Every applied frontmatter edit is recorded with its evidence and rationale. The machine-readable TSV export rides the repo endpoint; rollback stays in the Revert panel above.',
+          empty: 'No frontmatter edits recorded yet.',
+          loadError: 'Could not load the applied-edit ledger.',
+          col: {
+            when: 'When',
+            field: 'Field',
+            action: 'Action',
+            change: 'Change',
+            run: 'Run',
+            rationale: 'Rationale'
+          }
+        },
         revertTitle: 'Revert tags',
         revertForbiddenCount: '{n} forbidden tags',
         revertAction: 'Revert',

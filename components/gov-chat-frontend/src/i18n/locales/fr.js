@@ -3905,6 +3905,20 @@ export default {
         tripwireRevert: 'Options de retour arrière',
         staleSnapshot:
           'Les tags ont changé depuis la génération de cette suite — régénérez pour des lignes interdites à jour.',
+        ledger: {
+          title: 'Registre des modifications',
+          tip: "Chaque modification de frontmatter appliquée est enregistrée avec sa preuve et sa justification. L'export TSV machine passe par l'endpoint du dépôt ; le retour arrière reste dans le panneau ci-dessus.",
+          empty: 'Aucune modification de frontmatter enregistrée.',
+          loadError: 'Impossible de charger le journal des modifications.',
+          col: {
+            when: 'Quand',
+            field: 'Champ',
+            action: 'Action',
+            change: 'Changement',
+            run: 'Run',
+            rationale: 'Justification'
+          }
+        },
         revertTitle: 'Revenir sur les tags',
         revertForbiddenCount: '{n} tags interdits',
         revertAction: 'Revenir',

@@ -3704,6 +3704,20 @@ export default {
         tripwire: '本轮周期破坏了 {n} 个正例测试——新增标签过度抑制。是否回滚？',
         tripwireRevert: '查看回滚选项',
         staleSnapshot: '自该测试集生成以来标签已发生变更——请重新生成以获得最新的禁用行。',
+        ledger: {
+          title: '修改台账',
+          tip: '每一条已应用的 frontmatter 修改都会连同证据与理由记录在案。机器可读的 TSV 导出走仓库端点；回滚仍在上方面板。',
+          empty: '尚无已记录的 frontmatter 修改。',
+          loadError: '无法加载已应用编辑记录。',
+          col: {
+            when: '时间',
+            field: '字段',
+            action: '操作',
+            change: '变更',
+            run: '运行',
+            rationale: '理由'
+          }
+        },
         revertTitle: '回滚标签',
         revertForbiddenCount: '{n} 个禁用标签',
         revertAction: '回滚',

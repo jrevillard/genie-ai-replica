@@ -120,13 +120,14 @@ beforeEach(() => {
   dispatch.mockResolvedValue({ ok: true, runs: [] });
 });
 
-it('renders the four tabs and a fresh-head badge', async () => {
+it('renders the five tabs and a fresh-head badge', async () => {
   const w = mountDialog();
   await w.vm.$nextTick();
   // Story 8-6: the fourth tab (Benchmarks) hosts the RAGAS panel. The Models
-  // tab moved to the Admin Dashboard (David 2026-10-20).
+  // tab moved to the Admin Dashboard (David 2026-10-20). #2332 WI-1 adds the
+  // fifth tab (Steal matrix) — the carrier-wide worklist.
   const tabs = w.vm.tabDefs.map((t) => t.value);
-  expect(tabs).toEqual(['head', 'test', 'suites', 'ragas']);
+  expect(tabs).toEqual(['head', 'test', 'suites', 'steal', 'ragas']);
   expect(w.vm.headStatus).toBe('present');
 });
 
@@ -2496,5 +2497,151 @@ describe('#2322 — the suites xlsx controls', () => {
     expect(w.vm.advisorLoaded).toBe(false);
     expect(w.vm.advisorExtraRemove).toEqual([]);
     expect(w.vm.advisorNarrowPairs).toEqual([]);
+  });
+});
+
+// ---------- #2332 WI-1: the steal matrix tab ------------------------------
+
+describe('#2332 WI-1 — the steal matrix tab', () => {
+  const MATRIX = {
+    ok: true,
+    result: {
+      repo_id: 'r-1',
+      run_key: 'sm1',
+      total_stolen: 3,
+      carrier_size: 4,
+      rows: [
+        {
+          rival_repo: 'rival-1',
+          rival_name: 'Rival One',
+          stolen_count: 2,
+          stolen_queries: ['Victim q one', 'Victim q two'],
+          margin_min: 0.05,
+          in_carrier: true,
+          last_run: '2026-12-03T10:00:00.000Z',
+          note: null
+        },
+        {
+          rival_repo: 'rival-out',
+          rival_name: 'Rival Out',
+          stolen_count: 1,
+          stolen_queries: ['Victim q three'],
+          margin_min: 0.3,
+          in_carrier: false,
+          last_run: '2026-12-03T10:00:00.000Z',
+          note: "rival lies outside the bound carrier — fix access, don't tune heads"
+        }
+      ]
+    }
+  };
+
+  async function flushes(w, n = 4) {
+    for (let i = 0; i < n; i++) await w.vm.$nextTick();
+  }
+
+  it('the tab fetches on activation and renders the rows in the server sort order', async () => {
+    dispatch.mockImplementation(async (action) => (action === 'okf/headStealMatrix' ? MATRIX : { ok: true, runs: [] }));
+    const w = mountDialog({ initialTab: 'steal' });
+    await flushes(w);
+    expect(dispatch).toHaveBeenCalledWith('okf/headStealMatrix', { repoId: 'r-1', runKey: undefined });
+    expect(w.find('[data-test-id="steal-matrix-table"]').exists()).toBe(true);
+    const rowIds = w.findAll('[data-test-id^="steal-matrix-row-"]').map((x) => x.attributes('data-test-id'));
+    expect(rowIds).toEqual(['steal-matrix-row-rival-1', 'steal-matrix-row-rival-out']); // server order preserved
+    expect(w.text()).toContain('Rival One');
+    expect(w.text()).toContain("rival lies outside the bound carrier — fix access, don't tune heads");
+  });
+
+  it('row click opens the drawer: victim queries + self scope + the rival scope fetched through its own path', async () => {
+    dispatch.mockImplementation(async (action, p) => {
+      if (action === 'okf/headStealMatrix') return MATRIX;
+      if (action === 'okf/headRivalScope') {
+        expect(p).toEqual({ repoId: 'rival-1' });
+        return { ok: true, result: { name: 'Rival One', frontmatter: { topic: ['rival-topic'] } } };
+      }
+      return { ok: true, runs: [] };
+    });
+    const w = mountDialog({ initialTab: 'steal' });
+    await flushes(w);
+    await w.find('[data-test-id="steal-matrix-row-rival-1"]').trigger('click');
+    await flushes(w);
+    expect(dispatch).toHaveBeenCalledWith('okf/headRivalScope', { repoId: 'rival-1' });
+    expect(w.find('[data-test-id="steal-matrix-drawer-queries"]').exists()).toBe(true);
+    expect(w.text()).toContain('Victim q one');
+    expect(w.text()).toContain('cancer-screening'); // the victim's own scope renders
+    expect(w.text()).toContain('rival-topic'); // the rival's scope renders
+    expect(w.find('[data-test-id="steal-matrix-rival-restricted"]').exists()).toBe(false);
+  });
+
+  it('a fenced rival renders the honest restricted note (the 404 the fence gives everyone)', async () => {
+    dispatch.mockImplementation(async (action) => {
+      if (action === 'okf/headStealMatrix') return MATRIX;
+      if (action === 'okf/headRivalScope') return { ok: false, code: 'REPO_NOT_FOUND' };
+      return { ok: true, runs: [] };
+    });
+    const w = mountDialog({ initialTab: 'steal' });
+    await flushes(w);
+    await w.find('[data-test-id="steal-matrix-row-rival-1"]').trigger('click');
+    await flushes(w);
+    expect(w.find('[data-test-id="steal-matrix-rival-restricted"]').exists()).toBe(true);
+  });
+
+  it('an empty matrix renders the honest no-thieves line — never a fake zero', async () => {
+    dispatch.mockImplementation(async (action) =>
+      action === 'okf/headStealMatrix'
+        ? { ok: true, result: { repo_id: 'r-1', run_key: 'sm1', rows: [], total_stolen: 0, carrier_size: 4 } }
+        : { ok: true, runs: [] }
+    );
+    const w = mountDialog({ initialTab: 'steal' });
+    await flushes(w);
+    expect(w.find('[data-test-id="steal-matrix-table"]').exists()).toBe(false);
+    expect(w.find('[data-test-id="steal-matrix-empty"]').exists()).toBe(true);
+  });
+
+  it('the panel does not fetch until the tab is active (a lazy read, not a churn-per-open)', async () => {
+    dispatch.mockImplementation(async (action) => (action === 'okf/headStealMatrix' ? MATRIX : { ok: true, runs: [] }));
+    const w = mountDialog(); // head tab
+    await flushes(w);
+    const stealCalls = dispatch.mock.calls.filter(([a]) => a === 'okf/headStealMatrix');
+    expect(stealCalls).toHaveLength(0);
+  });
+
+  it('a rival-scope failure that is NOT the fence (500, network) is a retryable error — never "outside your access"', async () => {
+    dispatch.mockImplementation(async (action) => {
+      if (action === 'okf/headStealMatrix') return MATRIX;
+      if (action === 'okf/headRivalScope') return { ok: false, code: 'RIVAL_SCOPE_FAILED', message: 'upstream 500' };
+      return { ok: true, runs: [] };
+    });
+    const w = mountDialog({ initialTab: 'steal' });
+    await flushes(w);
+    await w.find('[data-test-id="steal-matrix-row-rival-1"]').trigger('click');
+    await flushes(w);
+    expect(w.find('[data-test-id="steal-matrix-rival-restricted"]').exists()).toBe(false);
+    expect(w.find('[data-test-id="steal-matrix-rival-error"]').exists()).toBe(true);
+  });
+
+  it("a STALE rival-scope response never flips the newer request's spinner off (guard runs before the reset)", async () => {
+    const pending = [];
+    dispatch.mockImplementation(async (action) => {
+      if (action === 'okf/headStealMatrix') return MATRIX;
+      if (action === 'okf/headRivalScope') return new Promise((resolve) => pending.push(resolve));
+      return { ok: true, runs: [] };
+    });
+    const w = mountDialog({ initialTab: 'steal' });
+    await flushes(w);
+    const panel = w.findComponent({ name: 'StealMatrixPanel' });
+    await panel.find('[data-test-id="steal-matrix-row-rival-1"]').trigger('click');
+    await flushes(w);
+    await panel.find('[data-test-id="steal-matrix-row-rival-out"]').trigger('click');
+    await flushes(w);
+    expect(pending).toHaveLength(2); // two requests in flight: A then B
+    pending[0]({ ok: true, result: { name: 'Rival One', frontmatter: {} } }); // A resolves LAST-in-order
+    await flushes(w);
+    expect(panel.vm.rivalScopeLoading).toBe(true); // the stale answer reset nothing
+    expect(panel.vm.openRow.rival_repo).toBe('rival-out'); // B is the drawer's row
+    pending[1]({ ok: true, result: { name: 'Rival Out', frontmatter: {} } });
+    await flushes(w);
+    expect(panel.vm.rivalScopeLoading).toBe(false);
+    expect(panel.vm.openRow.rival_repo).toBe('rival-out');
+    expect(panel.vm.rivalScope.name).toBe('Rival Out');
   });
 });

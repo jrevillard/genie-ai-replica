@@ -1840,6 +1840,11 @@
            panel owns its generate/run/results/explain/import/export UI);
            the dialog only supplies the repo + read-only posture and merges
            the panel's suites into the shared saved list above. -->
+      <!-- #2332 WI-1 — the steal matrix: who wins the positives of this
+           repository, carrier-wide. Lazy fetch on first activation. -->
+      <div v-show="tab === 'steal'" class="okf-headtest__pane" data-test-id="okf-lab-pane-steal">
+        <StealMatrixPanel :repo="repo" :tab-now="tab" />
+      </div>
       <div v-show="tab === 'ragas'" class="okf-headtest__pane">
         <OkfRagasPanel ref="ragasPanel" :repo="repo" :read-only="readOnly" @changed="refreshRagasSuites()" />
       </div>
@@ -1906,6 +1911,7 @@ import translateMixin from '../../../mixins/translateMixin';
 import evalContextSurfaceMixin from '../../../mixins/evalContextSurfaceMixin';
 import { translateLabError, isLabelsStale, labOutcomeText, pairingReasonText } from '../../../services/okfRepoOps';
 import { toEpochMs } from '../piiReview.js';
+import { fieldsOf as fieldsOfShared } from './frontmatterFields';
 import { saveBlob } from '../../../utils/fileDownload';
 import DsDialog from '../../ds/Dialog.vue';
 import DsTabs from '../../ds/Tabs.vue';
@@ -1924,18 +1930,13 @@ import DsProgress from '../../ds/Progress.vue';
 import EvalContextPanel from './EvalContextPanel.vue';
 import EvalContextPicker from './EvalContextPicker.vue';
 import OkfLabGuideDialog from './LabGuideDialog.vue';
+// #2332 WI-1 — the steal matrix: the carrier-wide worklist, its own pane
+// component (the RagasPanel idiom).
+import StealMatrixPanel from './StealMatrixPanel.vue';
 
 // The head text is assembled server-side as "Label: v1, v2. …" lines; the
 // panel re-renders each frontmatter field from the STORED frontmatter on
 // the repo doc (the head text itself stays verbatim in the tooltip).
-const HEAD_FIELDS = [
-  { key: 'topic', labelKey: 'okf.frontmatter.field.topic', label: 'Topics' },
-  { key: 'entity', labelKey: 'okf.frontmatter.field.entity', label: 'Entities' },
-  { key: 'keyword', labelKey: 'okf.frontmatter.field.keyword', label: 'Keywords' },
-  { key: 'scope', labelKey: 'okf.frontmatter.field.scope', label: 'Scope' },
-  { key: 'forbidden', labelKey: 'okf.frontmatter.field.forbidden', label: 'Not about' }
-];
-
 export default {
   name: 'OkfTestingLabDialog',
   components: {
@@ -1953,7 +1954,8 @@ export default {
     OkfRagasPanel,
     EvalContextPanel,
     EvalContextPicker,
-    OkfLabGuideDialog
+    OkfLabGuideDialog,
+    StealMatrixPanel
   },
   mixins: [translateMixin, evalContextSurfaceMixin],
   props: {
@@ -2145,6 +2147,7 @@ export default {
         { value: 'head', label: this.translate('okf.testingLab.tab.head', 'Head') },
         { value: 'test', label: this.translate('okf.testingLab.tab.test', 'Test') },
         { value: 'suites', label: this.translate('okf.testingLab.tab.suites', 'Suites & analytics') },
+        { value: 'steal', label: this.translate('okf.testingLab.tab.steal', 'Steal matrix') },
         { value: 'ragas', label: this.translate('okf.testingLab.tab.ragas', 'RAGAS Benchmarks') }
       ];
       // #2061 phase 4 (E-5): the Evaluation Context composer tab. It is
@@ -2172,12 +2175,9 @@ export default {
       return [...head, ...ragas].sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
     },
     headFields() {
-      const fm = (this.repo && this.repo.frontmatter) || {};
-      return HEAD_FIELDS.map((f) => ({
-        ...f,
-        label: this.translate(f.labelKey, f.label),
-        values: Array.isArray(fm[f.key]) ? fm[f.key] : fm[f.key] ? [String(fm[f.key])] : []
-      }));
+      // the SHARED vocabulary + normalizer (frontmatterFields) — the same
+      // table the steal matrix's drawer renders
+      return fieldsOfShared((this.repo && this.repo.frontmatter) || {}, (k, fb) => this.translate(k, fb));
     },
     scoreRows() {
       if (!this.lastResult) return [];

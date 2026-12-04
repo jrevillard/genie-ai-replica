@@ -17,6 +17,7 @@
  */
 
 import httpService from './httpService';
+import repoOkfService from './repoOkfService';
 
 function rid(repoId) {
   return encodeURIComponent(repoId);
@@ -295,6 +296,30 @@ const headTestService = {
       }
     );
     return res && res.data ? res.data : null;
+  },
+
+  // ─── #2332 WI-1: the steal matrix (carrier-wide worklist) ─────────────────
+
+  /** The steal matrix: one run's lost positives aggregated by winner →
+   *  {repo_id, run_key, rows[], total_stolen, carrier_size, note?}. Rows
+   *  arrive in the server's sort order (stolen_count desc). runKey pins a
+   *  named run; absent → the repo's latest run. */
+  async stealMatrix(repoId, runKey) {
+    const q = runKey ? `?run_key=${encodeURIComponent(runKey)}` : '';
+    const res = await httpService.get(`/okf/repos/${rid(repoId)}/routing-steal-matrix${q}`);
+    return res && res.data ? res.data : null;
+  },
+
+  /** The RIVAL's scope for the drawer — through the rival's OWN
+   *  read-scoped repo GET. A caller who cannot traverse the rival gets the
+   *  404 the fence gives everyone; the panel renders the honest restricted
+   *  note. NEVER bundle rival frontmatter into another endpoint. */
+  // #2332 /simplify (reuse) — the transport is repoOkfService.get's (the
+  // same endpoint, the same unwrap, one path-encoding spelling); this
+  // projection stays the drawer's contract.
+  async rivalScope(repoId) {
+    const doc = await repoOkfService.get(repoId);
+    return doc ? { name: doc.name || null, frontmatter: doc.frontmatter || {} } : null;
   }
 };
 

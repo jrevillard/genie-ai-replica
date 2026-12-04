@@ -28,7 +28,8 @@ const {
   updateSchema,
   cloneSchema,
   lifecycleSchema,
-  piiAckSchema
+  piiAckSchema,
+  sinceQuerySchema
 } = require('../validators/repository-validator');
 const lifecycleService = require('../services/lifecycle-service');
 const { intentName, nameFromSource, slugFor } = require('../services/slug');
@@ -195,6 +196,8 @@ const call =
 // The service-call opts, spelled twice instead of ~80 times.
 const adminOpts = (req) => ({ authz: authzForService(req), actor: actorFrom(req) });
 const readOpts = (req) => ({ authz: authzForService(req) });
+// #2335 WI-4a — the bulk ledger's gate reuses the ONE superadmin authority.
+const { isSuperadminCaller } = require('./evaluation-context-controller');
 
 async function createRepo(req, res, next) {
   try {
@@ -2775,6 +2778,65 @@ const stealMatrix = call((req) =>
   })
 );
 /**
+ * #2335 WI-4a — GET /repos/:repo_id/head-tuning-ledger (read scope).
+ * JSON rows by default; ?format=tsv answers the STABLE external contract
+ * (text/tab-separated-values, columns repo/field/action/was/now/run_key/
+ * rationale — owner: David FORDEN, 2026-12-04; changing it is a
+ * coordinated cross-repo change, never a drive-by).
+ */
+async function headTuningLedger(req, res, next) {
+  try {
+    const format = req.query && req.query.format;
+    const out = await repoService.headTuningLedger(req.params.repo_id, readOpts(req));
+    if (format === 'tsv') {
+      const tsv = repoService.headTuningLedgerTsv(out.rows, {
+        [out.repo_id]: out.repo_name
+      });
+      return sendAttachment(res, {
+        body: tsv,
+        filename: 'head-tuning-ledger-' + req.params.repo_id + '.tsv',
+        contentType: 'text/tab-separated-values; charset=utf-8'
+      });
+    }
+    return res.status(200).json(out);
+  } catch (err) {
+    next(err);
+  }
+}
+/**
+ * #2335 WI-4a — the bulk ledger's OWN superadmin gate (the SAME authority
+ * as the eval-context surfaces — the #2102 posture — but the refusal
+ * speaks for the LEDGER: the operator whose export was refused must not
+ * be sent hunting in the eval-context UI).
+ */
+function requireSuperadminLedger(req, res, next) {
+  if (isSuperadminCaller(req)) return next();
+  return res.status(403).json({
+    error: 'FORBIDDEN_SCOPE',
+    message:
+      'the bulk head-tuning ledger crosses repositories — a superadmin (the tools-admin role or a wildcard okf:*:*:admin scope) is required'
+  });
+}
+
+async function headTuningLedgerBulk(req, res, next) {
+  try {
+    // the cursor is validated at the house Joi seam (sinceQuerySchema) —
+    // an unvalidated since is a silently wrong export window (AQL compares
+    // strings) AND rides the Content-Disposition header (CR/LF -> 500).
+    validate(sinceQuerySchema, { since: req.query && req.query.since });
+    const since = (req.query && req.query.since) || '1970-01-01T00:00:00.000Z';
+    const { rows, nameById } = await repoService.headTuningLedgerSince(since, readOpts(req));
+    const tsv = repoService.headTuningLedgerTsv(rows, nameById || {});
+    return sendAttachment(res, {
+      body: tsv,
+      filename: 'head-tuning-ledger-' + since.slice(0, 10) + '.tsv',
+      contentType: 'text/tab-separated-values; charset=utf-8'
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+/**
  * #2334 WI-3 — GET /repos/:repo_id/routing-forbidden-collisions?run_key=.
  * The standalone forbidden-collision repo card: token/lemma overlap
  * between the repo's own forbidden tags and its queries, with the run's
@@ -2902,11 +2964,17 @@ const probeRagasEntry = call((req) =>
 );
 // #2322 review round: ONE xlsx response shape and ONE upload prologue for
 // every xlsx handler — the header pair had grown to four hand-copied
-// triples and the empty-upload guard to two, free to drift.
-function sendXlsx(res, { body, filename }) {
-  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+// triples and the empty-upload guard to two, free to drift. #2335 /simplify:
+// the transport half is content-type-parameterized (sendAttachment) so the
+// TSV ledger exports share it instead of re-copying the triple.
+function sendAttachment(res, { body, filename, contentType }) {
+  res.setHeader('Content-Type', contentType);
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   res.status(200).send(body);
+}
+const XLSX_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+function sendXlsx(res, { body, filename }) {
+  sendAttachment(res, { body, filename, contentType: XLSX_CONTENT_TYPE });
 }
 
 function xlsxUploadBytes(req) {
@@ -3019,6 +3087,9 @@ module.exports = {
   listTestSuiteRuns,
   routingForbiddenCollisions,
   stealMatrix,
+  headTuningLedger,
+  headTuningLedgerBulk,
+  requireSuperadminLedger,
   generateRagasSuite,
   getRagasSuite,
   cancelRagasSuiteGeneration,

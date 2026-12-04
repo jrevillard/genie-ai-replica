@@ -586,7 +586,8 @@ it('1-8c: explain flow renders suggestion chips, saves via the shared two-write 
   await w.vm.$nextTick();
   expect(dispatch).toHaveBeenCalledWith('okf/saveFrontmatter', {
     repoId: 'r-1',
-    shape: expect.objectContaining({ forbidden: ['mental-health', 'communicable-disease'] })
+    shape: expect.objectContaining({ forbidden: ['mental-health', 'communicable-disease'] }),
+    ledgerMeta: expect.anything()
   });
   expect(w.vm.taughtTags).toEqual(['communicable-disease']);
   // 4. Rebuild head & re-run → headRebuild + routing-test for the SAME query
@@ -692,7 +693,8 @@ it('1-8c: batch advice — Explain failures renders add-all chips and saves them
   await w.vm.$nextTick();
   expect(dispatch).toHaveBeenCalledWith('okf/saveFrontmatter', {
     repoId: 'r-1',
-    shape: expect.objectContaining({ forbidden: ['mental-health', 'communicable-disease', 'hiv'] })
+    shape: expect.objectContaining({ forbidden: ['mental-health', 'communicable-disease', 'hiv'] }),
+    ledgerMeta: expect.anything()
   });
   // Rebuild head & re-run suite is now offered
   const rerun = w.findAll('button').find((b) => b.text().includes('Rebuild head & re-run suite'));
@@ -887,7 +889,8 @@ it('1-8d: removal chips — positive-failure attribution renders and a click fil
   await w.vm.$nextTick();
   expect(dispatch).toHaveBeenCalledWith('okf/saveFrontmatter', {
     repoId: 'r-1',
-    shape: expect.objectContaining({ forbidden: ['mental-health'] })
+    shape: expect.objectContaining({ forbidden: ['mental-health'] }),
+    ledgerMeta: expect.anything()
   });
   expect(w.vm.removedTags).toEqual(['lung-cancer']);
   // After a removal the rebuild & re-run flow is offered.
@@ -938,7 +941,7 @@ it('1-8d: tripwire — a same-suite positive-pass-rate drop raises the strip and
   await w.vm.showRevertPanel();
   expect(w.vm.revertHighlight).toBe(true);
   expect(w.vm.revertEntries).toHaveLength(1);
-  expect(dispatch).toHaveBeenLastCalledWith('okf/frontmatterHistory', { repoId: 'r-1' });
+  expect(dispatch).toHaveBeenCalledWith('okf/frontmatterHistory', { repoId: 'r-1' }); // the ledger read rides after it (#2335 WI-4a)
   // A different suite never compares across identities: regenerating clears it.
   dispatch.mockResolvedValueOnce({ ok: true, result: { suite_key: 's2' } });
   dispatch.mockResolvedValueOnce({ ok: true, runs: [] });
@@ -1522,6 +1525,12 @@ it('1-8g-t: suite deletion requires the confirm dialog — cancel keeps, confirm
  * ANY other control held it — no queue, no retry, no error — and the pane
  * then rendered a confident empty state for a request that never ran.
  * ---------------------------------------------------------------------- */
+
+// #2335 /simplify: ONE flushes for the wave's describes (the extra
+// ticks are harmless — a longer settle, never a shorter one)
+async function flushes(w, n = 6) {
+  for (let i = 0; i < n; i++) await w.vm.$nextTick();
+}
 
 describe('#932: the labels-stale pill mirrors the edit-to-drain window', () => {
   it('shows the pill only when the repo republished after a prior drain and has not re-drained', async () => {
@@ -2272,7 +2281,11 @@ describe('#2303 — the Advisor names the thief: steal pairs, rival chips, sharp
     await w.vm.$nextTick();
     const call = dispatch.mock.calls.find((c) => c[0] === 'okf/applyForbiddenToRepo');
     expect(call).toBeTruthy();
-    expect(call[1]).toEqual({ repoId: 'rival', tags: ['vat-forms'] });
+    expect(call[1]).toEqual({
+      repoId: 'rival',
+      tags: ['vat-forms'],
+      ledgerMeta: { rationale: 'teach-rival', run_key: undefined }
+    });
     w.unmount();
   });
 
@@ -2643,5 +2656,131 @@ describe('#2332 WI-1 — the steal matrix tab', () => {
     expect(panel.vm.rivalScopeLoading).toBe(false);
     expect(panel.vm.openRow.rival_repo).toBe('rival-out');
     expect(panel.vm.rivalScope.name).toBe('Rival Out');
+  });
+});
+
+// ---------- #2335 WI-4a — the applied-edit ledger ---------------------------
+
+describe('#2335 WI-4a — the applied-edit ledger in the Lab', () => {
+  const LEDGER_ROWS = [
+    {
+      repo_id: 'r-1',
+      field: 'topic',
+      action: 'add',
+      was: ['a'],
+      now: ['a', 'cancer'],
+      evidence: { run_key: 'run-42', query: null },
+      applied_by: 'steward-1',
+      applied_at: '2026-12-04T00:00:00.000Z',
+      rationale: 'teach-tag'
+    },
+    {
+      repo_id: 'r-1',
+      field: 'summary',
+      action: 'reword',
+      was: 'Old.',
+      now: 'New.',
+      evidence: { run_key: null, query: null },
+      applied_by: 'steward-1',
+      applied_at: '2026-12-04T00:00:00.000Z',
+      rationale: 'editor-save'
+    }
+  ];
+
+  it('the ledger renders below the Revert panel: who, field, change, run, rationale', async () => {
+    dispatch.mockImplementation(async (action) => {
+      if (action === 'okf/headLedger')
+        return { ok: true, result: { repo_id: 'r-1', repo_name: 'R', rows: LEDGER_ROWS } };
+      if (action === 'okf/frontmatterHistory') return { ok: true, entries: [] };
+      return { ok: true, runs: [] };
+    });
+    const w = mountDialog({ initialTab: 'suites' });
+    await flushes(w, 6);
+    const table = w.find('[data-test-id="okf-lab-ledger-table"]');
+    expect(table.exists()).toBe(true);
+    expect(w.text()).toContain('teach-tag');
+    expect(w.text()).toContain('editor-save');
+    expect(w.text()).toContain('cancer'); // the now-value renders
+    expect(w.text()).toContain('run-42'); // the evidence run renders
+  });
+
+  it('an empty ledger renders the honest empty line — never a fake table', async () => {
+    dispatch.mockImplementation(async (action) => {
+      if (action === 'okf/headLedger') return { ok: true, result: { repo_id: 'r-1', repo_name: 'R', rows: [] } };
+      if (action === 'okf/frontmatterHistory') return { ok: true, entries: [] };
+      return { ok: true, runs: [] };
+    });
+    const w = mountDialog({ initialTab: 'suites' });
+    await flushes(w, 6);
+    expect(w.find('[data-test-id="okf-lab-ledger-table"]').exists()).toBe(false);
+    expect(w.find('[data-test-id="okf-lab-ledger-empty"]').exists()).toBe(true);
+  });
+
+  it('the teach-tag save carries its evidence envelope (rationale + the shown run)', async () => {
+    dispatch.mockImplementation(async (action) => {
+      if (action === 'okf/saveFrontmatter') {
+        return { ok: true, step: 'done', yaml: {}, doc: {} };
+      }
+      if (action === 'okf/headLedger') return { ok: true, result: { repo_id: 'r-1', repo_name: 'R', rows: [] } };
+      if (action === 'okf/frontmatterHistory') return { ok: true, entries: [] };
+      if (action === 'okf/headRunsList') return { ok: true, runs: [{ run_key: 'run-42' }] };
+      return { ok: true, runs: [] };
+    });
+    const w = mountDialog({ initialTab: 'suites' });
+    await flushes(w, 6);
+    w.vm.batchTags = ['cancer-screening'];
+    await w.vm.onTeachTag('cancer-screening');
+    await flushes(w);
+    const saveCall = dispatch.mock.calls.find(([a]) => a === 'okf/saveFrontmatter');
+    expect(saveCall).toBeTruthy();
+    expect(saveCall[1].ledgerMeta).toMatchObject({ rationale: 'teach-tag' });
+  });
+
+  it('the chip REMOVE save carries the chip-remove envelope', async () => {
+    dispatch.mockImplementation(async (action) => {
+      if (action === 'okf/saveFrontmatter') return { ok: true, step: 'done', yaml: {}, doc: {} };
+      if (action === 'okf/headLedger') return { ok: true, result: { repo_id: 'r-1', repo_name: 'R', rows: [] } };
+      if (action === 'okf/frontmatterHistory') return { ok: true, entries: [] };
+      return { ok: true, runs: [] };
+    });
+    const w = mountDialog({ initialTab: 'suites' });
+    await flushes(w, 6);
+    w.vm.suite = { suite_key: 's1' };
+    await w.vm.onRemoveTag('nutrition');
+    await flushes(w);
+    const saveCall = dispatch.mock.calls.find(([a]) => a === 'okf/saveFrontmatter');
+    expect(saveCall).toBeTruthy();
+    expect(saveCall[1].ledgerMeta).toMatchObject({ rationale: 'chip-remove' });
+  });
+});
+
+describe('#2335 WI-4a review round — the ledger load is honest', () => {
+  it('a failed ledger read surfaces the error — never a fabricated empty audit', async () => {
+    dispatch.mockImplementation(async (action) => {
+      if (action === 'okf/headLedger') return { ok: false, code: 'LEDGER_FAILED', message: 'ledger store down' };
+      if (action === 'okf/frontmatterHistory') return { ok: true, entries: [] };
+      return { ok: true, runs: [] };
+    });
+    const w = mountDialog({ initialTab: 'suites' });
+    await flushes(w);
+    expect(w.text()).toContain('ledger store down');
+    expect(w.find('[data-test-id="okf-lab-ledger-empty"]').exists()).toBe(false);
+  });
+
+  it('a successful save RELOADS the ledger (the row the save just minted shows up)', async () => {
+    dispatch.mockImplementation(async (action) => {
+      if (action === 'okf/saveFrontmatter') return { ok: true, step: 'done', yaml: {}, doc: {} };
+      if (action === 'okf/headLedger') return { ok: true, result: { repo_id: 'r-1', repo_name: 'R', rows: [] } };
+      if (action === 'okf/frontmatterHistory') return { ok: true, entries: [] };
+      return { ok: true, runs: [] };
+    });
+    const w = mountDialog({ initialTab: 'suites' });
+    await flushes(w);
+    dispatch.mockClear();
+    w.vm.batchTags = ['cancer-screening'];
+    await w.vm.onTeachTag('cancer-screening');
+    await flushes(w);
+    const ledgerLoads = dispatch.mock.calls.filter(([a]) => a === 'okf/headLedger');
+    expect(ledgerLoads.length).toBeGreaterThanOrEqual(1); // the save reloaded the ledger
   });
 });

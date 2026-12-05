@@ -3886,6 +3886,30 @@ export default {
         positiveFailuresTitle: 'Por qué los positivos dejaron de pasar',
         classification:
           'Positivos perdidos: {steal} robados por un rival, {veto} vetados por etiquetas propias, {margin} eliminados por margen, {nowin} sin reclamador.',
+        classes: {
+          rivalLexicalEcho: '{n} pregunta(s) que gana un depósito vecino porque sus palabras se parecen',
+          rivalLexicalEchoAction: 'Enseñe al rival a apartarse — añada las etiquetas sugeridas abajo.',
+          outOfFamilyAdvertising: '{n} pregunta(s) que este depósito reclamó pero pertenecen a otro depósito',
+          outOfFamilyAdvertisingAction:
+            'Elimine las etiquetas demasiado amplias — las eliminaciones de abajo deshacen la publicidad.',
+          victimForbiddenSelfSabotage: '{n} pregunta(s) propias bloqueadas por sus propias etiquetas prohibidas',
+          victimForbiddenSelfSabotageAction:
+            'Reformule la etiqueta en colisión — las tarjetas de colisión de abajo nombran la corrección.',
+          aspirationalFrontmatter: '{n} pregunta(s) sobre un tema que ningún depósito del ámbito evaluado cubre',
+          aspirationalFrontmatterAction:
+            'Corrija los temas declarados o divida el corpus — estas preguntas pasaron al conjunto frontera de la suite.',
+          carrierAccessLeak: '{n} pregunta(s) respondida(s) aunque pertenecen fuera del ámbito evaluado',
+          carrierAccessLeakAction:
+            'Corrija el acceso — conceda o delimite el ámbito en el panel Access. Aquí no aplica ningún ajuste de etiquetas.',
+          marginNoise: '{n} pregunta(s) perdida(s) por poco — sin causa sistemática',
+          marginNoiseAction: 'Si se agrupan en torno a un mismo tema, considere dividir el ámbito del depósito.',
+          evidenceStolen: 'ganada por {name}',
+          evidenceMargin: 'margen {m}',
+          evidenceBelongsTo: 'pertenece a {repo}',
+          evidenceVeto: 'bloqueada por la etiqueta «{tag}»',
+          evidenceCosine: 'cercanía de la etiqueta {c}',
+          evidenceOutOfScope: 'fuera del ámbito evaluado'
+        },
         pairAdviceTitle: 'Positivos robados — ordenados por fallos recuperables',
         impactRecovers: 'recupera {n}',
         impactSilences: 'silencia {m}',

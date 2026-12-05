@@ -3891,6 +3891,31 @@ export default {
         positiveFailuresTitle: 'Pourquoi les positifs ne passent plus',
         classification:
           'Positifs perdus : {steal} volés par un rival, {veto} vetos par nos propres tags, {margin} tués par la marge, {nowin} sans répondant.',
+        classes: {
+          rivalLexicalEcho: '{n} question(s) gagnée(s) par un dépôt voisin car ses mots se ressemblent',
+          rivalLexicalEchoAction: 'Apprenez au rival à s’écarter — ajoutez les tags suggérés ci-dessous.',
+          outOfFamilyAdvertising: '{n} question(s) revendiquée(s) par ce dépôt mais appartenant à un autre dépôt',
+          outOfFamilyAdvertisingAction:
+            'Retirez les tags trop larges — les retraits ci-dessous annulent la publicité hors domaine.',
+          victimForbiddenSelfSabotage: '{n} question(s) du dépôt bloquée(s) par ses propres tags interdits',
+          victimForbiddenSelfSabotageAction:
+            'Reformulez le tag en collision — les cartes de collision ci-dessous nomment le correctif.',
+          aspirationalFrontmatter: '{n} question(s) sur un sujet qu’aucun dépôt du périmètre évalué ne couvre',
+          aspirationalFrontmatterAction:
+            'Corrigez les sujets déclarés ou scindez le corpus — ces questions ont rejoint l’ensemble frontière de la suite.',
+          carrierAccessLeak: '{n} question(s) obtenue(s) bien qu’appartenant hors du périmètre évalué',
+          carrierAccessLeakAction:
+            'Corrigez l’accès — accordez ou délimitez le périmètre dans le panneau Access. Aucun réglage de tags ne s’applique ici.',
+          marginNoise: '{n} question(s) perdue(s) de justesse — aucune cause systématique',
+          marginNoiseAction:
+            'Si elles se regroupent autour d’un même sujet, envisagez de scinder le périmètre du dépôt.',
+          evidenceStolen: 'gagnée par {name}',
+          evidenceMargin: 'marge {m}',
+          evidenceBelongsTo: 'appartient à {repo}',
+          evidenceVeto: 'bloquée par le tag « {tag} »',
+          evidenceCosine: 'proximité du tag {c}',
+          evidenceOutOfScope: 'hors du périmètre évalué'
+        },
         pairAdviceTitle: 'Positifs volés — classés par échecs récupérables',
         impactRecovers: 'récupère {n}',
         impactSilences: 'réduit au silence {m}',

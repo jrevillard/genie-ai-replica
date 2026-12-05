@@ -3902,6 +3902,31 @@ export default {
         positiveFailuresTitle: 'Warum die Positivfälle nicht mehr bestehen',
         classification:
           'Verlorene Positive: {steal} von einem Rivalen gestohlen, {veto} durch eigene Tags vetoiert, {margin} an der Marge getötet, {nowin} unbeantwortet.',
+        classes: {
+          rivalLexicalEcho: '{n} Frage(n), die ein Nachbar-Repository gewinnt, weil sich seine Wörter ähneln',
+          rivalLexicalEchoAction:
+            'Bringen Sie dem Rivalen bei auszuweichen — fügen Sie die vorgeschlagenen Tags unten hinzu.',
+          outOfFamilyAdvertising: '{n} Frage(n), die dieses Repository beanspruchte, aber einem anderen gehören',
+          outOfFamilyAdvertisingAction:
+            'Entfernen Sie die zu breiten Tags — die Entfernungen unten machen die Werbung rückgängig.',
+          victimForbiddenSelfSabotage: '{n} eigene Frage(n), blockiert durch die eigenen verbotenen Tags',
+          victimForbiddenSelfSabotageAction:
+            'Formulieren Sie den kollidierenden Tag um — die Kollisionskarten unten nennen die Korrektur.',
+          aspirationalFrontmatter: '{n} Frage(n) zu einem Thema, das kein Repository des bewerteten Umfangs abdeckt',
+          aspirationalFrontmatterAction:
+            'Korrigieren Sie die deklarierten Themen oder teilen Sie den Korpus — diese Fragen wanderten in die Grenzmenge der Suite.',
+          carrierAccessLeak: '{n} Frage(n), beantwortet obwohl außerhalb des bewerteten Umfangs',
+          carrierAccessLeakAction:
+            'Korrigieren Sie den Zugriff — gewähren oder begrenzen Sie den Umfang im Access-Bereich. Keine Tag-Anpassung gilt hier.',
+          marginNoise: '{n} Frage(n) knapp verloren — keine systematische Ursache',
+          marginNoiseAction: 'Wenn sie sich um ein Thema scharen, erwägen Sie eine Teilung des Repository-Umfangs.',
+          evidenceStolen: 'gewonnen von {name}',
+          evidenceMargin: 'Marge {m}',
+          evidenceBelongsTo: 'gehört zu {repo}',
+          evidenceVeto: 'blockiert durch den Tag „{tag}“',
+          evidenceCosine: 'Tag-Nähe {c}',
+          evidenceOutOfScope: 'außerhalb des bewerteten Umfangs'
+        },
         pairAdviceTitle: 'Gestohlene Positive — sortiert nach wiedererlangbaren Fehlern',
         impactRecovers: 'gewinnt {n} zurück',
         impactSilences: 'unterdrückt {m}',

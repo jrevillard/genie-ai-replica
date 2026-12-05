@@ -3789,6 +3789,27 @@ export default {
         positiveFailuresTitle: 'ทำไมกรณีบวกจึงผ่านไม่ได้อีกต่อไป',
         classification:
           'โพซิทีฟที่หายไป: {steal} ถูกคู่แข่งแย่งไป, {veto} ถูกแท็กตัวเองยับยั้ง, {margin} ถูกตัดด้วยมาร์จิน, {nowin} ไม่มีผู้อ้างสิทธิ์',
+        classes: {
+          rivalLexicalEcho: '{n} คำถามที่คลังข้างเคียงชนะเพราะคำพูดคล้ายกัน',
+          rivalLexicalEchoAction: 'สอนคู่แข่งให้ถอย — เพิ่มป้ายกำกับที่แนะนำด้านล่าง',
+          outOfFamilyAdvertising: '{n} คำถามที่คลังนี้อ้างสิทธิ์แต่เป็นของคลังอื่น',
+          outOfFamilyAdvertisingAction: 'ลบป้ายกำกับที่กว้างเกินไป — การลบด้านล่างยกเลิกการโฆษณานั้น',
+          victimForbiddenSelfSabotage: '{n} คำถามของตัวเองที่ถูกป้ายห้ามของตัวเองขวาง',
+          victimForbiddenSelfSabotageAction: 'เขียนป้ายที่ชนกันใหม่ — การ์ดความชนด้านล่างระบุวิธีแก้',
+          aspirationalFrontmatter: '{n} คำถามเกี่ยวกับหัวข้อที่ไม่มีคลังใดในขอบเขตที่ประเมินครอบคลุม',
+          aspirationalFrontmatterAction:
+            'แก้หัวข้อที่ประกาศไว้หรือแบ่งคลังข้อมูล — คำถามเหล่านี้ย้ายไปชุดขอบเขตของชุดทดสอบแล้ว',
+          carrierAccessLeak: '{n} คำถามที่ได้รับคำตอบแม้อยู่นอกขอบเขตที่ประเมิน',
+          carrierAccessLeakAction: 'แก้การเข้าถึง — ให้สิทธิ์หรือกำหนดขอบเขตในแผง Access ที่นี่ไม่ใช้การปรับป้ายกำกับ',
+          marginNoise: '{n} คำถามที่แพ้อย่างฉิวเฉียว — ไม่มีสาเหตุเป็นระบบ',
+          marginNoiseAction: 'ถ้ารวมกลุ่มอยู่ในหัวข้อเดียวกัน ให้พิจารณาแบ่งขอบเขตของคลัง',
+          evidenceStolen: 'ชนะโดย {name}',
+          evidenceMargin: 'ระยะขอบ {m}',
+          evidenceBelongsTo: 'เป็นของ {repo}',
+          evidenceVeto: 'ถูกขวางโดยป้าย "{tag}"',
+          evidenceCosine: 'ความใกล้ป้าย {c}',
+          evidenceOutOfScope: 'อยู่นอกขอบเขตที่ประเมิน'
+        },
         pairAdviceTitle: 'โพซิทีฟที่ถูกแย่ง — เรียงตามความล้มเหลวที่ฟื้นได้',
         impactRecovers: 'กู้คืน {n}',
         impactSilences: 'ปิดกั้น {m}',

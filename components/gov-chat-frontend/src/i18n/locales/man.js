@@ -3784,6 +3784,31 @@ export default {
         positiveFailuresTitle: 'Mun na positivelu pasa ke kura',
         classification:
           'Positive a si: {steal} nya wɔ sani, {veto} wo hyeɛ no too, {margin} margin kun, {nowin} obi nkyea.',
+        classes: {
+          rivalLexicalEcho: 'Nsɛmmisa {n} a repo a ɛbɛn hɔ no di nkonim wɔ mu, ɛfiri sɛ ne nsɛmfua de sɛ biara',
+          rivalLexicalEchoAction: 'Kyɛ rival no kwan — ka nsɛmfua a wɔakyerɛkyerɛ no a ɛwɔ ase ha no ho.',
+          outOfFamilyAdvertising: 'Nsɛmmisa {n} a repo yi gyee no mu nanso ɛwɔ repo foforɔ',
+          outOfFamilyAdvertisingAction:
+            'Yi nsɛmfua a ɛtrɛw dodo no fi hɔ — nneɛma a wɔayi no fi hɔ a ɛwɔ ase ha no ma no tu.',
+          victimForbiddenSelfSabotage:
+            'Nsɛmmisa {n} a ɛwɔ repo no ara mu na wɔabarawa no, ɛfiri sɛ ɛyɛ ne nsɛmfua a wɔbaraa no',
+          victimForbiddenSelfSabotageAction:
+            'Kyerɛw nsɛmfua a ɛgye mu no bio — akatua a ɛwɔ ase ha no kyerɛ sɛnea wɔbɛsa no.',
+          aspirationalFrontmatter: 'Nsɛmmisa {n} a ɛfa nneɛma ho a bia wɔn a wɔrehwehwɛ mu no, bia mma onyaa',
+          aspirationalFrontmatterAction:
+            'Sa nsɛmfua a wɔakyɛ no mu bio anaasɛ pa corpus no mu — nsɛmmisa yi kɔɔ suite no ahyɛn so no.',
+          carrierAccessLeak: 'Nsɛmmisa {n} a wɔde maa no mu ɛnwɔ a ɛfiri akyire',
+          carrierAccessLeakAction:
+            'Sa kwan a wɔfa so nya nsɛm no — Access panel no mu na ɛwɔ hɔ. Nsɛmfua ntɛm nkyɛ nnyɛ hɔ.',
+          marginNoise: 'Nsɛmmisa {n} a wɔdii no nkonim wɔ kakra bi mu — nneɛma biara nnyɛ ne nkyɛn',
+          marginNoiseAction: 'Sɛ wɔka bom wɔ nneɛma biako ho a, hwɛ sɛ wobɛtew repo no nkyɛ mu.',
+          evidenceStolen: '{name} dii nkonim',
+          evidenceMargin: 'nkyɛ {m}',
+          evidenceBelongsTo: 'ɛwɔ {repo}',
+          evidenceVeto: 'nsɛmfua "{tag}" na ɔbaraa no',
+          evidenceCosine: 'nsɛmfua a ɛbɛn {c}',
+          evidenceOutOfScope: 'ɛwɔ akyire'
+        },
         pairAdviceTitle: 'Positive a wɔnya — wɔ hyehyɛ sɛ wobetu',
         impactRecovers: 'a bora {n}',
         impactSilences: 'a fari {m}',

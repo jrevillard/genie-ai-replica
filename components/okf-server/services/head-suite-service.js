@@ -84,6 +84,8 @@ const { sidecar } = require('./ragas-sidecar-client');
 // LLM, no DB): token/lemma overlap between a repo's forbidden tags and
 // its queries, with the run's measured forbidden_cosine as evidence.
 const { detectForbiddenCollisions, isSteal, lostPositive } = require('./forbidden-collision-detector');
+// #2338 WI-7 — the six-class failure classifier (deterministic, pure)
+const { classifyFailureRows, FAILURE_CLASSES } = require('./head-failure-classes');
 
 const HEAD_TEST_RUNS_COLLECTION = 'okf_head_test_runs';
 // Story 1-8f — per-class generation ceilings ("any number of tests for any
@@ -3679,6 +3681,29 @@ async function explainSuiteFailures(repoId, suiteKey, opts = {}) {
         failureClassification.no_winner += 1;
       }
     }
+    // #2338 WI-7 — the six-class grouping: the run's rows partition into
+    // the per-row classes; the suite's boundary population (payload.boundary)
+    // feeds class 4. The suite doc is loaded FAIL-SOFT — a vanished suite is
+    // honest absence (count 0), never a broken explain.
+    let suiteBoundaryRows = [];
+    try {
+      const suiteDoc = await loadSuiteDoc(db, repoId, suiteKey);
+      suiteBoundaryRows = (suiteDoc.payload && suiteDoc.payload.boundary) || [];
+    } catch (e) {
+      logger.warn('head-suite.explain.boundary_load_failed', {
+        repo_id: repoId,
+        suite_key: suiteKey,
+        error: e.message
+      });
+    }
+    const classified = classifyFailureRows(run.payload.results || [], repoId, { boundaryRows: suiteBoundaryRows });
+    span.setAttribute('okf.headsuite.failure_classes', classified.failing_total);
+    logger.info('head-suite.explain.failure_classes', {
+      repo_id: repoId,
+      suite_key: suiteKey,
+      classified: classified.failing_total,
+      counts: Object.fromEntries(FAILURE_CLASSES.map((k) => [k, classified.classes[k].count]))
+    });
     const removalSuggestions = Object.entries(vetoCounts)
       .map(([tag, killed]) => ({ tag, killed }))
       .sort((a, b) => b.killed - a.killed);
@@ -3720,6 +3745,10 @@ async function explainSuiteFailures(repoId, suiteKey, opts = {}) {
       // stays null when there were no positives at all: the accounting was
       // not measured, which is not the same claim as "nothing was stolen".
       failure_classification: failureClassification,
+      // #2338 WI-7 — the six-class grouping (additive; the four-way
+      // accounting above stays for every existing consumer).
+      failure_classes: classified.classes,
+      failure_rows: classified.failure_rows,
       // #2334 WI-3 — the deterministic collision cards (early warning on
       // PASSING queries too, not only the killed ones).
       forbidden_collision_cards: collisionCards,

@@ -3873,6 +3873,30 @@ export default {
         positiveFailuresTitle: 'Hobaneng positive di sa fetile',
         classification:
           'Di-positive tse lahlehileng: {steal} di-swa ke ba qhog, {veto} di-hoile ke di-tags tsa bona, {margin} di-swa ke margin, {nowin} ha ho mo-claimi.',
+        classes: {
+          rivalLexicalEcho: 'Lipotso tse {n} setsi se maheng se hapang ka mantsoe a ts’oanang',
+          rivalLexicalEchoAction: 'Ithute kgaisano ho icamtha — eketsa malaeng a hloaho.',
+          outOfFamilyAdvertising: 'Lipotso tse {n} setsi sena se tiile teng empa ke tsa setsi se seng',
+          outOfFamilyAdvertisingAction: 'Tlosa malaeng a phara haholo — tlosong ka tlase ea hlola poballo.',
+          victimForbiddenSelfSabotage: 'Lipotso tse {n} tsa bona tse thibetseng ke malaeng a bona a thibetseng',
+          victimForbiddenSelfSabotageAction:
+            'Ngola hape lehemu le gamelanang — likarata tsa ts’oao ka tlase li bolela tokiso.',
+          aspirationalFrontmatter:
+            'Lipotso tse {n} ka taba eo setsi se seng le se seng se hlahlobileng se sa e akaretsa',
+          aspirationalFrontmatterAction:
+            'Lokisa lihlooho tse phatlalalitseng kapa arola korpuso — lipotso tsena li kentse sekhethla sa moeli sa suite.',
+          carrierAccessLeak: 'Lipotso tse {n} tse arajoileng leha li ka kantle ho seo se hlahlobileng',
+          carrierAccessLeakAction:
+            'Lokisa phihlelo — fa kapa eketsa seo ka panele ea Access. Tlhokomelo ea malaeng ha ea sebetsa mona.',
+          marginNoise: 'Lipotso tse {n} tse lahlehileng ka hohle — lebaka la tsamaiso ha le teng',
+          marginNoiseAction: 'Ha li kopane taba e le ’ngoe, nahanela ho arola seo sa setsi.',
+          evidenceStolen: 'le hapileng ke {name}',
+          evidenceMargin: 'meliwane {m}',
+          evidenceBelongsTo: 'ke ea {repo}',
+          evidenceVeto: 'e thibetsoe ke lehemu "{tag}"',
+          evidenceCosine: 'kgetheng ya lehemu {c}',
+          evidenceOutOfScope: 'kantle ho seo se hlahlobileng'
+        },
         pairAdviceTitle: 'Di-positive tse swaang — di phethahetsoeng ka di failures tse ka boetswang',
         impactRecovers: 'e busetsa {n}',
         impactSilences: 'e thibela {m}',

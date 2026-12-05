@@ -3780,6 +3780,27 @@ export default {
         positiveFailuresTitle: 'لماذا توقف نجاح الإيجابيات',
         classification:
           'الإيجابيات المفقودة: {steal} سُرقت من منافس، {veto} رُفضت بوسومها الخاصة، {margin} قُتلت بالهامش، {nowin} بلا مدّعٍ.',
+        classes: {
+          rivalLexicalEcho: '{n} سؤال(ات) يفوز بها مستودع مجاور لأن كلماته متشابهة',
+          rivalLexicalEchoAction: 'علم المنافس الابتعاد — أضف الوسوم المقترحة أدناه.',
+          outOfFamilyAdvertising: '{n} سؤال(ات) طالبه هذا المستودع لكنها تعود لمستودع آخر',
+          outOfFamilyAdvertisingAction: 'أزل الوسوم الأوسع من اللازم — الإزالات أدناه تتراجع عن ذلك الإعلان.',
+          victimForbiddenSelfSabotage: '{n} سؤال(ات) من أسئلته محجوبة بوسومه المنهية الخاصة',
+          victimForbiddenSelfSabotageAction: 'أعد صياغة الوسم المتصادم — بطاقات التصادم أدناه تسمي الإصلاح.',
+          aspirationalFrontmatter: '{n} سؤال(ات) عن موضوع لا يغطيه أي مستودع في النطاق المقيَّم',
+          aspirationalFrontmatterAction:
+            'صحِّح المواضيع المعلنة أو قسِّم المدونة — هذه الأسئلة انتقلت إلى المجموعة الحدودية للطقم.',
+          carrierAccessLeak: '{n} سؤال(ات) أُجيب عنها رغم أنها خارج النطاق المقيَّم',
+          carrierAccessLeakAction: 'صحِّح الوصول — امنح النطاق أو حدِّده من لوحة Access. لا ضبط للوسوم ينطبق هنا.',
+          marginNoise: '{n} سؤال(ات) خُسرت بفارق ضئيل — بلا سبب منهجي',
+          marginNoiseAction: 'إن تكتلت حول موضوع واحد، ففكر في تقسيم نطاق المستودع.',
+          evidenceStolen: 'فاز بها {name}',
+          evidenceMargin: 'هامش {m}',
+          evidenceBelongsTo: 'تعود إلى {repo}',
+          evidenceVeto: 'محجوبة بالوسم «{tag}»',
+          evidenceCosine: 'قرب الوسم {c}',
+          evidenceOutOfScope: 'خارج النطاق المقيَّم'
+        },
         pairAdviceTitle: 'الإيجابيات المسروقة — مرتبة بحسب الإخفاقات القابلة للاسترداد',
         impactRecovers: 'يستعيد {n}',
         impactSilences: 'يمنع {m}',

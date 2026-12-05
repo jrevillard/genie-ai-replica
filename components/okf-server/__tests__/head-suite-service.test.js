@@ -1038,6 +1038,111 @@ describe('listRuns', () => {
   });
 });
 
+// ---------- #2338 WI-7: explain carries the six-class failure grouping ----------
+
+describe('#2338 WI-7 — explainSuiteFailures carries the six-class grouping', () => {
+  // the mixed fixture: one row per per-row class + a passing row; the
+  // boundary population rides the suite doc in its own test
+  const SIX_ROWS = [
+    {
+      query: 'q-steal',
+      kind: 'positive',
+      under_test_wins_head: false,
+      head_claimed: true,
+      winner: 'rival-1',
+      winner_name: 'Rival One',
+      margin: -0.2
+    },
+    {
+      query: 'q-veto',
+      kind: 'positive',
+      under_test_wins_head: false,
+      head_claimed: false,
+      tag_veto: 'law',
+      max_tag: 'law',
+      forbidden_cosine: 0.58
+    },
+    { query: 'q-margin', kind: 'positive', under_test_wins_head: false, head_claimed: false, head_margin: 0.01 },
+    { query: 'q-leak', kind: 'negative', cls: 'abstention', head_claimed: true, intended_carrier: 'out' },
+    { query: 'q-adv', kind: 'negative', cls: 'confusable', head_claimed: true, expected_repo: 'Sibling' },
+    { query: 'q-pass', kind: 'negative', cls: 'confusable', head_claimed: false }
+  ];
+  function mockExplainRun(results, key = 'r1') {
+    __mockDb.query.mockImplementation(async (aql) => {
+      if (aql.includes('r.kind == "run"'))
+        return {
+          all: async () => [
+            {
+              _key: key,
+              repo_id: 'me',
+              kind: 'run',
+              suite_key: 's1',
+              created_at: '2026-12-05T00:00:00.000Z',
+              payload: { results, summary: { pass_rate: 0.5 } }
+            }
+          ]
+        };
+      return { all: async () => [] };
+    });
+    frontmatterService.vllmChatCompletions.mockResolvedValue(llmResponse({ tags: ['Tag One'], notes: 'n' }));
+    headTestService.guardSuggestions.mockResolvedValue({ accepted: ['tag-one'], rejected: [] });
+  }
+
+  it('the explain payload carries failure_classes + failure_rows; the four-way accounting stays', async () => {
+    mockExplainRun(SIX_ROWS);
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    expect(out.failure_classes.rival_lexical_echo.count).toBe(1);
+    expect(out.failure_classes.victim_forbidden_self_sabotage.count).toBe(1);
+    expect(out.failure_classes.margin_noise.count).toBe(1);
+    expect(out.failure_classes.carrier_access_leak.count).toBe(1);
+    expect(out.failure_classes.out_of_family_advertising.count).toBe(1);
+    // no suite doc seeded — class 4 is honestly absent
+    expect(out.failure_classes.aspirational_frontmatter.count).toBe(0);
+    expect(out.failure_rows).toHaveLength(5);
+    expect(out.failure_rows.every((r) => r.failure_class)).toBe(true);
+    // the four-way accounting is UNTOUCHED (incremental over the existing machinery)
+    expect(out.failure_classification).toEqual({ steal: 1, veto_kill: 1, margin_kill: 1, no_winner: 0 });
+  });
+
+  it("the suite's boundary population feeds class 4 (histogram by subject_class)", async () => {
+    mockExplainRun([{ query: 'q-margin', kind: 'positive', under_test_wins_head: false, head_claimed: false }]);
+    if (!__mockDb._stores.okf_head_test_runs) __mockDb._stores.okf_head_test_runs = {};
+    __mockDb._stores.okf_head_test_runs['s1'] = {
+      _key: 's1',
+      repo_id: 'me',
+      kind: 'suite',
+      suite_key: 's1',
+      payload: {
+        boundary: [
+          { query: 'b1', cls: 'boundary', subject_class: 'commentary' },
+          { query: 'b2', cls: 'boundary', subject_class: 'commentary' },
+          { query: 'b3', cls: 'boundary', subject_class: 'legal-aid' }
+        ]
+      }
+    };
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    expect(out.failure_classes.aspirational_frontmatter.count).toBe(3);
+    expect(out.failure_classes.aspirational_frontmatter.by_subject_class).toEqual({ commentary: 2, 'legal-aid': 1 });
+    expect(out.failure_rows).toHaveLength(1); // boundary rows never enter the per-row partition
+  });
+
+  it('a vanished suite degrades to class 4 = 0 — the explain never breaks on it', async () => {
+    mockExplainRun([]);
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    expect(out.failure_classes.aspirational_frontmatter.count).toBe(0);
+    const { logger } = require('../../shared-lib/logger');
+    expect(logger.warn.mock.calls.some((c) => c[0] === 'head-suite.explain.boundary_load_failed')).toBe(true);
+  });
+
+  it('the persisted explain doc carries the grouping', async () => {
+    mockExplainRun(SIX_ROWS);
+    await svc.explainSuiteFailures('me', 's1', {});
+    const explain = Object.values(__mockDb._stores.okf_head_test_runs).find((d) => d.kind === 'explain');
+    expect(explain.payload.failure_classes.rival_lexical_echo.count).toBe(1);
+    expect(explain.payload.failure_rows).toHaveLength(5);
+  });
+});
+
 // ---------- Story 1-8c: explainSuiteFailures (batch advice, ONE LLM call) ----------
 
 describe('explainSuiteFailures (Story 1-8c — batch advice for the latest run)', () => {

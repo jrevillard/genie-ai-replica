@@ -2321,6 +2321,28 @@ export default {
         positiveFailuresTitle: 'Why positives stopped passing',
         classification:
           'Lost positives: {steal} stolen by a rival, {veto} vetoed by own tags, {margin} margin-killed, {nowin} unclaimed.',
+        classes: {
+          rivalLexicalEcho: '{n} question(s) a neighbouring repository wins because its words look alike',
+          rivalLexicalEchoAction: 'Teach the rival to step aside — add the suggested tags below.',
+          outOfFamilyAdvertising: '{n} question(s) this repository claimed that belong to another repository',
+          outOfFamilyAdvertisingAction: 'Remove the over-broad tags — the removals below undo the advertising.',
+          victimForbiddenSelfSabotage: '{n} of the repository’s own questions blocked by its own forbidden tags',
+          victimForbiddenSelfSabotageAction: 'Reword the colliding tag — the collision cards below name the fix.',
+          aspirationalFrontmatter: '{n} question(s) about a subject no repository in the evaluated scope covers',
+          aspirationalFrontmatterAction:
+            'Fix the declared topics or split the corpus — these questions moved to the suite’s boundary set.',
+          carrierAccessLeak: '{n} question(s) answered although they belong outside the evaluated scope',
+          carrierAccessLeakAction:
+            'Fix access — grant or scope the evaluated set in the Access panel. No tag tuning applies here.',
+          marginNoise: '{n} question(s) lost by a hair — no systematic cause',
+          marginNoiseAction: 'If these cluster around one subject, consider splitting the repository’s scope.',
+          evidenceStolen: 'won by {name}',
+          evidenceMargin: 'margin {m}',
+          evidenceBelongsTo: 'belongs to {repo}',
+          evidenceVeto: 'blocked by the tag "{tag}"',
+          evidenceCosine: 'tag closeness {c}',
+          evidenceOutOfScope: 'outside the evaluated scope'
+        },
         pairAdviceTitle: 'Stolen positives — ranked by recoverable failures',
         impactRecovers: 'recovers {n}',
         impactSilences: 'silences {m}',

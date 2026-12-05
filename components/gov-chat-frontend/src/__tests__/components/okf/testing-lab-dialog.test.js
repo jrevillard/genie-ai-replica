@@ -2681,6 +2681,157 @@ describe('#2322 — the suites xlsx controls', () => {
   });
 });
 
+describe('#2338 WI-7 — the six-class failure cards', () => {
+  const CLASS_ADVICE = {
+    suite_key: 's1',
+    run_key: 'r9',
+    failing_count: 0,
+    failing_queries: [],
+    suggested_tags: [],
+    rejected: [],
+    removal_suggestions: [],
+    failure_classification: { steal: 1, veto_kill: 1, margin_kill: 0, no_winner: 0 },
+    failure_classes: {
+      rival_lexical_echo: {
+        count: 1,
+        rows: [
+          {
+            query: 'q-steal',
+            kind: 'positive',
+            failure_class: 'rival_lexical_echo',
+            winner_name: 'Rival',
+            margin: -0.2
+          }
+        ]
+      },
+      out_of_family_advertising: {
+        count: 1,
+        rows: [
+          { query: 'q-adv', kind: 'negative', failure_class: 'out_of_family_advertising', expected_repo: 'Sibling' }
+        ]
+      },
+      victim_forbidden_self_sabotage: {
+        count: 1,
+        rows: [
+          {
+            query: 'q-veto',
+            kind: 'positive',
+            failure_class: 'victim_forbidden_self_sabotage',
+            tag_veto: 'law',
+            forbidden_cosine: 0.58
+          }
+        ]
+      },
+      aspirational_frontmatter: {
+        count: 2,
+        rows: [
+          { query: 'b1', kind: 'negative', cls: 'boundary', subject_class: 'commentary' },
+          { query: 'b2', kind: 'negative', cls: 'boundary', subject_class: 'commentary' }
+        ],
+        by_subject_class: { commentary: 2 }
+      },
+      carrier_access_leak: {
+        count: 1,
+        rows: [{ query: 'q-leak', kind: 'negative', failure_class: 'carrier_access_leak', cls: 'abstention' }]
+      },
+      margin_noise: { count: 0, rows: [] }
+    },
+    failure_rows: [
+      { query: 'q-steal', failure_class: 'rival_lexical_echo' },
+      { query: 'q-adv', failure_class: 'out_of_family_advertising' },
+      { query: 'q-veto', failure_class: 'victim_forbidden_self_sabotage' },
+      { query: 'q-leak', failure_class: 'carrier_access_leak' }
+    ]
+  };
+
+  async function mountWithClasses() {
+    const w = mountDialog({ initialTab: 'suites' });
+    await w.vm.$nextTick();
+    w.vm.suite = { suite_key: 's1', payload: { positive: [], negative: [] } };
+    await w.vm.$nextTick();
+    w.vm.batchAdvice = JSON.parse(JSON.stringify(CLASS_ADVICE));
+    await w.vm.$nextTick();
+    return w;
+  }
+
+  it('cards render per class with counts and evidence, in the canonical order', async () => {
+    const w = await mountWithClasses();
+    const keys = w
+      .findAll('[data-test-id^="failure-class-card-"]')
+      .map((c) => c.attributes('data-test-id').replace('failure-class-card-', ''));
+    expect(keys).toEqual([
+      'rival_lexical_echo',
+      'out_of_family_advertising',
+      'victim_forbidden_self_sabotage',
+      'aspirational_frontmatter',
+      'carrier_access_leak'
+    ]);
+    // the steal card names the thief + the margin
+    const steal = w.find('[data-test-id="failure-class-card-rival_lexical_echo"]');
+    expect(steal.text()).toContain('q-steal');
+    expect(steal.text()).toContain('Rival');
+    expect(steal.text()).toContain('-0.2');
+    w.unmount();
+  });
+
+  it('a zero-count class renders NO card (only measured classes speak)', async () => {
+    const w = await mountWithClasses();
+    // the computed exists and carries exactly the measured classes —
+    // pre-implementation the computed is undefined, so this fails RED
+    expect(w.vm.failureClassCards.map((c) => c.key)).toEqual([
+      'rival_lexical_echo',
+      'out_of_family_advertising',
+      'victim_forbidden_self_sabotage',
+      'aspirational_frontmatter',
+      'carrier_access_leak'
+    ]);
+    expect(w.find('[data-test-id="failure-class-card-margin_noise"]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it('class-5 exposes NO tag affordances — the access pointer only', async () => {
+    const w = await mountWithClasses();
+    const leak = w.find('[data-test-id="failure-class-card-carrier_access_leak"]');
+    expect(leak.exists()).toBe(true);
+    expect(leak.find('.okf-headtest__rival-chip').exists()).toBe(false);
+    expect(leak.findAll('[role="button"]').length).toBe(0);
+    expect(leak.text()).toContain('Access');
+    w.unmount();
+  });
+
+  it('the boundary histogram renders on the class-4 card', async () => {
+    const w = await mountWithClasses();
+    const asp = w.find('[data-test-id="failure-class-card-aspirational_frontmatter"]');
+    expect(asp.exists()).toBe(true);
+    expect(asp.text()).toContain('commentary');
+    expect(asp.text()).toContain('b1');
+    w.unmount();
+  });
+
+  it('the veto card carries the cosine evidence', async () => {
+    const w = await mountWithClasses();
+    expect(w.find('[data-test-id="failure-class-card-victim_forbidden_self_sabotage"]').text()).toContain('0.58');
+    w.unmount();
+  });
+
+  it('honest absence: advice without failure_classes renders no cards, no crash', async () => {
+    const w = mountDialog({ initialTab: 'suites' });
+    await w.vm.$nextTick();
+    w.vm.suite = { suite_key: 's1', payload: { positive: [], negative: [] } };
+    await w.vm.$nextTick();
+    w.vm.batchAdvice = {
+      suite_key: 's1',
+      suggested_tags: ['old-tag'],
+      failure_classification: { steal: 1, veto_kill: 0, margin_kill: 0, no_winner: 0 }
+    };
+    await w.vm.$nextTick();
+    expect(w.findAll('[data-test-id^="failure-class-card-"]').length).toBe(0);
+    expect(w.vm.failureClassCards).toEqual([]);
+    expect(w.text()).toContain('old-tag');
+    w.unmount();
+  });
+});
+
 // ---------- #2332 WI-1: the steal matrix tab ------------------------------
 
 describe('#2332 WI-1 — the steal matrix tab', () => {

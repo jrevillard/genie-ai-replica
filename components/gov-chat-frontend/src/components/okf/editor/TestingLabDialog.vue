@@ -1450,6 +1450,28 @@
                 }}
               </p>
             </div>
+            <!-- #2338 WI-7 — the six-class failure grouping: every failing
+                 row lands in exactly ONE class; each card names the class in
+                 plain words, shows its evidence, and points at the action
+                 that fixes it. Class 5 (access) carries NO tag affordances
+                 by law — its remedy is not tag tuning. -->
+            <div v-if="failureClassCards.length" class="okf-headtest__classes">
+              <div
+                v-for="card in failureClassCards"
+                :key="'fclass-' + card.key"
+                class="okf-headtest__class-card"
+                :data-test-id="'failure-class-card-' + card.key"
+              >
+                <p class="okf-headtest__teach-text okf-headtest__class-head">{{ card.headline }}</p>
+                <p class="okf-headtest__class-action">{{ card.action }}</p>
+                <p v-if="card.histogramText" class="okf-headtest__class-histogram">{{ card.histogramText }}</p>
+                <ul class="okf-headtest__class-evidence">
+                  <li v-for="(row, i) in card.rows" :key="'fcev-' + i">
+                    “{{ row.query }}”<span v-if="card.evidenceLines[i]"> — {{ card.evidenceLines[i] }}</span>
+                  </li>
+                </ul>
+              </div>
+            </div>
             <div v-if="pairAdvice.length" class="okf-headtest__pairs">
               <p class="okf-headtest__teach-text okf-headtest__empty">
                 {{
@@ -2734,6 +2756,149 @@ export default {
       return this.batchAdvice && this.batchAdvice.failure_classification
         ? this.batchAdvice.failure_classification
         : null;
+    },
+    /** #2338 WI-7 — the six-class failure cards: one card per MEASURED
+     * class (count > 0), canonical order, evidence precomputed per row.
+     * Class 5's action is the access pointer ONLY — no tag affordance is
+     * minted for it (the law the FE tests pin). */
+    failureClassCards() {
+      const fc = this.batchAdvice && this.batchAdvice.failure_classes;
+      if (!fc) return [];
+      const t = (k, d) => this.translate(k, d);
+      const margin = (v) =>
+        typeof v === 'number'
+          ? t('okf.testingLab.suites.classes.evidenceMargin', 'margin {m}').replace('{m}', String(v))
+          : null;
+      const evidence = {
+        rival_lexical_echo: (r) =>
+          [
+            r.winner_name
+              ? t('okf.testingLab.suites.classes.evidenceStolen', 'won by {name}').replace('{name}', r.winner_name)
+              : null,
+            margin(r.margin)
+          ]
+            .filter(Boolean)
+            .join(' · '),
+        out_of_family_advertising: (r) =>
+          r.expected_repo
+            ? t('okf.testingLab.suites.classes.evidenceBelongsTo', 'belongs to {repo}').replace(
+                '{repo}',
+                r.expected_repo
+              )
+            : null,
+        victim_forbidden_self_sabotage: (r) =>
+          [
+            r.tag_veto
+              ? t('okf.testingLab.suites.classes.evidenceVeto', 'blocked by the tag "{tag}"').replace(
+                  '{tag}',
+                  r.tag_veto
+                )
+              : null,
+            typeof r.forbidden_cosine === 'number'
+              ? t('okf.testingLab.suites.classes.evidenceCosine', 'tag closeness {c}').replace(
+                  '{c}',
+                  String(r.forbidden_cosine)
+                )
+              : null
+          ]
+            .filter(Boolean)
+            .join(' · '),
+        aspirational_frontmatter: (r) => (r && r.subject_class ? r.subject_class : null),
+        carrier_access_leak: () => t('okf.testingLab.suites.classes.evidenceOutOfScope', 'outside the evaluated scope'),
+        margin_noise: (r) => [margin(r.margin), margin(r.head_margin)].filter(Boolean).join(' · ')
+      };
+      const defs = [
+        {
+          key: 'rival_lexical_echo',
+          headline: t(
+            'okf.testingLab.suites.classes.rivalLexicalEcho',
+            '{n} question(s) a neighbouring repository wins because its words look alike'
+          ),
+          action: t(
+            'okf.testingLab.suites.classes.rivalLexicalEchoAction',
+            'Teach the rival to step aside — add the suggested tags below.'
+          )
+        },
+        {
+          key: 'out_of_family_advertising',
+          headline: t(
+            'okf.testingLab.suites.classes.outOfFamilyAdvertising',
+            '{n} question(s) this repository claimed that belong to another repository'
+          ),
+          action: t(
+            'okf.testingLab.suites.classes.outOfFamilyAdvertisingAction',
+            'Remove the over-broad tags — the removals below undo the advertising.'
+          )
+        },
+        {
+          key: 'victim_forbidden_self_sabotage',
+          headline: t(
+            'okf.testingLab.suites.classes.victimForbiddenSelfSabotage',
+            '{n} of the repository’s own questions blocked by its own forbidden tags'
+          ),
+          action: t(
+            'okf.testingLab.suites.classes.victimForbiddenSelfSabotageAction',
+            'Reword the colliding tag — the collision cards below name the fix.'
+          )
+        },
+        {
+          key: 'aspirational_frontmatter',
+          headline: t(
+            'okf.testingLab.suites.classes.aspirationalFrontmatter',
+            '{n} question(s) about a subject no repository in the evaluated scope covers'
+          ),
+          action: t(
+            'okf.testingLab.suites.classes.aspirationalFrontmatterAction',
+            'Fix the declared topics or split the corpus — these questions moved to the suite’s boundary set.'
+          )
+        },
+        {
+          key: 'carrier_access_leak',
+          headline: t(
+            'okf.testingLab.suites.classes.carrierAccessLeak',
+            '{n} question(s) answered although they belong outside the evaluated scope'
+          ),
+          action: t(
+            'okf.testingLab.suites.classes.carrierAccessLeakAction',
+            'Fix access — grant or scope the evaluated set in the Access panel. No tag tuning applies here.'
+          )
+        },
+        {
+          key: 'margin_noise',
+          headline: t(
+            'okf.testingLab.suites.classes.marginNoise',
+            '{n} question(s) lost by a hair — no systematic cause'
+          ),
+          action: t(
+            'okf.testingLab.suites.classes.marginNoiseAction',
+            'If these cluster around one subject, consider splitting the repository’s scope.'
+          )
+        }
+      ];
+      return defs
+        .filter((d) => fc[d.key] && fc[d.key].count > 0)
+        .map((d) => {
+          const rows = (fc[d.key].rows || []).slice(0, 5);
+          const fmt = evidence[d.key] || (() => null);
+          const hist =
+            fc[d.key].by_subject_class && typeof fc[d.key].by_subject_class === 'object'
+              ? fc[d.key].by_subject_class
+              : null;
+          const histogramText = hist
+            ? Object.keys(hist)
+                .map((k) => k + ' × ' + hist[k])
+                .join(', ')
+            : '';
+          return {
+            key: d.key,
+            count: fc[d.key].count,
+            headline: d.headline.replace('{n}', String(fc[d.key].count)),
+            action: d.action,
+            rows,
+            evidenceLines: rows.map(fmt),
+            histogramText
+          };
+        });
     },
     /** #2303: the ranked steal-pair advisory — every pair names the rival,
      * the recoverable mass, its carrier state and (when minted) the

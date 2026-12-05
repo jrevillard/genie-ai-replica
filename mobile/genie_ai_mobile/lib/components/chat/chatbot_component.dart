@@ -1605,15 +1605,18 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                 }
               }
 
-              // The answer-translation outcome, PRESENCE-KEYED (the
+              // The answer-translation OUTCOME, PRESENCE-KEYED (the
               // vocabulary the restore reads — isTranslationFailed): the
               // key is present only when a translation was actually
               // attempted. 'ok' means the answer WAS translated, 'failed'
               // means one was attempted and broke, absent means none was
               // asked for (an English UI) or none was delivered (a skipped
               // translation). Stamping 'ok' on every turn claimed a
-              // translation that never happened.
-              final String? answerTranslationStatus = answerTranslationFailed
+              // translation that never happened. NOT the V05 status below:
+              // this is the coarse outcome ('ok'/'failed'), that is the
+              // leg's vocabulary — one renamed token apart, so the names
+              // stay far apart on purpose.
+              final String? translationOutcome = answerTranslationFailed
                   ? 'failed'
                   : (translationMode == 'post-stream' ||
                         translationMode == 'streaming-units')
@@ -1638,10 +1641,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     'grounding_status': groundingStatus,
                     'query_translation_status': streamQueryTranslationStatus,
                     // The agentic lane's answer-side V05 status (the done
-                    // frame's live carrier): its own lane-explicit key, so a
-                    // restored conversation can tell which lane's fact the
-                    // stored value carries. Presence-keyed by the
-                    // removeWhere below.
+                    // frame's live carrier) under the backend's persisted
+                    // lane-explicit key — the taxonomy the legacy lane's
+                    // query-side fact above never shares. Diagnostic
+                    // persistence: no restore consumer reads it back yet.
+                    // Presence-keyed by the removeWhere below.
                     'answer_translation_status': streamAnswerTranslationStatus,
                     // The answer-translation outcome, in the vocabulary the
                     // restore reads (isTranslationFailed): the mobile save
@@ -1650,7 +1654,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     // — the agent lane's server-side doc does not, and a
                     // restored failed translation would otherwise read as
                     // a delivered one.
-                    'translation_status': answerTranslationStatus,
+                    'translation_status': translationOutcome,
                     // The delivery mode, folded when this turn learned it
                     // (web's storableMetadata): the restored conversation's
                     // scope caption reads it — a restored answer scopes its

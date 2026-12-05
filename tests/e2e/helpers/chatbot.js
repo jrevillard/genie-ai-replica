@@ -45,7 +45,10 @@ const AUTH_BUDGET_MS = 30000;
 // noagent/config.py), so a surface budget under it lets the CLIENT give up
 // first on a busy venue and abandons a run that was still inside its own
 // bounds (#2181). 240 s = the model budget plus the retrieval, rerank and
-// translation stages and the UI render on top of them.
+// translation stages and the UI render on top of them. The relation is
+// machine-checked, not prose: tests/config-validator/__tests__/
+// e2e-answer-budget.test.js fails the build when either default moves
+// without the other (#2315).
 const ANSWER_BUDGET_MS = 240000;
 
 // The retry catches a partially recovered stack: a token exchange that

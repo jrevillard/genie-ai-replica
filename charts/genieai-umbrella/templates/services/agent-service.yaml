@@ -153,28 +153,9 @@
 {{- $wsPort := 8080 -}}
 {{- $wsEnv := list (dict "name" "SEARXNG_SECRET" "value" "genie-ai-internal-searxng") -}}
 {{- $wsExistingRows := include "genieai-umbrella.envMapRows" ($wsServer.env | default dict) | fromJsonArray -}}
-{{- $wsSvcVals := dict
-    "image" ($wsServer.image | default dict)
-    "port" $wsPort
-    "replicas" 1
-    "resources" ($wsServer.resources | default dict)
-    "securityContext" ($wsServer.securityContext | default dict)
-    "volumes" (list (dict "name" "searxng-settings" "configMap" (dict "name" "searxng-settings" "items" (list (dict "key" "settings.yml" "path" "settings.yml")))))
-    "volumeMounts" (list (dict "name" "searxng-settings" "mountPath" "/etc/searxng/settings.yml" "subPath" "settings.yml" "readOnly" true))
-    "env" (include "genieai-umbrella.envRowsDedupe" (concat $wsEnv $wsExistingRows | toJson) | fromJsonArray)
-    "probes" (dict
-      "readiness" (dict "httpGet" (dict "path" "/healthz" "port" $wsPort) "initialDelaySeconds" 15 "periodSeconds" 30 "timeoutSeconds" 10 "failureThreshold" 3)
-      "liveness" (dict "httpGet" (dict "path" "/healthz" "port" $wsPort) "initialDelaySeconds" 30 "periodSeconds" 30 "timeoutSeconds" 10 "failureThreshold" 3)
-    )
--}}
 {{- /* The operator's surface is `agent.webSearch.server.*` and ONLY
   that (the agent tier's rule: a second surface would be an undeclared,
-  ungated way to override the tier). The values key is camelCase; the
-  COMPONENT label is `searxng` - the label the agent's egress row
-  selects and the Service's name. */ -}}
-{{- $_ := set $services "searxng" $wsSvcVals -}}
-{{- $_ := set $vals "services" $services -}}
-{{- $wsCtx := dict "name" "searxng" "component" "searxng" "Values" $vals "Chart" .Chart "Release" .Release -}}
+  ungated way to override the tier). */ -}}
 {{- /* The port is the IMAGE's, not a knob: the agent image's entrypoint
   binds 8010 unconditionally (its Dockerfile's `uvicorn app:app --port
   8010`) and no code in the service reads PORT, so a configurable port
@@ -553,7 +534,79 @@ spec:
 {{- if $webSearchEnabled }}
 
 ---
-{{ include "genieai-umbrella.serviceDeployment" $wsCtx }}
+# The Deployment is HAND-ROLLED, not the service factory, for the same
+# reason the clamav is: the factory prefixes the chart's imageRegistry
+# onto every repository, and that registry mirrors the GENIE.AI images
+# only - the prefixed searxng repository does not exist there, and the
+# pod would ImagePullBackOff forever on a manifest not found. The
+# upstream image renders UNPREFIXED, pinned to the tag the compose block
+# ships (the version axis of a third-party image is its own).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: searxng
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "searxng") | nindent 4 }}
+spec:
+  replicas: 1
+  progressDeadlineSeconds: {{ include "genieai-umbrella.progressDeadlineSeconds" (dict "Values" $vals "service" "searxng") }}
+  selector:
+    matchLabels:
+      genieai.io/component: searxng
+  template:
+    metadata:
+      labels:
+        {{- include "genieai-common.serviceSelector" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "searxng") | nindent 8 }}
+    spec:
+      {{- with (.Values.global | default dict).imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: searxng
+          image: "{{ ($wsServer.image | default dict).repository | default "searxng/searxng" }}:{{ ($wsServer.image | default dict).tag | default "2026.11.23-a7163d091" }}"
+          imagePullPolicy: {{ include "genieai-umbrella.imagePullPolicy" (dict "tag" (($wsServer.image | default dict).tag | default "2026.11.23-a7163d091") "pullPolicy" (($wsServer.image | default dict).pullPolicy | default (.Values.global | default dict).imagePullPolicy)) }}
+          ports:
+            - name: http
+              containerPort: {{ $wsPort }}
+          env:
+            {{- include "genieai-umbrella.envRowsDedupe" (concat $wsEnv $wsExistingRows | toJson) | fromJsonArray | toYaml | nindent 12 }}
+          resources:
+            {{- toYaml ($wsServer.resources | default dict) | nindent 12 }}
+          securityContext:
+            {{- toYaml ($wsServer.securityContext | default dict) | nindent 12 }}
+          volumeMounts:
+            - name: searxng-settings
+              mountPath: /etc/searxng/settings.yml
+              subPath: settings.yml
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: {{ $wsPort }}
+            initialDelaySeconds: 15
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: {{ $wsPort }}
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 3
+      volumes:
+        - name: searxng-settings
+          configMap:
+            name: searxng-settings
+            items:
+              - key: settings.yml
+                path: settings.yml
 ---
 apiVersion: v1
 kind: Service

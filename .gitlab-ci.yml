@@ -6146,6 +6146,7 @@ chart:parity:
       --set opea.enabled=true
       --set okf.enabled=true
       --set agent.enabled=true
+      --set agent.webSearch.enabled=true
       $(cat charts/ci/render-agent-flags)
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       > /tmp/rendered.yaml
@@ -6197,7 +6198,12 @@ chart:parity:
     # them (the guard refuses a tier-on render that leaves one unset),
     # and a fixture-set budget differs from Compose's empty default by
     # design: the budget is the deployment's own choice.
-    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=393
+    # The web-search sub-tier (#2349) moved it 393 → 391: the parity
+    # render enables agent.webSearch so the searxng pair is JUDGED
+    # (SEARXNG_SECRET compares equal, +1) and the agent's three
+    # web-search rows left the set for mayDiffer (the sub-tier's switch
+    # decides them, −3).
+    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=391
   rules:
     # The gate verifies its `notRead` claims against the APPLICATION
     # source: a commit under components/ or genie-ai-overlay/ that starts

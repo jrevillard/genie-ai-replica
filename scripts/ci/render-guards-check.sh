@@ -1015,8 +1015,8 @@ expect_fail "the web-search tier without the agent tier" \
 #      PII_SERVICE_ENABLED derivation), the agent's egress rows and the
 #      catalog entry the loader honours only when the web source is
 #      declared.
-expect_render_contains "the web-search tier renders the searxng workload" \
-  "name: test-genieai-umbrella-searxng" \
+expect_render_contains "the web-search tier renders the UNPREFIXED upstream searxng image" \
+  'image: "searxng/searxng:' \
   $(valid_flags) --set agent.enabled=true --set agent.webSearch.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
   $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
 

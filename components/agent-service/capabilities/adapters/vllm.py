@@ -3,11 +3,13 @@
 """The vLLM model client — the OpenAI-compatible completion over the injected
 transport.
 
-The client mirrors the component's recorded conventions — non-streaming, the
-fixed sampling params, model discovery from ``/v1/models`` with the
-``VLLM_LLM_MODEL_ID`` override — over the injected transport (the same
-seam ``PreparationFakeTransport`` answers in tests). One client per
-process; the discovered model id is resolved once.
+The client mirrors the component's recorded conventions — the fixed sampling
+params, model discovery from ``/v1/models`` with the ``VLLM_LLM_MODEL_ID``
+override — over the injected transport (the same seam
+``PreparationFakeTransport`` answers in tests). The completion is whole-body
+by default and streamed when the caller arms ``on_delta`` (the turn is the
+same shape either way). One client per process; the discovered model id is
+resolved once.
 
 It is an adapter: the core drives the ``LoopModelClient`` protocol, and the
 shapes it returns are the port's.
@@ -16,6 +18,7 @@ shapes it returns are the port's.
 import json
 import math
 
+from capabilities.adapters.httpx import TransportStreamStatusError
 from capabilities.model import (
     MODEL_CHARS_PER_TOKEN_ESTIMATE,
     MODEL_INPUT_SAFETY_TOKENS,
@@ -43,14 +46,100 @@ class VllmTransientError(RuntimeError):
     never becomes one — it propagates untouched."""
 
 
+class _StreamAssembler:
+    """The pure SSE-chunk accumulator behind one streaming completion.
+
+    Text deltas come OUT (the caller's sink sees them, in order);
+    tool-call fragments come IN — accumulated index-keyed (the fragments
+    of one call share the index: id and name arrive with the first, the
+    arguments string arrives in pieces), never emitted to the sink (they
+    are the model's internal JSON, not display text). The finish reason
+    and the usage block are captured from wherever the endpoint put them
+    (the delta, the choice, or the terminal usage chunk). Pure: no I/O,
+    no clock — the caller owns the stream and the failure mapping.
+    """
+
+    def __init__(self):
+        self._text_parts: list[str] = []
+        self._tools: dict[int, dict] = {}
+        self.finish_reason: str | None = None
+        self.usage: dict = {}
+
+    def feed(self, chunk: dict) -> list[str]:
+        """Consume one parsed SSE chunk; return the text deltas it carried."""
+        deltas: list[str] = []
+        choices = chunk.get("choices") or []
+        if choices and isinstance(choices[0], dict):
+            choice = choices[0]
+            delta = choice.get("delta") or {}
+            text = delta.get("content")
+            if isinstance(text, str) and text:
+                self._text_parts.append(text)
+                deltas.append(text)
+            for raw in delta.get("tool_calls") or []:
+                self._accumulate_tool(raw)
+            reason = delta.get("finish_reason") or choice.get("finish_reason")
+            if reason:
+                self.finish_reason = str(reason)
+        usage = chunk.get("usage")
+        if isinstance(usage, dict):
+            self.usage = usage
+        return deltas
+
+    def _accumulate_tool(self, raw) -> None:
+        if not isinstance(raw, dict):
+            return
+        index = raw.get("index", 0)
+        entry = self._tools.setdefault(index, {"id": None, "name": None, "arguments": []})
+        if raw.get("id"):
+            entry["id"] = str(raw["id"])
+        function = raw.get("function")
+        if isinstance(function, dict):
+            if function.get("name"):
+                entry["name"] = str(function["name"])
+            args = function.get("arguments")
+            if isinstance(args, str):
+                entry["arguments"].append(args)
+
+    @property
+    def text(self) -> str | None:
+        """The joined answer text (None when the stream carried none)."""
+        return "".join(self._text_parts) or None
+
+    def tool_calls(self) -> tuple[ToolCallRequest, ...]:
+        """The assembled calls, in index order — mapped with the SAME
+        strictness as the whole-body path's ``_parse_tool_calls`` (valid
+        JSON object arguments, a present id)."""
+        requests = []
+        for index in sorted(self._tools):
+            entry = self._tools[index]
+            try:
+                arguments = json.loads("".join(entry["arguments"]) or "{}")
+            except (TypeError, ValueError) as error:
+                raise VllmTransientError(f"the tool-call arguments are not valid JSON: {error}") from error
+            if not isinstance(arguments, dict):
+                raise VllmTransientError("the tool-call arguments are not a JSON object")
+            if not entry["id"]:
+                raise VllmTransientError("a tool call carries no id; the endpoint's response shape is malformed")
+            requests.append(
+                ToolCallRequest(
+                    call_id=entry["id"],
+                    name=str(entry["name"] or ""),
+                    arguments=arguments,
+                )
+            )
+        return tuple(requests)
+
+
 class VllmModelClient:
     """The OpenAI-compatible model client (a ``LoopModelClient``), shared by
     the probe and the run surface.
 
-    Mirrors the recorded generation conventions — non-streaming, the fixed
-    sampling params, model discovery from ``/v1/models`` with the
+    Mirrors the recorded generation conventions — the fixed sampling
+    params, model discovery from ``/v1/models`` with the
     ``VLLM_LLM_MODEL_ID`` override — over the injected transport (the same
-    seam ``PreparationFakeTransport`` answers in tests). One client per
+    seam ``PreparationFakeTransport`` answers in tests). The completion is
+    whole-body by default; ``on_delta`` arms the stream. One client per
     process; the discovered model id is resolved once.
     """
 
@@ -125,8 +214,9 @@ class VllmModelClient:
         *,
         max_output_tokens: int | None,
         response_format: dict | None = None,
+        on_delta=None,
     ) -> ModelTurn:
-        """One non-streaming tool-calling completion, or a typed failure.
+        """One tool-calling completion — whole-body, or streamed when armed.
 
         ``max_output_tokens`` rides the request as ``max_tokens`` when the
         caller has a bound to state — omitted otherwise (the deployed
@@ -138,6 +228,16 @@ class VllmModelClient:
 
         ``response_format`` rides the request verbatim when given,
         omitted otherwise.
+
+        ``on_delta`` (see the ``LoopModelClient`` contract): ``None`` —
+        the default — takes the whole-body path verbatim; a callable
+        arms the stream (``stream: true`` + ``include_usage``), every
+        text delta fires the callable in order, and the returned turn is
+        the SAME shape the whole-body call returns. Only the typed
+        transport failures wrap into :class:`VllmTransientError`; an
+        exception the CALLER raises inside ``on_delta`` propagates
+        untouched (the sink's abort is governance, not a transport
+        failure).
 
         An oversized prompt (room <= 0) OMITS the field, and the endpoint
         then applies its own default output cap — it does not fail on its
@@ -178,6 +278,12 @@ class VllmModelClient:
                 payload["max_tokens"] = min(max_output_tokens, room)
         url = chat_completions_url(self._config.generation_endpoint)
         headers = chat_auth_headers(self._config.bearer)
+        if on_delta is None:
+            return await self._complete_whole(url, headers, payload)
+        return await self._complete_stream(url, headers, payload, on_delta)
+
+    async def _complete_whole(self, url: str, headers: dict, payload: dict) -> ModelTurn:
+        """The whole-body completion — the pre-streaming path, verbatim."""
         try:
             status, body = await self._transport.post_json(url, headers, payload, self._config.llm_timeout_seconds)
         except Exception as e:  # noqa: BLE001 — every transport failure is transient
@@ -197,6 +303,57 @@ class VllmModelClient:
             finish_reason=finish_reason,
             prompt_tokens=self._usage_field(body, "prompt_tokens"),
             completion_tokens=self._usage_field(body, "completion_tokens"),
+        )
+
+    async def _complete_stream(self, url: str, headers: dict, payload: dict, on_delta) -> ModelTurn:
+        """The streamed completion: same turn, delivered delta by delta.
+
+        The stream arms ``stream: true`` (overriding the recorded
+        ``stream: False`` sampling param) and ``include_usage`` (the
+        terminal usage chunk — without it a streamed call discards the
+        accounting the evidence record reports). ``[DONE]`` ends the
+        loop; an unparseable chunk is skipped (a keepalive shaped like
+        data must not fail the call). An EMPTY stream (no choice chunk
+        at all) is the stream shape of "carries no choice" — the same
+        typed transient.
+        """
+        payload["stream"] = True
+        payload["stream_options"] = {"include_usage": True}
+        assembler = _StreamAssembler()
+        saw_choice = False
+        try:
+            async for data in self._transport.post_stream(url, headers, payload, self._config.llm_timeout_seconds):
+                if data == "[DONE]":
+                    break
+                try:
+                    chunk = json.loads(data)
+                except ValueError:
+                    continue
+                if not isinstance(chunk, dict):
+                    continue
+                if chunk.get("choices"):
+                    saw_choice = True
+                for delta in assembler.feed(chunk):
+                    on_delta(delta)
+        except TransportStreamStatusError as failure:
+            raise VllmTransientError(f"the generation endpoint answered {failure.status}: {failure.body[:200]}") from failure
+        except TimeoutError as failure:
+            raise VllmTransientError(f"the generation call failed: {type(failure).__name__}: {str(failure)[:200]}") from failure
+        # Anything else travels raw: the caller's on_delta exceptions
+        # (the sink's abort) are governance, and the transport's untyped
+        # failures carry the upstream error body by contract.
+        if not saw_choice:
+            raise VllmTransientError("the generation response carries no choice")
+        return ModelTurn(
+            content=assembler.text,
+            tool_calls=assembler.tool_calls(),
+            finish_reason=assembler.finish_reason,
+            # The usage chunk IS the usage block (not a whole body carrying
+            # one), so the shared sane coercion applies to its fields
+            # directly — the same stance _usage_field wraps for the
+            # whole-body path.
+            prompt_tokens=coerce_sane_int(assembler.usage.get("prompt_tokens")),
+            completion_tokens=coerce_sane_int(assembler.usage.get("completion_tokens")),
         )
 
     @staticmethod

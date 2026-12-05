@@ -115,7 +115,7 @@ class ModelTurn:
 
 @runtime_checkable
 class ModelTransport(Protocol):
-    """The HTTP seam the model client speaks: two verbs, JSON in and out.
+    """The HTTP seam the model client speaks: two JSON verbs and a stream.
 
     The client names this Protocol, never a transport library — the
     production transport is the httpx adapter, and the tests answer it with
@@ -128,9 +128,11 @@ class ModelTransport(Protocol):
 
     async def post_json(self, url: str, headers: dict, payload: dict, timeout_s: float) -> tuple[int, Any]: ...
 
+    async def post_stream(self, url: str, headers: dict, payload: dict, timeout_s: float): ...
+
 
 class LoopModelClient(Protocol):
-    """The model-call seam the loop drives — one non-streaming completion.
+    """The model-call seam the loop drives — one completion.
 
     The concrete OpenAI-compatible client is the runtime's business (the
     probe carries one, shared with the run surface); the loop depends on
@@ -147,6 +149,19 @@ class LoopModelClient(Protocol):
     ``response_format`` is the caller's request-level output constraint
     (the OpenAI-compatible ``{"type": "json_object"}`` shape): sent
     verbatim when given, omitted otherwise.
+
+    ``on_delta`` is the STREAMING side-channel: ``None`` (the default)
+    requests today's whole-body completion verbatim; a callable arms the
+    stream — the call streams internally and every text delta of the
+    answer fires ``on_delta(text)`` IN ORDER, while the returned
+    :class:`ModelTurn` stays IDENTICAL to the whole-body call's (same
+    content, tool calls, finish reason, usage). Only display text rides
+    the callback — tool-call deltas are the model's internal JSON and
+    never reach it. The callback may raise: the exception propagates out
+    of ``complete`` untouched (the turn is lost; the caller replaces the
+    text — a stream aborted mid-answer is a call the endpoint already
+    served). The side-channel exists so the loop's governance stays
+    untouched: the same turn object, delivered token-by-token on the way.
     """
 
     async def complete(
@@ -156,6 +171,7 @@ class LoopModelClient(Protocol):
         *,
         max_output_tokens: int | None,
         response_format: dict | None = None,
+        on_delta=None,
     ) -> ModelTurn: ...
 
 
@@ -201,6 +217,23 @@ def coerce_int(value) -> int | None:
 
 
 MAX_SANE_TOKENS = 10_000_000
+
+
+class TransportStreamStatusError(Exception):
+    """The stream request answered ``>= 400`` before any event arrived.
+
+    The JSON verbs RETURN a ``(status, body)`` pair for the core to branch
+    on; a stream is a generator — it has no pair to return, so the status
+    rides this typed error instead (the stream shape of the same contract:
+    the client classifies the failure without naming an HTTP library —
+    the same lesson :class:`TransportTimeoutError` teaches by extending
+    the builtin ``TimeoutError``).
+    """
+
+    def __init__(self, status: int, body: str):
+        self.status = status
+        self.body = body
+        super().__init__(f"{status}: {body[:200]}")
 
 
 def coerce_sane_int(value) -> int | None:

@@ -770,8 +770,7 @@ export async function timedDispatch(store, type, payload, leg, timing, extra) {
   try {
     return await store.dispatch(type, payload);
   } finally {
-    // A REJECTED dispatch is timed too — the slowest, failed leg is the
-    // one the channel exists to find (same convention as timedLoad).
+    // The slowest, failed leg is the one the channel exists to find.
     if (timing) timing(leg, startedAtMs, extra);
   }
 }

@@ -6,6 +6,7 @@ import {
   SIDEBAR_INFLOW_MIN_WIDTH,
   computeMaxFor,
   clampWidth,
+  initialOpenForViewport,
   persistOpen,
   readStoredOpen,
   KEY_OPEN_LEFT,
@@ -212,5 +213,31 @@ describe('sidebarLayout — the open-state polarity', () => {
   it.each(['left', 'right'])('gives the %s panel the fallback when nothing is stored', (side) => {
     expect(readStoredOpen(side, true)).toBe(true);
     expect(readStoredOpen(side, false)).toBe(false);
+  });
+});
+
+describe('initialOpenForViewport — the drawer mode starts closed (#2233)', () => {
+  // Below the in-flow breakpoint the sidebar is a DRAWER: it starts as
+  // the 24px peek and the user opens the sheet by its handle. A stored
+  // "open" written above the breakpoint (or by an in-flow session) must
+  // not open the sheet on load — a full-screen open sheet carries the
+  // mobile overlay, which intercepts every click (the E2E red: the
+  // drawer handles unreachable without a click at 1280).
+  it.each([414, 769, 1024, 1280, 1399])(
+    'starts closed below the in-flow breakpoint at %i px, whatever is stored',
+    (width) => {
+      expect(initialOpenForViewport(true, width)).toBe(false);
+      expect(initialOpenForViewport(false, width)).toBe(false);
+    }
+  );
+
+  it.each([1400, 1600, 1920])('keeps the stored choice in flow at %i px', (width) => {
+    expect(initialOpenForViewport(true, width)).toBe(true);
+    expect(initialOpenForViewport(false, width)).toBe(false);
+  });
+
+  it('treats the in-flow breakpoint itself as in flow', () => {
+    expect(initialOpenForViewport(true, SIDEBAR_INFLOW_MIN_WIDTH)).toBe(true);
+    expect(initialOpenForViewport(true, SIDEBAR_INFLOW_MIN_WIDTH - 1)).toBe(false);
   });
 });

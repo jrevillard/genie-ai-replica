@@ -75,7 +75,8 @@ import {
   persistWidth,
   persistOpen,
   readStoredWidth,
-  readStoredOpen
+  readStoredOpen,
+  initialOpenForViewport
 } from './composables/sidebarLayout.js';
 
 export default {
@@ -97,8 +98,13 @@ export default {
     // `sidebarOpen` stores "open", not "collapsed" — read it in its
     // own polarity so an existing value still means what it meant.
     const storedOpen = readStoredOpen('left', true);
+    // Below the in-flow breakpoint the sidebar is a DRAWER (#2233): the
+    // stored choice belongs to the in-flow mode. Applying it here starts
+    // the page with the sheet open and the mobile overlay intercepting
+    // every click — the drawer handles stay unreachable without a click.
+    const initialOpen = initialOpenForViewport(storedOpen, viewport);
     return {
-      isSidebarOpen: storedOpen,
+      isSidebarOpen: initialOpen,
       // The clamp runs on the stored value at construction, not only
       // on drag: a width saved at 1920 px must not be applied blind
       // at 1400 px.
@@ -603,6 +609,19 @@ body {
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+/* The drawer mode (below the in-flow breakpoint, 1400px): the
+   collapsed left sidebar peeks as a fixed 24px strip at the viewport's
+   left edge (#2233) — the centre must clear it, or the strip overlaps
+   the content and the responsive-layout invariant fails. The width is
+   the sidebar's --sidebar-handle-width (24px, SideBarComponent's own
+   scoped custom property); App.vue cannot read a sibling's scoped var,
+   so the literal travels with this comment. */
+@media screen and (max-width: 1399px) {
+  .content-area {
+    padding-left: 24px;
   }
 }
 

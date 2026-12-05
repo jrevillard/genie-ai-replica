@@ -117,6 +117,20 @@ export function readStoredOpen(side, fallback) {
   return readBool(key, fallback);
 }
 
+// The INITIAL open state at construction, per viewport. Below the
+// in-flow breakpoint the sidebar is a DRAWER (#2233): it starts as the
+// 24px peek and the user opens the sheet through its handle. A stored
+// "open" belongs to the in-flow mode — applying it below the
+// breakpoint starts the page with the sheet covering the screen and
+// the mobile overlay intercepting every click (the E2E red: the drawer
+// handles unreachable without a click at 1280). The caller keeps the
+// stored value untouched — this decides the FIRST paint only, and a
+// user who opens the drawer writes their own state.
+export function initialOpenForViewport(storedOpen, viewportWidth) {
+  if (viewportWidth < SIDEBAR_INFLOW_MIN_WIDTH) return false;
+  return storedOpen;
+}
+
 export function persistWidth(side, value) {
   write(side === 'left' ? KEY_WIDTH_LEFT : KEY_WIDTH_RIGHT, Math.round(value));
 }

@@ -301,3 +301,73 @@ def test_fragmented_tool_arguments_that_are_not_json_are_the_typed_transient():
     with pytest.raises(VllmTransientError) as exc:
         asyncio.run(_collect(transport, lambda t: None))
     assert "not valid JSON" in str(exc.value)
+
+
+# ---------------------------------------------------------------------
+# The stream's honesty contracts (review findings: a failed generation
+# must never stream back as a successful truncated answer)
+# ---------------------------------------------------------------------
+
+
+def test_an_error_chunk_is_the_typed_transient_carrying_the_engine_message():
+    """vLLM's mid-generation failure shape (engine death) yields
+    ``{"error": {...}}`` over HTTP 200 and then ``[DONE]`` — the same
+    fault surfaces as an HTTP 500 on the whole-body path and fails
+    honestly there. The stream path must fail the same way, carrying the
+    engine's message, never return the partial text as a success."""
+    transport = _FakeStreamTransport(
+        _sse(
+            [
+                _content_chunk("The grievance process takes"),
+                {"error": {"message": "engine died mid-generation"}},
+                "[DONE]",
+            ]
+        )
+    )
+    seen = []
+
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(transport, seen.append))
+    assert "engine died mid-generation" in str(exc.value)
+
+
+def test_a_stream_that_never_finishes_is_the_typed_transient():
+    """A stream whose last choice chunk carries no ``finish_reason`` has
+    an UNKNOWN completion — vLLM always sets it on the final chunk, so a
+    stream that reaches its end without one is a truncated or malformed
+    delivery, never a success. The deltas the client already saw are
+    lost, exactly like the whole-body path's failed call."""
+    transport = _FakeStreamTransport(_sse([_content_chunk("partial"), _usage_chunk(1, 1), "[DONE]"]))
+    seen = []
+
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(transport, seen.append))
+    assert "finish" in str(exc.value).lower()
+
+
+def test_an_error_chunk_before_any_choice_names_the_engine_not_the_shape():
+    """An engine failure that lands before the first content chunk must
+    report the ENGINE's message, not the generic no-choice shape error —
+    the operator debugs the engine, not the parser."""
+    transport = _FakeStreamTransport(_sse([{"error": "the scheduler is wedged"}, "[DONE]"]))
+
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(transport, lambda t: None))
+    assert "the scheduler is wedged" in str(exc.value)
+
+
+def test_the_stream_connection_closes_when_the_loop_breaks_on_done():
+    """``[DONE]`` breaks the consumer loop — the transport generator must
+    be closed DETERMINISTICALLY at that break (aclosing), not whenever
+    the async generator finalizer gets around to it: a pooled connection
+    held by a finalized-later generator is a leak the suite cannot see."""
+    transport = _FakeStreamTransport(_sse([_content_chunk("a", finish_reason="stop"), "[DONE]"]))
+
+    async def _run():
+        client = VllmModelClient(_config(), transport=transport)
+        await client.complete([{"role": "user", "content": "q"}], (), max_output_tokens=100, on_delta=lambda t: None)
+        # The close must already have happened by the time complete()
+        # returns — no pending finalizer, no GC dependency.
+        assert transport.closed
+
+    asyncio.run(_run())

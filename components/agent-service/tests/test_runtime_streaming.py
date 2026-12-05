@@ -33,17 +33,31 @@ class _RecordingClient:
         return ModelTurn(content="whole")
 
 
-def test_the_bounded_client_forwards_the_sink_to_every_model_call():
+class _SinkDouble:
+    """The sink's shape the bounded client drives: begin_turn before the
+    call, on_delta inside it."""
+
+    def __init__(self):
+        self.turns_begun = 0
+        self.deltas: list[str] = []
+
+    def begin_turn(self):
+        self.turns_begun += 1
+
+    def on_delta(self, text):
+        self.deltas.append(text)
+
+
+def test_the_bounded_client_signals_the_turn_and_forwards_the_sink():
     inner = _RecordingClient()
     monitor = RunBudgetMonitor(run_budget())
+    sink = _SinkDouble()
 
-    async def _delta(text):
-        pass
-
-    bounded = BoundedModelClient(inner, monitor, on_delta=_delta)
+    bounded = BoundedModelClient(inner, monitor, stream_sink=sink)
     asyncio.run(bounded.complete([{"role": "user", "content": "q"}], ()))
 
-    assert inner.calls[0]["on_delta"] is _delta
+    assert sink.turns_begun == 1
+    assert inner.calls[0]["on_delta"] == sink.on_delta
 
 
 def test_build_run_inputs_carries_on_delta_into_the_bounded_client():
@@ -60,6 +74,7 @@ def test_build_run_inputs_carries_on_delta_into_the_bounded_client():
             captured["on_delta"] = on_delta
             return ModelTurn(content="whole")
 
+    sink = _SinkDouble()
     inputs = build_run_inputs(
         question="q",
         instruction="i",
@@ -68,8 +83,8 @@ def test_build_run_inputs_carries_on_delta_into_the_bounded_client():
         token=CancellationToken(),
         emitter=EventEmitter(run_id="run-1", sink=lambda event: None),
         model_client=_Client(),
-        on_delta=_delta,
+        stream_sink=sink,
     )
     asyncio.run(inputs.model.complete([{"role": "user", "content": "q"}], ()))
 
-    assert captured["on_delta"] is _delta
+    assert captured["on_delta"] == sink.on_delta

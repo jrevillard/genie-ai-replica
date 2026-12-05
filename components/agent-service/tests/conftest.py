@@ -281,7 +281,6 @@ class LoopRunner:
         instruction="the system prompt",
         execution_versions: dict | None = None,
         turns: tuple[dict, ...] = (),
-        on_delta=None,
         stream_sink=None,
     ) -> None:
         self.loop = loop
@@ -294,7 +293,6 @@ class LoopRunner:
         self._instruction = instruction
         self._execution_versions = execution_versions
         self._turns = turns
-        self._on_delta = on_delta
         self._stream_sink = stream_sink
 
     async def run(self, question: str):
@@ -315,7 +313,7 @@ class LoopRunner:
             model_client=self.model,
             verifier=self.verifier,
             turns=self._turns,
-            on_delta=self._on_delta,
+            stream_sink=self._stream_sink,
         )
         return await governed_run(
             self.loop,
@@ -396,7 +394,6 @@ def _governed_loop(
         verifier=verifier,
         instruction="the production prompt",
         execution_versions=execution_versions,
-        on_delta=stream_sink.on_delta if stream_sink is not None else None,
         stream_sink=stream_sink,
     )
     return runner, collector, monitor, verifier

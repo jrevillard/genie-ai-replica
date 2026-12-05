@@ -780,9 +780,36 @@ object: {"tags": ["...", "..."]}`;
           .filter((t) => !(fm.forbidden || []).includes(t))
           .slice(0, 3);
         // Story 1-8d — mechanical guardrail before anything reaches the UI.
+        // WI-6 review round: the veto's positives were only ever wired in
+        // TESTS — the production route carried none, so the poisoning guard
+        // could not fire on this surface. Load the latest run's positives
+        // (fail-soft: an empty list degrades the veto exactly to its
+        // pre-WI-6 shape); an EXPLICIT opts.positiveQueries still wins.
         // WI-6: the claimed query IS the recovery (suppressing its subject
         // is the point), so the chip reports recovers against it.
-        const guard = await guardSuggestions(repoId, tags, { ...opts, recoverQueries: [query] });
+        let guardPositives = Array.isArray(opts.positiveQueries) ? opts.positiveQueries.filter(Boolean) : null;
+        if (guardPositives === null) {
+          try {
+            const db = await dbService.getConnection();
+            const cursor = await db.query(
+              'FOR d IN okf_head_test_runs FILTER d.repo_id == @rid AND d.kind == "run" ' +
+                'SORT d.created_at DESC LIMIT 1 RETURN d',
+              { rid: repoId }
+            );
+            const runs = await cursor.all();
+            guardPositives = (((runs[0] && runs[0].payload) || {}).results || [])
+              .filter((q) => q && q.kind === 'positive' && typeof q.query === 'string')
+              .map((q) => q.query);
+          } catch (e) {
+            logger.warn('head-test.explain.positives_load_failed', { repo_id: repoId, error: e.message });
+            guardPositives = [];
+          }
+        }
+        const guard = await guardSuggestions(repoId, tags, {
+          ...opts,
+          positiveQueries: guardPositives,
+          recoverQueries: [query]
+        });
         suggestion = guard.accepted.length
           ? {
               tags: guard.accepted,
@@ -887,7 +914,8 @@ async function guardSuggestions(repoId, candidates, opts = {}) {
       const qv = measureVectors[offset + i];
       if (!Array.isArray(qv)) return null; // the pass was partial — the side is out
       const c = cosine(tagVec, qv);
-      if (c !== null && c >= knobs.ROUTE_FORBIDDEN_TAG_MAX) n += 1;
+      if (c === null) return null; // uncomparable (dimension drift) — same honest gap
+      if (c >= knobs.ROUTE_FORBIDDEN_TAG_MAX) n += 1;
     }
     return n;
   };

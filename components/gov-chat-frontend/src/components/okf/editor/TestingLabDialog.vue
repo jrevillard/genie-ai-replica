@@ -335,7 +335,7 @@
                   :variant="chipSilenced(suggestionImpacts, t) ? 'warning' : isTaught(t) ? 'success' : 'accent'"
                   class="okf-headtest__add-chip"
                   role="button"
-                  data-test-id="okf-lab-suggest-chip"
+                  :data-test-id="'okf-lab-suggest-chip-' + t"
                   :title="translate('okf.testingLab.teach.addTag', 'Add to forbidden tags')"
                   @click="onSuggestChipClick(t, suggestionImpacts)"
                 >
@@ -343,7 +343,7 @@
                   <span
                     v-if="impactBadge(suggestionImpacts, t)"
                     class="okf-headtest__chip-impact"
-                    data-test-id="okf-lab-chip-impact"
+                    :data-test-id="'okf-lab-chip-impact-' + t"
                     >{{ impactBadge(suggestionImpacts, t) }}</span
                   >
                 </DsTag>
@@ -1316,7 +1316,7 @@
                   :variant="chipSilenced(batchImpacts, t) ? 'warning' : isTaught(t) ? 'success' : 'accent'"
                   class="okf-headtest__add-chip"
                   role="button"
-                  data-test-id="okf-lab-batch-chip"
+                  :data-test-id="'okf-lab-batch-chip-' + t"
                   :title="translate('okf.testingLab.teach.addTag', 'Add to forbidden tags')"
                   @click="onSuggestChipClick(t, batchImpacts)"
                 >
@@ -1324,7 +1324,7 @@
                   <span
                     v-if="impactBadge(batchImpacts, t)"
                     class="okf-headtest__chip-impact"
-                    data-test-id="okf-lab-chip-impact"
+                    :data-test-id="'okf-lab-chip-impact-' + t"
                     >{{ impactBadge(batchImpacts, t) }}</span
                   >
                 </DsTag>
@@ -1481,7 +1481,7 @@
                     "
                     class="okf-headtest__rival-chip"
                     role="button"
-                    data-test-id="okf-lab-rival-chip"
+                    :data-test-id="'okf-lab-rival-chip-' + t"
                     :title="
                       translate(
                         'okf.testingLab.tips.rivalApply',
@@ -1494,7 +1494,7 @@
                     <span
                       v-if="impactBadge(pair.impacts, t)"
                       class="okf-headtest__chip-impact"
-                      data-test-id="okf-lab-chip-impact"
+                      :data-test-id="'okf-lab-chip-impact-' + t"
                       >{{ impactBadge(pair.impacts, t) }}</span
                     >
                   </DsTag>
@@ -3432,7 +3432,8 @@ export default {
     async onSilenceConfirm(action) {
       const c = this.silenceConfirm;
       this.silenceConfirm = null;
-      if (!c || !action || action.key !== 'confirm') return;
+      // the DsDialog contract emits the action KEY STRING ($emit('action', a.key))
+      if (!c || action !== 'confirm') return;
       if (c.rival) await this.onTeachRivalTag(c.tag, c.pair);
       else await this.onTeachTag(c.tag);
     },
@@ -4794,6 +4795,14 @@ export default {
 }
 .okf-headtest__add-chip {
   cursor: pointer;
+}
+/* #2337 WI-6 — the measured recovers/silences badge sits inside the tag,
+   visually secondary to the tag name itself */
+.okf-headtest__chip-impact {
+  margin-left: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0.85;
 }
 .okf-headtest__failing {
   margin: 0;

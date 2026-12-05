@@ -2411,7 +2411,10 @@ describe('#2337 WI-6 — the chips carry measured recovers/silences', () => {
     // NO write dispatched — the confirm holds it
     expect(dispatch.mock.calls.find((c) => c[0] === 'okf/applyForbiddenToRepo')).toBeFalsy();
     expect(w.vm.silenceConfirm).toMatchObject({ tag: 'broad-tag', silences: 1 });
-    await w.vm.onSilenceConfirm({ key: 'confirm' });
+    // the DsDialog contract: @action emits the action KEY STRING
+    // (components/ds/Dialog.vue $emit('action', a.key)) — the review round
+    // caught the handler checking an object that never arrives
+    await w.vm.onSilenceConfirm('confirm');
     await w.vm.$nextTick();
     expect(dispatch.mock.calls.find((c) => c[0] === 'okf/applyForbiddenToRepo')).toBeTruthy();
     w.unmount();
@@ -2448,7 +2451,7 @@ describe('#2337 WI-6 — the chips carry measured recovers/silences', () => {
     await chip.trigger('click');
     await w.vm.$nextTick();
     dispatch.mockClear();
-    await w.vm.onSilenceConfirm({ key: 'cancel' });
+    await w.vm.onSilenceConfirm('cancel');
     expect(dispatch.mock.calls.find((c) => c[0] === 'okf/applyForbiddenToRepo')).toBeFalsy();
     expect(w.vm.silenceConfirm).toBeNull();
     w.unmount();

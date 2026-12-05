@@ -833,6 +833,23 @@ describe('guardSuggestions measured impacts (#2337 WI-6 — recovers N / silence
     expect(out.impacts).toEqual({ 'primary-texts': { recovers: 2 } });
   });
 
+  it('an uncomparable vector (dimension mismatch) omits the side — never a silent 0', async () => {
+    embedMap({
+      'primary-texts': unit(GDIM, 4),
+      'rival positive x': unit(GDIM, 4),
+      'rival positive broken': [1, 2, 3] // present but the WRONG dimension — cosine nulls
+    });
+    const out = await svc.guardSuggestions('me', ['primary-texts'], {
+      recoverQueries: [],
+      silenceQueries: ['rival positive x', 'rival positive broken']
+    });
+    expect(out.accepted).toEqual(['primary-texts']);
+    // the silences side could not be measured in full — OMITTED, not a
+    // false 0 that would let the chip apply without the warning; the
+    // empty recover list still measures its trivial 0
+    expect(out.impacts).toEqual({ 'primary-texts': { recovers: 0 } });
+  });
+
   it('no measurement lists -> the legacy shape (no impacts key)', async () => {
     embedMap({ 'clean-proposal': unit(GDIM, 4) });
     const out = await svc.guardSuggestions('me', ['clean-proposal'], {});

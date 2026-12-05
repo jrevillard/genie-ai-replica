@@ -89,7 +89,7 @@ render_capture() {
 expect_fail() {
   local label="$1" expected="$2"
   shift 2
-  local output rc
+  local output rc matches
   render_capture "$@"
   output="${GUARD_OUTPUT}"
   rc="${GUARD_RC}"
@@ -98,7 +98,14 @@ expect_fail() {
     fails=$((fails + 1))
     return
   fi
-  if ! printf '%s' "${output}" | grep -qF "${expected}"; then
+  # grep -c, never -q — the same pipefail discipline expect_render_contains
+  # documents below: -q exits on the first match and SIGPIPEs the writer
+  # when the render's output exceeds the pipe buffer, and pipefail turns
+  # that into a non-zero pipeline — a MATCH counted as a miss (watched
+  # live: the merged render crossed the threshold and a firing guard
+  # reported "not with the expected message" while showing it).
+  matches="$(printf '%s' "${output}" | grep -cF -- "${expected}")" || true
+  if [ "${matches:-0}" -lt 1 ]; then
     echo "FAIL: ${label} — the render failed, but not with the expected message:"
     printf '%s\n' "${output}" | head -6
     fails=$((fails + 1))
@@ -135,7 +142,7 @@ expect_ok() {
 #   another reason would satisfy a weaker assertion).
 expect_kube_version_rejected() {
   local label="$1" version="$2"; shift 2
-  local output rc
+  local output rc matches
   output="$(helm template "${RELEASE}" "${CHART}" -n "${NS}" --kube-version "${version}" "$@" 2>&1)"
   rc=$?
   if [ "${rc}" -eq 0 ]; then
@@ -143,7 +150,9 @@ expect_kube_version_rejected() {
     fails=$((fails + 1))
     return
   fi
-  if ! printf '%s' "${output}" | grep -qF "kubeVersion"; then
+  # grep -c, never -q — the pipefail discipline expect_fail documents.
+  matches="$(printf '%s' "${output}" | grep -cF -- "kubeVersion")" || true
+  if [ "${matches:-0}" -lt 1 ]; then
     echo "FAIL: ${label} — the render failed on Kubernetes ${version}, but not on the kubeVersion constraint:"
     printf '%s\n' "${output}" | head -4
     fails=$((fails + 1))
@@ -179,6 +188,39 @@ expect_render_contains() {
     return
   fi
   echo "PASS: ${label} — rendered output carries the assertion"
+}
+
+# expect_render_contains_all <label> <needle> [more-needles...] -- [flags...]
+#   The render-global sibling of expect_doc_contains_all: ONE render,
+#   every needle checked against the whole output (the needles must be
+#   unique across the render — they name one document's fact each). One
+#   helm template instead of one per needle: the flags are shared, only
+#   the assertions differ.
+expect_render_contains_all() {
+  local label="$1"; shift
+  local needles=()
+  while [ "${1:-}" != "--" ]; do needles+=("$1"); shift; done
+  shift
+  local misses=0 needle count
+  render_capture "$@"
+  if [ "${GUARD_RC}" -ne 0 ]; then
+    echo "FAIL: ${label} — the render FAILED:"
+    printf '%s\n' "${GUARD_OUTPUT}" | head -6
+    fails=$((fails + 1))
+    return
+  fi
+  for needle in "${needles[@]}"; do
+    count="$(printf '%s' "${GUARD_OUTPUT}" | grep -cF -- "${needle}")" || true
+    if [ "${count:-0}" -lt 1 ]; then
+      echo "FAIL: ${label} — the render does not contain: ${needle}"
+      misses=1
+    fi
+  done
+  if [ "${misses}" -eq 1 ]; then
+    fails=$((fails + 1))
+    return
+  fi
+  echo "PASS: ${label} — rendered output carries every assertion"
 }
 
 # expect_route_match <label> <path-value> [flags...]
@@ -962,6 +1004,59 @@ expect_fail "the agent tier without its document repository" \
 expect_fail "the agent tier with a second replica" \
   "agent.server.replicas must stay 1" \
   $(valid_flags) --set agent.enabled=true --set agent.server.replicas=2
+
+# 34b. The tier's mandatory knobs (issue #2348): the ten budget knobs the
+#      run surface reads fail-closed (a run against a deployment missing
+#      one answers 503 naming it) plus AGENT_AUTHORIZED_GRAPHS (the probe
+#      leg's graph set) are REQUIRED once the tier is on - and the tier
+#      renders without them, so an operator discovers them from the 503
+#      instead of from the install. The render must refuse BY NAME before
+#      anything installs.
+#
+#      The knobs the operator sets under agent.server.env are the rows
+#      the guard must see: the case with TEN of eleven set proves the
+#      guard reads the operator's rows and names ONLY the missing one.
+expect_fail "the agent tier without its mandatory knobs" \
+  "AGENT_RUN_MAX_STEPS, AGENT_RUN_MAX_MODEL_CALLS, AGENT_RUN_MAX_TOOL_CALLS, AGENT_RUN_MAX_TOTAL_TOKENS, AGENT_RUN_MAX_EVIDENCE_BYTES, AGENT_RUN_MAX_WALL_CLOCK_SECONDS, AGENT_TOOL_TIMEOUT_MS, AGENT_TOOL_MAX_RESULTS, AGENT_TOOL_MAX_RESULT_BYTES, AGENT_VERDICT_JUDGE_TIMEOUT_MS, AGENT_AUTHORIZED_GRAPHS." \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
+
+expect_fail "the agent tier with ten of its mandatory knobs names only the missing one" \
+  "mandatory agent knobs are not set (agent.server.env): AGENT_AUTHORIZED_GRAPHS." \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'env\.AGENT_AUTHORIZED_GRAPHS=')
+
+expect_ok "the agent tier with its complete knob set renders" \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
+
+# 34c. The web-search sub-tier (issue #2349) is the AGENT tier's: the
+#      adapter is fail-closed (the query passes the pii-service, only the
+#      redacted text reaches the meta-search), the catalog entry it needs
+#      rides the agent's tool-catalog ConfigMap, and the searxng/pii pair
+#      it dials are the agent template's own workloads. A sub-tier switched
+#      on without its parent renders a pii-service and a searxng an agent
+#      that does not exist would never call - the half-wired declaration
+#      the tier's own guards exist to prevent. The render refuses BY NAME.
+expect_fail "the web-search tier without the agent tier" \
+  "agent.webSearch.enabled is true but agent.enabled is not" \
+  $(valid_flags) --set agent.webSearch.enabled=true
+
+# 34d. The sub-tier ON renders the whole delivery TOGETHER (the issue's
+#      "never a half-wired declaration"): the searxng workload, the
+#      pii-service (the deployment gate widens to the union with the
+#      web-search flag - the chart mirror of the ansible
+#      PII_SERVICE_ENABLED derivation), the agent's egress rows and the
+#      catalog entry the loader honours only when the web source is
+#      declared. ONE render carries all four assertions (the flags are
+#      shared, only the needles differ).
+expect_render_contains_all "the web-search tier renders the whole delivery" \
+  'image: "searxng/searxng:' \
+  "name: test-genieai-umbrella-pii-service" \
+  "value: http://searxng:8080" \
+  '"name":"web_search"' \
+  -- \
+  $(valid_flags) --set agent.enabled=true --set agent.webSearch.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
 
 # 35. The Victoria extraArgs guards (genieai-common.victoriaExtraArgs,
 #     shared by the VLSingle / VMSingle / VTSingle templates): the range

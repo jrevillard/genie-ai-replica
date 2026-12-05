@@ -761,6 +761,18 @@ export function acknowledgePii(repoId, acknowledge = true, actor = {}) {
   return repoOkfService.acknowledgePii(repoId, acknowledge, actor);
 }
 
+/** UX-5 measurement channel (#1516, #1523): time ONE store dispatch as a
+ * named Lab leg, replacing the hand-rolled `const t0 = Date.now()` dance at
+ * every dispatch-shaped call site. `timing` is the caller's legTiming
+ * (same signature: leg, startedAtMs, extra) — the console.debug line and
+ * its payload stay exactly what the channel logged before. */
+export async function timedDispatch(store, type, payload, leg, timing, extra) {
+  const startedAtMs = Date.now();
+  const res = await store.dispatch(type, payload);
+  if (timing) timing(leg, startedAtMs, extra);
+  return res;
+}
+
 /** Generic lifecycle dispatcher — the single entry point for the store's
  * lifecycleTransition action (wizard + editor + dashboard all route here). */
 export function lifecycle(repoId, action, actor = {}) {
@@ -796,5 +808,6 @@ export default {
   friendlyLifecycleError,
   translateLifecycleError,
   translateLabError,
-  acknowledgePii
+  acknowledgePii,
+  timedDispatch
 };

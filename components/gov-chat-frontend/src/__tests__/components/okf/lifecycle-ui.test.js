@@ -38,36 +38,24 @@ const mockOpsVersions = jest
 jest.mock('@/services/okfRepoOps', () => {
   // BOTH surfaces: components import .default; the store's ensureServices()
   // requires the NAMESPACE (no .default) and uses the named exports.
+  // The REAL module is spread in (#1523): the pure predicates (isBuilding,
+  // isRedraining, isLabelsStale) run for real — the building UI reacts to
+  // REAL shapes with no hand mirror to drift — and only the I/O exports
+  // the mounted stack reaches are overridden.
   const impl = {
+    ...jest.requireActual('@/services/okfRepoOps'),
     exportRepoZip: jest.fn().mockResolvedValue('demo-v1.zip'),
-    publish: jest.fn(),
-    ingest: jest.fn(),
-    retract: jest.fn(),
     lifecycle: mockOpsLifecycle,
     deleteRepo: mockOpsDelete,
     listVersions: mockOpsVersions,
-    // The real predicate (same logic as okfRepoOps.isBuilding) — the building
-    // UI must react to REAL shapes, not a jest.fn(). P0-UI: publish is
-    // NEVER building (serving truth / re-drain shown via the chip instead).
-    isBuilding: (repo) =>
-      !!repo &&
-      repo.lifecycle_state !== 'publish' &&
-      ((repo.conversion && !['done', 'failed'].includes(repo.conversion.status)) ||
-        !!(repo.rag_ingestion && repo.rag_ingestion.status === 'draining')),
-    // Mirrors okfRepoOps.isRedraining (P0-UI): publish-state repo whose
-    // drain is genuinely running — keys on the drain flags, not ingested_at.
-    isRedraining: (repo) =>
-      !!repo &&
-      repo.lifecycle_state === 'publish' &&
-      (repo.rag_drain_active === true || !!(repo.rag_ingestion && repo.rag_ingestion.status === 'draining')),
-    // The REAL pure predicate (no copy to drift) — FrontmatterPanel's #932
-    // marker computes from it.
-    isLabelsStale: jest.requireActual('@/services/okfRepoOps').isLabelsStale,
     // Subject Areas load from the Knowledge Hierarchy — canned for the
     // dashboard mount (no network in jsdom).
     loadSubjectAreaOptions: jest.fn().mockResolvedValue([{ value: 'Water Supply', label: 'Water Supply' }])
   };
-  return { __esModule: true, default: impl, ...impl };
+  delete impl.default; // the namespace's own bundle — impl IS the default now
+  // default LAST: impl carries the actual's own `default` key from the
+  // spread, and a trailing `...impl` would put the REAL module back.
+  return { __esModule: true, ...impl, default: impl };
 });
 
 const okfRepoOps = require('@/services/okfRepoOps').default;

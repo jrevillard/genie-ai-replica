@@ -1014,7 +1014,7 @@ expect_fail "the agent tier without its mandatory knobs" \
 expect_fail "the agent tier with ten of its mandatory knobs names only the missing one" \
   "mandatory agent knobs are not set (agent.server.env): AGENT_AUTHORIZED_GRAPHS." \
   $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
-  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v AGENT_AUTHORIZED_GRAPHS)
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'env\.AGENT_AUTHORIZED_GRAPHS=')
 
 expect_ok "the agent tier with its complete knob set renders" \
   $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \

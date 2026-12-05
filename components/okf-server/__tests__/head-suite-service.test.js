@@ -276,8 +276,8 @@ describe('generateSuite', () => {
   });
 });
 
-// ---------- #2336 WI-5: the unanswerability gate (carrier-aware out_set) ----------
-describe('#2336 WI-5 — the unanswerability gate (carrier-aware out_set)', () => {
+// ---------- #2336 WI-5: the unanswerability gate (carrier-aware boundary) ----------
+describe('#2336 WI-5 — the unanswerability gate (carrier-aware boundary)', () => {
   // The aspirational-claim fixture: the repository under test ADVERTISES a
   // subject class ('commentary') its content does not carry, and the
   // carrier holds NO repository of that class. Rows minted for that class
@@ -306,7 +306,7 @@ describe('#2336 WI-5 — the unanswerability gate (carrier-aware out_set)', () =
     );
   }
 
-  it('moves aspirational-class positives to payload.out_set on a bare carrier', async () => {
+  it('moves aspirational-class positives to payload.boundary on a bare carrier', async () => {
     // the carrier's only sibling carries 'kenya-services' — NOT commentary
     mockSiblings([
       { repo_id: 'sib-x', name: 'Kenya Services', text: 'Kenya gov services', topics: ['kenya-services'] }
@@ -322,18 +322,18 @@ describe('#2336 WI-5 — the unanswerability gate (carrier-aware out_set)', () =
     const suite = await svc.generateSuite('me', { n_positive: 3 }, { binding: BINDING });
     expect(suite.payload.positive).toHaveLength(1);
     expect(suite.payload.positive[0].query).toBe('a primary text analysis query');
-    expect(suite.payload.out_set).toHaveLength(2);
-    expect(suite.payload.out_set[0]).toMatchObject({
+    expect(suite.payload.boundary).toHaveLength(2);
+    expect(suite.payload.boundary[0]).toMatchObject({
       query: 'a commentary query on the primary corpus',
       kind: 'negative',
-      cls: 'out_set',
+      cls: 'boundary',
       subject_class: 'commentary',
       source: 'llm',
       intended_carrier: 'in'
     });
     // the boundary rows never join the SCORED negatives — the run does not
     // score them (the pass bar stays honest; the boundary runtime owns them)
-    expect(suite.payload.negative.some((q) => q.cls === 'out_set')).toBe(false);
+    expect(suite.payload.negative.some((q) => q.cls === 'boundary')).toBe(false);
   });
 
   it('control: a carrier repo carrying X keeps X-candidates as positives', async () => {
@@ -351,7 +351,7 @@ describe('#2336 WI-5 — the unanswerability gate (carrier-aware out_set)', () =
     );
     const suite = await svc.generateSuite('me', { n_positive: 2 }, { binding: BINDING });
     expect(suite.payload.positive).toHaveLength(2);
-    expect(suite.payload.out_set).toHaveLength(0);
+    expect(suite.payload.boundary).toHaveLength(0);
   });
 
   it('unlabeled positives stay positives — the gate moves only rows it can classify', async () => {
@@ -365,7 +365,7 @@ describe('#2336 WI-5 — the unanswerability gate (carrier-aware out_set)', () =
     );
     const suite = await svc.generateSuite('me', { n_positive: 2 }, { binding: BINDING });
     expect(suite.payload.positive).toHaveLength(2);
-    expect(suite.payload.out_set).toHaveLength(0);
+    expect(suite.payload.boundary).toHaveLength(0);
   });
 
   it('without a binding the gate never fires (deployment suites unchanged)', async () => {
@@ -376,7 +376,7 @@ describe('#2336 WI-5 — the unanswerability gate (carrier-aware out_set)', () =
     );
     const suite = await svc.generateSuite('me', { n_positive: 1 }, {});
     expect(suite.payload.positive).toHaveLength(1);
-    expect(suite.payload.out_set).toBeUndefined();
+    expect(suite.payload.boundary).toBeUndefined();
     // and the prompt carried NO carrier map (the gate's vocabulary absent)
     const prompt = frontmatterService.vllmChatCompletions.mock.calls[0][0][0].content;
     expect(prompt).not.toContain('CARRIER TOPIC MAP');
@@ -406,8 +406,8 @@ describe('#2336 WI-5 — the unanswerability gate (carrier-aware out_set)', () =
     );
     const suite = await svc.generateSuite('me', { n_positive: 2 }, { binding: BINDING });
     expect(suite.payload.positive).toHaveLength(1);
-    expect(suite.payload.out_set).toHaveLength(1);
-    expect(suite.payload.out_set[0].subject_class).toBe('commentary');
+    expect(suite.payload.boundary).toHaveLength(1);
+    expect(suite.payload.boundary[0].subject_class).toBe('commentary');
   });
 
   it('class-tag variants canonicalize — a carried class spelled with spaces stays', async () => {
@@ -418,7 +418,7 @@ describe('#2336 WI-5 — the unanswerability gate (carrier-aware out_set)', () =
     );
     const suite = await svc.generateSuite('me', { n_positive: 1 }, { binding: BINDING });
     expect(suite.payload.positive).toHaveLength(1);
-    expect(suite.payload.out_set).toHaveLength(0);
+    expect(suite.payload.boundary).toHaveLength(0);
   });
 
   it('a __proto__ subject_class is counted in the migration log (null-prototype map)', async () => {
@@ -428,9 +428,9 @@ describe('#2336 WI-5 — the unanswerability gate (carrier-aware out_set)', () =
       ['primary-texts']
     );
     const suite = await svc.generateSuite('me', { n_positive: 1 }, { binding: BINDING });
-    expect(suite.payload.out_set).toHaveLength(1);
+    expect(suite.payload.boundary).toHaveLength(1);
     const { logger } = require('../../shared-lib/logger');
-    const call = logger.info.mock.calls.find((c) => c[0] === 'head-suite.generate.out_set');
+    const call = logger.info.mock.calls.find((c) => c[0] === 'head-suite.generate.boundary');
     expect(call).toBeTruthy();
     const arg = call[1];
     expect(arg.migrated).toBe(1);
@@ -450,7 +450,7 @@ describe('#2336 WI-5 — the unanswerability gate (carrier-aware out_set)', () =
     );
     const suite = await svc.generateSuite('me', { n_positive: 2 }, { binding: BINDING });
     expect(suite.payload.positive).toHaveLength(2);
-    expect(suite.payload.out_set).toHaveLength(0);
+    expect(suite.payload.boundary).toHaveLength(0);
   });
 
   it('the persisted subject_class caps the label length', async () => {
@@ -461,9 +461,9 @@ describe('#2336 WI-5 — the unanswerability gate (carrier-aware out_set)', () =
       ['primary-texts']
     );
     const suite = await svc.generateSuite('me', { n_positive: 1 }, { binding: BINDING });
-    expect(suite.payload.out_set).toHaveLength(1);
-    expect(suite.payload.out_set[0].subject_class.length).toBeLessThanOrEqual(80);
-    expect(suite.payload.out_set[0].subject_class).not.toBe(longLabel);
+    expect(suite.payload.boundary).toHaveLength(1);
+    expect(suite.payload.boundary[0].subject_class.length).toBeLessThanOrEqual(80);
+    expect(suite.payload.boundary[0].subject_class).not.toBe(longLabel);
   });
 });
 

@@ -895,10 +895,11 @@ class RequestOrchestrator:
             # run carries.
             # The delta stream (the deployment's STREAMING_TRANSLATION_ENABLED
             # switch): armed runs build the sink with the verifier's own gate
-            # consult and ride BOTH seams with it — the builder (on_delta,
-            # the bounded client forwards it on every loop model call) and
-            # the governed run (stream_sink, the same-text suppression).
-            # The pipeline executors and the judge hold the RAW client, so a
+            # consult and ride BOTH seams with it — the builder (stream_sink:
+            # the bounded client signals begin_turn and forwards the sink's
+            # on_delta on every loop model call) and the governed run
+            # (stream_sink, the per-turn same-text suppression). The
+            # pipeline executors and the judge hold the RAW client, so a
             # pipeline's JSON shapes never reach the chat as deltas.
             stream_sink = None
             if self._config.stream_deltas_enabled:

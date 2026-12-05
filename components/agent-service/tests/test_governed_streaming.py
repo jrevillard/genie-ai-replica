@@ -33,7 +33,7 @@ from agent.runtime import build_run_inputs
 from agent.stream_sink import AnswerStreamSink
 from agent.verification import INSUFFICIENCY_RESPONSE
 from capabilities.contract import AuthorizedRepo, OutcomeCode, ReadSourceResult
-from capabilities.model import ModelTurn
+from capabilities.model import ModelTurn, ToolCallRequest
 
 AUTHORIZED_REPOS = (AuthorizedRepo(repo_id="r-1", graph_name="G"),)
 
@@ -266,8 +266,6 @@ def test_a_preamble_turn_does_not_duplicate_the_final_answer():
     suppression is PER TURN: the final answer streamed live must be
     suppressed exactly once (what the client saw = the preamble + the
     fragments, never a second whole copy of the answer)."""
-    from capabilities.model import ToolCallRequest
-
     # Turn 2 (the read) carries a preamble beside its tool call.
     turns = list(multihop_turns(answer=ANSWER))
     turns[1] = ModelTurn(
@@ -288,3 +286,48 @@ def test_a_preamble_turn_does_not_duplicate_the_final_answer():
     # emission did NOT repeat the answer on top of its own fragments.
     assert texts.count(ANSWER) == 0
     assert "".join(texts) == "Let me read that document." + ANSWER
+
+
+def test_a_failed_stream_ends_in_the_run_error_never_a_text_terminal():
+    """The wire shape of a stream that fails mid-run (the adapter raises
+    the typed transient after deltas already reached the client): the run
+    ends ``run_error`` — no ``text_message_finished``, no verdict, no
+    whole-text fabrication after the partial fragments. The BFF maps this
+    to its error teardown (the client keeps the fragments and the error
+    frame)."""
+
+    class _FailsAfterStreaming(ScriptedLoopModel):
+        """The scripted model: the search turn runs normally (the ledger
+        grows, the gate opens), then the answer turn streams one delta and
+        dies mid-call — the adapter's typed transient on a mid-generation
+        engine failure."""
+
+        async def complete(self, messages, tool_definitions, *, max_output_tokens, response_format=None, on_delta=None):
+            if not self._turns:
+                raise AssertionError("the scripted model ran out of turns")
+            turn = self._turns.pop(0)
+            if turn.content:
+                if on_delta is not None:
+                    on_delta(turn.content[:5])
+                from capabilities.adapters.vllm import VllmTransientError
+
+                raise VllmTransientError("the generation stream carried an error: engine died mid-generation")
+            return turn
+
+    port = _successful_port()
+    loop, collector, _, _ = _governed_loop(
+        _FailsAfterStreaming(multihop_turns(answer=ANSWER)), port, stream=True, authorized_repos=AUTHORIZED_REPOS
+    )
+
+    result = asyncio.run(loop.run("How are complaints handled?"))
+
+    assert result.outcome == "error"
+    assert result.final_text is None
+    kinds = _kinds(collector)
+    # The partial fragments are on the wire; the terminal is the honest
+    # error — never a text-message completion of an answer that failed.
+    assert "text_message_started" in kinds
+    assert "text_message_content" in kinds
+    assert "text_message_finished" not in kinds
+    assert "verdict" not in kinds
+    assert kinds[-1] == "run_error"

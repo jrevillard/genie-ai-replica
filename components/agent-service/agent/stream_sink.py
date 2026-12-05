@@ -43,13 +43,31 @@ class AnswerStreamSink:
     ``gate`` is the insufficiency decision callable (the verifier's
     ``insufficiency_decision``) — ``None`` arms the ungated shape (a
     probe-shaped run with no pipeline streams everything).
+
+    The lifecycle governance reads: ``started`` (the wire's
+    ``text_message_started`` already fired — a second one would duplicate
+    it) and ``streamed`` (the EXACT text the client received, joined).
+    Suppression is a comparison against ``streamed``, not a flag: a run
+    whose gate flipped mid-run may have streamed a preamble AND had its
+    draft replaced — the replacement must still reach the client, and
+    only the delivered-text-is-this-text case stays suppressed.
     """
 
     def __init__(self, emitter: EventEmitter, gate: Callable[[], dict] | None = None):
         self._emitter = emitter
         self._gate = gate
         self.started = False
-        self.delivered = False
+        self._parts: list[str] = []
+
+    @property
+    def streamed(self) -> str:
+        """The text the client received on this sink, joined."""
+        return "".join(self._parts)
+
+    @property
+    def delivered(self) -> bool:
+        """Whether ANY text reached the client on this sink."""
+        return bool(self._parts)
 
     def on_delta(self, text: str) -> None:
         """One text delta from the model call's side-channel.
@@ -63,5 +81,18 @@ class AnswerStreamSink:
         if not self.started:
             self._emitter.emit(EventKind.TEXT_MESSAGE_STARTED, {"role": "assistant"})
             self.started = True
+        self._parts.append(text)
         self._emitter.emit(EventKind.TEXT_MESSAGE_CONTENT, {"text": text})
-        self.delivered = True
+
+
+def answer_stream_sink(emitter: EventEmitter, verifier) -> AnswerStreamSink:
+    """The run's sink, gated by the verifier's own insufficiency decision.
+
+    ONE home for the assembly rule the orchestrator and the test harness
+    both follow: the gate is the verifier's ``insufficiency_decision``
+    when a pipeline is wired, ungated when none is (the probe-shaped
+    run). A second copy of that conditional is a second place for the
+    two to drift.
+    """
+    gate = verifier.insufficiency_decision if verifier is not None else None
+    return AnswerStreamSink(emitter, gate=gate)

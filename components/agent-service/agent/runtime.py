@@ -170,20 +170,14 @@ class BoundedModelClient:
         self, messages: list[dict], tool_definitions: tuple[dict, ...], *, response_format: dict | None = None
     ) -> ModelTurn:
         """One completion, bounded by the run's remaining allowance; the
-        run's response format rides through. The stream sink rides ONLY
-        when armed: an unarmed call is the pre-streaming call VERBATIM —
-        the adapter's own contract, and the reason a client that never
-        grew the keyword keeps working unchanged."""
+        run's response format and the stream sink ride through (an
+        unarmed sink rides ``None`` — the adapter's own contract makes
+        that the whole-body path verbatim)."""
 
-        bound = self._monitor.remaining_output_tokens()
-        if self._on_delta is None:
-            return await self._client.complete(
-                messages, tool_definitions, max_output_tokens=bound, response_format=response_format
-            )
         return await self._client.complete(
             messages,
             tool_definitions,
-            max_output_tokens=bound,
+            max_output_tokens=self._monitor.remaining_output_tokens(),
             response_format=response_format,
             on_delta=self._on_delta,
         )

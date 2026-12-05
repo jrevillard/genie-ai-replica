@@ -123,24 +123,9 @@ a compose-only service that does not resolve here. */ -}}
 {{- if $opeaHost }}
 {{- $translationEnv = concat $translationEnv (list (dict "name" "OPEA_HOST" "value" $opeaHost) (dict "name" "OPEA_PORT" "value" "8888")) -}}
 {{- end }}
-{{- /* STREAMING_TRANSLATION_ENABLED is a strict YAML boolean. Non-bool
-values (0, "0", "false") fail at render time: Sprig's default/coalesce
-treat false as empty and a non-empty string flips ternary to its true
-branch, so a lenient coercion would silently stream translated output
-against an operator's explicit off switch. */ -}}
-{{- $streamingTranslation := $translation.streamingEnabled -}}
-{{- /* Absent (key removed or the whole block cleared) falls back to the
-declared default; a PRESENT non-boolean still fails — the strict-typing
-guard exists for the fat-fingered value, not for the cleared block. */ -}}
-{{- if and (not (kindIs "invalid" $streamingTranslation)) (not (kindIs "bool" $streamingTranslation)) -}}
-{{- fail "services.backend.translation.streamingEnabled must be a YAML boolean (true or false)" -}}
-{{- end -}}
-{{- /* Absent key -> the declared default (true). A plain `| default`
-cannot be used: Sprig treats `false` as empty, so it would flip an
-explicit `false` back to `true`. */ -}}
-{{- if kindIs "invalid" $streamingTranslation -}}
-{{- $streamingTranslation = true -}}
-{{- end -}}
+{{- /* STREAMING_TRANSLATION_ENABLED is a strict YAML boolean — the
+guard lives in the shared helper (_lib/_env-rows.tpl, the same contract
+the agent-service row renders through). */ -}}
 {{- /* The ARANGO_GRAPH_NAME row: the legacy graph name the BFF prepends
 in hybrid mode — MUST match the retriever's own ARANGO_GRAPH_NAME
 (opea.retriever), or the legacy leg diverges from the fan-out leg. */ -}}
@@ -164,7 +149,7 @@ in hybrid mode — MUST match the retriever's own ARANGO_GRAPH_NAME
     (dict "name" "TRANSLATION_CACHE" "value" "on")
     (dict "name" "TRANSLATION_CACHE_HOST" "value" (printf "redis-cache.%s.svc.cluster.local" $ns))
     (dict "name" "TRANSLATION_CACHE_PORT" "value" ($servicesRedisCache.port | default 6379 | toString))
-    (dict "name" "STREAMING_TRANSLATION_ENABLED" "value" (ternary "1" "0" $streamingTranslation))
+    (dict "name" "STREAMING_TRANSLATION_ENABLED" "value" (include "genieai-umbrella.strictBoolEnvValue" (dict "value" $translation.streamingEnabled "default" true "path" "services.backend.translation.streamingEnabled")))
     (dict "name" "AGENT_ENABLED" "value" (ternary "1" "0" (eq true (index $agent "enabled"))))
     (dict "name" "AGENT_SERVICE_URL" "value" (printf "http://agent-service:%d" $agentPort))
     (dict "name" "AGENT_UPSTREAM_TIMEOUT_MS" "value" "3600000")

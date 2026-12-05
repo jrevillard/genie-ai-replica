@@ -58,7 +58,7 @@ class ScriptedModel:
     def __init__(self, turns):
         self._turns = list(turns)
 
-    async def complete(self, messages, tools, *, max_output_tokens=None, response_format=None):
+    async def complete(self, messages, tools, *, max_output_tokens=None, response_format=None, on_delta=None):
         return self._turns.pop(0)
 
 
@@ -103,7 +103,7 @@ def test_agent_step_drives_the_loop_with_the_scoped_registry_and_instruction():
         seen = {}
 
         class RecordingModel(ScriptedModel):
-            async def complete(self, messages, tools, *, max_output_tokens=None, response_format=None):
+            async def complete(self, messages, tools, *, max_output_tokens=None, response_format=None, on_delta=None):
                 seen["tools"] = [t["function"]["name"] for t in tools]
                 seen["system"] = messages[0]["content"]
                 seen["user"] = messages[-1]["content"]
@@ -141,7 +141,7 @@ def test_agent_step_hands_the_caller_response_format_to_the_loop():
         seen = {}
 
         class RecordingModel(ScriptedModel):
-            async def complete(self, messages, tools, *, max_output_tokens=None, response_format=None):
+            async def complete(self, messages, tools, *, max_output_tokens=None, response_format=None, on_delta=None):
                 seen["response_format"] = response_format
                 return await super().complete(messages, tools, max_output_tokens=max_output_tokens)
 
@@ -214,7 +214,7 @@ def test_agent_step_dispatches_only_what_the_delivered_registry_carries():
         seen = {}
 
         class RecordingModel(ScriptedModel):
-            async def complete(self, messages, tools, *, max_output_tokens=None, response_format=None):
+            async def complete(self, messages, tools, *, max_output_tokens=None, response_format=None, on_delta=None):
                 seen["tools"] = [t["function"]["name"] for t in tools]
                 return ModelTurn(content="done", tool_calls=(), prompt_tokens=1, completion_tokens=1)
 
@@ -284,7 +284,7 @@ def test_fanout_runs_one_loop_per_branch_and_returns_surviving_outputs():
         seen_prompts = []
 
         class RecordingModel(ScriptedModel):
-            async def complete(self, messages, tools, *, max_output_tokens=None, response_format=None):
+            async def complete(self, messages, tools, *, max_output_tokens=None, response_format=None, on_delta=None):
                 seen_prompts.append(messages[-1]["content"])
                 return ModelTurn(
                     content=f"hits:{messages[-1]['content']}", tool_calls=(), prompt_tokens=1, completion_tokens=1
@@ -313,7 +313,7 @@ def test_fanout_branch_failure_is_skipped_and_survivors_return():
         queries = ("fine", "explode")
 
         class HalfFailingModel(ScriptedModel):
-            async def complete(self, messages, tools, *, max_output_tokens=None, response_format=None):
+            async def complete(self, messages, tools, *, max_output_tokens=None, response_format=None, on_delta=None):
                 if messages[-1]["content"] == "explode":
                     raise RuntimeError("branch died")
                 return ModelTurn(content="good", tool_calls=(), prompt_tokens=1, completion_tokens=1)
@@ -339,7 +339,7 @@ def test_fanout_required_with_every_branch_failed_raises():
     async def _scenario():
 
         class AlwaysFailingModel(ScriptedModel):
-            async def complete(self, messages, tools, *, max_output_tokens=None, response_format=None):
+            async def complete(self, messages, tools, *, max_output_tokens=None, response_format=None, on_delta=None):
                 raise RuntimeError("all dead")
 
         model = AlwaysFailingModel([])
@@ -363,7 +363,7 @@ def test_fanout_shares_the_monitor_no_forks():
     async def _scenario():
 
         class CountingModel(ScriptedModel):
-            async def complete(self, messages, tools, *, max_output_tokens=None, response_format=None):
+            async def complete(self, messages, tools, *, max_output_tokens=None, response_format=None, on_delta=None):
                 return ModelTurn(content="t", tool_calls=(), prompt_tokens=1, completion_tokens=1)
 
         model = CountingModel([])
@@ -400,7 +400,7 @@ def test_a_cancelled_branch_propagates_cancellederror_never_an_error_terminal():
 
     async def _scenario():
         class CancellingModel(ScriptedModel):
-            async def complete(self, messages, tools, *, max_output_tokens=None, response_format=None):
+            async def complete(self, messages, tools, *, max_output_tokens=None, response_format=None, on_delta=None):
                 raise asyncio.CancelledError()
 
         model = CancellingModel([])
@@ -429,7 +429,7 @@ def test_the_plan_step_carries_the_conversation_turns():
         seen = {}
 
         class RecordingModel(ScriptedModel):
-            async def complete(self, messages, tools, *, max_output_tokens=None, response_format=None):
+            async def complete(self, messages, tools, *, max_output_tokens=None, response_format=None, on_delta=None):
                 seen["turns"] = messages[1:-1]
                 return ModelTurn(content="q2", tool_calls=(), prompt_tokens=1, completion_tokens=1)
 

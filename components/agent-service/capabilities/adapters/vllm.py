@@ -46,6 +46,27 @@ class VllmTransientError(RuntimeError):
     never becomes one — it propagates untouched."""
 
 
+def _tool_request(call_id, name, raw_arguments: str) -> ToolCallRequest:
+    """The ONE strictness home both completion paths map a tool call
+    through: the assembled arguments must parse to a JSON OBJECT and the
+    call must carry an id.
+
+    An absent id is a response-shape defect, not a tolerable one: the
+    loop echoes the id back as tool_call_id on the follow-up request, and
+    a strict OpenAI-compatible server (vLLM validates tool-call ids)
+    would reject the shared-empty-id turn. Failing the call here names
+    the defect instead of disguising it."""
+    try:
+        arguments = json.loads(raw_arguments or "{}")
+    except (TypeError, ValueError) as error:
+        raise VllmTransientError(f"the tool-call arguments are not valid JSON: {error}") from error
+    if not isinstance(arguments, dict):
+        raise VllmTransientError("the tool-call arguments are not a JSON object")
+    if not call_id:
+        raise VllmTransientError("a tool call carries no id; the endpoint's response shape is malformed")
+    return ToolCallRequest(call_id=str(call_id), name=str(name or ""), arguments=arguments)
+
+
 class _StreamAssembler:
     """The pure SSE-chunk accumulator behind one streaming completion.
 
@@ -64,12 +85,14 @@ class _StreamAssembler:
         self._tools: dict[int, dict] = {}
         self.finish_reason: str | None = None
         self.usage: dict = {}
+        self.saw_choice = False
 
     def feed(self, chunk: dict) -> list[str]:
         """Consume one parsed SSE chunk; return the text deltas it carried."""
         deltas: list[str] = []
         choices = chunk.get("choices") or []
         if choices and isinstance(choices[0], dict):
+            self.saw_choice = True
             choice = choices[0]
             delta = choice.get("delta") or {}
             text = delta.get("content")
@@ -107,27 +130,13 @@ class _StreamAssembler:
         return "".join(self._text_parts) or None
 
     def tool_calls(self) -> tuple[ToolCallRequest, ...]:
-        """The assembled calls, in index order — mapped with the SAME
-        strictness as the whole-body path's ``_parse_tool_calls`` (valid
-        JSON object arguments, a present id)."""
+        """The assembled calls, in index order — mapped through the ONE
+        strictness home the whole-body path shares (valid JSON object
+        arguments, a present id)."""
         requests = []
         for index in sorted(self._tools):
             entry = self._tools[index]
-            try:
-                arguments = json.loads("".join(entry["arguments"]) or "{}")
-            except (TypeError, ValueError) as error:
-                raise VllmTransientError(f"the tool-call arguments are not valid JSON: {error}") from error
-            if not isinstance(arguments, dict):
-                raise VllmTransientError("the tool-call arguments are not a JSON object")
-            if not entry["id"]:
-                raise VllmTransientError("a tool call carries no id; the endpoint's response shape is malformed")
-            requests.append(
-                ToolCallRequest(
-                    call_id=entry["id"],
-                    name=str(entry["name"] or ""),
-                    arguments=arguments,
-                )
-            )
+            requests.append(_tool_request(entry["id"], entry["name"], "".join(entry["arguments"])))
         return tuple(requests)
 
 
@@ -320,7 +329,6 @@ class VllmModelClient:
         payload["stream"] = True
         payload["stream_options"] = {"include_usage": True}
         assembler = _StreamAssembler()
-        saw_choice = False
         try:
             async for data in self._transport.post_stream(url, headers, payload, self._config.llm_timeout_seconds):
                 if data == "[DONE]":
@@ -331,8 +339,6 @@ class VllmModelClient:
                     continue
                 if not isinstance(chunk, dict):
                     continue
-                if chunk.get("choices"):
-                    saw_choice = True
                 for delta in assembler.feed(chunk):
                     on_delta(delta)
         except TransportStreamStatusError as failure:
@@ -346,7 +352,7 @@ class VllmModelClient:
         # Anything else travels raw: the caller's on_delta exceptions
         # (the sink's abort) are governance, and the transport's untyped
         # failures carry the upstream error body by contract.
-        if not saw_choice:
+        if not assembler.saw_choice:
             raise VllmTransientError("the generation response carries no choice")
         return ModelTurn(
             content=assembler.text,
@@ -371,26 +377,7 @@ class VllmModelClient:
             if not isinstance(entry, dict) or not isinstance(entry.get("function"), dict):
                 raise VllmTransientError("the generation response carries malformed tool calls")
             function = entry["function"]
-            try:
-                arguments = json.loads(function.get("arguments") or "{}")
-            except (TypeError, ValueError) as error:
-                raise VllmTransientError(f"the tool-call arguments are not valid JSON: {error}") from error
-            if not isinstance(arguments, dict):
-                raise VllmTransientError("the tool-call arguments are not a JSON object")
-            # An absent id is a response-shape defect, not a tolerable one:
-            # the loop echoes the id back as tool_call_id on the follow-up
-            # request, and a strict OpenAI-compatible server (vLLM validates
-            # tool-call ids) would reject the shared-empty-id turn. Failing
-            # the probe here names the defect instead of disguising it.
-            if not entry.get("id"):
-                raise VllmTransientError("a tool call carries no id; the endpoint's response shape is malformed")
-            requests.append(
-                ToolCallRequest(
-                    call_id=str(entry["id"]),
-                    name=str(function.get("name") or ""),
-                    arguments=arguments,
-                )
-            )
+            requests.append(_tool_request(entry.get("id"), function.get("name"), function.get("arguments") or ""))
         return tuple(requests)
 
     @staticmethod

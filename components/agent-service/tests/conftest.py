@@ -31,7 +31,7 @@ from agent.orchestrator import OrchestratorConfig
 from agent.registry import build_registry
 from agent.runtime import build_run_inputs
 from agent.sources import DocumentToolSource
-from agent.stream_sink import AnswerStreamSink
+from agent.stream_sink import answer_stream_sink
 from agent.verification import VerificationPipeline
 from capabilities.adapters.http import TransportError
 from capabilities.adapters.vllm import VllmModelConfig
@@ -382,13 +382,10 @@ def _governed_loop(
     token = CancellationToken()
     emitter = EventEmitter(run_id="run-1", sink=collector.append)
     # The streaming wiring mirrors the orchestrator's: an armed run builds
-    # the sink with the verifier's own gate consult and rides the builder
-    # (on_delta) and the governed run (stream_sink) with it.
-    stream_sink = (
-        AnswerStreamSink(emitter, gate=verifier.insufficiency_decision if verifier is not None else None)
-        if stream
-        else None
-    )
+    # the sink through the ONE factory (the gate-selection rule lives
+    # there) and rides the builder (on_delta) and the governed run
+    # (stream_sink) with it.
+    stream_sink = answer_stream_sink(emitter, verifier) if stream else None
     runner = LoopRunner(
         runtime if runtime is not None else AgentLoop(),
         model=model,

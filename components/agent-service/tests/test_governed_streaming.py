@@ -17,12 +17,20 @@ import asyncio
 
 from conftest import (
     AgentFakePort,
+    ScriptedLoopModel,
     _governed_loop,
+    build_registry,
     canned_read_result,
     canned_search_result,
     multihop_turns,
+    run_budget,
 )
 
+from agent.budget import RunBudgetMonitor
+from agent.cancellation import CancellationToken
+from agent.events import EventEmitter
+from agent.runtime import build_run_inputs
+from agent.stream_sink import AnswerStreamSink
 from agent.verification import INSUFFICIENCY_RESPONSE
 from capabilities.contract import AuthorizedRepo, OutcomeCode, ReadSourceResult
 
@@ -127,3 +135,121 @@ def test_the_unarmed_run_keeps_the_whole_text_shape():
     kinds = _kinds(collector)
     assert kinds.count("text_message_started") == 1
     assert kinds.count("text_message_content") == 1
+
+
+# ---------------------------------------------------------------------
+# The mid-run gate flip: the replaced text must still reach the client
+# ---------------------------------------------------------------------
+
+
+class _RequiredGateVerifier:
+    """The verifier double carrying ONE fact: whether the ledger's state
+    requires the insufficiency response. Its finalize answers the
+    tri-state projection the governed run emits (unverified — the judge
+    skipped)."""
+
+    def __init__(self, required=True):
+        self._required = required
+
+    def insufficiency_decision(self):
+        return {"required": self._required, "reasons": [] if not self._required else ["no_successful_retrieval"]}
+
+    async def finalize(self, answer_text):
+        from agent.verification import VERDICT_UNVERIFIED
+
+        return _StaticVerdict(VERDICT_UNVERIFIED)
+
+
+class _StaticVerdict:
+    def __init__(self, status):
+        self._status = status
+
+    def payload(self):
+        return {"grounding_status": self._status, "judge": {"ran": False}}
+
+
+class _ScriptedRuntime:
+    """The runtime double: one answered result carrying its draft."""
+
+    runtime_id = "scripted"
+    delivers_declared_output = False
+
+    def __init__(self, draft):
+        self._draft = draft
+
+    async def run(self, inputs):
+        from agent.runtime import RunResult
+
+        return RunResult.from_monitor(inputs.monitor, "answered", final_text=self._draft)
+
+
+def _flip_scenarios():
+    """The governed run's parts for the flip scenario: a sink that already
+    streamed a preamble (a gate-false turn), a runtime whose draft differs
+    from it, and the gate that requires the standard message."""
+    collector: list = []
+    emitter = EventEmitter(run_id="run-1", sink=collector.append)
+    sink = AnswerStreamSink(emitter, gate=None)
+    sink.on_delta("the streamed preamble")
+    inputs = build_run_inputs(
+        question="q",
+        instruction="i",
+        registry=build_registry(()),
+        monitor=RunBudgetMonitor(run_budget()),
+        token=CancellationToken(),
+        emitter=emitter,
+        model_client=ScriptedLoopModel(()),
+    )
+    return inputs, sink, collector
+
+
+def test_a_replaced_draft_reaches_the_client_even_after_a_streamed_turn():
+    """The mid-run flip: a preamble streamed while the gate was false,
+    then the gate turns required and the draft is replaced. The client
+    saw the preamble — it must ALSO see the standard message (the
+    suppression fires only when the stream carried THIS text), with no
+    second ``started`` event."""
+    from agent.governance import governed_run
+
+    inputs, sink, collector = _flip_scenarios()
+    result = asyncio.run(
+        governed_run(_ScriptedRuntime("the draft"), inputs, verifier=_RequiredGateVerifier(), stream_sink=sink)
+    )
+
+    assert result.outcome == "answered"
+    assert result.final_text == INSUFFICIENCY_RESPONSE
+    texts = _texts(collector)
+    assert texts == ["the streamed preamble", INSUFFICIENCY_RESPONSE]
+    kinds = _kinds(collector)
+    assert kinds.count("text_message_started") == 1
+    assert kinds[kinds.index("verdict") - 1] == "text_message_finished"
+
+
+def test_the_streamed_answer_suppresses_only_its_own_text():
+    """The normal streamed run: what the sink streamed IS the delivered
+    text — the whole-text content stays suppressed and the wire shows the
+    fragments only."""
+    from agent.governance import governed_run
+
+    collector: list = []
+    emitter = EventEmitter(run_id="run-1", sink=collector.append)
+    sink = AnswerStreamSink(emitter, gate=None)
+    sink.on_delta("The ")
+    sink.on_delta("answer.")
+    inputs = build_run_inputs(
+        question="q",
+        instruction="i",
+        registry=build_registry(()),
+        monitor=RunBudgetMonitor(run_budget()),
+        token=CancellationToken(),
+        emitter=emitter,
+        model_client=ScriptedLoopModel(()),
+    )
+    result = asyncio.run(
+        governed_run(
+            _ScriptedRuntime("The answer."), inputs, verifier=_RequiredGateVerifier(required=False), stream_sink=sink
+        )
+    )
+
+    assert result.outcome == "answered"
+    assert _texts(collector) == ["The ", "answer."]

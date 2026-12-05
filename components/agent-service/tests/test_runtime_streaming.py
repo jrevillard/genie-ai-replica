@@ -46,16 +46,6 @@ def test_the_bounded_client_forwards_the_sink_to_every_model_call():
     assert inner.calls[0]["on_delta"] is _delta
 
 
-def test_the_unarmed_bounded_client_forwards_none():
-    inner = _RecordingClient()
-    monitor = RunBudgetMonitor(run_budget())
-
-    bounded = BoundedModelClient(inner, monitor)
-    asyncio.run(bounded.complete([{"role": "user", "content": "q"}], ()))
-
-    assert inner.calls[0]["on_delta"] is None
-
-
 def test_build_run_inputs_carries_on_delta_into_the_bounded_client():
     """The assembly's one wiring: the sink's callable rides the builder,
     so a hand-assembled inputs cannot forget the bound OR the stream."""

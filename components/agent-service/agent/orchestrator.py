@@ -51,7 +51,7 @@ from dataclasses import asdict, dataclass
 
 from capabilities.contract import CallerContext, OperationBudget
 from capabilities.model import LoopModelClient
-from noagent.config import required_positive_float, required_positive_int, tolerant_positive_int
+from noagent.config import required_positive_float, required_positive_int, tolerant_flag, tolerant_positive_int
 from noagent.lane import Lane, LaneBusyError
 from pipelines.base import PAUSE_STEP_KIND, RESUME_PENDING_CALLS, SEGMENT_STEP_RESERVE
 from pipelines.driver import PipelineDriver, PipelineResume, build_executors, resolve_pipeline
@@ -89,7 +89,7 @@ from .runtime import (
     build_run_inputs,
 )
 from .sources import ToolSourceContext
-from .stream_sink import AnswerStreamSink
+from .stream_sink import answer_stream_sink
 from .verification import (
     IMPLEMENTED_POLICIES,
     JUDGE_TIMEOUT_KNOB,
@@ -256,12 +256,10 @@ class OrchestratorConfig:
         memory_timeout_ms = tolerant_positive_int(source, "AGENT_MEMORY_TIMEOUT_MS", 2000)
         # The delta stream rides the DEPLOYMENT's one streaming switch —
         # STREAMING_TRANSLATION_ENABLED, the same var the BFF's translation
-        # relay reads (the repository's 0/1 flag convention, default "1").
-        # Read tolerantly like the turns bounds: absent or malformed = the
-        # shipped default (streaming IS the fixed behavior); an explicit
-        # "0"/"false" takes the whole-text seam back.
-        stream_raw = str(source.get("STREAMING_TRANSLATION_ENABLED", "")).strip().lower()
-        stream_deltas_enabled = stream_raw not in ("0", "false")
+        # relay reads. The tolerant flag read: absent or malformed = the
+        # shipped default (on — streaming IS the fixed behavior), an
+        # explicit 0/false takes the whole-text seam back.
+        stream_deltas_enabled = tolerant_flag(source, "STREAMING_TRANSLATION_ENABLED", "1")
         return cls(
             max_steps=max_steps,
             max_model_calls=max_model_calls,
@@ -899,14 +897,12 @@ class RequestOrchestrator:
             # switch): armed runs build the sink with the verifier's own gate
             # consult and ride BOTH seams with it — the builder (on_delta,
             # the bounded client forwards it on every loop model call) and
-            # the governed run (stream_sink, the whole-text suppression).
+            # the governed run (stream_sink, the same-text suppression).
             # The pipeline executors and the judge hold the RAW client, so a
             # pipeline's JSON shapes never reach the chat as deltas.
             stream_sink = None
             if self._config.stream_deltas_enabled:
-                stream_sink = AnswerStreamSink(
-                    emitter, gate=verifier.insufficiency_decision if verifier is not None else None
-                )
+                stream_sink = answer_stream_sink(emitter, verifier)
             inputs = build_run_inputs(
                 question=request.question,
                 instruction=self._config.system_prompt,

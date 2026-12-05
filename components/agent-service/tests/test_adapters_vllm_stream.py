@@ -12,6 +12,7 @@ the ledger before the first delta is released; an aborted stream is a lost
 turn whose call still counted server-side).
 """
 
+import asyncio
 import json
 
 import pytest
@@ -117,8 +118,6 @@ def test_content_deltas_flow_to_on_delta_and_turn_matches():
     )
     seen = []
 
-    import asyncio
-
     turn, _ = asyncio.run(_collect(transport, seen.append))
     assert seen == ["Hel", "lo wo", "rld"]
     assert turn.content == "Hello world"
@@ -144,8 +143,6 @@ def test_tool_call_stream_never_reaches_on_delta():
     )
     seen = []
 
-    import asyncio
-
     turn, _ = asyncio.run(_collect(transport, seen.append))
     assert seen == []
     assert turn.content is None
@@ -168,8 +165,6 @@ def test_mixed_stream_text_flows_and_tools_assemble():
     )
     seen = []
 
-    import asyncio
-
     turn, _ = asyncio.run(_collect(transport, seen.append))
     assert seen == ["Let me check."]
     assert turn.tool_calls[0].name == "search_knowledge"
@@ -189,8 +184,6 @@ def test_on_delta_abort_closes_the_stream_and_propagates():
         )
     )
 
-    import asyncio
-
     class _Abort(Exception):
         pass
 
@@ -209,8 +202,6 @@ def test_on_delta_abort_closes_the_stream_and_propagates():
 def test_stream_http_error_is_the_typed_transient():
     transport = _FakeStreamTransport(_sse([]), status=502, error_body={"error": "bad gateway"})
 
-    import asyncio
-
     with pytest.raises(VllmTransientError) as exc:
         asyncio.run(_collect(transport, lambda t: None))
     assert "502" in str(exc.value)
@@ -218,8 +209,6 @@ def test_stream_http_error_is_the_typed_transient():
 
 def test_streaming_payload_carries_stream_and_usage_options():
     transport = _FakeStreamTransport(_sse([_content_chunk("a", finish_reason="stop"), "[DONE]"]))
-
-    import asyncio
 
     asyncio.run(_collect(transport, lambda t: None))
     payload = transport.payloads[0]
@@ -231,7 +220,6 @@ def test_unarmed_port_takes_the_non_streaming_path():
     """``on_delta=None`` is today's call verbatim: the recorded
     ``stream: False`` sampling param stays (never ``True``), one
     whole-body read, no ``stream_options``."""
-    import asyncio
 
     class _WholeTransport:
         def __init__(self):
@@ -251,3 +239,65 @@ def test_unarmed_port_takes_the_non_streaming_path():
     assert turn.content == "whole"
     assert transport.payloads[0]["stream"] is False
     assert "stream_options" not in transport.payloads[0]
+
+
+# ---------------------------------------------------------------------
+# The stream's failure and tolerance contracts (audit gaps)
+# ---------------------------------------------------------------------
+
+
+def test_an_empty_stream_is_the_typed_no_choice_failure():
+    """A 200 stream that carries NO choice chunk (usage-only, say) is the
+    stream shape of "carries no choice": the typed transient, never a
+    None-content answered turn."""
+    transport = _FakeStreamTransport(_sse([_usage_chunk(1, 1), "[DONE]"]))
+
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(transport, lambda t: None))
+    assert "no choice" in str(exc.value)
+
+
+def test_malformed_and_non_object_chunks_are_skipped():
+    """A keepalive shaped like data (unparseable) or a non-object chunk is
+    skipped, not fatal: one garbage line must not kill the call."""
+    transport = _FakeStreamTransport(_sse(["not-json", "[]", _content_chunk("a", finish_reason="stop"), "[DONE]"]))
+    seen = []
+
+    turn, _ = asyncio.run(_collect(transport, seen.append))
+    assert seen == ["a"]
+    assert turn.content == "a"
+
+
+def test_a_stream_timeout_is_the_typed_transient():
+    """The stream path wraps the transport's timeout into the typed
+    transient — a raw TimeoutError would escape the loop's failure
+    classification."""
+
+    class _TimeoutTransport:
+        async def post_stream(self, url, headers, payload, timeout_s):
+            raise TimeoutError("read timed out")
+            yield  # pragma: no cover — makes this an async generator
+
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(_TimeoutTransport(), lambda t: None))
+    assert "TimeoutError" in str(exc.value)
+
+
+def test_fragmented_tool_arguments_that_are_not_json_are_the_typed_transient():
+    """The streamed strictness mirrors the whole-body path's: arguments
+    that assemble into non-JSON fail the call, they never reach the loop
+    as a garbage dispatch."""
+    transport = _FakeStreamTransport(
+        _sse(
+            [
+                _tool_chunk(name="list_slots", arguments='{"da'),
+                _tool_chunk(arguments='te": NOT_JSON}', index=0),
+                _content_chunk(None, finish_reason="tool_calls"),
+                "[DONE]",
+            ]
+        )
+    )
+
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(transport, lambda t: None))
+    assert "not valid JSON" in str(exc.value)

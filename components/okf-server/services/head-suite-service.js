@@ -3174,19 +3174,22 @@ async function redactPairAdvice(payload, opts = {}) {
           by_repo: pair.by_repo,
           code: (err && (err.code || err.errorNum || err.statusCode)) || null
         });
-        const keep = { ...pair };
-        delete keep.proposed_tags;
-        delete keep.rejected;
-        delete keep.llm_note;
-        delete keep.source;
-        // #2333 WI-2 review round: the new legs are rival-authored too —
-        // removals.rejected[].reason embeds the RIVAL's positive query text
-        // verbatim, and scope.proposed/notes are minted from the rival's
-        // scope. The strip list grows WITH the payload, or the fail-closed
-        // fence leaks through its own exception.
-        delete keep.removals;
-        delete keep.scope;
-        keep.note = keep.note || 'the rival is outside your access — counts and your own queries only';
+        // The SURVIVOR ALLOWLIST, not a strip list (the /simplify round):
+        // the pair legs are rival-authored wholesale — every field minted
+        // from the rival's runs (removals' reasons embed the rival's query
+        // text verbatim, scope notes, the WI-6 per-tag trade-off numbers)
+        // would leak through a strip list until someone remembered to
+        // delete it. An allowlist inverts the failure: a new leg must ADD
+        // itself here to survive redaction — the fail-closed direction.
+        const keep = {
+          by_repo: pair.by_repo,
+          by_name: pair.by_name,
+          count: pair.count,
+          recoverable: pair.recoverable,
+          in_carrier: pair.in_carrier,
+          queries: pair.queries,
+          note: pair.note || 'the rival is outside your access — counts and your own queries only'
+        };
         redacted.push(keep);
         continue;
       }
@@ -3259,17 +3262,11 @@ async function getExplainFailures(repoId, suiteKey, runKey, opts = {}) {
  * self-subject and duplicate checks still apply, the veto simulation does not.
  */
 async function loadRivalLatestPositives(db, rivalRepoId) {
-  const rows = await (
-    await db.query(
-      'FOR r IN okf_head_test_runs FILTER r.repo_id == @rival && r.kind == "run" /* rival-latest-run */ ' +
-        'SORT r.created_at DESC LIMIT 1 RETURN r',
-      { rival: rivalRepoId }
-    )
-  ).all();
-  const run = rows[0];
-  return ((run && run.payload && run.payload.results) || [])
-    .filter((r) => r && r.kind === 'positive' && typeof r.query === 'string' && r.query)
-    .map((r) => r.query);
+  // the positives loader's canonical home is head-test-service (the veto's
+  // own input) — the suite leg reuses it rather than carrying a second AQL
+  // that drifts. Lazy require: this file's cross-service pattern.
+  const headTestService = require('./head-test-service');
+  return headTestService.latestRunPositives(db, rivalRepoId);
 }
 
 /**
@@ -3666,10 +3663,14 @@ subject tags over query-specific ones. Respond with ONLY a JSON object:
           .filter(Boolean);
         const guard = await headTestService.guardSuggestions(repoId, suggestionTags, {
           ...opts,
-          positiveQueries
+          positiveQueries,
+          // #2337 WI-6: the chip's upside number — the wrongly-claimed
+          // queries this proposal would suppress on SELF
+          recoverQueries: failing.map((q) => q && q.query).filter(Boolean)
         });
         out.suggested_tags = guard.accepted;
         out.rejected = guard.rejected;
+        if (guard.impacts && Object.keys(guard.impacts).length) out.impacts = guard.impacts;
         out.source = guard.accepted.length ? 'llm' : 'guardrail';
       }
     } else {
@@ -3763,17 +3764,28 @@ Propose UP TO 5 NEW forbidden tags for THE WINNING REPOSITORY (lowercase kebab-c
             .slice(0, 5);
           if (parsed && typeof parsed.notes === 'string') pair.llm_note = parsed.notes;
           if (tags.length) {
-            // the same one-click guardrail, run from the rival's side — the
-            // veto-impact simulation scores against the RIVAL's own positive
-            // tests, so a proposal that would silence the rival's subject
-            // never forms a chip
+            // the same one-click guardrail, run from the rival's side.
+            // #2337 WI-6: the rival's own positives moved OUT of the hard
+            // veto INTO the measured trade-off (silences) beside the
+            // recovery count (the stolen queries). A dangerous proposal
+            // now FORMS a warn chip the admin must confirm — the veto's
+            // hard reject remains the SELF-side poisoning guard, unchanged.
             const guard = await headTestService.guardSuggestions(pair.by_repo, tags, {
               ...opts,
-              positiveQueries: rivalPositives
+              recoverQueries: pair.queries,
+              silenceQueries: rivalPositives
             });
             pair.proposed_tags = guard.accepted;
             pair.rejected = guard.rejected;
+            if (guard.impacts && Object.keys(guard.impacts).length) pair.impacts = guard.impacts;
             pair.source = guard.accepted.length ? 'llm' : 'guardrail';
+            logger.info('head-suite.explain_failures.rival_impacts', {
+              repo_id: repoId,
+              suite_key: suiteKey,
+              rival: pair.by_repo,
+              tags: (guard.accepted || []).length,
+              measured: Object.keys(guard.impacts || {}).length
+            });
           } else {
             pair.proposed_tags = [];
             pair.source = 'llm';

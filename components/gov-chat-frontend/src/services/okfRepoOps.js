@@ -762,10 +762,9 @@ export function acknowledgePii(repoId, acknowledge = true, actor = {}) {
 }
 
 /** UX-5 measurement channel (#1516, #1523): time ONE store dispatch as a
- * named Lab leg, replacing the hand-rolled `const t0 = Date.now()` dance at
- * every dispatch-shaped call site. `timing` is the caller's legTiming
- * (same signature: leg, startedAtMs, extra) — the console.debug line and
- * its payload stay exactly what the channel logged before. */
+ * named Lab leg. `timing` is the caller's leg-time sink (legTiming
+ * signature: leg, startedAtMs, extra) — one [okf-lab-timing] row per
+ * dispatch, emitted in a finally so a REJECTED dispatch is timed too. */
 export async function timedDispatch(store, type, payload, leg, timing, extra) {
   const startedAtMs = Date.now();
   try {

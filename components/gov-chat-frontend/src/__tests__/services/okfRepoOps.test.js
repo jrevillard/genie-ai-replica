@@ -493,7 +493,7 @@ describe('okfRepoOps.labelOptionsForDomain (labels bounded to Subject Area, Davi
   });
 });
 
-describe('okfRepoOps.timedDispatch (UX-5 leg channel, !1264)', () => {
+describe('okfRepoOps.timedDispatch (UX-5 leg channel)', () => {
   it('times a REJECTED dispatch too — in a finally AFTER the promise settles — and propagates the rejection', async () => {
     const order = [];
     const err = new Error('dispatch rejected');

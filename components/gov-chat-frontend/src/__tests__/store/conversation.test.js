@@ -384,6 +384,37 @@ describe('conversation sendStream action', () => {
     expect(open.isStreaming).toBe(false);
   });
 
+  it('persists the agentic done frame answer-side translation status', async () => {
+    // The agentic lane's V05 status rides the DONE frame (the metadata
+    // frame is written before the translation settles) under the live
+    // carrier key `queryTranslationStatus`; the saved message carries it
+    // under the lane-explicit property the persistence fold reads, beside
+    // the legacy lane's query-side fact.
+    let captured = null;
+    const store = storeWithService((queryData, callbacks) => {
+      captured = callbacks;
+      return new AbortController();
+    });
+    store.commit('conversation/appendBotMessage', { sender: 'bot', content: '', isStreaming: true });
+    store.dispatch('conversation/sendStream', { queryData: { query: 'q' } });
+    await Promise.resolve();
+
+    captured.onDone({ queryId: 'q-1', queryTranslationStatus: 'fallback_timeout' });
+    expect(store.getters['conversation/openConversation'].messages.at(-1).answerTranslationStatus).toBe(
+      'fallback_timeout'
+    );
+
+    // Presence-keyed: a done frame without the status (the legacy lane's
+    // done frame never carries one) adds no key at all.
+    store.commit('conversation/appendBotMessage', { sender: 'bot', content: '', isStreaming: true });
+    store.dispatch('conversation/sendStream', { queryData: { query: 'q' } });
+    await Promise.resolve();
+    captured.onDone({ queryId: 'q-2' });
+    const message = store.getters['conversation/openConversation'].messages.at(-1);
+    expect(message.answerTranslationStatus).toBeUndefined();
+    expect(Object.prototype.hasOwnProperty.call(message, 'answerTranslationStatus')).toBe(false);
+  });
+
   it('maps source documents into per-message sources and the sidebar', () => {
     let captured = null;
     const store = storeWithService((q, cb) => {

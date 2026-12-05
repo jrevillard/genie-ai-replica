@@ -1401,8 +1401,16 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     String? translationMode;
     // What the query-translation step fed the embedder for this answer (the
     // non-streaming path keeps the whole metadata map; this path rebuilds
-    // it, so the field is carried here for the two to agree).
+    // it, so the field is carried here for the two to agree). The METADATA
+    // event's value — the legacy lane's query-side fact. The agentic lane's
+    // answer-side status has its own carrier below.
     String? streamQueryTranslationStatus;
+    // The agentic lane's ANSWER-side V05 status (the done frame's live
+    // carrier `queryTranslationStatus`): the metadata frame is written
+    // before the translation settles, so this lands later than the
+    // query-side fact and saves under its own lane-explicit key — the two
+    // facts must never share one saved key.
+    String? streamAnswerTranslationStatus;
     // Whether the backend could not translate the answer into the requested
     // language. The answer that arrives is then the English original, and the
     // user has to be told — an English answer presented as a translated one
@@ -1531,9 +1539,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     streamQueryId = queryId;
                     answerTranslationFailed = translationFailed;
                     // The V05 status rides the done frame (the metadata frame
-                    // is written before the translation settles).
+                    // is written before the translation settles) — the
+                    // agentic lane's ANSWER-side fact, saved under its own
+                    // lane-explicit key, never beside the query-side one.
                     if (queryTranslationStatus != null) {
-                      streamQueryTranslationStatus = queryTranslationStatus;
+                      streamAnswerTranslationStatus = queryTranslationStatus;
                     }
                   case SseErrorEvent(:final message):
                     debugPrint('[SSE] Error event: $message');
@@ -1554,9 +1564,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     streamQueryId = queryId;
                     answerTranslationFailed = translationFailed;
                     // The V05 status rides the done frame (the metadata frame
-                    // is written before the translation settles).
+                    // is written before the translation settles) — the
+                    // agentic lane's ANSWER-side fact, saved under its own
+                    // lane-explicit key, never beside the query-side one.
                     if (queryTranslationStatus != null) {
-                      streamQueryTranslationStatus = queryTranslationStatus;
+                      streamAnswerTranslationStatus = queryTranslationStatus;
                     }
                   case SseMetadataEvent(
                     :final sourceDocuments,
@@ -1625,6 +1637,12 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     'is_grounded': isGrounded,
                     'grounding_status': groundingStatus,
                     'query_translation_status': streamQueryTranslationStatus,
+                    // The agentic lane's answer-side V05 status (the done
+                    // frame's live carrier): its own lane-explicit key, so a
+                    // restored conversation can tell which lane's fact the
+                    // stored value carries. Presence-keyed by the
+                    // removeWhere below.
+                    'answer_translation_status': streamAnswerTranslationStatus,
                     // The answer-translation outcome, in the vocabulary the
                     // restore reads (isTranslationFailed): the mobile save
                     // uploads THIS map (messages-post metadata), so the

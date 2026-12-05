@@ -666,6 +666,49 @@
               "type": "object"
             }
           }
+        },
+        "webSearch": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The agent's web_search tool \u2014 the opt-in meta-search sub-tier. Dark by default: the flag decides whether the searxng/pii pair renders, whether the agent's env carries the web-search rows and whether the tool-catalog ConfigMap declares the web_search entry \u2014 the three pieces render together or not at all. Requires agent.enabled (the render refuses a sub-tier without its parent).",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "THE sub-tier's switch: it renders the searxng/pii pair, the agent's web-search env rows and the tool-catalog entry together. Dark by default."
+            },
+            "externalApiCIDRs": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "Egress CIDRs searxng may reach the public engines on (a port-scoped ipBlock over 80/443; a NetworkPolicy cannot express a domain). Empty = every IPv4 destination on those ports."
+            },
+            "server": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "image": {
+                  "type": "object",
+                  "description": "The upstream searxng image; the tag is PINNED to the tag the compose block ships (an upstream third-party image does not follow the GENIE.AI version axis)."
+                },
+                "securityContext": {
+                  "type": "object",
+                  "description": "Container securityContext; the values pin the image's own user (searxng, uid 977).",
+                  "properties": {
+                    "runAsNonRoot": { "type": "boolean" },
+                    "runAsUser": { "type": "integer" },
+                    "runAsGroup": { "type": "integer" },
+                    "allowPrivilegeEscalation": { "type": "boolean" }
+                  }
+                },
+                "resources": {
+                  "type": "object"
+                },
+                "env": {
+                  "type": "object",
+                  "description": "opea-style env override map \u2014 rows here win over the template's derived rows of the same name (SEARXNG_SECRET carries the compose block's static default)."
+                }
+              }
+            }
+          }
         }
       }
     },

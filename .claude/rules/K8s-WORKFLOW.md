@@ -373,9 +373,9 @@ both `opea.gpu.mode` values.
 kubectl -n genieai get pods,svc,deploy
 
 # Naming: most Deployments = <release>-genieai-umbrella-<service>
-# (genieai-genieai-umbrella-backend, ...), but three carry a bare name:
-# clamav, redis-cache, envoy-gateway (the last is the Envoy Gateway
-# subchart). Services use literal short names
+# (genieai-genieai-umbrella-backend, ...), but four carry a bare name:
+# clamav, redis-cache, searxng, envoy-gateway (the last is the Envoy
+# Gateway subchart). Services use literal short names
 # (svc/backend, svc/clamav, svc/envoy-genieai-genieai-<hash>, ...).
 # `kubectl -n genieai get deploy` is the authoritative list.
 kubectl -n genieai get pods -l app.kubernetes.io/name=<chart>

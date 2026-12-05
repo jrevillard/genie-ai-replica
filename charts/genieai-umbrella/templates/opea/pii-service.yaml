@@ -1,7 +1,11 @@
-{{- /* The PII sidecar — scrubs personally identifiable information for
-the OKF pipeline. Gated on okf.enabled like the rest of the tier; the
-Compose service carries two tuning knobs and a readiness endpoint. */ -}}
-{{- if eq true (index (.Values.okf | default dict) "enabled") -}}
+{{- /* The PII sidecar — scrubs personally identifiable information.
+  TWO consumers share it (the compose block's own profiles): the OKF
+  pillar's pipeline and the agent's web search (the egress rule scans
+  every outbound query before it reaches searxng). The gate is the
+  union of the two - the chart mirror of the ansible render's
+  PII_SERVICE_ENABLED derivation (okf_enabled OR agent_web_search_enabled).
+  The compose service carries two tuning knobs and a readiness endpoint. */ -}}
+{{- if or (eq true (index (.Values.okf | default dict) "enabled")) (eq true (index (index (.Values.agent | default dict) "webSearch" | default dict) "enabled")) -}}
 {{- $okfPii := index (.Values.okf | default dict) "pii" | default dict -}}
 {{- $vals  := deepCopy .Values -}}
 {{- $piiTuningEnv := list

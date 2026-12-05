@@ -17,6 +17,14 @@
   siblings use; the long tail of AGENT_* budget knobs carries Compose's
   defaults as literals — they are tuning constants, not deployment facts.
 */ -}}
+{{- /* The sub-tier cannot outlive its parent, and this is the ONE
+  guard that sees a parentless web-search flag: the agent gate below
+  renders nothing when agent.enabled is false, so a guard inside it
+  would never fire - the exact half-wired render the flag exists to
+  prevent. */ -}}
+{{- if and (eq true (index (index (.Values.agent | default dict) "webSearch" | default dict) "enabled")) (not (eq true (index (.Values.agent | default dict) "enabled"))) -}}
+{{- fail "agent.webSearch.enabled is true but agent.enabled is not: the web-search sub-tier is the agent tier's own - switch the agent tier on, or the sub-tier off" -}}
+{{- end -}}
 {{- if eq true (index (.Values.agent | default dict) "enabled") -}}
 {{- $agent := .Values.agent | default dict -}}
 {{- $agentServer := $agent.server | default dict -}}
@@ -62,6 +70,93 @@
 {{- if ne (int ($agentServer.replicas | default 1)) 1 -}}
 {{- fail "agent.server.replicas must stay 1: the admission lane is a flock slot pool inside the container - a second replica owns its own pool and the global bound doubles silently" -}}
 {{- end -}}
+{{- /* The operator's own env rows (agent.server.env): the surface every
+  mandatory knob below is set through, and the same rows the deployment's
+  env block merges LAST (the operator's row wins over the template's). */ -}}
+{{- $existingRows := include "genieai-umbrella.envMapRows" ($agentServer.env | default dict) | fromJsonArray -}}
+{{- $operatorRows := dict -}}
+{{- range $_ := $existingRows -}}
+{{- $_ := set $operatorRows (index . "name") (index . "value") -}}
+{{- end -}}
+{{- /* The tier's mandatory knobs, enforced at render (issue #2348):
+  the ten budget knobs the run surface reads fail-closed (a run against
+  a deployment missing one is answered 503 naming every missing knob) and
+  AGENT_AUTHORIZED_GRAPHS, the graph set the probe leg reads (the run
+  path carries the caller's authorized set per request). The template's
+  own rows render them EMPTY by design - the fail-closed contract leaves
+  the number to the operator - so an unset knob installs cleanly and the
+  operator discovers it from the 503. The render refuses instead, naming
+  every knob still missing after the operator's rows are applied. */ -}}
+{{- $mandatoryKnobs := list
+    "AGENT_RUN_MAX_STEPS"
+    "AGENT_RUN_MAX_MODEL_CALLS"
+    "AGENT_RUN_MAX_TOOL_CALLS"
+    "AGENT_RUN_MAX_TOTAL_TOKENS"
+    "AGENT_RUN_MAX_EVIDENCE_BYTES"
+    "AGENT_RUN_MAX_WALL_CLOCK_SECONDS"
+    "AGENT_TOOL_TIMEOUT_MS"
+    "AGENT_TOOL_MAX_RESULTS"
+    "AGENT_TOOL_MAX_RESULT_BYTES"
+    "AGENT_VERDICT_JUDGE_TIMEOUT_MS"
+    "AGENT_AUTHORIZED_GRAPHS"
+-}}
+{{- $missingKnobs := list -}}
+{{- range $_ := $mandatoryKnobs -}}
+{{- if eq (trim (index $operatorRows . | default "")) "" -}}
+{{- $missingKnobs = append $missingKnobs . -}}
+{{- end -}}
+{{- end -}}
+{{- if $missingKnobs -}}
+{{- fail (printf "agent.enabled is true but the mandatory agent knobs are not set (agent.server.env): %s. The ten budget knobs are read fail-closed at run time - a run against a deployment missing one answers 503 naming it - and AGENT_AUTHORIZED_GRAPHS names the comma-separated graph(s) the probe leg may read. Set them before the install." (join ", " $missingKnobs)) -}}
+{{- end -}}
+{{- /* The web-search sub-tier (issue #2349). It is the AGENT tier's:
+  the adapter is fail-closed (the query passes the pii-service, only the
+  redacted text reaches the meta-search), the catalog entry it needs
+  rides this tier's tool-catalog ConfigMap, and the searxng/pii pair it
+  dials are this template's own workloads. The parent check lives ABOVE
+  the agent gate (a guard inside it would never see a parentless flag);
+  the settings file rides the assets chart (the same contract the tool
+  catalog follows): SearXNG ships its JSON output DISABLED upstream, and
+  the mounted settings is the shipped minimal override that adds the
+  format - an instance served without it answers 403 to every
+  format=json call, so the render refuses a sub-tier whose settings are
+  missing. */ -}}
+{{- $webSearch := index $agent "webSearch" | default dict -}}
+{{- $webSearchEnabled := eq true (index $webSearch "enabled") -}}
+{{- $wsServer := $webSearch.server | default dict -}}
+{{- $wsSettings := $assets.Files.Get "files/searxng-settings.yml" -}}
+{{- if and $webSearchEnabled (not $wsSettings) -}}
+{{- fail "files/searxng-settings.yml is missing from the assets chart; the searxng container serves its JSON API from that file and answers 403 to every format=json call without it" -}}
+{{- end -}}
+{{- /* The catalog's bytes the ConfigMap serves: the assets copy as-is
+  while the sub-tier is dark (the loader refuses an entry whose source
+  the deployment does not declare, and a dark deployment declares no web
+  source - a shipped entry would log a refusal on every run), the
+  documented web_search entry merged in when the sub-tier's flag renders
+  the pair with it (the entry's shape is the one configs/README.md
+  documents). */ -}}
+{{- $catalogData := $catalog -}}
+{{- if $webSearchEnabled -}}
+{{- $catalogDoc := $catalog | fromJson -}}
+{{- $wsEntry := dict "name" "web_search" "source" "web" "server" nil "tool" nil "allow" true "risk" "read" "requires_approval" false "egress" "open_web" "scopes" (list) -}}
+{{- $_ := set $catalogDoc "tools" (concat $catalogDoc.tools (list $wsEntry)) -}}
+{{- $catalogData = toJson $catalogDoc -}}
+{{- end -}}
+{{- /* The sub-tier's workload facts, computed here beside the agent's
+  own (this head is the both-trimmed actions region - every document
+  below is literal text interpolating these): the port is the IMAGE's
+  (8080), pinned like the agent's 8010; the settings ride the assets
+  copy; the env rows carry the compose block's static secret default
+  (the instance is internal-only and the limiter is off, so the key
+  guards no user-facing surface) with the operator's agent.webSearch.
+  server.env rows winning last. */ -}}
+{{- $wsPort := 8080 -}}
+{{- $wsImage := $wsServer.image | default dict -}}
+{{- $wsEnv := list (dict "name" "SEARXNG_SECRET" "value" "genie-ai-internal-searxng") -}}
+{{- $wsExistingRows := include "genieai-umbrella.envMapRows" ($wsServer.env | default dict) | fromJsonArray -}}
+{{- /* The operator's surface is `agent.webSearch.server.*` and ONLY
+  that (the agent tier's rule: a second surface would be an undeclared,
+  ungated way to override the tier). */ -}}
 {{- /* The port is the IMAGE's, not a knob: the agent image's entrypoint
   binds 8010 unconditionally (its Dockerfile's `uvicorn app:app --port
   8010`) and no code in the service reads PORT, so a configurable port
@@ -170,17 +265,32 @@
   (vllm-translation); Compose names vllm-translation-guardrail. The pair
   stays INERT here, exactly as in Compose: VLLM_TRANSLATION_ENDPOINT
   (derived above) takes precedence over it in both surfaces. */ -}}
+{{- /* The web-search sub-tier's three rows (issue #2349). OFF (the
+  dark default) they stay the empty literals the Compose block ships -
+  no web source, no web tool. ON they carry the activation flag and the
+  pair of in-cluster Service addresses the adapter dials (the query
+  passes the pii-service first; the meta-search runs on the redacted
+  text). The rows render WITH the sub-tier's three pieces (the pair's
+  workloads and the catalog entry) or all stay dark together. */ -}}
+{{- $wsEnabledRow := "" -}}
+{{- $wsSearxngRow := "" -}}
+{{- $wsPiiRow := "" -}}
+{{- if $webSearchEnabled -}}
+{{- $wsEnabledRow = "1" -}}
+{{- $wsSearxngRow = "http://searxng:8080" -}}
+{{- $wsPiiRow = "http://pii-service:8000" -}}
+{{- end -}}
 {{- $tuningEnv := list
     (dict "name" "LOG_LEVEL" "value" "INFO")
     (dict "name" "OTEL_SERVICE_NAME" "value" "agent-service")
     (dict "name" "AGENT_ENABLED" "value" "1")
     (dict "name" "AGENT_TOOL_CATALOG_PATH" "value" "/app/config/tool-catalog.json")
     (dict "name" "AGENT_PAUSE_TTL" "value" "86400")
-    (dict "name" "AGENT_WEB_SEARCH_ENABLED" "value" "")
-    (dict "name" "AGENT_SEARXNG_URL" "value" "")
+    (dict "name" "AGENT_WEB_SEARCH_ENABLED" "value" $wsEnabledRow)
+    (dict "name" "AGENT_SEARXNG_URL" "value" $wsSearxngRow)
     (dict "name" "AGENT_RUN_FS_ENABLED" "value" "")
     (dict "name" "AGENT_SKILLS_DIR" "value" "")
-    (dict "name" "PII_SERVICE_URL" "value" "")
+    (dict "name" "PII_SERVICE_URL" "value" $wsPiiRow)
     (dict "name" "AGENT_MCP_SERVER_SCHEDULER_URL" "value" "")
     (dict "name" "AGENT_MEMORY_ENABLED" "value" "0")
     (dict "name" "AGENT_MEMORY_TTL_SECONDS" "value" "604800")
@@ -212,7 +322,6 @@
   which merges `env` as a list of dicts keyed by `name` — a duplicate name
   is a hard install error there, not the last-wins merge plain kubectl
   performs (issue #1362). */ -}}
-{{- $existingRows := include "genieai-umbrella.envMapRows" ($agentServer.env | default dict) | fromJsonArray -}}
 {{- /* The PIN lives in the merge, not the helper: sprig merge keeps a
   NON-EMPTY existing value, so an operator's tag wins verbatim and the
   composed tag lands only when the values' tag is empty — the same
@@ -266,7 +375,13 @@ spec:
 # 503 naming it). The bytes are the repo's own
 # configs/agent/tool-catalog.json, carried by the assets chart and
 # re-synced by the CI drift check — the same contract the Compose mount
-# follows, so the two surfaces serve the same catalog.
+# follows, so the two surfaces serve the same catalog. The web-search
+# sub-tier's entry is MERGED here, never shipped in the file itself: the
+# loader refuses an entry whose source the deployment does not declare,
+# and a dark deployment declares no web source - the shipped catalog
+# would log a refusal on every run. The entry (the shape
+# configs/README.md documents) is carried only when the sub-tier's flag
+# renders the searxng/pii pair with it.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -276,7 +391,7 @@ metadata:
     {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "agent-service") | nindent 4 }}
 data:
   tool-catalog.json: |
-{{ $catalog | indent 4 }}
+{{ $catalogData | indent 4 }}
 ---
 # Default-deny with ingress from the BFF and egress scoped to the peers
 # the run surface actually dials.
@@ -343,6 +458,28 @@ spec:
         - protocol: TCP
           port: 3002
     {{- end }}
+    {{- if $webSearchEnabled }}
+    # The web-search sub-tier's pair (issue #2349): the query passes the
+    # pii-service (POST /v1/pii/scan) and only the redacted text reaches
+    # searxng — the adapter fails closed when the scan fails. The rows
+    # render WITH the pair's workloads and the catalog entry, never
+    # alone: an egress row without the peer's ingress is the other half
+    # of the half-wired declaration.
+    - to:
+        - podSelector:
+            matchLabels:
+              genieai.io/component: pii-service
+      ports:
+        - protocol: TCP
+          port: 8000
+    - to:
+        - podSelector:
+            matchLabels:
+              genieai.io/component: searxng
+      ports:
+        - protocol: TCP
+          port: 8080
+    {{- end }}
     # Data tier: ArangoDB (8529) — pending verified peer labels.
     # Same port-scoped pattern as the backend's data-tier egress.
     - to:
@@ -395,4 +532,168 @@ spec:
         - protocol: TCP
           port: 9031
     {{- end }}
+{{- if $webSearchEnabled }}
+
+---
+# The Deployment is HAND-ROLLED, not the service factory, for the same
+# reason the clamav is: the factory prefixes the chart's imageRegistry
+# onto every repository, and that registry mirrors the GENIE.AI images
+# only - the prefixed searxng repository does not exist there, and the
+# pod would ImagePullBackOff forever on a manifest not found. The
+# upstream image renders UNPREFIXED, pinned to the tag the compose block
+# ships (the version axis of a third-party image is its own).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: searxng
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "searxng") | nindent 4 }}
+spec:
+  replicas: 1
+  progressDeadlineSeconds: {{ include "genieai-umbrella.progressDeadlineSeconds" (dict "Values" $vals "service" "searxng") }}
+  selector:
+    matchLabels:
+      genieai.io/component: searxng
+  template:
+    metadata:
+      labels:
+        {{- include "genieai-common.serviceSelector" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "searxng") | nindent 8 }}
+    spec:
+      {{- with (.Values.global | default dict).imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: searxng
+          image: "{{ $wsImage.repository | default "searxng/searxng" }}:{{ $wsImage.tag | default "2026.11.23-a7163d091" }}"
+          imagePullPolicy: {{ include "genieai-umbrella.imagePullPolicy" (dict "tag" ($wsImage.tag | default "2026.11.23-a7163d091") "pullPolicy" ($wsImage.pullPolicy | default (.Values.global | default dict).imagePullPolicy)) }}
+          ports:
+            - name: http
+              containerPort: {{ $wsPort }}
+          env:
+            {{- include "genieai-umbrella.envRowsDedupe" (concat $wsEnv $wsExistingRows | toJson) | fromJsonArray | toYaml | nindent 12 }}
+          resources:
+            {{- toYaml ($wsServer.resources | default dict) | nindent 12 }}
+          securityContext:
+            {{- toYaml ($wsServer.securityContext | default dict) | nindent 12 }}
+          volumeMounts:
+            - name: searxng-settings
+              mountPath: /etc/searxng/settings.yml
+              subPath: settings.yml
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: {{ $wsPort }}
+            initialDelaySeconds: 15
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: {{ $wsPort }}
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 3
+      volumes:
+        - name: searxng-settings
+          configMap:
+            name: searxng-settings
+            items:
+              - key: settings.yml
+                path: settings.yml
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: searxng
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "searxng") | nindent 4 }}
+spec:
+  ports:
+    - name: http
+      port: {{ $wsPort }}
+      targetPort: {{ $wsPort }}
+  selector:
+    {{- include "genieai-common.serviceSelector" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "searxng") | nindent 4 }}
+---
+# The searxng settings — the shipped minimal override (the bytes are the
+# repo's own configs/agent/searxng-settings.yml, carried by the assets
+# chart and re-synced by the CI drift check). Mounted as ONE FILE (the
+# compose bind mount's semantics): a directory mount over /etc/searxng
+# would hide the image's own uwsgi.ini.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: searxng-settings
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "searxng") | nindent 4 }}
+data:
+  settings.yml: |
+{{ $wsSettings | indent 4 }}
+---
+# Default-deny: ingress from the agent only; egress to DNS and the
+# public engines (a port-scoped ipBlock over 80/443 — the engines sit
+# behind DNS round-robin pools a NetworkPolicy cannot express; the
+# operator's externalApiCIDRs narrows it the same way the backend's
+# does).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: searxng
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "searxng") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      genieai.io/component: searxng
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              genieai.io/component: agent-service
+      ports:
+        - protocol: TCP
+          port: {{ $wsPort }}
+  egress:
+    # DNS resolution to kube-system.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # The public engines: 80/443 to the operator's CIDR set (empty =
+    # every IPv4 destination, matching the compose deployment's
+    # unrestricted network).
+    - to:
+        {{- range $cidr := ($webSearch.externalApiCIDRs | default list) }}
+        - ipBlock:
+            cidr: {{ $cidr }}
+        {{- end }}
+        {{- if not ($webSearch.externalApiCIDRs | default list) }}
+        - ipBlock:
+            cidr: 0.0.0.0/0
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 80
+        - protocol: TCP
+          port: 443
+{{- end }}
 {{- end -}}

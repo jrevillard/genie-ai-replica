@@ -244,7 +244,7 @@ async function loadSiblingContext(db, underTestId, opts = {}) {
     'FOR r IN okf_repositories ' +
       (scoped ? 'FILTER r._key IN @ids ' : '') +
       'FILTER r._key != @me FILTER r.head != null ' +
-      'SORT r.name LIMIT @cap RETURN { repo_id: r._key, name: r.name, text: r.head.text || "" }',
+      'SORT r.name LIMIT @cap RETURN { repo_id: r._key, name: r.name, text: r.head.text || "", topics: r.frontmatter.topic || [] }',
     bindVars
   );
   return cursor.all();
@@ -260,7 +260,8 @@ function suitePrompt(
   nNearMiss,
   nMeta = 3,
   nAbstention = 0,
-  outSiblings = []
+  outSiblings = [],
+  carrierMapText = ''
 ) {
   const siblingText = siblings.length
     ? siblings.map((s) => `- "${s.name}"\n  ${String(s.text || '').slice(0, 400)}`).join('\n')
@@ -282,6 +283,30 @@ function suitePrompt(
   const abstentionOutputField = nAbstention
     ? '\n    "abstention": [ {"query": "...", "out_repo": "...", "reason": "<one sentence>"} ],'
     : '';
+  // #2336 WI-5 — the carrier topic map: the gate's vocabulary. Only a
+  // bound context carries it (a deployment suite has no carrier to
+  // compare against, and the gate never fires there).
+  const carrierMapBlock = carrierMapText
+    ? `\nCARRIER TOPIC MAP (the subject classes the evaluated scope actually
+carries — one line per repository):
+${carrierMapText}
+\nUNANSWERABILITY RULE (CRITICAL): the repository's advertised Topics may
+include classes its CONTENT does not actually carry. A positive no
+carrier repository can answer poisons the pass bar. Tag every positive
+with "subject_class" — the ONE class tag the query is about — choosing
+from the CARRIER TOPIC MAP above or from the classes this repository's
+summary shows it ACTUALLY covers (NEVER merely from the advertised Topics
+list). Report those actually-covered classes in "carried_classes" (they
+may be FEWER than the advertised Topics). A positive whose subject class
+is carried by NO repository above is UNANSWERABLE here.
+`
+    : '';
+  // the schema mirrors the block: without a binding the model is asked
+  // for neither field (nothing consumes them there)
+  const carrierClassSchemaFields = carrierMapText ? '\n    "carried_classes": ["...", "..."],' : '';
+  const positiveSchemaRow = carrierMapText
+    ? '[ {"query": "...", "subject_class": "<one class tag>", "reason": "<one sentence>"} ]'
+    : '[ {"query": "...", "reason": "<one sentence>"} ]';
   const forbiddenText = (fm.forbidden || []).join(', ') || '(none declared)';
   return `You are building a ROUTING TEST SUITE for one repository in a
 multi-repository retrieval system. Each query will be embedded and the
@@ -299,7 +324,7 @@ Summary: ${fm.summary || ''}
 COMPETING REPOSITORIES (queries similar to their content but not to the
 repository under test are the most valuable negative tests):
 ${siblingText}
-${outSiblingsText}
+${outSiblingsText}${carrierMapBlock}
 Generate:
 - ${nPositive} POSITIVE queries a real user would type when they want
   THIS repository's content. Use its topic/entity vocabulary. Vary the
@@ -343,7 +368,8 @@ the same text in two classes):
   facet (a different entity, step, requirement, penalty, or intent).
 
 OUTPUT FORMAT (CRITICAL — the parser is strict, no synonyms):
-  { "positive": [ {"query": "...", "reason": "<one sentence>"} ],
+  {${carrierClassSchemaFields}
+    "positive": ${positiveSchemaRow},
     "negative": [ {"query": "...", "expected_repo": "...", "reason": "<one sentence>"} ],
     "near_miss": [ {"query": "...", "reason": "<one sentence>"} ],
     "off_domain": [ {"topic": "<one topic from the list above>", "query": "...", "reason": "<one sentence>"} ],
@@ -618,7 +644,29 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
     // negative wearing a new label.
     const nAbstention = outSiblings.length ? zeroable(payload.n_abstention, 4, CLASS_MAX.abstention) : 0;
 
-    const llm = { positive: [], negative: [], off_domain: [], meta: [], near_miss: [], abstention: [], keywords: [] };
+    // #2336 WI-5 — the map text the prompt presents (binding only): one
+    // line per sibling with its frontmatter topics, verbatim.
+    const carrierMapText = binding
+      ? siblings
+          .map(
+            (s) =>
+              '- "' +
+              String((s && s.name) || '') +
+              '": ' +
+              ((Array.isArray(s.topics) ? s.topics : []).join(', ') || '(no topics declared)')
+          )
+          .join('\n')
+      : '';
+    const llm = {
+      positive: [],
+      negative: [],
+      off_domain: [],
+      meta: [],
+      near_miss: [],
+      abstention: [],
+      keywords: [],
+      carried_classes: []
+    };
     // Provenance: the models the generation calls actually used (stamped
     // on each response by vllmChatCompletions) — kept for the suite doc.
     // A suite spans many calls: a TTL expiry (or a model change) mid-suite
@@ -742,7 +790,19 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
         const callTopics = takeTopics(sampleTopics(Math.max(needR, 0)));
         const rowsInCall = cP + cN + cNm + cM + cA + callTopics.length;
         if (!rowsInCall) break;
-        const callPrompt = suitePrompt(repo, fm, siblings, cP, cN, callTopics, cNm, cM, cA, outSiblings);
+        const callPrompt = suitePrompt(
+          repo,
+          fm,
+          siblings,
+          cP,
+          cN,
+          callTopics,
+          cNm,
+          cM,
+          cA,
+          outSiblings,
+          carrierMapText
+        );
         const resp = await frontmatterService.vllmChatCompletions([{ role: 'user', content: callPrompt }], {
           // ~34 tokens per row + JSON overhead, scaled to the chunk — a
           // fixed budget truncated large asks mid-JSON.
@@ -766,6 +826,10 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
           llm.meta.push(...takeNew(parsed.meta, 'meta'));
           llm.off_domain.push(...takeNew(parsed.off_domain, 'off_domain'));
           llm.abstention.push(...takeNew(validAbstentions(parsed.abstention), 'abstention'));
+          for (const c of Array.isArray(parsed.carried_classes) ? parsed.carried_classes : []) {
+            if (typeof c === 'string' && c.trim() && !llm.carried_classes.includes(c.trim()))
+              llm.carried_classes.push(c.trim());
+          }
           keywordsAdd(parsed.keywords);
         }
         const after =
@@ -805,6 +869,60 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
       // The forbidden-derived + fallback negatives + curator additions
       // still make a usable suite; record the failure honestly.
       logger.warn('head-suite.generate.llm_failed', { repo_id: repoId, error: e.message });
+    }
+
+    // #2336 WI-5 — the UNANSWERABILITY GATE. On a bound context the
+    // carrier's aggregate topic map (the siblings' frontmatter topics plus
+    // the classes the generation LLM reports the under-test's own content
+    // as ACTUALLY covering — the claim/carry distinction) decides where a
+    // labeled positive may live: a positive whose subject_class NO
+    // carrier repo carries is unanswerable by construction — it would
+    // pollute the pass bar — so it MIGRATES to payload.out_set as a
+    // boundary row instead of staying a positive. The gate fires ONLY
+    // with a binding (a deployment suite has no carrier to compare
+    // against, and the behaviour is unchanged); unlabeled positives stay,
+    // because the gate moves only rows it can classify. This is a
+    // reclassification, never a discard: the row is preserved, counted,
+    // and carries the reason.
+    const outSetRows = [];
+    if (binding) {
+      const carrierMap = new Set(
+        siblings
+          .flatMap((s) => (Array.isArray(s.topics) ? s.topics : []))
+          .map((t) => String(t).trim().toLowerCase())
+          .filter(Boolean)
+      );
+      for (const c of llm.carried_classes) carrierMap.add(c.trim().toLowerCase());
+      const staying = [];
+      for (const p of llm.positive) {
+        const labeled = typeof p.subject_class === 'string' ? p.subject_class.trim() : '';
+        if (!labeled || carrierMap.has(labeled.toLowerCase())) {
+          staying.push(p);
+          continue;
+        }
+        outSetRows.push({
+          query: String(p.query).trim(),
+          kind: 'negative',
+          cls: 'out_set',
+          source: 'llm',
+          subject_class: labeled,
+          expected_repo: null,
+          intended_carrier: 'in',
+          reason:
+            'subject class "' +
+            labeled +
+            '" is carried by NO repository in the evaluated carrier — unanswerable by construction (boundary probe, not a positive)'
+        });
+      }
+      if (outSetRows.length) {
+        logger.info('head-suite.generate.out_set', {
+          repo_id: repoId,
+          migrated: outSetRows.length,
+          classes: outSetRows.reduce((m, r) => ((m[r.subject_class] = (m[r.subject_class] || 0) + 1), m), {}),
+          carrier_map: [...carrierMap]
+        });
+      }
+      llm.positive = staying;
     }
 
     // #2061 phase 3 (E-7): the provenance stamp. A row minted from the
@@ -940,6 +1058,12 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
         forbidden_snapshot: [...(fm.forbidden || [])],
         positive: dedupedPositives,
         negative: dedupedNegatives,
+        // #2336 WI-5 — the boundary population: positives whose subject
+        // class no carrier repository carries. NOT scored by the run (the
+        // pass bar stays honest); the Lab's boundary machinery owns them.
+        // Absent on a suite minted without a context — the gate never
+        // fired, and an empty array would claim it did.
+        ...(binding ? { out_set: outSetRows } : {}),
         keywords: llm.keywords.filter((k) => typeof k === 'string'),
         notes: [],
         // #2061 phase 3 (E-7): the CONTEXT SNAPSHOT this suite was minted
@@ -969,6 +1093,7 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
       return m;
     }, {});
     span.setAttribute('okf.headsuite.positives', dedupedPositives.length);
+    span.setAttribute('okf.headsuite.outset', outSetRows.length);
     span.setAttribute('okf.headsuite.negatives', suiteDoc.payload.negative.length);
     span.setAttribute('okf.headsuite.offdomain', byClass['off-domain'] || 0);
     span.setAttribute('okf.headsuite.meta', byClass.meta || 0);
@@ -979,7 +1104,11 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
       positives: dedupedPositives.length,
       negatives: suiteDoc.payload.negative.length,
       by_class: byClass,
-      off_domain_topics: randomTopics
+      off_domain_topics: randomTopics,
+      out_set: binding ? outSetRows.length : null,
+      out_set_classes: binding
+        ? outSetRows.reduce((m, r) => ((m[r.subject_class] = (m[r.subject_class] || 0) + 1), m), {})
+        : null
     });
     return suiteDoc;
   });

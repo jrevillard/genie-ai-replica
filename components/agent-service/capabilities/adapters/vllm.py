@@ -15,6 +15,7 @@ It is an adapter: the core drives the ``LoopModelClient`` protocol, and the
 shapes it returns are the port's.
 """
 
+import contextlib
 import json
 import math
 
@@ -86,10 +87,19 @@ class _StreamAssembler:
         self.finish_reason: str | None = None
         self.usage: dict = {}
         self.saw_choice = False
+        self.error: str | None = None
 
     def feed(self, chunk: dict) -> list[str]:
-        """Consume one parsed SSE chunk; return the text deltas it carried."""
+        """Consume one parsed SSE chunk; return the text deltas it carried.
+
+        A chunk carrying an ``error`` object is the endpoint's mid-stream
+        failure shape (vLLM yields it over HTTP 200 when the engine dies
+        mid-generation): it is captured, never treated as content — the
+        caller fails the call on it after the loop."""
         deltas: list[str] = []
+        error = chunk.get("error")
+        if error is not None and self.error is None:
+            self.error = str(error.get("message") if isinstance(error, dict) and error.get("message") else error)
         choices = chunk.get("choices") or []
         if choices and isinstance(choices[0], dict):
             self.saw_choice = True
@@ -330,17 +340,25 @@ class VllmModelClient:
         payload["stream_options"] = {"include_usage": True}
         assembler = _StreamAssembler()
         try:
-            async for data in self._transport.post_stream(url, headers, payload, self._config.llm_timeout_seconds):
-                if data == "[DONE]":
-                    break
-                try:
-                    chunk = json.loads(data)
-                except ValueError:
-                    continue
-                if not isinstance(chunk, dict):
-                    continue
-                for delta in assembler.feed(chunk):
-                    on_delta(delta)
+            # aclosing: a consumer that breaks out of an ``async for``
+            # (the [DONE] sentinel) never calls aclose() itself — without
+            # this, the transport's connection closes only when the async
+            # generator finalizer happens to run (a GC-timed release of a
+            # pooled connection, not a deterministic close).
+            async with contextlib.aclosing(
+                self._transport.post_stream(url, headers, payload, self._config.llm_timeout_seconds)
+            ) as stream:
+                async for data in stream:
+                    if data == "[DONE]":
+                        break
+                    try:
+                        chunk = json.loads(data)
+                    except ValueError:
+                        continue
+                    if not isinstance(chunk, dict):
+                        continue
+                    for delta in assembler.feed(chunk):
+                        on_delta(delta)
         except TransportStreamStatusError as failure:
             raise VllmTransientError(
                 f"the generation endpoint answered {failure.status}: {failure.body[:200]}"
@@ -352,8 +370,21 @@ class VllmModelClient:
         # Anything else travels raw: the caller's on_delta exceptions
         # (the sink's abort) are governance, and the transport's untyped
         # failures carry the upstream error body by contract.
+        # The stream's honesty checks — a failed generation must never
+        # stream back as a successful truncated answer: the endpoint's
+        # mid-stream error chunk fails the call with the ENGINE's message
+        # (the whole-body path fails honestly on the same fault via its
+        # HTTP status), and a stream that ends without a finish reason has
+        # an UNKNOWN completion — vLLM always sets it on the final choice
+        # chunk, so its absence is a truncated or malformed delivery.
+        # Whichever check fires, the deltas the client already saw are
+        # lost exactly like the whole-body path's failed call.
+        if assembler.error is not None:
+            raise VllmTransientError(f"the generation stream carried an error: {assembler.error[:200]}")
         if not assembler.saw_choice:
             raise VllmTransientError("the generation response carries no choice")
+        if assembler.finish_reason is None:
+            raise VllmTransientError("the generation stream ended without a finish reason; the delivery is incomplete")
         return ModelTurn(
             content=assembler.text,
             tool_calls=assembler.tool_calls(),

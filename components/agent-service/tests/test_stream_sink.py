@@ -56,7 +56,7 @@ def test_ungated_deltas_stream_started_then_one_content_per_delta():
         "text_message_content",
     ]
     assert _texts(collector) == ["Hel", "lo wo", "rld"]
-    assert sink.started and sink.delivered
+    assert sink.started and sink.streamed == "Hello world"
 
 
 def test_a_required_gate_holds_every_delta_and_emits_nothing():
@@ -70,7 +70,7 @@ def test_a_required_gate_holds_every_delta_and_emits_nothing():
     _fire(sink, ["Hel", "lo wo", "rld"])
 
     assert collector == []
-    assert not sink.started and not sink.delivered
+    assert not sink.started and sink.streamed == ""
 
 
 def test_the_gate_is_re_read_on_every_delta():
@@ -90,7 +90,7 @@ def test_the_gate_is_re_read_on_every_delta():
     _fire(sink, ["a", "b", "c", "d"])
 
     assert _texts(collector) == ["c", "d"]
-    assert sink.delivered
+    assert sink.turn_streamed == "cd"
 
 
 def test_the_started_event_fires_once_across_turns():

@@ -963,6 +963,39 @@ expect_fail "the agent tier with a second replica" \
   "agent.server.replicas must stay 1" \
   $(valid_flags) --set agent.enabled=true --set agent.server.replicas=2
 
+# 34b. The tier's mandatory knobs (issue #2348): the ten budget knobs the
+#      run surface reads fail-closed (a run against a deployment missing
+#      one answers 503 naming it) plus AGENT_AUTHORIZED_GRAPHS (the probe
+#      leg's graph set) are REQUIRED once the tier is on - and the tier
+#      renders without them, so an operator discovers them from the 503
+#      instead of from the install. The render must refuse BY NAME before
+#      anything installs.
+#
+#      The knobs the operator sets under agent.server.env are the rows
+#      the guard must see: the case with TEN of eleven set proves the
+#      guard reads the operator's rows and names ONLY the missing one.
+expect_fail "the agent tier without its mandatory knobs" \
+  "AGENT_RUN_MAX_STEPS, AGENT_RUN_MAX_MODEL_CALLS, AGENT_RUN_MAX_TOOL_CALLS, AGENT_RUN_MAX_TOTAL_TOKENS, AGENT_RUN_MAX_EVIDENCE_BYTES, AGENT_RUN_MAX_WALL_CLOCK_SECONDS, AGENT_TOOL_TIMEOUT_MS, AGENT_TOOL_MAX_RESULTS, AGENT_TOOL_MAX_RESULT_BYTES, AGENT_VERDICT_JUDGE_TIMEOUT_MS, AGENT_AUTHORIZED_GRAPHS." \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
+
+expect_fail "the agent tier with ten of its mandatory knobs names only the missing one" \
+  "mandatory agent knobs are not set (agent.server.env): AGENT_AUTHORIZED_GRAPHS." \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  --set agent.server.env.AGENT_RUN_MAX_STEPS=48 \
+  --set agent.server.env.AGENT_RUN_MAX_MODEL_CALLS=64 \
+  --set agent.server.env.AGENT_RUN_MAX_TOOL_CALLS=32 \
+  --set agent.server.env.AGENT_RUN_MAX_TOTAL_TOKENS=30000 \
+  --set agent.server.env.AGENT_RUN_MAX_EVIDENCE_BYTES=1048576 \
+  --set agent.server.env.AGENT_RUN_MAX_WALL_CLOCK_SECONDS=120 \
+  --set agent.server.env.AGENT_TOOL_TIMEOUT_MS=30000 \
+  --set agent.server.env.AGENT_TOOL_MAX_RESULTS=8 \
+  --set agent.server.env.AGENT_TOOL_MAX_RESULT_BYTES=65536 \
+  --set agent.server.env.AGENT_VERDICT_JUDGE_TIMEOUT_MS=45000
+
+expect_ok "the agent tier with its complete knob set renders" \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
+
 # 35. The Victoria extraArgs guards (genieai-common.victoriaExtraArgs,
 #     shared by the VLSingle / VMSingle / VTSingle templates): the range
 #     would stringify any scalar soup into a flag the binary does not

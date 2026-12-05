@@ -5637,6 +5637,7 @@ chart:lint:
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       $(cat charts/ci/render-full-flags)
       --set agent.enabled=true
+      $(cat charts/ci/render-agent-flags)
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       > /tmp/rendered-full.yaml
     # Production topology render. The GPU node host is the SAME in every
@@ -5679,6 +5680,7 @@ chart:lint:
       $(cat charts/ci/render-full-flags)
       --set opea.gpu.mode=in-cluster
       --set agent.enabled=true
+      $(cat charts/ci/render-agent-flags)
       > /tmp/rendered-incluster.yaml
     # The tool-calling pin on the in-cluster vLLM: asserted
     # STRUCTURALLY on the parsed Deployment args, mirroring the
@@ -5729,12 +5731,14 @@ chart:lint:
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       --set opea.enabled=true --set okf.enabled=true --set agent.enabled=true
+      $(cat charts/ci/render-agent-flags)
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       --set imageTag=v2.1.0
       > /tmp/rendered-tag-global.yaml
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       --set opea.enabled=true --set okf.enabled=true --set agent.enabled=true
+      $(cat charts/ci/render-agent-flags)
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       --set imageTag=v2.1.0 --set opea.imageTagSuffix=-slim
       --set agent.imageTagSuffix=-deep-agents
@@ -5742,6 +5746,7 @@ chart:lint:
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       --set opea.enabled=true --set okf.enabled=true --set agent.enabled=true
+      $(cat charts/ci/render-agent-flags)
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       --set imageTag=v2.1.0 --set opea.imageTagSuffix=-slim
       --set services.backend.image.tag=v1.9.8
@@ -5757,6 +5762,7 @@ chart:lint:
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       --set opea.enabled=true --set okf.enabled=true --set agent.enabled=true
+      $(cat charts/ci/render-agent-flags)
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       --set imageTag=main --set opea.imageTagSuffix=-slim
       --set agent.imageTagSuffix=-pydantic-ai
@@ -5919,6 +5925,7 @@ chart:contract:
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       --set agent.enabled=true
+      $(cat charts/ci/render-agent-flags)
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       > /tmp/rendered.yaml
     # Same strict parse the lint job runs: this render is this job's own
@@ -6132,6 +6139,7 @@ chart:parity:
       --set opea.enabled=true
       --set okf.enabled=true
       --set agent.enabled=true
+      $(cat charts/ci/render-agent-flags)
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       > /tmp/rendered.yaml
     # --min-compared is the floor on variables actually compared (404 —
@@ -6176,7 +6184,13 @@ chart:parity:
     # seven AGENT_MEMORY_* rows the merged Compose block carries are
     # RENDERED by the chart now (the shipped defaults, dark until
     # AGENT_MEMORY_ENABLED=1), so they compare equal and count.
-    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=404
+    # The mandatory-knob guard (issue #2348) moved it 404 → 393: the
+    # eleven agent knobs (the ten budget knobs + AGENT_AUTHORIZED_GRAPHS)
+    # left the compared set for mayDiffer — the render fixture now sets
+    # them (the guard refuses a tier-on render that leaves one unset),
+    # and a fixture-set budget differs from Compose's empty default by
+    # design: the budget is the deployment's own choice.
+    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=393
   rules:
     # The gate verifies its `notRead` claims against the APPLICATION
     # source: a commit under components/ or genie-ai-overlay/ that starts

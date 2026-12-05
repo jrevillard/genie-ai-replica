@@ -62,6 +62,45 @@
 {{- if ne (int ($agentServer.replicas | default 1)) 1 -}}
 {{- fail "agent.server.replicas must stay 1: the admission lane is a flock slot pool inside the container - a second replica owns its own pool and the global bound doubles silently" -}}
 {{- end -}}
+{{- /* The operator's own env rows (agent.server.env): the surface every
+  mandatory knob below is set through, and the same rows the deployment's
+  env block merges LAST (the operator's row wins over the template's). */ -}}
+{{- $existingRows := include "genieai-umbrella.envMapRows" ($agentServer.env | default dict) | fromJsonArray -}}
+{{- $operatorRows := dict -}}
+{{- range $_ := $existingRows -}}
+{{- $_ := set $operatorRows (index . "name") (index . "value") -}}
+{{- end -}}
+{{- /* The tier's mandatory knobs, enforced at render (issue #2348):
+  the ten budget knobs the run surface reads fail-closed (a run against
+  a deployment missing one is answered 503 naming every missing knob) and
+  AGENT_AUTHORIZED_GRAPHS, the graph set the probe leg reads (the run
+  path carries the caller's authorized set per request). The template's
+  own rows render them EMPTY by design - the fail-closed contract leaves
+  the number to the operator - so an unset knob installs cleanly and the
+  operator discovers it from the 503. The render refuses instead, naming
+  every knob still missing after the operator's rows are applied. */ -}}
+{{- $mandatoryKnobs := list
+    "AGENT_RUN_MAX_STEPS"
+    "AGENT_RUN_MAX_MODEL_CALLS"
+    "AGENT_RUN_MAX_TOOL_CALLS"
+    "AGENT_RUN_MAX_TOTAL_TOKENS"
+    "AGENT_RUN_MAX_EVIDENCE_BYTES"
+    "AGENT_RUN_MAX_WALL_CLOCK_SECONDS"
+    "AGENT_TOOL_TIMEOUT_MS"
+    "AGENT_TOOL_MAX_RESULTS"
+    "AGENT_TOOL_MAX_RESULT_BYTES"
+    "AGENT_VERDICT_JUDGE_TIMEOUT_MS"
+    "AGENT_AUTHORIZED_GRAPHS"
+-}}
+{{- $missingKnobs := list -}}
+{{- range $_ := $mandatoryKnobs -}}
+{{- if eq (trim (index $operatorRows . | default "")) "" -}}
+{{- $missingKnobs = append $missingKnobs . -}}
+{{- end -}}
+{{- end -}}
+{{- if $missingKnobs -}}
+{{- fail (printf "agent.enabled is true but the mandatory agent knobs are not set (agent.server.env): %s. The ten budget knobs are read fail-closed at run time - a run against a deployment missing one answers 503 naming it - and AGENT_AUTHORIZED_GRAPHS names the comma-separated graph(s) the probe leg may read. Set them before the install." (join ", " $missingKnobs)) -}}
+{{- end -}}
 {{- /* The port is the IMAGE's, not a knob: the agent image's entrypoint
   binds 8010 unconditionally (its Dockerfile's `uvicorn app:app --port
   8010`) and no code in the service reads PORT, so a configurable port
@@ -212,7 +251,6 @@
   which merges `env` as a list of dicts keyed by `name` — a duplicate name
   is a hard install error there, not the last-wins merge plain kubectl
   performs (issue #1362). */ -}}
-{{- $existingRows := include "genieai-umbrella.envMapRows" ($agentServer.env | default dict) | fromJsonArray -}}
 {{- /* The PIN lives in the merge, not the helper: sprig merge keeps a
   NON-EMPTY existing value, so an operator's tag wins verbatim and the
   composed tag lands only when the values' tag is empty — the same

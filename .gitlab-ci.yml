@@ -1719,6 +1719,17 @@ container_scanning:
           --cache-from "type=registry,ref=$SLIM_CACHE_REF" \
           --cache-to "type=registry,ref=$SLIM_CACHE_REF,mode=max" \
           "$CONTEXT"
+        # The SUFFIX twin (`${CANDIDATE_TAG}-slim`): the chart composes a
+        # deployment's variant tag as `$imageTag$suffix`
+        # (`opea.imageTagSuffix` = "-slim" — the promoted tags' shape,
+        # `main-slim`), so an overlay may pin ANY candidate tag shape
+        # (mr-<iid>-<sha>, pending-<sha>, a branch pin) and take its slim
+        # variant under the same suffix rule. The prefix form above stays
+        # the build lane's internal name. imagetools retags server-side:
+        # no pull, no rebuild, the same digest under both names.
+        docker buildx imagetools create \
+          -t "$CI_REGISTRY_IMAGE/tmp/$IMAGE_NAME:${CANDIDATE_TAG}-slim" \
+          "$SLIM_REF"
       fi
 
 

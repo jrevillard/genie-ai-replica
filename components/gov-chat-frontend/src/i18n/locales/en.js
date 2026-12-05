@@ -2322,6 +2322,13 @@ export default {
         classification:
           'Lost positives: {steal} stolen by a rival, {veto} vetoed by own tags, {margin} margin-killed, {nowin} unclaimed.',
         pairAdviceTitle: 'Stolen positives — ranked by recoverable failures',
+        impactRecovers: 'recovers {n}',
+        impactSilences: 'silences {m}',
+        silenceConfirmTitle: 'Apply a tag that silences positives?',
+        silenceConfirmBody:
+          'This proposal suppresses measured positives on the target repository while recovering the stolen ones. Applying it is a deliberate trade-off the admin owns.',
+        silenceCancel: 'Cancel',
+        silenceApply: 'Apply anyway',
         pairRecovers: 'Fixing this pair recovers {n} of {m} lost positives',
         sharpeningTitle: 'Additive sharpening — claim tags and head terms for this repository',
         sharpeningRejected:

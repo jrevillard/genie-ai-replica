@@ -3874,6 +3874,13 @@ export default {
         classification:
           'Positivos perdidos: {steal} roubados por um rival, {veto} vetados por etiquetas próprias, {margin} eliminados por margem, {nowin} sem reclamante.',
         pairAdviceTitle: 'Positivos roubados — ordenados por falhas recuperáveis',
+        impactRecovers: 'recupera {n}',
+        impactSilences: 'silencia {m}',
+        silenceConfirmTitle: 'Aplicar uma etiqueta que silencia positivos?',
+        silenceConfirmBody:
+          'Esta proposta suprime positivos medidos no repositório alvo enquanto recupera os roubados. Aplicá-la é uma troca deliberada que a administração assume.',
+        silenceCancel: 'Cancelar',
+        silenceApply: 'Aplicar mesmo assim',
         pairRecovers: 'Corrigir este par recupera {n} de {m} positivos perdidos',
         sharpeningTitle: 'Afiar aditivo — etiquetas de claim e termos de head para este repositório',
         sharpeningRejected:

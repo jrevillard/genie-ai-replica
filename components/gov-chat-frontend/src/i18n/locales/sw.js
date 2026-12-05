@@ -3851,6 +3851,13 @@ export default {
         classification:
           'Positive zilizopotea: {steal} ziliba na mdhibiti, {veto} zilikataliwa na v tags vyenyewe, {margin} zilifufuliwa na margin, {nowin} hakuna mdaai.',
         pairAdviceTitle: 'Positive ziliba — zimetungwa kwa ajili za zinarudishwa',
+        impactRecovers: 'hurudisha {n}',
+        impactSilences: 'inanyamazisha {m}',
+        silenceConfirmTitle: 'Kitumia ambacho kinanyamazisha chanya?',
+        silenceConfirmBody:
+          'Pendekezo hili linanyamazisha chanya zilizopimwa kwenye hazina lengwa hukirudisha zilizoibiwa. Kutumia ni mabadilishano ya makusudi yanayochukuliwa na msimamizi.',
+        silenceCancel: 'Ghairi',
+        silenceApply: 'Tamka hata hivyo',
         pairRecovers: 'Kurekebisha jozi hii inarudisha {n} kati ya {m} positive zilizopotea',
         sharpeningTitle: 'Kunoa kwa kuongeza — tags za claim na maneno ya head kwa hifadhi hii',
         sharpeningRejected: 'Imechujwa — neno halipasi kuficha positive za hifadhi hii wala kuiba za mdhibiti.',

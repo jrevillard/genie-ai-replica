@@ -3693,6 +3693,12 @@ export default {
         classification:
           '丢失的正样本:{steal} 个被对手抢走,{veto} 个被自身标签否决,{margin} 个因余量被杀,{nowin} 个无人认领。',
         pairAdviceTitle: '被抢走的正样本——按可挽回的失败排序',
+        impactRecovers: '恢复 {n}',
+        impactSilences: '静默 {m}',
+        silenceConfirmTitle: '应用会静默正样本的标签？',
+        silenceConfirmBody: '该提案在目标仓库上抑制实测正样本，同时恢复被夺走的样本。应用它是管理员主动承担的权衡。',
+        silenceCancel: '取消',
+        silenceApply: '仍然应用',
         pairRecovers: '修复这一对可挽回 {m} 个丢失正样本中的 {n} 个',
         sharpeningTitle: '增量锐化——本仓库的 claim 标签与 head 词项',
         sharpeningRejected: '已剔除——词项既不得压制本仓库的正样本,也不得抢走对手的正样本。',

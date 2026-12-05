@@ -3785,6 +3785,13 @@ export default {
         classification:
           'Positive a si: {steal} nya wɔ sani, {veto} wo hyeɛ no too, {margin} margin kun, {nowin} obi nkyea.',
         pairAdviceTitle: 'Positive a wɔnya — wɔ hyehyɛ sɛ wobetu',
+        impactRecovers: 'a bora {n}',
+        impactSilences: 'a fari {m}',
+        silenceConfirmTitle: 'Ka tag dɔgɔ kumala di?',
+        silenceConfirmBody:
+          'Nin ŋima ni ina fari kumala suguya kɔnɔ kuma a bora wɔkorɔbaliw. A kelen ye sigilen ye, admin ye a sigi.',
+        silenceCancel: 'Gεlen',
+        silenceApply: 'Ka a kelen hali bi',
         pairRecovers: 'Sɛ wobesa pillar yi a, {n} firi {m} positive a asa bɛba',
         sharpeningTitle: 'Sharp bio — claim tags ne nsɛmfua a ɛfa repo yi ho',
         sharpeningRejected: 'Wotuu mu — asɛmfua no nnyae positive a ɛwɔ repo yi mu, na ɛnsoro sani.',

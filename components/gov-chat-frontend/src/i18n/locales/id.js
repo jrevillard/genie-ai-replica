@@ -3852,6 +3852,13 @@ export default {
         classification:
           'Positif yang hilang: {steal} dicuri rival, {veto} diveto tag sendiri, {margin} gugur margin, {nowin} tanpa pengklaim.',
         pairAdviceTitle: 'Positif yang dicuri — diurutkan menurut kegagalan yang dapat dipulihkan',
+        impactRecovers: 'memulihkan {n}',
+        impactSilences: 'membungkam {m}',
+        silenceConfirmTitle: 'Terapkan tag yang membungkam positif?',
+        silenceConfirmBody:
+          'Usulan ini membungkam positif terukur pada repositori target sambil memulihkan yang dicuri. Menerapkannya adalah pertimbangan sadar yang ditanggung admin.',
+        silenceCancel: 'Batal',
+        silenceApply: 'Tetap terapkan',
         pairRecovers: 'Memperbaiki pasangan ini memulihkan {n} dari {m} positif yang hilang',
         sharpeningTitle: 'Penajaman aditif — tag claim dan istilah head untuk repositori ini',
         sharpeningRejected:

@@ -2335,6 +2335,174 @@ describe('#2303 — the Advisor names the thief: steal pairs, rival chips, sharp
   });
 });
 
+describe('#2337 WI-6 — the chips carry measured recovers/silences', () => {
+  const IMPACT_ADVICE = {
+    suite_key: 's1',
+    run_key: 'r9',
+    failing_count: 0,
+    failing_queries: [],
+    suggested_tags: ['settlement-workflow'],
+    rejected: [],
+    removal_suggestions: [],
+    positive_failures: { count: 2, veto_counts: {}, margin_killed: 0 },
+    failure_classification: { steal: 2, veto_kill: 0, margin_kill: 0, no_winner: 0 },
+    impacts: { 'settlement-workflow': { recovers: 2, silences: 0 } },
+    pair_advice: [
+      {
+        by_repo: 'rival',
+        by_name: 'Rival',
+        count: 2,
+        recoverable: 2,
+        in_carrier: true,
+        queries: ['s1', 's2'],
+        proposed_tags: ['vat-forms'],
+        rejected: [],
+        source: 'llm',
+        impacts: { 'vat-forms': { recovers: 2, silences: 0 } }
+      }
+    ],
+    sharpening: null
+  };
+
+  async function mountWithImpact(adviceOverrides) {
+    const advice = JSON.parse(JSON.stringify(IMPACT_ADVICE));
+    if (adviceOverrides) Object.assign(advice, adviceOverrides);
+    const w = mountDialog({ initialTab: 'suites' });
+    await w.vm.$nextTick();
+    w.vm.suite = { suite_key: 's1', payload: { positive: [], negative: [] } };
+    await w.vm.$nextTick();
+    w.vm.batchAdvice = advice;
+    await w.vm.$nextTick();
+    return w;
+  }
+
+  it('the rival chips render their measured recovers/silences badge', async () => {
+    const w = await mountWithImpact();
+    const chip = w.find('.okf-headtest__rival-chip');
+    expect(chip.exists()).toBe(true);
+    expect(chip.text()).toContain('vat-forms');
+    expect(chip.text()).toContain('recovers 2');
+    expect(chip.text()).toContain('silences 0');
+    w.unmount();
+  });
+
+  it('a silences>0 chip renders the warning variant and CONFIRMS before applying', async () => {
+    const w = await mountWithImpact({
+      pair_advice: [
+        {
+          ...IMPACT_ADVICE.pair_advice[0],
+          proposed_tags: ['broad-tag'],
+          impacts: { 'broad-tag': { recovers: 2, silences: 1 } }
+        }
+      ]
+    });
+    const chip = w.findAll('.okf-headtest__rival-chip').find((c) => c.text().includes('broad-tag'));
+    expect(chip.classes().join(' ')).toContain('ds-tag--warning');
+    dispatch.mockClear();
+    await chip.trigger('click');
+    await w.vm.$nextTick();
+    // NO write dispatched — the confirm holds it
+    expect(dispatch.mock.calls.find((c) => c[0] === 'okf/applyForbiddenToRepo')).toBeFalsy();
+    expect(w.vm.silenceConfirm).toMatchObject({
+      tag: 'broad-tag',
+      impacts: { 'broad-tag': { recovers: 2, silences: 1 } }
+    });
+    // the DsDialog contract: @action emits the action KEY STRING
+    // (components/ds/Dialog.vue $emit('action', a.key)) — the review round
+    // caught the handler checking an object that never arrives
+    await w.vm.onSilenceConfirm('confirm');
+    await w.vm.$nextTick();
+    expect(dispatch.mock.calls.find((c) => c[0] === 'okf/applyForbiddenToRepo')).toBeTruthy();
+    w.unmount();
+  });
+
+  it('a silences:0 chip applies directly — no confirm in the way', async () => {
+    const w = await mountWithImpact();
+    dispatch.mockClear();
+    const chip = w.findAll('.okf-headtest__rival-chip').find((c) => c.text().includes('vat-forms'));
+    await chip.trigger('click');
+    await w.vm.$nextTick();
+    expect(dispatch.mock.calls.find((c) => c[0] === 'okf/applyForbiddenToRepo')).toBeTruthy();
+    w.unmount();
+  });
+
+  it('canceling the confirm applies nothing', async () => {
+    const w = await mountWithImpact({
+      pair_advice: [
+        {
+          ...IMPACT_ADVICE.pair_advice[0],
+          proposed_tags: ['broad-tag'],
+          impacts: { 'broad-tag': { recovers: 0, silences: 3 } }
+        }
+      ]
+    });
+    const chip = w.findAll('.okf-headtest__rival-chip').find((c) => c.text().includes('broad-tag'));
+    await chip.trigger('click');
+    await w.vm.$nextTick();
+    dispatch.mockClear();
+    await w.vm.onSilenceConfirm('cancel');
+    expect(dispatch.mock.calls.find((c) => c[0] === 'okf/applyForbiddenToRepo')).toBeFalsy();
+    expect(w.vm.silenceConfirm).toBeNull();
+    w.unmount();
+  });
+
+  it('Add all cannot bypass the silences gate — the dangerous subset confirms first', async () => {
+    const w = await mountWithImpact({
+      suggested_tags: ['clean-tag', 'broad-tag'],
+      impacts: {
+        'clean-tag': { recovers: 2, silences: 0 },
+        'broad-tag': { recovers: 2, silences: 1 }
+      }
+    });
+    dispatch.mockClear();
+    const addAll = w.findAll('button').find((b) => b.text().includes('Add all'));
+    expect(addAll).toBeTruthy();
+    await addAll.trigger('click');
+    await w.vm.$nextTick();
+    // the bulk write carries only the SAFE tag; the silenced one waits
+    // for the confirm — the gate cannot be walked around one click away
+    const save = dispatch.mock.calls.find((c) => c[0] === 'okf/saveFrontmatter');
+    expect(save).toBeTruthy();
+    const savedTags = JSON.stringify(save[1]);
+    expect(savedTags).toContain('clean-tag');
+    expect(savedTags).not.toContain('broad-tag');
+    expect(w.vm.silenceConfirm).toMatchObject({ tags: ['broad-tag'] });
+    // confirming applies the dangerous subset
+    dispatch.mockClear();
+    await w.vm.onSilenceConfirm('confirm');
+    await w.vm.$nextTick();
+    const late = dispatch.mock.calls.find((c) => c[0] === 'okf/saveFrontmatter');
+    expect(late).toBeTruthy();
+    expect(JSON.stringify(late[1])).toContain('broad-tag');
+    w.unmount();
+  });
+
+  it('the batch self suggestion chips render their badge', async () => {
+    const w = await mountWithImpact();
+    const chip = w.findAll('.okf-headtest__add-chip').find((c) => c.text().includes('settlement-workflow'));
+    expect(chip).toBeTruthy();
+    expect(chip.text()).toContain('recovers 2');
+    expect(chip.text()).toContain('silences 0');
+    w.unmount();
+  });
+
+  it('advice without impacts renders exactly as before (no badges, no crash)', async () => {
+    const advice = JSON.parse(JSON.stringify(IMPACT_ADVICE));
+    delete advice.impacts;
+    delete advice.pair_advice[0].impacts;
+    const w = mountDialog({ initialTab: 'suites' });
+    await w.vm.$nextTick();
+    w.vm.suite = { suite_key: 's1', payload: { positive: [], negative: [] } };
+    await w.vm.$nextTick();
+    w.vm.batchAdvice = advice;
+    await w.vm.$nextTick();
+    expect(w.text()).not.toContain('recovers 2 · silences 0');
+    const chip = w.find('.okf-headtest__rival-chip');
+    expect(chip.classes().join(' ')).not.toContain('ds-tag--warning');
+    w.unmount();
+  });
+});
+
 describe('the advisorApply tip hides with its Apply button (David, 2026-12-03)', () => {
   // the real DsInfoTip hides its bubble until hover — the stub renders the
   // copy so presence/absence is assertable as text

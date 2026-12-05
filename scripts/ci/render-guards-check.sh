@@ -89,7 +89,7 @@ render_capture() {
 expect_fail() {
   local label="$1" expected="$2"
   shift 2
-  local output rc
+  local output rc matches
   render_capture "$@"
   output="${GUARD_OUTPUT}"
   rc="${GUARD_RC}"
@@ -98,7 +98,14 @@ expect_fail() {
     fails=$((fails + 1))
     return
   fi
-  if ! printf '%s' "${output}" | grep -qF "${expected}"; then
+  # grep -c, never -q — the same pipefail discipline expect_render_contains
+  # documents below: -q exits on the first match and SIGPIPEs the writer
+  # when the render's output exceeds the pipe buffer, and pipefail turns
+  # that into a non-zero pipeline — a MATCH counted as a miss (watched
+  # live: the merged render crossed the threshold and a firing guard
+  # reported "not with the expected message" while showing it).
+  matches="$(printf '%s' "${output}" | grep -cF -- "${expected}")" || true
+  if [ "${matches:-0}" -lt 1 ]; then
     echo "FAIL: ${label} — the render failed, but not with the expected message:"
     printf '%s\n' "${output}" | head -6
     fails=$((fails + 1))
@@ -135,7 +142,7 @@ expect_ok() {
 #   another reason would satisfy a weaker assertion).
 expect_kube_version_rejected() {
   local label="$1" version="$2"; shift 2
-  local output rc
+  local output rc matches
   output="$(helm template "${RELEASE}" "${CHART}" -n "${NS}" --kube-version "${version}" "$@" 2>&1)"
   rc=$?
   if [ "${rc}" -eq 0 ]; then
@@ -143,7 +150,9 @@ expect_kube_version_rejected() {
     fails=$((fails + 1))
     return
   fi
-  if ! printf '%s' "${output}" | grep -qF "kubeVersion"; then
+  # grep -c, never -q — the pipefail discipline expect_fail documents.
+  matches="$(printf '%s' "${output}" | grep -cF -- "kubeVersion")" || true
+  if [ "${matches:-0}" -lt 1 ]; then
     echo "FAIL: ${label} — the render failed on Kubernetes ${version}, but not on the kubeVersion constraint:"
     printf '%s\n' "${output}" | head -4
     fails=$((fails + 1))

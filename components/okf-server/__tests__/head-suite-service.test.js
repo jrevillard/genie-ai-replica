@@ -403,6 +403,101 @@ describe('#2336 WI-5 — the unanswerability gate (carrier-aware out_set)', () =
     expect(prompt).toContain('subject_class');
     expect(prompt).toContain('carried_classes');
   });
+
+  it('F1: the gate ENGAGES on a sibling-less bound carrier (map block + schema present, gate runs on carried_classes alone)', async () => {
+    mockSiblings([]);
+    frontmatterService.vllmChatCompletions.mockResolvedValue(
+      llmResponse({
+        carried_classes: ['primary-texts'],
+        positive: [
+          { query: 'a primary text analysis query', subject_class: 'primary-texts', reason: 'carried' },
+          { query: 'an aspirational commentary query', subject_class: 'commentary', reason: 'claimed' }
+        ],
+        negative: [],
+        keywords: []
+      })
+    );
+    const suite = await svc.generateSuite('me', { n_positive: 2 }, { binding: BINDING });
+    const prompt = frontmatterService.vllmChatCompletions.mock.calls[0][0][0].content;
+    expect(prompt).toContain('CARRIER TOPIC MAP');
+    expect(prompt).toContain('subject_class');
+    expect(prompt).toContain('carried_classes');
+    expect(suite.payload.positive).toHaveLength(1);
+    expect(suite.payload.out_set).toHaveLength(1);
+    expect(suite.payload.out_set[0].subject_class).toBe('commentary');
+  });
+
+  it('F2: class-tag variants canonicalize — a carried class spelled with spaces stays', async () => {
+    mockSiblings([]);
+    frontmatterService.vllmChatCompletions.mockResolvedValue(
+      llmResponse({
+        carried_classes: ['primary texts'],
+        positive: [{ query: 'a primary text analysis query', subject_class: 'primary-texts', reason: 'carried' }],
+        negative: [],
+        keywords: []
+      })
+    );
+    const suite = await svc.generateSuite('me', { n_positive: 1 }, { binding: BINDING });
+    expect(suite.payload.positive).toHaveLength(1);
+    expect(suite.payload.out_set || []).toHaveLength(0);
+  });
+
+  it('F4: a __proto__ subject_class is counted in the migration log (null-prototype map)', async () => {
+    mockSiblings([]);
+    frontmatterService.vllmChatCompletions.mockResolvedValue(
+      llmResponse({
+        carried_classes: ['primary-texts'],
+        positive: [{ query: 'a weird labeled query', subject_class: '__proto__', reason: 'odd label' }],
+        negative: [],
+        keywords: []
+      })
+    );
+    const suite = await svc.generateSuite('me', { n_positive: 1 }, { binding: BINDING });
+    expect(suite.payload.out_set).toHaveLength(1);
+    const { logger } = require('../../shared-lib/logger');
+    const call = logger.info.mock.calls.find((c) => c[0] === 'head-suite.generate.out_set');
+    expect(call).toBeTruthy();
+    const arg = call[1];
+    expect(arg.migrated).toBe(1);
+    expect(Object.getPrototypeOf(arg.classes)).toBeNull();
+    expect(arg.classes['__proto__']).toBe(1);
+  });
+
+  it('F5: the gate classifies only the nPositive survivors — overshoot rows never promised', async () => {
+    mockSiblings([]);
+    frontmatterService.vllmChatCompletions.mockResolvedValue(
+      llmResponse({
+        carried_classes: ['primary-texts'],
+        positive: [
+          { query: 'carried one', subject_class: 'primary-texts', reason: 'carried' },
+          { query: 'carried two', subject_class: 'primary-texts', reason: 'carried' },
+          { query: 'overshoot aspirational', subject_class: 'commentary', reason: 'over the ask' }
+        ],
+        negative: [],
+        keywords: []
+      })
+    );
+    const suite = await svc.generateSuite('me', { n_positive: 2 }, { binding: BINDING });
+    expect(suite.payload.positive).toHaveLength(2);
+    expect(suite.payload.out_set || []).toHaveLength(0);
+  });
+
+  it('F7: the persisted subject_class and reason cap the label length', async () => {
+    mockSiblings([]);
+    const longLabel = 'x'.repeat(120);
+    frontmatterService.vllmChatCompletions.mockResolvedValue(
+      llmResponse({
+        carried_classes: ['primary-texts'],
+        positive: [{ query: 'a long-labeled query', subject_class: longLabel, reason: 'runaway label' }],
+        negative: [],
+        keywords: []
+      })
+    );
+    const suite = await svc.generateSuite('me', { n_positive: 1 }, { binding: BINDING });
+    expect(suite.payload.out_set).toHaveLength(1);
+    expect(suite.payload.out_set[0].subject_class.length).toBeLessThanOrEqual(80);
+    expect(suite.payload.out_set[0].subject_class).not.toBe(longLabel);
+  });
 });
 
 // ---------- Story 1-8c: the near-miss class ("similar but wrong") ----------

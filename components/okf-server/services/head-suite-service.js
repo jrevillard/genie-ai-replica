@@ -297,8 +297,10 @@ with "subject_class" — the ONE class tag the query is about — choosing
 from the CARRIER TOPIC MAP above or from the classes this repository's
 summary shows it ACTUALLY covers (NEVER merely from the advertised Topics
 list). Report those actually-covered classes in "carried_classes" (they
-may be FEWER than the advertised Topics). A positive whose subject class
-is carried by NO repository above is UNANSWERABLE here.
+may be FEWER than the advertised Topics). Copy class tags VERBATIM
+between "carried_classes" and the positives' "subject_class" — the same
+tag, spelled the same way. A positive whose subject class is carried by
+NO repository above is UNANSWERABLE here.
 `
     : '';
   // the schema mirrors the block: without a binding the model is asked
@@ -636,6 +638,9 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
       // The EXCLUDED set: what the evaluated scope does NOT include. The
       // abstention probes are minted from these — and only from these the
       // caller may read (the binding already dropped the rest).
+      // binding.out_set = the context's EXCLUDED repositories (the
+      // abstention probes' source) — unrelated to payload.out_set (the
+      // WI-5 migrated boundary positives) despite the shared name.
       const outIds = (binding.out_set || []).map((r) => r.repo_id).filter((id) => id !== repoId);
       outSiblings = outIds.length ? await loadSiblingContext(db, repoId, { repoIds: outIds }) : [];
     }
@@ -655,7 +660,12 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
               '": ' +
               ((Array.isArray(s.topics) ? s.topics : []).join(', ') || '(no topics declared)')
           )
-          .join('\n')
+          .join('\n') ||
+        // a sibling-less bound carrier is LEGAL (assertUnderTestInCarrier
+        // allows it) — the map block must still reach the model, or the
+        // label schema never does and the gate silently no-ops exactly
+        // where the aspirational claim is most likely
+        '(no sibling repositories in the evaluated carrier — only the classes the repository under test\u2019s own content actually covers count)'
       : '';
     const llm = {
       positive: [],
@@ -886,17 +896,42 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
     // and carries the reason.
     const outSetRows = [];
     if (binding) {
+      // Class tags are canonicalized before membership (F2): the model
+      // produces separator variants across its own two fields ('primary
+      // texts' in carried_classes, 'primary-texts' on the row) — they are
+      // ONE class, and an exact-string miss would migrate rows the model
+      // itself declared carried. Persisted spellings are untouched.
+      // ASYMMETRY (known boundary, documented): a SIBLING's advertised
+      // frontmatter topics are trusted as carried here — the claim/carry
+      // distinction is only derived for the under-test (whose claims come
+      // through the same LLM pass). A sibling advertising an uncovered
+      // class keeps its positives scored; deriving sibling carry the same
+      // way is the follow-up.
+      const canonClass = (t) =>
+        String(t)
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '');
       const carrierMap = new Set(
         siblings
           .flatMap((s) => (Array.isArray(s.topics) ? s.topics : []))
-          .map((t) => String(t).trim().toLowerCase())
+          .map((t) => canonClass(t))
           .filter(Boolean)
       );
-      for (const c of llm.carried_classes) carrierMap.add(c.trim().toLowerCase());
+      for (const c of llm.carried_classes) carrierMap.add(canonClass(c));
+      // F5: the gate classifies the SCORED ask, not the generation
+      // overshoot — rows beyond nPositive were never promised a slot and
+      // the slice would silently drop them; they must not inflate the
+      // boundary population either.
+      llm.positive = llm.positive.slice(0, nPositive);
       const staying = [];
       for (const p of llm.positive) {
         const labeled = typeof p.subject_class === 'string' ? p.subject_class.trim() : '';
-        if (!labeled || carrierMap.has(labeled.toLowerCase())) {
+        // F7: cap the persisted label — a runaway model label would
+        // otherwise bloat every migrated row and the log map's keys
+        const clsLabel = labeled.slice(0, 80);
+        if (!labeled || carrierMap.has(canonClass(labeled))) {
           staying.push(p);
           continue;
         }
@@ -905,12 +940,12 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
           kind: 'negative',
           cls: 'out_set',
           source: 'llm',
-          subject_class: labeled,
+          subject_class: clsLabel,
           expected_repo: null,
           intended_carrier: 'in',
           reason:
             'subject class "' +
-            labeled +
+            clsLabel +
             '" is carried by NO repository in the evaluated carrier — unanswerable by construction (boundary probe, not a positive)'
         });
       }
@@ -918,7 +953,12 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
         logger.info('head-suite.generate.out_set', {
           repo_id: repoId,
           migrated: outSetRows.length,
-          classes: outSetRows.reduce((m, r) => ((m[r.subject_class] = (m[r.subject_class] || 0) + 1), m), {}),
+          // F4: null prototype — a subject_class of '__proto__' (or any
+          // inherited key) must still be COUNTED, not silently dropped
+          classes: outSetRows.reduce(
+            (m, r) => ((m[r.subject_class] = (m[r.subject_class] || 0) + 1), m),
+            Object.create(null)
+          ),
           carrier_map: [...carrierMap]
         });
       }
@@ -1093,7 +1133,11 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
       return m;
     }, {});
     span.setAttribute('okf.headsuite.positives', dedupedPositives.length);
-    span.setAttribute('okf.headsuite.outset', outSetRows.length);
+    // 'out_set' here is the MIGRATED BOUNDARY POSITIVES (payload.out_set
+    // below) — NOT the binding's out_set (the context's excluded
+    // repositories, the abstention source). Same words, different things;
+    // the comment is the fence.
+    span.setAttribute('okf.headsuite.out_set', outSetRows.length);
     span.setAttribute('okf.headsuite.negatives', suiteDoc.payload.negative.length);
     span.setAttribute('okf.headsuite.offdomain', byClass['off-domain'] || 0);
     span.setAttribute('okf.headsuite.meta', byClass.meta || 0);
@@ -1107,7 +1151,7 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
       off_domain_topics: randomTopics,
       out_set: binding ? outSetRows.length : null,
       out_set_classes: binding
-        ? outSetRows.reduce((m, r) => ((m[r.subject_class] = (m[r.subject_class] || 0) + 1), m), {})
+        ? outSetRows.reduce((m, r) => ((m[r.subject_class] = (m[r.subject_class] || 0) + 1), m), Object.create(null))
         : null
     });
     return suiteDoc;

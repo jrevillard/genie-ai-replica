@@ -26,8 +26,8 @@ const AGENT_CONFIG = path.join(ROOT, 'components/agent-service/noagent/config.py
 // The stage margin the gate demands is the constant's own comment arithmetic:
 // 240 s covers the 180 s model budget plus 60 s of stages and render. It is
 // a FLOOR on the margin, not a derivation — a deployment that grows the
-// model budget must grow the e2e budget past model + 60 s, or lower the
-// model budget.
+// model budget must grow the e2e budget to model + 60 s or more, or lower
+// the model budget.
 const STAGE_MARGIN_MS = 60000;
 
 // Both reads are shaped parses of the LIVE sources, not copies of the
@@ -86,7 +86,7 @@ describe('e2e answer budget vs agent model budget (#2315)', () => {
           '+ ' +
           STAGE_MARGIN_MS +
           ' ms stage margin — the client gives up first on a busy venue (#2181). ' +
-          'Raise ANSWER_BUDGET_MS above ' +
+          'Raise ANSWER_BUDGET_MS to at least ' +
           requiredMs +
           ', or lower the agent model budget.'
       );

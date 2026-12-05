@@ -551,6 +551,15 @@ function streamHandlers({ commit, state, dispatch }) {
       // The answer is complete either way; only its language is affected,
       // and only the message carries that — the status stays healthy.
       commit('setLastBotProperty', ['translationFailed', Boolean(data.translationFailed)]);
+      // The agentic lane's V05 status rides the done frame (the metadata
+      // frame is written before the translation settles) as the live
+      // carrier `queryTranslationStatus`; the message carries it under the
+      // lane-explicit name the persistence fold saves as
+      // `answer_translation_status` — beside the legacy lane's query-side
+      // `query_translation_status`, never sharing a doc with it.
+      if (data.queryTranslationStatus) {
+        commit('setLastBotProperty', ['answerTranslationStatus', data.queryTranslationStatus]);
+      }
     },
     onError: (error) => {
       // A 4xx is a request the backend refused: the deployment is up and

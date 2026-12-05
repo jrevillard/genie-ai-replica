@@ -6819,6 +6819,23 @@ describe('W9 browse affordance (answer cards)', () => {
         wrapper.unmount();
       });
 
+      it('persistence folds the answer-side status under its lane-explicit key', () => {
+        const wrapper = createChatBotWrapper({});
+        // The agentic lane's done-frame status saves under the backend's
+        // persisted key (the answer-side V05 fact, presence-keyed).
+        expect(
+          wrapper.vm.storableMetadata({ metadata: { is_grounded: true }, answerTranslationStatus: 'translated' })
+            .answer_translation_status
+        ).toBe('translated');
+        // A legacy turn carries the query-side fact on the metadata frame
+        // itself and gains no answer-side key: the two lanes never share a
+        // doc.
+        const legacy = wrapper.vm.storableMetadata({ metadata: { query_translation_status: 'translated' } });
+        expect(legacy.query_translation_status).toBe('translated');
+        expect(legacy.answer_translation_status).toBeUndefined();
+        wrapper.unmount();
+      });
+
       it('unverified: the neutral note and NEVER the ungrounded warning', async () => {
         const wrapper = await mountSettledAnswer();
         // The agent metadata assembly: is_grounded is DERIVED false for

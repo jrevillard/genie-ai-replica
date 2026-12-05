@@ -31,7 +31,69 @@ override strands the orchestrator behind its own default-deny. */ -}}
 {{- $_ := set $appPorts $name (int (index (index $services $name | default dict) "port" | default $default)) -}}
 {{- end -}}
 
-{{- if $opea.enabled -}}
+{{- /* The pii-service policy is NOT opea-gated: the sidecar deploys
+  with the OKF pillar or with the agent's web-search sub-tier (the two
+  consumers the compose block's profiles name), neither of which turns
+  the OPEA tier on. Its gate is the union of the sidecar's deployment
+  gates - a policy left behind by a gate mismatch is the silent kind:
+  the pod runs, the default-deny graph drops its traffic, and the
+  caller sees a timeout instead of a refusal. */ -}}
+{{- $piiWsEnabled := eq true (index (index (.Values.agent | default dict) "webSearch" | default dict) "enabled") -}}
+{{- if or $opea.enabled (eq true (index (.Values.okf | default dict) "enabled")) $piiWsEnabled -}}
+---
+# pii-service (port 8000). Ingress: okf-server, and the agent-service's
+# web-search leg (the agent's egress row is this rule's peer half - one
+# without the other passes every render gate and silently drops the
+# traffic). Egress: DNS, OTLP.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: pii-service
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "pii-service") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      genieai.io/component: pii-service
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              genieai.io/component: okf-server
+      ports:
+        - protocol: TCP
+          port: 8000
+    {{- if $piiWsEnabled }}
+    - from:
+        - podSelector:
+            matchLabels:
+              genieai.io/component: agent-service
+      ports:
+        - protocol: TCP
+          port: 8000
+    {{- end }}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: {{ include "genieai-umbrella.otlpPort" . }}
+{{- end }}
+{{ if $opea.enabled -}}
 ---
 # chatqna (port 8888). Ingress: backend BFF. Egress: in-cluster
 # orchestrator peers (embedding 6000, retriever 7000, reranker 8000,
@@ -968,45 +1030,6 @@ spec:
         - protocol: TCP
           port: 8000
     {{- end }}
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: pii-service
-  namespace: {{ .Values.namespace }}
-  labels:
-    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "pii-service") | nindent 4 }}
-spec:
-  podSelector:
-    matchLabels:
-      genieai.io/component: pii-service
-  policyTypes:
-    - Ingress
-    - Egress
-  ingress:
-    - from:
-        - podSelector:
-            matchLabels:
-              genieai.io/component: okf-server
-      ports:
-        - protocol: TCP
-          port: 8000
-  egress:
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-      ports:
-        - protocol: UDP
-          port: 53
-        - protocol: TCP
-          port: 53
-    - to:
-        - ipBlock:
-            cidr: 0.0.0.0/0
-      ports:
-        - protocol: TCP
-          port: {{ include "genieai-umbrella.otlpPort" . }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

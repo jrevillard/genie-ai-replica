@@ -1280,6 +1280,50 @@ agent:
     # opea-style env override map — rows here win over the template's
     # derived rows of the same name.
     env: {}
+  # The agent's web_search tool — the opt-in meta-search sub-tier. DARK
+  # by default, like every agent knob: the flag decides whether the
+  # searxng/pii pair renders at all, whether the agent's env carries the
+  # web-search rows (AGENT_WEB_SEARCH_ENABLED/AGENT_SEARXNG_URL/
+  # PII_SERVICE_URL) and whether the tool-catalog ConfigMap declares the
+  # web_search entry — the three pieces render TOGETHER or not at all
+  # (issue #2349: never a half-wired declaration). The adapter is
+  # fail-closed: the query passes the pii-service first and only the
+  # redacted text reaches the meta-search, so a deployment that cannot
+  # deploy the pair must not declare the tool. Requires agent.enabled —
+  # the render refuses a sub-tier without its parent.
+  webSearch:
+    enabled: false
+    # Egress CIDRs searxng may reach the public engines on. A
+    # NetworkPolicy cannot express a domain, and the upstream engines sit
+    # behind DNS round-robin pools, so this is a port-scoped ipBlock over
+    # 80/443 — the same approximation the backend's externalApiCIDRs and
+    # the crawler tier use. Empty = allow every IPv4 destination on the
+    # HTTP(S) ports, matching the compose deployment's unrestricted
+    # network.
+    externalApiCIDRs: []
+    server:
+      # The upstream image, PINNED to the tag the compose block ships
+      # (the unmodified upstream image is the deployment's own contract —
+      # ADR agentic-008). The tag is a literal, never the global imageTag:
+      # an upstream third-party image does not follow the GENIE.AI
+      # version axis.
+      image: { repository: searxng/searxng, tag: "2026.11.23-a7163d091", pullPolicy: "" }
+      # The upstream image's own user (searxng, uid 977) — the compose
+      # block runs the same image with no user override, only
+      # cap-drop/no-new-privileges, so the identity is the image's.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 977
+        runAsGroup: 977
+        allowPrivilegeEscalation: false
+        capabilities: { drop: ["ALL"] }
+      resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { cpu: "1", memory: 1Gi } }
+      # opea-style env override map — rows here win over the template's
+      # derived rows of the same name (SEARXNG_SECRET, the instance's
+      # secret key, has the compose block's static default here: the
+      # instance is internal-only and the limiter is off, so the key
+      # guards no user-facing surface).
+      env: {}
 
 # OPEA AI/ML tier. Disabled by default; enabling renders the six
 # OPEA services (chatqna, retriever, dataprep, reranker, embedding,

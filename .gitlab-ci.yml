@@ -5581,6 +5581,12 @@ chart:lint:
     # repo tree. The two must stay byte-identical or the two deployment
     # surfaces decide what a run may call differently.
     - cmp -s charts/genieai-assets/files/agent-tool-catalog.json configs/agent/tool-catalog.json || { echo "tool catalog drift between the chart copy and the compose copy - update both"; exit 1; }
+    # The searxng settings rides the same contract: the chart's searxng
+    # (the agent web-search sub-tier) serves the JSON API from the assets
+    # copy, the Compose service bind-mounts the repo tree's file. The two
+    # must stay byte-identical or the two deployment surfaces serve
+    # different engines to the same web_search adapter.
+    - cmp -s charts/genieai-assets/files/searxng-settings.yml configs/agent/searxng-settings.yml || { echo "searxng settings drift between the chart copy and the compose copy - update both"; exit 1; }
     # Same contract for the Keycloak theme tarball, content-compared:
     # regenerate to a temp file and hash the member listing + the
     # concatenated member contents. Byte-comparing the .tgz itself would
@@ -5638,6 +5644,7 @@ chart:lint:
       $(cat charts/ci/render-full-flags)
       --set agent.enabled=true
       $(cat charts/ci/render-agent-flags)
+      --set agent.webSearch.enabled=true
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       > /tmp/rendered-full.yaml
     # Production topology render. The GPU node host is the SAME in every

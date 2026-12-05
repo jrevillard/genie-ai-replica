@@ -996,6 +996,45 @@ expect_ok "the agent tier with its complete knob set renders" \
   $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
   $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
 
+# 34c. The web-search sub-tier (issue #2349) is the AGENT tier's: the
+#      adapter is fail-closed (the query passes the pii-service, only the
+#      redacted text reaches the meta-search), the catalog entry it needs
+#      rides the agent's tool-catalog ConfigMap, and the searxng/pii pair
+#      it dials are the agent template's own workloads. A sub-tier switched
+#      on without its parent renders a pii-service and a searxng an agent
+#      that does not exist would never call - the half-wired declaration
+#      the tier's own guards exist to prevent. The render refuses BY NAME.
+expect_fail "the web-search tier without the agent tier" \
+  "agent.webSearch.enabled is true but agent.enabled is not" \
+  $(valid_flags) --set agent.webSearch.enabled=true
+
+# 34d. The sub-tier ON renders the whole delivery TOGETHER (the issue's
+#      "never a half-wired declaration"): the searxng workload, the
+#      pii-service (the deployment gate widens to the union with the
+#      web-search flag - the chart mirror of the ansible
+#      PII_SERVICE_ENABLED derivation), the agent's egress rows and the
+#      catalog entry the loader honours only when the web source is
+#      declared.
+expect_render_contains "the web-search tier renders the searxng workload" \
+  "name: test-genieai-umbrella-searxng" \
+  $(valid_flags) --set agent.enabled=true --set agent.webSearch.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
+
+expect_render_contains "the web-search tier widens the pii-service gate" \
+  "name: test-genieai-umbrella-pii-service" \
+  $(valid_flags) --set agent.enabled=true --set agent.webSearch.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
+
+expect_render_contains "the web-search tier renders the agent's searxng endpoint row" \
+  "value: http://searxng:8080" \
+  $(valid_flags) --set agent.enabled=true --set agent.webSearch.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
+
+expect_render_contains "the web-search tier declares the catalog entry" \
+  '"name":"web_search"' \
+  $(valid_flags) --set agent.enabled=true --set agent.webSearch.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
+
 # 35. The Victoria extraArgs guards (genieai-common.victoriaExtraArgs,
 #     shared by the VLSingle / VMSingle / VTSingle templates): the range
 #     would stringify any scalar soup into a flag the binary does not

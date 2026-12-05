@@ -447,6 +447,13 @@
           "via": "secretKeyRef"
         }
       }
+    },
+    "searxng": {
+      "compose": "searxng",
+      "chart": "searxng",
+      "mayDiffer": {
+        "SEARXNG_SECRET": "the instance is INTERNAL-only (no gateway route, no published port) and the limiter is off, so the key guards no user-facing surface - a static default rather than a deployment secret is deliberate, and the chart carries the compose block's own default; the agent web-search sub-tier's flag (agent.webSearch.enabled) decides whether either surface runs it"
+      }
     }
   },
   "unpaired": {
@@ -483,7 +490,6 @@
     "victorialogs-init": "one-shot chown of the VictoriaLogs data volume to uid 65534 — the chart's log store is a vmoperator VMSingle custom resource whose storage the operator owns",
     "vllm-embedding": "the ROCm GPU-tier's fourth vLLM instance (pooling for the bge-large-en-v1.5 embedder on gfx1151, where the TEI image cannot run); Compose gates it behind the `rocm-models` profile, so it is absent from the NVIDIA render entirely. The chart deploys the OPEA tier's embedding model through values (paired as `tei`/`textgen`-style Deployments) and carries no ROCm pooling variant — deferred with the ROCm chart profile (docs/helm-k8s-rocm-handoff.md §Task-14 addendum)",
     "vllm-reranker": "the ROCm GPU-tier's vLLM reranker instance (serving bge-reranker-v2-m3 as a Cohere-shaped /v1/rerank on gfx1151, where the TEI image cannot run); Compose gates it behind the `rocm-models` profile, so it is absent from the NVIDIA render entirely. The chart's reranking model is the OPEA tier's TEI Deployment (paired as `tei_reranker`) and carries no ROCm pooling variant — deferred with the ROCm chart profile (docs/helm-k8s-rocm-handoff.md §Task-14 addendum)",
-    "searxng": "the chart does not install SearXNG — the agent's web-search meta-search backend is delivered on the Compose/ansible surface only, its adoption on k3s is operator-owned (AR-10), with the same flag semantics; the Compose service ships dark behind AGENT_WEB_SEARCH_ENABLED",
     "mock-scheduler": "the chart does not install the mock scheduler — it is the demo MCP upstream of the errand pipeline (ADR agentic-005 §5), delivered on the Compose surface only and dark behind AGENT_ENABLED exactly like the agent-service itself; the chart templates the agent tier (0.2.190) but no MCP upstream - the mock scheduler is a demo dependency, not part of the tier"
   }
 }

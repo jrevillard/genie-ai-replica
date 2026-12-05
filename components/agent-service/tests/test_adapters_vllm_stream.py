@@ -105,13 +105,15 @@ async def _collect(transport, on_delta):
 
 def test_content_deltas_flow_to_on_delta_and_turn_matches():
     transport = _FakeStreamTransport(
-        _sse([
-            _content_chunk("Hel"),
-            _content_chunk("lo wo"),
-            _content_chunk("rld", finish_reason="stop"),
-            _usage_chunk(7, 3),
-            "[DONE]",
-        ])
+        _sse(
+            [
+                _content_chunk("Hel"),
+                _content_chunk("lo wo"),
+                _content_chunk("rld", finish_reason="stop"),
+                _usage_chunk(7, 3),
+                "[DONE]",
+            ]
+        )
     )
     seen = []
 
@@ -131,12 +133,14 @@ def test_tool_call_stream_never_reaches_on_delta():
     into the turn and NEVER touch ``on_delta`` — a client that saw them
     would see the model's plumbing, not the answer."""
     transport = _FakeStreamTransport(
-        _sse([
-            _tool_chunk(name="list_slots", arguments='{"da'),
-            _tool_chunk(arguments='te": "2026-12-01"}', index=0),
-            _content_chunk(None, finish_reason="tool_calls"),
-            "[DONE]",
-        ])
+        _sse(
+            [
+                _tool_chunk(name="list_slots", arguments='{"da'),
+                _tool_chunk(arguments='te": "2026-12-01"}', index=0),
+                _content_chunk(None, finish_reason="tool_calls"),
+                "[DONE]",
+            ]
+        )
     )
     seen = []
 
@@ -153,12 +157,14 @@ def test_tool_call_stream_never_reaches_on_delta():
 
 def test_mixed_stream_text_flows_and_tools_assemble():
     transport = _FakeStreamTransport(
-        _sse([
-            _content_chunk("Let me check."),
-            _tool_chunk(name="search_knowledge", arguments='{"q": "rag"}', index=0),
-            _content_chunk(None, finish_reason="tool_calls"),
-            "[DONE]",
-        ])
+        _sse(
+            [
+                _content_chunk("Let me check."),
+                _tool_chunk(name="search_knowledge", arguments='{"q": "rag"}', index=0),
+                _content_chunk(None, finish_reason="tool_calls"),
+                "[DONE]",
+            ]
+        )
     )
     seen = []
 
@@ -174,11 +180,13 @@ def test_on_delta_abort_closes_the_stream_and_propagates():
     of ``complete`` (the turn is lost — the governance replaces the text on
     this path) and the stream context closes."""
     transport = _FakeStreamTransport(
-        _sse([
-            _content_chunk("first"),
-            _content_chunk("second"),
-            _content_chunk("third", finish_reason="stop"),
-        ])
+        _sse(
+            [
+                _content_chunk("first"),
+                _content_chunk("second"),
+                _content_chunk("third", finish_reason="stop"),
+            ]
+        )
     )
 
     import asyncio
@@ -239,9 +247,7 @@ def test_unarmed_port_takes_the_non_streaming_path():
 
     transport = _WholeTransport()
     client = VllmModelClient(_config(), transport=transport)
-    turn = asyncio.run(
-        client.complete([{"role": "user", "content": "q"}], (), max_output_tokens=100)
-    )
+    turn = asyncio.run(client.complete([{"role": "user", "content": "q"}], (), max_output_tokens=100))
     assert turn.content == "whole"
     assert transport.payloads[0]["stream"] is False
     assert "stream_options" not in transport.payloads[0]

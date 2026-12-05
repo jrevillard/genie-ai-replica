@@ -31,6 +31,7 @@ from agent.orchestrator import OrchestratorConfig
 from agent.registry import build_registry
 from agent.runtime import build_run_inputs
 from agent.sources import DocumentToolSource
+from agent.stream_sink import AnswerStreamSink
 from agent.verification import VerificationPipeline
 from capabilities.adapters.http import TransportError
 from capabilities.adapters.vllm import VllmModelConfig
@@ -280,6 +281,8 @@ class LoopRunner:
         instruction="the system prompt",
         execution_versions: dict | None = None,
         turns: tuple[dict, ...] = (),
+        on_delta=None,
+        stream_sink=None,
     ) -> None:
         self.loop = loop
         self.model = model
@@ -291,6 +294,8 @@ class LoopRunner:
         self._instruction = instruction
         self._execution_versions = execution_versions
         self._turns = turns
+        self._on_delta = on_delta
+        self._stream_sink = stream_sink
 
     async def run(self, question: str):
         """One governed run over the port's inputs."""
@@ -310,12 +315,14 @@ class LoopRunner:
             model_client=self.model,
             verifier=self.verifier,
             turns=self._turns,
+            on_delta=self._on_delta,
         )
         return await governed_run(
             self.loop,
             inputs,
             verifier=self.verifier,
             execution_versions=self._execution_versions,
+            stream_sink=self._stream_sink,
         )
 
 
@@ -331,6 +338,7 @@ def _governed_loop(
     metadata_source=None,
     concept_source=None,
     bearer=None,
+    stream=False,
 ):
     """The governed answer path over fakes — one home for the suites that
     drive the loop WITH the verification pipeline wired (the orchestrator's
@@ -373,6 +381,14 @@ def _governed_loop(
     )
     token = CancellationToken()
     emitter = EventEmitter(run_id="run-1", sink=collector.append)
+    # The streaming wiring mirrors the orchestrator's: an armed run builds
+    # the sink with the verifier's own gate consult and rides the builder
+    # (on_delta) and the governed run (stream_sink) with it.
+    stream_sink = (
+        AnswerStreamSink(emitter, gate=verifier.insufficiency_decision if verifier is not None else None)
+        if stream
+        else None
+    )
     runner = LoopRunner(
         runtime if runtime is not None else AgentLoop(),
         model=model,
@@ -383,6 +399,8 @@ def _governed_loop(
         verifier=verifier,
         instruction="the production prompt",
         execution_versions=execution_versions,
+        on_delta=stream_sink.on_delta if stream_sink is not None else None,
+        stream_sink=stream_sink,
     )
     return runner, collector, monitor, verifier
 
@@ -547,7 +565,7 @@ class ScriptedLoopModel:
         self._turns = list(turns)
         self.requests: list[dict] = []
 
-    async def complete(self, messages, tool_definitions, *, max_output_tokens, response_format=None):
+    async def complete(self, messages, tool_definitions, *, max_output_tokens, response_format=None, on_delta=None):
         self.requests.append(
             {
                 "messages": [dict(message) for message in messages],
@@ -609,7 +627,7 @@ class HangingLoopModel:
     def __init__(self, recorder: dict):
         self._recorder = recorder
 
-    async def complete(self, messages, tool_definitions, *, max_output_tokens, response_format=None):
+    async def complete(self, messages, tool_definitions, *, max_output_tokens, response_format=None, on_delta=None):
         await hang_until_cancelled(self._recorder)  # never returns
 
 
@@ -622,7 +640,7 @@ class SlowUnwindLoopModel:
     def __init__(self, recorder: dict):
         self._recorder = recorder
 
-    async def complete(self, messages, tool_definitions, *, max_output_tokens, response_format=None):
+    async def complete(self, messages, tool_definitions, *, max_output_tokens, response_format=None, on_delta=None):
         await slow_unwind_until_released(self._recorder)
 
 

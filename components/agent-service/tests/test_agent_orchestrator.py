@@ -175,6 +175,18 @@ def test_the_turns_bounds_default_when_absent():
     assert (config.turns_max_messages, config.turns_max_chars) == (8, 12000)
 
 
+def test_the_stream_switch_is_the_deployment_streaming_var_defaulting_on():
+    # The agentic delta stream rides the DEPLOYMENT's one streaming switch
+    # (STREAMING_TRANSLATION_ENABLED — the same var the BFF's translation
+    # relay reads), not a second agent-only knob: a deployment that turned
+    # streaming off must not have the agent path reintroduce it. Absent =
+    # on (the streaming IS the fixed behavior; "0" takes the whole-text
+    # seam back).
+    assert OrchestratorConfig.load(env=_full_env()).stream_deltas_enabled is True
+    assert OrchestratorConfig.load(env=_full_env(STREAMING_TRANSLATION_ENABLED="1")).stream_deltas_enabled is True
+    assert OrchestratorConfig.load(env=_full_env(STREAMING_TRANSLATION_ENABLED="0")).stream_deltas_enabled is False
+
+
 def test_the_pause_secret_is_a_tolerant_read_that_defaults_to_empty():
     """AGENT_PAUSE_SECRET is server configuration like the turns bounds,
     read tolerantly: the value is trimmed and carried verbatim; ABSENT
@@ -393,6 +405,53 @@ def test_a_completed_run_answers_the_usage_record_of_the_shared_counters(tmp_pat
     for event in events:
         assert event.run_id == record.run_id
         assert event.kind.value not in BFF_FRAME_NAMES
+
+
+def test_the_armed_run_streams_fragments_through_the_production_wiring(tmp_path):
+    """The production assembly (armed by default): the loop model's text
+    deltas reach the run's event stream as FRAGMENT content events — the
+    orchestrator built the sink and rode both seams (the builder's
+    on_delta and the governed run's stream_sink) with it. The judge's own
+    call is a raw-client call: its JSON verdict never fires a delta."""
+
+    class _StreamingScripted(ScriptedLoopModel):
+        async def complete(self, messages, tool_definitions, *, max_output_tokens, response_format=None, on_delta=None):
+            if not self._turns:
+                raise AssertionError("the scripted model ran out of turns")
+            turn = self._turns.pop(0)
+            if on_delta is not None and turn.content:
+                for i in range(0, len(turn.content), 5):
+                    on_delta(turn.content[i : i + 5])
+            return turn
+
+    turns = list(multihop_turns(judge_reply='{"verdict": "grounded"}'))
+    answer = turns[-2].content
+    orchestrator, _, _ = _orchestrator(_StreamingScripted(turns), fake_port(), tmp_path)
+    events: list[AgentEvent] = []
+
+    record = asyncio.run(orchestrator.run(_request(), sink=events.append))
+
+    assert record.outcome == OUTCOME_ANSWERED
+    texts = [event.payload["text"] for event in events if event.kind.value == "text_message_content"]
+    assert len(texts) > 1
+    assert "".join(texts) == answer
+    kinds = [event.kind.value for event in events]
+    assert kinds.count("text_message_started") == 1
+    assert kinds[kinds.index("verdict") - 1] == "text_message_finished"
+
+
+def test_the_stream_off_config_takes_the_whole_text_seam(tmp_path):
+    turns = list(multihop_turns(judge_reply='{"verdict": "grounded"}'))
+    answer = turns[-2].content
+    config = orchestrator_config(stream_deltas_enabled=False)
+    orchestrator, _, _ = _orchestrator(ScriptedLoopModel(turns), fake_port(), tmp_path, config=config)
+    events: list[AgentEvent] = []
+
+    record = asyncio.run(orchestrator.run(_request(), sink=events.append))
+
+    assert record.outcome == OUTCOME_ANSWERED
+    texts = [event.payload["text"] for event in events if event.kind.value == "text_message_content"]
+    assert texts == [answer]
 
 
 def test_an_insufficiency_through_the_governed_run_records_its_reason(tmp_path):

@@ -1,0 +1,67 @@
+# Copyright (C) 2026 International Telecommunication Union (ITU)
+# SPDX-License-Identifier: Apache-2.0
+"""The answer stream sink — the delta side-channel's delivery policy.
+
+The vLLM adapter streams a completion's text deltas through ``on_delta``
+while the run's loop executes; this module is where those deltas become
+wire events, and where the insufficiency gate's reach is decided. The
+contract:
+
+* an UNGATED sink streams every delta live — ``text_message_started``
+  once, then one ``text_message_content`` per delta. The BFF frame
+  writer is already delta-shaped (each content event maps to a ``chunk``
+  frame the client accumulates), so the client sees the answer
+  token-by-token like the legacy ChatQNA relay.
+* a GATED sink re-reads the gate on EVERY delta and HOLDS the deltas of
+  a run whose ledger state requires the insufficiency response: no event
+  fires, the model call completes normally (no abort — the budget, the
+  tool flow and the run's shape stay exactly today's), and governance
+  delivers the standard message on its own whole-text path. Zero
+  characters of the replaced draft ever reach the client.
+
+The re-read is per delta on purpose. The ledger is frozen across a text
+turn — no tool runs inside one — so within a turn the decision cannot
+flip; across turns it can (a retrieval lands, or a degradation fires),
+and the fresh read is what keeps a hold from outliving the evidence it
+was based on. The reads are pure counter checks — the per-delta cost is
+a dict lookup.
+
+The sink is a DELIVERY filter, not a turn tracker: it carries no
+per-turn state. ``started`` and ``delivered`` are the only lifecycle it
+owns — governance reads ``delivered`` after the run to suppress its own
+whole-text emission.
+"""
+
+from collections.abc import Callable
+
+from .events import EventEmitter, EventKind
+
+
+class AnswerStreamSink:
+    """The run's delta sink: stream what may be shown, hold what may not.
+
+    ``gate`` is the insufficiency decision callable (the verifier's
+    ``insufficiency_decision``) — ``None`` arms the ungated shape (a
+    probe-shaped run with no pipeline streams everything).
+    """
+
+    def __init__(self, emitter: EventEmitter, gate: Callable[[], dict] | None = None):
+        self._emitter = emitter
+        self._gate = gate
+        self.started = False
+        self.delivered = False
+
+    def on_delta(self, text: str) -> None:
+        """One text delta from the model call's side-channel.
+
+        Synchronous by contract (the adapter fires it inline in its
+        stream loop). A held delta returns silently — the caller's loop
+        continues, the call completes, the run stays today-shaped.
+        """
+        if self._gate is not None and self._gate().get("required"):
+            return
+        if not self.started:
+            self._emitter.emit(EventKind.TEXT_MESSAGE_STARTED, {"role": "assistant"})
+            self.started = True
+        self._emitter.emit(EventKind.TEXT_MESSAGE_CONTENT, {"text": text})
+        self.delivered = True

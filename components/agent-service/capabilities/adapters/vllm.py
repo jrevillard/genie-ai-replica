@@ -336,9 +336,13 @@ class VllmModelClient:
                 for delta in assembler.feed(chunk):
                     on_delta(delta)
         except TransportStreamStatusError as failure:
-            raise VllmTransientError(f"the generation endpoint answered {failure.status}: {failure.body[:200]}") from failure
+            raise VllmTransientError(
+                f"the generation endpoint answered {failure.status}: {failure.body[:200]}"
+            ) from failure
         except TimeoutError as failure:
-            raise VllmTransientError(f"the generation call failed: {type(failure).__name__}: {str(failure)[:200]}") from failure
+            raise VllmTransientError(
+                f"the generation call failed: {type(failure).__name__}: {str(failure)[:200]}"
+            ) from failure
         # Anything else travels raw: the caller's on_delta exceptions
         # (the sink's abort) are governance, and the transport's untyped
         # failures carry the upstream error body by contract.

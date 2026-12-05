@@ -97,15 +97,17 @@ class HttpxTransport:
         sink).
         """
         try:
-            async with httpx.AsyncClient(timeout=timeout_s, verify=self._verify) as client:
-                async with client.stream("POST", url, headers=headers, json=payload) as response:
-                    if response.status_code >= 400:
-                        body = (await response.aread()).decode(errors="replace")
-                        raise TransportStreamStatusError(response.status_code, body)
-                    async for line in response.aiter_lines():
-                        if line.startswith("data:"):
-                            data = line[len("data:"):].strip()
-                            if data:
-                                yield data
+            async with (
+                httpx.AsyncClient(timeout=timeout_s, verify=self._verify) as client,
+                client.stream("POST", url, headers=headers, json=payload) as response,
+            ):
+                if response.status_code >= 400:
+                    body = (await response.aread()).decode(errors="replace")
+                    raise TransportStreamStatusError(response.status_code, body)
+                async for line in response.aiter_lines():
+                    if line.startswith("data:"):
+                        data = line[len("data:") :].strip()
+                        if data:
+                            yield data
         except httpx.TimeoutException as failure:
             self._raise_transport_failure(failure)

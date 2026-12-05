@@ -89,6 +89,7 @@ from .runtime import (
     build_run_inputs,
 )
 from .sources import ToolSourceContext
+from .stream_sink import AnswerStreamSink
 from .verification import (
     IMPLEMENTED_POLICIES,
     JUDGE_TIMEOUT_KNOB,
@@ -196,6 +197,7 @@ class OrchestratorConfig:
     memory_block_max_bytes: int = 4096
     memory_item_max_bytes: int = 1024
     memory_timeout_ms: int = 2000
+    stream_deltas_enabled: bool = True
 
     def memory_budget(self) -> OperationBudget:
         """The memory leg's budget: the memory timeout over the same
@@ -252,6 +254,14 @@ class OrchestratorConfig:
         memory_block_max_bytes = tolerant_positive_int(source, "AGENT_MEMORY_BLOCK_MAX_BYTES", 4096)
         memory_item_max_bytes = tolerant_positive_int(source, "AGENT_MEMORY_ITEM_MAX_BYTES", 1024)
         memory_timeout_ms = tolerant_positive_int(source, "AGENT_MEMORY_TIMEOUT_MS", 2000)
+        # The delta stream rides the DEPLOYMENT's one streaming switch —
+        # STREAMING_TRANSLATION_ENABLED, the same var the BFF's translation
+        # relay reads (the repository's 0/1 flag convention, default "1").
+        # Read tolerantly like the turns bounds: absent or malformed = the
+        # shipped default (streaming IS the fixed behavior); an explicit
+        # "0"/"false" takes the whole-text seam back.
+        stream_raw = str(source.get("STREAMING_TRANSLATION_ENABLED", "")).strip().lower()
+        stream_deltas_enabled = stream_raw not in ("0", "false")
         return cls(
             max_steps=max_steps,
             max_model_calls=max_model_calls,
@@ -273,6 +283,7 @@ class OrchestratorConfig:
             memory_block_max_bytes=memory_block_max_bytes,
             memory_item_max_bytes=memory_item_max_bytes,
             memory_timeout_ms=memory_timeout_ms,
+            stream_deltas_enabled=stream_deltas_enabled,
         )
 
     def budget_for(self, deadline_ms: int) -> RunBudget:
@@ -884,6 +895,18 @@ class RequestOrchestrator:
             # every request (the BFF's trim is an optimization only): the
             # deployment's bounds, not the request's shape, decide what the
             # run carries.
+            # The delta stream (the deployment's STREAMING_TRANSLATION_ENABLED
+            # switch): armed runs build the sink with the verifier's own gate
+            # consult and ride BOTH seams with it — the builder (on_delta,
+            # the bounded client forwards it on every loop model call) and
+            # the governed run (stream_sink, the whole-text suppression).
+            # The pipeline executors and the judge hold the RAW client, so a
+            # pipeline's JSON shapes never reach the chat as deltas.
+            stream_sink = None
+            if self._config.stream_deltas_enabled:
+                stream_sink = AnswerStreamSink(
+                    emitter, gate=verifier.insufficiency_decision if verifier is not None else None
+                )
             inputs = build_run_inputs(
                 question=request.question,
                 instruction=self._config.system_prompt,
@@ -899,6 +922,7 @@ class RequestOrchestrator:
                     max_chars=self._config.turns_max_chars,
                 ),
                 memory_block=memory_block,
+                on_delta=stream_sink.on_delta if stream_sink is not None else None,
             )
             # A resolved plan REPLACES the loop runtime: the pipeline is
             # the runtime the envelope drives (the port face — the
@@ -926,7 +950,7 @@ class RequestOrchestrator:
             # emits no event of its own (the loop runtime; the pipeline runner
             # emits the step pair per ADR agentic-006).
             result: RunResult = await governed_run(
-                runtime, inputs, verifier=verifier, execution_versions=execution_versions
+                runtime, inputs, verifier=verifier, execution_versions=execution_versions, stream_sink=stream_sink
             )
         except asyncio.CancelledError:
             logger.warning(

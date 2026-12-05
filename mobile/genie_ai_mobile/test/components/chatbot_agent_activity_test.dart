@@ -746,11 +746,13 @@ void main() {
   );
 
   testWidgets(
-    'the save carries the query-translation status the done frame reported',
+    'the save carries the answer-side status the done frame reported under its lane-explicit key',
     (tester) async {
       // The V05 status rides the DONE frame: the metadata frame is written
       // before the translation settles (the sources must reach the client
-      // with the answer), so the terminal frame is the live carrier.
+      // with the answer). It is the AGENTIC lane's ANSWER-side fact and
+      // saves under the backend's persisted key — never beside the legacy
+      // lane's query-side `query_translation_status`.
       final metadata = await savedMetadataOf(tester, [
         {'type': 'chunk', 'content': 'Answer'},
         {
@@ -767,7 +769,32 @@ void main() {
         },
       ]);
 
-      expect(metadata['query_translation_status'], 'fallback_timeout');
+      expect(metadata['answer_translation_status'], 'fallback_timeout');
+      expect(metadata.containsKey('query_translation_status'), isFalse);
+    },
+  );
+
+  testWidgets(
+    'the save keeps the metadata event query-side status under the legacy key',
+    (tester) async {
+      // The legacy lane's QUERY-side fact rides the metadata event and
+      // saves under `query_translation_status`; the legacy done frame
+      // never carries a status, so the answer-side key stays absent.
+      final metadata = await savedMetadataOf(tester, [
+        {'type': 'chunk', 'content': 'Answer'},
+        {
+          'type': 'metadata',
+          'source_documents': <dynamic>[],
+          'confidence_score': 0.9,
+          'grounding_status': 'grounded',
+          'is_grounded': true,
+          'query_translation_status': 'translated',
+        },
+        {'type': 'done', 'queryId': 'q-legacy-status'},
+      ]);
+
+      expect(metadata['query_translation_status'], 'translated');
+      expect(metadata.containsKey('answer_translation_status'), isFalse);
     },
   );
 

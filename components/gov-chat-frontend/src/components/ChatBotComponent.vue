@@ -2442,6 +2442,14 @@ export default {
         // translated.
         metadata.translation_status = 'ok';
       }
+      // The agentic lane's ANSWER-side V05 status under the backend's
+      // persisted key (presence-keyed — the key is there only when the
+      // done frame carried one). `query_translation_status` stays the
+      // legacy lane's query-side fact on the metadata frame itself; the
+      // two lanes never share a doc.
+      if (message.answerTranslationStatus) {
+        metadata.answer_translation_status = message.answerTranslationStatus;
+      }
       return metadata;
     },
 

@@ -358,7 +358,7 @@ workflow:
     # pushes pre-promote candidates). GENIE_AI_IMAGE_TAG matches the candidate tag.
     GENIE_AI_REGISTRY: "$CI_REGISTRY_IMAGE/tmp"  # e2e pulls candidates from tmp/ namespace
   allow_failure: false
-  tags: [docker]
+  # tags: retired 2026-12-04 (gitlab.com) — untagged: self-hosted (run_untagged) + SaaS both eligible
   timeout: 30m
   retry:
     max: 2
@@ -527,7 +527,7 @@ workflow:
   # same Node 22 line as .node_base (#1417) — Node 20 is EOL.
   image: node:22-bookworm-slim
   allow_failure: false
-  tags: [docker]
+  # tags: retired 2026-12-04 (gitlab.com) — untagged: self-hosted (run_untagged) + SaaS both eligible
   timeout: 30m
   retry:
     max: 2
@@ -1551,7 +1551,7 @@ container_scanning:
 .build_template: &build_template
   stage: build
   image: docker:28
-  tags: [docker]
+  # tags: retired 2026-12-04 (gitlab.com) — untagged: self-hosted (run_untagged) + SaaS both eligible
   interruptible: true
   # Builds consume only the checkout (docker buildx) — no upstream artifacts.
   # Without this, GitLab's default makes every build job download ALL
@@ -1778,7 +1778,7 @@ container_scanning:
 .promote_template: &promote_template
   stage: promote
   image: docker:28
-  tags: [docker]
+  # tags: retired 2026-12-04 (gitlab.com) — untagged: self-hosted (run_untagged) + SaaS both eligible
   before_script:
     - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
   script:
@@ -1895,7 +1895,7 @@ container_scanning:
 .contract_template: &contract_template
   stage: contract-in-image
   image: docker:28
-  tags: [docker]
+  # tags: retired 2026-12-04 (gitlab.com) — untagged: self-hosted (run_untagged) + SaaS both eligible
   interruptible: true
   before_script:
     - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
@@ -2166,7 +2166,7 @@ contract:chatqna-server:
 contract:unit:
   stage: contract-in-image
   image: python:3.11-slim
-  tags: [docker]
+  # tags: retired 2026-12-04 (gitlab.com) — untagged: self-hosted (run_untagged) + SaaS both eligible
   interruptible: true
   before_script:
     - pip install --no-cache-dir pytest pytest-asyncio
@@ -3550,7 +3550,7 @@ build:dataprep-arango:
 smoke:dataprep-arango:
   stage: scan
   image: docker:28
-  tags: [docker]
+  # tags: retired 2026-12-04 (gitlab.com) — untagged: self-hosted (run_untagged) + SaaS both eligible
   interruptible: true
   needs:
     - job: build:dataprep-arango
@@ -5884,7 +5884,7 @@ chart:lint:
 chart:contract:
   image: docker:28
   stage: test
-  tags: [docker]
+  # tags: retired 2026-12-04 (gitlab.com) — untagged: self-hosted (run_untagged) + SaaS both eligible
   # No dind sidecar: the [docker] runner exposes its daemon via the socket
   # (the pattern the promote:* jobs use — and the docker:28 client is the
   # one proven to reach it; an alpine docker-cli in another image did not).
@@ -6208,7 +6208,7 @@ chart:parity:
 chart:crd-validate:
   image: docker:28-dind
   stage: test
-  tags: [docker]
+  # tags: retired 2026-12-04 (gitlab.com) — untagged: self-hosted (run_untagged) + SaaS both eligible
   resource_group: chart-dind
   allow_failure: false
   variables:
@@ -6331,7 +6331,7 @@ chart:crd-validate:
 chart:install:
   image: docker:28-dind
   stage: test
-  tags: [docker]
+  # tags: retired 2026-12-04 (gitlab.com) — untagged: self-hosted (run_untagged) + SaaS both eligible
   # Own group, not chart-dind: this is a MANUAL 30-minute install. In the
   # shared group one click parks the two per-push kind gates for its
   # whole duration. Its kind cluster is also named differently
@@ -7292,7 +7292,7 @@ scheduled:e2e-web:
 .cleanup_base:
   image: docker:24
   stage: .post
-  tags: [docker]
+  # tags: retired 2026-12-04 (gitlab.com) — untagged: self-hosted (run_untagged) + SaaS both eligible
   script:
     - docker compose -p "ci-${CI_PIPELINE_ID}" down -v --remove-orphans 2>/dev/null || true
 

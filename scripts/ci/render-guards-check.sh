@@ -181,6 +181,39 @@ expect_render_contains() {
   echo "PASS: ${label} — rendered output carries the assertion"
 }
 
+# expect_render_contains_all <label> <needle> [more-needles...] -- [flags...]
+#   The render-global sibling of expect_doc_contains_all: ONE render,
+#   every needle checked against the whole output (the needles must be
+#   unique across the render — they name one document's fact each). One
+#   helm template instead of one per needle: the flags are shared, only
+#   the assertions differ.
+expect_render_contains_all() {
+  local label="$1"; shift
+  local needles=()
+  while [ "${1:-}" != "--" ]; do needles+=("$1"); shift; done
+  shift
+  local misses=0 needle count
+  render_capture "$@"
+  if [ "${GUARD_RC}" -ne 0 ]; then
+    echo "FAIL: ${label} — the render FAILED:"
+    printf '%s\n' "${GUARD_OUTPUT}" | head -6
+    fails=$((fails + 1))
+    return
+  fi
+  for needle in "${needles[@]}"; do
+    count="$(printf '%s' "${GUARD_OUTPUT}" | grep -cF -- "${needle}")" || true
+    if [ "${count:-0}" -lt 1 ]; then
+      echo "FAIL: ${label} — the render does not contain: ${needle}"
+      misses=1
+    fi
+  done
+  if [ "${misses}" -eq 1 ]; then
+    fails=$((fails + 1))
+    return
+  fi
+  echo "PASS: ${label} — rendered output carries every assertion"
+}
+
 # expect_route_match <label> <path-value> [flags...]
 #   The backend's HTTPRoute rule must carry an EXACT match on <path-value>.
 #
@@ -981,16 +1014,7 @@ expect_fail "the agent tier without its mandatory knobs" \
 expect_fail "the agent tier with ten of its mandatory knobs names only the missing one" \
   "mandatory agent knobs are not set (agent.server.env): AGENT_AUTHORIZED_GRAPHS." \
   $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
-  --set agent.server.env.AGENT_RUN_MAX_STEPS=48 \
-  --set agent.server.env.AGENT_RUN_MAX_MODEL_CALLS=64 \
-  --set agent.server.env.AGENT_RUN_MAX_TOOL_CALLS=32 \
-  --set agent.server.env.AGENT_RUN_MAX_TOTAL_TOKENS=30000 \
-  --set agent.server.env.AGENT_RUN_MAX_EVIDENCE_BYTES=1048576 \
-  --set agent.server.env.AGENT_RUN_MAX_WALL_CLOCK_SECONDS=120 \
-  --set agent.server.env.AGENT_TOOL_TIMEOUT_MS=30000 \
-  --set agent.server.env.AGENT_TOOL_MAX_RESULTS=8 \
-  --set agent.server.env.AGENT_TOOL_MAX_RESULT_BYTES=65536 \
-  --set agent.server.env.AGENT_VERDICT_JUDGE_TIMEOUT_MS=45000
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v AGENT_AUTHORIZED_GRAPHS)
 
 expect_ok "the agent tier with its complete knob set renders" \
   $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
@@ -1014,24 +1038,14 @@ expect_fail "the web-search tier without the agent tier" \
 #      web-search flag - the chart mirror of the ansible
 #      PII_SERVICE_ENABLED derivation), the agent's egress rows and the
 #      catalog entry the loader honours only when the web source is
-#      declared.
-expect_render_contains "the web-search tier renders the UNPREFIXED upstream searxng image" \
+#      declared. ONE render carries all four assertions (the flags are
+#      shared, only the needles differ).
+expect_render_contains_all "the web-search tier renders the whole delivery" \
   'image: "searxng/searxng:' \
-  $(valid_flags) --set agent.enabled=true --set agent.webSearch.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
-  $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
-
-expect_render_contains "the web-search tier widens the pii-service gate" \
   "name: test-genieai-umbrella-pii-service" \
-  $(valid_flags) --set agent.enabled=true --set agent.webSearch.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
-  $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
-
-expect_render_contains "the web-search tier renders the agent's searxng endpoint row" \
   "value: http://searxng:8080" \
-  $(valid_flags) --set agent.enabled=true --set agent.webSearch.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
-  $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
-
-expect_render_contains "the web-search tier declares the catalog entry" \
   '"name":"web_search"' \
+  -- \
   $(valid_flags) --set agent.enabled=true --set agent.webSearch.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
   $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
 

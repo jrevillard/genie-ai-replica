@@ -6200,9 +6200,10 @@ chart:parity:
     # design: the budget is the deployment's own choice.
     # The web-search sub-tier (#2349) moved it 393 → 391: the parity
     # render enables agent.webSearch so the searxng pair is JUDGED
-    # (SEARXNG_SECRET compares equal, +1) and the agent's three
-    # web-search rows left the set for mayDiffer (the sub-tier's switch
-    # decides them, −3).
+    # instead of silently unrendered, and the agent's three web-search
+    # rows plus searxng's SEARXNG_SECRET are filed mayDiffer — rows the
+    # sub-tier's switch decides. 391 is the measured compared count
+    # (the floor equals the count, the convention above).
     - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=391
   rules:
     # The gate verifies its `notRead` claims against the APPLICATION

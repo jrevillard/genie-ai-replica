@@ -151,6 +151,7 @@
   guards no user-facing surface) with the operator's agent.webSearch.
   server.env rows winning last. */ -}}
 {{- $wsPort := 8080 -}}
+{{- $wsImage := $wsServer.image | default dict -}}
 {{- $wsEnv := list (dict "name" "SEARXNG_SECRET" "value" "genie-ai-internal-searxng") -}}
 {{- $wsExistingRows := include "genieai-umbrella.envMapRows" ($wsServer.env | default dict) | fromJsonArray -}}
 {{- /* The operator's surface is `agent.webSearch.server.*` and ONLY
@@ -568,8 +569,8 @@ spec:
           type: RuntimeDefault
       containers:
         - name: searxng
-          image: "{{ ($wsServer.image | default dict).repository | default "searxng/searxng" }}:{{ ($wsServer.image | default dict).tag | default "2026.11.23-a7163d091" }}"
-          imagePullPolicy: {{ include "genieai-umbrella.imagePullPolicy" (dict "tag" (($wsServer.image | default dict).tag | default "2026.11.23-a7163d091") "pullPolicy" (($wsServer.image | default dict).pullPolicy | default (.Values.global | default dict).imagePullPolicy)) }}
+          image: "{{ $wsImage.repository | default "searxng/searxng" }}:{{ $wsImage.tag | default "2026.11.23-a7163d091" }}"
+          imagePullPolicy: {{ include "genieai-umbrella.imagePullPolicy" (dict "tag" ($wsImage.tag | default "2026.11.23-a7163d091") "pullPolicy" ($wsImage.pullPolicy | default (.Values.global | default dict).imagePullPolicy)) }}
           ports:
             - name: http
               containerPort: {{ $wsPort }}

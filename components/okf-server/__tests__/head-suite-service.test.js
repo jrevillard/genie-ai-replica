@@ -276,6 +276,197 @@ describe('generateSuite', () => {
   });
 });
 
+// ---------- #2336 WI-5: the unanswerability gate (carrier-aware out_set) ----------
+describe('#2336 WI-5 — the unanswerability gate (carrier-aware out_set)', () => {
+  // The aspirational-claim fixture: the repository under test ADVERTISES a
+  // subject class ('commentary') its content does not carry, and the
+  // carrier holds NO repository of that class. Rows minted for that class
+  // are unanswerable by construction — they pollute the pass bar. The
+  // generation LLM labels each positive's subject_class and reports the
+  // classes the under-test's own content actually covers (carried_classes)
+  // — the claim/carry distinction the gate needs. The gate fires ONLY on a
+  // bound context (context-aware generation); migration is code, never
+  // discarded rows. Synthetic fixtures throughout (the family rule).
+  const BINDING = {
+    context: { id: 'ctx-1', name: 'Ctx', version: 1, hash: 'h' },
+    repos: [{ repo_id: 'me' }, { repo_id: 'sib-x' }],
+    out_set: []
+  };
+  function mockSiblings(rows) {
+    __mockDb.query.mockImplementation(async (aql) => {
+      if (aql.includes('r.head != null')) return { all: async () => rows };
+      return { all: async () => [] };
+    });
+  }
+  // the generation fixture every gate test rides: carried_classes +
+  // labeled positives, nothing else minted
+  function mockGeneration(positive, carried = ['primary-texts']) {
+    frontmatterService.vllmChatCompletions.mockResolvedValue(
+      llmResponse({ carried_classes: carried, positive, negative: [], keywords: [] })
+    );
+  }
+
+  it('moves aspirational-class positives to payload.out_set on a bare carrier', async () => {
+    // the carrier's only sibling carries 'kenya-services' — NOT commentary
+    mockSiblings([
+      { repo_id: 'sib-x', name: 'Kenya Services', text: 'Kenya gov services', topics: ['kenya-services'] }
+    ]);
+    mockGeneration(
+      [
+        { query: 'a primary text analysis query', subject_class: 'primary-texts', reason: 'carried' },
+        { query: 'a commentary query on the primary corpus', subject_class: 'commentary', reason: 'claimed' },
+        { query: 'second commentary angle', subject_class: 'commentary', reason: 'claimed' }
+      ],
+      ['primary-texts']
+    );
+    const suite = await svc.generateSuite('me', { n_positive: 3 }, { binding: BINDING });
+    expect(suite.payload.positive).toHaveLength(1);
+    expect(suite.payload.positive[0].query).toBe('a primary text analysis query');
+    expect(suite.payload.out_set).toHaveLength(2);
+    expect(suite.payload.out_set[0]).toMatchObject({
+      query: 'a commentary query on the primary corpus',
+      kind: 'negative',
+      cls: 'out_set',
+      subject_class: 'commentary',
+      source: 'llm',
+      intended_carrier: 'in'
+    });
+    // the boundary rows never join the SCORED negatives — the run does not
+    // score them (the pass bar stays honest; the boundary runtime owns them)
+    expect(suite.payload.negative.some((q) => q.cls === 'out_set')).toBe(false);
+  });
+
+  it('control: a carrier repo carrying X keeps X-candidates as positives', async () => {
+    mockSiblings([{ repo_id: 'sib-x', name: 'Commentary House', text: 'commentary corpus', topics: ['commentary'] }]);
+    mockGeneration(
+      [
+        { query: 'a primary text analysis query', subject_class: 'primary-texts', reason: 'carried' },
+        {
+          query: 'a commentary query on the primary corpus',
+          subject_class: 'commentary',
+          reason: 'sibling carries it'
+        }
+      ],
+      ['primary-texts']
+    );
+    const suite = await svc.generateSuite('me', { n_positive: 2 }, { binding: BINDING });
+    expect(suite.payload.positive).toHaveLength(2);
+    expect(suite.payload.out_set).toHaveLength(0);
+  });
+
+  it('unlabeled positives stay positives — the gate moves only rows it can classify', async () => {
+    mockSiblings([]);
+    mockGeneration(
+      [
+        { query: 'an unlabeled query', reason: 'no subject_class label' },
+        { query: 'another unlabeled query', reason: 'no label' }
+      ],
+      ['primary-texts']
+    );
+    const suite = await svc.generateSuite('me', { n_positive: 2 }, { binding: BINDING });
+    expect(suite.payload.positive).toHaveLength(2);
+    expect(suite.payload.out_set).toHaveLength(0);
+  });
+
+  it('without a binding the gate never fires (deployment suites unchanged)', async () => {
+    mockSiblings([]);
+    mockGeneration(
+      [{ query: 'an aspirational query', subject_class: 'commentary', reason: 'claimed' }],
+      ['primary-texts']
+    );
+    const suite = await svc.generateSuite('me', { n_positive: 1 }, {});
+    expect(suite.payload.positive).toHaveLength(1);
+    expect(suite.payload.out_set).toBeUndefined();
+    // and the prompt carried NO carrier map (the gate's vocabulary absent)
+    const prompt = frontmatterService.vllmChatCompletions.mock.calls[0][0][0].content;
+    expect(prompt).not.toContain('CARRIER TOPIC MAP');
+  });
+
+  it('the prompt presents the carrier topic map + the claim/carry vocabulary (binding)', async () => {
+    mockSiblings([
+      { repo_id: 'sib-x', name: 'Kenya Services', text: 'Kenya gov services', topics: ['kenya-services'] }
+    ]);
+    frontmatterService.vllmChatCompletions.mockResolvedValue(llmResponse({ positive: [], negative: [], keywords: [] }));
+    await svc.generateSuite('me', { n_positive: 1 }, { binding: BINDING });
+    const prompt = frontmatterService.vllmChatCompletions.mock.calls[0][0][0].content;
+    expect(prompt).toContain('CARRIER TOPIC MAP');
+    expect(prompt).toContain('kenya-services');
+    expect(prompt).toContain('subject_class');
+    expect(prompt).toContain('carried_classes');
+  });
+
+  it('the gate engages on a sibling-less bound carrier (carried_classes alone carries the map)', async () => {
+    mockSiblings([]);
+    mockGeneration(
+      [
+        { query: 'a primary text analysis query', subject_class: 'primary-texts', reason: 'carried' },
+        { query: 'an aspirational commentary query', subject_class: 'commentary', reason: 'claimed' }
+      ],
+      ['primary-texts']
+    );
+    const suite = await svc.generateSuite('me', { n_positive: 2 }, { binding: BINDING });
+    expect(suite.payload.positive).toHaveLength(1);
+    expect(suite.payload.out_set).toHaveLength(1);
+    expect(suite.payload.out_set[0].subject_class).toBe('commentary');
+  });
+
+  it('class-tag variants canonicalize — a carried class spelled with spaces stays', async () => {
+    mockSiblings([]);
+    mockGeneration(
+      [{ query: 'a primary text analysis query', subject_class: 'primary-texts', reason: 'carried' }],
+      ['primary texts']
+    );
+    const suite = await svc.generateSuite('me', { n_positive: 1 }, { binding: BINDING });
+    expect(suite.payload.positive).toHaveLength(1);
+    expect(suite.payload.out_set).toHaveLength(0);
+  });
+
+  it('a __proto__ subject_class is counted in the migration log (null-prototype map)', async () => {
+    mockSiblings([]);
+    mockGeneration(
+      [{ query: 'a weird labeled query', subject_class: '__proto__', reason: 'odd label' }],
+      ['primary-texts']
+    );
+    const suite = await svc.generateSuite('me', { n_positive: 1 }, { binding: BINDING });
+    expect(suite.payload.out_set).toHaveLength(1);
+    const { logger } = require('../../shared-lib/logger');
+    const call = logger.info.mock.calls.find((c) => c[0] === 'head-suite.generate.out_set');
+    expect(call).toBeTruthy();
+    const arg = call[1];
+    expect(arg.migrated).toBe(1);
+    expect(Object.getPrototypeOf(arg.classes)).toBeNull();
+    expect(arg.classes['__proto__']).toBe(1);
+  });
+
+  it('the gate classifies only the scored ask — overshoot rows never promised', async () => {
+    mockSiblings([]);
+    mockGeneration(
+      [
+        { query: 'carried one', subject_class: 'primary-texts', reason: 'carried' },
+        { query: 'carried two', subject_class: 'primary-texts', reason: 'carried' },
+        { query: 'overshoot aspirational', subject_class: 'commentary', reason: 'over the ask' }
+      ],
+      ['primary-texts']
+    );
+    const suite = await svc.generateSuite('me', { n_positive: 2 }, { binding: BINDING });
+    expect(suite.payload.positive).toHaveLength(2);
+    expect(suite.payload.out_set).toHaveLength(0);
+  });
+
+  it('the persisted subject_class caps the label length', async () => {
+    mockSiblings([]);
+    const longLabel = 'x'.repeat(120);
+    mockGeneration(
+      [{ query: 'a long-labeled query', subject_class: longLabel, reason: 'runaway label' }],
+      ['primary-texts']
+    );
+    const suite = await svc.generateSuite('me', { n_positive: 1 }, { binding: BINDING });
+    expect(suite.payload.out_set).toHaveLength(1);
+    expect(suite.payload.out_set[0].subject_class.length).toBeLessThanOrEqual(80);
+    expect(suite.payload.out_set[0].subject_class).not.toBe(longLabel);
+  });
+});
+
 // ---------- Story 1-8c: the near-miss class ("similar but wrong") ----------
 
 describe('near-miss negative class (Story 1-8c)', () => {

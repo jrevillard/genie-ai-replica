@@ -381,8 +381,8 @@ def _governed_loop(
     emitter = EventEmitter(run_id="run-1", sink=collector.append)
     # The streaming wiring mirrors the orchestrator's: an armed run builds
     # the sink through the ONE factory (the gate-selection rule lives
-    # there) and rides the builder (on_delta) and the governed run
-    # (stream_sink) with it.
+    # there) and rides both seams with it (the builder's stream_sink and
+    # the governed run's).
     stream_sink = answer_stream_sink(emitter, verifier) if stream else None
     runner = LoopRunner(
         runtime if runtime is not None else AgentLoop(),

@@ -26,10 +26,11 @@ and the fresh read is what keeps a hold from outliving the evidence it
 was based on. The reads are pure counter checks — the per-delta cost is
 a dict lookup.
 
-The sink is a DELIVERY filter, not a turn tracker: it carries no
-per-turn state. ``started`` and ``delivered`` are the only lifecycle it
-owns — governance reads ``delivered`` after the run to suppress its own
-whole-text emission.
+The sink's lifecycle: ``started`` (the wire's started event fired once)
+and ``turn_streamed`` (the CURRENT model call's streamed text — the
+bounded client opens every call with ``begin_turn``, and governance's
+suppression compares per turn, never run-lifetime; the class docstring
+owns that rationale).
 """
 
 from collections.abc import Callable
@@ -53,15 +54,13 @@ class AnswerStreamSink:
     text, and an earlier turn may have streamed a preamble beside its
     tool calls — comparing a run-wide join would re-emit the whole final
     answer on top of its own fragments. The bounded client calls
-    ``begin_turn`` before every model call; what the client saw of the
-    run stays available as ``streamed`` for the record.
+    ``begin_turn`` before every model call.
     """
 
     def __init__(self, emitter: EventEmitter, gate: Callable[[], dict] | None = None):
         self._emitter = emitter
         self._gate = gate
         self.started = False
-        self._parts: list[str] = []
         self._turn_parts: list[str] = []
 
     def begin_turn(self) -> None:
@@ -70,11 +69,6 @@ class AnswerStreamSink:
         starts empty. (A turn that streams nothing leaves it empty —
         a held turn compares unequal, exactly as intended.)"""
         self._turn_parts = []
-
-    @property
-    def streamed(self) -> str:
-        """The text the client received on this sink, joined."""
-        return "".join(self._parts)
 
     @property
     def turn_streamed(self) -> str:
@@ -93,7 +87,6 @@ class AnswerStreamSink:
         if not self.started:
             self._emitter.emit(EventKind.TEXT_MESSAGE_STARTED, {"role": "assistant"})
             self.started = True
-        self._parts.append(text)
         self._turn_parts.append(text)
         self._emitter.emit(EventKind.TEXT_MESSAGE_CONTENT, {"text": text})
 

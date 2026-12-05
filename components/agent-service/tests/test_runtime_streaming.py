@@ -60,12 +60,9 @@ def test_the_bounded_client_signals_the_turn_and_forwards_the_sink():
     assert inner.calls[0]["on_delta"] == sink.on_delta
 
 
-def test_build_run_inputs_carries_on_delta_into_the_bounded_client():
-    """The assembly's one wiring: the sink's callable rides the builder,
-    so a hand-assembled inputs cannot forget the bound OR the stream."""
-
-    async def _delta(text):
-        pass
+def test_build_run_inputs_carries_the_stream_sink_into_the_bounded_client():
+    """The assembly's one wiring: the sink rides the builder, so a
+    hand-assembled inputs cannot forget the bound OR the stream."""
 
     captured: dict = {}
 

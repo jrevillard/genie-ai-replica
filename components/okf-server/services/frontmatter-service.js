@@ -1271,6 +1271,29 @@ function averageVectors(vectors, weight) {
   return acc;
 }
 
+// The pure combine step of buildVectorizedHead: per-field centroids -> the
+// weighted head vector (or null when no field carries a vector, or every
+// present weight is zero). The removal guard's simulation consumes the
+// SAME function, so a change to how production combines fields cannot
+// desynchronize the simulation (#2333 review round).
+function combinePerFieldVectors(perField) {
+  const present = ['topic', 'entity', 'keyword', 'summary', 'scope']
+    .map((f) => ({ f, v: perField[f] }))
+    .filter((x) => Array.isArray(x.v));
+  if (!present.length) return null;
+  const dim = present[0].v.length;
+  const acc = new Array(dim).fill(0);
+  let totalW = 0;
+  for (const { f, v } of present) {
+    const w = FIELD_RANGES[f].default_weight;
+    for (let i = 0; i < dim; i += 1) acc[i] += v[i] * w;
+    totalW += w;
+  }
+  if (totalW === 0) return null;
+  for (let i = 0; i < dim; i += 1) acc[i] /= totalW;
+  return acc;
+}
+
 // ---------- Story 1.7 — frontmatter on the repo doc ----------
 
 // Write the per-repo frontmatter to `okf_repositories.frontmatter`
@@ -1370,25 +1393,16 @@ async function buildVectorizedHead(repoId, frontmatter, opts = {}) {
     //    with each field's weight. Empty result → no head (the
     //    publish gate already requires topic>=3 + forbidden>=1 so
     //    this case is unreachable in practice, but we guard).
-    const present = ['topic', 'entity', 'keyword', 'summary', 'scope']
-      .map((f) => ({ f, v: perField[f] }))
-      .filter((x) => Array.isArray(x.v));
-    if (!present.length) {
+    if (!['topic', 'entity', 'keyword', 'summary', 'scope'].some((f) => Array.isArray(perField[f]))) {
       throw new FrontmatterError('VALIDATION', 'no per-field vectors after embedding — cannot build head', 400);
     }
-    const dim = present[0].v.length;
-    const acc = new Array(dim).fill(0);
-    let totalW = 0;
-    for (const { f, v } of present) {
-      const w = FIELD_RANGES[f].default_weight;
-      for (let i = 0; i < dim; i += 1) acc[i] += v[i] * w;
-      totalW += w;
-    }
-    if (totalW === 0) {
+    // the combine step is the ONE arithmetic — shared with the removal
+    // guard's simulation (combinePerFieldVectors above)
+    const vector = combinePerFieldVectors(perField);
+    if (!vector) {
       throw new FrontmatterError('VALIDATION', 'all per-field weights are zero — cannot build head', 400);
     }
-    for (let i = 0; i < dim; i += 1) acc[i] /= totalW;
-    const vector = acc;
+    const dim = vector.length;
     // 4. synthetic head text — the human-readable form of the
     //    frontmatter. The retriever ignores it; the UI shows it
     //    in the editor so the curator can see what the head
@@ -1586,6 +1600,9 @@ module.exports = {
   FRONTMATTER_COLLECTION,
   FRONTMATTER_SUMMARY_COLLECTION,
   FIELD_RANGES,
+  // vector primitives shared with head-test-service's removal simulation
+  averageVectors,
+  combinePerFieldVectors,
   // 1-8g-m test surface: the label-stratified sampler + the mechanical
   // forbidden guard (both are pure and carry the whole live failure).
   _internals: {

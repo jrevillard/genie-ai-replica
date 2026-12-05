@@ -101,7 +101,7 @@ the document-repository HTTP API. See
 
 ### 12. Where do I report a problem?
 
-[Open an issue](https://opensource.unicc.org/un/itu/genie-ai/-/issues) on
+[Open an issue](https://gitlab.com/international-telecommunications-union/genie-ai/-/issues) on
 GitLab, or — if you can — send a merge request. See
 [Contribute → How to open a MR](/docs/contribute/how-to-mr/).
 

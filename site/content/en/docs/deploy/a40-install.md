@@ -32,7 +32,7 @@ bring up a single-node GENIE.AI Swarm stack on top of it, in ~30–60 minutes.
 - **Root or sudo access** — most commands below need `sudo`
 - **Internet access** to reach the Ubuntu archive, NVIDIA driver mirror, and
   the GENIE.AI GitLab Container Registry
-  (`registry.opensource.unicc.org/un/itu/genie-ai`)
+  (`registry.gitlab.com/international-telecommunications-union/genie-ai`)
 - **GENIE.AI repository cloned locally** (for the `env` template and
   `docker-compose.yaml`)
 - About 30–60 minutes for the full sequence (including a couple of reboots)
@@ -336,7 +336,7 @@ docker node update --label-add genieai=true $(hostname)
 docker node update --label-add gpu=true $(hostname)
 
 # Authenticate to the GitLab Container Registry
-docker login registry.opensource.unicc.org/un/itu/genie-ai
+docker login registry.gitlab.com/international-telecommunications-union/genie-ai
 
 # Deploy
 set -a && source .env && set +a

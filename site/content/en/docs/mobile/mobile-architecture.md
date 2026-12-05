@@ -180,7 +180,7 @@ For the `/api/queries/stream` endpoint, the response is a text/event-stream. `Ss
 |-------------|-------------------|---------|--------------|
 | `SseChunkEvent` | `chunk` | `content: string` | Each incremental LLM token |
 | `SseMetadataEvent` | `metadata` | source docs, confidence score | Backend finalises retrieval |
-| `SseTranslationEvent` | `translation` | `content: string` | Streaming translation swap ([issue #829](https://opensource.unicc.org/un/itu/genie-ai/-/issues/829)) |
+| `SseTranslationEvent` | `translation` | `content: string` | Streaming translation swap ([issue #829](https://gitlab.com/international-telecommunications-union/genie-ai/-/issues/829)) |
 | `SseDoneEvent` | `done` | `queryId: string` | Stream complete |
 | `SseErrorEvent` | `error` | `message: string` | Backend stream-level error |
 

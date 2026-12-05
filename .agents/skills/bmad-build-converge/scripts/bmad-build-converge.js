@@ -650,7 +650,7 @@ STEPS:
       - branch_patterns.prd: "feat/{prd_key}/prd"
       - branch_patterns.story: "feat/{prd_key}/{story_key}"
    b. Verify prdKey from step 1b matches the project's git remote: \`git -C repoRoot remote -v\`. The remote URL host should match config host.
-   c. Construct mrRepo = host + '/' + project (e.g. opensource.unicc.org/un/itu/genie-ai). This is the value the Skill: bmad-issue-tracking-sync expects in BMAD_MR_REPO. Return it as mrRepo so downstream phases (mr-create) can use it directly.
+   c. Construct mrRepo = host + '/' + project (e.g. gitlab.com/international-telecommunications-union/genie-ai). This is the value the Skill: bmad-issue-tracking-sync expects in BMAD_MR_REPO. Return it as mrRepo so downstream phases (mr-create) can use it directly.
 3. baseBranch = worktree_base-style interpolation: feat/<prd_key>/prd (matches the existing PRD branch you found).
 4. Confirm story is ready:
    a. sprintStatusPath = prdWorktreePath + '/_bmad-output/implementation-artifacts/sprint-status.yaml'.

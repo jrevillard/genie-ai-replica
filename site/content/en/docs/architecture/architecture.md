@@ -251,7 +251,7 @@ The OPEA overlay (`genie-ai-overlay/`) ships a **contract test suite** that vali
 
 **Red-green validation principle:** Every contract test asserts an **observable shape the upgrade actually changes** — kwargs forwarding, docarray shim pin, chunk shape, AQL filter clause, streaming metadata fields. A green-on-green test (asserting something that passes regardless of the upgrade) is a quality failure. The suite was proven green on v1.3 and red on a bare v1.5 bump without overlay re-graft.
 
-For operational details (invocation commands, suite maintenance), see the [Contract Tests README](https://opensource.unicc.org/un/itu/genie-ai/-/raw/main/genie-ai-overlay/contracts/README.md) in the repo.
+For operational details (invocation commands, suite maintenance), see the [Contract Tests README](https://gitlab.com/international-telecommunications-union/genie-ai/-/raw/main/genie-ai-overlay/contracts/README.md) in the repo.
 
 ---
 
@@ -948,7 +948,7 @@ This approach (docs option 1: X-Forwarded-Prefix) avoids hardcoding a full URL i
 - [Keycloak Admin Guide](/docs/configure/keycloak-admin-guide/) -- Realm configuration, user management, client setup
 - [Docker Compose Setup](/docs/deploy/docker-compose-setup/) -- Local development deployment with Docker Compose
 - [Docker Swarm Setup](/docs/deploy/docker-swarm-setup/) -- Production deployment with Docker Swarm and Ansible
-- [Ansible Deployment](https://opensource.unicc.org/un/itu/genie-ai/-/raw/main/deploy/ansible/README.md) -- Automated Docker Swarm deployment with per-environment secrets (see `deploy/ansible/README.md` in the repo)
-- [OTel Collector Integration](https://opensource.unicc.org/un/itu/genie-ai/-/raw/main/configs/otel/README.md) -- Observability stack configuration (OTel Collector, VictoriaMetrics, VictoriaLogs, VictoriaTraces, Grafana) (see `configs/otel/README.md` in the repo)
+- [Ansible Deployment](https://gitlab.com/international-telecommunications-union/genie-ai/-/raw/main/deploy/ansible/README.md) -- Automated Docker Swarm deployment with per-environment secrets (see `deploy/ansible/README.md` in the repo)
+- [OTel Collector Integration](https://gitlab.com/international-telecommunications-union/genie-ai/-/raw/main/configs/otel/README.md) -- Observability stack configuration (OTel Collector, VictoriaMetrics, VictoriaLogs, VictoriaTraces, Grafana) (see `configs/otel/README.md` in the repo)
 - [External IdP Integration Guide](/docs/configure/external-idp-integration-guide/) -- Connecting Google, Microsoft, and SAML identity providers
-- [E2E Tests](https://opensource.unicc.org/un/itu/genie-ai/-/raw/main/docs/e2e-tests/README.md) -- End-to-end test procedures for authentication and session lifecycle (see `docs/e2e-tests/README.md` in the repo)
+- [E2E Tests](https://gitlab.com/international-telecommunications-union/genie-ai/-/raw/main/docs/e2e-tests/README.md) -- End-to-end test procedures for authentication and session lifecycle (see `docs/e2e-tests/README.md` in the repo)

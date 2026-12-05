@@ -138,13 +138,13 @@ the `env.t4` / `env.rtx6000` files override memory and length limits — see
 ## Updating service images
 
 When a GENIE.AI component image is rebuilt, CI publishes a new tag to
-`registry.opensource.unicc.org/un/itu/genie-ai/<service>:<branch>-<sha>`
+`registry.gitlab.com/international-telecommunications-union/genie-ai/<service>:<branch>-<sha>`
 (the registry and project path are baked into `docker-compose.yaml` via
 `GENIE_AI_REGISTRY`, with `GENIE_AI_IMAGE_TAG` defaulting to `main`).
 
 ```mermaid
 flowchart LR
-  A[GitLab CI build stage] -->|registry.opensource.unicc.org<br/>un/itu/genie-ai/&lt;service&gt;:&lt;branch&gt;-&lt;sha&gt;| B[GitLab Container Registry]
+  A[GitLab CI build stage] -->|registry.gitlab.com<br/>international-telecommunications-union/genie-ai/&lt;service&gt;:&lt;branch&gt;-&lt;sha&gt;| B[GitLab Container Registry]
   B -->|pull on deploy| C[Ansible deploy.yml<br/>--tags deploy]
   C -->|docker stack deploy| D[Swarm node]
   D -->|run as genieai_&lt;service&gt;| E[Container]
@@ -156,7 +156,7 @@ flowchart LR
   re-tagged from the per-commit `<branch>-<sha>`). See
   [Release process]({{< relref "/docs/contribute/release-process" >}}).
 - **Container Registry API**: list tags for the service image under
-  `un / itu / genie-ai` (`registry.opensource.unicc.org`). Verify the tag
+  `international-telecommunications-union / genie-ai` (`registry.gitlab.com`). Verify the tag
   with `docker buildx imagetools inspect` — the registry listing can be
   polluted by transient `cache-*` buildx tags.
 - **Pipeline artifacts**: the build job publishes a `<branch>-<sha>` tag

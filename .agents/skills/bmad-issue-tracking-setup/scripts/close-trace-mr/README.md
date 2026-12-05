@@ -84,7 +84,7 @@ stage: post_merge
 plugin: close-trace-mr
 branch: feat/admin-logs-victorialogs/prd/story-1-6
 platform: gitlab
-host: opensource.unicc.org
+host: gitlab.com
 project: un/itu/genie-ai
 mr_iid: 17
 closed_at: 2026-09-07T10:42:31Z

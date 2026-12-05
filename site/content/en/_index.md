@@ -15,7 +15,7 @@ weight: 1
     </p>
     <div class="g-cta-row">
       <a class="btn btn-primary g-cta" href="/docs/get-started/">Get started</a>
-      <a class="btn btn-outline g-cta" href="https://opensource.unicc.org/un/itu/genie-ai">Access on GitLab</a>
+      <a class="btn btn-outline g-cta" href="https://gitlab.com/international-telecommunications-union/genie-ai">Access on GitLab</a>
     </div>
   </div>
 </section>

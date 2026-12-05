@@ -4,7 +4,7 @@
 
 - name: Set swarm registry URL (GitLab Container Registry by default)
   ansible.builtin.set_fact:
-    swarm_registry_url: "{{ swarm_registry_url | default('registry.opensource.unicc.org/un/itu/genie-ai') }}"
+    swarm_registry_url: "{{ swarm_registry_url | default('registry.gitlab.com/international-telecommunications-union/genie-ai') }}"
 
 - name: Set the image tag and the OPEA variant suffix
   ansible.builtin.set_fact:

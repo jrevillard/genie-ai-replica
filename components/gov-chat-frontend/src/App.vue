@@ -502,6 +502,13 @@ export default {
 </script>
 
 <style>
+/* The drawer-peek width, declared once: every consumer below the
+   in-flow breakpoint (the centre's clearing padding here, the panels'
+   own fallback reads) resolves the same number. */
+:root {
+  --sidebar-handle-width: 24px;
+}
+
 /* Global styling */
 * {
   box-sizing: border-box;
@@ -613,20 +620,17 @@ body {
 }
 
 /* The drawer mode (below the in-flow breakpoint, 1400px): the
-   collapsed left sidebar peeks as a fixed strip at the viewport's
-   left edge — the centre must clear it, or the strip overlaps the
-   content and the responsive-layout invariant fails. The strip's
-   width is the sidebar's collapsed-width chain
-   (--side-bar-collapsed-width falling back to --sidebar-handle-width,
-   24px, SideBarComponent's own scoped custom properties); App.vue
-   cannot read a sibling's scoped vars, so the resolved literal travels
-   with this comment — widen the chain there and move this one with it. */
+   collapsed drawers peek as fixed strips at the viewport edges —
+   the centre must clear them, or the strips overlap the content
+   and the responsive-layout invariant fails. The strips' width is
+   --sidebar-handle-width (declared on :root above), the same value
+   the panels' collapsed-width chains resolve to. */
 @media screen and (max-width: 1399px) {
   .content-area {
     /* The left drawer's peek clears on this side... */
-    padding-left: 24px;
+    padding-left: var(--sidebar-handle-width);
     /* ...and the right drawer's peek on the other. */
-    padding-right: 24px;
+    padding-right: var(--sidebar-handle-width);
   }
 }
 

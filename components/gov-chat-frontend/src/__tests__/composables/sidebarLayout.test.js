@@ -7,6 +7,7 @@ import {
   computeMaxFor,
   clampWidth,
   openForViewport,
+  closedForViewport,
   persistOpen,
   readStoredOpen,
   KEY_OPEN_LEFT,
@@ -238,5 +239,29 @@ describe('openForViewport — the drawer mode starts closed', () => {
   it('treats the in-flow breakpoint itself as in flow', () => {
     expect(openForViewport(true, SIDEBAR_INFLOW_MIN_WIDTH)).toBe(true);
     expect(openForViewport(true, SIDEBAR_INFLOW_MIN_WIDTH - 1)).toBe(false);
+  });
+});
+
+// The right panel stores the OPPOSITE polarity (collapsed, not open), so
+// its viewport gate is the mirror of openForViewport. Same breakpoint,
+// same contract: below it the drawer mounts closed whatever is stored;
+// in flow the user's own choice stands.
+describe('closedForViewport — the drawer mode starts closed, collapsed polarity', () => {
+  it.each([414, 769, 1024, 1280, 1399])(
+    'forces closed below the in-flow breakpoint at %i px, whatever is stored',
+    (width) => {
+      expect(closedForViewport(true, width)).toBe(true);
+      expect(closedForViewport(false, width)).toBe(true);
+    }
+  );
+
+  it.each([1400, 1600, 1920])('keeps the stored choice in flow at %i px', (width) => {
+    expect(closedForViewport(true, width)).toBe(true);
+    expect(closedForViewport(false, width)).toBe(false);
+  });
+
+  it('treats the in-flow breakpoint itself as in flow', () => {
+    expect(closedForViewport(false, SIDEBAR_INFLOW_MIN_WIDTH)).toBe(false);
+    expect(closedForViewport(false, SIDEBAR_INFLOW_MIN_WIDTH - 1)).toBe(true);
   });
 });

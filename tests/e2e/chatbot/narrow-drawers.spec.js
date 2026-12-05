@@ -13,6 +13,9 @@
 //       enters the viewport), and clicking again returns the peek;
 //   (3) clicking the right handle brings the right sheet into view, and
 //       clicking again returns the peek.
+//   (4) a right drawer open in flow (wide viewport) closes by itself
+//       when the window narrows across the breakpoint — the live-resize
+//       path, which a reload-at-every-rung ladder never exercises.
 //
 // All addresses are the components' own declared handles
 // (sidebar-left / sidebar-right / sidebar-handle-button-{side}).
@@ -22,6 +25,7 @@ const { withComposerSession } = require('../helpers/welcome');
 const { BASE_URL } = require('../helpers/base-url');
 
 const NARROW = { width: 1280, height: 900 };
+const WIDE = { width: 1920, height: 900 };
 
 test.describe('narrow-viewport drawers (#2233)', () => {
   test('both handles are visible at 1280 and each opens its sheet into view', async ({ browser }) => {
@@ -81,6 +85,39 @@ test.describe('narrow-viewport drawers (#2233)', () => {
 
       // ...and closes back to its peek.
       await rightButton.click();
+      await expect
+        .poll(
+          async () => {
+            const box = await rightPanel.boundingBox();
+            return box ? box.width : 999;
+          },
+          { timeout: 5000 }
+        )
+        .toBeLessThanOrEqual(60);
+    });
+  });
+
+  test('a right drawer open in flow closes when the window narrows below the breakpoint', async ({ browser }) => {
+    await withComposerSession(browser, { viewport: WIDE }, async (page) => {
+      await page.goto(`${BASE_URL}/dashboard`, { waitUntil: 'networkidle', timeout: 30000 });
+
+      const rightPanel = page.locator('[data-testid="sidebar-right"]');
+
+      // In flow at 1920 the right panel is an open reservation (a fresh
+      // session's stored-open fallback is "open"), not a drawer.
+      await expect
+        .poll(
+          async () => {
+            const box = await rightPanel.boundingBox();
+            return box ? box.width : 0;
+          },
+          { timeout: 5000 }
+        )
+        .toBeGreaterThan(200);
+
+      // Narrow across the breakpoint: the coalesced resize pass closes
+      // the drawer — the peek, without any click.
+      await page.setViewportSize(NARROW);
       await expect
         .poll(
           async () => {

@@ -98,9 +98,10 @@ const CENTRE_CHROME_PX = 24;
 
 // The breakpoint at which both sidebars stop being off-canvas and
 // become in-flow reservations. Shared with the CSS in both sidebar
-// components and with App.vue's `showLeftHandle` / ChatBot's
-// `showRightHandle`; if these four ever diverge, a resize can leave
-// the app in a state its CSS does not describe.
+// components, with App.vue's `showLeftHandle` / ChatBot's
+// `showRightHandle`, and with App.vue's centre-clearing media block;
+// if these five ever diverge, a resize can leave the app in a state
+// its CSS does not describe.
 export const SIDEBAR_INFLOW_MIN_WIDTH = 1400;
 
 // --- Persistence -----------------------------------------------------
@@ -122,14 +123,23 @@ export function readStoredOpen(side, fallback) {
 // The open state a viewport allows. Below the in-flow breakpoint the
 // sidebar is a DRAWER: it shows as the collapsed peek and the user
 // opens the sheet through its handle. A stored "open" belongs to the
-// in-flow mode — applying it below the breakpoint mounts the sheet
-// over the page with the dimming overlay on top, which intercepts
-// every click. The callers keep the stored value untouched: this
-// decides the view, and a user who opens or collapses the drawer
-// writes their own state.
+// in-flow mode — applying it below the breakpoint mounts the open
+// sheet over the page, and the click the drawer's own dismissal
+// expects lands on the overlay instead. The callers keep the stored
+// value untouched: this decides the view, and a user who opens or
+// collapses the drawer writes their own state.
 export function openForViewport(storedOpen, viewportWidth) {
   if (viewportWidth < SIDEBAR_INFLOW_MIN_WIDTH) return false;
   return storedOpen;
+}
+
+// The same gate in the collapsed polarity the right panel stores.
+// It mirrors openForViewport rather than wrapping it: both drawers must
+// read as the one contract, and `!openForViewport(!c, w)` buries that
+// under a double negation.
+export function closedForViewport(storedClosed, viewportWidth) {
+  if (viewportWidth < SIDEBAR_INFLOW_MIN_WIDTH) return true;
+  return storedClosed;
 }
 
 export function persistWidth(side, value) {

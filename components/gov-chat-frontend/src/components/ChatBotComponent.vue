@@ -768,6 +768,7 @@ import ConceptBrowserDialog from './okf/ConceptBrowserDialog.vue';
 import {
   SIDEBAR_DEFAULTS,
   SIDEBAR_MIN_WIDTHS,
+  closedForViewport,
   SIDEBAR_INFLOW_MIN_WIDTH,
   KEY_WIDTH_LEFT,
   computeMaxFor,
@@ -1361,10 +1362,7 @@ export default {
     // Below the in-flow breakpoint the drawer STARTS CLOSED (a view
     // default, never persisted): the stored wide-viewport preference
     // must not mount the off-canvas sheet over the chat.
-    this.rightSidebarCollapsed =
-      typeof window !== 'undefined' && window.innerWidth < SIDEBAR_INFLOW_MIN_WIDTH
-        ? true
-        : !readStoredOpen('right', true);
+    this.rightSidebarCollapsed = closedForViewport(!readStoredOpen('right', true), window.innerWidth);
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('storage', this.handleStorage);
     // Bound, because the eventBus invokes handlers as bare functions —
@@ -1618,9 +1616,7 @@ export default {
         // down as a fixed sheet docked over the chat. View default,
         // never persisted — the same rule the left panel's resize
         // close follows.
-        if (window.innerWidth < SIDEBAR_INFLOW_MIN_WIDTH && !this.rightSidebarCollapsed) {
-          this.rightSidebarCollapsed = true;
-        }
+        this.rightSidebarCollapsed = closedForViewport(this.rightSidebarCollapsed, window.innerWidth);
       });
     },
     handleStorage(e) {

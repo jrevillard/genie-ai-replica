@@ -621,10 +621,10 @@ export default {
   .side-bar.side-bar-open {
     transform: translateX(0);
     box-shadow: var(--shadow-lg);
-    /* Above the overlay: the sheet's own handle stays clickable, so
-       the same tap that opened the drawer closes it. Under the overlay
-       the handle was unreachable with the sheet open — the drawer could
-       be opened and never dismissed from its own control. */
+    /* Above the fixed overlay (z-index 1000): the open sheet stays
+       interactive end to end. Clicks on the strip outside the sheet
+       land on the overlay, whose close-sidebar emission dismisses
+       the drawer. */
     z-index: 1001;
   }
 

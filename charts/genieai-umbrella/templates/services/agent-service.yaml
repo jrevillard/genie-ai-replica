@@ -95,6 +95,21 @@
 {{- if $okfEnabled -}}
 {{- $okfUrl = (include "genieai-umbrella.okfServerURL" .) -}}
 {{- end -}}
+{{- /* The answer's delta stream rides the deployment's ONE streaming
+  switch — the same services.backend.translation.streamingEnabled value
+  the backend renders into its own env row, so the two legs of the
+  answer path (the agent's deltas and the BFF's translation relay) flip
+  together. Strict YAML boolean, absent = true (the shipped default); a
+  PRESENT non-boolean fails the render — Sprig's default/coalesce treat
+  false as empty, so a lenient coercion would silently stream against an
+  operator's explicit off switch. */ -}}
+{{- $agentStreaming := (index (index $services "backend" | default dict) "translation" | default dict).streamingEnabled -}}
+{{- if and (not (kindIs "invalid" $agentStreaming)) (not (kindIs "bool" $agentStreaming)) -}}
+{{- fail "services.backend.translation.streamingEnabled must be a YAML boolean (true or false)" -}}
+{{- end -}}
+{{- if kindIs "invalid" $agentStreaming -}}
+{{- $agentStreaming = true -}}
+{{- end -}}
 {{- $addressEnv := list
     (dict "name" "ARANGO_URL" "value" (include "genieai-umbrella.arangoURL" .))
     (dict "name" "ARANGO_DB" "value" ($dataArangodb.database | default "_system" | toString))
@@ -110,6 +125,7 @@
     (dict "name" "OTEL_EXPORTER_OTLP_ENDPOINT" "value" (include "genieai-umbrella.otlpEndpoint" .))
     (dict "name" "ENABLE_OBSERVABILITY" "value" (include "genieai-umbrella.observabilityEnabledFlag" .))
     (dict "name" "OPEA_SSL_SKIP_VERIFY" "value" (include "genieai-umbrella.opeaSslSkipVerify" .))
+    (dict "name" "STREAMING_TRANSLATION_ENABLED" "value" (ternary "1" "0" $agentStreaming))
 -}}
 {{- /* The run-budget knobs — REQUIRED by the run surface and read
   fail-closed: a run request against a deployment that has not set one is

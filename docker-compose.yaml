@@ -1598,6 +1598,12 @@ services:
       # mis-set policy still boots green until then).
       - AGENT_VERDICT_JUDGE_TIMEOUT_MS=${AGENT_VERDICT_JUDGE_TIMEOUT_MS:-}
       - AGENT_VERDICT_POLICY=${AGENT_VERDICT_POLICY:-}
+      # The answer's delta stream (token-level, like the ChatQNA relay):
+      # the DEPLOYMENT's one streaming switch — the same variable the
+      # BFF's translation relay reads, so the two legs of the answer path
+      # (the agent's deltas and the BFF's relay) flip together. Default
+      # on; an explicit "0" takes the whole-text seam back on BOTH legs.
+      - STREAMING_TRANSLATION_ENABLED=${STREAMING_TRANSLATION_ENABLED:-1}
       # Optional two-tier prompt override (empty = the governed default).
       - AGENT_RUN_SYSTEM_PROMPT=${AGENT_RUN_SYSTEM_PROMPT:-}
       # The pause lifetime (seconds): the lifetime the core mints INTO a

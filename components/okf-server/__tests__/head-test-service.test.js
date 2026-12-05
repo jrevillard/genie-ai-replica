@@ -741,7 +741,105 @@ describe('guardSuggestions (Story 1-8d — no self-forbidding suggestion survive
   });
 });
 
-// ---------- gate v2 knobs: env-tunable per run ----------
+describe('guardSuggestions measured impacts (#2337 WI-6 — recovers N / silences M)', () => {
+  // Same axis layout as the sibling describe: the proposed tag rides one
+  // axis; the victim's stolen positives sit on that SAME axis (their
+  // suppression-by-veto is the recovery), the rival's own positives sit on
+  // a DIFFERENT axis (never suppressed). Fixture numbers are regression
+  // targets, not deployment references.
+  const GDIM = 6;
+
+  function guardSetup() {
+    const head = makeHead({
+      vector: unit(GDIM, 0),
+      topic: unit(GDIM, 0),
+      forbidden: unit(GDIM, 3),
+      forbiddenVectors: [{ tag: 'mental-health', vector: unit(GDIM, 3) }]
+    });
+    head.dim = GDIM;
+    head.per_field.entity = unit(GDIM, 1);
+    head.per_field.keyword = unit(GDIM, 2);
+    repositoryService.getById.mockResolvedValue({ _key: 'me', head });
+  }
+
+  function embedMap(map) {
+    frontmatterService.teiEmbed.mockImplementation(async (texts) => texts.map((t) => map[t] || null));
+  }
+
+  beforeEach(() => {
+    guardSetup();
+  });
+
+  it('a clean proposal reports recovers: N and silences: 0 — measured, not estimated', async () => {
+    embedMap({
+      'primary-texts': unit(GDIM, 4),
+      'stolen query a': unit(GDIM, 4), // identical axis -> the veto would fire on the rival
+      'stolen query b': unit(GDIM, 4),
+      'rival positive x': unit(GDIM, 5) // orthogonal -> not silenced
+    });
+    const out = await svc.guardSuggestions('me', ['primary-texts'], {
+      recoverQueries: ['stolen query a', 'stolen query b'],
+      silenceQueries: ['rival positive x']
+    });
+    expect(out.accepted).toEqual(['primary-texts']);
+    expect(out.impacts).toEqual({ 'primary-texts': { recovers: 2, silences: 0 } });
+  });
+
+  it('a dangerous proposal CARRIES its silences — silenceQueries never feeds the hard veto', async () => {
+    embedMap({
+      'primary-texts': unit(GDIM, 4),
+      'rival own positive': unit(GDIM, 4) // identical axis -> silenced
+    });
+    const out = await svc.guardSuggestions('me', ['primary-texts'], {
+      recoverQueries: [],
+      silenceQueries: ['rival own positive']
+    });
+    // the #2303 hard veto rejected this shape; WI-6 measures it instead —
+    // the chip survives and the UI warns + confirms
+    expect(out.accepted).toEqual(['primary-texts']);
+    expect(out.rejected).toEqual([]);
+    expect(out.impacts).toEqual({ 'primary-texts': { recovers: 0, silences: 1 } });
+  });
+
+  it('the positiveQueries hard veto is untouched — a silencing candidate still dies there', async () => {
+    embedMap({
+      'gold positive': unit(GDIM, 5),
+      'cardiovascular-pharmacology': unit(GDIM, 5)
+    });
+    const out = await svc.guardSuggestions('me', ['cardiovascular-pharmacology'], {
+      positiveQueries: [{ query: 'gold positive' }],
+      recoverQueries: [],
+      silenceQueries: []
+    });
+    expect(out.accepted).toEqual([]);
+    expect(out.rejected[0].reason).toContain('would suppress 1 positive test');
+    expect(out.impacts).toEqual({});
+  });
+
+  it('a partially failed measurement pass omits the side — never a false 0', async () => {
+    embedMap({
+      'primary-texts': unit(GDIM, 4),
+      'stolen query a': unit(GDIM, 4),
+      'stolen query b': unit(GDIM, 4),
+      'rival positive x': null // the silence side could not embed
+    });
+    const out = await svc.guardSuggestions('me', ['primary-texts'], {
+      recoverQueries: ['stolen query a', 'stolen query b'],
+      silenceQueries: ['rival positive x']
+    });
+    expect(out.accepted).toEqual(['primary-texts']);
+    // silences UNKNOWN (the vector is missing) — the impact carries only
+    // the measured side; the chip renders no number it cannot stand behind
+    expect(out.impacts).toEqual({ 'primary-texts': { recovers: 2 } });
+  });
+
+  it('no measurement lists -> the legacy shape (no impacts key)', async () => {
+    embedMap({ 'clean-proposal': unit(GDIM, 4) });
+    const out = await svc.guardSuggestions('me', ['clean-proposal'], {});
+    expect(out).toEqual({ accepted: ['clean-proposal'], rejected: [] });
+    expect(out.impacts).toBeUndefined();
+  });
+});
 
 describe('gate v2 knobs are env-tunable', () => {
   // #2061 phase 1b: the knobs are resolved PER RUN through the ONE shared

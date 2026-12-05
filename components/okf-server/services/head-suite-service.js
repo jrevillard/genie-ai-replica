@@ -3186,6 +3186,10 @@ async function redactPairAdvice(payload, opts = {}) {
         // fence leaks through its own exception.
         delete keep.removals;
         delete keep.scope;
+        // #2337 WI-6: the per-tag trade-off numbers are minted FROM the
+        // rival's own positive tests — rival-authored, stripped with the
+        // rest of the legs' payload
+        delete keep.impacts;
         keep.note = keep.note || 'the rival is outside your access — counts and your own queries only';
         redacted.push(keep);
         continue;
@@ -3666,10 +3670,14 @@ subject tags over query-specific ones. Respond with ONLY a JSON object:
           .filter(Boolean);
         const guard = await headTestService.guardSuggestions(repoId, suggestionTags, {
           ...opts,
-          positiveQueries
+          positiveQueries,
+          // #2337 WI-6: the chip's upside number — the wrongly-claimed
+          // queries this proposal would suppress on SELF
+          recoverQueries: failing.map((q) => q && q.query).filter(Boolean)
         });
         out.suggested_tags = guard.accepted;
         out.rejected = guard.rejected;
+        if (guard.impacts && Object.keys(guard.impacts).length) out.impacts = guard.impacts;
         out.source = guard.accepted.length ? 'llm' : 'guardrail';
       }
     } else {
@@ -3763,17 +3771,28 @@ Propose UP TO 5 NEW forbidden tags for THE WINNING REPOSITORY (lowercase kebab-c
             .slice(0, 5);
           if (parsed && typeof parsed.notes === 'string') pair.llm_note = parsed.notes;
           if (tags.length) {
-            // the same one-click guardrail, run from the rival's side — the
-            // veto-impact simulation scores against the RIVAL's own positive
-            // tests, so a proposal that would silence the rival's subject
-            // never forms a chip
+            // the same one-click guardrail, run from the rival's side.
+            // #2337 WI-6: the rival's own positives moved OUT of the hard
+            // veto INTO the measured trade-off (silences) beside the
+            // recovery count (the stolen queries). A dangerous proposal
+            // now FORMS a warn chip the admin must confirm — the veto's
+            // hard reject remains the SELF-side poisoning guard, unchanged.
             const guard = await headTestService.guardSuggestions(pair.by_repo, tags, {
               ...opts,
-              positiveQueries: rivalPositives
+              recoverQueries: pair.queries,
+              silenceQueries: rivalPositives
             });
             pair.proposed_tags = guard.accepted;
             pair.rejected = guard.rejected;
+            if (guard.impacts && Object.keys(guard.impacts).length) pair.impacts = guard.impacts;
             pair.source = guard.accepted.length ? 'llm' : 'guardrail';
+            logger.info('head-suite.explain_failures.rival_impacts', {
+              repo_id: repoId,
+              suite_key: suiteKey,
+              rival: pair.by_repo,
+              tags: (guard.accepted || []).length,
+              measured: Object.keys(guard.impacts || {}).length
+            });
           } else {
             pair.proposed_tags = [];
             pair.source = 'llm';

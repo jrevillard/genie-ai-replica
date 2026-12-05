@@ -780,11 +780,14 @@ object: {"tags": ["...", "..."]}`;
           .filter((t) => !(fm.forbidden || []).includes(t))
           .slice(0, 3);
         // Story 1-8d — mechanical guardrail before anything reaches the UI.
-        const guard = await guardSuggestions(repoId, tags, opts);
+        // WI-6: the claimed query IS the recovery (suppressing its subject
+        // is the point), so the chip reports recovers against it.
+        const guard = await guardSuggestions(repoId, tags, { ...opts, recoverQueries: [query] });
         suggestion = guard.accepted.length
           ? {
               tags: guard.accepted,
               rejected: guard.rejected,
+              ...(guard.impacts && Object.keys(guard.impacts).length ? { impacts: guard.impacts } : {}),
               source: 'llm',
               reason: "suggested forbidden tags for this query's subject (guardrail-screened)"
             }
@@ -862,6 +865,39 @@ async function guardSuggestions(repoId, candidates, opts = {}) {
   const positiveVectors = positiveQueries.length
     ? await frontmatterService.teiEmbed(positiveQueries.map((q) => q.query || q))
     : [];
+  // #2337 WI-6 — the MEASURED trade-off beside the veto: recoverQueries
+  // (the victim's stolen positives — suppressing them on the rival is the
+  // recovery) and silenceQueries (the rival's own positives — suppressing
+  // those is the cost). Both embed in ONE pass and each accepted tag
+  // reports how many of each it would suppress at the veto threshold.
+  // This is a COUNT, never a verdict: the block above stays the hard
+  // reject; these numbers ride the chip and the UI decides (warn + confirm).
+  const recoverQueries = Array.isArray(opts.recoverQueries) ? opts.recoverQueries.filter(Boolean) : null;
+  const silenceQueries = Array.isArray(opts.silenceQueries) ? opts.silenceQueries.filter(Boolean) : null;
+  const measureTexts = [].concat(recoverQueries || [], silenceQueries || []).map((q) => q.query || q);
+  const measureVectors = measureTexts.length ? await frontmatterService.teiEmbed(measureTexts) : [];
+  // a side whose vectors did not all embed is OMITTED — a partial count
+  // understates the danger (or overstates the gain), so the chip renders
+  // no number it cannot stand behind (the honest-gap rule)
+  const sideCount = (tagVec, list, offset) => {
+    if (!list) return null; // the side was never requested
+    if (!list.length) return 0; // nothing to recover/silence — measured trivially
+    let n = 0;
+    for (let i = 0; i < list.length; i++) {
+      const qv = measureVectors[offset + i];
+      if (!Array.isArray(qv)) return null; // the pass was partial — the side is out
+      const c = cosine(tagVec, qv);
+      if (c !== null && c >= knobs.ROUTE_FORBIDDEN_TAG_MAX) n += 1;
+    }
+    return n;
+  };
+  const recoversOffset = recoverQueries ? recoverQueries.length : 0;
+  if (measureTexts.length) {
+    const missing = measureVectors.filter((v) => !Array.isArray(v)).length;
+    if (missing > 0) {
+      logger.warn('head-test.guard_impacts.partial_embeddings', { requested: measureTexts.length, missing });
+    }
+  }
   const vecs = await frontmatterService.teiEmbed(list);
   // Per-tag naming data: the repo's own topic/entity/keyword VALUES (the
   // head carries only their centroids — the naming pass needs the tags).
@@ -873,6 +909,9 @@ async function guardSuggestions(repoId, candidates, opts = {}) {
   const ownTagVecs = ownTags.length ? await frontmatterService.teiEmbed(ownTags.map((t) => t.value)) : [];
   const accepted = [];
   const rejected = [];
+  // present (as {} at minimum) whenever a measurement list was provided;
+  // undefined on the legacy shape — toEqual treats the absent key the same
+  const impacts = recoverQueries || silenceQueries ? {} : undefined;
   list.forEach((tag, i) => {
     const v = vecs && vecs[i];
     if (!Array.isArray(v)) {
@@ -932,8 +971,16 @@ async function guardSuggestions(repoId, candidates, opts = {}) {
       return;
     }
     accepted.push(tag);
+    if (recoverQueries || silenceQueries) {
+      const impact = {};
+      const rec = sideCount(v, recoverQueries, 0);
+      const sil = sideCount(v, silenceQueries, recoversOffset);
+      if (rec !== null) impact.recovers = rec;
+      if (sil !== null) impact.silences = sil;
+      if (impact.recovers !== undefined || impact.silences !== undefined) impacts[tag] = impact;
+    }
   });
-  return { accepted, rejected };
+  return { accepted, rejected, impacts };
 }
 
 /**

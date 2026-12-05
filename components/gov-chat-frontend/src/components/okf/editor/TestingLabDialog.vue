@@ -332,13 +332,20 @@
                 <DsTag
                   v-for="t in suggestedTags"
                   :key="t"
-                  :variant="isTaught(t) ? 'success' : 'accent'"
+                  :variant="chipSilenced(suggestionImpacts, t) ? 'warning' : isTaught(t) ? 'success' : 'accent'"
                   class="okf-headtest__add-chip"
                   role="button"
+                  data-test-id="okf-lab-suggest-chip"
                   :title="translate('okf.testingLab.teach.addTag', 'Add to forbidden tags')"
-                  @click="onTeachTag(t)"
+                  @click="onSuggestChipClick(t, suggestionImpacts)"
                 >
                   {{ isTaught(t) ? '✓' : '+' }} {{ t }}
+                  <span
+                    v-if="impactBadge(suggestionImpacts, t)"
+                    class="okf-headtest__chip-impact"
+                    data-test-id="okf-lab-chip-impact"
+                    >{{ impactBadge(suggestionImpacts, t) }}</span
+                  >
                 </DsTag>
               </div>
               <p v-else-if="!suggestedRejected.length" class="okf-headtest__teach-text okf-headtest__empty">
@@ -1306,13 +1313,20 @@
                 <DsTag
                   v-for="t in batchTags"
                   :key="t"
-                  :variant="isTaught(t) ? 'success' : 'accent'"
+                  :variant="chipSilenced(batchImpacts, t) ? 'warning' : isTaught(t) ? 'success' : 'accent'"
                   class="okf-headtest__add-chip"
                   role="button"
+                  data-test-id="okf-lab-batch-chip"
                   :title="translate('okf.testingLab.teach.addTag', 'Add to forbidden tags')"
-                  @click="onTeachTag(t)"
+                  @click="onSuggestChipClick(t, batchImpacts)"
                 >
                   {{ isTaught(t) ? '✓' : '+' }} {{ t }}
+                  <span
+                    v-if="impactBadge(batchImpacts, t)"
+                    class="okf-headtest__chip-impact"
+                    data-test-id="okf-lab-chip-impact"
+                    >{{ impactBadge(batchImpacts, t) }}</span
+                  >
                 </DsTag>
               </div>
               <div class="okf-headtest__pane-actions">
@@ -1462,18 +1476,27 @@
                   <DsTag
                     v-for="t in pair.proposed_tags"
                     :key="'rival-' + pair.by_repo + '-' + t"
-                    :variant="isRivalTaught(pair.by_repo, t) ? 'success' : 'accent'"
+                    :variant="
+                      chipSilenced(pair.impacts, t) ? 'warning' : isRivalTaught(pair.by_repo, t) ? 'success' : 'accent'
+                    "
                     class="okf-headtest__rival-chip"
                     role="button"
+                    data-test-id="okf-lab-rival-chip"
                     :title="
                       translate(
                         'okf.testingLab.tips.rivalApply',
                         'One click adds this forbidden tag to the rival repository’s forbidden list.'
                       )
                     "
-                    @click="onTeachRivalTag(t, pair)"
+                    @click="onRivalChipClick(t, pair)"
                   >
                     {{ isRivalTaught(pair.by_repo, t) ? '✓' : '+' }} {{ t }}
+                    <span
+                      v-if="impactBadge(pair.impacts, t)"
+                      class="okf-headtest__chip-impact"
+                      data-test-id="okf-lab-chip-impact"
+                      >{{ impactBadge(pair.impacts, t) }}</span
+                    >
                   </DsTag>
                 </div>
                 <div v-if="pair.rejected && pair.rejected.length" class="okf-headtest__chips">
@@ -1951,6 +1974,40 @@
           — {{ deleteConfirm.name || translate('okf.testingLab.suites.unnamedFallback', 'unnamed suite') }}
         </p>
       </DsDialog>
+      <!-- #2337 WI-6: a chip that suppresses measured positives applies
+           ONLY through this dialog — Cancel / close drops the pending chip;
+           Apply anyway performs the write the chip carried. -->
+      <DsDialog
+        class="genie-living-intelligence"
+        :visible="silenceConfirm !== null"
+        :title="translate('okf.testingLab.suites.silenceConfirmTitle', 'Apply a tag that silences positives?')"
+        size="sm"
+        data-test-id="okf-lab-silence-confirm"
+        :actions="[
+          { key: 'cancel', label: translate('okf.testingLab.suites.silenceCancel', 'Cancel'), variant: 'secondary' },
+          {
+            key: 'confirm',
+            label: translate('okf.testingLab.suites.silenceApply', 'Apply anyway'),
+            variant: 'primary',
+            disabled: busy !== null
+          }
+        ]"
+        @close="silenceConfirm = null"
+        @action="onSilenceConfirm"
+      >
+        <p class="okf-headtest__teach-text">
+          {{
+            translate(
+              'okf.testingLab.suites.silenceConfirmBody',
+              'This proposal suppresses measured positives on the target repository while recovering the stolen ones. Applying it is a deliberate trade-off the admin owns.'
+            )
+          }}
+        </p>
+        <p v-if="silenceConfirm" class="okf-headtest__teach-text okf-headtest__empty">
+          <code>{{ silenceConfirm.tag }}</code> —
+          {{ impactBadge({ [silenceConfirm.tag]: silenceConfirm }, silenceConfirm.tag) }}
+        </p>
+      </DsDialog>
     </DsTabs>
 
     <!-- #2276 Req2: the embedded Lab guide (the RagasGuideDialog idiom —
@@ -2068,6 +2125,9 @@ export default {
       savedSuites: [],
       savedRagasSuites: [],
       deleteConfirm: null,
+      // #2337 WI-6: the pending dangerous-chip application — a silences>0
+      // chip holds here until the admin confirms (Cancel / Apply anyway)
+      silenceConfirm: null,
       // 1-8g: the click-test's full result (head verdict + corpus verdict +
       // reason + reference files + rerank-ranked chunks) — rendered as the
       // summary panel at the top of the Suites tab.
@@ -2606,6 +2666,16 @@ export default {
     suggestedTags() {
       const s = this.explanation && this.explanation.suggestion;
       return s && Array.isArray(s.tags) ? s.tags : [];
+    },
+    /** #2337 WI-6: the measured recovers/silences map for the batch
+     * suggestions (absent on legacy advice — the chips render no badge). */
+    batchImpacts() {
+      return (this.batchAdvice && this.batchAdvice.impacts) || null;
+    },
+    /** #2337 WI-6: the measured map for the per-query explain's chips. */
+    suggestionImpacts() {
+      const s = this.explanation && this.explanation.suggestion;
+      return (s && s.impacts) || null;
     },
     /** 1-8c: the consolidated forbidden tags the batch explain proposed. */
     batchTags() {
@@ -3316,6 +3386,55 @@ export default {
     /** #2303: a rival chip counts as applied when clicked this session. */
     isRivalTaught(repoId, tag) {
       return this.taughtRivalTags.includes(repoId + ':' + tag);
+    },
+    /** #2337 WI-6: the chip's measured trade-off badge — only the sides
+     * that were actually MEASURED render (a missing side shows nothing). */
+    impactBadge(impacts, tag) {
+      const i = impacts && impacts[tag];
+      if (!i) return '';
+      const parts = [];
+      if (i.recovers !== undefined) {
+        parts.push(
+          this.translate('okf.testingLab.suites.impactRecovers', 'recovers {n}').replace('{n}', String(i.recovers))
+        );
+      }
+      if (i.silences !== undefined) {
+        parts.push(
+          this.translate('okf.testingLab.suites.impactSilences', 'silences {m}').replace('{m}', String(i.silences))
+        );
+      }
+      return parts.join(' · ');
+    },
+    /** #2337 WI-6: a chip that suppresses measured positives is DANGEROUS —
+     * it renders in the warning variant and must be confirmed. */
+    chipSilenced(impacts, tag) {
+      const i = impacts && impacts[tag];
+      return !!(i && i.silences > 0);
+    },
+    onSuggestChipClick(tag, impacts) {
+      if (this.chipSilenced(impacts, tag)) {
+        const i = impacts[tag];
+        this.silenceConfirm = { tag, rival: null, pair: null, recovers: i.recovers, silences: i.silences };
+        return;
+      }
+      this.onTeachTag(tag);
+    },
+    onRivalChipClick(tag, pair) {
+      if (this.chipSilenced(pair && pair.impacts, tag)) {
+        const i = pair.impacts[tag];
+        this.silenceConfirm = { tag, rival: pair.by_repo, pair, recovers: i.recovers, silences: i.silences };
+        return;
+      }
+      this.onTeachRivalTag(tag, pair);
+    },
+    /** #2337 WI-6: the confirm dialog's action — Cancel (or close) drops
+     * the pending chip; Apply anyway performs the write the chip carried. */
+    async onSilenceConfirm(action) {
+      const c = this.silenceConfirm;
+      this.silenceConfirm = null;
+      if (!c || !action || action.key !== 'confirm') return;
+      if (c.rival) await this.onTeachRivalTag(c.tag, c.pair);
+      else await this.onTeachTag(c.tag);
     },
     /** 1-8d: the COMPREHENSIVE advisor — one call aggregates every query
      * class across the last N runs, simulates tag-set configurations

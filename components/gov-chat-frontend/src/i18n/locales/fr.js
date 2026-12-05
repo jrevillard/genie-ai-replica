@@ -3892,6 +3892,13 @@ export default {
         classification:
           'Positifs perdus : {steal} volés par un rival, {veto} vetos par nos propres tags, {margin} tués par la marge, {nowin} sans répondant.',
         pairAdviceTitle: 'Positifs volés — classés par échecs récupérables',
+        impactRecovers: 'récupère {n}',
+        impactSilences: 'réduit au silence {m}',
+        silenceConfirmTitle: 'Appliquer un tag qui réduit des positifs au silence ?',
+        silenceConfirmBody:
+          'Cette proposition supprime des positifs mesurés sur le dépôt cible tout en récupérant les volés. L’appliquer est un compromis délibéré que l’administration assume.',
+        silenceCancel: 'Annuler',
+        silenceApply: 'Appliquer quand même',
         pairRecovers: 'Corriger cette paire récupère {n} des {m} positifs perdus',
         sharpeningTitle: 'Affûtage additif — tags de claim et termes de head pour ce dépôt',
         sharpeningRejected: 'Écarté — un terme ne doit ni supprimer les positifs de ce dépôt ni voler ceux du rival.',

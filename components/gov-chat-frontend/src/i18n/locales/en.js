@@ -2323,11 +2323,14 @@ export default {
           'Lost positives: {steal} stolen by a rival, {veto} vetoed by own tags, {margin} margin-killed, {nowin} unclaimed.',
         classes: {
           rivalLexicalEcho: '{n} question(s) a neighbouring repository wins because its words look alike',
-          rivalLexicalEchoAction: 'Teach the rival to step aside — add the suggested tags below.',
-          outOfFamilyAdvertising: '{n} question(s) this repository claimed that belong to another repository',
-          outOfFamilyAdvertisingAction: 'Remove the over-broad tags — the removals below undo the advertising.',
+          rivalLexicalEchoAction:
+            'Teach the winning rival to step aside — add distinguishing tags to its forbidden list.',
+          outOfFamilyAdvertising:
+            '{n} question(s) this repository claimed although they sit outside what it should answer',
+          outOfFamilyAdvertisingAction:
+            'Remove or reword the over-broad tags that make this repository claim what it should not.',
           victimForbiddenSelfSabotage: '{n} of the repository’s own questions blocked by its own forbidden tags',
-          victimForbiddenSelfSabotageAction: 'Reword the colliding tag — the collision cards below name the fix.',
+          victimForbiddenSelfSabotageAction: 'Reword the colliding forbidden tag — the evidence above names it.',
           aspirationalFrontmatter: '{n} question(s) about a subject no repository in the evaluated scope covers',
           aspirationalFrontmatterAction:
             'Fix the declared topics or split the corpus — these questions moved to the suite’s boundary set.',

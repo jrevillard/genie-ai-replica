@@ -3875,14 +3875,15 @@ export default {
           'Positivos perdidos: {steal} roubados por um rival, {veto} vetados por etiquetas próprias, {margin} eliminados por margem, {nowin} sem reclamante.',
         classes: {
           rivalLexicalEcho: '{n} pergunta(s) que um repositório vizinho ganha porque as palavras se parecem',
-          rivalLexicalEchoAction: 'Ensine o rival a se afastar — adicione as etiquetas sugeridas abaixo.',
-          outOfFamilyAdvertising: '{n} pergunta(s) reivindicada(s) por este repositório mas que pertencem a outro',
+          rivalLexicalEchoAction:
+            'Ensine o rival vencedor a se afastar — adicione etiquetas distintas à lista proibida dele.',
+          outOfFamilyAdvertising:
+            '{n} pergunta(s) que este repositório reivindicou embora estejam fora do que deveria responder',
           outOfFamilyAdvertisingAction:
-            'Remova as etiquetas amplas demais — as remoções abaixo desfazem a publicidade.',
+            'Remova ou reformule as etiquetas amplas demais que fazem o repositório reivindicar o que não deve.',
           victimForbiddenSelfSabotage:
             '{n} pergunta(s) do próprio repositório bloqueada(s) pelas suas próprias etiquetas proibidas',
-          victimForbiddenSelfSabotageAction:
-            'Reformule a etiqueta em colisão — os cartões de colisão abaixo nomeiam a correção.',
+          victimForbiddenSelfSabotageAction: 'Reformule a etiqueta proibida em colisão — a evidência acima a nomeia.',
           aspirationalFrontmatter: '{n} pergunta(s) sobre um tema que nenhum repositório do escopo avaliado cobre',
           aspirationalFrontmatterAction:
             'Corrija os temas declarados ou divida o corpus — estas perguntas foram para o conjunto fronteira da suíte.',

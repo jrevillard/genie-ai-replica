@@ -2814,6 +2814,21 @@ describe('#2338 WI-7 — the six-class failure cards', () => {
     w.unmount();
   });
 
+  it('the card actions name the remedy directly — no promises of sections that may not render', async () => {
+    const w = await mountWithClasses();
+    const c1 = w.find('[data-test-id="failure-class-card-rival_lexical_echo"]');
+    const c2 = w.find('[data-test-id="failure-class-card-out_of_family_advertising"]');
+    const c3 = w.find('[data-test-id="failure-class-card-victim_forbidden_self_sabotage"]');
+    // class 3's remedy is named directly (forbidden_collision_cards has no FE render)
+    expect(c3.text()).toContain('evidence above names it');
+    expect(/collision cards/i.test(c3.text())).toBe(false);
+    // classes 1/2 never promise chips "below" (those sections render conditionally)
+    expect(c1.text()).toContain('step aside');
+    expect(c2.text()).toContain('outside what it should answer');
+    for (const c of [c1, c2, c3]) expect(/below/i.test(c.text())).toBe(false);
+    w.unmount();
+  });
+
   it('honest absence: advice without failure_classes renders no cards, no crash', async () => {
     const w = mountDialog({ initialTab: 'suites' });
     await w.vm.$nextTick();

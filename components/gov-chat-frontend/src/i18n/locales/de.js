@@ -3905,13 +3905,14 @@ export default {
         classes: {
           rivalLexicalEcho: '{n} Frage(n), die ein Nachbar-Repository gewinnt, weil sich seine Wörter ähneln',
           rivalLexicalEchoAction:
-            'Bringen Sie dem Rivalen bei auszuweichen — fügen Sie die vorgeschlagenen Tags unten hinzu.',
-          outOfFamilyAdvertising: '{n} Frage(n), die dieses Repository beanspruchte, aber einem anderen gehören',
+            'Bringen Sie dem siegreichen Rivalen bei auszuweichen — fügen Sie dessen Verbotsliste unterscheidende Tags hinzu.',
+          outOfFamilyAdvertising:
+            '{n} Frage(n), die dieses Repository beanspruchte, obwohl sie außerhalb dessen liegen, was es beantworten sollte',
           outOfFamilyAdvertisingAction:
-            'Entfernen Sie die zu breiten Tags — die Entfernungen unten machen die Werbung rückgängig.',
+            'Entfernen oder formulieren Sie die zu breiten Tags um, die das Repository zu Ansprüchen verleiten, die es nicht stellen sollte.',
           victimForbiddenSelfSabotage: '{n} eigene Frage(n), blockiert durch die eigenen verbotenen Tags',
           victimForbiddenSelfSabotageAction:
-            'Formulieren Sie den kollidierenden Tag um — die Kollisionskarten unten nennen die Korrektur.',
+            'Formulieren Sie den kollidierenden verbotenen Tag um — der Beleg oben nennt ihn.',
           aspirationalFrontmatter: '{n} Frage(n) zu einem Thema, das kein Repository des bewerteten Umfangs abdeckt',
           aspirationalFrontmatterAction:
             'Korrigieren Sie die deklarierten Themen oder teilen Sie den Korpus — diese Fragen wanderten in die Grenzmenge der Suite.',

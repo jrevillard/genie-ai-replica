@@ -3852,12 +3852,13 @@ export default {
           'Positive zilizopotea: {steal} ziliba na mdhibiti, {veto} zilikataliwa na v tags vyenyewe, {margin} zilifufuliwa na margin, {nowin} hakuna mdaai.',
         classes: {
           rivalLexicalEcho: 'Maswali {n} ambayo undani jirani linashinda kwa sababu maneno yake yanafanana',
-          rivalLexicalEchoAction: 'Mfundishe mpinzani kujiepusha — ongeza lebo zilizopendekezwa hapa chini.',
-          outOfFamilyAdvertising: 'Maswali {n} ambayo undani hili liliyatarakia lakini ni ya undani lingine',
-          outOfFamilyAdvertisingAction: 'Ondoa lebo pana mno — uondoaji hapa chini unaghairi matangazo hayo.',
+          rivalLexicalEchoAction:
+            'Mfundishe mpinzani mshindi kujiepusha — ongeza lebo za kutofautisha kwenye orodha yake ya marufuku.',
+          outOfFamilyAdvertising:
+            'Maswali {n} ambayo undani hili liliyatarakia ingawa ni nje ya yapasio linapaswa kujibu',
+          outOfFamilyAdvertisingAction: 'Ondoa au andika upya lebo pana mno zinazofanya undani lidai asiyo paswa.',
           victimForbiddenSelfSabotage: 'Maswali {n} ya kwake yaliyozuiwa na lebo zake za marufuku',
-          victimForbiddenSelfSabotageAction:
-            'Andika upya lebo inayogongana — kadi za mgongano hapa chini zinaonyesha marekebisho.',
+          victimForbiddenSelfSabotageAction: 'Andika upya lebo ya marufuku inayogongana — ushahidi hapo juu unaiita.',
           aspirationalFrontmatter: 'Maswali {n} kuhusu mada ambayo undani wowote wa wigo uliopimwa haufuniki',
           aspirationalFrontmatterAction:
             'Rekebisha mada zilizotangazwa au gawanya korpusi — maswali haya yamehamia kwenye seti ya mpaka ya suite.',

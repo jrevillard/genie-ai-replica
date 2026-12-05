@@ -3782,11 +3782,12 @@ export default {
           'الإيجابيات المفقودة: {steal} سُرقت من منافس، {veto} رُفضت بوسومها الخاصة، {margin} قُتلت بالهامش، {nowin} بلا مدّعٍ.',
         classes: {
           rivalLexicalEcho: '{n} سؤال(ات) يفوز بها مستودع مجاور لأن كلماته متشابهة',
-          rivalLexicalEchoAction: 'علم المنافس الابتعاد — أضف الوسوم المقترحة أدناه.',
-          outOfFamilyAdvertising: '{n} سؤال(ات) طالبه هذا المستودع لكنها تعود لمستودع آخر',
-          outOfFamilyAdvertisingAction: 'أزل الوسوم الأوسع من اللازم — الإزالات أدناه تتراجع عن ذلك الإعلان.',
+          rivalLexicalEchoAction: 'علم المنافس الفائز الابتعاد — أضف وسومًا مميزة إلى قائمته المنهية.',
+          outOfFamilyAdvertising: '{n} سؤال(ات) طالبه هذا المستودع رغم أنها خارج ما يجب أن يجيب عنه',
+          outOfFamilyAdvertisingAction:
+            'أزل الوسوم الأوسع من اللازم أو أعد صياغتها — تلك التي تجعل المستودع يطالب بما لا ينبغي.',
           victimForbiddenSelfSabotage: '{n} سؤال(ات) من أسئلته محجوبة بوسومه المنهية الخاصة',
-          victimForbiddenSelfSabotageAction: 'أعد صياغة الوسم المتصادم — بطاقات التصادم أدناه تسمي الإصلاح.',
+          victimForbiddenSelfSabotageAction: 'أعد صياغة الوسم المنهي المتصادم — الدليل أعلاه يسميه.',
           aspirationalFrontmatter: '{n} سؤال(ات) عن موضوع لا يغطيه أي مستودع في النطاق المقيَّم',
           aspirationalFrontmatterAction:
             'صحِّح المواضيع المعلنة أو قسِّم المدونة — هذه الأسئلة انتقلت إلى المجموعة الحدودية للطقم.',

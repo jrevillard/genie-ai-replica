@@ -1134,6 +1134,26 @@ describe('#2338 WI-7 — explainSuiteFailures carries the six-class grouping', (
     expect(logger.warn.mock.calls.some((c) => c[0] === 'head-suite.explain.boundary_load_failed')).toBe(true);
   });
 
+  it('a WI-5-era suite (payload.out_set, the pre-rename key) still feeds class 4', async () => {
+    mockExplainRun([{ query: 'q-margin', kind: 'positive', under_test_wins_head: false, head_claimed: false }]);
+    if (!__mockDb._stores.okf_head_test_runs) __mockDb._stores.okf_head_test_runs = {};
+    __mockDb._stores.okf_head_test_runs['s1'] = {
+      _key: 's1',
+      repo_id: 'me',
+      kind: 'suite',
+      suite_key: 's1',
+      payload: {
+        out_set: [
+          { query: 'o1', cls: 'out_set', subject_class: 'commentary' },
+          { query: 'o2', cls: 'out_set', subject_class: 'commentary' }
+        ]
+      }
+    };
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    expect(out.failure_classes.aspirational_frontmatter.count).toBe(2);
+    expect(out.failure_classes.aspirational_frontmatter.by_subject_class).toEqual({ commentary: 2 });
+  });
+
   it('the persisted explain doc carries the grouping', async () => {
     mockExplainRun(SIX_ROWS);
     await svc.explainSuiteFailures('me', 's1', {});

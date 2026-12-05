@@ -3888,13 +3888,15 @@ export default {
           'Positivos perdidos: {steal} robados por un rival, {veto} vetados por etiquetas propias, {margin} eliminados por margen, {nowin} sin reclamador.',
         classes: {
           rivalLexicalEcho: '{n} pregunta(s) que gana un depósito vecino porque sus palabras se parecen',
-          rivalLexicalEchoAction: 'Enseñe al rival a apartarse — añada las etiquetas sugeridas abajo.',
-          outOfFamilyAdvertising: '{n} pregunta(s) que este depósito reclamó pero pertenecen a otro depósito',
+          rivalLexicalEchoAction:
+            'Enseñe al rival ganador a apartarse — añada etiquetas distintivas a su lista de prohibidas.',
+          outOfFamilyAdvertising:
+            '{n} pregunta(s) que este depósito reclamó aunque están fuera de lo que debería responder',
           outOfFamilyAdvertisingAction:
-            'Elimine las etiquetas demasiado amplias — las eliminaciones de abajo deshacen la publicidad.',
+            'Elimine o reformule las etiquetas demasiado amplias que hacen reclamar al depósito lo que no debe.',
           victimForbiddenSelfSabotage: '{n} pregunta(s) propias bloqueadas por sus propias etiquetas prohibidas',
           victimForbiddenSelfSabotageAction:
-            'Reformule la etiqueta en colisión — las tarjetas de colisión de abajo nombran la corrección.',
+            'Reformule la etiqueta prohibida en colisión — la evidencia de arriba la nombra.',
           aspirationalFrontmatter: '{n} pregunta(s) sobre un tema que ningún depósito del ámbito evaluado cubre',
           aspirationalFrontmatterAction:
             'Corrija los temas declarados o divida el corpus — estas preguntas pasaron al conjunto frontera de la suite.',

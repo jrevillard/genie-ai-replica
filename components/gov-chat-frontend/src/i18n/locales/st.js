@@ -3875,12 +3875,15 @@ export default {
           'Di-positive tse lahlehileng: {steal} di-swa ke ba qhog, {veto} di-hoile ke di-tags tsa bona, {margin} di-swa ke margin, {nowin} ha ho mo-claimi.',
         classes: {
           rivalLexicalEcho: 'Lipotso tse {n} setsi se maheng se hapang ka mantsoe a ts’oanang',
-          rivalLexicalEchoAction: 'Ithute kgaisano ho icamtha — eketsa malaeng a hloaho.',
-          outOfFamilyAdvertising: 'Lipotso tse {n} setsi sena se tiile teng empa ke tsa setsi se seng',
-          outOfFamilyAdvertisingAction: 'Tlosa malaeng a phara haholo — tlosong ka tlase ea hlola poballo.',
+          rivalLexicalEchoAction:
+            'Ithute kgaisano e hapileng ho icamtha — eketsa malaeng a aroahaneng lethathong la eona la thibelo.',
+          outOfFamilyAdvertising:
+            'Lipotso tse {n} setsi sena se tiile teng leha li ka tlase ho seo se lokelang ho araba',
+          outOfFamilyAdvertisingAction:
+            'Tlosa kapa ngola hape malaeng a phara haholo a etsang hore setsi se tiile tse ha se lokelang.',
           victimForbiddenSelfSabotage: 'Lipotso tse {n} tsa bona tse thibetseng ke malaeng a bona a thibetseng',
           victimForbiddenSelfSabotageAction:
-            'Ngola hape lehemu le gamelanang — likarata tsa ts’oao ka tlase li bolela tokiso.',
+            'Ngola hape lehemu la thibelo le gamelanang — bopaki bo kaholimo bo le bitsa.',
           aspirationalFrontmatter:
             'Lipotso tse {n} ka taba eo setsi se seng le se seng se hlahlobileng se sa e akaretsa',
           aspirationalFrontmatterAction:

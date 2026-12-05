@@ -3688,7 +3688,9 @@ async function explainSuiteFailures(repoId, suiteKey, opts = {}) {
     let suiteBoundaryRows = [];
     try {
       const suiteDoc = await loadSuiteDoc(db, repoId, suiteKey);
-      suiteBoundaryRows = (suiteDoc.payload && suiteDoc.payload.boundary) || [];
+      // the WI-5-era key: suites persisted BEFORE the boundary rename carry
+      // the population under payload.out_set — read it as the fallback
+      suiteBoundaryRows = (suiteDoc.payload && (suiteDoc.payload.boundary || suiteDoc.payload.out_set)) || [];
     } catch (e) {
       logger.warn('head-suite.explain.boundary_load_failed', {
         repo_id: repoId,
@@ -3697,7 +3699,7 @@ async function explainSuiteFailures(repoId, suiteKey, opts = {}) {
       });
     }
     const classified = classifyFailureRows(run.payload.results || [], repoId, { boundaryRows: suiteBoundaryRows });
-    span.setAttribute('okf.headsuite.failure_classes', classified.failing_total);
+    span.setAttribute('okf.headsuite.failing_classified', classified.failing_total);
     logger.info('head-suite.explain.failure_classes', {
       repo_id: repoId,
       suite_key: suiteKey,

@@ -3853,12 +3853,13 @@ export default {
           'Positif yang hilang: {steal} dicuri rival, {veto} diveto tag sendiri, {margin} gugur margin, {nowin} tanpa pengklaim.',
         classes: {
           rivalLexicalEcho: '{n} pertanyaan yang dimenangkan repositori tetangga karena katanya mirip',
-          rivalLexicalEchoAction: 'Ajari rival untuk mundur — tambahkan tag yang disarankan di bawah.',
-          outOfFamilyAdvertising: '{n} pertanyaan yang diklaim repositori ini tetapi milik repositori lain',
-          outOfFamilyAdvertisingAction: 'Hapus tag yang terlalu luas — penghapusan di bawah membatalkan iklan itu.',
+          rivalLexicalEchoAction: 'Ajari rival yang menang untuk mundur — tambahkan tag pembeda ke daftar larangannya.',
+          outOfFamilyAdvertising: '{n} pertanyaan yang diklaim repositori ini padahal di luar yang seharusnya dijawab',
+          outOfFamilyAdvertisingAction:
+            'Hapus atau tulis ulang tag yang terlalu luas yang membuat repositori mengklaim hal yang tak seharusnya.',
           victimForbiddenSelfSabotage: '{n} pertanyaan sendiri yang diblokir tag larangan miliknya sendiri',
           victimForbiddenSelfSabotageAction:
-            'Tulis ulang tag yang bertabrakan — kartu tabrakan di bawah menyebutkan perbaikannya.',
+            'Tulis ulang tag larangan yang bertabrakan — bukti di atas menyebutkannya.',
           aspirationalFrontmatter:
             '{n} pertanyaan tentang topik yang tidak dicakup repositori mana pun dalam lingkup evaluasi',
           aspirationalFrontmatterAction:

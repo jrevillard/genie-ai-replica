@@ -3786,14 +3786,14 @@ export default {
           'Positive a si: {steal} nya wɔ sani, {veto} wo hyeɛ no too, {margin} margin kun, {nowin} obi nkyea.',
         classes: {
           rivalLexicalEcho: 'Nsɛmmisa {n} a repo a ɛbɛn hɔ no di nkonim wɔ mu, ɛfiri sɛ ne nsɛmfua de sɛ biara',
-          rivalLexicalEchoAction: 'Kyɛ rival no kwan — ka nsɛmfua a wɔakyerɛkyerɛ no a ɛwɔ ase ha no ho.',
-          outOfFamilyAdvertising: 'Nsɛmmisa {n} a repo yi gyee no mu nanso ɛwɔ repo foforɔ',
+          rivalLexicalEchoAction: 'Kyɛ rival a odii nkonim no kwan — ka nsɛmfua a ɛkyekyɛ mu to ne baraa nwoma no ho.',
+          outOfFamilyAdvertising: 'Nsɛmmisa {n} a repo yi gyee no mu ɛnwɔ a ɛwɔ nea ɛsɛ sɛ ɛnie no akyire',
           outOfFamilyAdvertisingAction:
-            'Yi nsɛmfua a ɛtrɛw dodo no fi hɔ — nneɛma a wɔayi no fi hɔ a ɛwɔ ase ha no ma no tu.',
+            'Yi nsɛmfua a ɛtrɛw dodo no mu anaɣa kyerɛw no bio — deɛ ɛma repo no gyee nea ɛnsɛ sɛ ɛgye no mu.',
           victimForbiddenSelfSabotage:
             'Nsɛmmisa {n} a ɛwɔ repo no ara mu na wɔabarawa no, ɛfiri sɛ ɛyɛ ne nsɛmfua a wɔbaraa no',
           victimForbiddenSelfSabotageAction:
-            'Kyerɛw nsɛmfua a ɛgye mu no bio — akatua a ɛwɔ ase ha no kyerɛ sɛnea wɔbɛsa no.',
+            'Kyerɛw nsɛmfua a wɔbaraa no a ɛgye mu no bio — nsɛm a ɛwɔ soro no kyerɛ ne din.',
           aspirationalFrontmatter: 'Nsɛmmisa {n} a ɛfa nneɛma ho a bia wɔn a wɔrehwehwɛ mu no, bia mma onyaa',
           aspirationalFrontmatterAction:
             'Sa nsɛmfua a wɔakyɛ no mu bio anaasɛ pa corpus no mu — nsɛmmisa yi kɔɔ suite no ahyɛn so no.',

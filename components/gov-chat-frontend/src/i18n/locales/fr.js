@@ -3893,13 +3893,14 @@ export default {
           'Positifs perdus : {steal} volés par un rival, {veto} vetos par nos propres tags, {margin} tués par la marge, {nowin} sans répondant.',
         classes: {
           rivalLexicalEcho: '{n} question(s) gagnée(s) par un dépôt voisin car ses mots se ressemblent',
-          rivalLexicalEchoAction: 'Apprenez au rival à s’écarter — ajoutez les tags suggérés ci-dessous.',
-          outOfFamilyAdvertising: '{n} question(s) revendiquée(s) par ce dépôt mais appartenant à un autre dépôt',
+          rivalLexicalEchoAction:
+            'Apprenez au rival vainqueur à s’écarter — ajoutez des tags distinctifs à sa liste interdite.',
+          outOfFamilyAdvertising:
+            '{n} question(s) revendiquée(s) par ce dépôt bien qu’elles soient hors de ce qu’il devrait répondre',
           outOfFamilyAdvertisingAction:
-            'Retirez les tags trop larges — les retraits ci-dessous annulent la publicité hors domaine.',
+            'Retirez ou reformulez les tags trop larges qui font revendiquer au dépôt ce qu’il ne devrait pas.',
           victimForbiddenSelfSabotage: '{n} question(s) du dépôt bloquée(s) par ses propres tags interdits',
-          victimForbiddenSelfSabotageAction:
-            'Reformulez le tag en collision — les cartes de collision ci-dessous nomment le correctif.',
+          victimForbiddenSelfSabotageAction: 'Reformulez le tag interdit en collision — l’évidence ci-dessus le nomme.',
           aspirationalFrontmatter: '{n} question(s) sur un sujet qu’aucun dépôt du périmètre évalué ne couvre',
           aspirationalFrontmatterAction:
             'Corrigez les sujets déclarés ou scindez le corpus — ces questions ont rejoint l’ensemble frontière de la suite.',

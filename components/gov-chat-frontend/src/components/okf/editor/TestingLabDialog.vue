@@ -2816,18 +2816,18 @@ export default {
           ),
           action: t(
             'okf.testingLab.suites.classes.rivalLexicalEchoAction',
-            'Teach the rival to step aside — add the suggested tags below.'
+            'Teach the winning rival to step aside — add distinguishing tags to its forbidden list.'
           )
         },
         {
           key: 'out_of_family_advertising',
           headline: t(
             'okf.testingLab.suites.classes.outOfFamilyAdvertising',
-            '{n} question(s) this repository claimed that belong to another repository'
+            '{n} question(s) this repository claimed although they sit outside what it should answer'
           ),
           action: t(
             'okf.testingLab.suites.classes.outOfFamilyAdvertisingAction',
-            'Remove the over-broad tags — the removals below undo the advertising.'
+            'Remove or reword the over-broad tags that make this repository claim what it should not.'
           )
         },
         {
@@ -2838,7 +2838,7 @@ export default {
           ),
           action: t(
             'okf.testingLab.suites.classes.victimForbiddenSelfSabotageAction',
-            'Reword the colliding tag — the collision cards below name the fix.'
+            'Reword the colliding forbidden tag — the evidence above names it.'
           )
         },
         {
@@ -4975,6 +4975,43 @@ export default {
 .okf-headtest__failing li {
   display: flex;
   align-items: center;
+  gap: var(--space-xs);
+}
+/* #2338 WI-7 — the six-class failure cards: one quiet surface per
+   measured class; the evidence list inherits the failing-list rhythm. */
+.okf-headtest__classes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+.okf-headtest__class-card {
+  padding: var(--space-sm) var(--space-md);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+.okf-headtest__class-head {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+.okf-headtest__class-action {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.okf-headtest__class-histogram {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.okf-headtest__class-evidence {
+  margin: 0;
+  padding-left: var(--space-md);
+  font-size: var(--text-sm);
+  display: flex;
+  flex-direction: column;
   gap: var(--space-xs);
 }
 /* 1-8d: the guardrail's rejected proposals — muted, non-interactive

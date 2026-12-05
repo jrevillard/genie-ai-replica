@@ -32,6 +32,7 @@
           :show-handle="showLeftHandle"
           @update:collapsed="onLeftCollapsedChange"
           @update:width="onLeftWidthChange"
+          @close-sidebar="onLeftCollapsedChange(true)"
         />
 
         <!-- Main content area with router view -->
@@ -75,7 +76,8 @@ import {
   persistWidth,
   persistOpen,
   readStoredWidth,
-  readStoredOpen
+  readStoredOpen,
+  openForViewport
 } from './composables/sidebarLayout.js';
 
 export default {
@@ -97,8 +99,13 @@ export default {
     // `sidebarOpen` stores "open", not "collapsed" — read it in its
     // own polarity so an existing value still means what it meant.
     const storedOpen = readStoredOpen('left', true);
+    // Below the in-flow breakpoint the sidebar is a DRAWER: the
+    // stored choice belongs to the in-flow mode. Applying it here starts
+    // the page with the sheet open and the mobile overlay intercepting
+    // every click — the drawer handles stay unreachable without a click.
+    const initialOpen = openForViewport(storedOpen, viewport);
     return {
-      isSidebarOpen: storedOpen,
+      isSidebarOpen: initialOpen,
       // The clamp runs on the stored value at construction, not only
       // on drag: a width saved at 1920 px must not be applied blind
       // at 1400 px.
@@ -481,21 +488,27 @@ export default {
       // SideBarComponent — if the two diverge, a resize leaves the
       // app in a state its CSS does not describe.
       //
-      // #2233 — this close stays a VIEW default (the drawer must not
-      // cover the chat on a narrow first view) but it no longer
-      // PERSISTS: writing the stored preference here made zooming the
-      // browser in permanently flip the user's open/collapsed choice,
-      // and the handle (now rendered at every width) is the opener
-      // that makes the closed drawer reachable again.
-      if (window.innerWidth < SIDEBAR_INFLOW_MIN_WIDTH && this.isSidebarOpen) {
-        this.isSidebarOpen = false;
-      }
+      // The close stays a VIEW default (the drawer must not cover the
+      // chat on a narrow view) and never PERSISTS: writing the stored
+      // preference here made zooming the browser in permanently flip
+      // the user's open/collapsed choice, and the handle (rendered at
+      // every width) is the opener that makes the closed drawer
+      // reachable again. The helper owns the threshold, the same one
+      // the initial state reads — one home for the breakpoint.
+      this.isSidebarOpen = openForViewport(this.isSidebarOpen, window.innerWidth);
     }
   }
 };
 </script>
 
 <style>
+/* The drawer-peek width, declared once: every consumer below the
+   in-flow breakpoint (the centre's clearing padding here, the panels'
+   own fallback reads) resolves the same number. */
+:root {
+  --sidebar-handle-width: 24px;
+}
+
 /* Global styling */
 * {
   box-sizing: border-box;
@@ -603,6 +616,21 @@ body {
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+/* The drawer mode (below the in-flow breakpoint, 1400px): the
+   collapsed drawers peek as fixed strips at the viewport edges —
+   the centre must clear them, or the strips overlap the content
+   and the responsive-layout invariant fails. The strips' width is
+   --sidebar-handle-width (declared on :root above), the same value
+   the panels' collapsed-width chains resolve to. */
+@media screen and (max-width: 1399px) {
+  .content-area {
+    /* The left drawer's peek clears on this side... */
+    padding-left: var(--sidebar-handle-width);
+    /* ...and the right drawer's peek on the other. */
+    padding-right: var(--sidebar-handle-width);
   }
 }
 

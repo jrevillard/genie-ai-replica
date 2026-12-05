@@ -65,6 +65,12 @@ Three gaps, each found by the run itself (not by reading the chart):
   the JSON; the strict parser refuses the body). The fix is verified against
   the venue's endpoint: `response_format: {"type": "json_object"}` on the
   judge call only.
+  POST-FIX RE-RUN (2026-12-05, !1252 merged): the grounding row certifies —
+  on a rich answer (stream seq 1150) the verdict frame carried
+  `judge: {ran: true, outcome: "completed", verdict: "grounded"}`,
+  `grounding_status: "grounded"`, `is_grounded: true`, 2 valid citations,
+  0 invalid (forge venue, an mr-1258 image carrying !1252; pydantic-ai
+  runtime — the judge contract is runtime-independent).
 - **The chart's agent tier is unusable as shipped**: `agent.enabled: true`
   alone yields a 503 on every chat turn (the budget knobs are empty by
   design) and an empty `AGENT_AUTHORIZED_GRAPHS` fences the corpus. Both

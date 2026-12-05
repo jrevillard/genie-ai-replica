@@ -139,6 +139,12 @@ The fix is verified against the venue's endpoint: `response_format:
 bare object → the strict parser accepts it → the strictness is preserved
 (a non-conforming answer is still an error, never a guess).
 
+POST-FIX RE-RUN (2026-12-05, !1252 merged): the grounding row certifies —
+on a rich answer the verdict frame carried
+`judge: {ran: true, outcome: "completed", verdict: "grounded"}`,
+`grounding_status: "grounded"`, `is_grounded: true`, 2 valid citations,
+0 invalid (forge venue, an image carrying !1252).
+
 ### The chart's agent tier is unusable as shipped (row 12)
 
 `agent.enabled: true` alone yields a 503 on EVERY chat turn — the ten

@@ -53,7 +53,7 @@ class _MidFlightCancelModel:
     not a pre-cancelled run, the cancellation arrives DURING the model
     call, through the harness's own execution machinery."""
 
-    async def complete(self, messages, tool_definitions, *, max_output_tokens, response_format=None):
+    async def complete(self, messages, tool_definitions, *, max_output_tokens, response_format=None, on_delta=None):
         raise asyncio.CancelledError()
 
 

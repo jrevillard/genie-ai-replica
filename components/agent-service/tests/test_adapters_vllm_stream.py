@@ -1,0 +1,303 @@
+# Copyright (C) 2026 International Telecommunication Union (ITU)
+# SPDX-License-Identifier: Apache-2.0
+"""The vLLM adapter's streaming completion: the deltas the client sees.
+
+The streaming path exists for ONE reason: the client's answer must arrive
+token-by-token like the legacy ChatQNA relay, while the loop's governance
+stays untouched — the turn the port returns is the SAME ``ModelTurn`` the
+non-streaming path returns, the tool-call deltas never reach ``on_delta``
+(they are the model's internal JSON, never display text), and the sink may
+abort the stream at any delta (the governance's insufficiency gate consults
+the ledger before the first delta is released; an aborted stream is a lost
+turn whose call still counted server-side).
+"""
+
+import asyncio
+import json
+
+import pytest
+
+from capabilities.adapters.vllm import VllmModelClient, VllmTransientError
+from capabilities.model import TransportStreamStatusError, VllmModelConfig
+
+
+def _config():
+    return VllmModelConfig(
+        generation_endpoint="https://llm.invalid",
+        model_id_override="ibm-granite/granite-4.1-8b",
+        bearer="k",
+        discovery_bearer="k",
+        tls_verify=False,
+        llm_timeout_seconds=30,
+        discovery_timeout_seconds=10,
+        window_override_tokens=0,
+        fallback_window_tokens=4096,
+    )
+
+
+class _FakeStreamTransport:
+    """A streaming transport over a recorded chunk sequence.
+
+    ``data_lines`` are the SSE ``data:`` payload strings (the JSON bodies,
+    without the ``data: `` prefix). ``post_stream`` yields them verbatim;
+    the assertion surface records whether the stream context was CLOSED
+    (an abort mid-stream must close it, not leak the connection).
+    """
+
+    def __init__(self, data_lines, status=200, error_body=None):
+        self._data_lines = data_lines
+        self._status = status
+        self._error_body = error_body
+        self.closed = False
+        self.payloads = []
+
+    async def post_stream(self, url, headers, payload, timeout_s):
+        self.payloads.append(payload)
+        if self._status >= 400:
+            self.closed = True
+            raise TransportStreamStatusError(self._status, json.dumps(self._error_body))
+        try:
+            for line in self._data_lines:
+                yield line
+        finally:
+            self.closed = True
+
+
+def _content_chunk(text, finish_reason=None):
+    delta = {"content": text} if text is not None else {}
+    if finish_reason:
+        delta["finish_reason"] = finish_reason
+    return {"choices": [{"delta": delta}]}
+
+
+def _tool_chunk(name=None, arguments=None, index=0, finish_reason=None):
+    calls = [{"index": index}]
+    if name:
+        calls[0]["id"] = f"call_{index}"
+        calls[0]["type"] = "function"
+        calls[0]["function"] = {"name": name, "arguments": arguments or ""}
+    elif arguments:
+        calls[0]["function"] = {"arguments": arguments}
+    delta = {"tool_calls": calls}
+    if finish_reason:
+        delta["finish_reason"] = finish_reason
+    return {"choices": [{"delta": delta}]}
+
+
+def _usage_chunk(prompt, completion):
+    return {"choices": [], "usage": {"prompt_tokens": prompt, "completion_tokens": completion}}
+
+
+def _sse(lines):
+    return [json.dumps(line) if not isinstance(line, str) else line for line in lines]
+
+
+async def _collect(transport, on_delta):
+    client = VllmModelClient(_config(), transport=transport)
+    deltas = []
+    turn = await client.complete(
+        [{"role": "user", "content": "q"}],
+        (),
+        max_output_tokens=100,
+        on_delta=on_delta,
+    )
+    return turn, deltas
+
+
+def test_content_deltas_flow_to_on_delta_and_turn_matches():
+    transport = _FakeStreamTransport(
+        _sse(
+            [
+                _content_chunk("Hel"),
+                _content_chunk("lo wo"),
+                _content_chunk("rld", finish_reason="stop"),
+                _usage_chunk(7, 3),
+                "[DONE]",
+            ]
+        )
+    )
+    seen = []
+
+    turn, _ = asyncio.run(_collect(transport, seen.append))
+    assert seen == ["Hel", "lo wo", "rld"]
+    assert turn.content == "Hello world"
+    assert turn.tool_calls == ()
+    assert turn.finish_reason == "stop"
+    assert turn.prompt_tokens == 7 and turn.completion_tokens == 3
+    assert transport.closed
+
+
+def test_tool_call_stream_never_reaches_on_delta():
+    """The tool-call deltas are the model's internal JSON: they accumulate
+    into the turn and NEVER touch ``on_delta`` — a client that saw them
+    would see the model's plumbing, not the answer."""
+    transport = _FakeStreamTransport(
+        _sse(
+            [
+                _tool_chunk(name="list_slots", arguments='{"da'),
+                _tool_chunk(arguments='te": "2026-12-01"}', index=0),
+                _content_chunk(None, finish_reason="tool_calls"),
+                "[DONE]",
+            ]
+        )
+    )
+    seen = []
+
+    turn, _ = asyncio.run(_collect(transport, seen.append))
+    assert seen == []
+    assert turn.content is None
+    assert len(turn.tool_calls) == 1
+    assert turn.tool_calls[0].name == "list_slots"
+    assert turn.tool_calls[0].arguments == {"date": "2026-12-01"}
+    assert turn.finish_reason == "tool_calls"
+
+
+def test_mixed_stream_text_flows_and_tools_assemble():
+    transport = _FakeStreamTransport(
+        _sse(
+            [
+                _content_chunk("Let me check."),
+                _tool_chunk(name="search_knowledge", arguments='{"q": "rag"}', index=0),
+                _content_chunk(None, finish_reason="tool_calls"),
+                "[DONE]",
+            ]
+        )
+    )
+    seen = []
+
+    turn, _ = asyncio.run(_collect(transport, seen.append))
+    assert seen == ["Let me check."]
+    assert turn.tool_calls[0].name == "search_knowledge"
+
+
+def test_on_delta_abort_closes_the_stream_and_propagates():
+    """The sink's gate may abort at any delta: the exception propagates out
+    of ``complete`` (the turn is lost — the governance replaces the text on
+    this path) and the stream context closes."""
+    transport = _FakeStreamTransport(
+        _sse(
+            [
+                _content_chunk("first"),
+                _content_chunk("second"),
+                _content_chunk("third", finish_reason="stop"),
+            ]
+        )
+    )
+
+    class _Abort(Exception):
+        pass
+
+    async def _run():
+        def on_delta(text):
+            if text == "second":
+                raise _Abort()
+
+        await _collect(transport, on_delta)
+
+    with pytest.raises(_Abort):
+        asyncio.run(_run())
+    assert transport.closed
+
+
+def test_stream_http_error_is_the_typed_transient():
+    transport = _FakeStreamTransport(_sse([]), status=502, error_body={"error": "bad gateway"})
+
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(transport, lambda t: None))
+    assert "502" in str(exc.value)
+
+
+def test_streaming_payload_carries_stream_and_usage_options():
+    transport = _FakeStreamTransport(_sse([_content_chunk("a", finish_reason="stop"), "[DONE]"]))
+
+    asyncio.run(_collect(transport, lambda t: None))
+    payload = transport.payloads[0]
+    assert payload["stream"] is True
+    assert payload["stream_options"] == {"include_usage": True}
+
+
+def test_unarmed_port_takes_the_non_streaming_path():
+    """``on_delta=None`` is today's call verbatim: the recorded
+    ``stream: False`` sampling param stays (never ``True``), one
+    whole-body read, no ``stream_options``."""
+
+    class _WholeTransport:
+        def __init__(self):
+            self.payloads = []
+
+        async def post_json(self, url, headers, payload, timeout_s):
+            self.payloads.append(payload)
+            body = {
+                "choices": [{"message": {"content": "whole"}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            }
+            return 200, body
+
+    transport = _WholeTransport()
+    client = VllmModelClient(_config(), transport=transport)
+    turn = asyncio.run(client.complete([{"role": "user", "content": "q"}], (), max_output_tokens=100))
+    assert turn.content == "whole"
+    assert transport.payloads[0]["stream"] is False
+    assert "stream_options" not in transport.payloads[0]
+
+
+# ---------------------------------------------------------------------
+# The stream's failure and tolerance contracts (audit gaps)
+# ---------------------------------------------------------------------
+
+
+def test_an_empty_stream_is_the_typed_no_choice_failure():
+    """A 200 stream that carries NO choice chunk (usage-only, say) is the
+    stream shape of "carries no choice": the typed transient, never a
+    None-content answered turn."""
+    transport = _FakeStreamTransport(_sse([_usage_chunk(1, 1), "[DONE]"]))
+
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(transport, lambda t: None))
+    assert "no choice" in str(exc.value)
+
+
+def test_malformed_and_non_object_chunks_are_skipped():
+    """A keepalive shaped like data (unparseable) or a non-object chunk is
+    skipped, not fatal: one garbage line must not kill the call."""
+    transport = _FakeStreamTransport(_sse(["not-json", "[]", _content_chunk("a", finish_reason="stop"), "[DONE]"]))
+    seen = []
+
+    turn, _ = asyncio.run(_collect(transport, seen.append))
+    assert seen == ["a"]
+    assert turn.content == "a"
+
+
+def test_a_stream_timeout_is_the_typed_transient():
+    """The stream path wraps the transport's timeout into the typed
+    transient — a raw TimeoutError would escape the loop's failure
+    classification."""
+
+    class _TimeoutTransport:
+        async def post_stream(self, url, headers, payload, timeout_s):
+            raise TimeoutError("read timed out")
+            yield  # pragma: no cover — makes this an async generator
+
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(_TimeoutTransport(), lambda t: None))
+    assert "TimeoutError" in str(exc.value)
+
+
+def test_fragmented_tool_arguments_that_are_not_json_are_the_typed_transient():
+    """The streamed strictness mirrors the whole-body path's: arguments
+    that assemble into non-JSON fail the call, they never reach the loop
+    as a garbage dispatch."""
+    transport = _FakeStreamTransport(
+        _sse(
+            [
+                _tool_chunk(name="list_slots", arguments='{"da'),
+                _tool_chunk(arguments='te": NOT_JSON}', index=0),
+                _content_chunk(None, finish_reason="tool_calls"),
+                "[DONE]",
+            ]
+        )
+    )
+
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(transport, lambda t: None))
+    assert "not valid JSON" in str(exc.value)

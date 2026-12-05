@@ -298,23 +298,26 @@ describe('#2336 WI-5 — the unanswerability gate (carrier-aware out_set)', () =
       return { all: async () => [] };
     });
   }
+  // the generation fixture every gate test rides: carried_classes +
+  // labeled positives, nothing else minted
+  function mockGeneration(positive, carried = ['primary-texts']) {
+    frontmatterService.vllmChatCompletions.mockResolvedValue(
+      llmResponse({ carried_classes: carried, positive, negative: [], keywords: [] })
+    );
+  }
 
   it('moves aspirational-class positives to payload.out_set on a bare carrier', async () => {
     // the carrier's only sibling carries 'kenya-services' — NOT commentary
     mockSiblings([
       { repo_id: 'sib-x', name: 'Kenya Services', text: 'Kenya gov services', topics: ['kenya-services'] }
     ]);
-    frontmatterService.vllmChatCompletions.mockResolvedValue(
-      llmResponse({
-        carried_classes: ['primary-texts'],
-        positive: [
-          { query: 'a primary text analysis query', subject_class: 'primary-texts', reason: 'carried' },
-          { query: 'a commentary query on the primary corpus', subject_class: 'commentary', reason: 'claimed' },
-          { query: 'second commentary angle', subject_class: 'commentary', reason: 'claimed' }
-        ],
-        negative: [],
-        keywords: []
-      })
+    mockGeneration(
+      [
+        { query: 'a primary text analysis query', subject_class: 'primary-texts', reason: 'carried' },
+        { query: 'a commentary query on the primary corpus', subject_class: 'commentary', reason: 'claimed' },
+        { query: 'second commentary angle', subject_class: 'commentary', reason: 'claimed' }
+      ],
+      ['primary-texts']
     );
     const suite = await svc.generateSuite('me', { n_positive: 3 }, { binding: BINDING });
     expect(suite.payload.positive).toHaveLength(1);
@@ -335,53 +338,41 @@ describe('#2336 WI-5 — the unanswerability gate (carrier-aware out_set)', () =
 
   it('control: a carrier repo carrying X keeps X-candidates as positives', async () => {
     mockSiblings([{ repo_id: 'sib-x', name: 'Commentary House', text: 'commentary corpus', topics: ['commentary'] }]);
-    frontmatterService.vllmChatCompletions.mockResolvedValue(
-      llmResponse({
-        carried_classes: ['primary-texts'],
-        positive: [
-          { query: 'a primary text analysis query', subject_class: 'primary-texts', reason: 'carried' },
-          {
-            query: 'a commentary query on the primary corpus',
-            subject_class: 'commentary',
-            reason: 'sibling carries it'
-          }
-        ],
-        negative: [],
-        keywords: []
-      })
+    mockGeneration(
+      [
+        { query: 'a primary text analysis query', subject_class: 'primary-texts', reason: 'carried' },
+        {
+          query: 'a commentary query on the primary corpus',
+          subject_class: 'commentary',
+          reason: 'sibling carries it'
+        }
+      ],
+      ['primary-texts']
     );
     const suite = await svc.generateSuite('me', { n_positive: 2 }, { binding: BINDING });
     expect(suite.payload.positive).toHaveLength(2);
-    expect(suite.payload.out_set || []).toHaveLength(0);
+    expect(suite.payload.out_set).toHaveLength(0);
   });
 
   it('unlabeled positives stay positives — the gate moves only rows it can classify', async () => {
     mockSiblings([]);
-    frontmatterService.vllmChatCompletions.mockResolvedValue(
-      llmResponse({
-        carried_classes: ['primary-texts'],
-        positive: [
-          { query: 'an unlabeled query', reason: 'no subject_class label' },
-          { query: 'another unlabeled query', reason: 'no label' }
-        ],
-        negative: [],
-        keywords: []
-      })
+    mockGeneration(
+      [
+        { query: 'an unlabeled query', reason: 'no subject_class label' },
+        { query: 'another unlabeled query', reason: 'no label' }
+      ],
+      ['primary-texts']
     );
     const suite = await svc.generateSuite('me', { n_positive: 2 }, { binding: BINDING });
     expect(suite.payload.positive).toHaveLength(2);
-    expect(suite.payload.out_set || []).toHaveLength(0);
+    expect(suite.payload.out_set).toHaveLength(0);
   });
 
   it('without a binding the gate never fires (deployment suites unchanged)', async () => {
     mockSiblings([]);
-    frontmatterService.vllmChatCompletions.mockResolvedValue(
-      llmResponse({
-        carried_classes: ['primary-texts'],
-        positive: [{ query: 'an aspirational query', subject_class: 'commentary', reason: 'claimed' }],
-        negative: [],
-        keywords: []
-      })
+    mockGeneration(
+      [{ query: 'an aspirational query', subject_class: 'commentary', reason: 'claimed' }],
+      ['primary-texts']
     );
     const suite = await svc.generateSuite('me', { n_positive: 1 }, {});
     expect(suite.payload.positive).toHaveLength(1);
@@ -404,53 +395,37 @@ describe('#2336 WI-5 — the unanswerability gate (carrier-aware out_set)', () =
     expect(prompt).toContain('carried_classes');
   });
 
-  it('F1: the gate ENGAGES on a sibling-less bound carrier (map block + schema present, gate runs on carried_classes alone)', async () => {
+  it('the gate engages on a sibling-less bound carrier (carried_classes alone carries the map)', async () => {
     mockSiblings([]);
-    frontmatterService.vllmChatCompletions.mockResolvedValue(
-      llmResponse({
-        carried_classes: ['primary-texts'],
-        positive: [
-          { query: 'a primary text analysis query', subject_class: 'primary-texts', reason: 'carried' },
-          { query: 'an aspirational commentary query', subject_class: 'commentary', reason: 'claimed' }
-        ],
-        negative: [],
-        keywords: []
-      })
+    mockGeneration(
+      [
+        { query: 'a primary text analysis query', subject_class: 'primary-texts', reason: 'carried' },
+        { query: 'an aspirational commentary query', subject_class: 'commentary', reason: 'claimed' }
+      ],
+      ['primary-texts']
     );
     const suite = await svc.generateSuite('me', { n_positive: 2 }, { binding: BINDING });
-    const prompt = frontmatterService.vllmChatCompletions.mock.calls[0][0][0].content;
-    expect(prompt).toContain('CARRIER TOPIC MAP');
-    expect(prompt).toContain('subject_class');
-    expect(prompt).toContain('carried_classes');
     expect(suite.payload.positive).toHaveLength(1);
     expect(suite.payload.out_set).toHaveLength(1);
     expect(suite.payload.out_set[0].subject_class).toBe('commentary');
   });
 
-  it('F2: class-tag variants canonicalize — a carried class spelled with spaces stays', async () => {
+  it('class-tag variants canonicalize — a carried class spelled with spaces stays', async () => {
     mockSiblings([]);
-    frontmatterService.vllmChatCompletions.mockResolvedValue(
-      llmResponse({
-        carried_classes: ['primary texts'],
-        positive: [{ query: 'a primary text analysis query', subject_class: 'primary-texts', reason: 'carried' }],
-        negative: [],
-        keywords: []
-      })
+    mockGeneration(
+      [{ query: 'a primary text analysis query', subject_class: 'primary-texts', reason: 'carried' }],
+      ['primary texts']
     );
     const suite = await svc.generateSuite('me', { n_positive: 1 }, { binding: BINDING });
     expect(suite.payload.positive).toHaveLength(1);
-    expect(suite.payload.out_set || []).toHaveLength(0);
+    expect(suite.payload.out_set).toHaveLength(0);
   });
 
-  it('F4: a __proto__ subject_class is counted in the migration log (null-prototype map)', async () => {
+  it('a __proto__ subject_class is counted in the migration log (null-prototype map)', async () => {
     mockSiblings([]);
-    frontmatterService.vllmChatCompletions.mockResolvedValue(
-      llmResponse({
-        carried_classes: ['primary-texts'],
-        positive: [{ query: 'a weird labeled query', subject_class: '__proto__', reason: 'odd label' }],
-        negative: [],
-        keywords: []
-      })
+    mockGeneration(
+      [{ query: 'a weird labeled query', subject_class: '__proto__', reason: 'odd label' }],
+      ['primary-texts']
     );
     const suite = await svc.generateSuite('me', { n_positive: 1 }, { binding: BINDING });
     expect(suite.payload.out_set).toHaveLength(1);
@@ -463,35 +438,27 @@ describe('#2336 WI-5 — the unanswerability gate (carrier-aware out_set)', () =
     expect(arg.classes['__proto__']).toBe(1);
   });
 
-  it('F5: the gate classifies only the nPositive survivors — overshoot rows never promised', async () => {
+  it('the gate classifies only the scored ask — overshoot rows never promised', async () => {
     mockSiblings([]);
-    frontmatterService.vllmChatCompletions.mockResolvedValue(
-      llmResponse({
-        carried_classes: ['primary-texts'],
-        positive: [
-          { query: 'carried one', subject_class: 'primary-texts', reason: 'carried' },
-          { query: 'carried two', subject_class: 'primary-texts', reason: 'carried' },
-          { query: 'overshoot aspirational', subject_class: 'commentary', reason: 'over the ask' }
-        ],
-        negative: [],
-        keywords: []
-      })
+    mockGeneration(
+      [
+        { query: 'carried one', subject_class: 'primary-texts', reason: 'carried' },
+        { query: 'carried two', subject_class: 'primary-texts', reason: 'carried' },
+        { query: 'overshoot aspirational', subject_class: 'commentary', reason: 'over the ask' }
+      ],
+      ['primary-texts']
     );
     const suite = await svc.generateSuite('me', { n_positive: 2 }, { binding: BINDING });
     expect(suite.payload.positive).toHaveLength(2);
-    expect(suite.payload.out_set || []).toHaveLength(0);
+    expect(suite.payload.out_set).toHaveLength(0);
   });
 
-  it('F7: the persisted subject_class and reason cap the label length', async () => {
+  it('the persisted subject_class caps the label length', async () => {
     mockSiblings([]);
     const longLabel = 'x'.repeat(120);
-    frontmatterService.vllmChatCompletions.mockResolvedValue(
-      llmResponse({
-        carried_classes: ['primary-texts'],
-        positive: [{ query: 'a long-labeled query', subject_class: longLabel, reason: 'runaway label' }],
-        negative: [],
-        keywords: []
-      })
+    mockGeneration(
+      [{ query: 'a long-labeled query', subject_class: longLabel, reason: 'runaway label' }],
+      ['primary-texts']
     );
     const suite = await svc.generateSuite('me', { n_positive: 1 }, { binding: BINDING });
     expect(suite.payload.out_set).toHaveLength(1);

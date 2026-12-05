@@ -64,6 +64,7 @@ const { norm } = require('./ragas-attribution-service');
 const normText = norm; // legacy name at the collapse-order call sites
 
 const frontmatterService = require('./frontmatter-service');
+const { slugify } = require('./slug');
 const repositoryService = require('./repository-service');
 const headTestService = require('./head-test-service');
 // #2061 phase 3 (E-7): the pairing between a suite's binding and a run —
@@ -260,9 +261,10 @@ function suitePrompt(
   nNearMiss,
   nMeta = 3,
   nAbstention = 0,
-  outSiblings = [],
-  carrierMapText = ''
+  // the extension tail as one object — positional params stopped scaling
+  ext = { outSiblings: [], carrierMapText: '' }
 ) {
+  const { outSiblings = [], carrierMapText = '' } = ext;
   const siblingText = siblings.length
     ? siblings.map((s) => `- "${s.name}"\n  ${String(s.text || '').slice(0, 400)}`).join('\n')
     : '(no other repository currently has a vectorized head)';
@@ -638,9 +640,8 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
       // The EXCLUDED set: what the evaluated scope does NOT include. The
       // abstention probes are minted from these — and only from these the
       // caller may read (the binding already dropped the rest).
-      // binding.out_set = the context's EXCLUDED repositories (the
-      // abstention probes' source) — unrelated to payload.out_set (the
-      // WI-5 migrated boundary positives) despite the shared name.
+      // binding.out_set = the context's EXCLUDED repositories — the name
+      // collision with payload.out_set is fenced at the span attribute.
       const outIds = (binding.out_set || []).map((r) => r.repo_id).filter((id) => id !== repoId);
       outSiblings = outIds.length ? await loadSiblingContext(db, repoId, { repoIds: outIds }) : [];
     }
@@ -652,20 +653,21 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
     // #2336 WI-5 — the map text the prompt presents (binding only): one
     // line per sibling with its frontmatter topics, verbatim.
     const carrierMapText = binding
-      ? siblings
-          .map(
-            (s) =>
-              '- "' +
-              String((s && s.name) || '') +
-              '": ' +
-              ((Array.isArray(s.topics) ? s.topics : []).join(', ') || '(no topics declared)')
-          )
-          .join('\n') ||
-        // a sibling-less bound carrier is LEGAL (assertUnderTestInCarrier
-        // allows it) — the map block must still reach the model, or the
-        // label schema never does and the gate silently no-ops exactly
-        // where the aspirational claim is most likely
-        '(no sibling repositories in the evaluated carrier — only the classes the repository under test\u2019s own content actually covers count)'
+      ? siblings.length
+        ? siblings
+            .map(
+              (s) =>
+                '- "' +
+                String((s && s.name) || '') +
+                '": ' +
+                ((Array.isArray(s.topics) ? s.topics : []).join(', ') || '(no topics declared)')
+            )
+            .join('\n')
+        : // a sibling-less bound carrier is LEGAL (assertUnderTestInCarrier
+          // allows it) — the map block must still reach the model, or the
+          // label schema never does and the gate silently no-ops exactly
+          // where the aspirational claim is most likely
+          '(no sibling repositories in the evaluated carrier — only the classes the repository under test’s own content actually covers count)'
       : '';
     const llm = {
       positive: [],
@@ -800,19 +802,10 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
         const callTopics = takeTopics(sampleTopics(Math.max(needR, 0)));
         const rowsInCall = cP + cN + cNm + cM + cA + callTopics.length;
         if (!rowsInCall) break;
-        const callPrompt = suitePrompt(
-          repo,
-          fm,
-          siblings,
-          cP,
-          cN,
-          callTopics,
-          cNm,
-          cM,
-          cA,
+        const callPrompt = suitePrompt(repo, fm, siblings, cP, cN, callTopics, cNm, cM, cA, {
           outSiblings,
           carrierMapText
-        );
+        });
         const resp = await frontmatterService.vllmChatCompletions([{ role: 'user', content: callPrompt }], {
           // ~34 tokens per row + JSON overhead, scaled to the chunk — a
           // fixed budget truncated large asks mid-JSON.
@@ -881,25 +874,28 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
       logger.warn('head-suite.generate.llm_failed', { repo_id: repoId, error: e.message });
     }
 
-    // #2336 WI-5 — the UNANSWERABILITY GATE. On a bound context the
-    // carrier's aggregate topic map (the siblings' frontmatter topics plus
-    // the classes the generation LLM reports the under-test's own content
-    // as ACTUALLY covering — the claim/carry distinction) decides where a
-    // labeled positive may live: a positive whose subject_class NO
-    // carrier repo carries is unanswerable by construction — it would
-    // pollute the pass bar — so it MIGRATES to payload.out_set as a
-    // boundary row instead of staying a positive. The gate fires ONLY
-    // with a binding (a deployment suite has no carrier to compare
-    // against, and the behaviour is unchanged); unlabeled positives stay,
-    // because the gate moves only rows it can classify. This is a
-    // reclassification, never a discard: the row is preserved, counted,
-    // and carries the reason.
+    // ONE cap, unconditional: the gate partitions the SCORED ask —
+    // overshoot rows (beyond nPositive) were never promised a slot, and
+    // they must not inflate the boundary population either.
+    llm.positive = llm.positive.slice(0, nPositive);
+
+    // #2336 WI-5 — the UNANSWERABILITY GATE: on a bound context a labeled
+    // positive whose subject_class no carrier repo carries is unanswerable
+    // by construction — it MIGRATES to payload.out_set as a boundary row
+    // (a reclassification, never a discard: preserved, counted, reasoned).
+    // Binding-only; unlabeled positives stay — the gate moves only rows it
+    // can classify.
     const outSetRows = [];
+    // the class-count map — computed once at the END of the gate, read by
+    // the out_set log AND the generated log; null prototype so a
+    // '__proto__' subject_class is counted, never silently dropped
+    let outSetClasses = Object.create(null);
     if (binding) {
-      // Class tags are canonicalized before membership (F2): the model
-      // produces separator variants across its own two fields ('primary
-      // texts' in carried_classes, 'primary-texts' on the row) — they are
-      // ONE class, and an exact-string miss would migrate rows the model
+      // Class tags canonicalize through slugify (the SSOT this repo
+      // already runs on — #1190) before membership: the model produces
+      // separator variants across its own two fields ('primary texts' in
+      // carried_classes, 'primary-texts' on the row) — they are ONE
+      // class, and an exact-string miss would migrate rows the model
       // itself declared carried. Persisted spellings are untouched.
       // ASYMMETRY (known boundary, documented): a SIBLING's advertised
       // frontmatter topics are trusted as carried here — the claim/carry
@@ -907,34 +903,23 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
       // through the same LLM pass). A sibling advertising an uncovered
       // class keeps its positives scored; deriving sibling carry the same
       // way is the follow-up.
-      const canonClass = (t) =>
-        String(t)
-          .trim()
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, '-')
-          .replace(/^-+|-+$/g, '');
       const carrierMap = new Set(
         siblings
           .flatMap((s) => (Array.isArray(s.topics) ? s.topics : []))
-          .map((t) => canonClass(t))
+          .map((t) => slugify(t))
           .filter(Boolean)
       );
-      for (const c of llm.carried_classes) carrierMap.add(canonClass(c));
-      // F5: the gate classifies the SCORED ask, not the generation
-      // overshoot — rows beyond nPositive were never promised a slot and
-      // the slice would silently drop them; they must not inflate the
-      // boundary population either.
-      llm.positive = llm.positive.slice(0, nPositive);
+      for (const c of llm.carried_classes) carrierMap.add(slugify(c));
       const staying = [];
       for (const p of llm.positive) {
         const labeled = typeof p.subject_class === 'string' ? p.subject_class.trim() : '';
-        // F7: cap the persisted label — a runaway model label would
-        // otherwise bloat every migrated row and the log map's keys
-        const clsLabel = labeled.slice(0, 80);
-        if (!labeled || carrierMap.has(canonClass(labeled))) {
+        if (!labeled || carrierMap.has(slugify(labeled))) {
           staying.push(p);
           continue;
         }
+        // the persisted label caps at 80 — a runaway model label would
+        // otherwise bloat every migrated row and the log map's keys
+        const clsLabel = labeled.slice(0, 80);
         outSetRows.push({
           query: String(p.query).trim(),
           kind: 'negative',
@@ -949,16 +934,15 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
             '" is carried by NO repository in the evaluated carrier — unanswerable by construction (boundary probe, not a positive)'
         });
       }
+      outSetClasses = outSetRows.reduce(
+        (m, r) => ((m[r.subject_class] = (m[r.subject_class] || 0) + 1), m),
+        Object.create(null)
+      );
       if (outSetRows.length) {
         logger.info('head-suite.generate.out_set', {
           repo_id: repoId,
           migrated: outSetRows.length,
-          // F4: null prototype — a subject_class of '__proto__' (or any
-          // inherited key) must still be COUNTED, not silently dropped
-          classes: outSetRows.reduce(
-            (m, r) => ((m[r.subject_class] = (m[r.subject_class] || 0) + 1), m),
-            Object.create(null)
-          ),
+          classes: outSetClasses,
           carrier_map: [...carrierMap]
         });
       }
@@ -974,7 +958,6 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
     const positive = stampIn(
       llm.positive
         .filter((p) => p && typeof p.query === 'string' && p.query.trim())
-        .slice(0, nPositive)
         .map((p) => ({
           query: p.query.trim(),
           kind: 'positive',
@@ -1150,9 +1133,7 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
       by_class: byClass,
       off_domain_topics: randomTopics,
       out_set: binding ? outSetRows.length : null,
-      out_set_classes: binding
-        ? outSetRows.reduce((m, r) => ((m[r.subject_class] = (m[r.subject_class] || 0) + 1), m), Object.create(null))
-        : null
+      out_set_classes: binding ? outSetClasses : null
     });
     return suiteDoc;
   });

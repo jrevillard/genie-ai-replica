@@ -30,6 +30,10 @@ jest.mock('../services/repository-service', () => ({
 jest.mock('../services/head-test-service', () => ({
   routingTest: jest.fn(),
   guardSuggestions: jest.fn(),
+  // #2337 WI-6 /simplify — the rival-positives loader's canonical home is
+  // the sibling; the pair leg delegates, so the mock carries it (default:
+  // no runs -> the veto degrades exactly as the loader's [] contract).
+  latestRunPositives: jest.fn(async () => []),
   // #2333 WI-2 — the removal guardrail, mocked like its sibling
   guardRemovals: jest.fn(),
   // #78665: runSuite prefetches the static per-row context through this
@@ -923,11 +927,13 @@ describe('explainSuiteFailures (Story 1-8c — batch advice for the latest run)'
     expect(out.rejected).toEqual(GUARD.rejected);
     expect(out.source).toBe('llm');
     expect(out.note).toBe('covers the failing subjects');
-    // the guardrail sees the FULL normalized proposal set AND this run's
-    // positive queries (the veto-impact simulation input)
+    // the guardrail sees the FULL normalized proposal set, this run's
+    // positive queries (the veto-impact simulation input), AND the failing
+    // queries as the measured recovery (#2337 WI-6)
     expect(headTestService.guardSuggestions).toHaveBeenCalledTimes(1);
     expect(headTestService.guardSuggestions).toHaveBeenCalledWith('me', expect.any(Array), {
-      positiveQueries: ['breast cancer screening age']
+      positiveQueries: ['breast cancer screening age'],
+      recoverQueries: ['hiv prevalence surveillance data', 'exercise guidelines for seniors']
     });
     expect(headTestService.guardSuggestions.mock.calls[0][1]).toEqual([
       'communicable-disease',
@@ -2782,6 +2788,10 @@ describe('#2303 — steal attribution, rival advice, sharpening, matrix ranking'
       .mockResolvedValueOnce(
         llmResponse({ claim_tags: ['claims-processing'], head_terms: ['settlement workflow'], notes: '' })
       );
+    // #2337 WI-6 /simplify: the positives loader lives on the mocked
+    // sibling now — this test's rival run doc above carries rp1/rp2, so
+    // the mock resolves the SAME positives the db read used to produce.
+    headTestService.latestRunPositives.mockResolvedValueOnce(['rp1', 'rp2']);
     headTestService.guardSuggestions.mockImplementation((repoId) =>
       repoId === 'rival'
         ? {
@@ -2798,9 +2808,12 @@ describe('#2303 — steal attribution, rival advice, sharpening, matrix ranking'
     expect(rivalMessages[0].content).toContain('Rival');
     expect(rivalMessages[0].content).toContain('s1');
     expect(rivalMessages[0].content).toContain('s3');
-    // the rival's guardrail sim ran against the RIVAL's own positive tests
+    // #2337 WI-6: the rival's guardrail now MEASURES the rival's own
+    // positives (silences) beside the recovery (the stolen queries) — the
+    // hard positiveQueries veto is the SELF-side guard only
     expect(headTestService.guardSuggestions).toHaveBeenCalledWith('rival', ['vat-forms', 'claims-processing'], {
-      positiveQueries: ['rp1', 'rp2']
+      recoverQueries: ['s1', 's2', 's3'],
+      silenceQueries: ['rp1', 'rp2']
     });
     expect(out.pair_advice[0]).toMatchObject({
       by_repo: 'rival',
@@ -2881,6 +2894,7 @@ describe('#2303 — steal attribution, rival advice, sharpening, matrix ranking'
       .mockResolvedValue(llmResponse({ removals: [], notes: '' }))
       .mockResolvedValue(llmResponse({ scope: '', notes: '' }))
       .mockResolvedValue(llmResponse({ claim_tags: ['near-rival-term', 'distinct-term'], head_terms: [], notes: '' }));
+    headTestService.latestRunPositives.mockResolvedValueOnce(['rp1', 'rp2']);
     headTestService.guardSuggestions.mockResolvedValue({
       accepted: ['near-rival-term', 'distinct-term'],
       rejected: []
@@ -3922,6 +3936,36 @@ describe('#2333 WI-2 — the rival removal + scope legs', () => {
     repositoryService.getById.mockReset();
   });
 
+  it('the additions leg measures, not vetoes — pair.impacts lands and a silencing proposal forms a chip (#2337 WI-6)', async () => {
+    removalRouteQuery();
+    frontmatterService.vllmChatCompletions
+      .mockResolvedValueOnce(llmResponse({ tags: ['VAT Forms'], notes: 'excludes the insurance subject' }))
+      .mockResolvedValueOnce(llmResponse({ removals: [], notes: '' }))
+      .mockResolvedValueOnce(llmResponse({ scope: null, notes: '' }))
+      .mockResolvedValue(llmResponse({ claim_tags: [], head_terms: [], notes: '' }));
+    headTestService.guardSuggestions.mockImplementation((repoId, tags, opts) => {
+      if (repoId !== 'rival') return Promise.resolve({ accepted: [], rejected: [] });
+      // the leg MUST NOT pass the rival's positives as positiveQueries
+      // anymore: they arrive as silenceQueries (measured) with the stolen
+      // list as recoverQueries — the veto relaxation is this issue's contract
+      if (opts && opts.positiveQueries !== undefined) {
+        return Promise.resolve({ accepted: [], rejected: [{ tag: tags[0], reason: 'legacy veto fired' }] });
+      }
+      return Promise.resolve({
+        accepted: tags,
+        rejected: [],
+        impacts: { [tags[0]]: { recovers: 2, silences: 1 } }
+      });
+    });
+    headTestService.guardRemovals.mockResolvedValue({ accepted: [], rejected: [] });
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    const rows = out.pair_advice || [];
+    expect(rows).toHaveLength(1);
+    // the chip FORMS despite silences: 1 — the UI warns + confirms
+    expect(rows[0].proposed_tags).toEqual(['vat-forms']);
+    expect(rows[0].impacts).toEqual({ 'vat-forms': { recovers: 2, silences: 1 } });
+  });
+
   it('mints pair.removals + pair.scope additively — the additions contract untouched', async () => {
     removalRouteQuery();
     frontmatterService.vllmChatCompletions
@@ -3937,6 +3981,7 @@ describe('#2333 WI-2 — the rival removal + scope legs', () => {
     headTestService.guardSuggestions.mockImplementation((repoId) =>
       repoId === 'rival' ? { accepted: ['vat-forms'], rejected: [] } : { accepted: [], rejected: [] }
     );
+    headTestService.latestRunPositives.mockResolvedValueOnce(['rp1', 'rp2']);
     headTestService.guardRemovals.mockResolvedValue({
       accepted: [{ field: 'topic', value: 'echo-tag' }],
       rejected: [{ field: 'entity', value: 'advertising', reason: 'would degrade the rival own positive "rp1"' }]
@@ -4133,7 +4178,8 @@ describe('#2333 WI-2 — the rival removal + scope legs', () => {
               ],
               note: 'rival rationale'
             },
-            scope: { proposed: 'rival scope', notes: 'rival reasoning', rejected_reason: null }
+            scope: { proposed: 'rival scope', notes: 'rival reasoning', rejected_reason: null },
+            impacts: { 'rival-topic': { recovers: 2, silences: 0 } }
           }
         ]
       },
@@ -4155,6 +4201,7 @@ describe('#2333 WI-2 — the rival removal + scope legs', () => {
     expect(row.proposed_tags).toBeUndefined();
     expect(row.removals).toBeUndefined();
     expect(row.scope).toBeUndefined();
+    expect(row.impacts).toBeUndefined();
     // identity + the victim's own queries survive (the accepted posture)
     expect(row.count).toBe(1);
     expect(row.queries).toEqual(['s1']);

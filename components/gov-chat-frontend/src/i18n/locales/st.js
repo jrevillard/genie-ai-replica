@@ -3874,6 +3874,13 @@ export default {
         classification:
           'Di-positive tse lahlehileng: {steal} di-swa ke ba qhog, {veto} di-hoile ke di-tags tsa bona, {margin} di-swa ke margin, {nowin} ha ho mo-claimi.',
         pairAdviceTitle: 'Di-positive tse swaang — di phethahetsoeng ka di failures tse ka boetswang',
+        impactRecovers: 'e busetsa {n}',
+        impactSilences: 'e thibela {m}',
+        silenceConfirmTitle: 'Kenya tag e thibelsang tse ntlafalitseng?',
+        silenceConfirmBody:
+          'Tlhahiso ena e thibela tse ntlafalitseng tse lekanyilweng polokelong ea sepheo ha e busetsa tse bohlasoa. Ho e sebedisa ke leano la boikemisetso la molaoli.',
+        silenceCancel: 'HLAKOLA',
+        silenceApply: 'Kenya le ha ho le joalo',
         pairRecovers: 'Ho lokisa pillar ena e boetsa {n} tsa {m} tse lahlehileng',
         sharpeningTitle: 'Ho bwatsha ka ho eketsa — di-tags tsa claim le mantsoe a head bakeng sa polokelo ena',
         sharpeningRejected: 'Ho qhotsoa — lentsoe ha le pasi positive tsa polokelo ena kapa hona ho ba di tsa ba qhog.',

@@ -780,11 +780,33 @@ object: {"tags": ["...", "..."]}`;
           .filter((t) => !(fm.forbidden || []).includes(t))
           .slice(0, 3);
         // Story 1-8d — mechanical guardrail before anything reaches the UI.
-        const guard = await guardSuggestions(repoId, tags, opts);
+        // WI-6 review round: the veto's positives were only ever wired in
+        // TESTS — the production route carried none, so the poisoning guard
+        // could not fire on this surface. Load the latest run's positives
+        // (fail-soft: an empty list degrades the veto exactly to its
+        // pre-WI-6 shape); an EXPLICIT opts.positiveQueries still wins.
+        // WI-6: the claimed query IS the recovery (suppressing its subject
+        // is the point), so the chip reports recovers against it.
+        let guardPositives = Array.isArray(opts.positiveQueries) ? opts.positiveQueries.filter(Boolean) : null;
+        if (guardPositives === null) {
+          try {
+            const db = await dbService.getConnection();
+            guardPositives = await latestRunPositives(db, repoId);
+          } catch (e) {
+            logger.warn('head-test.explain.positives_load_failed', { repo_id: repoId, error: e.message });
+            guardPositives = [];
+          }
+        }
+        const guard = await guardSuggestions(repoId, tags, {
+          ...opts,
+          positiveQueries: guardPositives,
+          recoverQueries: [query]
+        });
         suggestion = guard.accepted.length
           ? {
               tags: guard.accepted,
               rejected: guard.rejected,
+              ...(guard.impacts && Object.keys(guard.impacts).length ? { impacts: guard.impacts } : {}),
               source: 'llm',
               reason: "suggested forbidden tags for this query's subject (guardrail-screened)"
             }
@@ -832,6 +854,24 @@ const GUARD_REMOVALS_EPSILON = floatEnv(process.env.OKF_GUARD_REMOVALS_EPSILON, 
 const GUARD_REMOVABLE_FIELDS = ['topic', 'entity'];
 
 /**
+ * #2337 WI-6 — the latest run's positive queries for a repo: the veto's
+ * input when a caller supplies none, and the SAME loader the suite
+ * service's pair leg uses (one AQL, one extraction rule). Throws — the
+ * caller owns the failure posture (fail-soft [] in both surfaces).
+ */
+async function latestRunPositives(db, repoId) {
+  const cursor = await db.query(
+    'FOR d IN okf_head_test_runs FILTER d.repo_id == @rid AND d.kind == "run" ' +
+      'SORT d.created_at DESC LIMIT 1 RETURN d',
+    { rid: repoId }
+  );
+  const runs = await cursor.all();
+  return (((runs[0] && runs[0].payload) || {}).results || [])
+    .filter((q) => q && q.kind === 'positive' && typeof q.query === 'string' && q.query)
+    .map((q) => q.query);
+}
+
+/**
  * Screen candidate forbidden tags against the repo's own head vectors AND,
  * when positive test queries are supplied, against the vetoes they would
  * cause. The impact simulation is the decisive guard: a candidate that
@@ -862,6 +902,16 @@ async function guardSuggestions(repoId, candidates, opts = {}) {
   const positiveVectors = positiveQueries.length
     ? await frontmatterService.teiEmbed(positiveQueries.map((q) => q.query || q))
     : [];
+  // #2337 WI-6 — the MEASURED trade-off beside the veto: recoverQueries
+  // (the victim's stolen positives — suppressing them on the rival is the
+  // recovery) and silenceQueries (the rival's own positives — suppressing
+  // those is the cost). Measured reject-THEN-measure (the /simplify
+  // round): the embed + per-tag counts run AFTER the reject loop, so an
+  // all-rejected proposal pays no measurement RTT. The counts are a
+  // COUNT, never a verdict: the block above stays the hard reject; the
+  // numbers ride the chip and the UI decides (warn + confirm).
+  const recoverQueries = Array.isArray(opts.recoverQueries) ? opts.recoverQueries.filter(Boolean) : null;
+  const silenceQueries = Array.isArray(opts.silenceQueries) ? opts.silenceQueries.filter(Boolean) : null;
   const vecs = await frontmatterService.teiEmbed(list);
   // Per-tag naming data: the repo's own topic/entity/keyword VALUES (the
   // head carries only their centroids — the naming pass needs the tags).
@@ -872,7 +922,11 @@ async function guardSuggestions(repoId, candidates, opts = {}) {
   }
   const ownTagVecs = ownTags.length ? await frontmatterService.teiEmbed(ownTags.map((t) => t.value)) : [];
   const accepted = [];
+  const acceptedVecs = [];
   const rejected = [];
+  // present (as {} at minimum) whenever a measurement list was provided;
+  // undefined on the legacy shape — toEqual treats the absent key the same
+  const impacts = recoverQueries || silenceQueries ? {} : undefined;
   list.forEach((tag, i) => {
     const v = vecs && vecs[i];
     if (!Array.isArray(v)) {
@@ -932,8 +986,47 @@ async function guardSuggestions(repoId, candidates, opts = {}) {
       return;
     }
     accepted.push(tag);
+    acceptedVecs.push(v);
   });
-  return { accepted, rejected };
+  if (impacts && acceptedVecs.length) {
+    const measureTexts = [].concat(recoverQueries || [], silenceQueries || []).map((q) => q.query || q);
+    const measureVectors = measureTexts.length ? await frontmatterService.teiEmbed(measureTexts) : [];
+    // a side whose vectors did not all embed is OMITTED — a partial count
+    // understates the danger (or overstates the gain), so the chip renders
+    // no number it cannot stand behind (the honest-gap rule)
+    const sideCount = (tagVec, queries, offset) => {
+      if (!queries) return null; // the side was never requested
+      if (!queries.length) return 0; // nothing to recover/silence — measured trivially
+      let n = 0;
+      for (let i = 0; i < queries.length; i++) {
+        const qv = measureVectors[offset + i];
+        if (!Array.isArray(qv)) return null; // the pass was partial — the side is out
+        const c = cosine(tagVec, qv);
+        if (c === null) return null; // uncomparable (dimension drift) — same honest gap
+        if (c >= knobs.ROUTE_FORBIDDEN_TAG_MAX) n += 1;
+      }
+      return n;
+    };
+    const recoversOffset = recoverQueries ? recoverQueries.length : 0;
+    if (measureTexts.length) {
+      const missing = measureVectors.filter((v) => !Array.isArray(v)).length;
+      if (missing > 0) {
+        logger.warn('head-test.guard_impacts.partial_embeddings', { requested: measureTexts.length, missing });
+      }
+    }
+    // accepted and acceptedVecs are index-aligned by construction (one
+    // push per accepted tag, in order)
+    acceptedVecs.forEach((v, idx) => {
+      const tag = accepted[idx];
+      const impact = {};
+      const rec = sideCount(v, recoverQueries, 0);
+      const sil = sideCount(v, silenceQueries, recoversOffset);
+      if (rec !== null) impact.recovers = rec;
+      if (sil !== null) impact.silences = sil;
+      if (impact.recovers !== undefined || impact.silences !== undefined) impacts[tag] = impact;
+    });
+  }
+  return { accepted, rejected, impacts };
 }
 
 /**
@@ -1157,6 +1250,7 @@ module.exports = {
   explainRouting,
   guardSuggestions,
   guardRemovals,
+  latestRunPositives,
   embedQuery,
   embedQueryBatch,
   // test surface — ONLY the helpers the specs actually drive; everything

@@ -3903,6 +3903,13 @@ export default {
         classification:
           'Verlorene Positive: {steal} von einem Rivalen gestohlen, {veto} durch eigene Tags vetoiert, {margin} an der Marge getötet, {nowin} unbeantwortet.',
         pairAdviceTitle: 'Gestohlene Positive — sortiert nach wiedererlangbaren Fehlern',
+        impactRecovers: 'gewinnt {n} zurück',
+        impactSilences: 'unterdrückt {m}',
+        silenceConfirmTitle: 'Einen Tag anwenden, der Positive unterdrückt?',
+        silenceConfirmBody:
+          'Dieser Vorschlag unterdrückt gemessene Positive im Ziel-Repository und gewinnt die gestohlenen zurück. Die Anwendung ist ein bewusster Trade-off, den die Administration trägt.',
+        silenceCancel: 'Abbrechen',
+        silenceApply: 'Trotzdem anwenden',
         pairRecovers: 'Die Behebung dieses Paares erlangt {n} von {m} verlorenen Positive zurück',
         sharpeningTitle: 'Additives Schärfen — Claim-Tags und Head-Begriffe für dieses Repository',
         sharpeningRejected:

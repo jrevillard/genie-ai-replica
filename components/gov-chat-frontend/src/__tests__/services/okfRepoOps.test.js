@@ -492,3 +492,39 @@ describe('okfRepoOps.labelOptionsForDomain (labels bounded to Subject Area, Davi
     expect(ops.labelOptionsForDomain(null, 'x')).toEqual({ options: [], bounded: false });
   });
 });
+
+describe('okfRepoOps.timedDispatch (UX-5 leg channel)', () => {
+  it('times a REJECTED dispatch too — in a finally AFTER the promise settles — and propagates the rejection', async () => {
+    const order = [];
+    const err = new Error('dispatch rejected');
+    let rejectDispatch;
+    const store = {
+      dispatch: jest.fn(
+        () =>
+          new Promise((_, reject) => {
+            rejectDispatch = () => {
+              order.push('settled');
+              reject(err);
+            };
+          })
+      )
+    };
+    const timing = jest.fn(() => order.push('timed'));
+    const pending = ops.timedDispatch(store, 'okf/headRebuild', { repoId: 'r-1' }, 'leg-name', timing, { k: 1 });
+    const assertion = expect(pending).rejects.toBe(err);
+    rejectDispatch();
+    await assertion;
+    // The mutation gate: a plain `return store.dispatch(...)` (no await)
+    // would call timing BEFORE the promise settles — order flips to
+    // ['timed', 'settled'] and every leg reads ~0 ms.
+    expect(order).toEqual(['settled', 'timed']);
+    expect(timing).toHaveBeenCalledWith('leg-name', expect.any(Number), { k: 1 });
+    expect(store.dispatch).toHaveBeenCalledWith('okf/headRebuild', { repoId: 'r-1' });
+  });
+
+  it('omitting the timing callback skips the leg row entirely', async () => {
+    const store = { dispatch: jest.fn().mockResolvedValue({ ok: true }) };
+    await expect(ops.timedDispatch(store, 'okf/x', {}, 'leg-name')).resolves.toEqual({ ok: true });
+    expect(store.dispatch).toHaveBeenCalledWith('okf/x', {});
+  });
+});

@@ -761,6 +761,20 @@ export function acknowledgePii(repoId, acknowledge = true, actor = {}) {
   return repoOkfService.acknowledgePii(repoId, acknowledge, actor);
 }
 
+/** UX-5 measurement channel (#1516, #1523): time ONE store dispatch as a
+ * named Lab leg. `timing` is the caller's leg-time sink (legTiming
+ * signature: leg, startedAtMs, extra) — one [okf-lab-timing] row per
+ * dispatch, emitted in a finally so a REJECTED dispatch is timed too. */
+export async function timedDispatch(store, type, payload, leg, timing, extra) {
+  const startedAtMs = Date.now();
+  try {
+    return await store.dispatch(type, payload);
+  } finally {
+    // The slowest, failed leg is the one the channel exists to find.
+    if (timing) timing(leg, startedAtMs, extra);
+  }
+}
+
 /** Generic lifecycle dispatcher — the single entry point for the store's
  * lifecycleTransition action (wizard + editor + dashboard all route here). */
 export function lifecycle(repoId, action, actor = {}) {
@@ -796,5 +810,6 @@ export default {
   friendlyLifecycleError,
   translateLifecycleError,
   translateLabError,
-  acknowledgePii
+  acknowledgePii,
+  timedDispatch
 };

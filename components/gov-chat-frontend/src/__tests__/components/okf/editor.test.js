@@ -23,31 +23,25 @@ jest.mock('@/services/notificationService', () => ({
 
 // Subject Areas load from the Knowledge Hierarchy via okfRepoOps — the
 // dashboard's domain-filter regression test pins that contract with a
-// canned tree (no network in jsdom). isBuilding mirrors the real semantics
-// (conversion non-terminal) so the dashboard's building-poll test can drive it.
+// canned tree (no network in jsdom).
+// The REAL module is spread in (#1523): the pure predicates (isBuilding,
+// isRedraining, isLabelsStale, friendlyLifecycleError) run for real — no
+// hand mirror to drift — and only the I/O exports the mounted stack
+// reaches are overridden.
 jest.mock('@/services/okfRepoOps', () => {
   // BOTH spellings: components import .default; others use the named exports.
   const impl = {
+    ...jest.requireActual('@/services/okfRepoOps'),
     loadSubjectAreaOptions: jest.fn().mockResolvedValue([
       { value: 'Water Supply', label: 'Water Supply' },
       { value: 'Health Services', label: 'Health Services' },
       { value: 'transport', label: 'transport (legacy)' }
-    ]),
-    isBuilding: jest.fn((r) => !!(r && r.conversion && !['done', 'failed'].includes(r.conversion.status))),
-    // P0-UI: publish-state drains are REBUILDS, never building — the
-    // dashboard poll keys on this plus the drain flags.
-    isRedraining: jest.fn(
-      (r) =>
-        !!r &&
-        r.lifecycle_state === 'publish' &&
-        (r.rag_drain_active === true || !!(r.rag_ingestion && r.rag_ingestion.status === 'draining'))
-    ),
-    friendlyLifecycleError: (code, message) => message || String(code),
-    // The REAL pure predicate — FrontmatterPanel's #932 marker computes from
-    // it, and a stub would decide the pill on nothing.
-    isLabelsStale: jest.requireActual('@/services/okfRepoOps').isLabelsStale
+    ])
   };
-  return { __esModule: true, default: impl, ...impl };
+  delete impl.default; // the namespace's own bundle — impl IS the default now
+  // default LAST: impl carries the actual's own `default` key from the
+  // spread, and a trailing `...impl` would put the REAL module back.
+  return { __esModule: true, ...impl, default: impl };
 });
 
 function fakeStore() {

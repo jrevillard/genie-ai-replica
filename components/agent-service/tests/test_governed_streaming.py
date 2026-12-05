@@ -33,6 +33,7 @@ from agent.runtime import build_run_inputs
 from agent.stream_sink import AnswerStreamSink
 from agent.verification import INSUFFICIENCY_RESPONSE
 from capabilities.contract import AuthorizedRepo, OutcomeCode, ReadSourceResult
+from capabilities.model import ModelTurn
 
 AUTHORIZED_REPOS = (AuthorizedRepo(repo_id="r-1", graph_name="G"),)
 
@@ -41,8 +42,10 @@ ANSWER = "The grievance process takes thirty days."
 
 class _StreamingScriptedModel:
     """The scripted loop model with the adapter's streaming shape: every
-    TEXT turn fires its content through ``on_delta`` in fragments as it
-    would on the wire; tool-call turns carry no content and fire none."""
+    turn's content fires through ``on_delta`` in fragments as it would on
+    the wire — INCLUDING a tool-call turn whose text rides beside the
+    calls (the adapter streams every content delta; the reference loop's
+    preambles are real)."""
 
     def __init__(self, turns, fragment=6):
         self._turns = list(turns)
@@ -199,6 +202,7 @@ def _flip_scenarios():
         token=CancellationToken(),
         emitter=emitter,
         model_client=ScriptedLoopModel(()),
+        stream_sink=sink,
     )
     return inputs, sink, collector
 
@@ -244,6 +248,7 @@ def test_the_streamed_answer_suppresses_only_its_own_text():
         token=CancellationToken(),
         emitter=emitter,
         model_client=ScriptedLoopModel(()),
+        stream_sink=sink,
     )
     result = asyncio.run(
         governed_run(
@@ -253,3 +258,33 @@ def test_the_streamed_answer_suppresses_only_its_own_text():
 
     assert result.outcome == "answered"
     assert _texts(collector) == ["The ", "answer."]
+
+
+def test_a_preamble_turn_does_not_duplicate_the_final_answer():
+    """A tool-call turn may carry text beside the calls — the reference
+    loop's preambles are real, and the adapter streams them. The
+    suppression is PER TURN: the final answer streamed live must be
+    suppressed exactly once (what the client saw = the preamble + the
+    fragments, never a second whole copy of the answer)."""
+    from capabilities.model import ToolCallRequest
+
+    # Turn 2 (the read) carries a preamble beside its tool call.
+    turns = list(multihop_turns(answer=ANSWER))
+    turns[1] = ModelTurn(
+        tool_calls=(ToolCallRequest(call_id="call-2", name="read_source", arguments={"target": {"file_id": "f-1"}}),),
+        content="Let me read that document.",
+    )
+    port = _successful_port()
+    loop, collector, _, _ = _governed_loop(
+        _StreamingScriptedModel(turns), port, stream=True, authorized_repos=AUTHORIZED_REPOS
+    )
+
+    result = asyncio.run(loop.run("How are complaints handled?"))
+
+    assert result.outcome == "answered"
+    assert result.final_text == ANSWER
+    texts = _texts(collector)
+    # The preamble streamed, then the answer streamed — and the whole-text
+    # emission did NOT repeat the answer on top of its own fragments.
+    assert texts.count(ANSWER) == 0
+    assert "".join(texts) == "Let me read that document." + ANSWER

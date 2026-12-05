@@ -46,11 +46,15 @@ class AnswerStreamSink:
 
     The lifecycle governance reads: ``started`` (the wire's
     ``text_message_started`` already fired — a second one would duplicate
-    it) and ``streamed`` (the EXACT text the client received, joined).
-    Suppression is a comparison against ``streamed``, not a flag: a run
-    whose gate flipped mid-run may have streamed a preamble AND had its
-    draft replaced — the replacement must still reach the client, and
-    only the delivered-text-is-this-text case stays suppressed.
+    it) and ``turn_streamed`` (the EXACT text of the CURRENT model call
+    that the client received, joined). Suppression is a comparison
+    against ``turn_streamed``, never a run-lifetime flag and never a
+    run-lifetime join: the run's delivered text is its LAST model call's
+    text, and an earlier turn may have streamed a preamble beside its
+    tool calls — comparing a run-wide join would re-emit the whole final
+    answer on top of its own fragments. The bounded client calls
+    ``begin_turn`` before every model call; what the client saw of the
+    run stays available as ``streamed`` for the record.
     """
 
     def __init__(self, emitter: EventEmitter, gate: Callable[[], dict] | None = None):
@@ -58,6 +62,14 @@ class AnswerStreamSink:
         self._gate = gate
         self.started = False
         self._parts: list[str] = []
+        self._turn_parts: list[str] = []
+
+    def begin_turn(self) -> None:
+        """The per-turn boundary the bounded client signals: the deltas
+        after this call belong to a NEW model call, so ``turn_streamed``
+        starts empty. (A turn that streams nothing leaves it empty —
+        a held turn compares unequal, exactly as intended.)"""
+        self._turn_parts = []
 
     @property
     def streamed(self) -> str:
@@ -65,9 +77,9 @@ class AnswerStreamSink:
         return "".join(self._parts)
 
     @property
-    def delivered(self) -> bool:
-        """Whether ANY text reached the client on this sink."""
-        return bool(self._parts)
+    def turn_streamed(self) -> str:
+        """The text the client received from the CURRENT model call."""
+        return "".join(self._turn_parts)
 
     def on_delta(self, text: str) -> None:
         """One text delta from the model call's side-channel.
@@ -82,6 +94,7 @@ class AnswerStreamSink:
             self._emitter.emit(EventKind.TEXT_MESSAGE_STARTED, {"role": "assistant"})
             self.started = True
         self._parts.append(text)
+        self._turn_parts.append(text)
         self._emitter.emit(EventKind.TEXT_MESSAGE_CONTENT, {"text": text})
 
 

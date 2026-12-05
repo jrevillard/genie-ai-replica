@@ -918,7 +918,7 @@ class RequestOrchestrator:
                     max_chars=self._config.turns_max_chars,
                 ),
                 memory_block=memory_block,
-                on_delta=stream_sink.on_delta if stream_sink is not None else None,
+                stream_sink=stream_sink,
             )
             # A resolved plan REPLACES the loop runtime: the pipeline is
             # the runtime the envelope drives (the port face — the

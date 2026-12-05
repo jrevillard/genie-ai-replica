@@ -118,11 +118,14 @@ collides with one (`agent/events.py`, `BFF_FRAME_NAMES`).
 (`STREAMING_TRANSLATION_ENABLED`, the same var the BFF's translation relay
 reads — default on), the answer's `text_message_content` events arrive as
 the model's text deltas, DURING the runtime call — token-by-token, like
-the legacy ChatQNA relay. The whole-text single-event shape remains what
-a run delivers when its drafted text was HELD by the insufficiency gate
-(zero characters of a replaced draft ever stream) or when the switch is
-off. The pipeline runtimes never stream: their steps are JSON-shaped
-model calls, and they hold the raw client, not the run's bounded one.
+the legacy ChatQNA relay. A tool-call turn whose text rides beside the
+calls (a preamble) streams its text the same way, so its deltas INTERLEAVE
+with that turn's tool events; the final answer's deltas follow. The
+whole-text single-event shape remains what a run delivers when its drafted
+text was HELD by the insufficiency gate (zero characters of a replaced
+draft ever stream) or when the switch is off. The pipeline runtimes never
+stream: their steps are JSON-shaped model calls, and they hold the raw
+client, not the run's bounded one.
 
 **A cancelled run has NO terminal event.** The cancellation propagates
 untouched (`asyncio.CancelledError`), the BFF's own teardown finalizes the

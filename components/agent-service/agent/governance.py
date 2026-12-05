@@ -165,17 +165,20 @@ async def governed_run(
             ):
                 text = INSUFFICIENCY_RESPONSE
             # The streamed run's suppression: when the sink ALREADY carried
-            # exactly this text to the client (started once, one content
-            # per delta, during the runtime call), the whole-text content
-            # would duplicate it. The comparison — not a run-lifetime
-            # flag — is what keeps a mid-run gate flip honest: a run that
-            # streamed a preamble and then had its draft replaced by the
-            # insufficiency response still delivers the replacement here
-            # (the client saw the preamble, and sees the standard message
-            # after it; only a ``started`` event is withheld — it already
-            # fired). A fully held run streams nothing, compares unequal,
-            # and takes the whole-text trio unchanged.
-            streamed_this_text = stream_sink is not None and stream_sink.streamed == text
+            # exactly this text to the client DURING the runtime call
+            # (started once, one content per delta), the whole-text content
+            # would duplicate it. The comparison is PER TURN — the run's
+            # delivered text is its last model call's text, and an earlier
+            # turn may have streamed a preamble beside its tool calls, so
+            # a run-lifetime join would re-emit the whole answer on top of
+            # its own fragments. A mid-run gate flip stays honest: a run
+            # that streamed a preamble and then had its draft replaced by
+            # the insufficiency response still delivers the replacement
+            # here (the client saw the preamble, and sees the standard
+            # message after it; only a ``started`` event is withheld — it
+            # already fired). A fully held run streams nothing, compares
+            # unequal, and takes the whole-text trio unchanged.
+            streamed_this_text = stream_sink is not None and stream_sink.turn_streamed == text
             if not streamed_this_text:
                 if stream_sink is None or not stream_sink.started:
                     inputs.emitter.emit(EventKind.TEXT_MESSAGE_STARTED, {"role": "assistant"})

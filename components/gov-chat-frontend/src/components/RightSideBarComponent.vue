@@ -913,8 +913,13 @@ export default {
     transform: translateX(0);
   }
 
+  /* The closed drawer peeks at its own edge — the collapsed width is
+     the handle (24px), and the legacy inward shift (100% - 50px) was
+     written for a 50px rail: against a 24px box it floats the strip
+     inboard of the edge, over the chat's content. Same shape as the
+     left panel's peek rule. */
   .sidebar.collapsed {
-    transform: translateX(calc(100% - 50px));
+    transform: translateX(0);
   }
 }
 </style>

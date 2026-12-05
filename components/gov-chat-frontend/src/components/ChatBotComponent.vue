@@ -1358,9 +1358,9 @@ export default {
     // would push the centre below its usable floor.
     this.leftWidthSnapshot = readStoredWidth('left');
     this.rightSidebarWidth = clampWidth('right', readStoredWidth('right'), this.leftWidthSnapshot, window.innerWidth);
-    // #2233 — below the in-flow breakpoint the drawer STARTS CLOSED
-    // (a view default, never persisted): the stored wide-viewport
-    // preference must not mount the off-canvas sheet over the chat.
+    // Below the in-flow breakpoint the drawer STARTS CLOSED (a view
+    // default, never persisted): the stored wide-viewport preference
+    // must not mount the off-canvas sheet over the chat.
     this.rightSidebarCollapsed =
       typeof window !== 'undefined' && window.innerWidth < SIDEBAR_INFLOW_MIN_WIDTH
         ? true
@@ -1611,6 +1611,16 @@ export default {
         // applies on restore, not only on drag". Storage is
         // deliberately NOT rewritten: a width the user chose at a wide
         // viewport comes back when they widen the window again.
+        //
+        // The right drawer closes below the in-flow breakpoint on the
+        // same coalesced pass, exactly as the mount-time default does:
+        // a panel opened at a wide viewport must not ride the resize
+        // down as a fixed sheet docked over the chat. View default,
+        // never persisted — the same rule the left panel's resize
+        // close follows.
+        if (window.innerWidth < SIDEBAR_INFLOW_MIN_WIDTH && !this.rightSidebarCollapsed) {
+          this.rightSidebarCollapsed = true;
+        }
       });
     },
     handleStorage(e) {

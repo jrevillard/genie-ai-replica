@@ -343,6 +343,11 @@ export default {
   align-items: center;
   justify-content: center;
   position: relative;
+  /* Above the drawer overlay (z-index 1000): with the sheet open the
+     overlay covers the whole panel box, and the strip is the control
+     that both opened the drawer and must close it — it has to win the
+     click over the overlay. The sheet (1001) sits between the two. */
+  z-index: 1002;
   background: color-mix(in oklch, var(--surface) 60%, transparent);
   cursor: col-resize;
   touch-action: none;

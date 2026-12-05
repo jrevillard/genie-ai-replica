@@ -29,8 +29,9 @@ binding.out_set KEEPS its name (the context/binding surface, per
 TESTING-LAB-SCOPING). Why: WI-7's FE puts the suite's migrated rows in the
 SAME dialog as the binding-derived surfaces; the product's human-facing
 word for these probes is already "boundary"; three fence comments in
-head-suite-service.js exist only to police the collision; WI-5 is data-only
-— nothing persisted to migrate. Lands as the first commit AFTER the rebase
+head-suite-service.js exist only to police the collision; WI-5 was FE-silent, but suites minted by the DEPLOYED pre-rename
+builds persist the old key — the reader-side fallback
+(suiteBoundaryRows) is LOAD-BEARING; do not simplify it away. Lands as the first commit AFTER the rebase
 onto post-!1265 main (the branch is frozen while on the train). Consumers:
 the gate block, both log lines, the span attribute, the unit tests. The run
 NEVER reads the key (it iterates positive/negative only) — no run-side
@@ -134,6 +135,12 @@ itself (class 6 points at the existing split affordance).
    baseline, local-build deploy + smoke, merge-ready on David's click.
 
 ## Deferred from this story
+
+- the word "boundary" is ALSO the run-verdict term (lastRunSummary.boundary
+  = the held/breached verdict over SCORED abstention probes) while the
+  payload.boundary rows are the NEVER-scored migrated aspirational
+  positives — the class-4 copy says "boundary set"; disambiguate in user
+  testing if the two populations conflate.
 
 - boundary rows in the suites tab's own list render (the card points;
   a full boundary-list UI is FE follow-up if the Lab wants it).

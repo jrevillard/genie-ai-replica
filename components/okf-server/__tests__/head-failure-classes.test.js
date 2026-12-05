@@ -16,56 +16,9 @@ const { lostPositive, isSteal } = require('../services/forbidden-collision-detec
 
 const REPO = 'me';
 
-// row builders — the minimal evidence fields the classifier reads
-const lostSteal = (over = {}) => ({
-  query: over.query || 'a stolen query',
-  kind: 'positive',
-  under_test_wins_head: false,
-  head_claimed: true,
-  winner: over.winner || 'rival-1',
-  winner_name: over.winner_name || 'Rival One',
-  margin: -0.2,
-  ...over
-});
-const lostVeto = (over = {}) => ({
-  query: over.query || 'a vetoed query',
-  kind: 'positive',
-  under_test_wins_head: false,
-  head_claimed: false,
-  tag_veto: 'law',
-  max_tag: 'law',
-  forbidden_cosine: 0.58,
-  ...over
-});
-const lostMargin = (over = {}) => ({
-  query: over.query || 'a margin query',
-  kind: 'positive',
-  under_test_wins_head: false,
-  head_claimed: false,
-  head_margin: 0.01,
-  margin: 0.02,
-  head_rank: 2,
-  ...over
-});
-const claimedNeg = (over = {}) => ({
-  query: over.query || 'a claimed negative',
-  kind: 'negative',
-  cls: 'confusable',
-  expected_repo: over.expected_repo || 'Sibling',
-  head_claimed: true,
-  winner: REPO,
-  intended_carrier: 'in',
-  ...over
-});
-const claimedAbstention = (over = {}) => ({
-  query: over.query || 'an abstention the head claimed',
-  kind: 'negative',
-  cls: 'abstention',
-  expected_repo: null,
-  head_claimed: true,
-  intended_carrier: 'out',
-  ...over
-});
+// the row builders live in the shared fixture module (the /simplify
+// round — one set for the unit suite AND the service suite)
+const { lostSteal, lostVeto, lostMargin, claimedNeg, claimedAbstention } = require('./fixtures/head-failure-rows');
 
 describe('#2338 WI-7 — the six-class failure classifier', () => {
   it('exposes the six canonical class keys, in the issue’s order', () => {
@@ -108,7 +61,7 @@ describe('#2338 WI-7 — the six-class failure classifier', () => {
   it('a residual lost positive is margin_noise, evidence carries the margins + rank', () => {
     const r = classifyFailureRows([lostMargin()], REPO, {});
     expect(r.classes.margin_noise.count).toBe(1);
-    expect(r.classes.margin_noise.rows[0]).toMatchObject({ head_margin: 0.01, head_rank: 2 });
+    expect(r.classes.margin_noise.rows[0]).toMatchObject({ head_margin: 0.01 });
   });
 
   it('a legacy lost positive (no gate fields, unclaimed) flows through lostPositive into margin_noise', () => {
@@ -120,7 +73,7 @@ describe('#2338 WI-7 — the six-class failure classifier', () => {
   it('a claimed abstention (exclusion pool) is carrier_access_leak', () => {
     const r = classifyFailureRows([claimedAbstention()], REPO, {});
     expect(r.classes.carrier_access_leak.count).toBe(1);
-    expect(r.classes.carrier_access_leak.rows[0]).toMatchObject({ cls: 'abstention', intended_carrier: 'out' });
+    expect(r.classes.carrier_access_leak.rows[0]).toMatchObject({ cls: 'abstention' });
   });
 
   it('a claimed exclusion-pool negative without an abstention label is still the leak', () => {

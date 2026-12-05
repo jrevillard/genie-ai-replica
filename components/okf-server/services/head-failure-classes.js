@@ -17,9 +17,10 @@
 //   margin_noise                -> the scope-split pointer
 //
 // DETERMINISTIC and pure: no DB, no LLM, no clock — the forbidden-collision
-// detector's law. The family predicates lostPositive/isSteal are the ONLY
-// definitions of "lost" and "stolen" here (the drift law: the cards, the
-// four-way accounting and this classifier must agree).
+// detector's law. The family predicates lostPositive/isSteal/claimedNegative
+// are the ONLY definitions of "lost", "stolen" and "wrongly claimed" here
+// (the drift law: the cards, the four-way accounting and this classifier
+// must agree).
 //
 // Class precedence (first match wins) — each failing row lands in exactly
 // ONE class, and the partition is pinned by tests over a mixed fixture:
@@ -38,8 +39,8 @@
 //   3. rival_lexical_echo         a lost positive whose rank winner is
 //                                 another repository (isSteal).
 //   4. out_of_family_advertising  any remaining claimed negative — the head
-//                                 advertised an in-carrier family it
-//                                 shouldn't (confusable/near-miss claimed).
+//                                 advertised content it should not claim
+//                                 (confusable/near-miss/off-domain claimed).
 //   5. aspirational_frontmatter   SUITE-LEVEL, never per-row: the boundary
 //                                 population (ctx.boundaryRows) — positives
 //                                 whose subject class no carrier repository
@@ -57,7 +58,7 @@
 // failure, and counting it here would manufacture a signal that does not
 // exist. (They already surface in the run's own error column.)
 
-const { lostPositive, isSteal } = require('./forbidden-collision-detector');
+const { lostPositive, isSteal, claimedNegative } = require('./forbidden-collision-detector');
 
 // the canonical class keys, in the issue's order — the FE card order too
 const FAILURE_CLASSES = [
@@ -69,14 +70,23 @@ const FAILURE_CLASSES = [
   'margin_noise'
 ];
 
-// the evidence fields each class's card shows (query is on every row)
+// THE CARD-EVIDENCE CONTRACT: the fields each class's card renders. The FE
+// formatters (TestingLabDialog failureClassCards) read EXACTLY these names
+// off failure_classes[k].rows — keep the two lists in lockstep (the FE
+// fixture is hand-built; this table is the wire shape's source of truth).
+// carrier_access_leak renders a static line (the exclusion-pool provenance
+// IS the finding) — no per-row evidence fields.
 const CLASS_EVIDENCE = {
   rival_lexical_echo: ['winner_name', 'margin'],
-  out_of_family_advertising: ['expected_repo', 'winner_name'],
-  victim_forbidden_self_sabotage: ['tag_veto', 'max_tag', 'forbidden_cosine'],
-  carrier_access_leak: ['cls', 'intended_carrier'],
-  margin_noise: ['margin', 'head_margin', 'head_rank']
+  out_of_family_advertising: ['expected_repo'],
+  victim_forbidden_self_sabotage: ['tag_veto', 'forbidden_cosine'],
+  margin_noise: ['margin', 'head_margin']
 };
+
+// the cards show at most this many rows (the FE renders exactly these);
+// the counts stay FULL and failure_rows carries the uncapped partition —
+// the cap bounds the persisted payload's per-class rows only
+const CARD_ROW_CAP = 5;
 
 /**
  * Classify a run's results rows into the six failure classes.
@@ -85,32 +95,25 @@ const CLASS_EVIDENCE = {
  *   rows skipped (see the module comment).
  * @param {string} repoId — the repository under test (the steal predicate's
  *   self-side).
- * @param {object} ctx — { boundaryRows } — the SUITE's payload.boundary
- *   (the migrated boundary positives); absent/empty for pre-WI-7 suites and
- *   unbound generations, which is the honest absence of class 4.
+ * @param {object} ctx — { boundaryRows } — the SUITE's boundary population
+ *   (payload.boundary via the suiteBoundaryRows seam); absent/empty for
+ *   pre-WI-7 suites and unbound generations, the honest absence of class 4.
  * @returns {{ classes: Object, failure_rows: Array, failing_total: number }}
  *   classes — all six keys ALWAYS present (a stable shape for the FE):
- *   each { count, rows } with the class's evidence fields on its rows;
- *   aspirational_frontmatter additionally carries by_subject_class (the
- *   histogram) and its rows are the boundary queries. failure_rows — the
- *   per-row partition { query, kind, cls, failure_class, ...evidence }, one
- *   entry per failing row, exactly once. failing_total — failure_rows'
- *   length (the partition pin's operand: the per-row class counts sum to
- *   it; class 4 is not part of it).
+ *   each { count, rows } with rows capped at CARD_ROW_CAP; class 4 also
+ *   carries by_subject_class (the full histogram). failure_rows — the
+ *   per-row partition { query, kind, cls, failure_class, ...evidence },
+ *   one entry per failing row, UNCAPPED (the partition pin's surface).
+ *   failing_total — failure_rows' length.
  */
 function classifyFailureRows(results, repoId, ctx = {}) {
-  const classes = {};
-  for (const key of FAILURE_CLASSES) {
-    classes[key] = { count: 0, rows: [] };
-  }
-  classes.aspirational_frontmatter.by_subject_class = {};
   const failureRows = [];
   const list = Array.isArray(results) ? results : [];
   for (const r of list) {
     if (!r || typeof r !== 'object' || typeof r.query !== 'string' || !r.query) continue;
     if (r.error) continue; // a measurement failure is not a routing failure
     const lostPos = lostPositive(r);
-    const claimedNeg = r.kind !== 'positive' && r.head_claimed === true;
+    const claimedNeg = claimedNegative(r);
     if (!lostPos && !claimedNeg) continue; // passing rows are not failures
 
     let klass;
@@ -131,29 +134,39 @@ function classifyFailureRows(results, repoId, ctx = {}) {
       if (r[f] !== undefined) row[f] = r[f];
     }
     failureRows.push(row);
-    classes[klass].count += 1;
-    classes[klass].rows.push(row);
+  }
+  const classes = {};
+  for (const key of FAILURE_CLASSES) {
+    if (key === 'aspirational_frontmatter') continue; // built below — the boundary population
+    const rows = failureRows.filter((x) => x.failure_class === key);
+    classes[key] = { count: rows.length, rows: rows.slice(0, CARD_ROW_CAP) };
   }
   // class 4 — the suite's boundary population, histogrammed by subject
   // class. A null-prototype counter first (a '__proto__' label must count,
-  // never inherit), then copied into a plain object for the payload.
+  // never inherit), then copied into a plain object for the payload. The
+  // row cls is presentation provenance — normalized to 'boundary'
+  // unconditionally (WI-5-era rows arrive with the legacy 'out_set' value
+  // through the suiteBoundaryRows seam).
   const boundary = Array.isArray(ctx.boundaryRows) ? ctx.boundaryRows : [];
   const hist = Object.create(null);
   for (const b of boundary) {
     const label = b && typeof b.subject_class === 'string' && b.subject_class ? b.subject_class : '(unlabeled)';
     hist[label] = (hist[label] || 0) + 1;
   }
-  classes.aspirational_frontmatter.count = boundary.length;
-  classes.aspirational_frontmatter.by_subject_class = { ...hist };
-  classes.aspirational_frontmatter.rows = boundary
-    .filter((b) => b && typeof b.query === 'string' && b.query)
-    .map((b) => ({
-      query: b.query,
-      kind: b.kind || 'negative',
-      cls: b.cls || 'boundary',
-      subject_class: b.subject_class || null
-    }));
+  classes.aspirational_frontmatter = {
+    count: boundary.length,
+    rows: boundary
+      .filter((b) => b && typeof b.query === 'string' && b.query)
+      .slice(0, CARD_ROW_CAP)
+      .map((b) => ({
+        query: b.query,
+        kind: b.kind || 'negative',
+        cls: 'boundary',
+        subject_class: b.subject_class || null
+      })),
+    by_subject_class: { ...hist }
+  };
   return { classes, failure_rows: failureRows, failing_total: failureRows.length };
 }
 
-module.exports = { FAILURE_CLASSES, CLASS_EVIDENCE, classifyFailureRows };
+module.exports = { FAILURE_CLASSES, classifyFailureRows };

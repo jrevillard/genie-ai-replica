@@ -83,7 +83,7 @@ const { sidecar } = require('./ragas-sidecar-client');
 // #2334 WI-3 — the deterministic forbidden-collision detector (pure; no
 // LLM, no DB): token/lemma overlap between a repo's forbidden tags and
 // its queries, with the run's measured forbidden_cosine as evidence.
-const { detectForbiddenCollisions, isSteal, lostPositive } = require('./forbidden-collision-detector');
+const { detectForbiddenCollisions, isSteal, lostPositive, claimedNegative } = require('./forbidden-collision-detector');
 // #2338 WI-7 — the six-class failure classifier (deterministic, pure)
 const { classifyFailureRows, FAILURE_CLASSES } = require('./head-failure-classes');
 
@@ -587,6 +587,18 @@ function loadSuiteDoc(db, repoId, suiteKey) {
       }
       throw e;
     });
+}
+
+/**
+ * #2338 WI-7 — the ONE seam for reading a suite's boundary population:
+ * post-rename suites carry payload.boundary; suites minted by the
+ * DEPLOYED pre-rename builds persist the SAME rows under payload.out_set.
+ * The fallback is load-bearing (the /simplify round's altitude finding) —
+ * the next reader inherits this seam instead of re-deriving the legacy key.
+ */
+function suiteBoundaryRows(suiteDoc) {
+  const p = suiteDoc && suiteDoc.payload;
+  return (p && (p.boundary || p.out_set)) || [];
 }
 
 // ---------- public: generate ----------
@@ -3647,7 +3659,7 @@ async function explainSuiteFailures(repoId, suiteKey, opts = {}) {
       err.status = 404;
       throw err;
     }
-    const failing = (run.payload.results || []).filter((q) => q && q.kind && q.kind !== 'positive' && q.head_claimed);
+    const failing = (run.payload.results || []).filter((q) => claimedNegative(q));
     // Story 1-8d — the loop must see BOTH failure kinds. Killed positives
     // are the over-suppression signature: aggregate their veto attribution
     // so the advice is tag REMOVAL (one-click in the Lab), not addition.
@@ -3685,12 +3697,10 @@ async function explainSuiteFailures(repoId, suiteKey, opts = {}) {
     // the per-row classes; the suite's boundary population (payload.boundary)
     // feeds class 4. The suite doc is loaded FAIL-SOFT — a vanished suite is
     // honest absence (count 0), never a broken explain.
-    let suiteBoundaryRows = [];
+    let boundaryRows = [];
     try {
       const suiteDoc = await loadSuiteDoc(db, repoId, suiteKey);
-      // the WI-5-era key: suites persisted BEFORE the boundary rename carry
-      // the population under payload.out_set — read it as the fallback
-      suiteBoundaryRows = (suiteDoc.payload && (suiteDoc.payload.boundary || suiteDoc.payload.out_set)) || [];
+      boundaryRows = suiteBoundaryRows(suiteDoc);
     } catch (e) {
       logger.warn('head-suite.explain.boundary_load_failed', {
         repo_id: repoId,
@@ -3698,7 +3708,7 @@ async function explainSuiteFailures(repoId, suiteKey, opts = {}) {
         error: e.message
       });
     }
-    const classified = classifyFailureRows(run.payload.results || [], repoId, { boundaryRows: suiteBoundaryRows });
+    const classified = classifyFailureRows(run.payload.results || [], repoId, { boundaryRows });
     span.setAttribute('okf.headsuite.failing_classified', classified.failing_total);
     logger.info('head-suite.explain.failure_classes', {
       repo_id: repoId,

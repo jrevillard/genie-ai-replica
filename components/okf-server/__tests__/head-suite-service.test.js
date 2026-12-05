@@ -1043,28 +1043,15 @@ describe('listRuns', () => {
 describe('#2338 WI-7 — explainSuiteFailures carries the six-class grouping', () => {
   // the mixed fixture: one row per per-row class + a passing row; the
   // boundary population rides the suite doc in its own test
+  const { lostSteal, lostVeto, lostMargin, claimedNeg, claimedAbstention } = require('./fixtures/head-failure-rows');
+  // the SAME builders the unit suite rides (the /simplify round — the
+  // hand-rolled copies had already drifted thinner)
   const SIX_ROWS = [
-    {
-      query: 'q-steal',
-      kind: 'positive',
-      under_test_wins_head: false,
-      head_claimed: true,
-      winner: 'rival-1',
-      winner_name: 'Rival One',
-      margin: -0.2
-    },
-    {
-      query: 'q-veto',
-      kind: 'positive',
-      under_test_wins_head: false,
-      head_claimed: false,
-      tag_veto: 'law',
-      max_tag: 'law',
-      forbidden_cosine: 0.58
-    },
-    { query: 'q-margin', kind: 'positive', under_test_wins_head: false, head_claimed: false, head_margin: 0.01 },
-    { query: 'q-leak', kind: 'negative', cls: 'abstention', head_claimed: true, intended_carrier: 'out' },
-    { query: 'q-adv', kind: 'negative', cls: 'confusable', head_claimed: true, expected_repo: 'Sibling' },
+    lostSteal({ query: 'q-steal' }),
+    lostVeto({ query: 'q-veto' }),
+    lostMargin({ query: 'q-margin' }),
+    claimedAbstention({ query: 'q-leak' }),
+    claimedNeg({ query: 'q-adv' }),
     { query: 'q-pass', kind: 'negative', cls: 'confusable', head_claimed: false }
   ];
   function mockExplainRun(results, key = 'r1') {

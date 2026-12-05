@@ -3174,23 +3174,22 @@ async function redactPairAdvice(payload, opts = {}) {
           by_repo: pair.by_repo,
           code: (err && (err.code || err.errorNum || err.statusCode)) || null
         });
-        const keep = { ...pair };
-        delete keep.proposed_tags;
-        delete keep.rejected;
-        delete keep.llm_note;
-        delete keep.source;
-        // #2333 WI-2 review round: the new legs are rival-authored too —
-        // removals.rejected[].reason embeds the RIVAL's positive query text
-        // verbatim, and scope.proposed/notes are minted from the rival's
-        // scope. The strip list grows WITH the payload, or the fail-closed
-        // fence leaks through its own exception.
-        delete keep.removals;
-        delete keep.scope;
-        // #2337 WI-6: the per-tag trade-off numbers are minted FROM the
-        // rival's own positive tests — rival-authored, stripped with the
-        // rest of the legs' payload
-        delete keep.impacts;
-        keep.note = keep.note || 'the rival is outside your access — counts and your own queries only';
+        // The SURVIVOR ALLOWLIST, not a strip list (the /simplify round):
+        // the pair legs are rival-authored wholesale — every field minted
+        // from the rival's runs (removals' reasons embed the rival's query
+        // text verbatim, scope notes, the WI-6 per-tag trade-off numbers)
+        // would leak through a strip list until someone remembered to
+        // delete it. An allowlist inverts the failure: a new leg must ADD
+        // itself here to survive redaction — the fail-closed direction.
+        const keep = {
+          by_repo: pair.by_repo,
+          by_name: pair.by_name,
+          count: pair.count,
+          recoverable: pair.recoverable,
+          in_carrier: pair.in_carrier,
+          queries: pair.queries,
+          note: pair.note || 'the rival is outside your access — counts and your own queries only'
+        };
         redacted.push(keep);
         continue;
       }
@@ -3263,17 +3262,11 @@ async function getExplainFailures(repoId, suiteKey, runKey, opts = {}) {
  * self-subject and duplicate checks still apply, the veto simulation does not.
  */
 async function loadRivalLatestPositives(db, rivalRepoId) {
-  const rows = await (
-    await db.query(
-      'FOR r IN okf_head_test_runs FILTER r.repo_id == @rival && r.kind == "run" /* rival-latest-run */ ' +
-        'SORT r.created_at DESC LIMIT 1 RETURN r',
-      { rival: rivalRepoId }
-    )
-  ).all();
-  const run = rows[0];
-  return ((run && run.payload && run.payload.results) || [])
-    .filter((r) => r && r.kind === 'positive' && typeof r.query === 'string' && r.query)
-    .map((r) => r.query);
+  // the positives loader's canonical home is head-test-service (the veto's
+  // own input) — the suite leg reuses it rather than carrying a second AQL
+  // that drifts. Lazy require: this file's cross-service pattern.
+  const headTestService = require('./head-test-service');
+  return headTestService.latestRunPositives(db, rivalRepoId);
 }
 
 /**

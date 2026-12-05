@@ -30,6 +30,10 @@ jest.mock('../services/repository-service', () => ({
 jest.mock('../services/head-test-service', () => ({
   routingTest: jest.fn(),
   guardSuggestions: jest.fn(),
+  // #2337 WI-6 /simplify — the rival-positives loader's canonical home is
+  // the sibling; the pair leg delegates, so the mock carries it (default:
+  // no runs -> the veto degrades exactly as the loader's [] contract).
+  latestRunPositives: jest.fn(async () => []),
   // #2333 WI-2 — the removal guardrail, mocked like its sibling
   guardRemovals: jest.fn(),
   // #78665: runSuite prefetches the static per-row context through this
@@ -2784,6 +2788,10 @@ describe('#2303 — steal attribution, rival advice, sharpening, matrix ranking'
       .mockResolvedValueOnce(
         llmResponse({ claim_tags: ['claims-processing'], head_terms: ['settlement workflow'], notes: '' })
       );
+    // #2337 WI-6 /simplify: the positives loader lives on the mocked
+    // sibling now — this test's rival run doc above carries rp1/rp2, so
+    // the mock resolves the SAME positives the db read used to produce.
+    headTestService.latestRunPositives.mockResolvedValueOnce(['rp1', 'rp2']);
     headTestService.guardSuggestions.mockImplementation((repoId) =>
       repoId === 'rival'
         ? {
@@ -2886,6 +2894,7 @@ describe('#2303 — steal attribution, rival advice, sharpening, matrix ranking'
       .mockResolvedValue(llmResponse({ removals: [], notes: '' }))
       .mockResolvedValue(llmResponse({ scope: '', notes: '' }))
       .mockResolvedValue(llmResponse({ claim_tags: ['near-rival-term', 'distinct-term'], head_terms: [], notes: '' }));
+    headTestService.latestRunPositives.mockResolvedValueOnce(['rp1', 'rp2']);
     headTestService.guardSuggestions.mockResolvedValue({
       accepted: ['near-rival-term', 'distinct-term'],
       rejected: []
@@ -3972,6 +3981,7 @@ describe('#2333 WI-2 — the rival removal + scope legs', () => {
     headTestService.guardSuggestions.mockImplementation((repoId) =>
       repoId === 'rival' ? { accepted: ['vat-forms'], rejected: [] } : { accepted: [], rejected: [] }
     );
+    headTestService.latestRunPositives.mockResolvedValueOnce(['rp1', 'rp2']);
     headTestService.guardRemovals.mockResolvedValue({
       accepted: [{ field: 'topic', value: 'echo-tag' }],
       rejected: [{ field: 'entity', value: 'advertising', reason: 'would degrade the rival own positive "rp1"' }]

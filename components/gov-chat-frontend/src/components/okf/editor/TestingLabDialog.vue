@@ -337,7 +337,7 @@
                   role="button"
                   :data-test-id="'okf-lab-suggest-chip-' + t"
                   :title="translate('okf.testingLab.teach.addTag', 'Add to forbidden tags')"
-                  @click="onSuggestChipClick(t, suggestionImpacts)"
+                  @click="onTeachTag(t, suggestionImpacts)"
                 >
                   {{ isTaught(t) ? '✓' : '+' }} {{ t }}
                   <span
@@ -1318,7 +1318,7 @@
                   role="button"
                   :data-test-id="'okf-lab-batch-chip-' + t"
                   :title="translate('okf.testingLab.teach.addTag', 'Add to forbidden tags')"
-                  @click="onSuggestChipClick(t, batchImpacts)"
+                  @click="onTeachTag(t, batchImpacts)"
                 >
                   {{ isTaught(t) ? '✓' : '+' }} {{ t }}
                   <span
@@ -1488,7 +1488,7 @@
                         'One click adds this forbidden tag to the rival repository’s forbidden list.'
                       )
                     "
-                    @click="onRivalChipClick(t, pair)"
+                    @click="onTeachRivalTag(t, pair)"
                   >
                     {{ isRivalTaught(pair.by_repo, t) ? '✓' : '+' }} {{ t }}
                     <span
@@ -2005,7 +2005,7 @@
         </p>
         <p v-if="silenceConfirm" class="okf-headtest__teach-text okf-headtest__empty">
           <code>{{ silenceConfirm.tag }}</code> —
-          {{ impactBadge({ [silenceConfirm.tag]: silenceConfirm }, silenceConfirm.tag) }}
+          {{ impactBadge(silenceConfirm.impacts, silenceConfirm.tag) }}
         </p>
       </DsDialog>
     </DsTabs>
@@ -3315,56 +3315,67 @@ export default {
       console.debug('[okf-lab-timing]', { repo: this.repo && this.repo.repo_id, leg, ms, ...extra });
       return ms;
     },
-    /** 1-8c: add ONE suggested tag to the repo's forbidden tags (the
-     * shared two-write save), then offer the rebuild + re-run. */
-    async onTeachTag(tag) {
+    /** 1-8c: add ONE suggested tag to the repo's forbidden tags, then
+     * offer the rebuild + re-run. #2337 WI-6: the silences gate lives IN
+     * this write primitive, not in a click wrapper — "Add all" and every
+     * other caller route through the same fence, so the gate cannot be
+     * walked around one click away. A silenced chip opens the confirm;
+     * the confirm applies through the same primitives. */
+    async onTeachTag(tag, impacts) {
       if (!tag || this.isTaught(tag) || this.busy !== null) return;
+      if (this.chipSilenced(impacts, tag)) {
+        this.silenceConfirm = { tag, tags: [tag], impacts, pair: null };
+        return;
+      }
+      await this._writeSelfTags([tag], 'teach-tag');
+    },
+    /** The ONE self-frontmatter write primitive — the single chip and the
+     * bulk path land here (one error path, one ledger row shape). */
+    async _writeSelfTags(tags, rationale) {
+      if (!tags.length || this.busy !== null) return;
       this.busy = 'save-tag';
       this.error = '';
       const t0 = Date.now();
       const res = await this.$store.dispatch('okf/saveFrontmatter', {
         repoId: this.repo.repo_id,
-        shape: this.buildFrontmatterShape([tag]),
-        ledgerMeta: { rationale: 'teach-tag', run_key: this.ledgerRunKey() }
+        shape: this.buildFrontmatterShape(tags),
+        ledgerMeta: { rationale, run_key: this.ledgerRunKey() }
       });
       if (res && res.ok) this.loadFrontmatterHistory(); // the ledger shows the row it just minted
-      this.legTiming('teach-tag-save', t0);
+      this.legTiming(rationale + '-save', t0, tags.length > 1 ? { tags: tags.length } : undefined);
       this.busy = null;
       if (!res || !res.ok) {
         this.error =
           (res && res.message) || this.translate('okf.testingLab.error.saveTag', 'Could not save the forbidden tag');
         return;
       }
-      if (!this.taughtTags.includes(tag)) this.taughtTags.push(tag);
+      for (const t of tags) if (!this.taughtTags.includes(t)) this.taughtTags.push(t);
       this.$emit('changed', { frontmatter: true });
     },
-    /** 1-8c: add every remaining batch tag in ONE save. */
+    /** 1-8c: add every remaining batch tag — split at the silences gate
+     * (#2337 WI-6): the safe subset bulk-writes now, the dangerous subset
+     * waits for its confirm (the same gate the single chips go through). */
     async onTeachAllTags() {
       const pending = this.batchTags.filter((t) => !this.isTaught(t));
       if (!pending.length || this.busy !== null) return;
-      this.busy = 'save-tag';
-      this.error = '';
-      const t0 = Date.now();
-      const res = await this.$store.dispatch('okf/saveFrontmatter', {
-        repoId: this.repo.repo_id,
-        shape: this.buildFrontmatterShape(pending),
-        ledgerMeta: { rationale: 'teach-all', run_key: this.ledgerRunKey() }
-      });
-      if (res && res.ok) this.loadFrontmatterHistory(); // the ledger shows the row it just minted
-      this.legTiming('teach-all-save', t0, { tags: pending.length });
-      this.busy = null;
-      if (!res || !res.ok) {
-        this.error =
-          (res && res.message) || this.translate('okf.testingLab.error.saveTag', 'Could not save the forbidden tag');
+      const impacts = this.batchImpacts;
+      const safe = pending.filter((t) => !this.chipSilenced(impacts, t));
+      const dangerous = pending.filter((t) => this.chipSilenced(impacts, t));
+      if (safe.length) await this._writeSelfTags(safe, 'teach-all');
+      if (dangerous.length) this.silenceConfirm = { tag: dangerous[0], tags: dangerous, impacts, pair: null };
+    },
+    /** #2303: the rival chip's write entry — the silences gate lives here
+     * (the primitive the chips call), the same fence as the self side. */
+    async onTeachRivalTag(tag, pair) {
+      if (this.chipSilenced(pair && pair.impacts, tag)) {
+        this.silenceConfirm = { tag, tags: [tag], impacts: pair && pair.impacts, pair };
         return;
       }
-      for (const t of pending) if (!this.taughtTags.includes(t)) this.taughtTags.push(t);
-      this.$emit('changed', { frontmatter: true });
+      await this._writeRivalTag(tag, pair);
     },
-    /** #2303: ONE CLICK adds the rival-proposed tag to THAT rival's
-     * forbidden list — applyForbiddenToRepo builds the shape from the
-     * rival's own frontmatter, never from this repo's. */
-    async onTeachRivalTag(tag, pair) {
+    /** #2303: ONE rival write — applyForbiddenToRepo builds the shape from
+     * the rival's own frontmatter, never from this repo's. */
+    async _writeRivalTag(tag, pair) {
       if (!tag || !pair || !pair.by_repo || this.isRivalTaught(pair.by_repo, tag) || this.busy !== null) return;
       this.busy = 'advisor-apply';
       this.error = '';
@@ -3394,14 +3405,10 @@ export default {
       if (!i) return '';
       const parts = [];
       if (i.recovers !== undefined) {
-        parts.push(
-          this.translate('okf.testingLab.suites.impactRecovers', 'recovers {n}').replace('{n}', String(i.recovers))
-        );
+        parts.push(this.translate('okf.testingLab.suites.impactRecovers', 'recovers {n}', { n: i.recovers }));
       }
       if (i.silences !== undefined) {
-        parts.push(
-          this.translate('okf.testingLab.suites.impactSilences', 'silences {m}').replace('{m}', String(i.silences))
-        );
+        parts.push(this.translate('okf.testingLab.suites.impactSilences', 'silences {m}', { m: i.silences }));
       }
       return parts.join(' · ');
     },
@@ -3411,31 +3418,19 @@ export default {
       const i = impacts && impacts[tag];
       return !!(i && i.silences > 0);
     },
-    onSuggestChipClick(tag, impacts) {
-      if (this.chipSilenced(impacts, tag)) {
-        const i = impacts[tag];
-        this.silenceConfirm = { tag, rival: null, pair: null, recovers: i.recovers, silences: i.silences };
-        return;
-      }
-      this.onTeachTag(tag);
-    },
-    onRivalChipClick(tag, pair) {
-      if (this.chipSilenced(pair && pair.impacts, tag)) {
-        const i = pair.impacts[tag];
-        this.silenceConfirm = { tag, rival: pair.by_repo, pair, recovers: i.recovers, silences: i.silences };
-        return;
-      }
-      this.onTeachRivalTag(tag, pair);
-    },
     /** #2337 WI-6: the confirm dialog's action — Cancel (or close) drops
-     * the pending chip; Apply anyway performs the write the chip carried. */
+     * the pending chip(s); Apply anyway performs the writes they carried,
+     * through the SAME write primitives the gated entry would have used. */
     async onSilenceConfirm(action) {
       const c = this.silenceConfirm;
       this.silenceConfirm = null;
       // the DsDialog contract emits the action KEY STRING ($emit('action', a.key))
       if (!c || action !== 'confirm') return;
-      if (c.rival) await this.onTeachRivalTag(c.tag, c.pair);
-      else await this.onTeachTag(c.tag);
+      if (c.pair) {
+        for (const t of c.tags) await this._writeRivalTag(t, c.pair);
+      } else {
+        await this._writeSelfTags(c.tags, c.tags.length > 1 ? 'teach-all' : 'teach-tag');
+      }
     },
     /** 1-8d: the COMPREHENSIVE advisor — one call aggregates every query
      * class across the last N runs, simulates tag-set configurations

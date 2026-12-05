@@ -2390,15 +2390,8 @@ describe('#2337 WI-6 — the chips carry measured recovers/silences', () => {
     const w = await mountWithImpact({
       pair_advice: [
         {
-          by_repo: 'rival',
-          by_name: 'Rival',
-          count: 2,
-          recoverable: 2,
-          in_carrier: true,
-          queries: ['s1'],
+          ...IMPACT_ADVICE.pair_advice[0],
           proposed_tags: ['broad-tag'],
-          rejected: [],
-          source: 'llm',
           impacts: { 'broad-tag': { recovers: 2, silences: 1 } }
         }
       ]
@@ -2410,7 +2403,10 @@ describe('#2337 WI-6 — the chips carry measured recovers/silences', () => {
     await w.vm.$nextTick();
     // NO write dispatched — the confirm holds it
     expect(dispatch.mock.calls.find((c) => c[0] === 'okf/applyForbiddenToRepo')).toBeFalsy();
-    expect(w.vm.silenceConfirm).toMatchObject({ tag: 'broad-tag', silences: 1 });
+    expect(w.vm.silenceConfirm).toMatchObject({
+      tag: 'broad-tag',
+      impacts: { 'broad-tag': { recovers: 2, silences: 1 } }
+    });
     // the DsDialog contract: @action emits the action KEY STRING
     // (components/ds/Dialog.vue $emit('action', a.key)) — the review round
     // caught the handler checking an object that never arrives
@@ -2434,15 +2430,8 @@ describe('#2337 WI-6 — the chips carry measured recovers/silences', () => {
     const w = await mountWithImpact({
       pair_advice: [
         {
-          by_repo: 'rival',
-          by_name: 'Rival',
-          count: 1,
-          recoverable: 1,
-          in_carrier: true,
-          queries: ['s1'],
+          ...IMPACT_ADVICE.pair_advice[0],
           proposed_tags: ['broad-tag'],
-          rejected: [],
-          source: 'llm',
           impacts: { 'broad-tag': { recovers: 0, silences: 3 } }
         }
       ]
@@ -2454,6 +2443,37 @@ describe('#2337 WI-6 — the chips carry measured recovers/silences', () => {
     await w.vm.onSilenceConfirm('cancel');
     expect(dispatch.mock.calls.find((c) => c[0] === 'okf/applyForbiddenToRepo')).toBeFalsy();
     expect(w.vm.silenceConfirm).toBeNull();
+    w.unmount();
+  });
+
+  it('Add all cannot bypass the silences gate — the dangerous subset confirms first', async () => {
+    const w = await mountWithImpact({
+      suggested_tags: ['clean-tag', 'broad-tag'],
+      impacts: {
+        'clean-tag': { recovers: 2, silences: 0 },
+        'broad-tag': { recovers: 2, silences: 1 }
+      }
+    });
+    dispatch.mockClear();
+    const addAll = w.findAll('button').find((b) => b.text().includes('Add all'));
+    expect(addAll).toBeTruthy();
+    await addAll.trigger('click');
+    await w.vm.$nextTick();
+    // the bulk write carries only the SAFE tag; the silenced one waits
+    // for the confirm — the gate cannot be walked around one click away
+    const save = dispatch.mock.calls.find((c) => c[0] === 'okf/saveFrontmatter');
+    expect(save).toBeTruthy();
+    const savedTags = JSON.stringify(save[1]);
+    expect(savedTags).toContain('clean-tag');
+    expect(savedTags).not.toContain('broad-tag');
+    expect(w.vm.silenceConfirm).toMatchObject({ tags: ['broad-tag'] });
+    // confirming applies the dangerous subset
+    dispatch.mockClear();
+    await w.vm.onSilenceConfirm('confirm');
+    await w.vm.$nextTick();
+    const late = dispatch.mock.calls.find((c) => c[0] === 'okf/saveFrontmatter');
+    expect(late).toBeTruthy();
+    expect(JSON.stringify(late[1])).toContain('broad-tag');
     w.unmount();
   });
 

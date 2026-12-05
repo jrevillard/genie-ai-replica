@@ -57,3 +57,27 @@ FE dialog (3): badges render when impacts present; silences>0 opens the confirm
 The removals half (guardRemovals measuring recovers/silences + removal chips UI)
 — triage pinned it out of this wave; the sharpening chips (claim tags are not
 forbidden-tag vetoes — the measurement does not apply).
+
+## Review rounds
+
+/code-review (high): 2 important fixed RED-first — the confirm handler spoke an
+OBJECT against DsDialog's @action KEY-STRING contract (Apply anyway was dead);
+the per-query veto's positives were never wired in production (latest run's
+positives now load fail-soft, explicit opts wins). 3 nits: cosine-null omission,
+per-tag chip handles, badge style.
+
+/simplify (4 agents, 7 applies): reject-THEN-measure (an all-rejected proposal
+pays no measurement RTT); latestRunPositives extracted to head-test-service (one
+AQL, the suite leg delegates); impactBadge rides translate() named params;
+silenceConfirm carries the impacts slice ({tag, tags, impacts, pair}); the two
+pair_advice fixtures spread the base row; the silences gate moved INTO the write
+primitives (onTeachTag/onTeachRivalTag gate internally, _writeSelfTags/
+_writeRivalTag are the one write each — the real Add-all bypass is CLOSED, the
+wrappers are gone); redactPairAdvice inverted to the survivor allowlist (a new
+rival-authored leg must ADD itself to survive redaction — fail-closed by
+construction). 3 skips: fixture spreads beyond the two overrides (YAGNI), a
+rival-tags helper extraction (one caller), the suite mock's embedQueryBatch
+dedup (shape differs per leg).
+
+Coverage: okf-server All files 89.48 (baseline series 89.47-89.50), FE All
+files 89.84 (= baseline). 2871 BE + 5019 FE + 124 dialog tests green.

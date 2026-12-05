@@ -768,9 +768,13 @@ export function acknowledgePii(repoId, acknowledge = true, actor = {}) {
  * its payload stay exactly what the channel logged before. */
 export async function timedDispatch(store, type, payload, leg, timing, extra) {
   const startedAtMs = Date.now();
-  const res = await store.dispatch(type, payload);
-  if (timing) timing(leg, startedAtMs, extra);
-  return res;
+  try {
+    return await store.dispatch(type, payload);
+  } finally {
+    // A REJECTED dispatch is timed too — the slowest, failed leg is the
+    // one the channel exists to find (same convention as timedLoad).
+    if (timing) timing(leg, startedAtMs, extra);
+  }
 }
 
 /** Generic lifecycle dispatcher — the single entry point for the store's

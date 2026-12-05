@@ -102,7 +102,7 @@ class _Model:
         self._turns = list(turns)
         self.requests: list[dict] = []
 
-    async def complete(self, messages, tool_definitions, *, max_output_tokens, response_format=None):
+    async def complete(self, messages, tool_definitions, *, max_output_tokens, response_format=None, on_delta=None):
         self.requests.append(
             {
                 "messages": [dict(message) for message in messages],

@@ -152,23 +152,34 @@ class BoundedModelClient:
     run's monitor has left, which shrinks as the run spends it. The
     runtime never passes it — it cannot forget it — and the client it wraps
     still receives the same bound it received before the wrapper existed.
+
+    ``on_delta`` is the run's stream sink callable (the adapter's
+    side-channel), carried at per-run construction and forwarded on every
+    model call of the loop — which is why the PIPELINE executors and the
+    judge never stream: they hold the RAW client, not this wrapper, and
+    a pipeline's JSON shapes must not reach the chat as deltas. ``None``
+    (the default) keeps every call on the whole-body path.
     """
 
-    def __init__(self, client: LoopModelClient, monitor: RunBudgetMonitor) -> None:
+    def __init__(self, client: LoopModelClient, monitor: RunBudgetMonitor, on_delta=None) -> None:
         self._client = client
         self._monitor = monitor
+        self._on_delta = on_delta
 
     async def complete(
         self, messages: list[dict], tool_definitions: tuple[dict, ...], *, response_format: dict | None = None
     ) -> ModelTurn:
         """One completion, bounded by the run's remaining allowance; the
-        run's response format rides through."""
+        run's response format and the stream sink ride through (an
+        unarmed sink rides ``None`` — the adapter's own contract makes
+        that the whole-body path verbatim)."""
 
         return await self._client.complete(
             messages,
             tool_definitions,
             max_output_tokens=self._monitor.remaining_output_tokens(),
             response_format=response_format,
+            on_delta=self._on_delta,
         )
 
 
@@ -224,6 +235,7 @@ def build_run_inputs(
     turns: tuple[dict, ...] = (),
     memory_block: str = "",
     response_format: dict | None = None,
+    on_delta=None,
 ) -> RunInputs:
     """The run's inputs, assembled from the parts every caller holds.
 
@@ -237,14 +249,16 @@ def build_run_inputs(
     dialogue; the production surface re-bounds it before calling.
     ``memory_block`` (optional, default empty) is the recalled memory, in
     its final bounded shape — recall, filtering and scanning happened
-    upstream; the builder only carries it.
+    upstream; the builder only carries it. ``on_delta`` (optional,
+    default None) is the run's stream sink callable — the bounded client
+    forwards it on every model call, arming the loop's delta stream.
     """
 
     return RunInputs(
         question=question,
         instruction=instruction,
         tools=registry.definitions(),
-        model=BoundedModelClient(model_client, monitor),
+        model=BoundedModelClient(model_client, monitor, on_delta=on_delta),
         dispatcher=ToolDispatcher(registry=registry, monitor=monitor, token=token, emitter=emitter, verifier=verifier),
         monitor=monitor,
         token=token,

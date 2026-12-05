@@ -16,6 +16,8 @@ from typing import Any
 
 import httpx
 
+from capabilities.model import TransportStreamStatusError
+
 
 class TransportTimeoutError(TimeoutError):
     """The call timed out; the core classifies it as a timeout."""
@@ -77,3 +79,35 @@ class HttpxTransport:
 
     async def post_json(self, url: str, headers: dict, payload: dict, timeout_s: float) -> tuple[int, Any]:
         return await self._request(timeout_s, lambda client: client.post(url, headers=headers, json=payload))
+
+    async def post_stream(self, url: str, headers: dict, payload: dict, timeout_s: float):
+        """The streaming verb: yield the SSE ``data:`` payloads of one call.
+
+        Each yielded string is the payload AFTER the ``data:`` prefix and
+        its whitespace — the JSON chunk bodies and the terminal ``[DONE]``
+        sentinel verbatim; SSE comment lines (``:`` keepalives) and blanks
+        are skipped. The status is checked BEFORE the first event (a
+        ``>= 400`` answer raises :class:`TransportStreamStatusError` with
+        the read body — no event ever yields past a failed status), and a
+        timeout raises :class:`TransportTimeoutError` like the JSON verbs.
+
+        A generator: the caller drives it to exhaustion (or abandons it —
+        the ``async with`` blocks close the connection on the way out,
+        including on an exception raised INTO the loop by the caller's
+        sink).
+        """
+        try:
+            async with (
+                httpx.AsyncClient(timeout=timeout_s, verify=self._verify) as client,
+                client.stream("POST", url, headers=headers, json=payload) as response,
+            ):
+                if response.status_code >= 400:
+                    body = (await response.aread()).decode(errors="replace")
+                    raise TransportStreamStatusError(response.status_code, body)
+                async for line in response.aiter_lines():
+                    if line.startswith("data:"):
+                        data = line[len("data:") :].strip()
+                        if data:
+                            yield data
+        except httpx.TimeoutException as failure:
+            self._raise_transport_failure(failure)

@@ -57,6 +57,7 @@ async def governed_run(
     *,
     verifier: VerificationPipeline | None = None,
     execution_versions: dict | None = None,
+    stream_sink=None,
 ) -> RunResult:
     """Drive one runtime to its terminal, with the governance around it.
 
@@ -64,10 +65,20 @@ async def governed_run(
     keeps the probe-shaped run (the smoke harness measures the runtime, not
     the verdict). ``execution_versions`` is the record the handshake
     carries; ``None`` keeps the probe-shaped ``{"question"}`` payload.
+    ``stream_sink`` is the run's :class:`agent.stream_sink.AnswerStreamSink`
+    — ``None`` keeps the whole-text seam. When armed, the sink may have
+    streamed text deltas to the client DURING the runtime call (started
+    once, one content event per delta); the whole-text emission below then
+    fires only when the delivered text differs from what the sink carried
+    (a replaced draft after a streamed turn, say) — a second whole-text
+    ``content`` of the SAME text would duplicate the answer on the wire. A
+    run whose deltas the gate held delivered nothing streamed, and the
+    whole-text trio below runs exactly as before.
 
     The order on the wire is pinned: ``run_started`` → the tool events →
-    ``text_message_started``, ``text_message_content``,
-    ``text_message_finished`` → ``verdict`` → ``run_finished``.
+    ``text_message_started``, the ``text_message_content`` events (whole
+    text, or the streamed deltas), ``text_message_finished`` →
+    ``verdict`` → ``run_finished``.
 
     EVERY path out of this function ends with a terminal event — the
     runtime's failure, the delivery's failure, the refusal, the exhausted
@@ -153,8 +164,22 @@ async def governed_run(
                 and verifier.insufficiency_decision()["required"]
             ):
                 text = INSUFFICIENCY_RESPONSE
-            inputs.emitter.emit(EventKind.TEXT_MESSAGE_STARTED, {"role": "assistant"})
-            inputs.emitter.emit(EventKind.TEXT_MESSAGE_CONTENT, {"text": text})
+            # The streamed run's suppression: when the sink ALREADY carried
+            # exactly this text to the client (started once, one content
+            # per delta, during the runtime call), the whole-text content
+            # would duplicate it. The comparison — not a run-lifetime
+            # flag — is what keeps a mid-run gate flip honest: a run that
+            # streamed a preamble and then had its draft replaced by the
+            # insufficiency response still delivers the replacement here
+            # (the client saw the preamble, and sees the standard message
+            # after it; only a ``started`` event is withheld — it already
+            # fired). A fully held run streams nothing, compares unequal,
+            # and takes the whole-text trio unchanged.
+            streamed_this_text = stream_sink is not None and stream_sink.streamed == text
+            if not streamed_this_text:
+                if stream_sink is None or not stream_sink.started:
+                    inputs.emitter.emit(EventKind.TEXT_MESSAGE_STARTED, {"role": "assistant"})
+                inputs.emitter.emit(EventKind.TEXT_MESSAGE_CONTENT, {"text": text})
             inputs.emitter.emit(EventKind.TEXT_MESSAGE_FINISHED, {})
             if verifier is not None:
                 # The validity check and the judged grounding over the EMITTED

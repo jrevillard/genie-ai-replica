@@ -1186,6 +1186,7 @@ class _CancelDuringModelCall:
         *,
         max_output_tokens: int | None,
         response_format: dict | None = None,
+        on_delta=None,
     ):
         self._recorder["model_call_started"] = True
         self._token.cancel()

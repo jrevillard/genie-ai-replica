@@ -223,3 +223,20 @@ operator override for the same name failed the install). */ -}}
 {{- if kindIs "invalid" $v -}}{{- $v = .default -}}{{- end -}}
 {{- ternary "true" "false" (eq ($v | toString) "true") -}}
 {{- end -}}
+{{- define "genieai-umbrella.strictBoolEnvValue" -}}
+{{- /* args: value (any), default (bool), path (string — names the knob in
+  the render failure). STRICT: a PRESENT non-boolean fails the render —
+  Sprig's default/coalesce treat false as empty, so a lenient coercion
+  would silently enable a behavior against an operator's explicit off
+  switch (the streaming switch lived this trap in backend.yaml before the
+  helper existed). Absent (kindIs "invalid" — the key removed or the
+  whole block cleared) falls back to the declared default; the guard
+  exists for the fat-fingered value, not for the cleared block.
+  Returns "1"/"0" — the env-row convention. */ -}}
+{{- $v := .value -}}
+{{- if and (not (kindIs "invalid" $v)) (not (kindIs "bool" $v)) -}}
+{{- fail (printf "%s must be a YAML boolean (true or false)" .path) -}}
+{{- end -}}
+{{- if kindIs "invalid" $v -}}{{- $v = .default -}}{{- end -}}
+{{- ternary "1" "0" $v -}}
+{{- end -}}

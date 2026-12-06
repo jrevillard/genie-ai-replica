@@ -5,7 +5,6 @@
 {{- $servicesFrontend := $services.frontend | default dict -}}
 {{- $servicesDocumentRepository := $services.documentRepository | default dict -}}
 {{- $servicesRedisCache := $services.redisCache | default dict -}}
-{{- $opea := .Values.opea | default dict -}}
 {{- if $obsMetrics.enabled }}
 {{- /*
   VMServiceScrapes — one per Service the chart renders that exposes a

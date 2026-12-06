@@ -1103,7 +1103,27 @@ expect_fail "an empty extraArgs value" \
   "is empty: every flag renders as -<key>=<value>" \
   $(valid_flags) --set 'observability.logs.extraArgs.x='
 
-# 36. The documented valid configuration must still render: a guard that
+# 37. The legacy-query membership's data home (opea.legacyQuery.components,
+#     #2376) carries three hook guards (pre-install-dependency-check.yaml):
+#     a component must name a dependencyGraph.opea node (dead data
+#     otherwise), dataprep must never be listed (it follows opea.enabled —
+#     the two-switch model), and enabling the gate with an empty list would
+#     enable nothing. The cross-checks fire regardless of the tier switches,
+#     so the fixtures stay minimal.
+#     a) a component no graph node declares:
+expect_fail "a legacy-query component no graph node declares" \
+  "names 'bogus' but dependencyGraph.opea has no 'bogus' node" \
+  $(valid_flags) --set 'opea.legacyQuery.components={bogus}'
+#     b) dataprep listed (it is the tier's own citizen):
+expect_fail "dataprep listed in the legacy-query components" \
+  "dataprep must not be listed in opea.legacyQuery.components" \
+  $(valid_flags) --set 'opea.legacyQuery.components={dataprep}'
+#     c) the gate on with nothing to own:
+expect_fail "the legacy-query gate on with an empty components list" \
+  "opea.legacyQuery.components is empty" \
+  $(valid_flags) --set opea.legacyQuery.enabled=true --set opea.legacyQuery.components=null
+
+# 38. The documented valid configuration must still render: a guard that
 #     rejects a good deployment is a defect too.
 expect_ok "the documented values render" $(valid_flags)
 if [ "${fails}" -ne 0 ]; then

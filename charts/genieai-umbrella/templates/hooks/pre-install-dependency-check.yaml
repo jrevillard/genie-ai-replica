@@ -203,14 +203,13 @@ data:
     {{- /* The OPEA tier has two switches (#2359): a node listed in
            opea.legacyQuery.components follows `opea.legacyQuery.enabled`;
            every other node follows `opea.enabled`. The membership lives in
-           the values list (#2376) — this is the hook's read of it. A node
-           is on only when its own switch is on. */}}
+           the values list (#2376), and the two-switch rule itself lives in
+           ONE place — the genieai-umbrella.opeaGate helper the render
+           gates call — so a rule edit cannot drift between the hook's
+           validation and what actually renders. A node is on only when
+           its own switch is on. */}}
     {{- range $name, $deps := dig "dependencyGraph" "opea" dict $vals }}
-    {{- $on := dig "opea" "enabled" false $vals }}
-    {{- if has $name $legacyComponents }}
-    {{- $on = dig "opea" "legacyQuery" "enabled" false $vals }}
-    {{- end }}
-    {{- $_ := set $flat (printf "opea.%s.enabled" $name) $on }}
+    {{- $_ := set $flat (printf "opea.%s.enabled" $name) (eq (include "genieai-umbrella.opeaGate" (dict "name" $name "Values" $vals)) "true") }}
     {{- end }}
     {{- range $name, $deps := dig "dependencyGraph" "data" dict $vals }}
     {{- $_ := set $flat (printf "data.%s.enabled" $name) (dig "data" $name "enabled" false $vals) }}

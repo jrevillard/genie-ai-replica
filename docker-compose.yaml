@@ -929,6 +929,13 @@ services:
       # endpoint (code default matches).
       - AGENT_UPSTREAM_TIMEOUT_MS=${AGENT_UPSTREAM_TIMEOUT_MS:-3600000}
       - AGENT_SERVICE_URL=${AGENT_SERVICE_URL:-http://agent-service:8010}
+      # Service-account credential for the AGENT LEG (#2369, ADR
+      # agentic-015): the BFF's OWN client_credentials identity on
+      # POST /v1/runs — this service is the minter. Empty secret = no
+      # Authorization header, one loud warning, and the agent service
+      # refuses every run 401 (fail-closed downstream).
+      - KC_AGENT_CLIENT_ID=${KC_AGENT_CLIENT_ID:-backend-agent-client}
+      - KC_AGENT_CLIENT_SECRET=${KC_AGENT_CLIENT_SECRET:-}
       # The turns bounds reach the BFF TOO (the pre-trim in query-service
       # turnsBounds() reads them): an operator's tuned bound must reach BOTH
       # consumers, or the BFF silently pre-trims to the default while the
@@ -1108,13 +1115,6 @@ services:
       # read-path RESTRICTION enforcement needs no Keycloak and keeps working.
       - KC_OKF_ACCESS_CLIENT_ID=${KC_OKF_ACCESS_CLIENT_ID:-genie-proxy-client}
       - KC_OKF_ACCESS_CLIENT_SECRET=${KC_OKF_ACCESS_CLIENT_SECRET:-}
-      # Service-account credential for the AGENT LEG (#2369, ADR
-      # agentic-015): the BFF's OWN client_credentials identity on
-      # POST /v1/runs. Empty secret = no Authorization header, one loud
-      # warning, and the agent service refuses every run 401 (fail-closed
-      # downstream).
-      - KC_AGENT_CLIENT_ID=${KC_AGENT_CLIENT_ID:-backend-agent-client}
-      - KC_AGENT_CLIENT_SECRET=${KC_AGENT_CLIENT_SECRET:-}
       # The ingestion worker (crawlWorker pattern — poll loop over
       # Pending OKF files docs; sequential by design, dataprep is single-flight).
       - OKF_INGEST_WORKER_ENABLED=${OKF_INGEST_WORKER_ENABLED:-true}
@@ -3742,6 +3742,7 @@ services:
       - KC_PROXY_CLIENT_SECRET=${KEYCLOAK_PROXY_CLIENT_SECRET}
       - KC_DATAPREP_CLIENT_SECRET=${KC_DATAPREP_CLIENT_SECRET:-}
       - KC_OKF_SERVER_CLIENT_SECRET=${KC_OKF_SERVER_CLIENT_SECRET:-}
+      - KC_AGENT_CLIENT_SECRET=${KC_AGENT_CLIENT_SECRET:-}
       - KC_GRAFANA_CLIENT_ID=${KC_GRAFANA_CLIENT_ID:-grafana}
       - KC_GRAFANA_CLIENT_SECRET=${KC_GRAFANA_CLIENT_SECRET}
       - KC_MOBILE_CLIENT_ID=${KC_MOBILE_CLIENT_ID}

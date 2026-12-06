@@ -33,6 +33,24 @@
 {{- if and (dig "opea" "enabled" false $vals) (not $opeaGraph) }}
 {{- fail "opea.enabled is true but dependencyGraph.opea declares no node; add an entry per rendered orchestrator (chatqna, dataprep, retriever, reranker, embedding, translation) with its deps, so the pre-install dep-check validates them" -}}
 {{- end }}
+{{- /* The legacy-query family's membership is the values list
+       opea.legacyQuery.components (#2376) — the data home every gate
+       derives from. Cross-checks: a component must name a graph node
+       (dead data otherwise), dataprep must not be listed (it follows
+       opea.enabled — the two-switch model), and enabling the gate with
+       no component would enable nothing. */ -}}
+{{- $legacyComponents := dig "opea" "legacyQuery" "components" list $vals -}}
+{{- range $name := $legacyComponents }}
+{{- if not (hasKey $opeaGraph $name) }}
+{{- fail (printf "opea.legacyQuery.components names '%s' but dependencyGraph.opea has no '%s' node; add the node (with its deps) or fix the component name" $name $name) -}}
+{{- end }}
+{{- end }}
+{{- if has "dataprep" $legacyComponents }}
+{{- fail "dataprep must not be listed in opea.legacyQuery.components; it follows opea.enabled (the two-switch model, #2359), not the legacy-query gate" -}}
+{{- end }}
+{{- if and (dig "opea" "legacyQuery" "enabled" false $vals) (not $legacyComponents) }}
+{{- fail "opea.legacyQuery.enabled is true but opea.legacyQuery.components is empty; the legacy-query gate would enable nothing" -}}
+{{- end }}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -182,14 +200,14 @@ data:
     {{- range $name, $deps := dig "dependencyGraph" "services" dict $vals }}
     {{- $_ := set $flat (printf "services.%s.enabled" $name) (dig "services" $name "enabled" false $vals) }}
     {{- end }}
-    {{- /* The OPEA tier has two switches (#2359): dataprep (and the model
-           Deployments) follow `opea.enabled`; the legacy-query family
-           (chatqna, retriever, embedding, reranker, translation) follows
-           `opea.legacyQuery.enabled`. A node is on only when its own
-           switch is on. */}}
+    {{- /* The OPEA tier has two switches (#2359): a node listed in
+           opea.legacyQuery.components follows `opea.legacyQuery.enabled`;
+           every other node follows `opea.enabled`. The membership lives in
+           the values list (#2376) — this is the hook's read of it. A node
+           is on only when its own switch is on. */}}
     {{- range $name, $deps := dig "dependencyGraph" "opea" dict $vals }}
     {{- $on := dig "opea" "enabled" false $vals }}
-    {{- if ne $name "dataprep" }}
+    {{- if has $name $legacyComponents }}
     {{- $on = dig "opea" "legacyQuery" "enabled" false $vals }}
     {{- end }}
     {{- $_ := set $flat (printf "opea.%s.enabled" $name) $on }}

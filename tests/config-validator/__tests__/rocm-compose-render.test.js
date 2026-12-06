@@ -31,6 +31,7 @@
 const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const YAML = require('yaml');
 
 const { parseEnvTemplate } = require('../validators/parse-env');
 const { withTree } = require('../validators/temp-tree');
@@ -396,16 +397,36 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
       legacy = runComposeConfig(['docker-compose.yaml'], ['legacy-query'], { json: true });
     });
 
+    // The family membership's data home is the chart's
+    // opea.legacyQuery.components (#2376): the compose `legacy-query`
+    // profile ships the SAME family, so this gate derives its list from
+    // the chart values through the per-component compose-name projection
+    // below. A component added to or removed from values.yaml fails the
+    // keys==components assertion and forces this projection to be updated
+    // in the same change, instead of drifting silently. textgen and
+    // guardrail ride with the family in compose but have no chart
+    // orchestrator node (guardrail is disabled outright), so they stay an
+    // explicit compose-only list.
+    const chartValues = YAML.parse(
+      fs.readFileSync(path.join(REPO_ROOT, 'charts/genieai-umbrella/values.yaml'), 'utf8')
+    );
+    const COMPONENTS = chartValues.opea.legacyQuery.components;
+    const COMPONENT_TO_COMPOSE_SERVICES = {
+      chatqna: ['chatqna-xeon-backend-server', 'chatqna-xeon-ui-server', 'chatqna-xeon-nginx-server'],
+      retriever: ['retriever-arango-service'],
+      embedding: ['embedding'],
+      reranker: ['reranker'],
+      translation: ['translation']
+    };
+    const COMPOSE_ONLY_FAMILY = ['textgen', 'guardrail'];
+
+    test('the compose family mapping tracks the chart data home (#2376)', () => {
+      expect([...COMPONENTS].sort()).toEqual(Object.keys(COMPONENT_TO_COMPOSE_SERVICES).sort());
+    });
+
     const LEGACY_FAMILY = [
-      'chatqna-xeon-backend-server',
-      'chatqna-xeon-ui-server',
-      'chatqna-xeon-nginx-server',
-      'retriever-arango-service',
-      'embedding',
-      'reranker',
-      'textgen',
-      'translation',
-      'guardrail'
+      ...COMPONENTS.flatMap((c) => COMPONENT_TO_COMPOSE_SERVICES[c]),
+      ...COMPOSE_ONLY_FAMILY
     ];
 
     test('the opea profile alone renders dataprep and none of the legacy family', () => {

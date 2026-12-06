@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "f5514ac0-0140-4068-b606-5e437225a422",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/tmp/archify-candidate.json",
+  "output": "/home/jerome/git_projects/ITU/genie-ai/.claude/worktrees/docs-cleanup/docs/presentations/agentic-migration/src/assets/archify/agentic-runtime-architecture.html",
+  "specification": {
+    "sha256": "0a4eeec9b079358454de708afd33edca4fdb44f13eb220c74f9cd57467beca76",
+    "bytes": 35102
+  },
+  "artifact": {
+    "sha256": "b61488814d3279252c332f275dcca82a67f6ceb49faf8d30b5b04aa2e1bbf832",
+    "bytes": 1042079
+  }
+}

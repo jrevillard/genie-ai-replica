@@ -81,7 +81,7 @@ SOURCES = {
     "adr011": REPO + "/-/blob/main/docs/adr/agentic-011-the-agent-memory-store.md",
     "adr015": REPO + "/-/blob/main/docs/adr/agentic-015-pause-data-ownership.md",
     "archdiagram": REPO
-    + "/-/blob/main/_bmad-output/implementation-artifacts/agentic-architecture-diagram-2026-12-02/agentic-runtime-architecture.html",
+    + "/-/blob/main/docs/presentations/agentic-migration/src/assets/archify/agentic-runtime-architecture.html",
     "budgetpairs": REPO + "/-/blob/main/docs/agent-budget-deadline-pairs.md",
     "parity": DOC + "/docs/operate/agent-runtime/",
     "compose": DOC + "/docs/deploy/docker-compose-setup/",

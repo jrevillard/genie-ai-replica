@@ -194,6 +194,31 @@ describe('PATCH /api/okf/repos/:repo_id', () => {
     expect(res.status).toBe(200);
   });
 
+  test('#2341 — a verbatim frontmatter PATCH with legacy stored keys is accepted (read-back tolerance)', async () => {
+    authUser(['tools-admin']);
+    repoService.update.mockResolvedValue({ repo_id: 'r1' });
+    // the exact shape that 400s today: a crawled repo's stored frontmatter
+    // round-tripped verbatim — known fields + the keys the import stamped
+    // that frontmatterSchema never knew (version, crawl provenance)
+    const res = await request(createApp())
+      .patch('/api/okf/repos/r1')
+      .set('Authorization', TOKEN)
+      .send({ frontmatter: { topic: ['x'], summary: '', version: '2', legacy_note: 'keep me' } });
+    expect(res.status).toBe(200);
+    expect(repoService.update).toHaveBeenCalledTimes(1);
+  });
+
+  test('#2341 — the tag ceilings still hold under the read-back tolerance', async () => {
+    authUser(['tools-admin']);
+    const topics = Array.from({ length: 9 }, (_, i) => 't' + i); // ceiling 8 (TAG_LIMITS.topic)
+    const res = await request(createApp())
+      .patch('/api/okf/repos/r1')
+      .set('Authorization', TOKEN)
+      .send({ frontmatter: { topic: topics } });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('VALIDATION_ERROR');
+  });
+
   test('409 FIELD_IMMUTABLE when changing graph_name', async () => {
     authUser(['tools-admin']);
     repoService.update.mockRejectedValue(Object.assign(new Error('imm'), { code: 'FIELD_IMMUTABLE', status: 409 }));

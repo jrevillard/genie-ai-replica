@@ -228,19 +228,20 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   // ── the upstream call: admission (429), configuration (503) and validation
   // (422) surface as client JSON through the typed error — before any work —
   // so the doc stays unanswered (createQuery's tail never runs on a throw).
+  // The #2369 service identity, minted OUTSIDE the upstream try: a mint
+  // failure propagates to the caller as itself (naming Keycloak, the real
+  // cause) instead of being classified by the agent-leg catch as an
+  // upstream problem — the minter's failure is NOT the agent service's.
+  // The policy (mint once, unconfigured → no header, fail-closed
+  // downstream) lives in ONE home beside the minter.
+  const serviceAuthHeaderRows = {
+    'Content-Type': 'application/json',
+    ...(await serviceAuthHeaders())
+  };
   let response;
   try {
     response = await axios.post(agentRunUrl(), runBody, {
-      headers: {
-        'Content-Type': 'application/json',
-        // The #2369 service identity on the agent leg: the BFF's OWN
-        // client_credentials bearer (the dedicated backend-agent-client) —
-        // the run's INGRESS authentication. The USER's bearer stays in the
-        // run body (tool-adapter egress); the two are different tokens on
-        // purpose. The policy (mint once, unconfigured → no header,
-        // fail-closed downstream) lives in ONE home beside the minter.
-        ...(await serviceAuthHeaders())
-      },
+      headers: serviceAuthHeaderRows,
       responseType: 'stream',
       timeout: effectiveTimeoutMs,
       signal: controller.signal,

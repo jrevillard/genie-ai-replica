@@ -22,7 +22,10 @@ class KeycloakError(RuntimeError):
 _SSL_CTX = ssl._create_unverified_context()
 
 
-def _post_token(url: str, form: dict[str, str], timeout: float) -> str:
+def _post_token_payload(url: str, form: dict[str, str], timeout: float) -> dict:
+    """The ONE token-endpoint transport: form POST, parsed JSON payload,
+    HTTPError wrapped as KeycloakError. Both grant wrappers build their
+    form and read what their grant carries."""
     data = urllib.parse.urlencode(form).encode()
     req = urllib.request.Request(
         url,
@@ -35,6 +38,11 @@ def _post_token(url: str, form: dict[str, str], timeout: float) -> str:
             payload = json.load(resp)
     except urllib.error.HTTPError as e:
         raise KeycloakError(f"token endpoint HTTP {e.code}: {e.read()[:200]!r}") from e
+    return payload
+
+
+def _post_token(url: str, form: dict[str, str], timeout: float) -> str:
+    payload = _post_token_payload(url, form, timeout)
     token = payload.get("access_token")
     if not token:
         raise KeycloakError(f"no access_token in response: {list(payload)[:5]}")
@@ -79,24 +87,15 @@ def fetch_client_credentials_token(
     id + secret. Returns (token, expires_in): the caller sizes its cache
     from the REAL lifespan (a venue whose realm accessTokenLifespan sits
     below the caller's default must not self-inflict 401 rows)."""
-    import json as _json
-
-    token_url = f"{kc_url.rstrip('/')}/realms/{urllib.parse.quote(realm)}/protocol/openid-connect/token"
-    data = urllib.parse.urlencode(
+    payload = _post_token_payload(
+        f"{kc_url.rstrip('/')}/realms/{urllib.parse.quote(realm)}/protocol/openid-connect/token",
         {
             "grant_type": "client_credentials",
             "client_id": client_id,
             "client_secret": client_secret,
-        }
-    ).encode()
-    req = urllib.request.Request(
-        token_url, data=data, headers={"Content-Type": "application/x-www-form-urlencoded"}, method="POST"
+        },
+        timeout,
     )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout, context=_SSL_CTX) as resp:
-            payload = _json.load(resp)
-    except urllib.error.HTTPError as e:
-        raise KeycloakError(f"token endpoint HTTP {e.code}: {e.read()[:200]!r}") from e
     token = payload.get("access_token")
     if not token:
         raise KeycloakError(f"no access_token in response: {list(payload)[:5]}")

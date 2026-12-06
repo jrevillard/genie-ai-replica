@@ -2044,6 +2044,29 @@ def test_a_secret_without_a_token_url_warns_once_naming_the_url(monkeypatch, cap
     assert err.count("#2369") == 1
 
 
+def test_the_cache_ttl_follows_the_mint_lifespan(monkeypatch):
+    """The cache TTL is min(240, expires_in - 60): a venue whose realm
+    lifespan sits below the default must not carry a dead token; a
+    degenerate lifespan hits the 1 s floor; a missing expires_in keeps
+    the default."""
+    monkeypatch.setenv("EVAL_KC_URL", "https://kc.example/auth")
+    monkeypatch.setenv("EVAL_AGENT_CLIENT_SECRET", "svc-secret")
+
+    monkeypatch.setattr(drivers, "_mint_service_token", lambda: ("t1", 100))
+    assert drivers._agent_service_bearer() == "t1"
+    assert drivers._SERVICE_BEARER["ttl"] == 40
+
+    drivers._invalidate_service_bearer()
+    monkeypatch.setattr(drivers, "_mint_service_token", lambda: ("t2", 0))
+    assert drivers._agent_service_bearer() == "t2"
+    assert drivers._SERVICE_BEARER["ttl"] == 240
+
+    drivers._invalidate_service_bearer()
+    monkeypatch.setattr(drivers, "_mint_service_token", lambda: ("t3", 30))
+    assert drivers._agent_service_bearer() == "t3"
+    assert drivers._SERVICE_BEARER["ttl"] == 1
+
+
 def test_a_401_outcome_drops_the_cached_bearer(monkeypatch):
     """A venue whose access-token lifespan sits below the cache TTL: the
     seam's first 401 invalidates the cache and the next case re-mints —

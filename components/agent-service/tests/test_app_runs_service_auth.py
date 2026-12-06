@@ -137,9 +137,12 @@ def test_a_run_subroute_is_private_by_default(service_auth):
     added a route and forgot the middleware — agent runs are PRIVATE
     (ADR agentic-015), fail-closed by default."""
     with TestClient(app_module.app) as client:
-        response = client.post("/v1/runs/some-future-subroute", json=BODY)
-    assert response.status_code == 401
-    assert response.json()["error"] == "unauthorized"
+        post = client.post("/v1/runs/some-future-subroute", json=BODY)
+        get = client.get("/v1/runs/some-future-subroute")
+    assert post.status_code == 401
+    assert get.status_code == 401
+    assert post.json()["error"] == "unauthorized"
+    assert get.json()["error"] == "unauthorized"
 
 
 def test_the_401_message_does_not_enumerate_the_deployment(service_auth):

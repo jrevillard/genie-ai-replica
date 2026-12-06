@@ -2415,7 +2415,7 @@ services:
       retries: 10
       start_period: 120s
     deploy:
-      replicas: ${GPU_MODEL_REPLICAS:-${DEPLOY_LEGACY_QUERY:-0}}
+      replicas: ${DEPLOY_LEGACY_QUERY:-0}
       placement:
         constraints:
           - node.labels.gpu == true
@@ -2623,7 +2623,7 @@ services:
       retries: 10
       start_period: 120s
     deploy:
-      replicas: ${GPU_MODEL_REPLICAS:-${DEPLOY_LEGACY_QUERY:-0}}
+      replicas: ${DEPLOY_LEGACY_QUERY:-0}
       placement:
         constraints:
           - node.labels.gpu == true
@@ -2854,7 +2854,7 @@ services:
       retries: 10
       start_period: 120s
     deploy:
-      replicas: ${GPU_MODEL_REPLICAS:-${DEPLOY_LEGACY_QUERY:-0}}
+      replicas: ${DEPLOY_LEGACY_QUERY:-0}
       placement:
         constraints:
           - node.labels.gpu == true

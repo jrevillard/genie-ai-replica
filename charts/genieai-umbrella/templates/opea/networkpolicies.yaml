@@ -480,7 +480,9 @@ spec:
 {{- end }}
 {{ if $legacyQuery.enabled -}}
 ---
-# embedding (port 6000). Ingress: chatqna + retriever + dataprep.
+# embedding (port 6000). Ingress: chatqna + retriever (dataprep dials
+# the RAW model endpoints, never this wrapper — #2359 removed the
+# dependencyGraph edge saying otherwise).
 # Egress: OTLP, external GPU node when in external mode.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -504,9 +506,6 @@ spec:
         - podSelector:
             matchLabels:
               genieai.io/component: retriever
-        - podSelector:
-            matchLabels:
-              genieai.io/component: dataprep
       ports:
         - protocol: TCP
           port: 6000

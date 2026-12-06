@@ -97,7 +97,7 @@ All services use the fluentd logging driver to forward stdout/stderr to the Coll
 ### Disabled (`replicas: 0`, not running)
 | Service | Port | Reason |
 |---------|------|--------|
-| Guardrail | 9090 | Disabled (its `legacy-query` profile cannot start it) |
+| Guardrail | 9090 | Disabled (hardcoded `replicas: 0`) |
 | OPEA UI/Nginx | 5173 | Disabled (`legacy-query` profile, replicas pinned 0) |
 | Certbot | — | One-shot, `CERTBOT_REPLICAS:-0` |
 

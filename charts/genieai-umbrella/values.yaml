@@ -1375,7 +1375,10 @@ opea:
     # deployable standalone (the endpoints are the GPU node's), but with
     # `opea.gpu.mode=in-cluster` the models only exist when `opea.enabled`
     # is also true — restore the relay by ADDING this flag to a tier-on
-    # deployment, not by turning the tier off.
+    # deployment, not by turning the tier off. With `agent.enabled: true`
+    # the backend routes chat through the agent and the relay stays dark:
+    # the flag then boots the family for nothing, so a rollback flips the
+    # agent tier OFF and this flag ON together.
     enabled: false
   gpu:
     # external: model endpoints live on a remote GPU node (nodeHost + paths).

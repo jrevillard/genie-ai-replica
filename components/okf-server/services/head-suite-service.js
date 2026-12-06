@@ -2553,7 +2553,13 @@ async function getRunSuite(repoId, suiteKey, runKey, opts = {}) {
     // that was still writing it). getExplainFailures already guards its
     // own read path with this same Map; the run poll does too now.
     if (explainInFlight.get(suiteKey) === runKey) {
-      return { run_key: runKey, suite_key: suiteKey, kind: 'explain', status: 'running', payload: doc.payload || {} };
+      // Same redaction contract as the terminal explain path below: the
+      // payload is {} today (the generator writes once, at finalize), but
+      // the moment it ever carries progressive advice this envelope is a
+      // rival-authored leak the #2332 review closed elsewhere.
+      const payload = doc.payload || {};
+      await redactPairAdvice(payload, opts);
+      return { run_key: runKey, suite_key: suiteKey, kind: 'explain', status: 'running', payload };
     }
     // 1-8g-w: a 'running' DOC with no live lock is an orphan — the worker
     // died without writing its terminal state (crash, or the failure

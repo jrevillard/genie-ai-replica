@@ -138,11 +138,15 @@ default, not an immediate failure. */ -}}
 {{- $translationSecrets = list (include "genieai-umbrella.secretKeyRefEnv" (dict
     "var" "VLLM_API_KEY" "secret" "vllm-api-key" "key" "VLLM_API_KEY") | fromJson) -}}
 {{- end }}
-{{- /* OPEA chat pipeline (chatqna). When the OPEA tier is enabled the
-host defaults to the in-cluster chatqna Service; the code default names
-a compose-only service that does not resolve here. */ -}}
+{{- /* OPEA chat pipeline (chatqna). The row renders ALWAYS, like the
+compose block's own (issue #2359): the legacy relay is off unless the
+family is deployed, and an env row naming a Service that does not
+exist is inert there — while dropping the row on the flag would make
+clearing `opea.legacyQuery` silently change the backend's environment
+(a cleared-block contract the sweep enforces). An explicit
+services.backend.opeaHost wins. */ -}}
 {{- $opeaHost := $svcBackend.opeaHost -}}
-{{- if and (not $opeaHost) $legacyQuery.enabled -}}
+{{- if not $opeaHost -}}
 {{- $opeaHost = printf "chatqna.%s.svc.cluster.local" .Values.namespace -}}
 {{- end -}}
 {{- if $opeaHost }}

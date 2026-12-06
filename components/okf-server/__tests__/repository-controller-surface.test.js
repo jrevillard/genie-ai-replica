@@ -2129,14 +2129,16 @@ describe('#2335 WI-4a review round — bulk gate + since validation', () => {
   });
 
   it('the ledger bulk gate speaks for ITSELF: a scoped caller gets the ledger message, not eval-contexts', async () => {
-    const { isSuperadminCaller } = require('../controllers/evaluation-context-controller');
-    isSuperadminCaller.mockReturnValue(false);
-    const { res, next } = await drive(controller.requireSuperadminLedger, {});
+    // #2342 — the gate factory closes over the real predicate, so the test
+    // drives the REQUEST's authority shape (tools-admin vs a repo scope)
+    const { res, next } = await drive(controller.requireSuperadminLedger, {
+      okfIsSuperAdmin: false,
+      okfScopes: ['okf:t:r:admin']
+    });
     expect(res.statusCode).toBe(403);
     expect(res.body.message).toContain('head-tuning ledger');
     expect(next).not.toHaveBeenCalled();
-    isSuperadminCaller.mockReturnValue(true);
-    const ok = await drive(controller.requireSuperadminLedger, {});
+    const ok = await drive(controller.requireSuperadminLedger, { okfIsSuperAdmin: true });
     expect(ok.next).toHaveBeenCalled();
   });
 });

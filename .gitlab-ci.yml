@@ -5778,12 +5778,13 @@ chart:lint:
       # umbrella-prefixed only for Deployments: the in-cluster MODEL
       # Deployments are bare names (tei-reranker, vllm-translation) whose
       # suffixes would collide with the family scan. The family's
-      # Services and VMServiceScrapes are BARE-named though — scan those
-      # kinds for the exact names, or a dead scrape (a family scrape
-      # that outlived its Deployment) reaches the default posture
+      # Services, VMServiceScrapes and NetworkPolicies are BARE-named
+      # though — scan those kinds for the exact names, or a dead scrape
+      # (a family scrape that outlived its Deployment) or a family
+      # policy whose gate drifted reaches the default posture
       # invisible.
       for d in docs:
-          if d.get('kind') not in ('Service', 'VMServiceScrape'):
+          if d.get('kind') not in ('Service', 'VMServiceScrape', 'NetworkPolicy'):
               continue
           n = d.get('metadata', {}).get('name', '')
           if n in LEGACY:

@@ -1,0 +1,10 @@
+flowchart LR
+ E["Environment<br/>env + .env<br/>AGENT_ENABLED"]:::channel --> C["Compose profiles<br/>opea + agent<br/>GPU mode"]:::core
+ C --> K["Keycloak realm<br/>roles · scopes"]:::core
+ K --> I["Corpus in<br/>upload · ingest · OKF"]:::data
+ I --> A["Agent tier armed<br/>one switch, both paths"]:::model
+ A --> T["E2E suite<br/>executed set · 3 harnesses"]:::option
+ class E,C step0
+ class K,I step1
+ class A step2
+ class T step3

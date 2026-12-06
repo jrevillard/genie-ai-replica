@@ -1,0 +1,192 @@
+# Why a governed agent|00:00–08:00
+@cover|The governed migration of the query path|+light
+? GENIE.AI BRIEFING · THE AGENTIC FOUNDATIONS
+An engineering briefing on the agentic query path: why it exists, how it is built, what it costs, and what remains open.
+! This briefing covers the agentic migration of the GENIE.AI query path — the governed agent that answers questions beside the legacy retrieval pipeline. It is an engineering audience’s deck: architecture, harnesses, configuration and operations, every claim traceable to the repository. The material follows the agentic-foundations programme: the architecture records under docs/adr, the S4 exit evidence, and the campaign the programme ran in December 2026. The closing chapter names the one question the migration leaves open and the record that settles it.
+~ completion|s4exit|repo
+
+@spread|Two paths answer from one corpus.|+light
+? THE QUERY PATH TODAY · ONE SERVING SURFACE
+The legacy path|The Node.js backend relays the question to the OPEA ChatQnA pipeline: retrieval, optional reranking, generation — the path the v02 contract records.
+The agent path|The backend hands a governed run to the agent service: a bounded loop that retrieves, calls tools and drafts — and stops at the limits the deployment declares.
+The shared ground|Both serve the same ingested corpus, run behind the same Keycloak session, and read the same retrieval knobs — tuning one path tunes the other.
+= The migration does not replace the corpus or the identity: it replaces the path between them.
+! The question is not whether retrieval-augmented generation works — the legacy path serves it today. The question is what happens around the retrieval: how much a run may do, what it may touch, whether it stops honestly when the corpus does not answer, and who authorized each tool call. The legacy pipeline answers those with pipeline-external defaults; the agent path answers them in its core, by construction. Both paths stay deployed through the migration: the backend routes per request, and the OPEA retirement (chapter 5) is what retires the legacy services once the agent carries the load.
+~ contract|issue2359
+
+@split|What the governed run adds.|+light
+? THE DELTAS THAT PAY FOR THE MIGRATION
+A verdict, not a vibe|Every run ends in a governed tri-state verdict — grounded, ungrounded, unverified — produced by the recorded policy, never by a synthetic confidence score.
+A fence, not a filter|Retrieval stays inside the authorized graphs and repositories of the caller; a permission case the campaign ran showed the agent fencing what the legacy path disclosed.
+Tools that declare themselves|The tool catalog is deployment data: every call is measured, idempotency-keyed and budget-counted, and a consequential action can pause for a human decision.
+= The deltas are governance facts, measured in the campaign — not promises on a slide.
+! The three deltas are the agent path’s reason to exist. The verdict is governed: AGENT_VERDICT_POLICY names the policy, a judge model assesses grounding, and an insufficiency answer is a recorded, honest outcome — the campaign measured abstention shapes as honest on both legs. The fence is by construction: the ports only see the authorized set. The tools are declared and bounded: every dispatch passes the dispatcher, counts against the run’s budget, and an approval-kind tool pauses the run until a human decides. The December 2026 campaign measured exactly these on the venue — the next slide is that measurement.
+~ s4exit|issue2360
+
+@spread|The campaign said: supported.|+light
+? E02 · THE GATED B-VS-C LEG · 2026-12-02
+The verdict|The E02 report (digest d2ac8841cca7) closed with verdict “supported”: the governed config C against the fixed-pipeline config B over the agreed 71-case assessment set.
+Within bounds|Latency B max 8,297 / C max 14,748 ms against the agreed 17,000 ms bound; grounding B 0.686 / C 0.435 ungrounded-or-partial against ≤ 0.80; token ceiling held, fail-closed.
+The authorization delta|The campaign’s permission turns: config B disclosed what config C fenced — the first true measurement of the fence the pair exists to show.
+= S4 exit closed on this evidence; the completion plan carries the two named follow-ups.
+! The campaign was gated: it refused to run until the operator signed thresholds for all five measured dimensions, and it ran on pinned digests — the assessment set, the thresholds, the report. The honest caveats are recorded on the artifacts: the gain classes carry two cases each (the composition floor, not a statistical proof), and config B’s two disclosure failures are the honest no-ACL measurement. The S4 exit checklist reads every claim off a committed artifact — the deck does the same: the numbers here are the report’s numbers, not new measurements.
+~ s4exit|completion
+
+@rail|What the governance costs.
+? THE HONEST LEDGER · ACCEPTANCE RUN 2026-12-04
+Latency|An English turn answered in 13.5–17.5 s total with a warm model; the first token in about 1.5 s. The campaign bound the agent’s own wall clock at 17,000 ms and passed.
+Translation|A French turn costs about +27 s over English: the answer streams in English and the BFF translates it unit by unit — a bounded leg, not a second model call per sentence.
+Admission|A burst of three turns on a one-slot lane: one admitted, two refused in under a second with 429 and Retry-After — the lane is the contract keeping the agent off a saturated GPU.
+= The GPU is the shared bottleneck; admission keeps the agent honest about it.
+! The costs are measured, not estimated. The acceptance run logged every number on this slide, including the unflattering one: a burst turn admitted during concurrent ingestion waited because the GPU endpoint was busy labelling chunks — the 135-second outlier is the shared GPU, not the agent. The admission lane turns that contention into a refusal with a retry hint instead of queueing silently. Legacy stays green under the same load: the coexistence criterion measured the legacy path’s p95 regression while the agent ran, and it stayed within tolerance. That is the deal the migration offers: a bounded, honest, slightly slower path that fences, versus a fast path that answers everything it is asked.
+~ acceptance|s4exit
+
+# The architecture|08:00–20:00
+@flow|One governed seam carries every run.|+light
+? BFF → AGENT-SERVICE → ADAPTERS · ZERO COMPS
+The seam|POST /v1/runs, Server-Sent Events. The backend hands over a run request — question, bounded turns, authorized graphs — and reads the seam stream back.
+The core|The orchestrator admits the run into a lane, budgets every model call and tool call, bounds the turns, and cancels on disconnect or deadline — no I/O in the core.
+The adapters|One adapter per outside system: ArangoDB retrieval runs in-process; TEI and vLLM are called directly; document-repository, okf-server, searxng and MCP have their own ports.
+= The agent path carries zero OPEA comps — the pipeline is the service’s own code.
+! The topology is the migration’s central fact: the agent service does not call the OPEA microservices. Retrieval, reranking and the embedding budget are ported in-process behind ports; the model endpoints are called directly; the record’s port governance (ADR agentic-004) keeps the core I/O-free. The seam is SSE in both directions of meaning: the run’s events flow back as a typed stream — the activity, pause and verdict frames the next slides cover — and the BFF writes every client frame itself. The client never speaks to the agent service; that boundary is chapter 6’s subject.
+~ adr004|archdiagram
+
+@split|Retrieval moved in-process, by the record.
+? THE ADAPTER PORT · THE V02 SURFACE FROZEN
+What was ported|The retriever’s ArangoDB search, the hybrid BM25+RRF channel and the reranking strategies live in the agent service, reading the same env knobs under the same names.
+What stayed outside|Embedding and generation stay endpoints: TEI serves the query embedding, vLLM serves the model — the adapters add timeouts and the instruction contract, not new semantics.
+What refuses|A knob outside the recorded surface refuses at adapter load — search_mode=vector, search_start=chunk, or the pod crash-loops. The record defines behavior for what it measured, and nothing else.
+= Chapter 4 covers the knob surface; this slide is why it exists: one record, two paths.
+! The in-process retrieval is not a rewrite — it is the v02 query-path record’s behavior, carried into the service that needs it. The audit behind issue #2360 mapped every env knob the legacy services read against the agent path: the retrieval, reranking and embedding-budget knobs carry one-to-one, with the same code defaults, so a deployment tunes once and both paths move. What the port does not carry is as deliberate: graph traversal and MMR stay legacy-only, the confidence score is replaced by the verdict, and the microservice-addressing knobs have no meaning where the call is a function call.
+~ contract|issue2360
+
+@rail|Governance is built in, not bolted on.|+light
+? THE MACHINERY EVERY RUN CARRIES
+Admission and budget|A lane admits bounded concurrent runs; a run carries declared maxima — steps, model calls, tool calls, total tokens, evidence bytes, wall clock — and every dispatch counts against them.
+Cancellation and deadlines|A client disconnect or a deadline aborts the upstream leg and records the outcome honestly — cancelled, timed out, interrupted; the run never writes after its caller left.
+Taint and verification|Tool results are scanned for instruction patterns and passed as data; the draft is verified against its retrieved evidence before the verdict is minted.
+= The budget and deadline pairs are declared in one place — the deployment’s env, read once.
+! The machinery is what makes the harness swappable (chapter 3): the loop, the budget and the audit are core code, so a runtime only drives the model call. The budget knobs are AGENT_RUN_* — declared in the deployment’s environment, fail-closed when the signed configuration is absent, as the campaign’s M-5 leg showed: the declared 30,000-token ceiling held because the gate refuses rather than estimates. The deadline pairs (budget versus wall clock, tool timeout versus run deadline) are documented in docs/agent-budget-deadline-pairs.md — one knob per lever, and the honest outcome for a run that hits one is a recorded terminal, never a silent truncation.
+~ budgetpairs|adr004
+
+@spread|Three frames carry the run to the client.
+? THE WIRE CONTRACT · ADDITIVE AND VERSIONED
+agent_activity|One frame per tool-call lifecycle event, interleaved with the answer chunks — the user watches the run work: “searching the guide…”, “reading the renewal section…”.
+agent_verdict|After the last chunk, before metadata: the tri-state verdict with its findings — the grounding story the frontend renders instead of a confidence score.
+agent_pause|When a consequential action needs a human: the pending call, its bounded label and summary, the declared options — and the token that would resume the run is NOT on the wire.
+= The frames are additive: a client that ignores them behaves exactly as the legacy dialect.
+! The wire contract is pinned by position: chunks (legacy-compatible), activity interleaved, verdict before metadata, pause on the pause_requested event, done last. The pause frame deserves the emphasis: the display payload is deliberately bounded — a label and a truncated argument summary, never raw arguments — and the signed continuation stays server-side. ADR agentic-014’s licence discipline and ADR agentic-006’s frame rules bind this surface; the BFF is the only writer of client frames, which is what makes the agent service replaceable without a client contract change.
+~ adr006|issue2361
+
+@flow|A pause is a run outcome, not a state.
+? THE PAUSE ROUND-TRIP · MINT, DECIDE, RESUME
+Mint|The core assembles the continuation — pending call, arguments, idempotency key, owner, TTL — signs it with the deployment’s AGENT_PAUSE_SECRET, and emits it as events. The events are the transport; nothing persists in the core.
+Decide|The client sees the display frame and decides through the backend’s decision endpoint: session authentication, document ownership, single use, minted lifetime — one conditional write.
+Resume|The backend resumes service-to-service, forwarding the stored continuation verbatim; the core verifies signature, lifetime, user binding and pipeline before the approved call dispatches exactly once.
+! The round-trip is ADR agentic-006’s shape, shipped and E2E-proven: a booking-style errand pauses before the write, the user picks an option, and the resumed segment dispatches the decided call as a pre-step through the same measured dispatcher. The single-use gate lives in the BFF’s persisted block — a decided pause answers 409, an expired one 410, and a start failure reverts the decision so the pause can be decided again. What the slide does not settle — who owns the pause data across the two services — is chapter 6.
+~ adr006|adr015
+
+# The three harnesses|20:00–26:00
+@spread|Three harnesses drive one port.|+light
+? THE RUNTIME PORT · AGENT_RUNTIME_ID
+custom-minimal-loop|The reference loop and the deployment default: model call, dispatcher, drafted text. Every campaign leg and the acceptance run served on it.
+pydantic-ai|The typed harness behind the same port, shipped as the runtime-pydantic-ai image — the base build plus its own dependency (+18 MB). The S7 spike’s second-runtime candidate.
+deep-agents|Adapted to the seam, shipped in its own variant image — the base build plus its declared dependency. The spike recorded four reservations — state and checkpointer among them — and does not recommend it for production.
+= One wire contract: a runtime that cannot serve the seam refuses, whatever its brand.
+! The runtime port is ADR agentic-004’s design: the core owns the loop’s governance, the runtime drives the model call. The S7 spike proved the port swappable on the real endpoint — three runtimes, the same wire parity suite. The selection among them is not taste: the default is what the evidence ran on; pydantic-ai is the candidate with a shipped image and a lock file; deep-agents carries design reservations (its state model contradicts the persistence posture the programme chose) that its skills and subagents do not offset today. The harness chapter of the deck is three slides because the decision it records is small: the default, one alternative, one not-recommended.
+~ completion|adr004
+
+@split|Selection is fail-closed, twice.|+light
+? AGENT_RUNTIME_ID · THE REFUSAL CONTRACT
+An unknown name refuses|A typo never serves the default: the orchestrator’s assembly refuses an unknown runtime id, naming what was asked and what is served.
+A missing dependency refuses|A runtime whose packages the image does not carry refuses too, naming the package — the base image asked for pydantic-ai answers with a refusal naming pydantic_ai, never a half-served run.
+The refusal lands on the first run|The orchestrator builds lazily: /health and /ready never need it, so the service starts and the first run request gets the refusal — before the run executes.
+= Serving the alternative runtime is a deliberate act: build the variant image, set the id.
+! The fail-closed selection is the same posture the retrieval knobs have: the record defines what is served, and everything else refuses loudly. Serving pydantic-ai is a two-step act — build the variant target of the agent service’s Dockerfile, set AGENT_RUNTIME_ID=pydantic-ai — and CI publishes the base image only, so no lane accidentally ships a harness the deployment did not choose. Deep-agents’s package is absent from the base image by the same base-weight ruling: it ships in the variant image, and serving it is as deliberate an act as serving pydantic-ai — the fail-closed selection treats both identically.
+~ adr004|completion
+
+@rail|Choosing between them.
+? THE COMPARISON THE SPIKE RECORDED
+When to stay default|The measured path: the campaign, the acceptance run and every venue leg served on custom-minimal-loop. No dependency beyond the base tree, the lightest image.
+When to move to pydantic-ai|A measured need for its typing and tool ecosystem: the image is one build target away, the wire contract is gated by a dedicated test suite, the spike measured +18 MB.
+When to reconsider deep-agents|Only if its Layer 2 — skills and subagents — becomes a requirement the port cannot express; its state and checkpointer model reopens the persistence record (ADR agentic-011’s context) — carry that cost knowingly.
+= The harness is a deployment choice with an evidence cost — pick with the ledger, not the brochure.
+! The comparison is honest about what was measured: the latency/cost numbers in chapter 1 are custom-minimal-loop numbers. pydantic-ai’s wire parity is proven in CI (the same event stream, message shapes and budget behavior), but its venue row is thinner. deep-agents’s variant image exists because the spike ran it, not because it is recommended: the four reservations are recorded in the spike report the completion plan cites. A deployment that cannot state its reason to leave the default has no reason to leave the default.
+~ completion|adr004
+
+# The configuration|26:00–32:00
+@rail|One env surface governs a run.|+light
+? THE AGENT KNOBS · ENV, READ ONCE AT START
+Run bounds|AGENT_RUN_MAX_STEPS, _MODEL_CALLS, _TOOL_CALLS, _TOTAL_TOKENS, _EVIDENCE_BYTES, _WALL_CLOCK_SECONDS — the declared maxima the campaign’s M-5 ceiling enforced, fail-closed.
+Tools and verdict|AGENT_TOOL_CATALOG_PATH names the deployment’s tool catalog; AGENT_TOOL_TIMEOUT_MS, _MAX_RESULTS, _MAX_RESULT_BYTES bound each dispatch; AGENT_VERDICT_POLICY and AGENT_VERDICT_JUDGE_TIMEOUT_MS govern the verdict.
+Prompt, pause, turns|AGENT_RUN_SYSTEM_PROMPT (two-tier: env over built-in default, version recorded per run), AGENT_PAUSE_TTL and AGENT_PAUSE_SECRET, AGENT_TURNS_MAX_MESSAGES and _CHARS, AGENT_LANE_SLOTS for admission.
+= Configuration is deployment data — the service reads it once, and the record is per run.
+! The knob list is short on purpose: bounds, not behaviors. The system prompt is the one free-text knob, and it carries the two-tier override the legacy path uses — env wins, built-in default otherwise, and the run’s execution record names the prompt version it served. The tool catalog is a file the deployment points at, so a venue’s consequential actions (and their pause behavior) are its own decision, not code. The memory knobs (AGENT_MEMORY_ENABLED, _TTL_SECONDS) default off: the store is ADR agentic-011’s record, shipped dark until a deployment arms it.
+~ env|adr011
+
+@split|The retrieval knobs carry 1:1.|+light
+? RAG → AGENTIC PARITY · THE FROZEN SURFACE (ISSUE #2360)
+Same names, same defaults|The retrieval, reranking and embedding-budget knobs the legacy path reads are read identically by the agent adapters — RETRIEVER_ARANGO_*, the RETRIEVER_HYBRID_* six, RERANKING_STRATEGY, RERANKER_TOP_N, TEI_EMBEDDING_ENDPOINT, EMBEDDING_QUERY_INSTRUCTIONS.
+Two knobs read and unused|RETRIEVER_ARANGO_DISTANCE_THRESHOLD (read by nobody on the deployed stack) and RETRIEVER_ARANGO_FETCH_K (mmr-only; the deployed mode is vector) stay read, faithful to the record.
+Traversal stays legacy-only|The maintainer decision on #2360: the frozen surface is the recorded contract, not a limitation that was hit; widening is a contract addition taken when evidence demands it.
+= A deployment tunes the legacy path once; both paths move.
+! The parity is by design, not by coincidence: env_config.py is written as the frozen knob surface, and the adapter validates the recorded values — search_mode=vector, search_start=chunk — refusing anything else at load, the same import-time crash contract the legacy retriever has. The two deliberately-unused knobs stay read because the record reads them; the docstring names them so an auditor does not re-derive the question. The deltas that are not knobs: the system prompt is AGENT_RUN_SYSTEM_PROMPT, abstention is a governed mechanism instead of a prompt, and the verdict replaces the synthetic confidence score — the frontend renders the verdict. The site’s agent-runtime page documents the whole surface; the deck defers to it.
+~ parity|issue2360|contract
+
+# The operations|32:00–42:00
+@flow|Provisioning a venue is five steps.
+? FROM CLONE TO EVIDENCE · THE COMPOSE VENUE
+Environment and profiles|env to .env, secrets filled; docker compose up with the opea and agent profiles — the GPU mode is the deployment’s own env file choice (T4, RTX 6000, ROCm).
+Identity and corpus|The Keycloak realm bootstrap seeds roles and scopes; a corpus is uploaded and ingested through dataprep — optionally curated as OKF repositories first.
+The agent switch|AGENT_ENABLED=1 arms the tier: one switch decides both the agent service workload and the backend’s routing row, so a venue cannot serve the agent while the BFF answers legacy.
+= Then the E2E suite: the executed set against the running venue, all three harnesses where provisioned.
+! The provisioning sequence is the deployment docs’ — the slide names its checkpoints, the docs name the commands. The single-switch rule is worth pausing on: AGENT_ENABLED gates the chart tier’s workload and the routing together, which is what kept the campaign’s coexistence runs honest — the venue knew, per request, which path served it. The E2E suite has no CI resources by operator decision: it runs locally against a real venue, and its executed set is pinned by the config validator — a spec that drifts out of the invocation is caught there.
+~ compose|env
+
+@spread|E2E runs against a real venue.
+? THE EXECUTED SET · NO MOCKS · OPERATOR RULING 2026-11-27
+What the suite covers|The agentic surfaces: a streamed run with activity frames, a verdict, a pause round-trip — the executed set pinned in the config validator, run by the local runner.
+Three harnesses, one contract|The wire-contract suites gate each runtime’s parity; the venue matrix ran all three on the real granite endpoint in the S7 spike.
+Where it runs|Locally: CI carries no E2E resources — the suite is the operator’s venue work, run through tests/e2e/run/run-local-e2e.sh against a converged stack.
+= A merged agentic claim traces to a venue artifact, never to a screenshot.
+! The no-mocks ruling is the programme’s spine: an E2E test mocks nothing — the venue is real, the data is seeded, the assertions are exact. The suite’s agentic specs exercise the frames chapter 2 defined: the activity line, the verdict, the pause card and its decision. The wire-contract suites are the runtime port’s gate: a runtime that produces a different event stream, message shape or budget behavior goes red there, before any venue. The acceptance run of 2026-12-04 is the pattern’s product: its tables are the evidence chapter 1 cites.
+~ e2e|acceptance
+
+@split|Every stage leaves a trace.
+? OBSERVABILITY · THE AGENTIC PATH UNDER OTel
+Per-stage spans|The run’s stages — orchestrator, loop step, dispatch, verdict — emit spans with the W3C trace context; the BFF stamps the query id, so a turn is followed end to end.
+Where they land|The collector receives OTLP; VictoriaTraces and VictoriaLogs store the signals; the dashboards and the debugging recipes read them per phase.
+What to look for|A turn that misbehaves is read as a trace: the span taxonomy names the phases, the ingestion log’s AQL queries name the fields — the recipes are committed.
+= The governance facts are observable because they are recorded — the verdict, the budget, the pause are spans and structured logs.
+! Observability is not an afterthought of the migration: the run’s honest outcomes (cancelled, timed out, budget-exhausted) are recorded outcomes, which means they are queryable. The debugging recipes in docs/observability carry the practical traps — spans use startTime in microseconds, a trace may be empty right after an ingest, retry before concluding. On the venue, the acceptance run read the admission lane’s refusals and the translation legs off the usage records and traces — the same surfaces an operator uses in production.
+~ tracing|observe
+
+@flow|The OPEA retirement is a profile split.|+light
+? THE PATH TO RETIRING THE LEGACY SERVICES (ISSUE #2359)
+What the audit found|The agent path carries zero OPEA: it calls raw TEI and vLLM, retrieves in-process, and reaches doc-repo, OKF, MCP and searxng through its own adapters. The retirable services have exactly one consumer: the legacy relay.
+The split|The opea profile keeps the serving and ingestion tier — vllm, tei, tei_reranker, the translation guardrail, dataprep. A new legacy-query profile carries chatqna, retriever, embedding, reranker, textgen, translation and guardrail.
+The rollback|A venue that needs the legacy relay adds the profile back — the path is preserved, not deleted.
+= “Agentic-only” becomes expressible: opea without legacy-query is an agent-capable venue with no legacy query services.
+! The retirement is where the migration’s economics land. Today the two tiers sit behind one profile: an agentic-only venue cannot be expressed without losing ingestion, because dataprep (required) and chatqna (retirable) share the opea gate. The split gives the deployment the vocabulary: opea is the serving tier both paths need, legacy-query is the query tier only the relay needs. After the split, “OPEA” in a stack means dataprep alone — and de-OPEA-fying dataprep is a separate, optional decision the issue deliberately does not take. The deck presents the direction from the issue; the issue’s own gates (render parity in both GPU modes, chart contract) carry the change.
+~ issue2359|compose
+
+# The open question|42:00–46:00
+@split|Who owns the pause data?|+light
+? THE ONE ARCHITECTURE QUESTION THE MIGRATION LEAVES OPEN · ADR AGENTIC-015
+The fault line|The agent service mints the pause — the pending call, its arguments, the signed continuation — while the BFF owns the client identity and the decision surface. Who may read a pause? Who may resume a run?
+The decided direction|One client-facing identity, owned by the BFF; the agent service’s runs are private, addressed by run id over an authenticated service-to-service leg; the decision endpoint stays the only client door; the continuation is signed for the BFF, never for the browser.
+What remains|One follow-up: the /v1/runs leg gains the service-token pattern okf-server and dataprep already use (issue #2369). Nothing user-visible moves.
+= The record is drafted (agentic-015); the operator accepts it; the follow-up files the one code change it creates.
+! The ADR reads the shipped trust path line by line before it decides: the client leg is strong (session, ownership, single-use, the token stripped from every client frame), the service leg is trust-by-network (the run route carries no authentication), and the continuation’s user binding is a consistency check, not a boundary. The decision keeps what works and closes the gap with the service-token pattern the platform already runs elsewhere. The alternatives are recorded and rejected: a browser-held replayable token, and a BFF-side mint that would ship run state across the seam — a checkpoint by another name. This is the deck’s only open question, and it is open on purpose: the record exists, the operator’s acceptance is the gate, the follow-up is filed.
+~ adr015|issue2365|adr006
+
+# Where to read more|46:00–50:00
+@resources|The sources this briefing cites.|+light
+! Every slide’s footer carries its own links; this menu collects the ones the whole briefing rests on: the completion plan and the S4 exit checklist for the evidence, the architecture records for the decisions, the parity documentation and the retirement issue for what comes next. The architecture diagram linked in chapter 2 is an explorable, evidence-backed export — every node cites the file and line it came from.
+~ completion|s4exit|adr015|parity|contract|compose|tracing|archdiagram|repo
+
+@finale|Governed by construction, measured by campaign.|+light
+? THE AGENTIC QUERY PATH · GENIE.AI
+The migration in one line|The query path gains a governed agent beside the legacy pipeline — bounded runs, declared tools, honest verdicts, a human decision where it matters — on one corpus, one identity, one knob surface.
+! Close on the one-line summary, then the questions. The briefing’s claims are traceable: the campaign report, the exit checklist, the architecture records and the acceptance run are committed artifacts, and the deck’s footer links name them per slide. The open question (pause-data ownership) has a drafted record awaiting the operator’s acceptance — the deck presents the decided direction, not a finished migration. Thank the audience and open the floor.
+~ repo

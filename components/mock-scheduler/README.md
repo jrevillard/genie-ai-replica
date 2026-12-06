@@ -60,13 +60,23 @@ curl -X POST http://localhost:8090/reset
 
 Reachability: compose serves it in-network at
 `http://mock-scheduler:8090/reset` (the service publishes no host port).
-On a Kubernetes venue the Service is ClusterIP-only — port-forward it
-(`kubectl port-forward -n genieai svc/mock-scheduler <local-port>:<service-port>`)
-and POST to `http://127.0.0.1:<local-port>/reset`. The agent pause
+On a Kubernetes venue the chart ships no mock-scheduler — the port-forward
+targets whatever Service the operator deployed the mock with (the
+acceptance campaign's venue carries it as a manual `mock-scheduler` Service
+in the app namespace, outside the HelmRelease):
+`kubectl port-forward -n <namespace> svc/<that-service> <local-port>:<service-port>`
+then POST to `http://127.0.0.1:<local-port>/reset`. The agent pause
 round-trip spec (`tests/e2e/chatbot/agent-pause-roundtrip.spec.js`)
 consumes the door in its own `beforeAll` through the
 `E2E_MOCK_SCHEDULER_URL` env var, so consecutive suite runs start from
 the known calendar without a restart.
+
+The reset is an out-of-band ops action, NOT synchronized with the tool
+handlers: it belongs before traffic (at startup, or the spec's
+`beforeAll` before the first turn). A write landing mid-reset — its
+idempotency key cleared before the ledger records it — is outside the
+mock's stated usage, and the idempotency pin holds only outside that
+window.
 
 ## The `_meta` idempotency contract
 

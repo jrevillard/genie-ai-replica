@@ -71,8 +71,11 @@ const {
 //      E2E_MOCK_SCHEDULER_URL=<origin of the venue's mock-scheduler>.
 //      Compose: the service publishes NO host port — tunnel to the
 //      container's 8090 (e.g. a socat/ssh forward into genieai_network).
-//      k8s venue: `kubectl port-forward -n genieai svc/mock-scheduler
-//      18090:<service-port>` then
+//      k8s venue: the chart ships NO mock-scheduler — the venue carries
+//      the server the OPERATOR deployed (this campaign venue: a manual
+//      Service `mock-scheduler` in genieai, outside the HelmRelease);
+//      port-forward THAT Service (`kubectl port-forward -n genieai
+//      svc/mock-scheduler 18090:<service-port>` where it exists) then
 //      E2E_MOCK_SCHEDULER_URL=http://127.0.0.1:18090. The endpoint is
 //      UNAUTHENTICATED — an ops door on the deployment's own network,
 //      never routed at the edge.
@@ -157,7 +160,7 @@ test.describe('Chatbot — an errand run pauses for the choice and the decision 
         `${E2E_MOCK_SCHEDULER_URL} is not set — the spec cannot reset the venue's mock-scheduler ` +
           'calendar before the run. The provisioning recipe above names the door: an http(s) ORIGIN ' +
           "the RUNNER can reach (compose: a tunnel to the container's 8090 — the service publishes no " +
-          'host port; k8s venue: a port-forward of the mock-scheduler Service).'
+          'host port; k8s venue: a port-forward of the Service the operator deployed the mock with).'
       );
     }
     let base;
@@ -172,6 +175,12 @@ test.describe('Chatbot — an errand run pauses for the choice and the decision 
     if (base.protocol !== 'http:' && base.protocol !== 'https:') {
       throw new Error(`${E2E_MOCK_SCHEDULER_URL} must be an http(s) ORIGIN, got ${base.protocol}`);
     }
+    if (base.pathname !== '/') {
+      throw new Error(
+        `${E2E_MOCK_SCHEDULER_URL} must be an ORIGIN — scheme, host and port only; it carries a path ` +
+          `(${base.pathname}), and a door behind a path prefix would reset the wrong surface`
+      );
+    }
     const res = await fetch(`${base.origin}/reset`, {
       method: 'POST',
       signal: AbortSignal.timeout(RESET_BUDGET_MS)
@@ -182,7 +191,17 @@ test.describe('Chatbot — an errand run pauses for the choice and the decision 
           'stale calendar, so it fails here, naming the observed status'
       );
     }
-    const summary = await res.json();
+    const rawBody = await res.text();
+    let summary;
+    try {
+      summary = JSON.parse(rawBody);
+    } catch {
+      throw new Error(
+        `the calendar reset answered HTTP 200 with a body that is not JSON (first bytes: ` +
+          `${JSON.stringify(rawBody.slice(0, 80))}) — the door answered something other than the ` +
+          'seeded summary, and the run fails here naming what was observed'
+      );
+    }
     expect(summary, `the reset must answer the seeded summary (observed: ${JSON.stringify(summary)})`).toEqual(
       RESET_SUMMARY
     );

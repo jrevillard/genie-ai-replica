@@ -527,6 +527,14 @@
             "enabled": {
               "type": "boolean",
               "description": "Render the legacy-query family (the chatqna pipeline and its wrappers)."
+            },
+            "components": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string"
+              },
+              "description": "The family membership's data home (#2376): the dependencyGraph.opea nodes the legacy-query gate owns. The pre-install dep-check hook derives each node's gate from this list; the CI split-posture scan and the compose render gate derive their tuples from it. dataprep must NOT be listed - it follows opea.enabled (the two-switch model)."
             }
           }
         }

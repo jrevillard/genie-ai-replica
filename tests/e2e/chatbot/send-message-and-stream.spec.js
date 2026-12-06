@@ -15,6 +15,7 @@ const {
   USER_BUBBLE
 } = require('../helpers/chatbot');
 const { pinLocale, assertAdoptedLocale } = require('../helpers/locale');
+const { STREAM_PATH } = require('../helpers/stream-route');
 const { SESSION_MINT_TIMEOUT_MS } = require('../helpers/auth');
 const { skipUnlessVenue, frenchStreamingReady, frenchStreamingMissingReason } = require('../helpers/venue-profile');
 
@@ -140,9 +141,25 @@ test.describe('Chatbot message sending and SSE streaming', () => {
   });
 
   test('receives a bot response carrying the stream metadata after sending a message', async () => {
+    // Record the stream POST's HTTP status. A turn the venue refuses (HTTP
+    // 429 when all agent slots are busy) renders an error card and clears
+    // the streaming flag, so the assertions below would read the card's
+    // empty metadata and report a metadata-frame failure — the wrong cause.
+    let streamStatus = null;
+    page.on('response', (r) => {
+      if (r.url().includes(STREAM_PATH)) streamStatus = r.status();
+    });
     await sendMessage(page, 'Hello, what can you help me with?');
     // The shared ANSWER_BUDGET_MS (sized in helpers/chatbot.js to cover the agent's MODEL_LLM_TIMEOUT_SECONDS bound).
     await waitForBotResponse(page, { timeout: ANSWER_BUDGET_MS });
+
+    // The turn is over, so its response has landed: the status is a fact.
+    expect(
+      streamStatus,
+      streamStatus === null
+        ? 'no response to the stream POST was observed — the turn never reached the backend'
+        : `the venue refused the turn (HTTP ${streamStatus}); this is not a metadata-frame failure`
+    ).toBe(200);
 
     const botText = await getLastBotMessage(page);
     expect(botText.length).toBeGreaterThan(0);

@@ -697,9 +697,10 @@ dependencyGraph:
       - ""
     keycloak:
       - postgres
-  # Every node below is on exactly when its tier gate is: the legacy-query
-  # family (chatqna, embedding, retriever, reranker, translation) follows
-  # opea.legacyQuery.enabled, dataprep follows opea.enabled (#2359).
+  # Every node below is on exactly when its tier gate is: nodes listed in
+  # opea.legacyQuery.components follow opea.legacyQuery.enabled, every
+  # other node follows opea.enabled (#2359) — the membership's data home
+  # is that list (#2376).
   # Edges are the in-cluster Services each
   # orchestrator dials, read off its rendered env rows.
   opea:
@@ -1366,8 +1367,8 @@ opea:
   imageTagSuffix: ""
   enabled: false
   legacyQuery:
-    # The legacy-query family (issue #2359): chatqna, retriever, the
-    # embedding/reranker wrappers, translation. The agentic path carries zero
+    # The legacy-query family (issue #2359) — its membership is the
+    # components list below (#2376). The agentic path carries zero
     # of them (the agent does retrieval in-process and dials the raw model
     # services), so they are retired from the default deployment — the same
     # posture Compose ships (`--profile legacy-query` +
@@ -1386,6 +1387,17 @@ opea:
     # the flag then boots the family for nothing, so a rollback flips the
     # agent tier OFF and this flag ON together.
     enabled: false
+    # The family's MEMBERSHIP — the one data home for which orchestrators
+    # the legacy-query gate owns (#2376). The pre-install dep-check hook
+    # derives each graph node's gate from this list (a node listed here
+    # follows opea.legacyQuery.enabled, every other node follows
+    # opea.enabled), the CI split-posture scan and the compose render gate
+    # derive their family tuples from it, and the chart:lint split-posture
+    # scan asserts the derived list matches the rendered Deployments.
+    # dataprep is deliberately absent — it follows opea.enabled (the
+    # two-switch model), and the hook fails the render when it is listed
+    # here.
+    components: [chatqna, embedding, retriever, reranker, translation]
   gpu:
     # external: model endpoints live on a remote GPU node (nodeHost + paths).
     # in-cluster: vLLM/TEI Deployments are rendered by this chart and the

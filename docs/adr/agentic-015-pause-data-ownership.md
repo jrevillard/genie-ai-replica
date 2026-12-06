@@ -178,7 +178,7 @@ business; the ownership, the door and the token's audience are settled here.
   The pause frame's token scoping — nothing at runtime; the strip becomes contract. The
   mobile twin — nothing: it consumes the same BFF decision endpoint
   (`agent_pause_card.dart`) and never learns of the agent service. The `/v1/runs` leg —
-  it gains the service identity: **follow-up issue** (the service-token client, the
+  it gains the service identity: **follow-up issue #2369** (the service-token client, the
   agent-service's auth dependency, the compose/k8s wiring of the credential — code, so it
   is filed, not folded into this record).
 - **What breaks**: nothing user-visible, provided the BFF keeps its external contract —

@@ -601,12 +601,16 @@ def diagram_figure(n):
     """
     svg = (WORK / "mermaid-svg" / f"{n:02}.svg").read_text(encoding="utf-8")
     key = f"diagram.{n:02}.description"
+    # ONE description source: the i18n slot replaces both the aria-label
+    # AND the <desc> the renderer baked from diagrams.json, so the two
+    # never drift apart on a published figure.
     svg = sub(
         r'aria-label="[^"]*"',
         f'aria-label="{e(T(key))}" data-i18n-aria="{key}"',
         svg,
         count=1,
     )
+    svg = sub(r"<desc>[^<]*</desc>", f"<desc>{e(T(key))}</desc>", svg, count=1)
     return f'<figure class="diagram-paper">{svg}</figure>'
 
 

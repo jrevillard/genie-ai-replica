@@ -44,7 +44,7 @@ pair, and the `pause_requested` payload carries the SERIALIZED continuation (`pa
 
 **The signing** (agent-service). The payload is signed with the deployment's
 `AGENT_PAUSE_SECRET`: HMAC-SHA256 over the compact JSON, wire format `<payload>#<mac>`
-(`components/agent-service/agent/continuation.py:205-223`, `:32`). The knob is fail-closed
+(`components/agent-service/agent/continuation.py:205-223`, `:30`). The knob is fail-closed
 at both ends — an unset secret keeps the pause path DARK, the mint refuses (`orchestrator.py:1009-1016`)
 and the resume refuses (`orchestrator.py:390-394`). The continuation carries a user
 binding: `refuses_user` (`continuation.py:196-201`) compares the continuation's minted

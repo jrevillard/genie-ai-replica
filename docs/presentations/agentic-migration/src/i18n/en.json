@@ -77,5 +77,6 @@
   "diagram.10.description": "The core mints a signed continuation and emits it as pause events; the BFF stores the block and strips the token from every client frame; the human decides through the decision endpoint behind session authentication and a single-use gate; the BFF resumes service-to-service with the stored continuation; the core verifies signature, lifetime, user binding and pipeline before the approved call dispatches once.",
   "diagram.16.description": "A venue is provisioned from the repository: environment files, the compose profiles for serving and the agent tier, the Keycloak realm bootstrap, a corpus ingested through dataprep, and the agent switch that arms the tier — then the E2E suite exercises the executed set against the running venue.",
   "diagram.19.description": "The compose profile split: the opea profile keeps raw serving and ingestion — the model endpoints, the embedding and reranker endpoints and dataprep. The new legacy-query profile carries the legacy query services; an agent-capable venue runs opea alone, and the rollback path re-adds legacy-query.",
-  "chrome.ui.resume": "Resume motion"
+  "chrome.ui.resume": "Resume motion",
+  "chrome.ui.speakerBlocked": "The browser blocked the speaker view. Allow pop-ups for this page, then open it again."
 }

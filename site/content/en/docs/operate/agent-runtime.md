@@ -108,8 +108,15 @@ one never moves the other.
 The agent path reads the retrieval knobs the legacy (OPEA query-path)
 services read, under the SAME names with the SAME code defaults: the
 frozen knob surface of `capabilities/adapters/env_config.py` (the agent
-service). A deployment that tunes the legacy path tunes the agent path
-identically — one tuning moves both. The audit behind this section is
+service) — with two recorded exceptions carried by their own ported
+module, `capabilities/adapters/query_instruction.py`
+(`TEI_EMBED_MODEL`, `EMBEDDING_QUERY_INSTRUCTIONS`). A deployment that
+tunes the legacy path tunes the agent path identically — one tuning
+moves both. The same-default claim is the chatqna query-path reading:
+for `RETRIEVER_ARANGO_SEARCH_START` the retriever microservice's own
+code default differs (`node`, `genie-ai-overlay/retriever/config.py`),
+while the agent freezes the chatqna value the record measured
+(`chunk`) and refuses the rest. The audit behind this section is
 issue #2360; the recorded contract the surface implements is the v02
 query-path record (`docs/baselines/v02-opea-query-path-contract.md`).
 

@@ -32,7 +32,7 @@
 {{- $dataKeycloak := $data.keycloak | default dict -}}
 {{- $dataArangodb := $data.arangodb | default dict -}}
 
-{{- if $opea.enabled -}}
+{{- if eq (include "genieai-umbrella.opeaGate" (dict "name" "dataprep" "Values" .Values)) "true" -}}
 {{- $vals  := deepCopy .Values -}}
 {{- $ns    := .Values.namespace -}}
 {{- $llmEndpoint := include "genieai-umbrella.opeaGpuEndpoint" (dict "root" . "path" "llm") -}}

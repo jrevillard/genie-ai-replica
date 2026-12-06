@@ -42,7 +42,6 @@
   hits `/health` on that port.
 */}}
 {{- $opea := .Values.opea | default dict -}}
-{{- $legacyQuery := $opea.legacyQuery | default dict -}}
 {{- $opeaChatqna := $opea.chatqna | default dict -}}
 {{- $opeaModels := $opea.models | default dict -}}
 {{- $opeaModelsLlm := $opeaModels.llm | default dict -}}
@@ -50,7 +49,7 @@
 {{- $data := .Values.data | default dict -}}
 {{- $dataKeycloak := $data.keycloak | default dict -}}
 
-{{- if $legacyQuery.enabled -}}
+{{- if eq (include "genieai-umbrella.opeaGate" (dict "name" "chatqna" "Values" .Values)) "true" -}}
 {{- $vals  := deepCopy .Values -}}
 {{- $ns    := .Values.namespace -}}
 {{- $llmEndpoint := include "genieai-umbrella.opeaGpuEndpoint" (dict "root" . "path" "llm") -}}

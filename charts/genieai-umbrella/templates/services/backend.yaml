@@ -2,7 +2,6 @@
 {{- $opea := .Values.opea | default dict -}}
 {{- /* The legacy-query family's flag (#2359): the BFF legacy relay dials the
 chatqna Service, whose tier moved off opea.enabled to its own switch. */ -}}
-{{- $legacyQuery := $opea.legacyQuery | default dict -}}
 {{- $okf := .Values.okf | default dict -}}
 {{- $opeaRetriever := $opea.retriever | default dict -}}
 {{- $data := .Values.data | default dict -}}
@@ -415,7 +414,7 @@ spec:
       ports:
         - protocol: TCP
           port: {{ $servicesDocumentRepository.port | default 3001 }}
-    {{- if $legacyQuery.enabled }}
+    {{- if eq (include "genieai-umbrella.opeaGate" (dict "name" "chatqna" "Values" .Values)) "true" }}
     # Chat stream: the backend dials the chatqna orchestrator directly
     # (OPEA_HOST:8888) when the OPEA tier is enabled. query-service.js
     # builds the URL internally; this egress rule is the only
@@ -427,6 +426,8 @@ spec:
       ports:
         - protocol: TCP
           port: 8888
+    {{- end }}
+    {{- if eq (include "genieai-umbrella.opeaGate" (dict "name" "translation" "Values" .Values)) "true" }}
     # The OPEA translation Service (component "translation"), which
     # serves the same OpenAI-compatible API on 8888 (its Service maps
     # 9031 to it). An endpoint pointing at it — the natural choice for

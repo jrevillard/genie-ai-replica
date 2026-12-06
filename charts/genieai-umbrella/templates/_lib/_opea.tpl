@@ -220,3 +220,32 @@ Relative indentation: callers apply `| nindent 4`.
     port: {{ $port }}
 {{- end }}
 {{- end -}}
+
+{{/*
+genieai-umbrella.opeaGate — the two-switch gate of one OPEA orchestrator,
+returns the string "true" or "false".
+
+The tier's membership is DATA: opea.legacyQuery.components (#2376) lists
+the dependencyGraph.opea nodes the legacy-query switch owns, every other
+node follows opea.enabled (#2359). This helper is the render-side read of
+that list — the same derivation the pre-install dep-check hook applies to
+enabled.json — so editing the list moves the whole tier together: the
+hook's validation, the Deployments and the family policies/scrapes all
+follow. Callers: `eq (include "genieai-umbrella.opeaGate" (dict "name"
+"<node>" "Values" .Values)) "true"`.
+
+Absent/nil values read OFF — an unexported toggle disables, never enables
+(the enabled.json rule).
+
+Signature: {{ include "genieai-umbrella.opeaGate" (dict "name" "<node>" "Values" .Values) }}
+*/}}
+{{- define "genieai-umbrella.opeaGate" -}}
+{{- $name := .name -}}
+{{- $opea := .Values.opea | default dict -}}
+{{- $legacyQuery := $opea.legacyQuery | default dict -}}
+{{- if has $name ($legacyQuery.components | default list) -}}
+{{- if $legacyQuery.enabled }}true{{ else }}false{{ end -}}
+{{- else -}}
+{{- if $opea.enabled }}true{{ else }}false{{ end -}}
+{{- end -}}
+{{- end -}}

@@ -90,37 +90,13 @@ SOURCES = {
     "tracing": DOC + "/docs/operate/tracing-howto/",
     "observe": DOC + "/docs/observe/",
 }
-# Photo credits are attribution, not prose: they name the author and licence.
-PHOTO_CREDITS = (
-    (
-        "El Salvador photo · randreu · CC BY 3.0",
-        "https://commons.wikimedia.org/wiki/File:El_Salvador_-_Corn_Farm_-_panoramio.jpg",
-    ),
-    (
-        "The Gambia photo · CC0",
-        "https://commons.wikimedia.org/wiki/File:Village_in_rural_Gambia.jpg",
-    ),
-)
-
 # Colour identifies the project mark, while role labels remain normal slide text.
 MARKS = {
-    "vue": ("Vue.js", "#157D57"),
-    "flutter": ("Flutter", "#1673BA"),
-    "node": ("Node.js", "#367e2c"),
     "keycloak": ("Keycloak", None),
-    "docling": ("Docling", None),
     "arango": ("ArangoDB", "#466C14"),
-    "opea": ("OPEA", None),
     "hf": ("Hugging Face TEI", "#956613"),
-    "vllm": ("vLLM", None),
-    "otel": ("OpenTelemetry", None),
-    "victoria": ("VictoriaMetrics", "#632CA5"),
-    "grafana": ("Grafana", "#b74600"),
     "docker": ("Docker", "#176cb4"),
-    "kube": ("Kubernetes", "#326CE5"),
-    "helm": ("Helm", "#253575"),
-    "nvidia": ("NVIDIA", "#507400"),
-    "amd": ("AMD", "#9b261f"),
+    "vllm": ("vLLM", None),
 }
 SLIDE_MARKS = {
     6: ((), (), ("arango", "hf", "vllm")),
@@ -296,11 +272,6 @@ SPACED = ":;?!"
 NARROW = "\u202f"
 # The text a chapter divider shows.
 DIVIDER_TEXT = r"chapter\.\d+\.(title|summary|steps(\.\d+)?)$"
-# What the deck quotes keeps its own voice: a chat slide shows what the
-# assistant said, the ingestion slide an excerpt of the source document.
-QUOTING = ("chat", "ingestion")
-
-
 def register_problems(code, slides):
     """The French text a slide shows that breaks a rule of the glossary."""
     if code != "fr":
@@ -310,11 +281,10 @@ def register_problems(code, slides):
         texts = [
             (field, getattr(slide, field)) for field in ("title", "eyebrow", "takeaway")
         ]
-        if slide.layout not in QUOTING:
-            texts += [
-                (f"row {index}", "|".join(row))
-                for index, row in enumerate(slide.items, 1)
-            ]
+        texts += [
+            (f"row {index}", "|".join(row))
+            for index, row in enumerate(slide.items, 1)
+        ]
         shown += [(f"slide {number} {field}", text) for field, text in texts]
     shown += [
         (key, CHROME[code][key]) for key in CHROME[code] if match(DIVIDER_TEXT, key)
@@ -352,6 +322,8 @@ def t(key, value):
 
 def T(key):
     """Record an interface translation and return it."""
+    if key not in CHROME[ACTIVE]:
+        raise SystemExit(f"i18n/{ACTIVE}.json is missing {key}")
     value = CHROME[ACTIVE][key]
     TRANSLATION[ACTIVE][key] = value
     return value
@@ -470,49 +442,7 @@ def blocks(prefix, items, css="blocks", guided=False, marks=()):
     )
 
 
-def slide_marks(n):
-    """The brand marks of a slide whose rows carry logos.
 
-    The marks are keyed by the slide's number, so they follow the slide
-    when it moves. A slide that shows logos and has none here is a build
-    error, not an empty strip.
-    """
-    if n not in SLIDE_MARKS:
-        raise SystemExit(
-            f"Slide {n} carries brand marks but has no entry in SLIDE_MARKS."
-        )
-    return SLIDE_MARKS[n]
-
-
-def stack(prefix, slide, n):
-    return blocks(prefix, slide.items, "stack-grid", marks=slide_marks(n))
-
-
-def matrix(prefix, slide, n):
-    header = (
-        "<thead><tr>"
-        f'<th scope="col"{A("chrome.matrix.appPlatform")}>{e(T("chrome.matrix.appPlatform"))}</th>'
-        f'<th scope="col"{A("chrome.matrix.applicationStack")}>{e(T("chrome.matrix.applicationStack"))}</th>'
-        f'<th scope="col"{A("chrome.matrix.gpuInEnvironment")}>{e(T("chrome.matrix.gpuInEnvironment"))}</th>'
-        f'<th scope="col"{A("chrome.matrix.dedicatedGpuApi")}>{e(T("chrome.matrix.dedicatedGpuApi"))}</th>'
-        "</tr></thead>"
-    )
-    rows = []
-    for i, item in enumerate(slide.items):
-        rows.append(
-            f'<tr><th scope="row">{brand_strip(slide_marks(n)[i])}'
-            f"<span{A(f'{prefix}.items.{i}.f0')}>{e(t(f'{prefix}.items.{i}.f0', item[0]))}</span></th>"
-            + "".join(
-                f"<td{A(f'{prefix}.items.{i}.f{j + 1}')}>{e(t(f'{prefix}.items.{i}.f{j + 1}', cell))}</td>"
-                for j, cell in enumerate(item[1:])
-            )
-            + "</tr>"
-        )
-    return (
-        f'<table class="deployment-matrix">{header}<tbody>'
-        + "".join(rows)
-        + "</tbody></table>"
-    )
 
 
 def cover(prefix, slide):
@@ -526,70 +456,6 @@ def cover(prefix, slide):
     )
 
 
-def conversation(prefix, slide, n):
-    first, second, third = slide.items
-    if n == 2:
-        question_key, question = (
-            f"{prefix}.items.0.f1",
-            t(f"{prefix}.items.0.f1", first[1]),
-        )
-        answer_key, answer = (
-            f"{prefix}.items.1.f1",
-            t(f"{prefix}.items.1.f1", second[1]),
-        )
-        pane = (
-            f'<p class="pane-kicker"{A("chrome.conversation.sourcePreview")}>{e(T("chrome.conversation.sourcePreview"))}</p>'
-            f"<h2{A('chrome.conversation.guideTitle')}>{e(T('chrome.conversation.guideTitle'))}</h2>"
-            f'<p class="excerpt"{A("chrome.conversation.guideExcerpt")}>{e(T("chrome.conversation.guideExcerpt"))}</p>'
-            f"<p{A(f'{prefix}.items.2.f1')}>{e(t(f'{prefix}.items.2.f1', third[1]))}</p>"
-        )
-    else:
-        if n == 16:
-            # The follow-up of the opening conversation: the same window, its
-            # own question and its own kicker.
-            question_key, question = (
-                "chrome.conversation.followUp",
-                T("chrome.conversation.followUp"),
-            )
-            kicker = "chrome.conversation.nextSteps"
-        else:
-            question_key, question = (
-                "chrome.conversation.question",
-                T("chrome.conversation.question"),
-            )
-            kicker = "chrome.conversation.verifiable"
-        answer_key, answer = f"{prefix}.items.0.f1", t(f"{prefix}.items.0.f1", first[1])
-        pane = (
-            f'<p class="pane-kicker"{A(kicker)}>{e(T(kicker))}</p>'
-            f"<h2{A(f'{prefix}.items.1.f0')}>{e(t(f'{prefix}.items.1.f0', second[0]))}</h2>"
-            f"<p{A(f'{prefix}.items.1.f1')}>{e(t(f'{prefix}.items.1.f1', second[1]))}</p>"
-            f"<h2{A(f'{prefix}.items.2.f0')}>{e(t(f'{prefix}.items.2.f0', third[0]))}</h2>"
-            f"<p{A(f'{prefix}.items.2.f1')}>{e(t(f'{prefix}.items.2.f1', third[1]))}</p>"
-        )
-    return (
-        '<div class="scene conversation" data-scene><div class="mock-window"><div class="mock-bar"><i></i><i></i><i></i>'
-        f"<span{A('chrome.conversation.windowTitle')}>{e(T('chrome.conversation.windowTitle'))}</span></div>"
-        f'<div class="conversation-body"><div class="question"{A(question_key)}>{e(question)}</div>'
-        f'<div class="answer"><b{A("chrome.conversation.assistant")}>{e(T("chrome.conversation.assistant"))}</b>'
-        f"<p{A(answer_key)}>{e(answer)}</p>"
-        f'<span class="citation-mark" data-light="0"{A("chrome.conversation.citation")}>{e(T("chrome.conversation.citation"))}</span></div>'
-        "</div></div>"
-        f'<aside class="source-pane" data-light="0">{pane}</aside>{stages(1)}</div>'
-    )
-
-
-def surfaces(prefix, slide, n):
-    return (
-        '<div class="scene device-scene" data-scene><div class="device-visuals" aria-hidden="true">'
-        f'<div class="device-browser" data-light="0"><div class="mock-bar"><i></i><i></i><i></i>'
-        f"<span{A('chrome.surfaces.browserTitle')}>{e(T('chrome.surfaces.browserTitle'))}</span></div>"
-        f'<div class="device-content"><b{A("chrome.surfaces.prompt")}>{e(T("chrome.surfaces.prompt"))}</b>'
-        f'<span{A("chrome.surfaces.example")}>{e(T("chrome.surfaces.example"))}</span><div class="ghost-lines"></div></div></div>'
-        f'<div class="device-phone" data-light="1"><span class="earpiece"></span>'
-        f"<b{A('chrome.surfaces.browserTitle')}>{e(T('chrome.surfaces.browserTitle'))}</b>"
-        f'<span{A("chrome.surfaces.example")}>{e(T("chrome.surfaces.example"))}</span><div class="ghost-lines"></div></div>'
-        f"</div>{blocks(prefix, slide.items, 'device-notes', True, slide_marks(n))}{stages(len(slide.items))}</div>"
-    )
 
 
 def diagram_figure(n):
@@ -604,14 +470,18 @@ def diagram_figure(n):
     # ONE description source: the i18n slot replaces both the aria-label
     # AND the <desc> the renderer baked from diagrams.json, so the two
     # never drift apart on a published figure.
-    svg = sub(
-        r'aria-label="[^"]*"',
-        f'aria-label="{e(T(key))}" data-i18n-aria="{key}"',
-        svg,
-        count=1,
+    text = e(T(key))
+    # The figure must carry exactly one aria-label and one <desc> for the
+    # substitution to own — a stale SVG missing either is a build error,
+    # not a silent no-op. (For English the text already equals what the
+    # renderer baked from the same slot; equality is not a defect.)
+    for pattern in (r'aria-label="[^"]*"', r"<desc>[^<]*</desc>"):
+        assert len(findall(pattern, svg)) == 1, key
+    described = sub(r"<desc>[^<]*</desc>", f"<desc>{text}</desc>", svg, count=1)
+    labelled = sub(
+        r'aria-label="[^"]*"', f'aria-label="{text}" data-i18n-aria="{key}"', described, count=1
     )
-    svg = sub(r"<desc>[^<]*</desc>", f"<desc>{e(T(key))}</desc>", svg, count=1)
-    return f'<figure class="diagram-paper">{svg}</figure>'
+    return f'<figure class="diagram-paper">{labelled}</figure>'
 
 
 def documented_diagram(prefix, slide, n):
@@ -629,73 +499,7 @@ def documented_diagram(prefix, slide, n):
     )
 
 
-def ingestion(prefix, slide, n):
-    formats_item, example_item, settings_item = slide.items
-    formats_title = formats_item[0]
-    upload = formats_item[1:]
-    example_title = example_item[0]
-    example = example_item[1:]
-    settings_title = settings_item[0]
-    chips = "".join(
-        f"<li{A(f'{prefix}.items.0.f{i + 2}')}>{e(t(f'{prefix}.items.0.f{i + 2}', label))}</li>"
-        for i, label in enumerate(upload[1:])
-    )
-    return (
-        '<div class="scene ingestion-scene" data-scene>'
-        f'{diagram_figure(n)}<div class="ingestion-details">'
-        f'<article class="readout ingestion-formats" data-light="0"><h2{A(f"{prefix}.items.0.f0")}>{e(t(f"{prefix}.items.0.f0", formats_title))}</h2>'
-        f'<ul class="format-list">{chips}</ul>'
-        f"<p{A(f'{prefix}.items.0.f1')}>{e(t(f'{prefix}.items.0.f1', upload[0]))}</p></article>"
-        f'<article class="readout ingestion-example" data-light="1"><h2{A(f"{prefix}.items.1.f0")}>{e(t(f"{prefix}.items.1.f0", example_title))}</h2>'
-        f"<p><b{A('chrome.ingestion.chunk1')}>{e(T('chrome.ingestion.chunk1'))}</b>"
-        f"<span><span{A(f'{prefix}.items.1.f1')}>{e(t(f'{prefix}.items.1.f1', example[0]))}</span> "
-        f"<mark{A(f'{prefix}.items.1.f2')}>{e(t(f'{prefix}.items.1.f2', example[1]))}</mark></span></p>"
-        f"<p><b{A('chrome.ingestion.chunk2')}>{e(T('chrome.ingestion.chunk2'))}</b>"
-        f"<span><mark{A(f'{prefix}.items.1.f2')}>{e(t(f'{prefix}.items.1.f2', example[1]))}</mark>"
-        f"<span{A(f'{prefix}.items.1.f3')}>{e(t(f'{prefix}.items.1.f3', example[2]))}</span></span></p></article>"
-        f'<article class="readout ingestion-settings" data-light="2"><h2{A(f"{prefix}.items.2.f0")}>{e(t(f"{prefix}.items.2.f0", settings_title))}</h2>'
-        f"<p{A(f'{prefix}.items.2.f1')}>{e(t(f'{prefix}.items.2.f1', settings_item[1]))}</p></article></div>{stages(3)}</div>"
-    )
 
-
-def language_flag(code, key):
-    icon = (ASSETS / "flags" / f"{code}.svg").read_bytes()
-    uri = "data:image/svg+xml;base64," + b64encode(icon).decode("ascii")
-    label = T(key)
-    return (
-        f'<img class="language-flag" src="{uri}" alt=""><span{A(key)}>{e(label)}</span>'
-    )
-
-
-def language_journey(prefix, slide, n):
-    # The quotes stay as they are: this slide illustrates a non-English
-    # request travelling through an English core, so translating them would
-    # change what the slide demonstrates.
-    steps = (
-        (
-            "tz",
-            "chrome.language.question",
-            "sw",
-            "Ninapaswa kuleta nini ninapofanya upya kibali changu?",
-        ),
-        ("gb", "chrome.language.core", "en", "What should I bring to renew my permit?"),
-        (
-            "tz",
-            "chrome.language.answer",
-            "sw",
-            "Leta kibali chako cha sasa na uthibitisho wa hivi karibuni wa anwani yako.",
-        ),
-    )
-    cards = "".join(
-        f'<article class="language-turn" data-light="{i}"><h2>{language_flag(flag, label)}</h2>'
-        f'<p lang="{lang}">{e(quote)}</p></article>'
-        for i, (flag, label, lang, quote) in enumerate(steps)
-    )
-    return (
-        '<div class="scene language-scene" data-scene>'
-        f'{diagram_figure(n)}<div class="language-turns">{cards}</div>'
-        f"{blocks(prefix, slide.items, 'language-notes', True)}{stages(len(slide.items))}</div>"
-    )
 
 
 def chapter_opening(prefix, slide):
@@ -732,109 +536,11 @@ def chapter_opening(prefix, slide):
     )
 
 
-def document(prefix, slide, n):
-    labels = (
-        "chrome.document.evidence",
-        "chrome.document.searchResult",
-        "chrome.document.grounded",
-    )
-    graphics = f"""<div class="document-visual" aria-hidden="true">
-      <div class="doc-stack" data-light="0"><div><b{A(labels[0])}>{e(T(labels[0]))}</b><div class="ghost-lines"></div><span{A(labels[1])}>{e(T(labels[1]))}</span></div></div>
-      <div class="document-transfer" data-light="1"><span>→</span></div><div class="document-packet"><i></i><i></i><i></i></div>
-      <div class="doc-results" data-light="2"><b{A(labels[2])}>{e(T(labels[2]))}</b><i></i><i></i><i></i></div>
-    </div>"""
-    return (
-        f'<div class="scene document-scene" data-scene>{graphics}'
-        f"{blocks(prefix, slide.items, 'document-notes', True)}{stages(len(slide.items))}</div>"
-    )
 
 
-def rank(prefix, slide, n):
-    ordering = [1, 2, 0]
-    tags = ("chrome.rank.tag0", "chrome.rank.tag1", "chrome.rank.tag2")
-    rows = "".join(
-        f'<div class="rank-row" data-light="{i}" style="--new:{i};--old:{ordering.index(i)}">'
-        f'<span class="rank-tag"{A(tags[i])}>{e(T(tags[i]))}</span>'
-        f"<div><h2{A(f'{prefix}.items.{i}.f0')}>{e(t(f'{prefix}.items.{i}.f0', item[0]))}</h2>"
-        f"<p{A(f'{prefix}.items.{i}.f1')}>{e(t(f'{prefix}.items.{i}.f1', item[1]))}</p></div></div>"
-        for i, item in enumerate(slide.items)
-    )
-    return (
-        '<div class="scene rank-scene" data-scene><div class="rank-label">'
-        f'<span class="rank-before"{A("chrome.rank.before")}>{e(T("chrome.rank.before"))}</span>'
-        f'<span class="rank-after"{A("chrome.rank.after")}>{e(T("chrome.rank.after"))}</span></div>'
-        f'<div class="rank-list">{rows}</div>{stages(1)}</div>'
-    )
 
 
-def profiles(prefix, slide, n):
-    pills = (
-        f"<span{A('chrome.profiles.publicGuide')}>{e(T('chrome.profiles.publicGuide'))}</span>"
-        f"<span{A('chrome.profiles.internalProcedure')}>{e(T('chrome.profiles.internalProcedure'))}</span>"
-    )
-    return (
-        '<div class="scene profile-scene" data-scene>'
-        + "".join(
-            f'<article class="profile" data-light="{i}"><div class="profile-icon" aria-hidden="true">{e(T(f"chrome.profiles.initials{i}"))}</div>'
-            f"<div><h2{A(f'{prefix}.items.{i}.f0')}>{e(t(f'{prefix}.items.{i}.f0', item[0]))}</h2>"
-            f"<p{A(f'{prefix}.items.{i}.f1')}>{e(t(f'{prefix}.items.{i}.f1', item[1]))}</p>"
-            f'<div class="scope-pills">{pills if i else pills.split("</span>", 1)[0] + "</span>"}</div></div></article>'
-            for i, item in enumerate(slide.items)
-        )
-        + stages(len(slide.items))
-        + "</div>"
-    )
 
-
-def console_scene(prefix, slide, n):
-    visual_labels = (
-        (
-            ("chrome.console.documents", "chrome.console.ingestionStatus"),
-            ("chrome.console.userRoles", "chrome.console.delegated"),
-            ("chrome.console.systemHealth", "chrome.console.serviceStatus"),
-        )
-        if n == 30
-        else (
-            ("chrome.console.requiredEvidence", "chrome.console.expectedSource"),
-            ("chrome.console.expiredPermit", "chrome.console.missingEvidence"),
-            ("chrome.console.repeatAfterUpdate", "chrome.console.reviewResult"),
-        )
-    )
-    return (
-        '<div class="scene console-scene" data-scene><div class="mock-window admin-window">'
-        f'<div class="mock-bar"><i></i><i></i><i></i><span{A("chrome.console.windowTitle")}>{e(T("chrome.console.windowTitle"))}</span></div>'
-        + "".join(
-            f'<div class="console-row" data-light="{i}"><i class="status-dot"></i>'
-            f"<b{A(first)}>{e(T(first))}</b><span{A(second)}>{e(T(second))}</span></div>"
-            for i, (first, second) in enumerate(visual_labels)
-        )
-        + f"</div>{blocks(prefix, slide.items, 'console-legend', True)}{stages(len(slide.items))}</div>"
-    )
-
-
-def trace(prefix, slide, n):
-    labels = (
-        "chrome.trace.identity",
-        "chrome.trace.retrieval",
-        "chrome.trace.generation",
-        "chrome.trace.response",
-    )
-    widths = (20, 41, 62, 17)
-    offsets = (4, 17, 28, 81)
-    visual = "".join(
-        f'<div class="trace-row" data-light="{min(i, 2)}"><span{A(labels[i])}>{e(T(labels[i]))}</span>'
-        f'<i style="--offset:{offset}%;--width:{width}%"></i></div>'
-        for i, (offset, width) in enumerate(zip(offsets, widths))
-    )
-    return (
-        f'<div class="scene trace-scene" data-scene><div class="trace-visual" aria-label="Illustrative request trace">'
-        f"{visual}</div>{blocks(prefix, slide.items, 'trace-legend', n == 35)}"
-        f"{stages(len(slide.items)) if n == 35 else ''}</div>"
-    )
-
-
-# The resource menu, in its order. The build keeps the entries the deck
-# cites; the repository is listed whatever the deck cites.
 MENU = (
     "completion",
     "s4exit",
@@ -856,42 +562,9 @@ def resources(prefix, slide, n):
 
 
 def editorial(prefix, slide, n):
-    if slide.layout == "field":
-        fields = (
-            ("chrome.field.advisory", "el-salvador", "chrome.field.advisoryAlt"),
-            ("chrome.field.health", "gambia", "chrome.field.healthAlt"),
-        )
-        return (
-            '<div class="field-grid">'
-            + "".join(
-                f'<article><img src="{asset(photo + ".webp")}" alt="{e(T(alt))}" class="field-photo" data-i18n-alt="{alt}">'
-                f'<div class="field-copy"><span{A(sector)}>{e(T(sector))}</span>'
-                f"<h2{A(f'{prefix}.items.{i}.f0')}>{e(t(f'{prefix}.items.{i}.f0', item[0]))}</h2>"
-                f"<p{A(f'{prefix}.items.{i}.f1')}>{e(t(f'{prefix}.items.{i}.f1', item[1]))}</p></div></article>"
-                for i, ((sector, photo, alt), item) in enumerate(
-                    zip(fields, slide.items)
-                )
-            )
-            + "</div>"
-        )
     if slide.layout == "finale":
         return f'<div class="scene finale-scene" data-scene>{blocks(prefix, slide.items, "finale-blocks", True)}{stages(len(slide.items))}</div>'
     return blocks(prefix, slide.items, slide.layout, marks=SLIDE_MARKS.get(n, ()))
-
-
-RENDER = {
-    "chat": conversation,
-    "surfaces": surfaces,
-    "document": document,
-    "rank": rank,
-    "profiles": profiles,
-    "console": console_scene,
-    "trace": trace,
-    "resources": resources,
-    "stack": stack,
-    "matrix": matrix,
-}
-DIAGRAM_RENDER = {"languages": language_journey, "ingestion": ingestion}
 
 
 def render(slide, n, position, total, chapters, opening=False):
@@ -909,11 +582,6 @@ def render(slide, n, position, total, chapters, opening=False):
         f'<span class="chapter"{A(f"{prefix}.chapter")}>{e(t(f"{prefix}.chapter", slide.chapter))}</span></header>'
     )
     references = links(slide.sources)
-    if slide.layout == "field":
-        references.extend(
-            f'<a href="{e(url)}" target="_blank" rel="noopener">{e(label)}</a>'
-            for label, url in PHOTO_CREDITS
-        )
     refs = " · ".join(references)
     footer = (
         '<footer class="slide-footer">'
@@ -939,10 +607,11 @@ def render(slide, n, position, total, chapters, opening=False):
             if slide.takeaway
             else ""
         )
-        if num in DIAGRAMS:
-            renderer = DIAGRAM_RENDER.get(slide.layout, documented_diagram)
-        else:
-            renderer = RENDER.get(slide.layout, editorial)
+        renderer = (
+            documented_diagram
+            if num in DIAGRAMS
+            else (resources if slide.layout == "resources" else editorial)
+        )
         content = (
             f'<div class="heading"><h1 class="slide-title"{A(f"{prefix}.title")}>{e(t(f"{prefix}.title", slide.title))}</h1>{eyebrow}</div>'
             f'<div class="slide-content">{renderer(prefix, slide, n)}{takeaway}</div>'

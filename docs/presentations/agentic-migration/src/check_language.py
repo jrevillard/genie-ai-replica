@@ -27,8 +27,10 @@ def check(code):
         return problems
     problems += register_problems(code, candidate)
 
-    english_keys = set(loads((I18N / f'{REFERENCE}.json').read_text(encoding='utf-8')))
-    candidate_keys = set(loads((I18N / f'{code}.json').read_text(encoding='utf-8')))
+    english = loads((I18N / f'{REFERENCE}.json').read_text(encoding='utf-8'))
+    candidate_i18n = loads((I18N / f'{code}.json').read_text(encoding='utf-8'))
+    english_keys = set(english)
+    candidate_keys = set(candidate_i18n)
     missing = english_keys - candidate_keys
     extra = candidate_keys - english_keys
     if missing:
@@ -42,7 +44,7 @@ def check(code):
 
     empty = [
         key for key in english_keys & candidate_keys
-        if not loads((I18N / f'{code}.json').read_text(encoding='utf-8'))[key].strip()
+        if not candidate_i18n[key].strip()
     ]
     if empty:
         problems.append(
@@ -51,8 +53,11 @@ def check(code):
     return problems
 
 
-if __name__ == '__main__':
-    codes = argv[1:] or ['en']
+def main():
+    codes = argv[1:]
+    if not codes:
+        print('usage: python3 src/check_language.py <code> [<code> ...]')
+        return 0
     failed = False
     for code in codes:
         if not (SLIDES / f'{code}.txt').exists():
@@ -71,4 +76,9 @@ if __name__ == '__main__':
                 print(f'  - {problem}')
         else:
             print(f'{code}: structure and strings match English')
-    exit(1 if failed else 0)
+
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    exit(main())

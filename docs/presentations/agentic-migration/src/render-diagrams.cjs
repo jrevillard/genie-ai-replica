@@ -5,6 +5,10 @@ const { createServer } = require("node:http");
 const { once } = require("node:events");
 
 const specs = JSON.parse(readFileSync(join(__dirname, "diagrams.json"), "utf8"));
+// ONE description owner: the i18n slot the build also serves (the build's
+// substitution stays for translations). diagrams.json carries drawing data
+// only — layout and idle routes.
+const descriptions = JSON.parse(readFileSync(join(__dirname, "i18n", "en.json"), "utf8"));
 const bundle = readFileSync(join(__dirname, "..", "node_modules", "mermaid", "dist", "mermaid.min.js"));
 const diagramOutput = join(__dirname, "mermaid-svg");
 mkdirSync(diagramOutput, {recursive:true});
@@ -26,7 +30,7 @@ async function main() {
     res.setHeader("Content-Type","text/html; charset=utf-8");
     res.end('<!doctype html><html lang="en"><meta charset="utf-8"><script src="/mermaid.js"></script><div id="mermaid-out"></div></html>');
   });
-  const browser = await chromium.launch({executablePath:process.env.GENIE_OVERVIEW_CHROMIUM || undefined});
+  const browser = await chromium.launch({executablePath:process.env.GENIE_MIGRATION_CHROMIUM || process.env.GENIE_OVERVIEW_CHROMIUM || undefined});
   try {
     server.listen(0,"127.0.0.1");
     await once(server,"listening");
@@ -43,7 +47,9 @@ async function main() {
       },
       flowchart: { htmlLabels:false, nodeSpacing:35, rankSpacing:45, curve:"basis", padding:13, subGraphTitleMargin:{top:6,bottom:18} }
     }));
-    for (const [id,{description, idleEdges = []}] of Object.entries(specs)) {
+    for (const [id, {idleEdges = []}] of Object.entries(specs)) {
+  const description = descriptions[`diagram.${id}.description`];
+  if (!description) throw new Error(`i18n/en.json is missing diagram.${id}.description`);
       const source = readFileSync(join(__dirname, "diagrams", id + ".mmd"), "utf8");
       const result = await page.evaluate(async ({id,source,description,idleEdges}) => {
         const {svg} = await mermaid.render("genie-diagram-" + id, source);

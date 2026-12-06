@@ -951,3 +951,117 @@ async def wait_for_record(recorder, key, timeout=5.0):
         if loop.time() > deadline:
             pytest.fail(f"the recorded key {key!r} never landed within {timeout}s (recorder: {sorted(recorder)})")
         await asyncio.sleep(0.01)
+
+
+# ---------------------------------------------------------------------
+# #2369 service-auth support — ONE home for the crypto the validator and
+# the ingress tests share: a session RSA keypair signs every token, the
+# JWKS built from its public numbers is what the patched round trip
+# serves. No mock stands in for a signature check.
+# ---------------------------------------------------------------------
+
+_SERVICE_PUBLIC_BASE = "http://kc-public.test"
+_SERVICE_INTERNAL_BASE = "http://kc-internal.test"
+_SERVICE_REALM = "genie"
+_SERVICE_CLIENT_ID = "backend-agent-client"
+
+
+@pytest.fixture(scope="session")
+def service_keypair():
+    """(pem, jwks) — the signing key and the JWKS document it published."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = private.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+    numbers = private.public_key().public_numbers()
+
+    def _b64u(value: int) -> str:
+        import base64
+
+        raw = value.to_bytes((value.bit_length() + 7) // 8, "big")
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+    jwks = {
+        "keys": [
+            {
+                "kty": "RSA",
+                "use": "sig",
+                "alg": "RS256",
+                "kid": "test-key",
+                "n": _b64u(numbers.n),
+                "e": _b64u(numbers.e),
+            }
+        ]
+    }
+    return pem, jwks
+
+
+class ServiceAuthHarness:
+    """What a service-auth test drives: settled env, the patched Keycloak
+    round trip serving the session JWKS, and the mint helper."""
+
+    def __init__(self, mint):
+        self._mint = mint
+
+    @staticmethod
+    def public_issuer() -> str:
+        return f"{_SERVICE_PUBLIC_BASE}/realms/{_SERVICE_REALM}"
+
+    @staticmethod
+    def internal_issuer() -> str:
+        return f"{_SERVICE_INTERNAL_BASE}/realms/{_SERVICE_REALM}"
+
+    @staticmethod
+    def client_id() -> str:
+        return _SERVICE_CLIENT_ID
+
+    def mint(self, claims: dict, *, kid: str = "test-key") -> str:
+        return self._mint(claims, kid=kid)
+
+
+@pytest.fixture
+def service_auth(monkeypatch, service_keypair):
+    """The validator's world: lazy env settled, fresh cache, the Keycloak
+    round trip replaced by the session JWKS. Yields the harness (mint +
+    the deployment's constants)."""
+    import jwt
+
+    import auth as auth_module
+
+    pem, jwks = service_keypair
+    monkeypatch.setenv("KEYCLOAK_URL", _SERVICE_PUBLIC_BASE)
+    monkeypatch.setenv("KEYCLOAK_INTERNAL_URL", _SERVICE_INTERNAL_BASE)
+    monkeypatch.setenv("KC_REALM", _SERVICE_REALM)
+    monkeypatch.setenv("KC_AGENT_CLIENT_ID", _SERVICE_CLIENT_ID)
+
+    async def _fetch_http():
+        return jwks["keys"]
+
+    monkeypatch.setattr(auth_module, "_fetch_jwks_http", _fetch_http)
+    auth_module._reset_for_testing()
+    yield ServiceAuthHarness(
+        lambda claims, kid="test-key": jwt.encode(claims, pem, algorithm="RS256", headers={"kid": kid})
+    )
+    auth_module._reset_for_testing()
+
+
+@pytest.fixture
+def service_auth_bypass(monkeypatch):
+    """The app-level run tests exercise the run machinery, not the #2369
+    ingress: the real door stays wired in app.py, this override stands in
+    for a presented service bearer. The check is a PURE ASGI middleware
+    that calls the module-level checker directly (no FastAPI dependency
+    graph to override), so the patch target is the app module's imported
+    name. The door's own behaviors live in test_app_runs_service_auth.py."""
+    import app as app_module
+
+    async def _admitted(_request):
+        return None
+
+    monkeypatch.setattr(app_module, "require_service_token", _admitted)
+    yield

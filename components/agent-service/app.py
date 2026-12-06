@@ -59,6 +59,7 @@ from agent.sources import (
 )
 from agent.version_record import IMPLEMENTATION_VERSION
 from assembly import build_mcp_server_adapter, build_stateless_adapters, build_web_search_port, mcp_server_url_knob
+from auth import IdentityProviderUnavailable, ServiceUnauthorized, require_service_token
 from capabilities.adapters.httpx import HttpxTransport
 from capabilities.adapters.vllm import VllmModelClient
 from capabilities.contract import CallerContext
@@ -614,6 +615,56 @@ app = fastapi.FastAPI(
     version=IMPLEMENTATION_VERSION,
     lifespan=lifespan,
 )
+
+
+class RunsIngressAuth:
+    """The #2369 door: ``POST /v1/runs`` answers nothing to an unauthenticated
+    caller — not even body validation.
+
+    WHY MIDDLEWARE, NOT A ROUTE DEPENDENCY: FastAPI solves request-body
+    validation BEFORE route dependencies — measured on this exact app, a
+    dependency raising 401 (HTTPException or a handled custom type) loses to
+    a malformed body's 422. The issue's contract is the opposite order
+    ("refusing unauthenticated callers before validation"), so the check
+    lives one layer down, on the raw ASGI scope: no routing, no body parse,
+    nothing runs ahead of it.
+
+    WHY PURE ASGI, NOT ``@app.middleware("http")``: the run surface answers
+    with a StreamingResponse whose client-disconnect handling IS the
+    cancellation contract (a disconnect cancels the run's task). Starlette's
+    BaseHTTPMiddleware sits between the socket and the stream and can
+    interfere with disconnect propagation; this class wraps the app without
+    touching the send/receive channel on the authenticated path at all.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope.get("method") == "POST" and scope.get("path") == "/v1/runs":
+            try:
+                await require_service_token(fastapi.Request(scope))
+            except ServiceUnauthorized as exc:
+                response = JSONResponse(
+                    {"error": "unauthorized", "message": str(exc)},
+                    status_code=401,
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+                await response(scope, receive, send)
+                return
+            except IdentityProviderUnavailable as exc:
+                # An IdP outage is a 503-class fact, never a bad-token 401
+                # (the chatqna validator's typed boundary, mirrored).
+                response = JSONResponse(
+                    {"error": "identity_provider_unavailable", "message": str(exc)},
+                    status_code=503,
+                )
+                await response(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(RunsIngressAuth)
 
 
 @app.get("/health")

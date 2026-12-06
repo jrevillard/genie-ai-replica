@@ -33,6 +33,7 @@ import os
 import time
 from typing import Any
 
+import fastapi
 import httpx
 import jwt
 
@@ -207,8 +208,10 @@ async def validate_service_token(token: str) -> dict[str, Any]:
     return payload
 
 
-async def require_service_token(request: Any) -> None:
-    """The ``/v1/runs`` FastAPI dependency: refuse unauthenticated callers
+async def require_service_token(request: fastapi.Request) -> None:
+    """The ``/v1/runs`` FastAPI dependency (the ``fastapi.Request`` type is what
+    tells FastAPI to inject the request object, not a query parameter): refuse
+    unauthenticated callers
     before the request body is validated (a route dependency raising here
     short-circuits ahead of body parsing)."""
     token = _bearer_from_headers(request.headers)

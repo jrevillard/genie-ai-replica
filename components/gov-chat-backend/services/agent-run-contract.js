@@ -245,7 +245,7 @@ function assembleAgentMetadata({
   // The synthetic confidence score retires on EVERY agentic turn (#2360's
   // decision — the tri-state verdict replaced the legacy score): the base
   // 0 would render a fabricated "0 %" row on a grounded answer AND on a
-  // run whose verdict never arrived (this module is agent-only, so the
+  // run whose verdict never arrived (this assembly is agent-only, so the
   // override at the assembly root covers both branches — never a
   // per-branch special case). Null is the file's own "never reported"
   // encoding (self_confidence stays absent for the same reason). The

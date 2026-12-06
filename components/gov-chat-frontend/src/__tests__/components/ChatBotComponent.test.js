@@ -6750,7 +6750,14 @@ describe('W9 browse affordance (answer cards)', () => {
     describe('the verdict truth table', () => {
       // The served-row shape every caption predicate and the sources panel
       // read — one const, the round-0 fixtures repeat it four times.
-      const servedRow = { id: 'doc-1', document_name: 'Doc one', url: '', categoryLabels: [], serviceLabels: [], score: 0.9 };
+      const servedRow = {
+        id: 'doc-1',
+        document_name: 'Doc one',
+        url: '',
+        categoryLabels: [],
+        serviceLabels: [],
+        score: 0.9
+      };
       // The real metadata path: the metadata frame lands through
       // setLastBotMetadata, exactly as sendStream's onMetadata commits it.
       function mountAnswerWithMetadata(wrapper, metadata, sources = []) {
@@ -6874,9 +6881,7 @@ describe('W9 browse affordance (answer cards)', () => {
         // The generic caption is the verification-failed-after-evidence
         // note, so this shape carries served sources (#2363): the judge
         // could not complete over them.
-        await mountAnswerWithMetadata(wrapper, { grounding_status: 'unverified', is_grounded: false }, [
-          servedRow
-        ]);
+        await mountAnswerWithMetadata(wrapper, { grounding_status: 'unverified', is_grounded: false }, [servedRow]);
         const warning = wrapper.find('[data-testid="answer-warning"]');
         expect(warning.exists()).toBe(false);
         const note = wrapper.find('[data-testid="answer-verification-note"]');
@@ -6970,9 +6975,7 @@ describe('W9 browse affordance (answer cards)', () => {
         // fixes. The rows stay reachable (diagnostics one click away) but
         // the panel's DEFAULT state is collapsed — the chip is the
         // headline.
-        await mountAnswerWithMetadata(wrapper, { grounding_status: 'ungrounded', is_grounded: false }, [
-          servedRow
-        ]);
+        await mountAnswerWithMetadata(wrapper, { grounding_status: 'ungrounded', is_grounded: false }, [servedRow]);
         const list = wrapper.find('[data-testid="answer-sources-list"]');
         expect(list.exists()).toBe(true);
         expect(list.isVisible()).toBe(false);
@@ -6982,9 +6985,7 @@ describe('W9 browse affordance (answer cards)', () => {
 
       it('grounded with served rows: the sources panel opens by default (unchanged)', async () => {
         const wrapper = await mountSettledAnswer();
-        await mountAnswerWithMetadata(wrapper, { grounding_status: 'grounded', is_grounded: true }, [
-          servedRow
-        ]);
+        await mountAnswerWithMetadata(wrapper, { grounding_status: 'grounded', is_grounded: true }, [servedRow]);
         const list = wrapper.find('[data-testid="answer-sources-list"]');
         expect(list.exists()).toBe(true);
         expect(list.isVisible()).toBe(true);

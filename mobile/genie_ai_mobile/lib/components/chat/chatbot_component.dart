@@ -1061,11 +1061,12 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
 
       List<dynamic> accumulatedDocs = [];
       for (final msg in loadedMessages.reversed) {
-        // The type-checked read (review round 1): a corrupted record's
-        // sources (a Map, a String) contributes nothing to the sidebar
-        // accumulation — the load degrades the field, it never throws.
-        if (msg['role'] == 'assistant' && msg['sources'] is List) {
-          final List sources = msg['sources'] as List;
+        // The one-home sources guard (review round 1): a corrupted
+        // record's sources (a Map, a String) contributes nothing to the
+        // sidebar accumulation — the load degrades the field, it never
+        // throws.
+        final List<dynamic>? sources = _sourcesOf(msg['sources']);
+        if (msg['role'] == 'assistant' && sources != null) {
           accumulatedDocs = _mergeUniqueDocs(accumulatedDocs, sources);
         }
       }
@@ -3099,13 +3100,13 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     final msg = _messages[index];
                     final bool isUser = msg['role'] == 'user';
                     final verdict = _verdictTruthTableOf(msg, isUser);
-                    // The type-checked sources read (review round 1),
-                    // computed once per tile in the builder's scope: a
-                    // corrupted record whose sources is not a List
-                    // degrades to "no bar", never a throw in the build.
-                    final List<dynamic>? barSources = msg['sources'] is List
-                        ? msg['sources'] as List
-                        : null;
+                    // The one-home sources guard, computed once per tile
+                    // in the builder's scope: a corrupted record whose
+                    // sources is not a List degrades to "no bar", never a
+                    // throw in the build.
+                    final List<dynamic>? barSources = _sourcesOf(
+                      msg['sources'],
+                    );
                     // The turn's live pause: the card replaces the answer
                     // body (a paused turn has no answer — the resumed run
                     // streams a fresh one into its own turn).

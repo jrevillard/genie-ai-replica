@@ -135,12 +135,10 @@
   documented web_search entry merged in when the sub-tier's flag renders
   the pair with it (the entry's shape is the one configs/README.md
   documents). */ -}}
-{{- $catalogData := $catalog -}}
-{{- if $webSearchEnabled -}}
 {{- $catalogDoc := $catalog | fromJson -}}
+{{- if $webSearchEnabled -}}
 {{- $wsEntry := dict "name" "web_search" "source" "web" "server" nil "tool" nil "allow" true "risk" "read" "requires_approval" false "egress" "open_web" "scopes" (list) -}}
 {{- $_ := set $catalogDoc "tools" (concat $catalogDoc.tools (list $wsEntry)) -}}
-{{- $catalogData = toJson $catalogDoc -}}
 {{- end -}}
 {{- /* The catalog `kind` rule (issue #2353, live venue 2026-12-06): a
   STATIC source's kind is intrinsic to its own ToolDefinition — an entry
@@ -152,8 +150,7 @@
   built. The refusal walks the MERGED catalog — the assets copy plus the
   sub-tier's web entry — so an edit to either half fails the render,
   not the first run. */ -}}
-{{- $catalogWalk := $catalogData | fromJson -}}
-{{- range $entry := $catalogWalk.tools -}}
+{{- range $entry := $catalogDoc.tools -}}
 {{- $src := $entry.source | default "" -}}
 {{- if and (ne $src "mcp") (hasKey $entry "kind") -}}
 {{- fail (printf "catalog entry %q declares kind %q but its source is %q: a STATIC source's kind is its own ToolDefinition's declaration — drop the kind from the entry (the loader refuses the second declaration and the model never sees the tool)" $entry.name (toString $entry.kind) $src) -}}
@@ -411,7 +408,7 @@ metadata:
     {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "agent-service") | nindent 4 }}
 data:
   tool-catalog.json: |
-{{ $catalogData | indent 4 }}
+{{ $catalogDoc | toJson | indent 4 }}
 ---
 # Default-deny with ingress from the BFF and egress scoped to the peers
 # the run surface actually dials.

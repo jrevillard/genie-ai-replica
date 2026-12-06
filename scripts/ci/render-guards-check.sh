@@ -996,8 +996,7 @@ expect_route_match "the OpenAPI document is routed to the backend" \
 expect_fail "the agent tier without its document repository" \
   "the agent's port assembly requires the document repository" \
   $(valid_flags) --set agent.enabled=true --set services.documentRepository.enabled=false \
-  --set services.backend.env.AGENT_TRANSLATION_MAX_TOKENS=20000 \
-  --set services.backend.env.AGENT_TRANSLATION_MAX_CALLS=30
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep 'backend.env.AGENT_TRANSLATION')
 
 # 34. The tier's single-replica enforcement: the admission lane is a
 #     flock slot pool INSIDE the container, so a second replica would own
@@ -1007,8 +1006,7 @@ expect_fail "the agent tier without its document repository" \
 expect_fail "the agent tier with a second replica" \
   "agent.server.replicas must stay 1" \
   $(valid_flags) --set agent.enabled=true --set agent.server.replicas=2 \
-  --set services.backend.env.AGENT_TRANSLATION_MAX_TOKENS=20000 \
-  --set services.backend.env.AGENT_TRANSLATION_MAX_CALLS=30
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep 'backend.env.AGENT_TRANSLATION')
 
 # 34b. The tier's mandatory knobs (issue #2348): the ten budget knobs the
 #      run surface reads fail-closed (a run against a deployment missing
@@ -1024,8 +1022,7 @@ expect_fail "the agent tier with a second replica" \
 expect_fail "the agent tier without its mandatory knobs" \
   "AGENT_RUN_MAX_STEPS, AGENT_RUN_MAX_MODEL_CALLS, AGENT_RUN_MAX_TOOL_CALLS, AGENT_RUN_MAX_TOTAL_TOKENS, AGENT_RUN_MAX_EVIDENCE_BYTES, AGENT_RUN_MAX_WALL_CLOCK_SECONDS, AGENT_TOOL_TIMEOUT_MS, AGENT_TOOL_MAX_RESULTS, AGENT_TOOL_MAX_RESULT_BYTES, AGENT_VERDICT_JUDGE_TIMEOUT_MS, AGENT_AUTHORIZED_GRAPHS." \
   $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
-  --set services.backend.env.AGENT_TRANSLATION_MAX_TOKENS=20000 \
-  --set services.backend.env.AGENT_TRANSLATION_MAX_CALLS=30
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep 'backend.env.AGENT_TRANSLATION')
 
 expect_fail "the agent tier with ten of its mandatory knobs names only the missing one" \
   "mandatory agent knobs are not set (agent.server.env): AGENT_AUTHORIZED_GRAPHS." \

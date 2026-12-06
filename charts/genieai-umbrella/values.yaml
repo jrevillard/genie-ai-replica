@@ -690,9 +690,8 @@ dependencyGraph:
       - ""
     keycloak:
       - postgres
-  # One switch renders all six orchestrators, so every node below is on
-  # exactly when its tier gate is: the legacy-query family (chatqna,
-  # embedding, retriever, reranker, translation) follows
+  # Every node below is on exactly when its tier gate is: the legacy-query
+  # family (chatqna, embedding, retriever, reranker, translation) follows
   # opea.legacyQuery.enabled, dataprep follows opea.enabled (#2359).
   # Edges are the in-cluster Services each
   # orchestrator dials, read off its rendered env rows.

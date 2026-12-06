@@ -390,6 +390,12 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
     // them to `opea` would start local vllm/tei containers on a remote-GPU
     // compose deployment (a documented topology) and would pierce the ROCm
     // pair's NVIDIA firewall (the rocm-models profile IS the firewall).
+    let legacy;
+
+    beforeAll(() => {
+      legacy = runComposeConfig(['docker-compose.yaml'], ['legacy-query'], { json: true });
+    });
+
     const LEGACY_FAMILY = [
       'chatqna-xeon-backend-server',
       'chatqna-xeon-ui-server',
@@ -416,7 +422,6 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
     });
 
     test('the legacy-query profile renders exactly the retired family', () => {
-      const legacy = runComposeConfig(['docker-compose.yaml'], ['legacy-query'], { json: true });
       expect(legacy.status).toBe(0);
       const services = JSON.parse(legacy.stdout).services;
       for (const name of LEGACY_FAMILY) {
@@ -433,7 +438,6 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
       // opt-in, on both surfaces (Swarm ignores profiles — the replica gate
       // IS its activation). A silent default of 1 would keep booting chatqna
       // on every deployment that never heard of the split.
-      const legacy = runComposeConfig(['docker-compose.yaml'], ['legacy-query'], { json: true });
       const services = JSON.parse(legacy.stdout).services;
       for (const name of [
         'textgen',

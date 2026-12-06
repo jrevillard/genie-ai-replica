@@ -5643,14 +5643,13 @@ chart:lint:
       python3 - <<'PY'
       import json, re, sys
 
-      STATIC = ('document', 'web')
       catalog = json.load(open('charts/genieai-assets/files/agent-tool-catalog.json'))
       bad = []
       for entry in catalog.get('tools', []):
           src = entry.get('source', '')
           has_kind = 'kind' in entry
-          if src in STATIC and has_kind:
-              bad.append(f"static entry {entry.get('name')!r} declares kind {entry['kind']!r}")
+          if src != 'mcp' and has_kind:
+              bad.append(f"non-mcp entry {entry.get('name')!r} (source {src!r}) declares kind {entry['kind']!r}")
           if src == 'mcp' and not has_kind:
               bad.append(f"mcp entry {entry.get('name')!r} declares no kind")
       if bad:

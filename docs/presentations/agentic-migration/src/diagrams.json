@@ -1,0 +1,86 @@
+{
+  "06": {
+    "layout": "wide",
+    "idleEdges": [
+      [
+        "B",
+        "O"
+      ],
+      [
+        "O",
+        "L"
+      ],
+      [
+        "L",
+        "D"
+      ],
+      [
+        "D",
+        "A"
+      ]
+    ],
+    "description": "The application backend hands a governed run to the agent service over one seam. The orchestrator admits, budgets and bounds the run; the loop dispatches tools through the registry, and one adapter per outside system reaches ArangoDB, the model endpoint, the document repository, OKF, web search and MCP. The seam stream flows back, and the backend writes every client frame."
+  },
+  "10": {
+    "layout": "wide",
+    "idleEdges": [
+      [
+        "M",
+        "E"
+      ],
+      [
+        "E",
+        "S"
+      ],
+      [
+        "S",
+        "C"
+      ],
+      [
+        "C",
+        "R"
+      ],
+      [
+        "R",
+        "V"
+      ]
+    ],
+    "description": "The core mints a signed continuation and emits it as pause events. The backend stores the block, strips the token from every client frame, records the human decision behind session authentication and a single-use gate, and resumes the run service-to-service with the stored continuation. The agent service verifies signature, lifetime, user binding and pipeline before it dispatches the approved call."
+  },
+  "16": {
+    "layout": "wide",
+    "idleEdges": [
+      [
+        "E",
+        "C"
+      ],
+      [
+        "C",
+        "K"
+      ],
+      [
+        "K",
+        "I"
+      ],
+      [
+        "I",
+        "A"
+      ]
+    ],
+    "description": "A venue is provisioned from the repository: environment files, the compose profiles for serving and the agent tier, the Keycloak realm bootstrap, a corpus ingested through dataprep, and the agent switch that arms the backend's routing. The E2E suite then exercises the executed set against the running venue."
+  },
+  "19": {
+    "layout": "wide",
+    "idleEdges": [
+      [
+        "O",
+        "S"
+      ],
+      [
+        "O",
+        "L"
+      ]
+    ],
+    "description": "The compose profile split: the opea profile keeps raw serving and ingestion — the model endpoints, the embedding and reranker endpoints and dataprep. The new legacy-query profile carries the legacy query services — ChatQnA, retriever and the wrappers. An agent-capable venue runs opea alone; the rollback path re-adds legacy-query."
+  }
+}

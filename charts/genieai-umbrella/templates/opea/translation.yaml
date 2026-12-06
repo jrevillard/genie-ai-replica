@@ -15,9 +15,10 @@
 */}}
 {{- $global := .Values.global | default dict -}}
 {{- $opea := .Values.opea | default dict -}}
+{{- $legacyQuery := $opea.legacyQuery | default dict -}}
 {{- $opeaTranslation := $opea.translation | default dict -}}
 
-{{- if $opea.enabled -}}
+{{- if $legacyQuery.enabled -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:

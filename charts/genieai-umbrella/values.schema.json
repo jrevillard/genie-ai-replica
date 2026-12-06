@@ -519,6 +519,16 @@
               "type": "boolean"
             }
           }
+        },
+        "legacyQuery": {
+          "type": "object",
+          "description": "The legacy-query family (issue #2359): chatqna, retriever, the embedding/reranker wrappers, translation. Retired from the default deployment - the agentic path carries none of them. Set enabled to restore the BFF legacy relay (AGENT_ENABLED=0). dataprep and the model Deployments stay on opea.enabled.",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Render the legacy-query family (the chatqna pipeline and its wrappers)."
+            }
+          }
         }
       }
     },
@@ -678,7 +688,9 @@
             },
             "externalApiCIDRs": {
               "type": "array",
-              "items": { "type": "string" },
+              "items": {
+                "type": "string"
+              },
               "description": "Egress CIDRs searxng may reach the public engines on (a port-scoped ipBlock over 80/443; a NetworkPolicy cannot express a domain). Empty = every IPv4 destination on those ports."
             },
             "server": {
@@ -693,10 +705,18 @@
                   "type": "object",
                   "description": "Container securityContext; the values pin the image's own user (searxng, uid 977).",
                   "properties": {
-                    "runAsNonRoot": { "type": "boolean" },
-                    "runAsUser": { "type": "integer" },
-                    "runAsGroup": { "type": "integer" },
-                    "allowPrivilegeEscalation": { "type": "boolean" }
+                    "runAsNonRoot": {
+                      "type": "boolean"
+                    },
+                    "runAsUser": {
+                      "type": "integer"
+                    },
+                    "runAsGroup": {
+                      "type": "integer"
+                    },
+                    "allowPrivilegeEscalation": {
+                      "type": "boolean"
+                    }
                   }
                 },
                 "resources": {

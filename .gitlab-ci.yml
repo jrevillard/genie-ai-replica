@@ -5630,6 +5630,38 @@ chart:lint:
     # the env names the Job actually exports, and the placeholders the
     # realm actually carries.
     - python3 scripts/ci/realm-placeholder-export-check.py /tmp/rendered.yaml charts/genieai-assets/files/genie-realm.yaml
+    # The tool catalog's `kind` discipline (issue #2353, live venue
+    # 2026-12-06): a STATIC source's kind is its own ToolDefinition — an
+    # entry declaring one is drift the loader refuses, and the model never
+    # sees the tool until the entry is fixed AND the pod restarted. Only
+    # DISCOVERED MCP entries carry `kind` (the deployment's declaration).
+    # The render-time refusal in agent-service.yaml catches whatever the
+    # render merges; THIS pin holds the shipped file and the sub-tier's
+    # web entry to the same rule, so the drift dies in CI before any
+    # render.
+    - |
+      python3 - <<'PY'
+      import json, re, sys
+
+      catalog = json.load(open('charts/genieai-assets/files/agent-tool-catalog.json'))
+      bad = []
+      for entry in catalog.get('tools', []):
+          src = entry.get('source', '')
+          has_kind = 'kind' in entry
+          if src != 'mcp' and has_kind:
+              bad.append(f"non-mcp entry {entry.get('name')!r} (source {src!r}) declares kind {entry['kind']!r}")
+          if src == 'mcp' and not has_kind:
+              bad.append(f"mcp entry {entry.get('name')!r} declares no kind")
+      if bad:
+          sys.exit('tool-catalog kind discipline violated: ' + '; '.join(bad))
+
+      template = open('charts/genieai-umbrella/templates/services/agent-service.yaml').read()
+      ws = re.search(r'\$wsEntry := dict ([^\n]+)', template)
+      if not ws or 'kind' in ws.group(1):
+          sys.exit('the web_search catalog entry the template merges must stay kind-less '
+                   '(a static source never declares kind)')
+      print('tool-catalog kind discipline:', len(catalog.get('tools', [])), 'entries + the web_search merge, all clean')
+      PY
     # Full-surface render (render-only, no install cost): with defaults
     # opea.enabled / observability.metrics / traces / grafana are all OFF,
     # so ~half the templates never render and a typo in any of them
@@ -5719,9 +5751,55 @@ chart:lint:
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       --set opea.enabled=true
+      --set opea.legacyQuery.enabled=true
       --set opea.gpu.mode=in-cluster
       --set okf.enabled=true
       > /tmp/rendered-okf-incluster.yaml
+    # The opea / legacy-query split posture (#2359): with the OPEA tier on
+    # and the legacy-query tier at its default, the chatqna family renders
+    # NOTHING — no Deployment, no Service, no NetworkPolicy — while dataprep
+    # and its policy still render. Without this render, a gate that walks
+    # only the legacy-on surfaces could drift the default posture back to
+    # "opea implies chatqna" and no job would notice.
+    - >-
+      helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
+      --set opea.enabled=true
+      --set observability.metrics.enabled=true
+      --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
+      > /tmp/rendered-legacy-query-off.yaml
+    - |
+      python3 - <<'PY'
+      import sys, yaml
+
+      LEGACY = ('chatqna', 'embedding', 'retriever', 'reranker', 'translation')
+      docs = [d for d in yaml.safe_load_all(open('/tmp/rendered-legacy-query-off.yaml')) if d]
+      names = {d.get('metadata', {}).get('name', '') for d in docs}
+      leaked = [n for n in sorted(names) for part in LEGACY if n.endswith('umbrella-' + part)]
+      # umbrella-prefixed only for Deployments: the in-cluster MODEL
+      # Deployments are bare names (tei-reranker, vllm-translation) whose
+      # suffixes would collide with the family scan. The family's
+      # Services, VMServiceScrapes and NetworkPolicies are BARE-named
+      # though — scan those kinds for the exact names, or a dead scrape
+      # (a family scrape that outlived its Deployment) or a family
+      # policy whose gate drifted reaches the default posture
+      # invisible.
+      for d in docs:
+          if d.get('kind') not in ('Service', 'VMServiceScrape', 'NetworkPolicy'):
+              continue
+          n = d.get('metadata', {}).get('name', '')
+          if n in LEGACY:
+              leaked.append(n)
+      if leaked:
+          sys.exit(f'legacy-query family rendered with the tier off: {leaked}')
+      deployments = {d['metadata']['name'] for d in docs if d.get('kind') == 'Deployment'}
+      policies = {d['metadata']['name'] for d in docs if d.get('kind') == 'NetworkPolicy'}
+      dataprep = [n for n in deployments if n.endswith('-dataprep')]
+      if not dataprep:
+          sys.exit('dataprep Deployment missing from the opea-only render')
+      if 'dataprep' not in policies:
+          sys.exit('dataprep NetworkPolicy missing from the opea-only render')
+      print('split posture: opea renders dataprep only —', dataprep[0])
+      PY
     - python3 -c "import yaml; docs=list(yaml.safe_load_all(open('/tmp/rendered-incluster.yaml'))); d=next((x for x in docs if x and x.get('kind')=='Deployment' and x['metadata']['name']=='vllm'), None); assert d is not None, 'vllm Deployment missing from /tmp/rendered-incluster.yaml'; a=d['spec']['template']['spec']['containers'][0]['args']; assert '--tool-call-parser' in a and a[a.index('--tool-call-parser')+1]=='granite4' and '--enable-auto-tool-choice' in a, 'unexpected vllm args in /tmp/rendered-incluster.yaml ' + str(a)"
     - python3 -c "import yaml; docs=list(yaml.safe_load_all(open('/tmp/rendered-incluster-override.yaml'))); d=next((x for x in docs if x and x.get('kind')=='Deployment' and x['metadata']['name']=='vllm'), None); assert d is not None, 'vllm Deployment missing from /tmp/rendered-incluster-override.yaml'; a=d['spec']['template']['spec']['containers'][0]['args']; assert '--tool-call-parser' in a and a[a.index('--tool-call-parser')+1]=='hermes' and '--enable-auto-tool-choice' in a, 'unexpected vllm args in /tmp/rendered-incluster-override.yaml ' + str(a)"
     - python3 -c "import yaml; docs=list(yaml.safe_load_all(open('/tmp/rendered-incluster-granite3.yaml'))); d=next((x for x in docs if x and x.get('kind')=='Deployment' and x['metadata']['name']=='vllm'), None); assert d is not None, 'vllm Deployment missing from /tmp/rendered-incluster-granite3.yaml'; a=d['spec']['template']['spec']['containers'][0]['args']; assert '--tool-call-parser' not in a and '--enable-auto-tool-choice' not in a, 'unexpected tool-call flags in /tmp/rendered-incluster-granite3.yaml ' + str(a)"
@@ -5737,14 +5815,14 @@ chart:lint:
     # environment variables, not image tags.
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
-      --set opea.enabled=true --set okf.enabled=true --set agent.enabled=true
+      --set opea.enabled=true --set opea.legacyQuery.enabled=true --set okf.enabled=true --set agent.enabled=true
       $(cat charts/ci/render-agent-flags)
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       --set imageTag=v2.1.0
       > /tmp/rendered-tag-global.yaml
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
-      --set opea.enabled=true --set okf.enabled=true --set agent.enabled=true
+      --set opea.enabled=true --set opea.legacyQuery.enabled=true --set okf.enabled=true --set agent.enabled=true
       $(cat charts/ci/render-agent-flags)
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       --set imageTag=v2.1.0 --set opea.imageTagSuffix=-slim
@@ -5752,7 +5830,7 @@ chart:lint:
       > /tmp/rendered-tag-variant.yaml
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
-      --set opea.enabled=true --set okf.enabled=true --set agent.enabled=true
+      --set opea.enabled=true --set opea.legacyQuery.enabled=true --set okf.enabled=true --set agent.enabled=true
       $(cat charts/ci/render-agent-flags)
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       --set imageTag=v2.1.0 --set opea.imageTagSuffix=-slim
@@ -5768,7 +5846,7 @@ chart:lint:
       > /tmp/rendered-tag-pinned.yaml
     - >-
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
-      --set opea.enabled=true --set okf.enabled=true --set agent.enabled=true
+      --set opea.enabled=true --set opea.legacyQuery.enabled=true --set okf.enabled=true --set agent.enabled=true
       $(cat charts/ci/render-agent-flags)
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       --set imageTag=main --set opea.imageTagSuffix=-slim
@@ -5779,13 +5857,13 @@ chart:lint:
       curl -fsSL
       https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz
       | tar -xz -C /usr/local/bin kubeconform
-    - kubeconform -summary -ignore-missing-schemas -kubernetes-version 1.33.0 /tmp/rendered.yaml /tmp/rendered-full.yaml /tmp/rendered-prod.yaml /tmp/rendered-incluster.yaml /tmp/rendered-incluster-override.yaml /tmp/rendered-incluster-granite3.yaml /tmp/rendered-okf-incluster.yaml
+    - kubeconform -summary -ignore-missing-schemas -kubernetes-version 1.33.0 /tmp/rendered.yaml /tmp/rendered-full.yaml /tmp/rendered-prod.yaml /tmp/rendered-incluster.yaml /tmp/rendered-incluster-override.yaml /tmp/rendered-incluster-granite3.yaml /tmp/rendered-okf-incluster.yaml /tmp/rendered-legacy-query-off.yaml
     # values.yaml goes through the same duplicate-key check as the renders:
     # Helm resolves a repeated key last-wins BEFORE anything downstream sees
     # it, so a `services.<svc>.env` declared twice renders identically whether
     # one copy or two are present — and an operator editing the copy Helm
     # ignores gets no error anywhere.
-    - python3 scripts/ci/strict-yaml.py charts/genieai-umbrella/values.yaml /tmp/rendered.yaml /tmp/rendered-full.yaml /tmp/rendered-prod.yaml /tmp/rendered-incluster.yaml /tmp/rendered-incluster-override.yaml /tmp/rendered-incluster-granite3.yaml /tmp/rendered-okf-incluster.yaml
+    - python3 scripts/ci/strict-yaml.py charts/genieai-umbrella/values.yaml /tmp/rendered.yaml /tmp/rendered-full.yaml /tmp/rendered-prod.yaml /tmp/rendered-incluster.yaml /tmp/rendered-incluster-override.yaml /tmp/rendered-incluster-granite3.yaml /tmp/rendered-okf-incluster.yaml /tmp/rendered-legacy-query-off.yaml
     # NetworkPolicy cross-check: the chart renders an ingress and an egress
     # side for every component, in different templates, edited
     # independently. A flow declared on one side and absent from the other
@@ -6136,14 +6214,17 @@ chart:parity:
     - helm dependency update charts/genieai-umbrella
   script:
     # The OPEA tier must be ON: the gate compares the AI services too, and
-    # they only exist when the tier is enabled. A GPU node host is needed
-    # because the external mode refuses to render without one. The agent
-    # tier is ON for the same reason: the chart renders the agent-service
-    # only when the tier is switched on, and an unrendered tier is not
-    # compared at all.
+    # they only exist when the tier is enabled. The legacy-query tier is ON
+    # with it (#2359): the chatqna family answers to its own switch now, and
+    # an unrendered family would silently leave five service pairs unjudged.
+    # A GPU node host is needed because the external mode refuses to render
+    # without one. The agent tier is ON for the same reason: the chart
+    # renders the agent-service only when the tier is switched on, and an
+    # unrendered tier is not compared at all.
     - >
       helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
       --set opea.enabled=true
+      --set opea.legacyQuery.enabled=true
       --set okf.enabled=true
       --set agent.enabled=true
       --set agent.webSearch.enabled=true
@@ -6204,7 +6285,13 @@ chart:parity:
     # rows plus searxng's SEARXNG_SECRET are filed mayDiffer — rows the
     # sub-tier's switch decides. 391 is the measured compared count
     # (the floor equals the count, the convention above).
-    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=391
+    # The backend translation knobs (#2353) moved it 391 → 389: the
+    # #2353 render guard refuses a tier-on render that leaves either
+    # knob unset, so the parity fixture sets them and the two rows left
+    # the compared set for mayDiffer — the same treatment the eleven
+    # agent.run knobs got from #2348 (a fixture-set budget differs from
+    # Compose's empty default by design). 389 is the measured count.
+    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=389
   rules:
     # The gate verifies its `notRead` claims against the APPLICATION
     # source: a commit under components/ or genie-ai-overlay/ that starts

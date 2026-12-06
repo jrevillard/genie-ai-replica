@@ -182,10 +182,17 @@ data:
     {{- range $name, $deps := dig "dependencyGraph" "services" dict $vals }}
     {{- $_ := set $flat (printf "services.%s.enabled" $name) (dig "services" $name "enabled" false $vals) }}
     {{- end }}
-    {{- /* The OPEA tier has no per-service toggle: one switch renders all
-           six orchestrators. A node is on only when that switch is on. */}}
+    {{- /* The OPEA tier has two switches (#2359): dataprep (and the model
+           Deployments) follow `opea.enabled`; the legacy-query family
+           (chatqna, retriever, embedding, reranker, translation) follows
+           `opea.legacyQuery.enabled`. A node is on only when its own
+           switch is on. */}}
     {{- range $name, $deps := dig "dependencyGraph" "opea" dict $vals }}
-    {{- $_ := set $flat (printf "opea.%s.enabled" $name) (dig "opea" "enabled" false $vals) }}
+    {{- $on := dig "opea" "enabled" false $vals }}
+    {{- if ne $name "dataprep" }}
+    {{- $on = dig "opea" "legacyQuery" "enabled" false $vals }}
+    {{- end }}
+    {{- $_ := set $flat (printf "opea.%s.enabled" $name) $on }}
     {{- end }}
     {{- range $name, $deps := dig "dependencyGraph" "data" dict $vals }}
     {{- $_ := set $flat (printf "data.%s.enabled" $name) (dig "data" $name "enabled" false $vals) }}

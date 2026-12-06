@@ -9,3 +9,5 @@
 --set agent.server.env.AGENT_TOOL_MAX_RESULT_BYTES=65536
 --set agent.server.env.AGENT_VERDICT_JUDGE_TIMEOUT_MS=45000
 --set agent.server.env.AGENT_AUTHORIZED_GRAPHS=GRAPH
+--set services.backend.env.AGENT_TRANSLATION_MAX_TOKENS=20000
+--set services.backend.env.AGENT_TRANSLATION_MAX_CALLS=30

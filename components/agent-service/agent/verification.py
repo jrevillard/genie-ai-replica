@@ -590,7 +590,17 @@ class Verdict:
         return self.policy == POLICY_VERDICT_MARKED and self.status == VERDICT_UNGROUNDED
 
     def payload(self) -> dict:
-        """The projection contract — one dict the BFF reads verbatim."""
+        """The projection contract — one dict the BFF reads verbatim.
+
+        ``source_documents`` carries the ANSWER'S BASIS (#2366): the panel
+        it feeds reads as "what this answer rests on", so the insufficiency
+        verdict — whose delivered text is the standard message, citing
+        nothing — projects an EMPTY set even when the ledger's diagnostics
+        hold served passages. Those stay on ``citations`` verbatim; only
+        the client-facing projection empties. A judged verdict projects
+        the delivered set either way: ``grounded`` certifies the pool as
+        the basis, ``ungrounded`` keeps its rows as diagnostics (the
+        clients collapse the panel behind the chip)."""
         return {
             "grounding_status": self.status,
             "is_grounded": self.is_grounded,
@@ -601,7 +611,9 @@ class Verdict:
             "invalid_citations": list(self.invalid_citations),
             "insufficient_evidence": dict(self.insufficient_evidence),
             "findings": list(self.findings),
-            "source_documents": source_documents_from_citations(self.delivered_citations, records=self.source_records),
+            "source_documents": []
+            if self.insufficient_required
+            else source_documents_from_citations(self.delivered_citations, records=self.source_records),
             "marking": {"required": self.marking_required, "reason": self.status if self.marking_required else None},
         }
 

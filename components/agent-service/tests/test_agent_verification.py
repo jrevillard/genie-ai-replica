@@ -480,6 +480,27 @@ def test_an_insufficiency_outcome_verifies_unverified_never_marked_ungrounded():
     assert monitor.aux_model_calls == 0
 
 
+def test_the_insufficiency_verdict_surfaces_no_source_documents():
+    """The answer's basis (#2366): the panel reads as "what this answer
+    rests on", and the insufficiency's delivered text is the standard
+    message — it cites nothing — so the client-facing projection of the
+    served pool must be EMPTY behind it. The diagnostics stay in
+    ``citations`` (the evidence is a fact, recorded verbatim); only the
+    ``source_documents`` projection empties — a degraded run with a served
+    passage keeps its evidence on the diagnostic field and shows no panel
+    row."""
+    pipeline, _ = _pipeline(judge_turns=(ModelTurn(content="never asked"),))
+    pipeline.record_tool_result(
+        "search_knowledge",
+        {"result": {"outcome": "degraded_availability", "hits": [LEGACY_HIT], "truncated": False}},
+    )
+    verdict = asyncio.run(pipeline.finalize("a drafted answer"))
+
+    assert verdict.insufficient_required is True
+    assert len(verdict.payload()["citations"]) == 1
+    assert verdict.payload()["source_documents"] == []
+
+
 def test_an_error_envelope_verifies_unverified_never_marked_ungrounded():
     """A retrieval attempt that failed (here: authorization refused) surfaced
     nothing citable — the honest answer over it is ``unverified``, not an

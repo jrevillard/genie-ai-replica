@@ -259,10 +259,13 @@ def test_a_degraded_run_reports_insufficiency_with_citations_carried_for_diagnos
     assert verdict["grounding_status"] == VERDICT_UNVERIFIED
     # The judge never ran (the answer it would evaluate is not delivered).
     assert verdict["judge"]["outcome"] == "skipped"
-    # The valid citations ride for diagnostics, projected onto the
-    # frontend envelope.
+    # The valid citations ride for diagnostics (#2366: the source_documents
+    # projection carries the ANSWER'S BASIS — the insufficiency's delivered
+    # text cites nothing, so the client-facing projection is EMPTY and the
+    # sources panel renders no row; the evidence itself stays on
+    # `citations`, verbatim).
     assert verdict["citations"][0]["provenance"] == {"file_id": "f-1"}
-    assert verdict["source_documents"][0]["document_id"] == "f-1"
+    assert verdict["source_documents"] == []
     assert verdict["marking"] == {"required": False, "reason": None}
 
 

@@ -328,6 +328,47 @@ if (!compose.available) {
   );
 }
 
+// The family membership's data home is the chart's opea.legacyQuery.components
+// (#2376): the compose `legacy-query` profile ships the SAME family, so the
+// gates derive their list from the chart values through the per-component
+// compose-name projection below. A component added to or removed from
+// values.yaml fails the keys==components assertion and forces this projection
+// to be updated in the same change, instead of drifting silently. textgen and
+// guardrail ride with the family in compose but have no chart orchestrator
+// node (guardrail is disabled outright), so they stay an explicit
+// compose-only list. TOP LEVEL, deliberately: the two membership assertions
+// are static parses of values.yaml and docker-compose.yaml — they need no
+// compose binary and must run on every machine, unlike the render assertions
+// inside describeCompose below.
+const chartValues = YAML.parse(fs.readFileSync(path.join(REPO_ROOT, 'charts/genieai-umbrella/values.yaml'), 'utf8'));
+const COMPONENTS = chartValues.opea.legacyQuery.components;
+const COMPONENT_TO_COMPOSE_SERVICES = {
+  chatqna: ['chatqna-xeon-backend-server', 'chatqna-xeon-ui-server', 'chatqna-xeon-nginx-server'],
+  retriever: ['retriever-arango-service'],
+  embedding: ['embedding'],
+  reranker: ['reranker'],
+  translation: ['translation']
+};
+const COMPOSE_ONLY_FAMILY = ['textgen', 'guardrail'];
+const LEGACY_FAMILY = [...COMPONENTS.flatMap((c) => COMPONENT_TO_COMPOSE_SERVICES[c]), ...COMPOSE_ONLY_FAMILY];
+
+test('the compose family mapping tracks the chart data home (#2376)', () => {
+  expect([...COMPONENTS].sort()).toEqual(Object.keys(COMPONENT_TO_COMPOSE_SERVICES).sort());
+});
+
+// The reciprocal direction (#2376): the mapping is checked against the
+// FILE, not only through the render — a compose service rename, a dropped
+// family service or a newly added one fails here with both sets named,
+// instead of the render assertions drifting on a stale mapping.
+test('the compose legacy-query profile membership tracks the mapping (#2376)', () => {
+  const composeFile = YAML.parse(fs.readFileSync(path.join(REPO_ROOT, 'docker-compose.yaml'), 'utf8'));
+  const profileMembers = Object.entries(composeFile.services)
+    .filter(([, cfg]) => (cfg.profiles || []).includes('legacy-query'))
+    .map(([name]) => name)
+    .sort();
+  expect(profileMembers).toEqual([...LEGACY_FAMILY].sort());
+});
+
 describeCompose('ROCm compose render gate (single file set, vendor as values)', () => {
   let single;
   let gpu;
@@ -397,34 +438,9 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
       legacy = runComposeConfig(['docker-compose.yaml'], ['legacy-query'], { json: true });
     });
 
-    // The family membership's data home is the chart's
-    // opea.legacyQuery.components (#2376): the compose `legacy-query`
-    // profile ships the SAME family, so this gate derives its list from
-    // the chart values through the per-component compose-name projection
-    // below. A component added to or removed from values.yaml fails the
-    // keys==components assertion and forces this projection to be updated
-    // in the same change, instead of drifting silently. textgen and
-    // guardrail ride with the family in compose but have no chart
-    // orchestrator node (guardrail is disabled outright), so they stay an
-    // explicit compose-only list.
-    const chartValues = YAML.parse(
-      fs.readFileSync(path.join(REPO_ROOT, 'charts/genieai-umbrella/values.yaml'), 'utf8')
-    );
-    const COMPONENTS = chartValues.opea.legacyQuery.components;
-    const COMPONENT_TO_COMPOSE_SERVICES = {
-      chatqna: ['chatqna-xeon-backend-server', 'chatqna-xeon-ui-server', 'chatqna-xeon-nginx-server'],
-      retriever: ['retriever-arango-service'],
-      embedding: ['embedding'],
-      reranker: ['reranker'],
-      translation: ['translation']
-    };
-    const COMPOSE_ONLY_FAMILY = ['textgen', 'guardrail'];
-
-    test('the compose family mapping tracks the chart data home (#2376)', () => {
-      expect([...COMPONENTS].sort()).toEqual(Object.keys(COMPONENT_TO_COMPOSE_SERVICES).sort());
-    });
-
-    const LEGACY_FAMILY = [...COMPONENTS.flatMap((c) => COMPONENT_TO_COMPOSE_SERVICES[c]), ...COMPOSE_ONLY_FAMILY];
+    // LEGACY_FAMILY and its derivation live at the top level, above
+    // describeCompose: the two membership assertions are static parses
+    // that run without the compose binary.
 
     test('the opea profile alone renders dataprep and none of the legacy family', () => {
       const ingestionOnly = runComposeConfig(['docker-compose.yaml'], ['opea'], { json: true });

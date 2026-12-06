@@ -3,9 +3,11 @@
   dataprep, reranker, embedding, translation). Per-service default-deny
   with explicit ingress allowlist (mirrors the real call graph) and
   egress allowlist scoped to the in-cluster peers each service's env
-  actually dials. Header-only gates: the legacy-query family (chatqna,
-  retriever, embedding, reranker, translation) renders with
-  opea.legacyQuery.enabled; dataprep stays on opea.enabled (#2359).
+  actually dials. Header-only gates: every orchestrator's policy follows
+  its node's two-switch gate through the genieai-umbrella.opeaGate helper
+  — a node listed in opea.legacyQuery.components renders with
+  opea.legacyQuery.enabled, every other node with opea.enabled (#2359,
+  #2376: the membership is the values list).
 
   GPU-model Deployments (vllm, tei, tei-reranker, vllm-translation; the
   in-cluster mode only) get INGRESS-ONLY policies at the bottom of this
@@ -20,7 +22,6 @@
   being one of a hardcoded pair.
 */}}
 {{- $opea := .Values.opea | default dict -}}
-{{- $legacyQuery := $opea.legacyQuery | default dict -}}
 {{- $obs := .Values.observability | default dict -}}
 {{- $obsMetrics := $obs.metrics | default dict -}}
 {{- $opeaGpu := $opea.gpu | default dict -}}
@@ -96,7 +97,7 @@ spec:
         - protocol: TCP
           port: {{ include "genieai-umbrella.otlpPort" . }}
 {{- end }}
-{{ if $legacyQuery.enabled -}}
+{{ if eq (include "genieai-umbrella.opeaGate" (dict "name" "chatqna" "Values" .Values)) "true" -}}
 ---
 # chatqna (port 8888). Ingress: backend BFF. Egress: in-cluster
 # orchestrator peers (embedding 6000, retriever 7000, reranker 8000,
@@ -256,6 +257,8 @@ spec:
         - protocol: TCP
           port: 9031
     {{- end }}
+{{- end }}
+{{- if eq (include "genieai-umbrella.opeaGate" (dict "name" "retriever" "Values" .Values)) "true" }}
 ---
 # retriever (port 7000). Ingress: chatqna. Egress: ArangoDB (8529),
 # OTLP, external GPU node when in external mode. retriever.yaml has no
@@ -347,7 +350,7 @@ spec:
           port: 80
     {{- end }}
 {{- end }}
-{{ if $opea.enabled -}}
+{{ if eq (include "genieai-umbrella.opeaGate" (dict "name" "dataprep" "Values" .Values)) "true" -}}
 ---
 # dataprep (port 5000). Ingress: documentRepository. Egress: ArangoDB
 # (8529), keycloak (8080), document-repository, backend BFF,
@@ -478,7 +481,7 @@ spec:
           port: 80
     {{- end }}
 {{- end }}
-{{ if $legacyQuery.enabled -}}
+{{ if eq (include "genieai-umbrella.opeaGate" (dict "name" "embedding" "Values" .Values)) "true" -}}
 ---
 # embedding (port 6000). Ingress: chatqna + retriever (dataprep dials
 # the RAW model endpoints, never this wrapper — #2359 removed the
@@ -556,6 +559,8 @@ spec:
         - protocol: TCP
           port: 80
     {{- end }}
+{{- end }}
+{{- if eq (include "genieai-umbrella.opeaGate" (dict "name" "reranker" "Values" .Values)) "true" }}
 ---
 # reranker (port 8000). Ingress: chatqna. Egress: OTLP, external GPU
 # node when in external mode.
@@ -628,6 +633,8 @@ spec:
         - protocol: TCP
           port: 80
     {{- end }}
+{{- end }}
+{{- if eq (include "genieai-umbrella.opeaGate" (dict "name" "translation" "Values" .Values)) "true" }}
 ---
 # translation (port 9031). Ingress: chatqna. Egress: OTLP, external
 # GPU node when in external mode.

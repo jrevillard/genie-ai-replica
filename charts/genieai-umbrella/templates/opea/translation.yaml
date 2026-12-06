@@ -15,10 +15,9 @@
 */}}
 {{- $global := .Values.global | default dict -}}
 {{- $opea := .Values.opea | default dict -}}
-{{- $legacyQuery := $opea.legacyQuery | default dict -}}
 {{- $opeaTranslation := $opea.translation | default dict -}}
 
-{{- if $legacyQuery.enabled -}}
+{{- if eq (include "genieai-umbrella.opeaGate" (dict "name" "translation" "Values" .Values)) "true" -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:

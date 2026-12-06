@@ -4227,6 +4227,27 @@ describe('#2332 fix round — run-poll redaction, drift producer, begin pre-flig
   });
 });
 
+// ---------- #2343 — the ADVISOR_* knobs parse hardened (never NaN) ----------
+
+describe('#2343 — the ADVISOR_* knobs parse via intEnv (the source contract)', () => {
+  // Math.max(1, parseInt('garbage')) = NaN: the damping/dup/rival-pair caps
+  // were NaN fail-open on garbage env. The knobs are module-load consts in
+  // a service whose behavioral harness needs the full db+LLM world — the
+  // parse expression itself is the contract here (the shared parser's own
+  // behavior is pinned at route-knobs level; the guard thresholds prove the
+  // wiring end-to-end in head-test-service).
+  const src = require('fs').readFileSync(require('path').join(__dirname, '../services/head-suite-service.js'), 'utf8');
+  test('each ADVISOR knob reads intEnv with the verbatim default inside the Math.max clamp', () => {
+    expect(src).toContain(
+      'const ADVISOR_MIN_NEGATIVE_GAIN = Math.max(1, intEnv(process.env.OKF_ADVISOR_MIN_NEGATIVE_GAIN, 2))'
+    );
+    expect(src).toContain(
+      'const ADVISOR_MAX_RIVAL_PAIRS = Math.max(1, intEnv(process.env.OKF_ADVISOR_MAX_RIVAL_PAIRS, 2))'
+    );
+    expect(src).toContain('const ADVISOR_MAX_ADDS = Math.max(1, intEnv(process.env.OKF_ADVISOR_MAX_ADDS, 3))');
+  });
+});
+
 // ---------- #2344 — the sharpening block is rival-authored: it rides the redaction ----------
 
 describe('#2344 — the sharpening block rides the caller-facing redaction', () => {

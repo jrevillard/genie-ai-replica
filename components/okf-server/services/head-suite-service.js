@@ -107,12 +107,16 @@ const { routeKnobs, routeParity } = require('./route-knobs');
 // that only suppresses negatives must clear a real margin, and one advisor
 // run may add at most ADVISOR_MAX_ADDS tags so the curator re-evaluates
 // between steps.
-const ADVISOR_MIN_NEGATIVE_GAIN = Math.max(1, parseInt(process.env.OKF_ADVISOR_MIN_NEGATIVE_GAIN || '2', 10));
+const { intEnv } = require('./route-knobs');
+// #2343 — intEnv: Math.max(1, parseInt('garbage')) = NaN (the damping,
+// rival-pair and add caps were NaN fail-open on garbage env — every NaN
+// comparison is false); intEnv degrades to the verbatim default instead.
+const ADVISOR_MIN_NEGATIVE_GAIN = Math.max(1, intEnv(process.env.OKF_ADVISOR_MIN_NEGATIVE_GAIN, 2));
 // #2303 — how many dominant steal pairs get their own guardrailed proposal
 // leg. The ranked pair_advice list always carries EVERY pair; only the top
 // in-carrier pairs cost model calls.
-const ADVISOR_MAX_RIVAL_PAIRS = Math.max(1, parseInt(process.env.OKF_ADVISOR_MAX_RIVAL_PAIRS || '2', 10));
-const ADVISOR_MAX_ADDS = Math.max(1, parseInt(process.env.OKF_ADVISOR_MAX_ADDS || '3', 10));
+const ADVISOR_MAX_RIVAL_PAIRS = Math.max(1, intEnv(process.env.OKF_ADVISOR_MAX_RIVAL_PAIRS, 2));
+const ADVISOR_MAX_ADDS = Math.max(1, intEnv(process.env.OKF_ADVISOR_MAX_ADDS, 3));
 // Sibling context for the LLM prompt (matches the lab's sibling bound).
 const SIBLING_CONTEXT_LIMIT = 20;
 // Deterministic forbidden-negative templates: {tag} is substituted.

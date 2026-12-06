@@ -242,4 +242,4 @@ function routeParity(knobs = {}) {
   return { production_equivalent: reasons.length === 0, reasons };
 }
 
-module.exports = { routeKnobs, routeParity, ROUTE_KNOB_DEFAULTS, ROUTE_KNOB_ENV, ROUTE_KNOB_TYPES, floatEnv };
+module.exports = { routeKnobs, routeParity, ROUTE_KNOB_DEFAULTS, ROUTE_KNOB_ENV, ROUTE_KNOB_TYPES, floatEnv, intEnv };

@@ -1,3 +1,9 @@
+# ARCHIVED 2026-12 from tests/rag_configs_test.py (renamed: the _test.py suffix
+# invited an accidental pytest collection against a pandas-importing module).
+# Manual harness, NOT a test: sweeps a parameter grid against a live
+# chatqna at localhost:8888. Unique capability -- no successor exists
+# (tests/rag-benchmarks/ pins ONE config); revive from here if a grid
+# sweep is ever needed again.
 import requests
 import time
 import pandas as pd

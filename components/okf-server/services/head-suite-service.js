@@ -2545,6 +2545,16 @@ async function getRunSuite(repoId, suiteKey, runKey, opts = {}) {
     throw err;
   }
   if (doc.status === 'running') {
+    // #2358: the EXPLAIN job's placeholder is the same collection, same
+    // status ('running'), and ITS live lock lives in explainInFlight — a
+    // map the orphan-reap below never consulted. A caller polling the run
+    // endpoint while the explain is still generating got a false terminal
+    // RUN_INTERRUPTED (the poll REPLACED the live doc, corrupting the job
+    // that was still writing it). getExplainFailures already guards its
+    // own read path with this same Map; the run poll does too now.
+    if (explainInFlight.get(suiteKey) === runKey) {
+      return { run_key: runKey, suite_key: suiteKey, kind: 'explain', status: 'running', payload: doc.payload || {} };
+    }
     // 1-8g-w: a 'running' DOC with no live lock is an orphan — the worker
     // died without writing its terminal state (crash, or the failure
     // replace itself failed). Reap lazily so the poll TERMINATES with the

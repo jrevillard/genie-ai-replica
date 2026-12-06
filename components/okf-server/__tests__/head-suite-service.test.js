@@ -2383,6 +2383,55 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
     expect(stored.error.message).toContain('interrupted');
   });
 
+  // #2358: the explain job's placeholder lives in the SAME collection with
+  // the SAME status ('running'), and its live lock is explainInFlight — a
+  // map the orphan-reap never consulted. A caller polling the run endpoint
+  // while the explain is still generating got a false terminal
+  // RUN_INTERRUPTED that ALSO corrupted the live job (the reap REPLACED the
+  // doc the generator was still writing).
+  it('an explain still in flight is NOT reaped by the run poll — the live envelope wins', async () => {
+    const suite = await seedSuite({ positive: 1 });
+    // The explainer's run lookup is the one AQL it makes (1-8c's shape):
+    // seed a run with ONE failing negative so the advisor call runs.
+    __mockDb.query.mockImplementation(async (aql) =>
+      aql.includes('r.kind == "run"')
+        ? {
+            all: async () => [
+              {
+                _key: 'rBase',
+                repo_id: 'me',
+                kind: 'run',
+                suite_key: suite._key,
+                created_at: '2026-10-11T00:00:00.000Z',
+                payload: {
+                  results: [{ query: 'hiv prevalence', kind: 'negative', cls: 'forbidden', head_claimed: true, head_claim: 'claim' }],
+                  summary: { pass_rate: 0 }
+                }
+              }
+            ]
+          }
+        : { all: async () => [] }
+    );
+    headTestService.guardSuggestions.mockResolvedValue({ accepted: [], rejected: [] });
+    let release;
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    frontmatterService.vllmChatCompletions.mockImplementation(() => gate.then(() => llmResponse({ tags: [], notes: 'ok' })));
+    const begun = await svc.beginExplainFailures('me', suite._key, {});
+    // The poll WHILE the advisor call is gated mid-flight.
+    const polled = await svc.getRunSuite('me', suite._key, begun.run_key);
+    expect(polled.status).toBe('running');
+    expect(polled.kind).toBe('explain');
+    // The doc itself was NOT reaped — the generator is still writing it.
+    const stored = __mockDb._stores.okf_head_test_runs[begun.run_key];
+    expect(stored.status).toBe('running');
+    release();
+    await begun.done;
+    const after = await svc.getRunSuite('me', suite._key, begun.run_key);
+    expect(after.status).toBe('done');
+  });
+
   it('the boot sweep marks every running doc failed (sweepInterruptedRuns)', async () => {
     await seedSuite({ positive: 1 });
     __mockDb.query.mockResolvedValueOnce({ all: async () => [{ _key: 'rGhost1' }, { _key: 'rGhost2' }] });

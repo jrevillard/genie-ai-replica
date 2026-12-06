@@ -336,3 +336,34 @@ def test_rebooking_a_freed_slot_keeps_the_cancelled_record_readable(fresh_state)
         "patient_name": "Alice",
         "status": "cancelled",
     }
+
+
+# --- the ops door: POST /reset ----------------------------------------------
+
+
+def test_reset_handler_is_a_true_reset(fresh_state):
+    """The transport-admin reset (POST /reset's handler) resets the WHOLE
+    process state through the same seed_slots() the startup uses: a booking
+    made before the reset leaves neither a hidden slot nor a remembered
+    key, and the summary it returns is COMPUTED from the reseeded state —
+    a handler that answered a constant would lie to the caller that
+    asserts the reset landed."""
+    scheduler.book_slot(_ctx({"idempotency_key": "k1"}), "s1", "Alice")
+    response = asyncio.run(scheduler.reset_calendar(None))
+    assert json.loads(response.body) == {"date": "2026-12-01", "slots": 6}
+    assert [s["id"] for s in scheduler.list_slots("2026-12-01")["slots"]] == [
+        "s1",
+        "s2",
+        "s3",
+        "s4",
+        "s5",
+        "s6",
+    ]
+    # the ledger AND the dedupe map are gone: the same key books fresh
+    again = scheduler.book_slot(_ctx({"idempotency_key": "k1"}), "s1", "Bob")
+    assert again == {
+        "status": "booked",
+        "appointment_id": "apt-s1",
+        "slot_id": "s1",
+        "patient_name": "Bob",
+    }

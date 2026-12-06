@@ -19,8 +19,14 @@ import argparse
 import asyncio
 
 from mcp.server.mcpserver import Context, MCPServer
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 
 mcp = MCPServer("scheduler-mock")
+
+# The day the pause round-trip spec pins (the summary POST /reset returns
+# names it) — ONE constant so the seed and the summary cannot drift.
+PINNED_DAY = "2026-12-01"
 
 # --- in-memory state (process-life, no TTL) --------------------------------
 
@@ -46,7 +52,7 @@ def seed_slots() -> None:
     _slots.clear()
     _appointments.clear()
     _idempotency.clear()
-    _slots["2026-12-01"] = [
+    _slots[PINNED_DAY] = [
         {"id": "s1", "start": "2026-12-01T08:00", "duration_min": 30},
         {"id": "s2", "start": "2026-12-01T09:00", "duration_min": 30},
         {"id": "s3", "start": "2026-12-01T10:00", "duration_min": 30},
@@ -187,6 +193,23 @@ def get_appointment(appointment_id: str) -> dict:
     if appointment is None:
         return _error("UNKNOWN_APPOINTMENT", f"no appointment {appointment_id!r} on record")
     return dict(appointment)
+
+
+# --- the ops door (transport-admin, NOT a tool) ------------------------------
+#
+# POST /reset: the deployment's own-network reset door (compose
+# http://mock-scheduler:8090; a k8s venue exposes the Service only to a
+# port-forward). It is registered as a plain custom_route — never an MCP
+# tool, so the model cannot reach it — and it is UNAUTHENTICATED by
+# design, which is why it must never be routed at the edge. The summary
+# is computed from the reseeded state so the caller can assert the reset
+# landed.
+
+
+@mcp.custom_route("/reset", methods=["POST"])
+async def reset_calendar(request: Request) -> JSONResponse:
+    seed_slots()
+    return JSONResponse({"date": PINNED_DAY, "slots": len(_slots.get(PINNED_DAY, []))})
 
 
 def main() -> None:

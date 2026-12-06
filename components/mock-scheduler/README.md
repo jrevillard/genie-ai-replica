@@ -23,7 +23,7 @@ cost themselves).
 
 | Tool | Kind | Arguments | Returns |
 |---|---|---|---|
-| `list_slots` | read | `date` (`YYYY-MM-DD`) | `{date, slots: [{id, start, duration_min}]}` — empty list on an unknown date |
+| `list_slots` | read | `date` (`YYYY-MM-DD`) | `{date, slots: [{id, start, duration_min}]}` — OPEN slots only (booked ones are hidden; a cancelled booking frees its slot), empty list on an unknown date |
 | `book_slot` | write | `slot_id`, `patient_name` (+ `_meta.idempotency_key`) | `{status: "booked", appointment_id, slot_id, patient_name}` |
 | `cancel_slot` | write | `appointment_id` (+ `_meta.idempotency_key`) | `{status: "cancelled", appointment_id, slot_id}` |
 | `get_appointment` | read | `appointment_id` | `{appointment_id, slot_id, patient_name, status}` |
@@ -71,9 +71,13 @@ lifetime:
 | `_idempotency` | key → the remembered result envelope (the dedupe map) |
 
 Everything is lost on restart. There is no persistence, no eviction, no
-clock: the seeded calendar is fixed two days (`2026-12-01`, `2026-12-02`,
-slots `s1`–`s4`) and is reset by `seed_slots()` — on startup and by the
-test fixture between tests.
+clock: the seeded calendar is fixed two days (`2026-12-01` with six slots
+`s1`–`s6`, `2026-12-02` with `s7`–`s8`) and is reset by `seed_slots()` —
+on startup and by the test fixture between tests. The wide day one is
+deliberate: a venue's calendar lives until the pod restarts, and a
+consumer that books "the first open slot" takes one slot per run — six
+keeps consecutive suite runs order-independent before the restart that
+resets them.
 
 ## Tests
 

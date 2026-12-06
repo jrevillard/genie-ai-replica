@@ -40,12 +40,16 @@ def seed_slots() -> None:
     """Reset the calendar to the mock's fixed two-day availability."""
     _slots.clear()
     _slots["2026-12-01"] = [
-        {"id": "s1", "start": "2026-12-01T10:00", "duration_min": 30},
-        {"id": "s2", "start": "2026-12-01T11:00", "duration_min": 45},
+        {"id": "s1", "start": "2026-12-01T08:00", "duration_min": 30},
+        {"id": "s2", "start": "2026-12-01T09:00", "duration_min": 30},
+        {"id": "s3", "start": "2026-12-01T10:00", "duration_min": 30},
+        {"id": "s4", "start": "2026-12-01T11:00", "duration_min": 45},
+        {"id": "s5", "start": "2026-12-01T13:00", "duration_min": 30},
+        {"id": "s6", "start": "2026-12-01T14:00", "duration_min": 60},
     ]
     _slots["2026-12-02"] = [
-        {"id": "s3", "start": "2026-12-02T09:30", "duration_min": 30},
-        {"id": "s4", "start": "2026-12-02T14:00", "duration_min": 60},
+        {"id": "s7", "start": "2026-12-02T09:30", "duration_min": 30},
+        {"id": "s8", "start": "2026-12-02T14:00", "duration_min": 60},
     ]
 
 
@@ -89,7 +93,9 @@ def _slot_booked(slot_id: str) -> bool:
 @mcp.tool()
 def list_slots(date: str) -> dict:
     """List the scheduler's open slots for a calendar date (YYYY-MM-DD)."""
-    return {"date": date, "slots": _slots.get(date, [])}
+    booked = {a["slot_id"] for a in _appointments.values() if a["status"] == "booked"}
+    open_slots = [s for s in _slots.get(date, []) if s["id"] not in booked]
+    return {"date": date, "slots": open_slots}
 
 
 @mcp.tool()

@@ -91,7 +91,7 @@ def test_call_round_trips_the_payload(scheduler_server):
 
     result = asyncio.run(_scenario())
     assert result["date"] == "2026-12-01"
-    assert [slot["id"] for slot in result["slots"]] == ["s1", "s2"]
+    assert [slot["id"] for slot in result["slots"]] == ["s1", "s2", "s3", "s4", "s5", "s6"]
 
 
 def test_a_server_error_maps_to_the_transient_envelope(scheduler_server):

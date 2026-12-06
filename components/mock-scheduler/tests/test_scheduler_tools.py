@@ -67,13 +67,34 @@ def fresh_state():
 def test_list_slots_returns_the_seeded_day(fresh_state):
     result = scheduler.list_slots("2026-12-01")
     assert result["date"] == "2026-12-01"
-    assert [s["id"] for s in result["slots"]] == ["s1", "s2"]
+    assert [s["id"] for s in result["slots"]] == ["s1", "s2", "s3", "s4", "s5", "s6"]
     assert all({"id", "start", "duration_min"} == set(s) for s in result["slots"])
 
 
 def test_list_slots_unknown_date_is_empty(fresh_state):
     result = scheduler.list_slots("2030-01-01")
     assert result == {"date": "2030-01-01", "slots": []}
+
+
+def test_list_slots_hides_booked_slots(fresh_state):
+    """Availability honesty: a booked slot leaves the list — a scheduler
+    that offers taken slots lies to its caller, and the caller books a
+    slot that cannot be taken. This is the pin that keeps consecutive
+    test runs order-independent: each run books the first OPEN slot
+    instead of re-finding every seeded slot including the taken ones."""
+    booking = scheduler.book_slot(_ctx({"idempotency_key": "k1"}), "s1", "Alice")
+    assert booking["status"] == "booked"
+    result = scheduler.list_slots("2026-12-01")
+    assert [s["id"] for s in result["slots"]] == ["s2", "s3", "s4", "s5", "s6"]
+
+
+def test_list_slots_booked_slot_returns_after_cancellation(fresh_state):
+    """The cancellation frees the slot: it comes back into the availability
+    list — the ledger's status is the one source of the truth."""
+    scheduler.book_slot(_ctx({"idempotency_key": "k1"}), "s1", "Alice")
+    scheduler.cancel_slot(_ctx({"idempotency_key": "k2"}), "apt-s1")
+    result = scheduler.list_slots("2026-12-01")
+    assert [s["id"] for s in result["slots"]] == ["s1", "s2", "s3", "s4", "s5", "s6"]
 
 
 def test_get_unknown_appointment_refused(fresh_state):
@@ -236,7 +257,7 @@ def test_wire_tools_and_idempotency(wire_server):
             }
 
             slots = _payload(await session.call_tool("list_slots", {"date": "2026-12-01"}))
-            assert [s["id"] for s in slots["slots"]] == ["s1", "s2"]
+            assert [s["id"] for s in slots["slots"]] == ["s1", "s2", "s3", "s4", "s5", "s6"]
 
             first = _payload(
                 await session.call_tool(

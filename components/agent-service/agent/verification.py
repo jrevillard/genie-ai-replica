@@ -725,11 +725,7 @@ class VerificationPipeline:
         reasons: list[str] = []
         if self.ledger.degradation_count:
             reasons.append(REASON_DEGRADED_RETRIEVAL)
-        if (
-            self.ledger.successful_retrievals == 0
-            and self.ledger.settled_facts == 0
-            and self.ledger.dispatch_count > 0
-        ):
+        if self.ledger.successful_retrievals == 0 and self.ledger.settled_facts == 0 and self.ledger.dispatch_count > 0:
             reasons.append(REASON_NO_SUCCESSFUL_RETRIEVAL)
         return {"required": bool(reasons), "reasons": reasons}
 

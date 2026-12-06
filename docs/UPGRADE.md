@@ -22,7 +22,7 @@ opts back in.
   (Swarm ignores profiles: there the env var alone gates the family).
 - Ansible: set `deploy_legacy_query: "1"` in `group_vars`.
 - Kubernetes: set `opea.legacyQuery.enabled: true` in the chart values
-  (chart 0.2.211). In the chart's in-cluster GPU mode the flag goes
+  (chart 0.2.212). In the chart's in-cluster GPU mode the flag goes
   BESIDE `opea.enabled: true`, not instead of it — the relay dials the
   model deployments the OPEA tier renders.
 

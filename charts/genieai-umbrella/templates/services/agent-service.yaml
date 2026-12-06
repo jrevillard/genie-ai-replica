@@ -128,8 +128,9 @@
 {{- if and $webSearchEnabled (not $wsSettings) -}}
 {{- fail "files/searxng-settings.yml is missing from the assets chart; the searxng container serves its JSON API from that file and answers 403 to every format=json call without it" -}}
 {{- end -}}
-{{- /* The catalog's bytes the ConfigMap serves: the assets copy as-is
-  while the sub-tier is dark (the loader refuses an entry whose source
+{{- /* The catalog the ConfigMap serves: the assets copy's content
+  re-serialized (the parsed doc goes back out through toJson) while the
+  sub-tier is dark (the loader refuses an entry whose source
   the deployment does not declare, and a dark deployment declares no web
   source - a shipped entry would log a refusal on every run), the
   documented web_search entry merged in when the sub-tier's flag renders

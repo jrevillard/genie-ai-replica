@@ -5778,8 +5778,20 @@ chart:lint:
       # opea.enabled — the two-switch model), and every component must name
       # a dependencyGraph.opea node.
       vals = yaml.safe_load(open('charts/genieai-umbrella/values.yaml'))
-      LEGACY = tuple(sorted(vals['opea']['legacyQuery']['components']))
-      opea_nodes = set(vals['dependencyGraph']['opea'])
+      # Direct indexing on purpose up to here: a structurally broken
+      # values.yaml should crash the job — but with a message naming the
+      # contract, not a bare KeyError (the data home is exactly what a
+      # follow-up refactor might rename).
+      components = ((vals or {}).get('opea') or {}).get('legacyQuery') or {}
+      components = components.get('components')
+      if not isinstance(components, list):
+          sys.exit('opea.legacyQuery.components is missing or not a list in charts/genieai-umbrella/values.yaml - the data home this scan derives its family tuple from (#2376)')
+      LEGACY = tuple(sorted(components))
+      opea_graph = (vals or {}).get('dependencyGraph') or {}
+      opea_graph = opea_graph.get('opea')
+      if not isinstance(opea_graph, dict):
+          sys.exit('dependencyGraph.opea is missing or not a mapping in charts/genieai-umbrella/values.yaml - the nodes every gate derives from (#2376)')
+      opea_nodes = set(opea_graph)
       if 'dataprep' in LEGACY:
           sys.exit('dataprep must not be listed in opea.legacyQuery.components: it follows opea.enabled (the two-switch model, #2359)')
       unknown = [c for c in LEGACY if c not in opea_nodes]

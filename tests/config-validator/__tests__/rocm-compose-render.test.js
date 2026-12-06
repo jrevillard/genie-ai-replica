@@ -341,7 +341,15 @@ if (!compose.available) {
 // compose binary and must run on every machine, unlike the render assertions
 // inside describeCompose below.
 const chartValues = YAML.parse(fs.readFileSync(path.join(REPO_ROOT, 'charts/genieai-umbrella/values.yaml'), 'utf8'));
-const COMPONENTS = chartValues.opea.legacyQuery.components;
+// A missing data home must fail with the contract named, not a TypeError
+// about properties of undefined (the key is exactly what a follow-up
+// refactor might rename — #2376).
+const COMPONENTS = chartValues?.opea?.legacyQuery?.components;
+if (!Array.isArray(COMPONENTS)) {
+  throw new Error(
+    'opea.legacyQuery.components is missing or not a list in charts/genieai-umbrella/values.yaml - the data home this gate derives its family list from (#2376)'
+  );
+}
 const COMPONENT_TO_COMPOSE_SERVICES = {
   chatqna: ['chatqna-xeon-backend-server', 'chatqna-xeon-ui-server', 'chatqna-xeon-nginx-server'],
   retriever: ['retriever-arango-service'],

@@ -1094,12 +1094,11 @@ export default {
       const op = this.agentActivity.operation;
       return op ? `agent-activity-op-${op}` : null;
     },
-    // State carried by the word: the per-operation label when the
-    // catalogue knows the operation, the state-generic label otherwise.
-    // The store already normalizes the wire status to running/completed/
-    // failed, so the suffix reads straight off it; a missing catalogue
-    // entry degrades to the generic label, never blanks (translate falls
-    // back to en before it misses).
+    // State carried by the word: a curated catalogue entry renders its own
+    // copy; a catalogue miss rides the NAMED frame with the identifier
+    // humanized into it; no operation at all renders the state-generic
+    // label. The store already normalizes the wire status to running/
+    // completed/failed, so the suffix reads straight off it.
     agentActivityLabel() {
       const st = this.agentActivity;
       const suffix = st.status || 'running';

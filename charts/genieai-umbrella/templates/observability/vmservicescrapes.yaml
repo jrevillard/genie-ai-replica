@@ -145,6 +145,8 @@ spec:
   endpoints:
     - port: http
       interval: 30s
+{{- end }}
+{{ if $legacyQuery.enabled }}
 ---
 apiVersion: operator.victoriametrics.com/v1beta1
 kind: VMServiceScrape
@@ -175,8 +177,6 @@ spec:
   endpoints:
     - port: http
       interval: 30s
-{{- end }}
-{{ if $legacyQuery.enabled }}
 ---
 apiVersion: operator.victoriametrics.com/v1beta1
 kind: VMServiceScrape

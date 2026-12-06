@@ -1408,6 +1408,8 @@ export default {
       namedCompleted: '{operation} — jeant.',
       namedFailed: '{operation} — failsit.',
       verificationUnavailable: 'Cha nel shickyraghey ry-gheddyn — cha row y coyrlie jeeraghit lesh ny bun-sourceyn.',
+      verificationNotApplicable:
+        'Cha row coyrlie jeeraghit er ny chummey veih bun-sourceyn — shickyraghey neu-chosoylagh.',
       verificationTranslationScope: 'Hickyraghey dhen coyrlie ayns y chengey bunneydagh — cha nel y chyndaa shickyrit.',
       operations: {
         search_knowledge: {

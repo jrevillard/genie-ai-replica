@@ -1102,8 +1102,13 @@ const Map<String, dynamic> frLocale = {
       "working": "Travail en cours…",
       "stepCompleted": "Étape terminée.",
       "stepFailed": "Une étape a échoué.",
+      "namedRunning": "{operation}…",
+      "namedCompleted": "{operation} — terminé.",
+      "namedFailed": "{operation} — échec.",
       "verificationUnavailable":
           "La vérification de la réponse n'a pas pu être effectuée.",
+      "verificationNotApplicable":
+          "Aucune réponse fondée sur des preuves n’a été produite — vérification non applicable.",
       "verificationTranslationScope":
           "La vérification a porté sur la réponse dans la langue d’origine — la traduction n’a pas été vérifiée.",
       "operations": {

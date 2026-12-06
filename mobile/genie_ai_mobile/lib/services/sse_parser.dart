@@ -47,6 +47,13 @@ class SseMetadataEvent extends SseEvent {
   /// `is_grounded` fallback then decides the answer-level warning alone.
   final String? groundingStatus;
 
+  /// The mechanical insufficiency decision (`{required: bool, reasons:
+  /// [...]}`), verdict-carrying on the agentic path (#2363). The dedicated
+  /// no-evidence caption keys on `required` beside [groundingStatus];
+  /// absence reads as "decision never reported" (a pre-#2363 doc) and
+  /// decides the caption exactly like a not-required one.
+  final Map<String, dynamic>? insufficientEvidence;
+
   /// Chatqna metadata keys outside the known set above, carried verbatim on
   /// the parsed event so a new diagnostic field survives the parser boundary
   /// without a parser edit. The backend parser (query-service.js) passes
@@ -64,6 +71,7 @@ class SseMetadataEvent extends SseEvent {
     this.responseTime,
     this.queryTranslationStatus,
     this.groundingStatus,
+    this.insufficientEvidence,
     this.extra = const {},
   });
 }
@@ -265,6 +273,7 @@ class SseParser {
     'responseTime',
     'query_translation_status',
     'grounding_status',
+    'insufficient_evidence',
   };
 
   SseMetadataEvent _parseMetadata(Map<String, dynamic> json) {
@@ -277,6 +286,7 @@ class SseParser {
       responseTime: _asNum(json, 'responseTime')?.toInt(),
       queryTranslationStatus: _asString(json, 'query_translation_status'),
       groundingStatus: _asString(json, 'grounding_status'),
+      insufficientEvidence: _asMapOf(json, 'insufficient_evidence'),
       extra: _extraOf(json, _knownMetadataKeys),
     );
   }
@@ -321,6 +331,13 @@ class SseParser {
   static List<dynamic> _asList(Map<String, dynamic> json, String key) {
     final Object? value = json[key];
     return value is List<dynamic> ? value : const <dynamic>[];
+  }
+
+  /// A map field: a map passes through, anything else degrades to null
+  /// (the absent decision — the same meaning an omitted key carries).
+  static Map<String, dynamic>? _asMapOf(Map<String, dynamic> json, String key) {
+    final Object? value = json[key];
+    return value is Map<String, dynamic> ? value : null;
   }
 
   /// The keys of [json] outside [known] — the verbatim passthrough every

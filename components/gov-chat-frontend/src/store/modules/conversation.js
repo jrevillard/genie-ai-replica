@@ -147,7 +147,11 @@ const mutations = {
     last.confidenceScore = metadata.confidence_score ?? null;
     last.isGrounded = metadata.is_grounded;
     last.sources = sources;
-    last.sourcesOpen = Boolean(sources.length);
+    // The panel's DEFAULT state carries the verdict's honesty (#2366): a
+    // grounded answer opens its basis; an ungrounded one keeps its rows
+    // collapsed — the chip is the headline, the sources are diagnostics
+    // one click away, never a basis claim beside the warning.
+    last.sourcesOpen = Boolean(sources.length) && metadata.grounding_status !== 'ungrounded';
   },
   setTranslation(st, text) {
     const entry = st.conversations[st.openId];

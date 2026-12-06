@@ -1387,6 +1387,7 @@ export default {
       namedCompleted: '{operation} — 已完成。',
       namedFailed: '{operation} — 失败。',
       verificationUnavailable: '无法验证 — 未能对照来源核查该回答。',
+      verificationNotApplicable: '未起草基于证据的回答 — 验证不适用。',
       verificationTranslationScope: '验证针对的是原文回答 — 译文未经核查。',
       operations: {
         search_knowledge: {

@@ -1078,7 +1078,12 @@ const Map<String, dynamic> arLocale = {
       "working": "جارٍ العمل…",
       "stepCompleted": "اكتملت الخطوة.",
       "stepFailed": "فشلت إحدى الخطوات.",
+      "namedRunning": "{operation}…",
+      "namedCompleted": "{operation} — مكتمل.",
+      "namedFailed": "{operation} — فشل.",
       "verificationUnavailable": "تعذّر إكمال التحقق من صحة الإجابة.",
+      "verificationNotApplicable":
+          "لم تُصَغ أي إجابة مستندة إلى أدلة — التحقق غير منطبق.",
       "verificationTranslationScope":
           "غطّى التحقق الإجابة بلغتها الأصلية — لم يتم التحقق من الترجمة.",
       "operations": {

@@ -137,6 +137,17 @@ class _SavingJsonMockClient extends _QueriesJsonMockClient {
   }
 }
 
+/// The served-row shape every caption predicate and the sources bar read
+/// — one const, the fixtures repeat it twice.
+const Map<String, dynamic> servedRow = {
+  'id': 'doc-1',
+  'document_name': 'Doc one',
+  'url': '',
+  'categoryLabels': <String>[],
+  'serviceLabels': <String>[],
+  'score': 0.9,
+};
+
 Uint8List _frames(List<Map<String, dynamic>> frames) => Uint8List.fromList(
   utf8.encode(frames.map((f) => 'data: ${jsonEncode(f)}\n\n').join()),
 );
@@ -384,8 +395,13 @@ void main() {
   );
 
   testWidgets(
-    'an operation with no catalogue entry renders the generic label under the raw-name handle',
+    'an uncurated operation names itself in the activity line under the raw-name handle',
     (tester) async {
+      // Deliberate update (#2367 — the mobile twin of web commit
+      // 185169502): a catalogue miss used to render the generic state
+      // label; it now renders the NAMED frame with the identifier
+      // humanized (summarize_foo -> "Summarize foo"). The raw identifier
+      // keeps its own ValueKey handle.
       final controller = await mountStreaming(tester);
 
       controller.add(
@@ -401,11 +417,48 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.text('Working…'), findsOneWidget);
+      expect(find.text('Summarize foo…'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('agent-activity-op-summarize_foo')),
         findsOneWidget,
       );
+
+      await controller.close();
+    },
+  );
+
+  testWidgets(
+    'the named frame carries the lifecycle: completed and failed name the operation too',
+    (tester) async {
+      final controller = await mountStreaming(tester);
+
+      controller.add(
+        _frames([
+          {
+            'type': 'agent_activity',
+            'version': 1,
+            'status': 'completed',
+            'operation': 'web_search',
+            'callId': 'c9',
+          },
+        ]),
+      );
+      await tester.pump();
+      expect(find.text('Web search — completed.'), findsOneWidget);
+
+      controller.add(
+        _frames([
+          {
+            'type': 'agent_activity',
+            'version': 1,
+            'status': 'failed',
+            'operation': 'web_search',
+            'callId': 'c9',
+          },
+        ]),
+      );
+      await tester.pump();
+      expect(find.text('Web search — failed.'), findsOneWidget);
 
       await controller.close();
     },
@@ -433,7 +486,7 @@ void main() {
   );
 
   testWidgets(
-    'the unverified verdict renders the neutral note, never the ungrounded warning',
+    'the unverified verdict with served sources renders the neutral note, never the ungrounded warning',
     (tester) async {
       final controller = await mountStreaming(tester);
 
@@ -448,7 +501,10 @@ void main() {
           },
           {
             'type': 'metadata',
-            'source_documents': <dynamic>[],
+            // The generic caption is the verification-failed-after-evidence
+            // note (#2363): this shape carries served sources — the judge
+            // could not complete over them.
+            'source_documents': <dynamic>[servedRow],
             'confidence_score': 0.9,
             'grounding_status': 'unverified',
             'is_grounded': false,
@@ -466,6 +522,134 @@ void main() {
       expect(
         find.text('AI-generated — not based on library documents'),
         findsNothing,
+      );
+    },
+  );
+
+  testWidgets(
+    'the insufficiency pair renders the dedicated no-evidence caption (#2363)',
+    (tester) async {
+      final controller = await mountStreaming(tester);
+
+      controller.add(
+        _frames([
+          {'type': 'chunk', 'content': 'Answer'},
+          {
+            'type': 'metadata',
+            'source_documents': <dynamic>[],
+            'confidence_score': null,
+            'grounding_status': 'unverified',
+            'is_grounded': false,
+            'insufficient_evidence': <String, dynamic>{
+              'required': true,
+              'reasons': <String>['no_successful_retrieval'],
+            },
+          },
+          {'type': 'done', 'queryId': 'q1'},
+        ]),
+      );
+      await controller.close();
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'No evidence-based answer was drafted — verification not applicable.',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Response verification could not be completed.'),
+        findsNothing,
+      );
+      expect(
+        find.text('AI-generated — not based on library documents'),
+        findsNothing,
+      );
+    },
+  );
+
+  testWidgets(
+    'the social turn (unverified, nothing served, no insufficiency) renders the dedicated caption',
+    (tester) async {
+      final controller = await mountStreaming(tester);
+
+      // Deliberate update (global review round 1): the zero-dispatch
+      // carve-out's display half renders the DEDICATED caption, not
+      // silence — a factual draft answered from the model's own knowledge
+      // (the search mandate ignored) is unverified with nothing served
+      // too, and silence would make the hallucination visually
+      // indistinguishable from a greeting. The confidence row stays
+      // hidden too: the verdict-carrying metadata carries null (never
+      // reported).
+      controller.add(
+        _frames([
+          {'type': 'chunk', 'content': 'Answer'},
+          {
+            'type': 'metadata',
+            'source_documents': <dynamic>[],
+            'confidence_score': null,
+            'grounding_status': 'unverified',
+            'is_grounded': false,
+            'insufficient_evidence': <String, dynamic>{
+              'required': false,
+              'reasons': <String>[],
+            },
+          },
+          {'type': 'done', 'queryId': 'q1'},
+        ]),
+      );
+      await controller.close();
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Response verification could not be completed.'),
+        findsNothing,
+      );
+      expect(
+        find.text(
+          'No evidence-based answer was drafted — verification not applicable.',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text('AI-generated — not based on library documents'),
+        findsNothing,
+      );
+    },
+  );
+
+  testWidgets(
+    'an absent sources key takes the dedicated caption (review round 1)',
+    (tester) async {
+      final controller = await mountStreaming(tester);
+
+      // The absent-key shape: a metadata without source_documents (the
+      // corrupted-record's Map shape is pinned by the RESTORE test below
+      // — the stream path always builds a List, so the absent key is the
+      // only nothing-served shape this path can carry). The dedicated
+      // caption renders; silence would leave a self-knowledge draft
+      // indistinguishable from a greeting.
+      controller.add(
+        _frames([
+          {'type': 'chunk', 'content': 'Answer'},
+          {
+            'type': 'metadata',
+            'source_documents': <dynamic>[],
+            'confidence_score': null,
+            'grounding_status': 'unverified',
+            'is_grounded': false,
+          },
+          {'type': 'done', 'queryId': 'q1'},
+        ]),
+      );
+      await controller.close();
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'No evidence-based answer was drafted — verification not applicable.',
+        ),
+        findsOneWidget,
       );
     },
   );
@@ -941,13 +1125,56 @@ void main() {
   );
 
   testWidgets(
+    'a corrupted restored record whose sources is a Map degrades the caption, never the bubble',
+    (tester) async {
+      mockChatbotConfigAsset(tester, config);
+      // The REAL corrupted shape the review named (round 1, F4): a
+      // persisted record whose `sources` is a Map, not a List. The
+      // restore copies metadata verbatim, so the tile meets the Map in
+      // its build method — the type-checked reads (truth table, sources
+      // bar, sidebar accumulation) must degrade the FIELD (the dedicated
+      // nothing-served caption, no bar) and never throw.
+      final mock = _RestoredVerdictMockClient(
+        tree,
+        messageMetadata: {
+          'sources': <String, dynamic>{'a': 1},
+          'confidence_score': null,
+          'grounding_status': 'unverified',
+          'is_grounded': false,
+        },
+      );
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      await pumpChatBot(tester, mock, chatKey: chatKey);
+      await chatKey.currentState!.loadConversation('conv-1');
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'No evidence-based answer was drafted — verification not applicable.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('answer-sources-bar')), findsNothing);
+      expect(
+        find.text('Response verification could not be completed.'),
+        findsNothing,
+      );
+    },
+  );
+
+  testWidgets(
     'a restored conversation renders the truth table from its persisted metadata',
     (tester) async {
       mockChatbotConfigAsset(tester, config);
       final mock = _RestoredVerdictMockClient(
         tree,
         messageMetadata: {
-          'sources': <dynamic>[],
+          // Deliberate fixture update (#2363): the generic caption is the
+          // verification-failed-after-evidence note, so the persisted doc
+          // carries served sources — a restored doc WITHOUT sources and
+          // without a required insufficiency is the social turn, which
+          // renders no caption at all.
+          'sources': <dynamic>[servedRow],
           'confidence_score': 0.9,
           'grounding_status': 'unverified',
           'is_grounded': false,
@@ -1095,6 +1322,42 @@ void main() {
       expect(tester.widget<Text>(find.text('Reading source…')).maxLines, 1);
     },
   );
+
+  testWidgets(
+    'the named-frame table: every uncurated identifier humanizes by the web rule',
+    (tester) async {
+      // The web suite's table-driven coverage, mirrored (#2367): first
+      // letter of the FIRST word only — the rest stays as the deployment
+      // wrote it, so camelCase and acronym identifiers are not mangled.
+      const table = <String, String>{
+        'web_search': 'Web search…',
+        'web-search': 'Web search…',
+        'httpFetch': 'HttpFetch…',
+        'summarize_foo': 'Summarize foo…',
+      };
+      for (final entry in table.entries) {
+        final line = AgentActivityLine(status: 'started', operation: entry.key);
+        await tester.pumpWidget(testApp(line));
+        // A pump: the running marker animates forever.
+        await tester.pump();
+        expect(
+          find.text(entry.value),
+          findsOneWidget,
+          reason: '${entry.key} should humanize to "${entry.value}"',
+        );
+      }
+    },
+  );
+
+  testWidgets('a null operation keeps the generic label — nothing to name', (
+    tester,
+  ) async {
+    const line = AgentActivityLine(status: 'started', operation: null);
+    await tester.pumpWidget(testApp(line));
+    // A pump: the running marker animates forever.
+    await tester.pump();
+    expect(find.text('Working…'), findsOneWidget);
+  });
 
   testWidgets(
     'the JSON lane never stamps ok when the backend recorded no translation',

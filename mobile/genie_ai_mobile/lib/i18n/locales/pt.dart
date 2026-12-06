@@ -1094,8 +1094,13 @@ const Map<String, dynamic> ptLocale = {
       "working": "A trabalhar…",
       "stepCompleted": "Etapa concluída.",
       "stepFailed": "Uma etapa falhou.",
+      "namedRunning": "{operation}…",
+      "namedCompleted": "{operation} — concluído.",
+      "namedFailed": "{operation} — falhou.",
       "verificationUnavailable":
           "Não foi possível concluir a verificação da resposta.",
+      "verificationNotApplicable":
+          "Nenhuma resposta baseada em evidência foi redigida — verificação não aplicável.",
       "verificationTranslationScope":
           "A verificação cobriu a resposta no idioma original — a tradução não foi verificada.",
       "operations": {

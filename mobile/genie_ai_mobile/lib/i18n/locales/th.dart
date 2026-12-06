@@ -1076,7 +1076,12 @@ const Map<String, dynamic> thLocale = {
       "working": "กำลังทำงาน…",
       "stepCompleted": "ขั้นตอนเสร็จสมบูรณ์",
       "stepFailed": "ขั้นตอนหนึ่งล้มเหลว",
+      "namedRunning": "{operation}…",
+      "namedCompleted": "{operation} — เสร็จสิ้น",
+      "namedFailed": "{operation} — ล้มเหลว",
       "verificationUnavailable": "ไม่สามารถตรวจสอบความถูกต้องของคำตอบได้",
+      "verificationNotApplicable":
+          "ไม่มีคำตอบที่อ้างอิงจากหลักฐาน — การตรวจสอบไม่เกี่ยวข้อง",
       "verificationTranslationScope":
           "การตรวจสอบครอบคลุมคำตอบในภาษาต้นฉบับ — คำแปลไม่ได้รับการตรวจสอบ",
       "operations": {

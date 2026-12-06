@@ -1418,6 +1418,7 @@ export default {
       namedCompleted: '{operation} — সম্পন্ন হয়েছে।',
       namedFailed: '{operation} — ব্যর্থ হয়েছে।',
       verificationUnavailable: 'যাচাই করা যায়নি — উত্তরটি উৎসের সঙ্গে মিলিয়ে দেখা যায়নি।',
+      verificationNotApplicable: 'কোনো প্রমাণভিত্তিক উত্তর তৈরি হয়নি — যাচাই প্রযোজ্য নয়।',
       verificationTranslationScope: 'যাচাইটি মূল ভাষার উত্তরকে কভার করেছিল — অনুবাদটি যাচাই করা হয়নি।',
       operations: {
         search_knowledge: {

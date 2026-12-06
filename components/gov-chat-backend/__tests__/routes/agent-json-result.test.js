@@ -252,7 +252,11 @@ describe('POST /api/queries — the agentic success contract', () => {
         // fixture names only raw citations, so the sources are empty (the
         // BFF is a forwarder, no mapping lives there).
         source_documents: [],
-        confidence_score: 0,
+        // The synthetic confidence score retires on a verdict-carrying turn
+        // (#2363 — the tri-state verdict replaced it): null is "never
+        // reported", never a fabricated 0 % the UI renders and analytics
+        // aggregates.
+        confidence_score: null,
         is_grounded: true,
         retrieval_confidence_score: null,
         // Verdict-bearing answered run: false = answered, chose not to
@@ -264,6 +268,10 @@ describe('POST /api/queries — the agentic success contract', () => {
         // records) — not the base's "not recorded" null.
         filter_labels: [],
         grounding_status: 'grounded',
+        // The mechanical insufficiency decision rides additively (#2363):
+        // the dedicated no-evidence caption keys on it beside
+        // grounding_status, live and restored alike.
+        insufficient_evidence: { required: false, reasons: [] },
         agent_run: {
           run_id: 'run-abc',
           started_at: expect.any(String),
@@ -487,6 +495,11 @@ describe('POST /api/queries — the insufficiency outcome (a successful answer t
     expect(response.body.metadata.abstention_reason).toBe('degraded_availability,no_successful_retrieval');
     expect(response.body.metadata.grounding_status).toBe('unverified');
     expect(response.body.metadata.is_grounded).toBe(false);
+    // The decision rides additively (#2363) and the synthetic confidence
+    // score retires to null on a verdict-carrying turn — never a persisted
+    // 0 on an answer that carried none.
+    expect(response.body.metadata.insufficient_evidence).toEqual(INSUFFICIENCY_VERDICT.insufficient_evidence);
+    expect(response.body.metadata.confidence_score).toBeNull();
     // The doc is ANSWERED — insufficiency is a completed turn, not a failure.
     expect(collections.update).toHaveBeenCalledWith(
       'q1',
@@ -528,6 +541,13 @@ describe('POST /api/queries — the insufficiency outcome (a successful answer t
     expect(response.body.metadata.abstained).toBeNull();
     expect(response.body.metadata.abstention_reason).toBeNull();
     expect(response.body.metadata.grounding_status).toBe('unverified');
+    // No verdict → the retirement STILL holds (deliberate update, quality
+    // pass): this module assembles AGENT turns only, and an agent turn
+    // whose verdict never arrived must carry "never reported" too — the
+    // base 0 would render a fabricated "0 %" on a crashed run. No
+    // decision object is invented.
+    expect(response.body.metadata.confidence_score).toBeNull();
+    expect(response.body.metadata.insufficient_evidence).toBeUndefined();
   });
 });
 

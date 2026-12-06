@@ -4303,6 +4303,46 @@ describe('#2344 — the sharpening block rides the caller-facing redaction', () 
     expect(out.payload.sharpening.withheld).toBe(true);
   });
 
+  it('IMPORTANT — ONE verdict per rival: a transient failure on a SECOND read cannot contradict the first', async () => {
+    let rivalReads = 0;
+    repositoryService.getById.mockImplementation(async (id) => {
+      if (id === 'rival-locked') {
+        rivalReads += 1;
+        if (rivalReads === 1) return { _key: id }; // the pair leg's read succeeds
+        throw LOCK_ERR(); // a repeat read for the same rival transiently fails
+      }
+      return { _key: id };
+    });
+    seedSharp('x17');
+    const authz = { scopes: ['okf:t:me:read'], isSuperAdmin: false };
+    const out = await svc.getRunSuite('me', 's1', 'x17', { authz });
+    // the single verdict governs BOTH legs: the rival proved traversable,
+    // so the pair AND the sharpening are served in full — one response
+    // cannot assert two opposite access verdicts for the same rival
+    expect(out.payload.pair_advice[0].by_repo).toBe('rival-locked');
+    expect(out.payload.sharpening.claim_tags).toEqual(['settlement-workflow']);
+    expect(out.payload.sharpening.withheld).toBeUndefined();
+    expect(rivalReads).toBe(1); // one authz read for the dominant rival, not two
+  });
+
+  it('the no-dominant branch does not misstate the reason — its note names what actually happened', async () => {
+    lockRival();
+    if (!__mockDb._stores.okf_head_test_runs) __mockDb._stores.okf_head_test_runs = {};
+    __mockDb._stores.okf_head_test_runs['x18'] = {
+      _key: 'x18',
+      repo_id: 'me',
+      kind: 'explain',
+      suite_key: 's1',
+      status: 'done',
+      created_at: '2026-12-06T10:00:00.000Z',
+      updated_at: '2026-12-06T10:05:00.000Z',
+      payload: { sharpening: JSON.parse(JSON.stringify(SHARPENING)) }
+    };
+    const out = await svc.getRunSuite('me', 's1', 'x18', { authz: { scopes: [], isSuperAdmin: false } });
+    expect(out.payload.sharpening.withheld).toBe(true);
+    expect(out.payload.sharpening.note).toContain('no identifiable dominant rival');
+  });
+
   it('no sharpening in the payload -> the redaction invents nothing', async () => {
     lockRival();
     seedExplainDoc('x16', JSON.parse(JSON.stringify(PAIRS)));

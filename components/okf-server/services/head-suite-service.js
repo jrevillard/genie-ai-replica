@@ -3327,15 +3327,18 @@ async function beginExplainFailures(repoId, suiteKey, opts = {}) {
  * keeps identity + counts + the victim's own queries.
  */
 async function redactPairAdvice(payload, opts = {}) {
+  let dominantTraversable = null; // the dominant rival's ONE fence verdict (null = none identified)
   if (Array.isArray(payload.pair_advice)) {
     const redacted = [];
-    for (const pair of payload.pair_advice) {
+    for (const [pairIndex, pair] of payload.pair_advice.entries()) {
       if (pair && pair.by_repo) {
         try {
           await repositoryService.getById(pair.by_repo, { authz: opts.authz });
           redacted.push(pair);
+          if (pairIndex === 0) dominantTraversable = true;
           continue;
         } catch (err) {
+          if (pairIndex === 0) dominantTraversable = false;
           // The redaction is fail-closed, but it is never SILENT — a fence
           // that fires tells the log which rival and why (verbose logging).
           logger.warn('head-suite.explain.redaction_failed', {
@@ -3369,29 +3372,27 @@ async function redactPairAdvice(payload, opts = {}) {
   // #2344 — the sharpening block rides the SAME caller-facing fence: it is
   // minted FROM the dominant pair's rival (frontmatter + latest positives
   // in the prompt; rival-derived terms, poach reasons and note out), the
-  // exact leak class MB-2 closed for pair_advice. Fail-closed like the
-  // pair legs: no identifiable dominant rival = withheld.
-  await redactSharpening(payload, opts);
+  // exact leak class MB-2 closed for pair_advice. The dominant rival's
+  // verdict is resolved ONCE by the pair loop above (the review round:
+  // a second read could disagree with the first and serve a
+  // self-contradicting payload) and threaded here; no identifiable
+  // dominant rival = withheld (fail-closed).
+  await redactSharpening(payload, dominantTraversable);
 }
 
-async function redactSharpening(payload, opts = {}) {
+function redactSharpening(payload, dominantTraversable) {
   const s = payload.sharpening;
   if (!s) return;
-  const dominant = Array.isArray(payload.pair_advice) ? payload.pair_advice[0] : null;
-  if (dominant && dominant.by_repo) {
-    try {
-      await repositoryService.getById(dominant.by_repo, { authz: opts.authz });
-      return; // traversable — the caller may see the rival-authored terms
-    } catch (err) {
-      logger.warn('head-suite.explain.redaction_failed', {
-        by_repo: dominant.by_repo,
-        surface: 'sharpening',
-        code: (err && (err.code || err.errorNum || err.statusCode)) || null
-      });
-    }
+  if (dominantTraversable === true) return; // the pair loop proved the dominant rival traversable — the caller may see the rival-authored terms
+  if (dominantTraversable === false) {
+    logger.warn('head-suite.explain.redaction_failed', {
+      by_repo: payload.pair_advice && payload.pair_advice[0] ? payload.pair_advice[0].by_repo : null,
+      surface: 'sharpening',
+      code: 'RIVAL_UNREACHABLE'
+    });
   } else {
     logger.warn('head-suite.explain.redaction_failed', {
-      by_repo: (dominant && dominant.by_repo) || null,
+      by_repo: null,
       surface: 'sharpening',
       code: 'NO_DOMINANT_PAIR'
     });
@@ -3399,7 +3400,7 @@ async function redactSharpening(payload, opts = {}) {
   // the SURVIVOR ALLOWLIST doctrine, sharpening edition: the block is
   // rival-authored wholesale, so everything the rival's content produced
   // is withheld; the COUNTS survive (the pair legs keep counts too) and
-  // the note says why.
+  // the note names what actually happened.
   payload.sharpening = {
     claim_tags: [],
     head_terms: [],
@@ -3409,7 +3410,10 @@ async function redactSharpening(payload, opts = {}) {
       head_terms: Array.isArray(s.head_terms) ? s.head_terms.length : 0,
       rejected: Array.isArray(s.rejected) ? s.rejected.length : 0
     },
-    note: 'the dominant rival is outside your access — the rival-authored sharpening terms are withheld',
+    note:
+      dominantTraversable === false
+        ? 'the dominant rival is outside your access — the rival-authored sharpening terms are withheld'
+        : 'no identifiable dominant rival — the rival-authored sharpening terms are withheld',
     withheld: true
   };
 }

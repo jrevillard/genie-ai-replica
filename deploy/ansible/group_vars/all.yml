@@ -72,6 +72,11 @@ compose_file: docker-compose.yaml
 # genuinely broken stack still fails the gate — just slower.
 deploy_stabilization_timeout: 4200
 deploy_opea: "1"
+# Legacy-query tier (issue #2359): the chatqna family the BFF legacy relay
+# (AGENT_ENABLED=0) answers through. The agentic path does not use it, so it is
+# retired from the default deployment — override to "1" to restore the legacy
+# relay (compose: also adds the --profile legacy-query flag).
+deploy_legacy_query: "0"
 enable_observability: "0"
 # OKF feature flag (2026-10-21): 0 parks the OKF stack (containers, Kong
 # route, UI). Deployments running OKF (el-salvador, the local build) override

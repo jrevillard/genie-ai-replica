@@ -336,13 +336,13 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
   beforeAll(() => {
     // The ROCm shapes: the base files, the Strix Halo env, the rocm-models
     // profile. Nothing else — there is no overlay to merge anymore.
-    single = runComposeConfig(['docker-compose.yaml'], ['opea', 'gpu-models', 'rocm-models', 'okf'], {
+    single = runComposeConfig(['docker-compose.yaml'], ['opea', 'gpu-models', 'rocm-models', 'okf', 'legacy-query'], {
       json: true
     });
     gpu = runComposeConfig(['docker-compose.gpu.yaml'], ['rocm-models'], { json: true });
     // The NVIDIA shapes: the SAME files, no Strix Halo env, no rocm-models
     // profile. These are the renders every existing NVIDIA deployment gets.
-    singleNvidia = runComposeConfig(['docker-compose.yaml'], ['opea', 'gpu-models', 'okf'], {
+    singleNvidia = runComposeConfig(['docker-compose.yaml'], ['opea', 'gpu-models', 'okf', 'legacy-query'], {
       json: true,
       envFile: null,
       env: {
@@ -378,6 +378,79 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
   describe('vendor files are gone (one file set)', () => {
     test.each(['docker-compose.rocm.yaml', 'docker-compose.rocm.gpu.yaml'])('%s no longer exists', (file) => {
       expect({ file, exists: fs.existsSync(path.join(REPO_ROOT, file)) }).toEqual({ file, exists: false });
+    });
+  });
+
+  describe('the opea / legacy-query profile split (#2359)', () => {
+    // The agentic path carries zero legacy-query services, so the `opea`
+    // profile must express "ingestion-only" on its own: `--profile opea`
+    // brings dataprep and NOTHING of the chatqna family. The family stays
+    // renderable through its own profile (the BFF legacy relay's rollback
+    // path), and the GPU-tier services stay on their own profiles — joining
+    // them to `opea` would start local vllm/tei containers on a remote-GPU
+    // compose deployment (a documented topology) and would pierce the ROCm
+    // pair's NVIDIA firewall (the rocm-models profile IS the firewall).
+    let legacy;
+
+    beforeAll(() => {
+      legacy = runComposeConfig(['docker-compose.yaml'], ['legacy-query'], { json: true });
+    });
+
+    const LEGACY_FAMILY = [
+      'chatqna-xeon-backend-server',
+      'chatqna-xeon-ui-server',
+      'chatqna-xeon-nginx-server',
+      'retriever-arango-service',
+      'embedding',
+      'reranker',
+      'textgen',
+      'translation',
+      'guardrail'
+    ];
+
+    test('the opea profile alone renders dataprep and none of the legacy family', () => {
+      const ingestionOnly = runComposeConfig(['docker-compose.yaml'], ['opea'], { json: true });
+      expect(ingestionOnly.status).toBe(0);
+      const services = JSON.parse(ingestionOnly.stdout).services;
+      expect(services['dataprep-arango-service']).toBeDefined();
+      for (const name of LEGACY_FAMILY) {
+        expect({ service: name, inOpeaRender: services[name] !== undefined }).toEqual({
+          service: name,
+          inOpeaRender: false
+        });
+      }
+    });
+
+    test('the legacy-query profile renders exactly the retired family', () => {
+      expect(legacy.status).toBe(0);
+      const services = JSON.parse(legacy.stdout).services;
+      for (const name of LEGACY_FAMILY) {
+        expect({ service: name, inLegacyRender: services[name] !== undefined }).toEqual({
+          service: name,
+          inLegacyRender: true
+        });
+      }
+      expect(services['dataprep-arango-service']).toBeUndefined();
+    });
+
+    test('the retired family defaults to zero replicas (retired, not deleted)', () => {
+      // DEPLOY_LEGACY_QUERY defaults to 0: the rollback path is the explicit
+      // opt-in, on both surfaces (Swarm ignores profiles — the replica gate
+      // IS its activation). A silent default of 1 would keep booting chatqna
+      // on every deployment that never heard of the split.
+      const services = JSON.parse(legacy.stdout).services;
+      for (const name of [
+        'textgen',
+        'embedding',
+        'reranker',
+        'retriever-arango-service',
+        'chatqna-xeon-backend-server'
+      ]) {
+        expect({ service: name, replicas: services[name].deploy.replicas }).toEqual({
+          service: name,
+          replicas: 0
+        });
+      }
     });
   });
 
@@ -695,11 +768,15 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
       // the endpoint the Docker logging driver delivers every container's
       // stdout to. Activating rocm-models must not change that (the old
       // overlay once dropped it with a `ports: !override []`).
-      const withProfile = runComposeConfig(['docker-compose.yaml'], ['opea', 'gpu-models', 'rocm-models', 'okf'], {
-        json: true,
-        envFile: null,
-        env: { GPU_DEVICE_KFD: '', GPU_DEVICE_DRI: '', RENDER_GID: '', VIDEO_GID: '' }
-      });
+      const withProfile = runComposeConfig(
+        ['docker-compose.yaml'],
+        ['opea', 'gpu-models', 'rocm-models', 'okf', 'legacy-query'],
+        {
+          json: true,
+          envFile: null,
+          env: { GPU_DEVICE_KFD: '', GPU_DEVICE_DRI: '', RENDER_GID: '', VIDEO_GID: '' }
+        }
+      );
       const basePorts = JSON.parse(singleNvidia.stdout).services['otel-collector'].ports ?? null;
       const profiledPorts = JSON.parse(withProfile.stdout).services['otel-collector'].ports ?? null;
       expect({ service: 'otel-collector', ports: profiledPorts }).toEqual({

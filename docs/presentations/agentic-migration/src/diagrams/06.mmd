@@ -1,0 +1,23 @@
+flowchart LR
+ B["Application<br/>backend (BFF)"]:::channel -->|"POST /v1/runs · SSE"| O
+ subgraph CORE["agent-service core · no I/O"]
+  O["Orchestrator<br/>admission · budget · cancellation"]:::core
+  L["Decision loop<br/>taint · verification"]:::core
+  D["Tool dispatcher<br/>registry · authorized executor"]:::core
+ end
+ subgraph ADAPTERS["Adapters"]
+  A["ArangoDB<br/>retrieval in-process"]:::data
+  V["TEI + vLLM<br/>model · translation"]:::model
+  R["document-repository<br/>okf-server"]:::data
+  W["searxng · MCP<br/>web + services"]:::option
+ end
+ O --> L --> D
+ D --> A
+ D --> V
+ D --> R
+ D --> W
+ O -.->|"agent_activity · agent_pause ·<br/>agent_verdict seam stream"| B
+ class B,O step0
+ class L,D step1
+ class A,V step2
+ class R,W step3

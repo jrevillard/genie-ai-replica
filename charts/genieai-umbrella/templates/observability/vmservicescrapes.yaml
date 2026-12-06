@@ -6,6 +6,7 @@
 {{- $servicesDocumentRepository := $services.documentRepository | default dict -}}
 {{- $servicesRedisCache := $services.redisCache | default dict -}}
 {{- $opea := .Values.opea | default dict -}}
+{{- $legacyQuery := $opea.legacyQuery | default dict -}}
 {{- if $obsMetrics.enabled }}
 {{- /*
   VMServiceScrapes — one per Service the chart renders that exposes a
@@ -124,8 +125,28 @@ spec:
       interval: 30s
 {{ end }}
 {{ if $opea.enabled }}
-{{- /* All six OPEA orchestrators render together — the per-service
-templates are gated on the umbrella .Values.opea.enabled flag. */ -}}
+{{- /* The scrapes follow their workloads' own gates (#2359): dataprep
+renders on opea.enabled; the legacy-query family (chatqna, retriever,
+reranker, embedding, translation) renders on opea.legacyQuery.enabled —
+a scrape for a Deployment that does not render is dead config the
+operator cannot see. */ -}}
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMServiceScrape
+metadata:
+  name: dataprep
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "metrics") | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      genieai.io/component: dataprep
+  endpoints:
+    - port: http
+      interval: 30s
+{{- end }}
+{{ if $legacyQuery.enabled }}
 ---
 apiVersion: operator.victoriametrics.com/v1beta1
 kind: VMServiceScrape
@@ -153,21 +174,6 @@ spec:
   selector:
     matchLabels:
       genieai.io/component: retriever
-  endpoints:
-    - port: http
-      interval: 30s
----
-apiVersion: operator.victoriametrics.com/v1beta1
-kind: VMServiceScrape
-metadata:
-  name: dataprep
-  namespace: {{ .Values.namespace }}
-  labels:
-    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "metrics") | nindent 4 }}
-spec:
-  selector:
-    matchLabels:
-      genieai.io/component: dataprep
   endpoints:
     - port: http
       interval: 30s

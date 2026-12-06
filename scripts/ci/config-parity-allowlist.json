@@ -38,7 +38,9 @@
         "CORS_ALLOWED_ORIGINS": "same allowlist intent, expressed with the deployment's public origin (ingress.host) instead of Compose's localhost list",
         "CSP_CONNECT_SRC": "same policy intent, expressed with the deployment's public origin",
         "GPU_NODE_HOST": "the chart names the GPU node it was configured with; Compose leaves it empty unless the remote-GPU topology is used",
-        "OKF_ENABLED": "the flag follows the tier gate: the parity render switches the tier on (--set okf.enabled=true) so its rows get compared, while the Compose reference ships dark (OKF_ENABLED=0). A production deployment chooses the value on both surfaces; the gate compares them at opposite states by construction"
+        "OKF_ENABLED": "the flag follows the tier gate: the parity render switches the tier on (--set okf.enabled=true) so its rows get compared, while the Compose reference ships dark (OKF_ENABLED=0). A production deployment chooses the value on both surfaces; the gate compares them at opposite states by construction",
+        "AGENT_TRANSLATION_MAX_TOKENS": "the #2353 render guard refuses a tier-on render that leaves the knob unset, so the parity fixture sets it — a fixture-set budget differs from Compose's empty default by design: the budget is the deployment's own choice, sized from a measured long answer (docs/agent-budget-deadline-pairs.md). Same treatment as the eleven agent.run knobs #2348 filed.",
+        "AGENT_TRANSLATION_MAX_CALLS": "the #2353 render guard refuses a tier-on render that leaves the knob unset, so the parity fixture sets it — a fixture-set budget differs from Compose's empty default by design: the budget is the deployment's own choice. Same treatment as the eleven agent.run knobs #2348 filed."
       },
       "notRead": {
         "EMAIL_FROM": "read by no service in the repository — the Keycloak convergence job is the only consumer of the EMAIL_* names, and it takes the password from a Secret",

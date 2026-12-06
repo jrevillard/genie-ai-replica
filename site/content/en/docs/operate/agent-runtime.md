@@ -102,3 +102,57 @@ purpose.
 in the test tree (`requirements-test.txt`); the pydantic-ai runtime's
 dependency lives in its own lock (`requirements-pydantic.txt`). A bump of
 one never moves the other.
+
+## The retrieval knob surface — RAG→agentic parity
+
+The agent path reads the retrieval knobs the legacy (OPEA query-path)
+services read, under the SAME names with the SAME code defaults: the
+frozen knob surface of `capabilities/adapters/env_config.py` (the agent
+service) — with two recorded exceptions carried by their own ported
+module, `capabilities/adapters/query_instruction.py`
+(`TEI_EMBED_MODEL`, `EMBEDDING_QUERY_INSTRUCTIONS`). A deployment that
+tunes the legacy path tunes the agent path identically — one tuning
+moves both. The same-default claim is the chatqna query-path reading:
+for `RETRIEVER_ARANGO_SEARCH_START` the retriever microservice's own
+code default differs (`node`, `genie-ai-overlay/retriever/config.py`),
+while the agent freezes the chatqna value the record measured
+(`chunk`) and refuses the rest. The audit behind this section is
+issue #2360; the recorded contract the surface implements is the v02
+query-path record (`docs/baselines/v02-opea-query-path-contract.md`).
+
+Carried 1:1 (same name, same default):
+
+| Group | Knobs |
+|---|---|
+| Retrieval | `RETRIEVER_ARANGO_{SEARCH_MODE, SEARCH_START, DISTANCE_STRATEGY, USE_APPROX_SEARCH, K, SCORE_THRESHOLD, NUM_CENTROIDS, FILTER_STRATEGY}` and the six `RETRIEVER_HYBRID_*` (BM25 analyzer/candidates, dense/lexical weights, RRF k, enabled) |
+| Reranking | `RERANKING_STRATEGY`, `RERANKING_THRESHOLD`, `RERANKER_TOP_N`, `RERANKER_SCORE_CALIBRATION`, `RERANKER_SCORE_TEMPERATURE` |
+| Embedding | `TEI_EMBEDDING_ENDPOINT`, `TEI_EMBED_MODEL`, `EMBEDDING_QUERY_INSTRUCTIONS` (the ported instruction contract) |
+| Serving | `VLLM_API_KEY`, `OPENAI_API_KEY`, `ARANGO_*`, the `MODEL_{CONNECT,HUB_EMBED,RERANK}_TIMEOUT_SECONDS` trio, `OPEA_SSL_SKIP_VERIFY` |
+| Ingest + OKF | shared automatically — the same dataprep/okf-server services serve both paths, so their knobs (chunk sizes, labeling, contextual retrieval, the concept ceiling, the lane pairs) cannot drift |
+
+**The surface is frozen and validated.** The adapter accepts the
+RECORDED values only: `RETRIEVER_ARANGO_SEARCH_MODE=vector` and
+`RETRIEVER_ARANGO_SEARCH_START=chunk`; anything else refuses at adapter
+construction (the pod crash-loops, the client sees 503 — the same
+import-time contract the legacy retriever has). The record defines
+behavior for the recorded surface and for nothing else; a knob outside
+it is an unmeasured configuration on the governed path.
+
+**Two knobs are read and deliberately unused** (they stay read, faithful
+to the record, and the docstring names them): `RETRIEVER_ARANGO_DISTANCE_THRESHOLD`
+(read by nobody on the deployed stack) and `RETRIEVER_ARANGO_FETCH_K`
+(consulted only by the `mmr` search mode, which the deployed `vector`
+mode never selects).
+
+### The deliberate deltas
+
+| Legacy knob(s) | Agent-path status |
+|---|---|
+| `CHATQNA_SYSTEM_PROMPT` | Replaced by `AGENT_RUN_SYSTEM_PROMPT` — same two-tier override (env over built-in default), with the prompt version recorded per run |
+| `CHATQNA_ABSTENTION_INSTRUCTIONS` / `CHATQNA_ENFORCE_ABSTENTION` | Replaced by a mechanism, not a prompt: the governed tri-state verdict (`AGENT_VERDICT_POLICY`) with fail-closed insufficiency — prompt-only abstention was rejected as enforcement |
+| `LLM_SELF_CONFIDENCE_ENABLED`, `CONFIDENCE_RANK_DECAY` | Replaced by the grounding verdict + findings in metadata. The legacy synthetic confidence SCORE is not reproduced: the frontend renders the verdict, not a score |
+| `MULTI_TURN_{BLEND_*, MODE, CONDENSE_*, HISTORY_TURNS}` | N/A by design — the model receives bounded structured `turns` and writes its own standalone retrieval queries. The knobs remain available on the legacy path |
+| `RETRIEVER_ARANGO_{TRAVERSAL_ENABLED, TRAVERSAL_MAX_DEPTH, TRAVERSAL_MAX_RETURNED, TRAVERSAL_SCORE_THRESHOLD}`, `LAMBDA_MULT` (mmr) | **Frozen out — legacy-only** (the maintainer decision on #2360, 2026-12-06): graph traversal and MMR stay legacy-retriever capabilities, outside the agent path's recorded contract. Widening later is a contract addition to `env_config.py` + a record addendum, taken when evidence demands it |
+| `EMBEDDING_SERVER_*`, `*_SERVER_{HOST,PORT}` | N/A — microservice-addressing knobs; the agent calls TEI/vLLM/Arango directly |
+| `GUARDRAIL_SERVICE_*` | Replaced: taint detection on tool results; PII filtering at the tracing layer |
+| `TRANSLATION_SERVICE_*`, `STREAMING_TRANSLATION_ENABLED`, `VLLM_TRANSLATION_*` | Carried identical |

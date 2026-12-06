@@ -153,9 +153,10 @@ export default {
       type: Number,
       default: SIDEBAR_MAX_WIDTHS_FALLBACK
     },
-    // Whether the resize handle should render. Off below the
-    // breakpoint where the sidebar slides off-canvas — the handle
-    // would anchor to nothing visible.
+    // Whether the resize handle should render. The drawer mode below
+    // the breakpoint renders it on the closed peek, where it is the
+    // drawer's opener; the in-flow mode renders it on the open panel
+    // as the resize grip.
     showHandle: {
       type: Boolean,
       default: true

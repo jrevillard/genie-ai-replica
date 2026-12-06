@@ -128,9 +128,22 @@ def _mint_service_token() -> str:
 
 def _agent_service_bearer() -> str | None:
     """The service bearer for the seam, minted once and cached; None when
-    unconfigured or after a failed mint (loud once)."""
+    unconfigured or after a failed mint (loud once). A secret configured
+    without EVAL_KC_URL is the same honest None — the mint could only end
+    in a confusing opener error, so the warning names the missing var
+    instead."""
     global _mint_failure_warned
     if not os.getenv("EVAL_AGENT_CLIENT_SECRET", ""):
+        return None
+    if not os.getenv("EVAL_KC_URL", ""):
+        if not _mint_failure_warned:
+            _mint_failure_warned = True
+            print(
+                "[agent-service-auth] EVAL_AGENT_CLIENT_SECRET is set but EVAL_KC_URL is not — "
+                "no token endpoint to mint against; the config-C runs record the seam's "
+                "honest 401 rows (#2369)",
+                file=sys.stderr,
+            )
         return None
     now = time.time()
     cached = _SERVICE_BEARER["token"]
@@ -1156,6 +1169,15 @@ def c_payload_for_case(case: dict, deadline_ms: int) -> dict:
     }
 
 
+def _invalidate_service_bearer() -> None:
+    """Drop the cached service bearer — the seam's 401 path (a stale cached
+    token, e.g. a venue whose access-token lifespan is below the cache
+    TTL). The next case re-mints instead of recording self-inflicted 401
+    rows for the rest of the TTL window."""
+    _SERVICE_BEARER["token"] = None
+    _SERVICE_BEARER["ts"] = 0.0
+
+
 def _outcome_for_http(status: int, body: dict) -> str:
     """The typed refusal classification. A 503 is configuration_error ONLY
     when the body names one of the seam's own error codes — a bare 503 (a
@@ -1212,6 +1234,10 @@ def run_one_case_c(
             url, c_payload_for_case(case, deadline_ms), timeout_s
         )
         if stream.status >= 400:
+            if stream.status == 401:
+                # The cached bearer was rejected: drop it so the NEXT case
+                # re-mints (mirrors the config-A driver's 401 refresh).
+                _invalidate_service_bearer()
             body = stream.error_body or {}
             outcome = _outcome_for_http(stream.status, body)
             error_text = body.get("error") or f"the seam answered {stream.status}"

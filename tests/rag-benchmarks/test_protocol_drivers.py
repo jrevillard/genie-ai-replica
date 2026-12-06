@@ -2211,6 +2211,41 @@ def test_the_run_request_stays_unauthenticated_when_no_secret_is_configured(
     assert "authorization" not in headers
 
 
+def test_a_secret_without_a_token_url_warns_once_naming_the_url(monkeypatch, capsys):
+    """EVAL_AGENT_CLIENT_SECRET without EVAL_KC_URL: honest None, one
+    warning naming the missing var — never a confusing opener error."""
+    monkeypatch.setenv("EVAL_AGENT_CLIENT_SECRET", "svc-secret")
+    monkeypatch.delenv("EVAL_KC_URL", raising=False)
+
+    assert drivers._agent_service_bearer() is None
+    assert drivers._agent_service_bearer() is None
+    err = capsys.readouterr().err
+    assert "EVAL_KC_URL" in err
+    assert err.count("#2369") == 1
+
+
+def test_a_401_outcome_drops_the_cached_bearer(monkeypatch):
+    """A venue whose access-token lifespan sits below the cache TTL: the
+    seam's first 401 invalidates the cache and the next case re-mints —
+    the run never self-inflicts 401 rows for the rest of the window."""
+    monkeypatch.setenv("EVAL_KC_URL", "https://kc.example/auth")
+    monkeypatch.setenv("EVAL_AGENT_CLIENT_SECRET", "svc-secret")
+    calls = []
+    monkeypatch.setattr(drivers, "_mint_service_token", lambda: calls.append(1) or f"tok-{len(calls)}")
+
+    assert drivers._agent_service_bearer() == "tok-1"
+    row = drivers.run_one_case_c(
+        {"id": "x", "query": "q"},
+        base_url="u",
+        transport=FakeCTransport(FakeRunStream(status=401, error_body={"error": "unauthorized"})),
+    )
+    assert row["outcome"] == "http_error"
+    assert drivers._SERVICE_BEARER["token"] is None
+    # the next bearer mint is a SECOND mint, not the stale cache
+    assert drivers._agent_service_bearer() == "tok-2"
+    assert len(calls) == 2
+
+
 def test_a_failed_mint_records_no_header_and_warns_once(monkeypatch, capsys):
     """Mint failure: the run request goes out unauthenticated (the seam's
     401 rows record the honest outcome) and the warning names the env —

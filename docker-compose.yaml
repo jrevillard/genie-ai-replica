@@ -1102,7 +1102,6 @@ services:
       # go unauthenticated and doc-repo rejects them (loud one-time warning).
       - KC_OKF_SERVER_CLIENT_ID=${KC_OKF_SERVER_CLIENT_ID:-okf-server}
       - KC_OKF_SERVER_CLIENT_SECRET=${KC_OKF_SERVER_CLIENT_SECRET:-}
-      - KC_AGENT_CLIENT_SECRET=${KC_AGENT_CLIENT_SECRET:-}
       # Credentials for the OKF access-control GRANT/REVOKE facility
       # (Keycloak Admin API via the genie-proxy-client service account). Empty
       # secret = the facility answers 503 ACCESS_CONTROL_UNCONFIGURED; the

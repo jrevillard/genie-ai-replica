@@ -132,12 +132,16 @@ async def _fetch_jwks() -> list[dict[str, Any]]:
     global _jwks_keys, _jwks_fetched_at
 
     now = time.time()
-    if _jwks_keys and (now - _jwks_fetched_at) < _JWKS_CACHE_TTL_SECONDS:
+    # `is not None`, not truthiness: an EMPTY key document is a fetched
+    # fact (a realm mid-import can serve one) and must engage the TTL like
+    # any other — truthiness would re-fetch on every request and lose the
+    # stale-serving across an outage.
+    if _jwks_keys is not None and (now - _jwks_fetched_at) < _JWKS_CACHE_TTL_SECONDS:
         return _jwks_keys
 
     async with _jwks_lock():
         now = time.time()
-        if _jwks_keys and (now - _jwks_fetched_at) < _JWKS_CACHE_TTL_SECONDS:
+        if _jwks_keys is not None and (now - _jwks_fetched_at) < _JWKS_CACHE_TTL_SECONDS:
             return _jwks_keys
 
         try:
@@ -215,11 +219,12 @@ async def validate_service_token(token: str) -> dict[str, Any]:
 
 
 async def require_service_token(request: fastapi.Request) -> None:
-    """The ``/v1/runs`` FastAPI dependency (the ``fastapi.Request`` type is what
-    tells FastAPI to inject the request object, not a query parameter): refuse
-    unauthenticated callers
-    before the request body is validated (a route dependency raising here
-    short-circuits ahead of body parsing)."""
+    """The ``/v1/runs`` ingress check, called by app.RunsIngressAuth — the
+    pure ASGI middleware that owns the door (a route dependency cannot
+    hold it: FastAPI validates the request body BEFORE route dependencies
+    on this version, so a malformed body would answer 422 ahead of the
+    401 the contract requires). Raises ``ServiceUnauthorized`` /
+    ``IdentityProviderUnavailable``; the middleware renders the envelopes."""
     token = _bearer_from_headers(request.headers)
     await validate_service_token(token)
 

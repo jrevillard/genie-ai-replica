@@ -617,14 +617,16 @@ void main() {
   );
 
   testWidgets(
-    'a corrupted sources shape degrades the caption, never the bubble (review round 1)',
+    'an absent sources key takes the dedicated caption (review round 1)',
     (tester) async {
       final controller = await mountStreaming(tester);
 
-      // The type-checked sources read: a persisted record whose sources
-      // is a Map (a corrupted producer) takes the dedicated-caption
-      // predicate's "nothing served" arm — the truth table degrades the
-      // FIELD, the bubble never throws.
+      // The absent-key shape: a metadata without source_documents (the
+      // corrupted-record's Map shape is pinned by the RESTORE test below
+      // — the stream path always builds a List, so the absent key is the
+      // only nothing-served shape this path can carry). The dedicated
+      // caption renders; silence would leave a self-knowledge draft
+      // indistinguishable from a greeting.
       controller.add(
         _frames([
           {'type': 'chunk', 'content': 'Answer'},
@@ -1115,6 +1117,44 @@ void main() {
         find.text(
           'La vérification a porté sur la réponse dans la langue d’origine — la traduction n’a pas été vérifiée.',
         ),
+        findsNothing,
+      );
+    },
+  );
+
+  testWidgets(
+    'a corrupted restored record whose sources is a Map degrades the caption, never the bubble',
+    (tester) async {
+      mockChatbotConfigAsset(tester, config);
+      // The REAL corrupted shape the review named (round 1, F4): a
+      // persisted record whose `sources` is a Map, not a List. The
+      // restore copies metadata verbatim, so the tile meets the Map in
+      // its build method — the type-checked reads (truth table, sources
+      // bar, sidebar accumulation) must degrade the FIELD (the dedicated
+      // nothing-served caption, no bar) and never throw.
+      final mock = _RestoredVerdictMockClient(
+        tree,
+        messageMetadata: {
+          'sources': <String, dynamic>{'a': 1},
+          'confidence_score': null,
+          'grounding_status': 'unverified',
+          'is_grounded': false,
+        },
+      );
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      await pumpChatBot(tester, mock, chatKey: chatKey);
+      await chatKey.currentState!.loadConversation('conv-1');
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'No evidence-based answer was drafted — verification not applicable.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('answer-sources-bar')), findsNothing);
+      expect(
+        find.text('Response verification could not be completed.'),
         findsNothing,
       );
     },

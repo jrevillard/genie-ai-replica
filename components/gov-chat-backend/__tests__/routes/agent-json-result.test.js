@@ -230,6 +230,34 @@ function postQuery(extra = {}) {
 
 // ── the I/O matrix ──────────────────────────────────────────────────────────
 
+describe('POST /api/queries — the #2369 service identity on the agent leg', () => {
+  const agentToken = require('../../services/agent-service-token');
+
+  afterEach(() => {
+    delete process.env.KC_AGENT_CLIENT_SECRET;
+    agentToken._resetForTesting();
+  });
+
+  it('carries the SERVICE bearer on the Authorization header while the USER bearer stays in the body', async () => {
+    process.env.KC_AGENT_CLIENT_SECRET = 'test-agent-secret';
+    axios.post.mockImplementation((url) => {
+      if (url.includes('/protocol/openid-connect/token')) {
+        return Promise.resolve({ data: { access_token: 'agent-svc-tok', expires_in: 3600 } });
+      }
+      return Promise.resolve({ status: 200, headers: {}, data: answeredRunStream() });
+    });
+
+    const response = await postQuery();
+
+    expect(response.status).toBe(201);
+    const [runUrl, runBody, runOpts] = axios.post.mock.calls.find((c) => c[0].includes('/v1/runs'));
+    expect(runUrl).toBe('http://agent-service:8010/v1/runs');
+    expect(runOpts.headers.Authorization).toBe('Bearer agent-svc-tok');
+    expect(runBody.bearer).toBe(`Bearer ${validToken}`);
+    expect(runBody.bearer).not.toBe(runOpts.headers.Authorization);
+  });
+});
+
 describe('POST /api/queries — the agentic success contract', () => {
   it("answers 201 with the streaming path's field shapes and completes the doc through the ONE tail", async () => {
     axios.post.mockResolvedValue({ status: 200, headers: {}, data: answeredRunStream() });

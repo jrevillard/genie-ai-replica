@@ -3,6 +3,7 @@
 const axios = require('axios');
 const { logger } = require('../shared-lib');
 const { agentRunUrl } = require('./agent-routing');
+const { getServiceToken } = require('./agent-service-token');
 const { parseAgentSeamLine } = require('./agent-seam-parser');
 const {
   resolveUpstreamTimeoutMs,
@@ -227,11 +228,22 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   // ── the upstream call: admission (429), configuration (503) and validation
   // (422) surface as client JSON through the typed error — before any work —
   // so the doc stays unanswered (createQuery's tail never runs on a throw).
+  // The #2369 service identity: mint ONCE per run (cached in the minter;
+  // a mint failure propagates — the run fails naming the real cause,
+  // never silently unauthenticated).
+  const agentServiceToken = await getServiceToken();
   let response;
   try {
     response = await axios.post(agentRunUrl(), runBody, {
       headers: {
-        'Content-Type': 'application/json'
+        'Content-Type': 'application/json',
+        // The #2369 service identity on the agent leg: the BFF's OWN
+        // client_credentials bearer (the dedicated backend-agent-client) —
+        // the run's INGRESS authentication. The USER's bearer stays in the
+        // run body (tool-adapter egress); the two are different tokens on
+        // purpose. Unconfigured minter → no header, and the agent service
+        // refuses the run with its own 401 (fail-closed downstream).
+        ...(agentServiceToken ? { Authorization: `Bearer ${agentServiceToken}` } : {})
       },
       responseType: 'stream',
       timeout: effectiveTimeoutMs,

@@ -1946,6 +1946,67 @@ describe('proxyAgentRun — posture failures (401 propagates, others fail closed
 // metadata) each leave versions + their honest state; the persisted block
 // carries ids/fingerprints only.
 
+describe('proxyAgentRun — the #2369 service identity on the agent leg', () => {
+  const agentToken = require('../../services/agent-service-token');
+
+  afterEach(() => {
+    delete process.env.KC_AGENT_CLIENT_SECRET;
+    agentToken._resetForTesting();
+  });
+
+  it('carries the SERVICE bearer on the Authorization header while the USER bearer stays in the body', async () => {
+    process.env.KC_AGENT_CLIENT_SECRET = 'test-agent-secret';
+    axios.post.mockImplementation((url) => {
+      if (url.includes('/protocol/openid-connect/token')) {
+        return Promise.resolve({ data: { access_token: 'agent-svc-tok', expires_in: 3600 } });
+      }
+      return Promise.resolve({
+        status: 200,
+        headers: {},
+        data: seamStream([
+          envelope('text_message_content', { text: 'ok' }, { seq: 0 }),
+          envelope('run_finished', { outcome: 'answered' }, { seq: 1 }),
+          { usage_record: USAGE_RECORD }
+        ])
+      });
+    });
+
+    const res = fakeRes();
+    await directRun(res);
+    await flush();
+
+    // call 0 = the mint, call 1 = the run
+    const [runUrl, runBody, runOpts] = axios.post.mock.calls.find((c) => c[0].includes('/v1/runs'));
+    expect(runUrl).toContain('/v1/runs');
+    expect(runOpts.headers.Authorization).toBe('Bearer agent-svc-tok');
+    // the run body's bearer is the USER token (tool-adapter egress), never the service token
+    expect(runBody.bearer).toBe('Bearer tok');
+    expect(runBody.bearer).not.toBe(runOpts.headers.Authorization);
+    expect(res.writableEnded).toBe(true);
+  });
+
+  it('unconfigured: NO Authorization header, the run POST is the only axios call', async () => {
+    delete process.env.KC_AGENT_CLIENT_SECRET;
+    axios.post.mockResolvedValue({
+      status: 200,
+      headers: {},
+      data: seamStream([
+        envelope('text_message_content', { text: 'ok' }, { seq: 0 }),
+        envelope('run_finished', { outcome: 'answered' }, { seq: 1 }),
+        { usage_record: USAGE_RECORD }
+      ])
+    });
+
+    const res = fakeRes();
+    await directRun(res);
+    await flush();
+
+    expect(axios.post).toHaveBeenCalledTimes(1);
+    const runOpts = axios.post.mock.calls[0][2];
+    expect(runOpts.headers.Authorization).toBeUndefined();
+  });
+});
+
 describe('proxyAgentRun — story 2.11, the run-start handshake and the honest outcomes', () => {
   const postureContext = () => ({
     user_id: 'user-123',

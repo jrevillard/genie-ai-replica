@@ -141,4 +141,9 @@ function _resetForTesting() {
   _warnedUnconfigured = false;
 }
 
-module.exports = { getServiceToken, isConfigured: () => Boolean(CLIENT_SECRET()), tokenEndpoint: () => tokenEndpointCandidates()[0], _resetForTesting };
+module.exports = {
+  getServiceToken,
+  isConfigured: () => Boolean(CLIENT_SECRET()),
+  tokenEndpoint: () => tokenEndpointCandidates()[0],
+  _resetForTesting
+};

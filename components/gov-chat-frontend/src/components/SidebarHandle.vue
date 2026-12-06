@@ -347,12 +347,26 @@ export default {
      overlay covers the whole panel box, and the strip is the control
      that both opened the drawer and must close it — it has to win the
      click over the overlay. The sheet (1001) sits between the two. */
-  z-index: 1002;
   background: color-mix(in oklch, var(--surface) 60%, transparent);
   cursor: col-resize;
   touch-action: none;
   outline: none;
   transition: background-color 0.15s ease;
+}
+
+/* The above-the-overlay stacking is a DRAWER-MODE concern only: below
+   the in-flow breakpoint the panel carries a transform (a stacking
+   context) that traps the strip's z-index, but at or above the
+   breakpoint the right panel's root is static and an unconditional
+   value would escape to the page's root context — painting the 24px
+   strip over z-index-1000 surfaces (combobox dropdowns, chart
+   tooltips) that end inside the panel's last 24px. Scoped, the strip
+   wins its click where the overlay exists and stays context-bound
+   everywhere else. */
+@media screen and (max-width: 1399px) {
+  .sidebar-handle {
+    z-index: 1002;
+  }
 }
 
 .sidebar-handle:hover,

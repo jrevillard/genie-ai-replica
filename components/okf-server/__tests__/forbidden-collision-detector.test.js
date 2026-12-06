@@ -7,7 +7,12 @@
 // token-boundary law ("art" is not in "start"); plural lemmas; stopword
 // safety; the reword/flag proposals.
 
-const { tokenize, lemmatize, detectForbiddenCollisions } = require('../services/forbidden-collision-detector');
+const {
+  tokenize,
+  lemmatize,
+  claimedNegative,
+  detectForbiddenCollisions
+} = require('../services/forbidden-collision-detector');
 
 describe('tokenize + lemmatize (#2334 — the token law)', () => {
   it('splits on non-alphanumerics, lowercases, drops stopwords', () => {
@@ -241,5 +246,17 @@ describe('#2334 fix round (code-review high) — accents, stopwords, positive-on
     const cards = detectForbiddenCollisions(rows, ["'art'"]);
     expect(cards).toHaveLength(1);
     expect(cards[0].proposal).toMatchObject({ kind: 'reword', suggestion: 'artwork' });
+  });
+});
+
+describe('#2338 WI-7 — the claimedNegative family predicate', () => {
+  it('a claimed negative is any non-positive kind the gate claimed; error/null rows are not', () => {
+    expect(claimedNegative({ kind: 'negative', cls: 'confusable', head_claimed: true })).toBe(true);
+    expect(claimedNegative({ kind: 'negative', head_claimed: false })).toBe(false);
+    expect(claimedNegative({ kind: 'negative', head_claimed: null })).toBe(false);
+    expect(claimedNegative({ kind: 'positive', head_claimed: true })).toBe(false);
+    expect(claimedNegative({ kind: null, head_claimed: true })).toBe(false);
+    expect(claimedNegative({})).toBe(false);
+    expect(claimedNegative(null)).toBe(false);
   });
 });

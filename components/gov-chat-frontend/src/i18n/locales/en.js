@@ -2321,6 +2321,31 @@ export default {
         positiveFailuresTitle: 'Why positives stopped passing',
         classification:
           'Lost positives: {steal} stolen by a rival, {veto} vetoed by own tags, {margin} margin-killed, {nowin} unclaimed.',
+        classes: {
+          rivalLexicalEcho: '{n} question(s) a neighbouring repository wins because its words look alike',
+          rivalLexicalEchoAction:
+            'Teach the winning rival to step aside — add distinguishing tags to its forbidden list.',
+          outOfFamilyAdvertising:
+            '{n} question(s) this repository claimed although they sit outside what it should answer',
+          outOfFamilyAdvertisingAction:
+            'Remove or reword the over-broad tags that make this repository claim what it should not.',
+          victimForbiddenSelfSabotage: '{n} of the repository’s own questions blocked by its own forbidden tags',
+          victimForbiddenSelfSabotageAction: 'Reword the colliding forbidden tag — the evidence above names it.',
+          aspirationalFrontmatter: '{n} question(s) about a subject no repository in the evaluated scope covers',
+          aspirationalFrontmatterAction:
+            'Fix the declared topics or split the corpus — these questions moved to the suite’s boundary set.',
+          carrierAccessLeak: '{n} question(s) answered although they belong outside the evaluated scope',
+          carrierAccessLeakAction:
+            'Fix access — grant or scope the evaluated set in the Access panel. No tag tuning applies here.',
+          marginNoise: '{n} question(s) lost by a hair — no systematic cause',
+          marginNoiseAction: 'If these cluster around one subject, consider splitting the repository’s scope.',
+          evidenceStolen: 'won by {name}',
+          evidenceMargin: 'margin {m}',
+          evidenceBelongsTo: 'belongs to {repo}',
+          evidenceVeto: 'blocked by the tag "{tag}"',
+          evidenceCosine: 'tag closeness {c}',
+          evidenceOutOfScope: 'outside the evaluated scope'
+        },
         pairAdviceTitle: 'Stolen positives — ranked by recoverable failures',
         impactRecovers: 'recovers {n}',
         impactSilences: 'silences {m}',

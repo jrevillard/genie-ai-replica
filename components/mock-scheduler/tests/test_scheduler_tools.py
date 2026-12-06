@@ -336,3 +336,98 @@ def test_rebooking_a_freed_slot_keeps_the_cancelled_record_readable(fresh_state)
         "patient_name": "Alice",
         "status": "cancelled",
     }
+
+
+# --- the ops door: POST /reset ----------------------------------------------
+
+
+def test_reset_handler_is_a_true_reset(fresh_state):
+    """The transport-admin reset (POST /reset's handler) resets the WHOLE
+    process state through the same seed_slots() the startup uses: a booking
+    made before the reset leaves neither a hidden slot nor a remembered
+    key, and the summary it returns is COMPUTED from the reseeded state —
+    a handler that answered a constant would lie to the caller that
+    asserts the reset landed."""
+    scheduler.book_slot(_ctx({"idempotency_key": "k1"}), "s1", "Alice")
+    response = asyncio.run(scheduler.reset_calendar(None))
+    assert json.loads(response.body) == {"date": "2026-12-01", "slots": 6}
+    assert [s["id"] for s in scheduler.list_slots("2026-12-01")["slots"]] == [
+        "s1",
+        "s2",
+        "s3",
+        "s4",
+        "s5",
+        "s6",
+    ]
+    # the ledger AND the dedupe map are gone: the same key books fresh
+    again = scheduler.book_slot(_ctx({"idempotency_key": "k1"}), "s1", "Bob")
+    assert again == {
+        "status": "booked",
+        "appointment_id": "apt-s1",
+        "slot_id": "s1",
+        "patient_name": "Bob",
+    }
+
+
+def test_wire_reset_endpoint(wire_server):
+    """The route is really mounted on the same ASGI app the MCP endpoint
+    serves: POST /reset answers 200 with the seeded summary, a GET is
+    refused (405 — the door is POST-only), and a booking made before the
+    reset is gone after it (the whole process state, across the wire)."""
+    import urllib.error
+    import urllib.request
+
+    base = wire_server.rsplit("/mcp", 1)[0]
+
+    async def _book_first_slot():
+        from mcp import ClientSession
+        from mcp.client.streamable_http import streamable_http_client
+
+        async with streamable_http_client(wire_server) as (read, write), ClientSession(read, write) as session:
+            await session.initialize()
+            first = _payload(
+                await session.call_tool(
+                    "book_slot",
+                    {"slot_id": "s1", "patient_name": "Alice"},
+                    meta={"idempotency_key": "k1"},
+                )
+            )
+            assert first["status"] == "booked"
+
+    asyncio.run(_book_first_slot())
+
+    req = urllib.request.Request(f"{base}/reset", data=b"", method="POST")
+    with urllib.request.urlopen(req, timeout=10) as res:
+        assert res.status == 200
+        assert json.loads(res.read()) == {"date": "2026-12-01", "slots": 6}
+
+    try:
+        urllib.request.urlopen(urllib.request.Request(f"{base}/reset", method="GET"), timeout=10)
+        raise AssertionError("GET /reset answered — the door must be POST-only")
+    except urllib.error.HTTPError as e:
+        assert e.code == 405
+
+    async def _verify_reset():
+        from mcp import ClientSession
+        from mcp.client.streamable_http import streamable_http_client
+
+        async with streamable_http_client(wire_server) as (read, write), ClientSession(read, write) as session:
+            await session.initialize()
+            slots = _payload(await session.call_tool("list_slots", {"date": "2026-12-01"}))
+            assert [s["id"] for s in slots["slots"]] == ["s1", "s2", "s3", "s4", "s5", "s6"]
+            # the dedupe map died with the reset: the SAME key books fresh
+            again = _payload(
+                await session.call_tool(
+                    "book_slot",
+                    {"slot_id": "s1", "patient_name": "Bob"},
+                    meta={"idempotency_key": "k1"},
+                )
+            )
+            assert again == {
+                "status": "booked",
+                "appointment_id": "apt-s1",
+                "slot_id": "s1",
+                "patient_name": "Bob",
+            }
+
+    asyncio.run(_verify_reset())

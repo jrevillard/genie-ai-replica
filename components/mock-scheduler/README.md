@@ -36,6 +36,48 @@ boundary: `{status: "error", error: {code, message}}`. Codes:
 Appointment ids derive from the slot (`apt-<slot_id>`): one live booking
 per slot, so the id is unique.
 
+## The reset door (POST /reset)
+
+A plain HTTP endpoint on the same server as `/mcp` — a **transport-admin
+surface, never an MCP tool**: the tool catalog stays the only model door,
+so the mock's calendar cannot be wiped by anything the model can call.
+
+- **Route**: `POST /reset`, empty body. A GET is refused (405).
+- **What it does**: calls the same `seed_slots()` the startup uses — the
+  whole process state resets (slots, write ledger, idempotency map; the
+  #2357 semantics).
+- **What it answers**: `{"date": "2026-12-01", "slots": 6}` — the seeded
+  summary of the pinned day, COMPUTED from the state the reset re-seeded,
+  so a caller can assert the reset landed.
+- **Authentication**: none, by design. It is an ops door for the
+  deployment's own network, which is exactly why it must **never be
+  routed at the edge** (no Ingress, no HTTPRoute, no compose host port).
+
+```bash
+curl -X POST http://localhost:8090/reset
+# {"date":"2026-12-01","slots":6}
+```
+
+Reachability: compose serves it in-network at
+`http://mock-scheduler:8090/reset` (the service publishes no host port).
+On a Kubernetes venue the chart ships no mock-scheduler — the port-forward
+targets whatever Service the operator deployed the mock with (the
+acceptance campaign's venue carries it as a manual `mock-scheduler` Service
+in the app namespace, outside the HelmRelease):
+`kubectl port-forward -n <namespace> svc/<that-service> <local-port>:<service-port>`
+then POST to `http://127.0.0.1:<local-port>/reset`. The agent pause
+round-trip spec (`tests/e2e/chatbot/agent-pause-roundtrip.spec.js`)
+consumes the door in its own `beforeAll` through the
+`E2E_MOCK_SCHEDULER_URL` env var, so consecutive suite runs start from
+the known calendar without a restart.
+
+The reset is an out-of-band ops action, NOT synchronized with the tool
+handlers: it belongs before traffic (at startup, or the spec's
+`beforeAll` before the first turn). A write landing mid-reset — a
+completed write whose key the reset then clears lets a retry re-attempt —
+is outside the mock's stated usage, and the idempotency pin holds only
+outside that window.
+
 ## The `_meta` idempotency contract
 
 Every write tool requires an idempotency key riding the request's MCP
@@ -74,10 +116,10 @@ Everything is lost on restart. There is no persistence, no eviction, no
 clock: the seeded calendar is fixed two days (`2026-12-01` with six slots
 `s1`–`s6`, `2026-12-02` with `s7`–`s8`) and is reset by `seed_slots()` —
 on startup and by the test fixture between tests. The wide day one is
-deliberate: a venue's calendar lives until the pod restarts, and a
-consumer that books "the first open slot" takes one slot per run — six
-keeps consecutive suite runs order-independent before the restart that
-resets them.
+deliberate: a venue's calendar lives until a reset — the POST /reset door
+(above) or a pod restart — and a consumer that books "the first open
+slot" takes one slot per run — six keeps consecutive suite runs
+order-independent no matter which of the two resets them.
 
 ## Tests
 

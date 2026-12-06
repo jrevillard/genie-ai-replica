@@ -551,6 +551,7 @@ data:
       proxyClient: change-me-proxy-client
       dataprep: change-me-dataprep-client
       grafana: change-me-grafana-client
+      agentClient: change-me-agent-client
     # Fail the render when any clientSecrets value is still a change-me
     # placeholder. Default is TRUE so a default install with
     # `change-me-*` client secrets now FAILS the render; opt back to
@@ -639,10 +640,11 @@ data:
       # files/genie-realm.yaml whose value is a secret. The chart wires
       # `valueFrom.secretKeyRef`; it never renders the value.
       #
-      # The five the realm actually needs — worked mapping:
+      # The six the realm actually needs — worked mapping:
       #   clientSecrets.proxyClient -> KC_PROXY_CLIENT_SECRET
       #   clientSecrets.dataprep    -> KC_DATAPREP_CLIENT_SECRET
       #   clientSecrets.grafana     -> KC_GRAFANA_CLIENT_SECRET
+      #   clientSecrets.agentClient -> KC_AGENT_CLIENT_SECRET
       #   (admin)                   -> GENIE_ADMIN_PASSWORD
       #   (mail)                    -> EMAIL_PASSWORD
       envSecrets: []

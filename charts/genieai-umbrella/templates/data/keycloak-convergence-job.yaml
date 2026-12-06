@@ -37,7 +37,7 @@ sets it is the same overlay that names the Secrets.
 */ -}}
 {{- if $keycloak.failOnPlaceholderSecrets -}}
 {{- $cs := $keycloak.clientSecrets | default dict -}}
-{{- range $k := list "proxyClient" "dataprep" "grafana" -}}
+{{- range $k := list "proxyClient" "dataprep" "grafana" "agentClient" -}}
 {{- $v := dig $k "" $cs -}}
 {{- if or (not $v) (eq $v "") (hasPrefix "change-me" $v) -}}
 {{- fail (printf "data.keycloak.clientSecrets.%s is empty or a placeholder (change-me-*). This value is NOT what reaches Keycloak: the realm\u0027s client secrets come from the operator-provided Secrets the convergence Job exports (data.keycloak.convergence.envSecrets), and the guard below checks that every one of them is wired. This value is the chart\u0027s formal ticket that the deployment was configured for the realm at all — it must not be left at the chart default. Set it to any non-default string, and put the real secret in the Secret the matching envSecrets row names. Set data.keycloak.failOnPlaceholderSecrets=false only where the placeholder is acceptable" $k) -}}
@@ -69,6 +69,7 @@ being set would fail this assertion on every default render.
 {{- $known := list
       "KEYCLOAK_URL" "KEYCLOAK_USER" "KEYCLOAK_PASSWORD"
       "KC_OKF_SERVER_CLIENT_SECRET"
+      "KC_AGENT_CLIENT_SECRET"
       "KC_REALM" "KC_CLIENT_ID" "KC_PUBLIC_ORIGIN"
       "KC_MOBILE_CLIENT_ID" "KC_MOBILE_REDIRECT_SCHEME" "KC_GRAFANA_CLIENT_ID"
       "GENIE_ADMIN_USERNAME" "GENIE_ADMIN_EMAIL"
@@ -224,6 +225,20 @@ spec:
                 secretKeyRef:
                   name: okf-server-client-secret
                   key: KC_OKF_SERVER_CLIENT_SECRET
+                  optional: true
+            # The agent-leg client's secret (#2369) — the realm body
+            # carries it as $(env:KC_AGENT_CLIENT_SECRET). The same
+            # `optional` semantics as the okf-server row above: it spares
+            # the pod a CreateContainerConfigError, it does NOT spare the
+            # import — a deployment whose Secret is missing converges the
+            # realm with the variable UNDEFINED and the import dies on the
+            # unresolved placeholder. A required part of the deployment's
+            # sealed-secret set, whatever the agent tier's enabled state.
+            - name: KC_AGENT_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: kc-agent-client-secret
+                  key: KC_AGENT_CLIENT_SECRET
                   optional: true
             # The okf-server client's secret — the realm body carries it
             # as $(env:KC_OKF_SERVER_CLIENT_SECRET). The `optional` flag

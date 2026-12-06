@@ -219,6 +219,12 @@ the backend's translation endpoint is what declares one. */ -}}
 {{- end }}
 {{- $urls = concat $urls $translationEnv -}}
 {{- $secretEnv := list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "ARANGO_PASSWORD" "secret" "arango-root-secret" "key" "password" "optional" true) | fromJson) -}}
+{{- /* The #2369 agent-leg credential: the BFF's client_credentials
+  identity on POST /v1/runs. OPTIONAL row — the agent tier can be off —
+  but with the tier on and the Secret absent the BFF sends no header and
+  the agent service refuses every run 401 (fail-closed downstream; the
+  loud warning names KC_AGENT_CLIENT_SECRET). */ -}}
+{{- $secretEnv = concat $secretEnv (list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "KC_AGENT_CLIENT_SECRET" "secret" "kc-agent-client-secret" "key" "KC_AGENT_CLIENT_SECRET" "optional" true) | fromJson)) -}}
 {{- $secretEnv = concat $secretEnv $translationSecrets -}}
 {{- $existing := index $backendVals.services.backend "env" | default dict -}}
 {{- $existingRows := include "genieai-umbrella.envMapRows" $existing | fromJsonArray -}}

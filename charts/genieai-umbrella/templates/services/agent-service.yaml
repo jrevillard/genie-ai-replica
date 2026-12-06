@@ -232,6 +232,22 @@
     (dict "name" "OPEA_SSL_SKIP_VERIFY" "value" (include "genieai-umbrella.opeaSslSkipVerify" .))
     (dict "name" "STREAMING_TRANSLATION_ENABLED" "value" (include "genieai-umbrella.strictBoolEnvValue" (dict "value" $agentStreaming "default" true "path" "services.backend.translation.streamingEnabled")))
 -}}
+{{- /* The #2369 ingress authentication (ADR agentic-015): the run
+  surface refuses every caller that cannot present the BFF's service
+  bearer (a client_credentials mint of the dedicated
+  backend-agent-client). The validator fetches the realm JWKS from the
+  container-reachable INTERNAL Keycloak and accepts the deployment's
+  issuer SET (#1636) — the internal host (where the BFF's chart-shaped
+  mints come from), the ingress host, and the operator's public alias
+  when one is set. No secret on this side: the realm's public keys
+  suffice. */ -}}
+{{- $keycloakEnv := list
+    (dict "name" "KEYCLOAK_URL" "value" (include "genieai-umbrella.keycloakInternalURL" .))
+    (dict "name" "KEYCLOAK_INTERNAL_URL" "value" (include "genieai-umbrella.keycloakInternalURL" .))
+    (dict "name" "KEYCLOAK_PUBLIC_URL" "value" (index ($data.keycloak | default dict) "publicUrl" | default "" | toString))
+    (dict "name" "KC_REALM" "value" (($data.keycloak | default dict).realm | default "genie" | toString))
+    (dict "name" "KC_AGENT_CLIENT_ID" "value" "backend-agent-client")
+-}}
 {{- /* The run-budget knobs — REQUIRED by the run surface and read
   fail-closed: a run request against a deployment that has not set one is
   answered 503 naming every missing knob (no numeric default exists in
@@ -353,7 +369,7 @@
     "securityContext" ($agentServer.securityContext | default dict)
     "volumes" (list (dict "name" "tool-catalog" "configMap" (dict "name" "agent-tool-catalog")))
     "volumeMounts" (list (dict "name" "tool-catalog" "mountPath" "/app/config" "readOnly" true))
-    "env" (include "genieai-umbrella.envRowsDedupe" (concat $addressEnv $budgetEnv $tuningEnv $secretEnv $existingRows | toJson) | fromJsonArray)
+    "env" (include "genieai-umbrella.envRowsDedupe" (concat $keycloakEnv $addressEnv $budgetEnv $tuningEnv $secretEnv $existingRows | toJson) | fromJsonArray)
     "probes" (dict
       "readiness" (dict "httpGet" (dict "path" "/ready" "port" $port) "initialDelaySeconds" 10 "periodSeconds" 30 "timeoutSeconds" 10 "failureThreshold" 3)
       "liveness" (dict "httpGet" (dict "path" "/ready" "port" $port) "initialDelaySeconds" 30 "periodSeconds" 30 "timeoutSeconds" 10 "failureThreshold" 3)

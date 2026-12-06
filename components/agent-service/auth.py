@@ -86,12 +86,18 @@ def _expected_issuers() -> list[str]:
     """The issuer SET this deployment accepts (#1636): the realm runs
     without a pinned frontendUrl, so the MINT HOST lands in ``iss`` — the
     public and internal hosts of the same deployment both accepted, a
-    foreign issuer never."""
-    public = f"{_keycloak_public_url()}/realms/{_realm()}"
+    foreign issuer never. KEYCLOAK_PUBLIC_URL (the chart's browser-facing
+    alias, distinct from KEYCLOAK_URL) widens the set with its own host:
+    a chart deployment can pin the minter's KEYCLOAK_URL to the internal
+    host while the alias rides beside it — the alias's issuer must be
+    accepted on that shape too."""
+    base = f"{_keycloak_public_url()}/realms/{_realm()}"
     internal = f"{_keycloak_internal_url()}/realms/{_realm()}"
-    if internal == public:
-        return [public]
-    return [public, internal]
+    issuers = {base, internal}
+    alias = (os.getenv("KEYCLOAK_PUBLIC_URL") or "").rstrip("/")
+    if alias:
+        issuers.add(f"{alias}/realms/{_realm()}")
+    return sorted(issuers)
 
 
 def _jwks_uri() -> str:

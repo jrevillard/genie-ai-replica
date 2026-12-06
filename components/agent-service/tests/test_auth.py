@@ -77,6 +77,19 @@ def test_foreign_issuer_is_refused(service_auth):
         _validate(service_auth.mint(foreign))
 
 
+def test_public_url_widens_the_issuer_set(service_auth, monkeypatch):
+    """A chart deployment can pin the minter's KEYCLOAK_URL to the internal
+    host while carrying the PUBLIC alias beside it — the issuer set accepts
+    both hosts of the SAME deployment and nothing else."""
+    monkeypatch.setenv("KEYCLOAK_PUBLIC_URL", "https://genie.example/auth")
+    public = _claims(service_auth, iss="https://genie.example/auth/realms/genie")
+    payload = _validate(service_auth.mint(public))
+    assert payload["azp"] == service_auth.client_id()
+    foreign = _claims(service_auth, iss="https://other.example/auth/realms/genie")
+    with pytest.raises(auth.ServiceUnauthorized):
+        _validate(service_auth.mint(foreign))
+
+
 def test_internal_issuer_is_accepted(service_auth):
     """#1636: the mint host stamps iss — a token minted through the
     deployment's internal host carries the internal issuer and must be

@@ -6674,15 +6674,33 @@ describe('W9 browse affordance (answer cards)', () => {
     it('an operation the catalogue does not curate names itself — the identifier humanized into the translated frame', async () => {
       const wrapper = mountStreaming({ t: tCatalogue });
       // The web tool: real case that shipped as the generic "step completed".
-      await frame(wrapper, 'started', 'web_search');
-      let line = wrapper.find('[data-testid="agent-activity-line"]');
-      expect(line.text()).toContain(enAgent.namedRunning.replace('{operation}', 'Web search'));
-      // The completed state names the SAME operation in the SAME frame style.
-      await frame(wrapper, 'completed', 'web_search');
-      line = wrapper.find('[data-testid="agent-activity-line"]');
-      expect(line.text()).toContain(enAgent.namedCompleted.replace('{operation}', 'Web search'));
-      // The handle keeps the RAW identifier — the humanized copy is display-only.
-      expect(wrapper.find('[data-testid="agent-activity-op-web_search"]').exists()).toBe(true);
+      // All THREE lifecycle states take the named frame — a named key that
+      // points at its sibling (running/completed/failed swapped) goes red.
+      const states = [
+        ['started', 'namedRunning'],
+        ['completed', 'namedCompleted'],
+        ['failed', 'namedFailed']
+      ];
+      for (const [status, key] of states) {
+        await frame(wrapper, status, 'web_search');
+        const line = wrapper.find('[data-testid="agent-activity-line"]');
+        expect(line.text()).toContain(enAgent[key].replace('{operation}', 'Web search'));
+        // The handle keeps the RAW identifier — the humanized copy is display-only.
+        expect(wrapper.find('[data-testid="agent-activity-op-web_search"]').exists()).toBe(true);
+      }
+      wrapper.unmount();
+    });
+
+    it('the humanizer keeps the promised shapes: dash-separated and camelCase identifiers', async () => {
+      const wrapper = mountStreaming({ t: tCatalogue });
+      await frame(wrapper, 'started', 'web-search');
+      expect(wrapper.find('[data-testid="agent-activity-line"]').text()).toContain(
+        enAgent.namedRunning.replace('{operation}', 'Web search')
+      );
+      await frame(wrapper, 'started', 'httpFetch');
+      expect(wrapper.find('[data-testid="agent-activity-line"]').text()).toContain(
+        enAgent.namedRunning.replace('{operation}', 'HttpFetch')
+      );
       wrapper.unmount();
     });
 

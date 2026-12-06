@@ -320,6 +320,14 @@ def t(key, value):
     return value
 
 
+def runtime_keys():
+    """The chrome keys the RUNTIME reads (deck.js's slots[...]), which the
+    build's own render path never touches — the completeness gate covers
+    them here, at the build, or the first blocked-speaker-view alert says
+    undefined instead of the message."""
+    return sorted(set(findall(r'slots(?:\[[a-z]+\])?\["([a-zA-Z0-9._]+)"\]', (WORK / "deck.js").read_text(encoding="utf-8"))))
+
+
 def T(key):
     """Record an interface translation and return it."""
     if key not in CHROME[ACTIVE]:
@@ -793,6 +801,12 @@ def collect(variant):
 def build(variant):
     """Render the deck once per language and merge them into one file."""
     global ACTIVE
+    # The page itself is written in the first language; its interface must
+    # carry every key the runtime reads, before anything renders.
+    ACTIVE = CODES[0]
+    missing = [key for key in runtime_keys() if key not in CHROME[ACTIVE]]
+    if missing:
+        raise SystemExit(f"i18n/{ACTIVE}.json is missing key(s) deck.js reads: {', '.join(missing)}")
     content = collect(variant)
     # The page itself is written in the first language.
     ACTIVE = CODES[0]

@@ -85,6 +85,30 @@ cd tests/config-validator && npm test                     # Environment variable
 cd mobile/genie_ai_mobile && flutter test                 # Flutter unit tests
 ```
 
+## The root `tests/` inventory
+
+Every entry at the repository-root `tests/` tree — what it is and what runs
+it. Component suites (backend, frontend, doc-repo, agent-service,
+mock-scheduler, mobile) live in their component directories; this table is
+the map of the SHARED tree. When you add a directory here, add its row —
+an unwired, undocumented directory is how the drift starts.
+
+| Entry | What it is | Run by |
+|---|---|---|
+| `ansible-non-root/` | render+tokenize gate for the ansible probe/heal commands | CI `docs:validate` |
+| `ci-provisioning/` | CI provisioning harness (venue fixtures for pipelines) | CI `config:provisioning-harness` |
+| `compose-non-root/` | the #1227 no-root RUNTIME gate (`check-runtime.sh`) — rules 1–3 against a converged stack | manual (`bash tests/compose-non-root/check-runtime.sh <project>`); CI runs it once via `.e2e_integration_base`; static half in config-validator |
+| `config/ssl/` | `genie_ssl_patch` unit tests | CI `test:sitecustomize` |
+| `config-validator/` | env coverage, e2e executed-set pin, tree gates (venue-origin, handle-locators, stray-copy) | CI `config:validate` |
+| `dependencies/` | licence-detector tests (`scripts/dependencies/` script) | CI `test:dependencies-scripts` |
+| `e2e/` | Playwright suite — NO CI resources (operator decision 2026-11-10) | local `tests/e2e/run/run-local-e2e.sh` |
+| `legacy/` | archived manual harnesses (2026-03 RAG parameter-grid sweep) — renamed off `*_test.py` so a bare pytest never collects them | nothing; revive manually if the grid sweep is needed |
+| `log-assertions/` | polyglot (js+py) log-assertion helpers from the admin-logs VL work — no runner wired | manual library |
+| `metrics-overhead/` | k6 metrics-overhead probe | manual / venue-only |
+| `otel-collector/` | PII-redactor smoke (`run-pii-smoke.sh`), redactor self-test, VL fixture producer | manual — no CI job covers it |
+| `rag-benchmarks/` | RAG accuracy/performance benchmarks + `eval/` suite + baseline capture | CI `test:rag-benchmarks` + manual |
+| `test-fixtures/` | shared fixture data (logs, ssl) consumed by the manual probes | n/a |
+
 ## Manual Gates (thin or no CI coverage — run these yourself)
 
 The repo has no pipeline job that can exercise these paths, so they are

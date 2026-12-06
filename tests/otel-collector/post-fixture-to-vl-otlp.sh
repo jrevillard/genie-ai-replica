@@ -111,7 +111,7 @@ done
 
 # ----- repo-root + fixture resolution ----------------------------------------
 # Resolve from this script's location so the script works whether the caller
-# is in the repo root, in tests/, or in tests/scripts/.
+# is in the repo root or in tests/.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 DEFAULT_FIXTURE="$REPO_ROOT/tests/test-fixtures/logs/combined-2026-08-15.log"

@@ -16,8 +16,8 @@ It is strictly read-only:
 
 Usage:
 
-    scripts/baselines/probe-v02-query-path.py [--namespace genieai] [--out FILE]
-    scripts/baselines/probe-v02-query-path.py \
+    scripts/baseline/probe-v02-query-path.py [--namespace genieai] [--out FILE]
+    scripts/baseline/probe-v02-query-path.py \
         --verify docs/baselines/v02-opea-query-path-contract.fixtures.json
 
 Without ``--verify`` it prints one JSON document on stdout. With ``--verify``

@@ -1814,6 +1814,7 @@
               <td>
                 <code>{{ r._key }}</code>
               </td>
+              <td>{{ shortDate(r.created_at) }}</td>
               <td>
                 <DsPill
                   :variant="r.status === 'done' ? 'success' : r.status === 'failed' ? 'danger' : 'warning'"
@@ -1821,7 +1822,6 @@
                   >{{ r.status || '—' }}</DsPill
                 >
               </td>
-              <td>{{ shortDate(r.created_at) }}</td>
               <td>{{ pct(r.summary ? r.summary.pass_rate : null) }}</td>
               <!-- #2061 phase 1d: the universe the score was measured
                    over. A pass rate without its denominator is the trap —

@@ -3147,5 +3147,13 @@ describe('#2345 — the runs list carries the explicit terminal badge', () => {
     // each row badges its terminal state (the RagasPanel pill pattern)
     expect(w.html()).toContain('data-state="done"');
     expect(w.html()).toContain('data-state="failed"');
+    // ALIGNMENT: the pill cell must sit under the Status HEADER, not merely
+    // exist somewhere in the row (the review round: th after When + td
+    // before When rendered the pill under the wrong header)
+    const statusCol = headers.indexOf('Status');
+    const row = w.findAll('tbody tr').find((r) => r.text().includes('r-done'));
+    expect(row).toBeTruthy();
+    const cells = row.findAll('td').map((c) => c.text());
+    expect(cells[statusCol]).toBe('done'); // the pill text, under the Status header
   });
 });

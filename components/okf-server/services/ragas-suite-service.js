@@ -3351,6 +3351,19 @@ async function getRunSuite(repoId, suiteKey, runKey) {
   }
   const doc = await loadOwnedRun(db, repoId, suiteKey, runKey);
   if (doc.status === 'running') {
+    // #2374 — the orphan test consults BOTH liveness signals, the guard
+    // shape main landed for the head-suite twin (!1284): an EXPLAIN
+    // mid-generation carries no run lock — its liveness is explainInFlight.
+    // The ragas explain is its own document (kind ragas_explain, own rx key)
+    // and loadOwnedRun's kind guard keeps it off this path today, so the
+    // consult pins the contract for the day the run poll serves explain
+    // state: without it, that shape would reap a live explain's run as a
+    // false RUN_INTERRUPTED. After a restart the map is empty and a running
+    // doc reaps exactly as before.
+    const explainLive = explainInFlight.get(suiteKey);
+    if (explainLive && explainLive.run_key === runKey) {
+      return { run_key: runKey, suite_key: suiteKey, status: 'running', progress: doc.progress || null };
+    }
     // This process does not have it in flight — but the SIDECAR may still
     // be judging it (another replica owns it, or this server restarted
     // mid-leg). Ask the sidecar before declaring the work dead: the old

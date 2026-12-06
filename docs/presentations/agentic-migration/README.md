@@ -43,9 +43,10 @@ tiers:
   venue provisioning, the profile split.
 - **Archify standalone export, linked** for the explorable topology: the
   §2 slide links the committed, repo-evidence-backed
-  [`agentic-runtime-architecture.html`](../../_bmad-output/implementation-artifacts/agentic-architecture-diagram-2026-12-02/)
-  export (53 file:line references, pinned revision). Every diagram —
-  Mermaid or archify — traces to repository evidence; no invented edges.
+  [`src/assets/archify/agentic-runtime-architecture.html`](src/assets/archify/agentic-runtime-architecture.html)
+  export (27 components, repositoryReferences verified at revision
+  a47706888). Every diagram — Mermaid or archify — traces to repository
+  evidence; no invented edges.
 
 ## Sources and facts
 

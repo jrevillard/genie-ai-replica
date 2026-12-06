@@ -288,8 +288,12 @@ def test_the_dispatch_chain_of_the_production_factory(scheduler_server, monkeypa
     assert result == {
         "date": "2026-12-01",
         "slots": [
-            {"id": "s1", "start": "2026-12-01T10:00", "duration_min": 30},
-            {"id": "s2", "start": "2026-12-01T11:00", "duration_min": 45},
+            {"id": "s1", "start": "2026-12-01T08:00", "duration_min": 30},
+            {"id": "s2", "start": "2026-12-01T09:00", "duration_min": 30},
+            {"id": "s3", "start": "2026-12-01T10:00", "duration_min": 30},
+            {"id": "s4", "start": "2026-12-01T11:00", "duration_min": 45},
+            {"id": "s5", "start": "2026-12-01T13:00", "duration_min": 30},
+            {"id": "s6", "start": "2026-12-01T14:00", "duration_min": 60},
         ],
     }
 

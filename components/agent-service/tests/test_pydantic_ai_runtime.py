@@ -11,9 +11,10 @@ the proof now belongs to the component, next to the runtime it pins.
 
 import asyncio
 import dataclasses
+import time
 
 import pytest
-from conftest import ScriptedLoopModel, run_budget
+from conftest import ScriptedLoopModel, run_budget, wait_for_record
 
 from agent.budget import RunBudgetMonitor
 from agent.cancellation import CancellationToken
@@ -252,3 +253,41 @@ def test_cancellation_parity_with_the_reference_loop():
         token.cancel()
         with pytest.raises(asyncio.CancelledError):
             asyncio.run(runtime_class().run(inputs))
+
+
+def test_a_cancellation_during_the_agent_build_ends_the_run_promptly(monkeypatch):
+    """The disconnect's cancellation can arrive inside the adapter's
+    SYNCHRONOUS Agent construction — pydantic validation over the tool
+    schemas and the model wrapper. On the loop, that stretch parks the
+    run task past every cancellation request (the #2356 venue zombie:
+    the admission slot held the whole stretch); in a thread, the await
+    is cancellable and the abandoned build's object is discarded."""
+    recorder: dict = {}
+
+    def _slow_build(*_args, **_kwargs):
+        recorder["build_started"] = True
+        time.sleep(2)  # the sync stretch, un-yielding
+        recorder["build_finished"] = True
+        raise AssertionError("the build result is never consumed past a cancellation")
+
+    monkeypatch.setattr("agent.runtimes.pydantic_ai.Agent", _slow_build)
+
+    executor = _EchoExecutor()
+    inputs, _monitor, _token, _executor, _scripted = _inputs([ModelTurn(content="x")], executor)
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        run_task = asyncio.ensure_future(PydanticAiLoop().run(inputs))
+        await wait_for_record(recorder, "build_started")
+        cancel_at = loop.time()
+        run_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await run_task
+        unwind = loop.time() - cancel_at
+        assert unwind < 0.8, f"the cancellation waited {unwind:.2f}s on the sync build"
+        # The abandonment pin: the build was still mid-flight when the
+        # run task died (its sleeper runs three seconds; the run died
+        # bounded under two).
+        assert recorder.get("build_finished") is None
+
+    asyncio.run(scenario())

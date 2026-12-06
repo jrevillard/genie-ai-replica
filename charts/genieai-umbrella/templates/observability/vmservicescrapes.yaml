@@ -123,12 +123,12 @@ spec:
     - port: redis
       interval: 30s
 {{ end }}
+{{ if eq (include "genieai-umbrella.opeaGate" (dict "name" "dataprep" "Values" .Values)) "true" }}
 {{- /* Every scrape follows its workload's own two-switch gate through
 the genieai-umbrella.opeaGate helper (#2376): a node listed in
 opea.legacyQuery.components renders with opea.legacyQuery.enabled, every
 other node with opea.enabled (#2359) — a scrape for a Deployment that
 does not render is dead config the operator cannot see. */ -}}
-{{ if eq (include "genieai-umbrella.opeaGate" (dict "name" "dataprep" "Values" .Values)) "true" }}
 ---
 apiVersion: operator.victoriametrics.com/v1beta1
 kind: VMServiceScrape

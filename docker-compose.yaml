@@ -1102,12 +1102,20 @@ services:
       # go unauthenticated and doc-repo rejects them (loud one-time warning).
       - KC_OKF_SERVER_CLIENT_ID=${KC_OKF_SERVER_CLIENT_ID:-okf-server}
       - KC_OKF_SERVER_CLIENT_SECRET=${KC_OKF_SERVER_CLIENT_SECRET:-}
+      - KC_AGENT_CLIENT_SECRET=${KC_AGENT_CLIENT_SECRET:-}
       # Credentials for the OKF access-control GRANT/REVOKE facility
       # (Keycloak Admin API via the genie-proxy-client service account). Empty
       # secret = the facility answers 503 ACCESS_CONTROL_UNCONFIGURED; the
       # read-path RESTRICTION enforcement needs no Keycloak and keeps working.
       - KC_OKF_ACCESS_CLIENT_ID=${KC_OKF_ACCESS_CLIENT_ID:-genie-proxy-client}
       - KC_OKF_ACCESS_CLIENT_SECRET=${KC_OKF_ACCESS_CLIENT_SECRET:-}
+      # Service-account credential for the AGENT LEG (#2369, ADR
+      # agentic-015): the BFF's OWN client_credentials identity on
+      # POST /v1/runs. Empty secret = no Authorization header, one loud
+      # warning, and the agent service refuses every run 401 (fail-closed
+      # downstream).
+      - KC_AGENT_CLIENT_ID=${KC_AGENT_CLIENT_ID:-backend-agent-client}
+      - KC_AGENT_CLIENT_SECRET=${KC_AGENT_CLIENT_SECRET:-}
       # The ingestion worker (crawlWorker pattern — poll loop over
       # Pending OKF files docs; sequential by design, dataprep is single-flight).
       - OKF_INGEST_WORKER_ENABLED=${OKF_INGEST_WORKER_ENABLED:-true}
@@ -1629,6 +1637,19 @@ services:
       # an unsigned continuation). Set a per-venue secret to turn the
       # pause path on.
       - AGENT_PAUSE_SECRET=${AGENT_PAUSE_SECRET:-}
+      # The #2369 ingress authentication (ADR agentic-015): the run
+      # surface refuses every caller that cannot present the BFF's service
+      # bearer — a client_credentials mint of the dedicated
+      # backend-agent-client (KC_AGENT_CLIENT_ID). The validator fetches
+      # the realm JWKS from the container-reachable INTERNAL Keycloak and
+      # accepts the deployment's issuer SET (#1636): public and internal
+      # hosts of the SAME realm both valid, a foreign issuer never. An
+      # unset credential on the BFF side = every run refused 401; this
+      # side has no secret to hold (the realm's public keys are enough).
+      - KEYCLOAK_URL=${KEYCLOAK_URL:-https://${NGINX_PUBLIC_DOMAIN:-localhost}${NGINX_HTTPS_PORT:+:${NGINX_HTTPS_PORT}}/auth}
+      - KEYCLOAK_INTERNAL_URL=${KEYCLOAK_INTERNAL_URL:-}
+      - KC_REALM=${KEYCLOAK_REALM:-genie}
+      - KC_AGENT_CLIENT_ID=${KC_AGENT_CLIENT_ID:-backend-agent-client}
       # The bounded prior dialogue carried in the run request: prior
       # conversation turns carried to the run; the service truncates
       # keeping the most recent; absent = the service defaults

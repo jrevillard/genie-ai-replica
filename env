@@ -1146,6 +1146,16 @@ KC_DATAPREP_CLIENT_ID=dataprep-service-client
 # okf_scopes (e.g. ["okf:tenant:repo-id:admin"]) via the Keycloak admin API.
 KC_OKF_SERVER_CLIENT_SECRET=
 
+# Agent-service leg (ADR agentic-015, #2369): the dedicated service client
+# the BFF uses to authenticate POST /v1/runs on the agent service
+# (client_credentials grant). The agent service validates the bearer (realm
+# signature + issuer set + azp) before admitting a run. Unset secret = the
+# BFF sends no header and the agent service refuses EVERY agent run 401 —
+# set both ends before enabling the agentic tier (AGENT_ENABLED=1).
+# Generate: python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+KC_AGENT_CLIENT_ID=backend-agent-client
+KC_AGENT_CLIENT_SECRET=
+
 # --- OKF ingestion worker (Story 2.9.4; crawlWorker pattern) ---
 # Drains parsed concepts to dataprep. OKF_INGEST_WORKER_ENABLED=false disables
 # the worker entirely.

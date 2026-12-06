@@ -308,6 +308,22 @@ clients:
     serviceAccountsEnabled: true
     secret: $(env:KC_DATAPREP_CLIENT_SECRET)
 
+  # Service account for the BFF (gov-chat-backend) → agent-service /v1/runs
+  # leg (ADR agentic-015, #2369): client_credentials grant. The agent service
+  # validates the minted bearer (realm signature + the deployment's issuer
+  # set + azp) before admitting a run — agent runs are PRIVATE, addressed by
+  # run id and authenticated service-to-service. Empty secret in the
+  # deployment = the client is imported SECRETLESS and no mint succeeds, so
+  # every run is refused 401 (fail-closed on both ends).
+  - clientId: backend-agent-client
+    enabled: true
+    publicClient: false
+    standardFlowEnabled: false
+    directAccessGrantsEnabled: false
+    implicitFlowEnabled: false
+    serviceAccountsEnabled: true
+    secret: $(env:KC_AGENT_CLIENT_SECRET)
+
   # OKF server client (Story 6.1, ADR-okf-025): confidential service client for
   # okf-server↔Keycloak service-to-service flows (token exchange etc.). Its own
   # tokens carry the okf_scopes claim (same user-attribute mapper shape as

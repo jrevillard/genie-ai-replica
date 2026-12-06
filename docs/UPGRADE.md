@@ -8,6 +8,36 @@ change requires manual action from deployers.
 
 ## Unreleased
 
+### The legacy-query chat pipeline is retired from the default deployment
+
+The `opea` profile / `DEPLOY_OPEA` gate no longer deploys the ChatQnA
+pipeline. A deployment that still answers chat through the legacy relay
+(the BFF's `AGENT_ENABLED=0` path) loses chat after upgrading unless it
+opts back in.
+
+**Manual step required.** Do one of:
+
+- Compose: set `DEPLOY_LEGACY_QUERY=1` in `.env` and add
+  `--profile legacy-query` to the `docker compose up` invocation.
+- Ansible: set `deploy_legacy_query: "1"` in `group_vars`.
+- Kubernetes: set `opea.legacyQuery.enabled: true` in the chart values
+  (chart 0.2.207). In the chart's in-cluster GPU mode the flag goes
+  BESIDE `opea.enabled: true`, not instead of it — the relay dials the
+  model deployments the OPEA tier renders.
+
+Deployments that answer chat through the agent (`AGENT_ENABLED=1` /
+`agent.enabled: true`) need no action. Ingestion (dataprep) is
+unaffected on every surface.
+
+### The chart now refuses an agent-tier install without the translation knobs
+
+With `agent.enabled: true`, the chart render stops when
+`services.backend.env` does not set `AGENT_TRANSLATION_MAX_TOKENS` and
+`AGENT_TRANSLATION_MAX_CALLS`. Both knobs are REQUIRED, fail-closed:
+without them the agent's answer translation skips and every agent
+conversation is answered in English. Size them from a measured long
+answer (`docs/agent-budget-deadline-pairs.md`) and set them at upgrade.
+
 ## v3.1.1 → v3.1.2
 
 v3.1.2 fixes two deployment-blocking defects found live on 2026-11-26. No breaking change, no manual step.

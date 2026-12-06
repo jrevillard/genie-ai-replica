@@ -31,7 +31,7 @@
        declaring its nodes. */ -}}
 {{- $opeaGraph := dig "dependencyGraph" "opea" dict $vals -}}
 {{- if and (dig "opea" "enabled" false $vals) (not $opeaGraph) }}
-{{- fail "opea.enabled is true but dependencyGraph.opea declares no node; add an entry per rendered orchestrator (chatqna, dataprep, retriever, reranker, embedding, translation) with its deps, so the pre-install dep-check validates them" -}}
+{{- fail "opea.enabled is true but dependencyGraph.opea declares no node; add an entry per rendered orchestrator with its deps, so the pre-install dep-check validates them" -}}
 {{- end }}
 {{- /* The legacy-query family's membership is the values list
        opea.legacyQuery.components (#2376) — the data home every gate

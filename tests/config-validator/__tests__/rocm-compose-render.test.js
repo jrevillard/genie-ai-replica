@@ -358,6 +358,12 @@ const COMPONENT_TO_COMPOSE_SERVICES = {
   translation: ['translation']
 };
 const COMPOSE_ONLY_FAMILY = ['textgen', 'guardrail'];
+const unmapped = COMPONENTS.filter((c) => !(c in COMPONENT_TO_COMPOSE_SERVICES));
+if (unmapped.length > 0) {
+  throw new Error(
+    `opea.legacyQuery.components names ${unmapped.join(', ')} with no compose-name projection in COMPONENT_TO_COMPOSE_SERVICES - extend the mapping in this file (#2376)`
+  );
+}
 const LEGACY_FAMILY = [...COMPONENTS.flatMap((c) => COMPONENT_TO_COMPOSE_SERVICES[c]), ...COMPOSE_ONLY_FAMILY];
 
 test('the compose family mapping tracks the chart data home (#2376)', () => {

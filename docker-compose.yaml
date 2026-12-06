@@ -3464,8 +3464,9 @@ services:
         delay: 10s
         max_attempts: 30
 
-  # OPEA UI/Nginx - disabled by default via profiles: [opea] (compose up) / replicas: 0 (Swarm).
-  # Activate for OPEA debugging: compose up --profile opea / Swarm: change replicas to 1.
+  # OPEA UI/Nginx - disabled by default via profiles: [legacy-query] (compose up) / replicas: 0 (both modes).
+  # Activate for legacy-query debugging: compose up --profile legacy-query (with DEPLOY_LEGACY_QUERY=1)
+  # / Swarm: DEPLOY_LEGACY_QUERY=1 and change replicas to 1.
   chatqna-xeon-ui-server:
     # least-privilege hardening (SAST wave-4): no capabilities beyond those listed
     cap_drop:

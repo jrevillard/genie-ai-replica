@@ -1370,7 +1370,12 @@ opea:
     # chat through the OPEA chatqna pipeline. dataprep and the model
     # Deployments stay on `opea.enabled` and are NOT affected by this flag;
     # the chatqna family's egress peers (embedding, retriever, reranker,
-    # translation) ride this same flag, so the family renders whole.
+    # translation) ride this same flag, so the family renders whole. The
+    # family dials RAW model endpoints: in the external GPU mode it is
+    # deployable standalone (the endpoints are the GPU node's), but with
+    # `opea.gpu.mode=in-cluster` the models only exist when `opea.enabled`
+    # is also true — restore the relay by ADDING this flag to a tier-on
+    # deployment, not by turning the tier off.
     enabled: false
   gpu:
     # external: model endpoints live on a remote GPU node (nodeHost + paths).

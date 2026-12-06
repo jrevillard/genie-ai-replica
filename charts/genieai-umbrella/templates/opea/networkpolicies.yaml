@@ -713,11 +713,16 @@ spec:
         - protocol: TCP
           port: 9031
     {{- end }}
+{{- end }}
+{{ if $opea.enabled -}}
 ---
 {{- /* Model-pod ingress policies (in-cluster mode). Without them the GPU
 inference endpoints are reachable from every pod that can route to the
 namespace — free GPU spend for anything compromised in-cluster. Egress
-stays open: model pods pull weights from HF and answer DNS. */ -}}
+stays open: model pods pull weights from HF and answer DNS. The model
+Deployments render on opea.enabled (the serving tier #2359 kept there),
+so their policies follow opea.enabled + the mode — NOT the legacy-query
+gate the orchestrator policies above answer to. */ -}}
 {{- if eq $opeaGpu.mode "in-cluster" }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

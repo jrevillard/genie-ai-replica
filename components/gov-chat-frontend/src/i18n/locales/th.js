@@ -1404,6 +1404,11 @@ export default {
       working: 'กำลังทำงาน…',
       stepCompleted: 'ขั้นตอนเสร็จสิ้น',
       stepFailed: 'ขั้นตอนล้มเหลว.',
+      // For an operation the catalogue does not curate: the tool identifier,
+      // humanized, rides the translated frame.
+      namedRunning: '{operation}…',
+      namedCompleted: '{operation} — เสร็จสิ้น',
+      namedFailed: '{operation} — ล้มเหลว',
       verificationUnavailable: 'ไม่สามารถตรวจสอบได้ — ไม่ได้ตรวจคำตอบเทียบกับแหล่งข้อมูล',
       verificationTranslationScope: 'การตรวจสอบครอบคลุมคำตอบในภาษาต้นฉบับ — คำแปลไม่ได้รับการตรวจสอบ',
       operations: {

@@ -1424,6 +1424,11 @@ export default {
       working: 'Trabalhando…',
       stepCompleted: 'Etapa concluída',
       stepFailed: 'Etapa falhou.',
+      // For an operation the catalogue does not curate: the tool identifier,
+      // humanized, rides the translated frame.
+      namedRunning: '{operation}…',
+      namedCompleted: '{operation} — concluído.',
+      namedFailed: '{operation} — falhou.',
       verificationUnavailable: 'Verificação indisponível — não foi possível conferir a resposta com as fontes.',
       verificationTranslationScope:
         'A verificação cobriu a resposta no idioma original — a tradução não foi verificada.',

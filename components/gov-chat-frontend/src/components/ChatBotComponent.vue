@@ -800,6 +800,27 @@ const GENERIC_ACTIVITY_KEYS = {
   failed: 'chatbot.agentActivity.stepFailed'
 };
 
+// The NAMED frames for an operation the catalogue does not curate: the tool
+// identifier, humanized (web_search -> "Web search"), rides a translated
+// template. The frame still carries the lifecycle (running/completed/failed)
+// and the raw identifier keeps its own data-testid handle.
+const NAMED_ACTIVITY_KEYS = {
+  running: 'chatbot.agentActivity.namedRunning',
+  completed: 'chatbot.agentActivity.namedCompleted',
+  failed: 'chatbot.agentActivity.namedFailed'
+};
+
+// web_search -> "Web search": the display copy of a raw tool identifier.
+// First letter of the first word only — the rest stays as the deployment
+// wrote it, so a curated camelCase or acronym identifier is not mangled.
+function humanizeOperation(name) {
+  const words = String(name)
+    .split(/[_\-\s]+/)
+    .filter(Boolean);
+  if (!words.length) return String(name);
+  return [words[0].charAt(0).toUpperCase() + words[0].slice(1), ...words.slice(1)].join(' ');
+}
+
 // One Quick Help selection, in the shape every context item uses — whether it
 // was picked from the overlay, restored from a saved conversation, or re-added
 // when the last selected item was removed.
@@ -1083,10 +1104,10 @@ export default {
       const st = this.agentActivity;
       const suffix = st.status || 'running';
       if (st.operation) {
-        return this.translate(
-          `chatbot.agentActivity.operations.${st.operation}.${suffix}`,
-          this.translate(GENERIC_ACTIVITY_KEYS[suffix])
-        );
+        const opKey = `chatbot.agentActivity.operations.${st.operation}.${suffix}`;
+        const specific = this.$t(opKey);
+        if (specific !== opKey) return specific;
+        return this.$t(NAMED_ACTIVITY_KEYS[suffix], { operation: humanizeOperation(st.operation) });
       }
       return this.translate(GENERIC_ACTIVITY_KEYS[suffix]);
     },

@@ -6671,15 +6671,25 @@ describe('W9 browse affordance (answer cards)', () => {
       wrapper.unmount();
     });
 
-    it('an unknown operation and a null operation degrade to the generic label; the handle is omitted when null', async () => {
+    it('an operation the catalogue does not curate names itself — the identifier humanized into the translated frame', async () => {
       const wrapper = mountStreaming({ t: tCatalogue });
-      await frame(wrapper, 'started', 'other_tool');
+      // The web tool: real case that shipped as the generic "step completed".
+      await frame(wrapper, 'started', 'web_search');
       let line = wrapper.find('[data-testid="agent-activity-line"]');
-      expect(line.text()).toContain(enAgent.working);
-      // An unknown op still names its handle — the handle follows the operation string.
-      expect(wrapper.find('[data-testid="agent-activity-op-other_tool"]').exists()).toBe(true);
-      await frame(wrapper, 'started', null);
+      expect(line.text()).toContain(enAgent.namedRunning.replace('{operation}', 'Web search'));
+      // The completed state names the SAME operation in the SAME frame style.
+      await frame(wrapper, 'completed', 'web_search');
       line = wrapper.find('[data-testid="agent-activity-line"]');
+      expect(line.text()).toContain(enAgent.namedCompleted.replace('{operation}', 'Web search'));
+      // The handle keeps the RAW identifier — the humanized copy is display-only.
+      expect(wrapper.find('[data-testid="agent-activity-op-web_search"]').exists()).toBe(true);
+      wrapper.unmount();
+    });
+
+    it('a null operation keeps the generic label — nothing to name; the handle is omitted', async () => {
+      const wrapper = mountStreaming({ t: tCatalogue });
+      await frame(wrapper, 'started', null);
+      const line = wrapper.find('[data-testid="agent-activity-line"]');
       expect(line.text()).toContain(enAgent.working);
       expect(line.find('[data-testid^="agent-activity-op-"]').exists()).toBe(false);
       wrapper.unmount();

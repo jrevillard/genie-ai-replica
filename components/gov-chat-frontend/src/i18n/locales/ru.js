@@ -1416,6 +1416,11 @@ export default {
       working: 'Работаю…',
       stepCompleted: 'Шаг выполнен',
       stepFailed: 'Шаг не удался.',
+      // For an operation the catalogue does not curate: the tool identifier,
+      // humanized, rides the translated frame.
+      namedRunning: '{operation}…',
+      namedCompleted: '{operation} — выполнено.',
+      namedFailed: '{operation} — сбой.',
       verificationUnavailable: 'Проверка недоступна — ответ не удалось сопоставить с источниками.',
       verificationTranslationScope: 'Проверка охватывала ответ на исходном языке — перевод не проверялся.',
       operations: {

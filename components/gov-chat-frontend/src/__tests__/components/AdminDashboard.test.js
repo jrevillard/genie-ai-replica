@@ -2569,6 +2569,97 @@ describe('AdminDashboard', () => {
   });
 
   // -----------------------------------------------------------------------
+  // loadDocuments — response ordering
+  // -----------------------------------------------------------------------
+  describe('loadDocuments — response ordering', () => {
+    it('a slow earlier response does not overwrite the newer search result', async () => {
+      const documentFileService = require('../../services/documentFileService');
+      const wrapper = createAdminDashboardWrapper();
+
+      const deferred = (value) => {
+        let resolve;
+        const promise = new Promise((r) => (resolve = r));
+        return { promise, resolve: () => resolve(value) };
+      };
+      const stale = deferred({
+        data: [{ id: 'stale', file_name: 'test-document.md' }],
+        pagination: { totalFiles: 1, currentPage: 1 }
+      });
+      const fresh = deferred({ data: [], pagination: { totalFiles: 0, currentPage: 1 } });
+      documentFileService.getFiles.mockReturnValueOnce(stale.promise).mockReturnValueOnce(fresh.promise);
+
+      // Two loads overlap — an earlier one (a navigation load, a refresh)
+      // still in flight when a later one fires. The later one resolves
+      // first; the earlier one lands after it.
+      const staleLoad = wrapper.vm.loadDocuments();
+      const freshLoad = wrapper.vm.loadDocuments();
+
+      fresh.resolve();
+      await freshLoad;
+      expect(wrapper.vm.documents).toEqual([]);
+
+      stale.resolve();
+      await staleLoad;
+      // The superseded rows must NOT come back: the table would show
+      // documents the newer load says are not there.
+      expect(wrapper.vm.documents).toEqual([]);
+      expect(wrapper.vm.isDocumentsLoading).toBe(false);
+      wrapper.unmount();
+    });
+
+    it('the loading flag belongs to the newest call while an earlier one lands', async () => {
+      const documentFileService = require('../../services/documentFileService');
+      const wrapper = createAdminDashboardWrapper();
+      const deferred = () => {
+        let resolve;
+        const promise = new Promise((r) => (resolve = r));
+        return { promise, resolve };
+      };
+      const stale = deferred();
+      const fresh = deferred();
+      documentFileService.getFiles.mockReturnValueOnce(stale.promise).mockReturnValueOnce(fresh.promise);
+
+      const staleLoad = wrapper.vm.loadDocuments();
+      const freshLoad = wrapper.vm.loadDocuments();
+
+      // The superseded response lands while the newest call is still in
+      // flight: the spinner must stay up — it belongs to the newest call.
+      stale.resolve({ data: [{ id: 'stale' }], pagination: { totalFiles: 1, currentPage: 1 } });
+      await staleLoad;
+      expect(wrapper.vm.isDocumentsLoading).toBe(true);
+
+      fresh.resolve({ data: [], pagination: { totalFiles: 0, currentPage: 1 } });
+      await freshLoad;
+      expect(wrapper.vm.isDocumentsLoading).toBe(false);
+      wrapper.unmount();
+    });
+
+    it('a superseded error neither blanks the table nor raises the load error', async () => {
+      const documentFileService = require('../../services/documentFileService');
+      const wrapper = createAdminDashboardWrapper();
+      const notify = jest.spyOn(wrapper.vm, 'showNotification').mockImplementation(() => {});
+      const stale = Promise.reject(new Error('the superseded load failed'));
+      stale.catch(() => {}); // awaited below through loadDocuments(); this keeps Node quiet meanwhile
+      const fresh = Promise.resolve({
+        data: [{ id: 'fresh', file_name: 'test-document.md' }],
+        pagination: { totalFiles: 1, currentPage: 1 }
+      });
+      documentFileService.getFiles.mockReturnValueOnce(stale).mockReturnValueOnce(fresh);
+
+      const staleLoad = wrapper.vm.loadDocuments();
+      const freshLoad = wrapper.vm.loadDocuments();
+
+      await freshLoad;
+      await staleLoad;
+      // The newer load filled the table; the older call's failure belongs
+      // to a request nobody is waiting for.
+      expect(wrapper.vm.documents).toEqual([{ id: 'fresh', file_name: 'test-document.md' }]);
+      expect(notify).not.toHaveBeenCalled();
+      wrapper.unmount();
+    });
+  });
+
+  // -----------------------------------------------------------------------
   // selectAllDocuments
   // -----------------------------------------------------------------------
   describe('selectAllDocuments', () => {

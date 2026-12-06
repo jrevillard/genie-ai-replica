@@ -1418,6 +1418,11 @@ export default {
       working: 'Sedang bekerja…',
       stepCompleted: 'Langkah selesai',
       stepFailed: 'Langkah gagal.',
+      // For an operation the catalogue does not curate: the tool identifier,
+      // humanized, rides the translated frame.
+      namedRunning: '{operation}…',
+      namedCompleted: '{operation} — selesai.',
+      namedFailed: '{operation} — gagal.',
       verificationUnavailable: 'Verifikasi tidak tersedia — jawaban tidak dapat diperiksa terhadap sumber.',
       verificationTranslationScope: 'Verifikasi mencakup jawaban dalam bahasa aslinya — terjemahan tidak diverifikasi.',
       operations: {

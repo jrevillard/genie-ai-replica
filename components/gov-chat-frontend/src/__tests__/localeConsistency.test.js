@@ -280,6 +280,35 @@ describe('Locale consistency', () => {
     expect(offenders).toEqual([]);
   });
 
+  // The agent-activity NAMED frames interpolate through vue-i18n ($t with
+  // named params), so the placeholder must survive in EVERY locale: a frame
+  // that misspells or drops {operation} renders the literal placeholder to
+  // the user in that language only, CI green. Exactly one {operation} and
+  // no other brace token is the contract.
+  test('agent-activity named frames keep exactly one {operation} token, in every locale', () => {
+    const get = (o, d) => d.split('.').reduce((a, k) => (a && a[k] != null ? a[k] : undefined), o);
+    const offenders = [];
+    for (const locale of localeFiles) {
+      const data = getLocaleData(locale);
+      for (const key of [
+        'chatbot.agentActivity.namedRunning',
+        'chatbot.agentActivity.namedCompleted',
+        'chatbot.agentActivity.namedFailed'
+      ]) {
+        const v = get(data, key);
+        if (typeof v !== 'string') {
+          offenders.push(`${locale}:${key} missing`);
+          continue;
+        }
+        const tokens = v.match(/\{[a-zA-Z][a-zA-Z0-9_]*\}/g) || [];
+        if (tokens.join(',') !== '{operation}') {
+          offenders.push(`${locale}:${key} placeholder contract violated: ${JSON.stringify(v)}`);
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
   test('compiled-path replace()-consumed keys keep the escaped form AND every token, in every locale', () => {
     const get = (o, d) => d.split('.').reduce((a, k) => (a && a[k] != null ? a[k] : undefined), o);
     const unescape = (v) => String(v).split("{'{'}").join('{').split("{'}'}").join('}');

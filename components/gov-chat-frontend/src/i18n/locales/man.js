@@ -1402,6 +1402,11 @@ export default {
       working: 'Gobbraghey…',
       stepCompleted: 'Ard jeant',
       stepFailed: 'Ard failsit.',
+      // For an operation the catalogue does not curate: the tool identifier,
+      // humanized, rides the translated frame.
+      namedRunning: '{operation}…',
+      namedCompleted: '{operation} — jeant.',
+      namedFailed: '{operation} — failsit.',
       verificationUnavailable: 'Cha nel shickyraghey ry-gheddyn — cha row y coyrlie jeeraghit lesh ny bun-sourceyn.',
       verificationTranslationScope: 'Hickyraghey dhen coyrlie ayns y chengey bunneydagh — cha nel y chyndaa shickyrit.',
       operations: {

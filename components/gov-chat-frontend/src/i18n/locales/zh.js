@@ -1381,6 +1381,11 @@ export default {
       working: '处理中…',
       stepCompleted: '步骤已完成',
       stepFailed: '步骤失败。',
+      // For an operation the catalogue does not curate: the tool identifier,
+      // humanized, rides the translated frame.
+      namedRunning: '{operation}…',
+      namedCompleted: '{operation} — 已完成。',
+      namedFailed: '{operation} — 失败。',
       verificationUnavailable: '无法验证 — 未能对照来源核查该回答。',
       verificationTranslationScope: '验证针对的是原文回答 — 译文未经核查。',
       operations: {

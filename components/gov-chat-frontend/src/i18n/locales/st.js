@@ -1424,6 +1424,11 @@ export default {
       working: 'E sebetsa…',
       stepCompleted: 'Mohato o phethiloe',
       stepFailed: 'Mohato o hlolehile.',
+      // For an operation the catalogue does not curate: the tool identifier,
+      // humanized, rides the translated frame.
+      namedRunning: '{operation}…',
+      namedCompleted: '{operation} — e phethiloe.',
+      namedFailed: '{operation} — e hlolehile.',
       verificationUnavailable: 'Netefatso ha e fumanehe — karabo ea ne ea hlahlojoa khahlanong le methopo.',
       verificationTranslationScope: 'Netefatso e ne e sebetsa karabong ea puo ea pele — phetolelo ha ea hlahlojoa.',
       operations: {

@@ -371,6 +371,13 @@ describe('POST /api/queries/stream — the agentic happy path (frame order)', ()
     expect(metadata.grounding_status).toBe('grounded');
     expect(metadata.is_grounded).toBe(true);
     expect(metadata.source_documents).toEqual([]);
+    // The synthetic confidence score retires on a verdict-carrying turn
+    // (#2363 — the tri-state verdict replaced it): null is "never
+    // reported", never a fabricated 0 % the UI renders as a measured row.
+    expect(metadata.confidence_score).toBeNull();
+    // The mechanical insufficiency decision rides additively (#2363): the
+    // dedicated no-evidence caption keys on it beside grounding_status.
+    expect(metadata.insufficient_evidence).toEqual(GROUNDED_VERDICT.insufficient_evidence);
     // The assembled block carries the run-start handshake
     // (started_at) and the honest outcome (answered + finished_at) —
     // execution_versions is absent, this fixture's run_started payload
@@ -860,6 +867,11 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
       expect.anything()
     );
     expect(frames.find((f) => f.type === 'metadata').is_grounded).toBe(false);
+    // No verdict → the base shape stands: the legacy confidence 0 stays
+    // (the retirement is the verdict-carrying turn's deliberate override),
+    // and no decision object is invented.
+    expect(frames.find((f) => f.type === 'metadata').confidence_score).toBe(0);
+    expect(frames.find((f) => f.type === 'metadata').insufficient_evidence).toBeUndefined();
     // No verdict frame on the wire either.
     expect(frames.find((f) => f.type === 'agent_verdict')).toBeUndefined();
   });
@@ -915,6 +927,10 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     expect(metadata.abstained).toBe(true);
     expect(metadata.abstention_reason).toBe('degraded_availability,no_successful_retrieval');
     expect(metadata.grounding_status).toBe('unverified');
+    // The decision object rides the frame verbatim (#2363) and the
+    // confidence score retires to null on the verdict-carrying turn.
+    expect(metadata.insufficient_evidence).toEqual(INSUFFICIENCY_VERDICT.insufficient_evidence);
+    expect(metadata.confidence_score).toBeNull();
     expect(queryService.finalizeStreamQuery).toHaveBeenCalledWith(
       'q1',
       INSUFFICIENCY_RESPONSE,

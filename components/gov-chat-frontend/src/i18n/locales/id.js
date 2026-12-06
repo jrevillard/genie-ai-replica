@@ -1424,6 +1424,7 @@ export default {
       namedCompleted: '{operation} — selesai.',
       namedFailed: '{operation} — gagal.',
       verificationUnavailable: 'Verifikasi tidak tersedia — jawaban tidak dapat diperiksa terhadap sumber.',
+      verificationNotApplicable: 'Tidak ada jawaban berbasis bukti yang disusun — verifikasi tidak berlaku.',
       verificationTranslationScope: 'Verifikasi mencakup jawaban dalam bahasa aslinya — terjemahan tidak diverifikasi.',
       operations: {
         search_knowledge: {

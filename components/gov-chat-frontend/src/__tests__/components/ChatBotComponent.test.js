@@ -6750,8 +6750,8 @@ describe('W9 browse affordance (answer cards)', () => {
     describe('the verdict truth table', () => {
       // The real metadata path: the metadata frame lands through
       // setLastBotMetadata, exactly as sendStream's onMetadata commits it.
-      function mountAnswerWithMetadata(wrapper, metadata) {
-        wrapper.vm.$store.commit('conversation/setLastBotMetadata', { metadata, sources: [] });
+      function mountAnswerWithMetadata(wrapper, metadata, sources = []) {
+        wrapper.vm.$store.commit('conversation/setLastBotMetadata', { metadata, sources });
         return wrapper.vm.$nextTick();
       }
 
@@ -6864,16 +6864,65 @@ describe('W9 browse affordance (answer cards)', () => {
         wrapper.unmount();
       });
 
-      it('unverified: the neutral note and NEVER the ungrounded warning', async () => {
+      it('unverified with served sources: the neutral note and NEVER the ungrounded warning', async () => {
         const wrapper = await mountSettledAnswer();
         // The agent metadata assembly: is_grounded is DERIVED false for
         // unverified — the exact case that must not read as ungrounded.
-        await mountAnswerWithMetadata(wrapper, { grounding_status: 'unverified', is_grounded: false });
+        // The generic caption is the verification-failed-after-evidence
+        // note, so this shape carries served sources (#2363): the judge
+        // could not complete over them.
+        await mountAnswerWithMetadata(wrapper, { grounding_status: 'unverified', is_grounded: false }, [
+          { id: 'doc-1', document_name: 'Doc one', url: '', categoryLabels: [], serviceLabels: [], score: 0.9 }
+        ]);
         const warning = wrapper.find('[data-testid="answer-warning"]');
         expect(warning.exists()).toBe(false);
         const note = wrapper.find('[data-testid="answer-verification-note"]');
         expect(note.exists()).toBe(true);
         expect(note.text()).toContain(enAgent.verificationUnavailable);
+        wrapper.unmount();
+      });
+
+      it('unverified + insufficient_evidence.required: the dedicated no-evidence caption (#2363)', async () => {
+        const wrapper = await mountSettledAnswer();
+        // The mechanical insufficiency pair: nothing was drafted from
+        // evidence (the drafted text was replaced by the standard
+        // message), so the generic "verification could not be completed"
+        // note would read as a failure of a verification that never
+        // applied. The dedicated caption renders instead — never the
+        // generic one, never the ungrounded warning.
+        await mountAnswerWithMetadata(
+          wrapper,
+          {
+            grounding_status: 'unverified',
+            is_grounded: false,
+            insufficient_evidence: { required: true, reasons: ['no_successful_retrieval'] }
+          },
+          [{ id: 'doc-1', document_name: 'Doc one', url: '', categoryLabels: [], serviceLabels: [], score: 0.9 }]
+        );
+        expect(wrapper.find('[data-testid="answer-warning"]').exists()).toBe(false);
+        expect(wrapper.find('[data-testid="answer-verification-note"]').exists()).toBe(false);
+        const note = wrapper.find('[data-testid="answer-insufficiency-note"]');
+        expect(note.exists()).toBe(true);
+        expect(note.text()).toContain(enAgent.verificationNotApplicable);
+        wrapper.unmount();
+      });
+
+      it('unverified with nothing served and no insufficiency: neither note (the social turn)', async () => {
+        const wrapper = await mountSettledAnswer();
+        // The zero-dispatch carve-out's display half: a turn that never
+        // claimed evidence (a greeting answered socially) carries no
+        // caption — "verification could not be completed" reads as a
+        // failure of a verification that never applied, and the
+        // dedicated no-evidence caption names an insufficiency that was
+        // not required either.
+        await mountAnswerWithMetadata(wrapper, {
+          grounding_status: 'unverified',
+          is_grounded: false,
+          insufficient_evidence: { required: false, reasons: [] }
+        });
+        expect(wrapper.find('[data-testid="answer-warning"]').exists()).toBe(false);
+        expect(wrapper.find('[data-testid="answer-verification-note"]').exists()).toBe(false);
+        expect(wrapper.find('[data-testid="answer-insufficiency-note"]').exists()).toBe(false);
         wrapper.unmount();
       });
 
@@ -6891,6 +6940,35 @@ describe('W9 browse affordance (answer cards)', () => {
         await mountAnswerWithMetadata(wrapper, { is_grounded: false, confidence_score: 0.78 });
         expect(wrapper.find('[data-testid="answer-warning"]').exists()).toBe(true);
         expect(wrapper.find('[data-testid="answer-verification-note"]').exists()).toBe(false);
+        wrapper.unmount();
+      });
+
+      it('ungrounded with served rows: the sources panel collapses by default (#2366)', async () => {
+        const wrapper = await mountSettledAnswer();
+        // The panel reads as "the basis of this answer"; beside the
+        // ungrounded chip that claim is exactly the incoherence #2366
+        // fixes. The rows stay reachable (diagnostics one click away) but
+        // the panel's DEFAULT state is collapsed — the chip is the
+        // headline.
+        await mountAnswerWithMetadata(wrapper, { grounding_status: 'ungrounded', is_grounded: false }, [
+          { id: 'doc-1', document_name: 'Doc one', url: '', categoryLabels: [], serviceLabels: [], score: 0.9 }
+        ]);
+        const list = wrapper.find('[data-testid="answer-sources-list"]');
+        expect(list.exists()).toBe(true);
+        expect(list.isVisible()).toBe(false);
+        expect(wrapper.find('[data-testid="answer-sources-toggle"]').attributes('aria-expanded')).toBe('false');
+        wrapper.unmount();
+      });
+
+      it('grounded with served rows: the sources panel opens by default (unchanged)', async () => {
+        const wrapper = await mountSettledAnswer();
+        await mountAnswerWithMetadata(wrapper, { grounding_status: 'grounded', is_grounded: true }, [
+          { id: 'doc-1', document_name: 'Doc one', url: '', categoryLabels: [], serviceLabels: [], score: 0.9 }
+        ]);
+        const list = wrapper.find('[data-testid="answer-sources-list"]');
+        expect(list.exists()).toBe(true);
+        expect(list.isVisible()).toBe(true);
+        expect(wrapper.find('[data-testid="answer-sources-toggle"]').attributes('aria-expanded')).toBe('true');
         wrapper.unmount();
       });
     });

@@ -187,6 +187,47 @@ def test_a_refused_write_settles_nothing():
     assert verdict.insufficient_evidence["reasons"] == ["no_successful_retrieval"]
 
 
+def test_a_turn_that_never_dispatched_a_tool_is_not_an_insufficiency():
+    """The social carve-out's mechanical half: a turn the model answered
+    WITHOUT dispatching any tool never claimed corpus evidence, so the
+    ``no_successful_retrieval`` reason must not fire on it — otherwise the
+    gate would replace a greeting answered socially with the standard
+    message. The draft ships (the governed prompt owns when searching is
+    due) and the verdict stays the honest ``unverified``: nothing citable
+    was served, the judge is skipped, nothing is marked."""
+    pipeline, _ = _pipeline(judge_turns=(ModelTurn(content="never asked"),))
+    verdict = asyncio.run(pipeline.finalize("Hello! I am doing well, thank you."))
+
+    assert verdict.insufficient_required is False
+    assert verdict.insufficient_evidence["reasons"] == []
+    assert verdict.status == VERDICT_UNVERIFIED
+
+
+def test_the_ledger_counts_every_dispatch():
+    """The dispatch counter the insufficiency decision keys on: every
+    recorded result is a dispatch, whatever its outcome — the counter is
+    the fact ``a turn that never dispatched a tool`` reads off the
+    ledger."""
+    ledger = RetrievalLedger()
+    assert ledger.dispatch_count == 0
+    ledger.record("search_knowledge", SEARCH_INSUFFICIENT)
+    ledger.record("search_knowledge", SEARCH_ERROR)
+    assert ledger.dispatch_count == 2
+
+
+def test_a_dispatch_that_found_nothing_is_still_an_insufficiency():
+    """The carve-out covers the ZERO-dispatch turn only: a search that ran
+    and found nothing citable is an evidence claim that came back empty —
+    the insufficiency stands (the dispatch is what makes the replacement
+    honest)."""
+    pipeline, _ = _pipeline(judge_turns=(ModelTurn(content="never asked"),))
+    pipeline.record_tool_result("search_knowledge", SEARCH_INSUFFICIENT)
+    verdict = asyncio.run(pipeline.finalize("the corpus does not contain this"))
+
+    assert verdict.insufficient_required is True
+    assert verdict.insufficient_evidence["reasons"] == ["no_successful_retrieval"]
+
+
 def test_all_duplicate_hits_do_not_count_as_a_successful_retrieval():
     ledger = RetrievalLedger()
     ledger.record("search_knowledge", _search_payload([LEGACY_HIT]))

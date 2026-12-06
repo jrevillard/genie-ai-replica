@@ -31,7 +31,10 @@ Two checks, one pipeline, in a fixed order:
   retrieval, or one nobody classified, settles nothing), an insufficiency
   outcome, an error envelope, or
   an unprepared-query answer. When NO successful retrieval is recorded AND no
-  settled fact was served, or ANY retrieval ran degraded, the response is an
+  settled fact was served — on a run that DISPATCHED at least one tool (a
+  turn that never dispatched a tool never claimed evidence: the governed
+  prompt's social carve-out answers a greeting directly and its draft ships
+  unverified) — or ANY retrieval ran degraded, the response is an
   insufficiency response: the loop replaces the
   drafted answer text with :data:`INSUFFICIENCY_RESPONSE` and the verdict
   carries ``insufficient_evidence: {required: true, reasons: [...]}`` —
@@ -154,8 +157,10 @@ INSUFFICIENCY_RESPONSE = "I could not find supporting evidence in the knowledge 
 # The mechanical insufficiency reasons, derived from the ledger's recorded
 # retrieval outcomes — never from the model's claim. The degraded reason is
 # the capability's own outcome code (the capability layer's degradation
-# signal); the no-retrieval reason is the ledger's honest statement that no
-# search or read ever succeeded.
+# signal); the no-retrieval reason is the ledger's honest statement that the
+# run searched (dispatched at least one tool) and no search or read ever
+# succeeded — a turn that never dispatched a tool never claimed evidence
+# (the governed prompt's social carve-out), so the reason stays off it.
 REASON_DEGRADED_RETRIEVAL = "degraded_availability"
 REASON_NO_SUCCESSFUL_RETRIEVAL = "no_successful_retrieval"
 
@@ -177,6 +182,13 @@ class RetrievalLedger:
     The ledger also records what KIND of retrieval ran, which is what the
     finalize insufficiency decision reads mechanically:
 
+    * ``dispatch_count`` — every dispatched tool result, whatever its
+      outcome. A turn whose ledger holds ZERO dispatches never claimed
+      corpus evidence (the governed prompt's social carve-out: a greeting
+      is answered directly, with no tool call), so the
+      ``no_successful_retrieval`` reason never fires on it — the draft
+      ships and the verdict stays ``unverified``. The reason is for the
+      run that DID dispatch and got nothing citable back;
     * ``successful_retrievals`` — the dispatches that actually grew the
       citable entries (a success whose hits were all duplicates, or whose
       content was blank, contributed nothing and counts as none);
@@ -198,6 +210,7 @@ class RetrievalLedger:
     def __init__(self, *, kind_of: Callable[[str], str | None] | None = None) -> None:
         self._entries: list[dict] = []
         self._seen: set[tuple] = set()
+        self._dispatch_count = 0
         self._successful_retrievals = 0
         self._degradation_count = 0
         self._settled_facts = 0
@@ -213,6 +226,13 @@ class RetrievalLedger:
         """The ledger's citation candidates, in first-served order:
         ``{"provenance": {...}, "text": str, "score": float | None}``."""
         return list(self._entries)
+
+    @property
+    def dispatch_count(self) -> int:
+        """How many tool results were recorded — every dispatch, whatever
+        its outcome. Zero means the turn never dispatched a tool: it never
+        claimed corpus evidence."""
+        return self._dispatch_count
 
     @property
     def successful_retrievals(self) -> int:
@@ -250,6 +270,7 @@ class RetrievalLedger:
         hits).
         """
         result = payload.get("result")
+        self._dispatch_count += 1
         before = len(self._entries)
         for text, provenance, score in retrieved_texts(name, payload):
             if text.strip():
@@ -681,15 +702,22 @@ class VerificationPipeline:
         events emit (the loop's time-to-first-chunk must not absorb the
         judge latency). ``required`` is true when NO retrieval grew the
         citable entries AND no settled fact was served (the answer can
-        claim nothing served), OR any retrieval ran degraded (a degraded
-        run never delivers a confident answer — even with valid citations).
-        The reasons name the mechanical facts; they are never the model's
-        words.
+        claim nothing served) — on a run that DISPATCHED at least one tool
+        (a turn that never dispatched a tool never claimed evidence; the
+        governed prompt's social carve-out answers a greeting directly,
+        and its draft ships unverified) — OR any retrieval ran degraded (a
+        degraded run never delivers a confident answer — even with valid
+        citations). The reasons name the mechanical facts; they are never
+        the model's words.
         """
         reasons: list[str] = []
         if self.ledger.degradation_count:
             reasons.append(REASON_DEGRADED_RETRIEVAL)
-        if self.ledger.successful_retrievals == 0 and self.ledger.settled_facts == 0:
+        if (
+            self.ledger.successful_retrievals == 0
+            and self.ledger.settled_facts == 0
+            and self.ledger.dispatch_count > 0
+        ):
             reasons.append(REASON_NO_SUCCESSFUL_RETRIEVAL)
         return {"required": bool(reasons), "reasons": reasons}
 

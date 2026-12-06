@@ -1430,6 +1430,7 @@ export default {
       namedCompleted: '{operation} — concluído.',
       namedFailed: '{operation} — falhou.',
       verificationUnavailable: 'Verificação indisponível — não foi possível conferir a resposta com as fontes.',
+      verificationNotApplicable: 'Nenhuma resposta baseada em evidência foi redigida — verificação não aplicável.',
       verificationTranslationScope:
         'A verificação cobriu a resposta no idioma original — a tradução não foi verificada.',
       operations: {

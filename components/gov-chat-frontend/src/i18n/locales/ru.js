@@ -1422,6 +1422,7 @@ export default {
       namedCompleted: '{operation} — выполнено.',
       namedFailed: '{operation} — сбой.',
       verificationUnavailable: 'Проверка недоступна — ответ не удалось сопоставить с источниками.',
+      verificationNotApplicable: 'Ответ, основанный на доказательствах, не был сформирован — проверка неприменима.',
       verificationTranslationScope: 'Проверка охватывала ответ на исходном языке — перевод не проверялся.',
       operations: {
         search_knowledge: {

@@ -1413,6 +1413,9 @@ export default {
       namedCompleted: '{operation} — completed.',
       namedFailed: '{operation} — failed.',
       verificationUnavailable: 'Response verification could not be completed.',
+      // The mechanical insufficiency pair (#2363): nothing was drafted from evidence —
+      // verification never applied, and the caption names that fact instead.
+      verificationNotApplicable: 'No evidence-based answer was drafted — verification not applicable.',
       verificationTranslationScope:
         'The verification covered the original-language answer — the translation was not verified.',
       operations: {

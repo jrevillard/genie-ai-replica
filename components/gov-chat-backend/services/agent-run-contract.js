@@ -251,6 +251,20 @@ function assembleAgentMetadata({
     // a payload without it (an older service) carries empty sources — no
     // mapping lives here.
     metadata.source_documents = Array.isArray(verdict.source_documents) ? verdict.source_documents : [];
+    // The synthetic confidence score retires on a verdict-carrying turn:
+    // the tri-state verdict replaced the legacy score by decision (#2360),
+    // so the base 0 would render a fabricated "0 %" row on grounded agent
+    // answers and poison the confidence aggregates with zeros. Null is the
+    // file's own "never reported" encoding (self_confidence stays absent
+    // for the same reason).
+    metadata.confidence_score = null;
+    // The mechanical insufficiency decision rides additively: the
+    // dedicated no-evidence caption (#2363) keys on it beside
+    // grounding_status, on the streamed frame AND in the persisted doc —
+    // a restored answer decides its caption exactly like a live one.
+    if (verdict.insufficient_evidence && typeof verdict.insufficient_evidence === 'object') {
+      metadata.insufficient_evidence = { ...verdict.insufficient_evidence };
+    }
   } else {
     metadata.grounding_status = 'unverified';
     metadata.is_grounded = false;

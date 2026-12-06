@@ -44,11 +44,13 @@ IMPLEMENTATION_VERSION = "0.1.0"
 # carrying an empty string.
 RUNTIME_UNRESOLVED = "unresolved"
 
-PROMPT_VERSION = "prod-1"
+PROMPT_VERSION = "prod-2"
 """The version name of the shipped production prompt template
-(:data:`agent.prompt.PRODUCTION_SYSTEM_PROMPT`). A deployment override is
-NOT this template; its record says ``override`` and identifies the text by
-its hash alone."""
+(:data:`agent.prompt.PRODUCTION_SYSTEM_PROMPT`). prod-1 was the
+search-first-only template; prod-2 adds the two no-evidence carve-outs
+(social turns, the run's own tool roster/configuration). A deployment
+override is NOT this template; its record says ``override`` and identifies
+the text by its hash alone."""
 
 PROMPT_OVERRIDE_VERSION = "override"
 

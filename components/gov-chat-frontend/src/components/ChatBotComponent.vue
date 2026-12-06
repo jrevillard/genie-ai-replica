@@ -375,10 +375,31 @@
                   translate('chatbot.aiGeneratedNoDocs', 'AI-generated — not based on library documents')
                 }}</span>
               </div>
-              <!-- The verdict truth table, answer level. Unverified: a distinct
-                   neutral note (the verification pipeline did not run — never the ungrounded
-                   warning's claim). Grounded AND a translation delivered: the scope caption —
-                   the verdict certifies the source-language answer, not the translation. -->
+              <!-- The verdict truth table, answer level. Unverified splits in
+                   two (#2363): the mechanical insufficiency pair renders the
+                   dedicated no-evidence caption (nothing was drafted from
+                   evidence — verification never applied); the remaining
+                   unverified shapes render the neutral note (the verification
+                   pipeline could not run — never the ungrounded warning's
+                   claim). Grounded AND a translation delivered: the scope
+                   caption — the verdict certifies the source-language answer,
+                   not the translation. -->
+              <div
+                v-if="answerInsufficient(msg)"
+                class="answer-note"
+                data-testid="answer-insufficiency-note"
+                role="note"
+              >
+                <Info :size="15" aria-hidden="true" />
+                <span>
+                  {{
+                    translate(
+                      'chatbot.agentActivity.verificationNotApplicable',
+                      'No evidence-based answer was drafted — verification not applicable.'
+                    )
+                  }}
+                </span>
+              </div>
               <div v-if="answerUnverified(msg)" class="answer-note" data-testid="answer-verification-note" role="note">
                 <Info :size="15" aria-hidden="true" />
                 <span>
@@ -2433,8 +2454,24 @@ export default {
     // of the metadata frame (msg.translationMode) and falls back to the
     // metadata row (the carrier of an answer restored from the transcript,
     // folded in at save time).
+    answerInsufficient(msg) {
+      // The mechanical insufficiency pair (#2363): nothing was drafted from
+      // evidence — the delivered text is the standard message — so the
+      // generic "verification could not be completed" note would read as a
+      // failure of a verification that never applied. The dedicated
+      // caption names the honest fact instead.
+      return msg.metadata?.grounding_status === 'unverified' && msg.metadata?.insufficient_evidence?.required === true;
+    },
     answerUnverified(msg) {
-      return msg.metadata?.grounding_status === 'unverified';
+      // The generic caption is the verification-failed-after-evidence
+      // note: unverified WITH served sources. A turn that served nothing
+      // and required no insufficiency (the social carve-out — a greeting
+      // answered socially) renders no caption at all: nothing was ever
+      // claimed, so nothing failed to verify.
+      const meta = msg.metadata;
+      if (meta?.grounding_status !== 'unverified') return false;
+      if (this.answerInsufficient(msg)) return false;
+      return Array.isArray(msg.sources) ? msg.sources.length > 0 : true;
     },
     answerTranslationScoped(msg) {
       return (

@@ -120,6 +120,31 @@ def test_no_retrieval_run_delivers_the_standard_message_not_the_draft():
     assert verdict["marking"] == {"required": False, "reason": None}
 
 
+def test_a_no_tool_call_turn_delivers_the_social_draft():
+    """The social carve-out end to end (#2363): a turn the runtime answers
+    WITHOUT dispatching any tool (a greeting) never claimed corpus
+    evidence, so the mechanical gate does not replace the draft — the
+    social answer ships, and the verdict stays the honest ``unverified``
+    (nothing served, judge skipped, nothing marked). A factual question
+    keeps its wall: the governed prompt mandates the search, and a run
+    that searched and found nothing is still the standard message (the
+    test above)."""
+    greeting = "Hello! I am doing well, thank you for asking."
+    loop, collector, _, _ = _governed_loop(
+        ScriptedLoopModel((ModelTurn(content=greeting),)), AgentFakePort(), authorized_repos=AUTHORIZED_REPOS
+    )
+
+    result = asyncio.run(loop.run("Hello, how are you?"))
+
+    assert result.outcome == "answered"
+    assert _delivered_text(collector) == [greeting]
+    assert result.final_text == greeting
+    verdict = _verdict_payload(collector)
+    assert verdict["grounding_status"] == VERDICT_UNVERIFIED
+    assert verdict["insufficient_evidence"] == {"required": False, "reasons": []}
+    assert verdict["marking"] == {"required": False, "reason": None}
+
+
 class _PipelineShapedRuntime:
     """A runtime that carries the pipeline's declared-output shape: the
     answer it returns is the pipeline's own final step's product (the
@@ -163,10 +188,13 @@ def test_a_pipeline_runtime_delivers_its_declared_output_past_the_gate():
     assert INSUFFICIENCY_RESPONSE not in content
     verdict = _verdict_payload(collector)
     assert verdict["grounding_status"] == VERDICT_UNVERIFIED
-    assert verdict["insufficient_evidence"] == {
-        "required": True,
-        "reasons": [REASON_NO_SUCCESSFUL_RETRIEVAL],
-    }
+    # Deliberate update (#2363): the stub runtime dispatched NOTHING, so the
+    # ledger's decision now reads "never claimed evidence" (the social
+    # carve-out's mechanical fact — the no_successful_retrieval reason
+    # requires a dispatch) instead of the old empty-ledger requirement. The
+    # REAL resumed errand segment dispatches its write tools, and its
+    # settled-fact discharge keeps the same not-required verdict.
+    assert verdict["insufficient_evidence"] == {"required": False, "reasons": []}
     # The bypass never silences verification: the delivered text is marked
     # like the simple run's insufficiency — a successful answer type,
     # unverified, never marked.

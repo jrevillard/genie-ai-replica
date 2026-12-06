@@ -1645,7 +1645,10 @@ services:
       # hosts of the SAME realm both valid, a foreign issuer never. An
       # unset credential on the BFF side = every run refused 401; this
       # side has no secret to hold (the realm's public keys are enough).
-      - KEYCLOAK_URL=${KEYCLOAK_URL:-https://${NGINX_PUBLIC_DOMAIN:-localhost}${NGINX_HTTPS_PORT:+:${NGINX_HTTPS_PORT}}/auth}
+      # The house spelling (the same line every other consumer carries):
+      # a nested ${KEYCLOAK_URL:-…} wrapper defeats the config-validator's
+      # default resolution and reads as a KEYCLOAK_URL conflict.
+      - KEYCLOAK_URL=https://${NGINX_PUBLIC_DOMAIN:-localhost}${NGINX_HTTPS_PORT:+:${NGINX_HTTPS_PORT}}/auth
       - KEYCLOAK_INTERNAL_URL=${KEYCLOAK_INTERNAL_URL:-}
       - KC_REALM=${KEYCLOAK_REALM:-genie}
       - KC_AGENT_CLIENT_ID=${KC_AGENT_CLIENT_ID:-backend-agent-client}

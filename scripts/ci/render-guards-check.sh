@@ -396,6 +396,7 @@ expect_fail "a boolean per-service progress deadline" \
 expect_fail "a boolean deadline on a schema-less service (template guard, not schema)" \
   "of type bool" \
   $(valid_flags) --set opea.enabled=true \
+  --set opea.legacyQuery.enabled=true \
   --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
   --set services.chatqna.progressDeadlineSeconds=true
 
@@ -994,7 +995,9 @@ expect_route_match "the OpenAPI document is routed to the backend" \
 #     every document tool call at runtime with a connection error.
 expect_fail "the agent tier without its document repository" \
   "the agent's port assembly requires the document repository" \
-  $(valid_flags) --set agent.enabled=true --set services.documentRepository.enabled=false
+  $(valid_flags) --set agent.enabled=true --set services.documentRepository.enabled=false \
+  --set services.backend.env.AGENT_TRANSLATION_MAX_TOKENS=20000 \
+  --set services.backend.env.AGENT_TRANSLATION_MAX_CALLS=30
 
 # 34. The tier's single-replica enforcement: the admission lane is a
 #     flock slot pool INSIDE the container, so a second replica would own
@@ -1003,7 +1006,9 @@ expect_fail "the agent tier without its document repository" \
 #     refuses it by name.
 expect_fail "the agent tier with a second replica" \
   "agent.server.replicas must stay 1" \
-  $(valid_flags) --set agent.enabled=true --set agent.server.replicas=2
+  $(valid_flags) --set agent.enabled=true --set agent.server.replicas=2 \
+  --set services.backend.env.AGENT_TRANSLATION_MAX_TOKENS=20000 \
+  --set services.backend.env.AGENT_TRANSLATION_MAX_CALLS=30
 
 # 34b. The tier's mandatory knobs (issue #2348): the ten budget knobs the
 #      run surface reads fail-closed (a run against a deployment missing
@@ -1018,7 +1023,9 @@ expect_fail "the agent tier with a second replica" \
 #      guard reads the operator's rows and names ONLY the missing one.
 expect_fail "the agent tier without its mandatory knobs" \
   "AGENT_RUN_MAX_STEPS, AGENT_RUN_MAX_MODEL_CALLS, AGENT_RUN_MAX_TOOL_CALLS, AGENT_RUN_MAX_TOTAL_TOKENS, AGENT_RUN_MAX_EVIDENCE_BYTES, AGENT_RUN_MAX_WALL_CLOCK_SECONDS, AGENT_TOOL_TIMEOUT_MS, AGENT_TOOL_MAX_RESULTS, AGENT_TOOL_MAX_RESULT_BYTES, AGENT_VERDICT_JUDGE_TIMEOUT_MS, AGENT_AUTHORIZED_GRAPHS." \
-  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  --set services.backend.env.AGENT_TRANSLATION_MAX_TOKENS=20000 \
+  --set services.backend.env.AGENT_TRANSLATION_MAX_CALLS=30
 
 expect_fail "the agent tier with ten of its mandatory knobs names only the missing one" \
   "mandatory agent knobs are not set (agent.server.env): AGENT_AUTHORIZED_GRAPHS." \
@@ -1028,6 +1035,24 @@ expect_fail "the agent tier with ten of its mandatory knobs names only the missi
 expect_ok "the agent tier with its complete knob set renders" \
   $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
   $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
+
+# 34e. The backend translation leg's knobs (issue #2353 — the #2348 class,
+#      one service over): the two REQUIRED agentic translation knobs are
+#      read fail-closed by the backend leg; a deployment missing one
+#      skips answer translation (the answer stays English) with an ERROR
+#      log line as the only signal. The render refuses BY NAME. The
+#      second case proves the guard reads the operator's rows: ten rows
+#      of eleven would name only the missing one — here, one of two.
+expect_fail "the agent tier without the backend translation knobs" \
+  "agentic translation knobs are not set (services.backend.env): AGENT_TRANSLATION_MAX_TOKENS, AGENT_TRANSLATION_MAX_CALLS." \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'backend.env.AGENT_TRANSLATION')
+
+expect_fail "the agent tier with one backend translation knob names only the missing one" \
+  "agentic translation knobs are not set (services.backend.env): AGENT_TRANSLATION_MAX_CALLS." \
+  $(valid_flags) --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags" | grep -v 'backend.env.AGENT_TRANSLATION') \
+  --set services.backend.env.AGENT_TRANSLATION_MAX_TOKENS=20000
 
 # 34c. The web-search sub-tier (issue #2349) is the AGENT tier's: the
 #      adapter is fail-closed (the query passes the pii-service, only the

@@ -7,9 +7,10 @@
   6000; healthcheck hits /health on that port.
 */}}
 {{- $opea := .Values.opea | default dict -}}
+{{- $legacyQuery := $opea.legacyQuery | default dict -}}
 {{- $opeaEmbedding := $opea.embedding | default dict -}}
 
-{{- if $opea.enabled -}}
+{{- if $legacyQuery.enabled -}}
 {{- $vals := deepCopy .Values -}}
 {{- $embeddingEndpoint := include "genieai-umbrella.opeaGpuEndpoint" (dict "root" . "path" "embedding") -}}
 {{- $urls := list

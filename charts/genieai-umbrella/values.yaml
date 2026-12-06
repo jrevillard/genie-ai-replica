@@ -691,7 +691,10 @@ dependencyGraph:
     keycloak:
       - postgres
   # One switch renders all six orchestrators, so every node below is on
-  # exactly when opea.enabled is. Edges are the in-cluster Services each
+  # exactly when its tier gate is: the legacy-query family (chatqna,
+  # embedding, retriever, reranker, translation) follows
+  # opea.legacyQuery.enabled, dataprep follows opea.enabled (#2359).
+  # Edges are the in-cluster Services each
   # orchestrator dials, read off its rendered env rows.
   opea:
     chatqna:
@@ -707,7 +710,12 @@ dependencyGraph:
       - backend
       - keycloak
       - arangodb
-      - embedding
+      # NO embedding edge (#2359): dataprep dials the RAW model endpoints
+      # (TEI_EMBEDDING_ENDPOINT default http://tei:80 / the GPU node's
+      # /embed), not the embedding wrapper — the wrapper is the legacy-query
+      # family's citizen now, and an edge here would make the ingestion-only
+      # posture (opea on, legacyQuery off) fail the pre-install dep-check on
+      # a deployment it never needed.
     retriever:
       - arangodb
       - embedding
@@ -1351,6 +1359,19 @@ opea:
   # the sha — so pin it by name in the per-service image tag.
   imageTagSuffix: ""
   enabled: false
+  legacyQuery:
+    # The legacy-query family (issue #2359): chatqna, retriever, the
+    # embedding/reranker wrappers, translation. The agentic path carries zero
+    # of them (the agent does retrieval in-process and dials the raw model
+    # services), so they are retired from the default deployment — the same
+    # posture Compose ships (`--profile legacy-query` +
+    # DEPLOY_LEGACY_QUERY=0). Set true to restore the BFF legacy relay
+    # (AGENT_ENABLED=0) — the rollback path — on a deployment that answers
+    # chat through the OPEA chatqna pipeline. dataprep and the model
+    # Deployments stay on `opea.enabled` and are NOT affected by this flag;
+    # the chatqna family's egress peers (embedding, retriever, reranker,
+    # translation) ride this same flag, so the family renders whole.
+    enabled: false
   gpu:
     # external: model endpoints live on a remote GPU node (nodeHost + paths).
     # in-cluster: vLLM/TEI Deployments are rendered by this chart and the

@@ -1,5 +1,8 @@
 {{- $services := .Values.services | default dict -}}
 {{- $opea := .Values.opea | default dict -}}
+{{- /* The legacy-query family's flag (#2359): the BFF legacy relay dials the
+chatqna Service, whose tier moved off opea.enabled to its own switch. */ -}}
+{{- $legacyQuery := $opea.legacyQuery | default dict -}}
 {{- $okf := .Values.okf | default dict -}}
 {{- $opeaRetriever := $opea.retriever | default dict -}}
 {{- $data := .Values.data | default dict -}}
@@ -35,6 +38,28 @@ degrade this egress rule to the default port. */ -}}
 {{- if $svcBackend.enabled -}}
 {{- $ns := .Values.namespace -}}
 {{- $backendVals := deepCopy .Values -}}
+{{- /* The two REQUIRED agentic translation knobs (issue #2353 — the
+#2348 guard shape, one service over). The backend leg reads both
+fail-closed at construction: a deployment missing one skips answer
+translation with an ERROR log and the agent answer stays English — the
+only signal is a log line, and the trap is exactly #2348's class
+(mandatory knobs, discoverable only from runtime behavior). The rows
+below render them EMPTY by design (the budget is the deployment's own
+choice, never defaulted), so the render refuses a tier-on deployment
+that has not set them, naming the values path the operator rows go
+through. */ -}}
+{{- if eq true (index $agent "enabled") -}}
+{{- $backendEnv := $svcBackend.env | default dict -}}
+{{- $missingTranslationKnobs := list -}}
+{{- range $_ := list "AGENT_TRANSLATION_MAX_TOKENS" "AGENT_TRANSLATION_MAX_CALLS" -}}
+{{- if eq (trim (index $backendEnv . | default "" | toString)) "" -}}
+{{- $missingTranslationKnobs = append $missingTranslationKnobs . -}}
+{{- end -}}
+{{- end -}}
+{{- if $missingTranslationKnobs -}}
+{{- fail (printf "agent.enabled is true but the backend's agentic translation knobs are not set (services.backend.env): %s. Both are read fail-closed by the translation leg — a deployment missing one skips answer translation and the answer stays English, with an ERROR line in the backend log as the only signal. Size them from a measured long answer (docs/agent-budget-deadline-pairs.md) and set them before the install." (join ", " $missingTranslationKnobs)) -}}
+{{- end -}}
+{{- end -}}
 {{- /* Remote translation API (OpenAI-compatible vLLM). An explicit
 value wins. Otherwise the endpoint derives from the OPEA tier the same
 way the other five orchestrators derive theirs, through
@@ -117,7 +142,7 @@ default, not an immediate failure. */ -}}
 host defaults to the in-cluster chatqna Service; the code default names
 a compose-only service that does not resolve here. */ -}}
 {{- $opeaHost := $svcBackend.opeaHost -}}
-{{- if and (not $opeaHost) $opea.enabled -}}
+{{- if and (not $opeaHost) $legacyQuery.enabled -}}
 {{- $opeaHost = printf "chatqna.%s.svc.cluster.local" .Values.namespace -}}
 {{- end -}}
 {{- if $opeaHost }}
@@ -386,7 +411,7 @@ spec:
       ports:
         - protocol: TCP
           port: {{ $servicesDocumentRepository.port | default 3001 }}
-    {{- if $opea.enabled }}
+    {{- if $legacyQuery.enabled }}
     # Chat stream: the backend dials the chatqna orchestrator directly
     # (OPEA_HOST:8888) when the OPEA tier is enabled. query-service.js
     # builds the URL internally; this egress rule is the only

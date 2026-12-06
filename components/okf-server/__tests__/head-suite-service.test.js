@@ -3840,7 +3840,7 @@ describe('forbiddenCollisionCards (#2334 fix round — the repo pre-flight)', ()
     __mockDb.query.mockImplementation(async () => ({ all: async () => [] }));
     const authz = { scopes: ['okf:t:r:read'], isSuperAdmin: false };
     await svc.forbiddenCollisionCards('me', { authz });
-    expect(repositoryService.getById).toHaveBeenCalledWith('me', { authz });
+    expect(repositoryService.getById).toHaveBeenCalledWith('me', { authz, lean: true });
   });
 });
 
@@ -4024,7 +4024,7 @@ describe('stealMatrix (#2332 WI-1 — who stole what, carrier-wide)', () => {
     );
     const authz = { scopes: ['okf:t:me:read'], isSuperAdmin: false };
     await expect(svc.stealMatrix('ghost', { authz })).rejects.toMatchObject({ code: 'REPO_NOT_FOUND' });
-    expect(repositoryService.getById).toHaveBeenCalledWith('ghost', { authz });
+    expect(repositoryService.getById).toHaveBeenCalledWith('ghost', { authz, lean: true });
   });
 });
 
@@ -4039,7 +4039,7 @@ describe('#2332 baseline round — pre-flights + read-time rival redaction', () 
     await expect(svc.getExplainFailures('me', 's1', 'x1', {})).rejects.toMatchObject({ code: 'REPO_NOT_FOUND' });
     await expect(svc.listRuns('me', {}, {})).rejects.toMatchObject({ code: 'REPO_NOT_FOUND' });
     await expect(svc.getRecommendJob('me', 'jk', {})).rejects.toMatchObject({ code: 'REPO_NOT_FOUND' });
-    expect(repositoryService.getById).toHaveBeenCalledWith('me', { authz: undefined });
+    expect(repositoryService.getById).toHaveBeenCalledWith('me', { authz: undefined, lean: true });
   });
 
   const PAIRS = [
@@ -4210,7 +4210,7 @@ describe('#2332 fix round — run-poll redaction, drift producer, begin pre-flig
     );
     await expect(svc.beginRunSuite('me', 's1', {})).rejects.toMatchObject({ code: 'REPO_NOT_FOUND' });
     await expect(svc.beginExplainFailures('me', 's1', {})).rejects.toMatchObject({ code: 'REPO_NOT_FOUND' });
-    expect(repositoryService.getById).toHaveBeenCalledWith('me', { authz: undefined });
+    expect(repositoryService.getById).toHaveBeenCalledWith('me', { authz: undefined, lean: true });
   });
 
   it('the redaction logs its redactions (verbose logging law) — a locked rival leaves a warn line naming it', async () => {
@@ -4330,7 +4330,7 @@ describe('#2344 — the sharpening block rides the caller-facing redaction', () 
     repositoryService.getById.mockResolvedValue({ _key: 'rival-locked' });
     seedSharp('x13');
     const out = await svc.getRunSuite('me', 's1', 'x13', {});
-    expect(repositoryService.getById).toHaveBeenCalledWith('rival-locked', { authz: undefined });
+    expect(repositoryService.getById).toHaveBeenCalledWith('rival-locked', { authz: undefined, lean: true });
     expect(out.payload.sharpening.claim_tags).toEqual(['settlement-workflow']);
   });
 

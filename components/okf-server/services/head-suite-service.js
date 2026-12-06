@@ -611,7 +611,7 @@ function suiteBoundaryRows(suiteDoc) {
 async function generateSuite(repoId, payload = {}, opts = {}) {
   return withSpan('okf.headsuite.generate', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
-    const repo = await repositoryService.getById(repoId, { authz: opts.authz });
+    const repo = await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const fm = await frontmatterService.readFrontmatterFromRepoDoc(repoId);
     if (!fm) {
       const err = new Error('repo has no stored frontmatter — save tags before generating a suite');
@@ -1179,7 +1179,7 @@ async function bindSuite(repoId, suiteKey, contextId, opts = {}) {
   return withSpan('okf.headsuite.bind', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
     span.setAttribute('okf.suite_key', suiteKey);
-    await repositoryService.getById(repoId, { authz: opts.authz });
+    await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const db = await dbService.getConnection();
     await ensureCollection(db);
     const suite = await loadSuiteDoc(db, repoId, suiteKey);
@@ -1324,7 +1324,7 @@ async function beginSuiteGeneration(repoId, payload = {}, opts = {}) {
   // operator sees), not in the detached worker where it would surface as a
   // failed poll.
   if (opts.binding) {
-    const repoName = (await repositoryService.getById(repoId, { authz: opts.authz }))?.name || repoId;
+    const repoName = (await repositoryService.getById(repoId, { authz: opts.authz, lean: true }))?.name || repoId;
     assertUnderTestInCarrier(repoId, repoName, opts.binding);
   }
   const suiteKey = `s${Date.now()}-${crypto.randomUUID().slice(0, 6)}`;
@@ -1355,7 +1355,7 @@ async function beginSuiteGeneration(repoId, payload = {}, opts = {}) {
 async function addQueries(repoId, suiteKey, payload = {}, opts = {}) {
   return withSpan('okf.headsuite.add_queries', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
-    await repositoryService.getById(repoId, { authz: opts.authz });
+    await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const queries = Array.isArray(payload.queries) ? payload.queries : [];
     const clean = queries
       .filter(
@@ -1437,7 +1437,7 @@ const SUITE_ROW_CAPS = {
 async function getSuite(repoId, suiteKey, opts = {}) {
   return withSpan('okf.headsuite.get', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
-    await repositoryService.getById(repoId, { authz: opts.authz });
+    await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const db = await dbService.getConnection();
     await ensureCollection(db);
     if (suiteGenerationInFlight(repoId, suiteKey)) {
@@ -1466,7 +1466,7 @@ async function getSuite(repoId, suiteKey, opts = {}) {
 async function updateSuiteRows(repoId, suiteKey, payload = {}, opts = {}) {
   return withSpan('okf.headsuite.update_rows', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
-    await repositoryService.getById(repoId, { authz: opts.authz });
+    await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const updates = Array.isArray(payload.updates) ? payload.updates : [];
     const removes = Array.isArray(payload.removes) ? payload.removes : [];
     const validRow = (q) =>
@@ -1678,7 +1678,7 @@ async function updateSuiteRows(repoId, suiteKey, payload = {}, opts = {}) {
 async function renameSuite(repoId, suiteKey, payload = {}, opts = {}) {
   return withSpan('okf.headsuite.rename', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
-    await repositoryService.getById(repoId, { authz: opts.authz });
+    await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const name = typeof payload.name === 'string' ? payload.name.trim().slice(0, 80) : '';
     if (!name) {
       const err = new Error('name (1-80 chars) is required');
@@ -1710,7 +1710,7 @@ async function renameSuite(repoId, suiteKey, payload = {}, opts = {}) {
 async function deleteSuite(repoId, suiteKey, opts = {}) {
   return withSpan('okf.headsuite.delete', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
-    await repositoryService.getById(repoId, { authz: opts.authz });
+    await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const db = await dbService.getConnection();
     await ensureCollection(db);
     if (suiteGenerationInFlight(repoId, suiteKey)) {
@@ -1956,7 +1956,7 @@ async function probeSuiteQuery(repoId, suiteKey, payload = {}, opts = {}) {
       err.status = 400;
       throw err;
     }
-    const repo = await repositoryService.getById(repoId, { authz: opts.authz });
+    const repo = await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const db = await dbService.getConnection();
     await ensureCollection(db);
     const suite = await loadSuiteDoc(db, repoId, suiteKey);
@@ -2220,7 +2220,7 @@ function pairingRefusal(pairingResult, suiteContext, runContext) {
 async function runSuite(repoId, suiteKey, opts = {}) {
   return withSpan('okf.headsuite.run', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
-    const repo = await repositoryService.getById(repoId, { authz: opts.authz });
+    const repo = await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const db = await dbService.getConnection();
     await ensureCollection(db);
     const suite = await loadSuiteDoc(db, repoId, suiteKey);
@@ -2587,7 +2587,7 @@ function suiteRunRunning(suiteKey, runKey) {
 async function beginRunSuite(repoId, suiteKey, opts = {}) {
   // #2332 review round — the family pre-flight: the begin paths minted
   // work for soft-deleted/out-of-authz repos the readers already 404'd.
-  await repositoryService.getById(repoId, { authz: opts.authz });
+  await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   const db = await dbService.getConnection();
   await ensureCollection(db);
   // validate the suite BEFORE minting (sync 404/409 — no phantom keys)
@@ -2706,7 +2706,7 @@ async function getRunSuite(repoId, suiteKey, runKey, opts = {}) {
   // #2332 baseline round — the family pre-flight: getById throws the
   // canonical REPO_NOT_FOUND 404 for missing/soft-deleted/out-of-authz
   // repos. The controller already passed readOpts here; it was ignored.
-  await repositoryService.getById(repoId, { authz: opts.authz });
+  await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   const db = await dbService.getConnection();
   await ensureCollection(db);
   if (suiteRunRunning(suiteKey, runKey)) {
@@ -3181,7 +3181,7 @@ function summarizeRun(results, ctx = {}) {
 
 async function listRuns(repoId, payload = {}, opts = {}) {
   // #2332 baseline round — the family pre-flight.
-  await repositoryService.getById(repoId, { authz: opts.authz });
+  await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   const limit = clampCount(payload.limit, 20, 100);
   const kind = ['run', 'suite', 'all'].includes(payload.kind) ? payload.kind : 'run';
   const db = await dbService.getConnection();
@@ -3243,7 +3243,7 @@ const explainInFlight = new Map();
  */
 async function beginExplainFailures(repoId, suiteKey, opts = {}) {
   // #2332 review round — the family pre-flight (same as the readers).
-  await repositoryService.getById(repoId, { authz: opts.authz });
+  await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   const db = await dbService.getConnection();
   await ensureCollection(db);
   const suite = await loadSuiteDoc(db, repoId, suiteKey);
@@ -3354,7 +3354,7 @@ async function redactPairAdvice(payload, opts = {}) {
     for (const [pairIndex, pair] of payload.pair_advice.entries()) {
       if (pair && pair.by_repo) {
         try {
-          await repositoryService.getById(pair.by_repo, { authz: opts.authz });
+          await repositoryService.getById(pair.by_repo, { authz: opts.authz, lean: true });
           redacted.push(pair);
           if (pairIndex === 0) dominantTraversable = true;
           continue;
@@ -3442,7 +3442,7 @@ function redactSharpening(payload, dominantTraversable) {
 async function getExplainFailures(repoId, suiteKey, runKey, opts = {}) {
   // #2332 baseline round — the family pre-flight (soft-deleted repos
   // must 404 here like everywhere else).
-  await repositoryService.getById(repoId, { authz: opts.authz });
+  await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   const db = await dbService.getConnection();
   await ensureCollection(db);
   if (explainInFlight.get(suiteKey) === runKey) {
@@ -3580,7 +3580,7 @@ async function forbiddenCollisionCards(repoId, opts = {}) {
   // REPO_NOT_FOUND 404 for missing/soft-deleted/out-of-authz repos (no
   // null path exists), and the caller's authz rides the read like every
   // sibling.
-  await repositoryService.getById(repoId, { authz: opts.authz });
+  await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   // #2332 /simplify — REAL concurrency: the run query RIDES the
   // Promise.all now (the old form awaited it before the Promise.all
   // started, so the two reads never actually overlapped).
@@ -3639,7 +3639,7 @@ async function stealMatrix(repoId, opts = {}) {
   await ensureCollection(db);
   // the family pre-flight: getById throws the canonical REPO_NOT_FOUND 404
   // (missing/soft-deleted/out-of-authz); the caller's authz rides the read.
-  await repositoryService.getById(repoId, { authz: opts.authz });
+  await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   const run = await loadFamilyRun(db, repoId, opts.runKey, 'steal');
   if (!run) {
     return {
@@ -4392,7 +4392,7 @@ async function recommendTagSet(repoId, payload = {}, opts = {}) {
     const runLimit = Math.max(1, Math.min(parseInt(payload.run_limit, 10) || 5, 20));
     const db = await dbService.getConnection();
     await ensureCollection(db);
-    const repo = await repositoryService.getById(repoId, { authz: opts.authz });
+    const repo = await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const fm = await frontmatterService.readFrontmatterFromRepoDoc(repoId);
     const head = repo.head;
     if (!head || !Array.isArray(head.vector)) {
@@ -4820,7 +4820,7 @@ async function beginRecommendTagSet(repoId, payload = {}, opts = {}) {
   await ensureCollection(db);
   // Synchronous pre-flight so the instant mistakes (no head, no runs)
   // stay 404/409 instead of becoming a 202 that fails on the first poll.
-  const repo = await repositoryService.getById(repoId, { authz: opts.authz });
+  const repo = await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   if (!repo.head || !Array.isArray(repo.head.vector)) {
     const err = new Error('repo has no vectorized head — rebuild it before asking for advice');
     err.code = 'NO_HEAD';
@@ -4911,7 +4911,7 @@ async function beginRecommendTagSet(repoId, payload = {}, opts = {}) {
  * {status:'failed', error}, or the finished advice in `payload`. */
 async function getRecommendJob(repoId, jobKey, opts = {}) {
   // #2332 baseline round — the family pre-flight.
-  await repositoryService.getById(repoId, { authz: opts.authz });
+  await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   const db = await dbService.getConnection();
   await ensureCollection(db);
   if (recommendInFlight.get(repoId) === jobKey) {
@@ -4975,7 +4975,7 @@ const XLSX_CLASS_CAPS = {
 async function exportSuiteXlsx(repoId, suiteKey, opts = {}) {
   return withSpan('okf.headsuite.export_xlsx', async (span) => {
     span.setAttribute('okf.repo_id', repoId);
-    await repositoryService.getById(repoId, { authz: opts.authz });
+    await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const db = await dbService.getConnection();
     await ensureCollection(db);
     const suite = await loadSuiteDoc(db, repoId, suiteKey);
@@ -5040,7 +5040,7 @@ async function importSuiteXlsx(repoId, bytes, opts = {}) {
     span.setAttribute('okf.repo_id', repoId);
     // captured: the same doc stamps the suite's repo/head versions below —
     // one getById per import, not two (review round)
-    const repo = await repositoryService.getById(repoId, { authz: opts.authz });
+    const repo = await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const resp = await sidecar('/xlsx/import-suite', { body: bytes, contentType: 'application/octet-stream' });
     const parsed = await resp.json();
     const entries = Array.isArray(parsed.entries) ? parsed.entries : [];

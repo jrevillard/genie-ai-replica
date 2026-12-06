@@ -844,7 +844,7 @@ async function attachConceptCounts(rows) {
  * @param {string} repo_id
  * @param {object} opts {domain?, authz?: Set<string>|null}
  */
-async function getById(repo_id, { domain, authz } = {}) {
+async function getById(repo_id, { domain, authz, lean = false } = {}) {
   return withSpan('okf.repo.getById', async (span) => {
     span.setAttribute('okf.operation', 'get');
     span.setAttribute('okf.repo_id', repo_id);
@@ -865,6 +865,16 @@ async function getById(repo_id, { domain, authz } = {}) {
     }
     recordOp('get', 'success');
     const repo = toResponse(doc);
+    // #2340 — the LEAN mode: callers whose contract is only the throw /
+    // exists+authz verdict above (the head-suite/head-test pre-flights, the
+    // explain and run polls — 2s/2.5s ticks re-verifying a repo that passed
+    // the identical gate at begin()) skip the enrichment: attachIndexingPending
+    // (a count query), the conformance metrics COLLECT over all concept rows,
+    // and the pii document-references AQL. Everything toResponse carries
+    // (name, head, version, ingested_graph_name, lifecycle_state,
+    // frontmatter) is still there — only the controllers' response-shaped
+    // extras are not, and those are the editor's product, not the polls'.
+    if (lean) return repo;
     await attachIndexingPending([repo]);
     try {
       repo.metrics = await conformanceService.getRepoMetrics(repo_id);

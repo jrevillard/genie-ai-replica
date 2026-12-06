@@ -26,7 +26,6 @@ from conftest import (
 )
 from fastapi.testclient import TestClient
 
-
 pytestmark = pytest.mark.usefixtures("service_auth_bypass")
 
 

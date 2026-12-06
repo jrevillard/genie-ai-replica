@@ -53,12 +53,12 @@ def seed_slots() -> None:
     _appointments.clear()
     _idempotency.clear()
     _slots[PINNED_DAY] = [
-        {"id": "s1", "start": "2026-12-01T08:00", "duration_min": 30},
-        {"id": "s2", "start": "2026-12-01T09:00", "duration_min": 30},
-        {"id": "s3", "start": "2026-12-01T10:00", "duration_min": 30},
-        {"id": "s4", "start": "2026-12-01T11:00", "duration_min": 45},
-        {"id": "s5", "start": "2026-12-01T13:00", "duration_min": 30},
-        {"id": "s6", "start": "2026-12-01T14:00", "duration_min": 60},
+        {"id": "s1", "start": f"{PINNED_DAY}T08:00", "duration_min": 30},
+        {"id": "s2", "start": f"{PINNED_DAY}T09:00", "duration_min": 30},
+        {"id": "s3", "start": f"{PINNED_DAY}T10:00", "duration_min": 30},
+        {"id": "s4", "start": f"{PINNED_DAY}T11:00", "duration_min": 45},
+        {"id": "s5", "start": f"{PINNED_DAY}T13:00", "duration_min": 30},
+        {"id": "s6", "start": f"{PINNED_DAY}T14:00", "duration_min": 60},
     ]
     _slots["2026-12-02"] = [
         {"id": "s7", "start": "2026-12-02T09:30", "duration_min": 30},
@@ -209,7 +209,7 @@ def get_appointment(appointment_id: str) -> dict:
 @mcp.custom_route("/reset", methods=["POST"])
 async def reset_calendar(request: Request) -> JSONResponse:
     seed_slots()
-    return JSONResponse({"date": PINNED_DAY, "slots": len(_slots.get(PINNED_DAY, []))})
+    return JSONResponse({"date": PINNED_DAY, "slots": len(_slots[PINNED_DAY])})
 
 
 def main() -> None:

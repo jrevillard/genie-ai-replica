@@ -116,11 +116,13 @@ const CONFIRM_VERDICT_PREFIX = '{"booked": true';
 // order-dependence gone: consecutive full-suite runs start from the known
 // calendar no matter what a previous run booked. The door lives on the
 // deployment's own network (the agent's own route to the scheduler), never
-// at the edge: the runner names it with E2E_MOCK_SCHEDULER_URL (an http(s)
-// ORIGIN). On a compose venue the service publishes no host port — a
-// tunnel to the container's 8090; on the k8s venue a port-forward of the
-// mock-scheduler Service. The recipe item above names both.
+// at the edge; the runner names it with E2E_MOCK_SCHEDULER_URL, an http(s)
+// ORIGIN — unauthenticated, which is exactly why it stays off the edge.
+// The provisioning recipe (item 6 above) owns the reachability spellings.
 const RESET_BUDGET_MS = 15000;
+// The hook's own bound sits ABOVE the fetch's abort budget so a slow door
+// surfaces the NAMED timeout (the abort), never the generic hook expiry.
+const RESET_HOOK_BUDGET_MS = RESET_BUDGET_MS + 5000;
 const E2E_MOCK_SCHEDULER_URL = 'E2E_MOCK_SCHEDULER_URL';
 // The summary POST /reset must answer — the seeded pinned day, computed
 // server-side from the state the reset re-seeded.
@@ -153,7 +155,7 @@ test.describe('Chatbot — an errand run pauses for the choice and the decision 
   // FAIL naming what was observed — a stale calendar must never ride
   // into the run, and no catch-and-continue exists here.
   test.beforeAll(async () => {
-    test.setTimeout(RESET_BUDGET_MS);
+    test.setTimeout(RESET_HOOK_BUDGET_MS);
     const raw = process.env[E2E_MOCK_SCHEDULER_URL];
     if (!raw) {
       throw new Error(

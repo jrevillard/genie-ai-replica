@@ -182,6 +182,7 @@ in hybrid mode — MUST match the retriever's own ARANGO_GRAPH_NAME
     (dict "name" "AGENT_ENABLED" "value" (ternary "1" "0" (eq true (index $agent "enabled"))))
     (dict "name" "AGENT_SERVICE_URL" "value" (printf "http://agent-service:%d" $agentPort))
     (dict "name" "AGENT_UPSTREAM_TIMEOUT_MS" "value" "3600000")
+    (dict "name" "KC_AGENT_CLIENT_ID" "value" "backend-agent-client")
     (dict "name" "AGENT_TRANSLATION_MAX_TOKENS" "value" "")
     (dict "name" "AGENT_TRANSLATION_MAX_CALLS" "value" "")
 -}}

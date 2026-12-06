@@ -83,7 +83,9 @@ const { sidecar } = require('./ragas-sidecar-client');
 // #2334 WI-3 — the deterministic forbidden-collision detector (pure; no
 // LLM, no DB): token/lemma overlap between a repo's forbidden tags and
 // its queries, with the run's measured forbidden_cosine as evidence.
-const { detectForbiddenCollisions, isSteal, lostPositive } = require('./forbidden-collision-detector');
+const { detectForbiddenCollisions, isSteal, lostPositive, claimedNegative } = require('./forbidden-collision-detector');
+// #2338 WI-7 — the six-class failure classifier (deterministic, pure)
+const { classifyFailureRows, FAILURE_CLASSES } = require('./head-failure-classes');
 
 const HEAD_TEST_RUNS_COLLECTION = 'okf_head_test_runs';
 // Story 1-8f — per-class generation ceilings ("any number of tests for any
@@ -587,6 +589,18 @@ function loadSuiteDoc(db, repoId, suiteKey) {
     });
 }
 
+/**
+ * #2338 WI-7 — the ONE seam for reading a suite's boundary population:
+ * post-rename suites carry payload.boundary; suites minted by the
+ * DEPLOYED pre-rename builds persist the SAME rows under payload.out_set.
+ * The fallback is load-bearing (the /simplify round's altitude finding) —
+ * the next reader inherits this seam instead of re-deriving the legacy key.
+ */
+function suiteBoundaryRows(suiteDoc) {
+  const p = suiteDoc && suiteDoc.payload;
+  return (p && (p.boundary || p.out_set)) || [];
+}
+
 // ---------- public: generate ----------
 
 async function generateSuite(repoId, payload = {}, opts = {}) {
@@ -640,8 +654,9 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
       // The EXCLUDED set: what the evaluated scope does NOT include. The
       // abstention probes are minted from these — and only from these the
       // caller may read (the binding already dropped the rest).
-      // binding.out_set = the context's EXCLUDED repositories — the name
-      // collision with payload.out_set is fenced at the span attribute.
+      // binding.out_set = the context's EXCLUDED repositories. (The suite
+      // payload's migrated rows are payload.boundary — the WI-7 rename
+      // removed the out_set name collision; the binding keeps its name.)
       const outIds = (binding.out_set || []).map((r) => r.repo_id).filter((id) => id !== repoId);
       outSiblings = outIds.length ? await loadSiblingContext(db, repoId, { repoIds: outIds }) : [];
     }
@@ -881,15 +896,15 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
 
     // #2336 WI-5 — the UNANSWERABILITY GATE: on a bound context a labeled
     // positive whose subject_class no carrier repo carries is unanswerable
-    // by construction — it MIGRATES to payload.out_set as a boundary row
+    // by construction — it MIGRATES to payload.boundary as a boundary row
     // (a reclassification, never a discard: preserved, counted, reasoned).
     // Binding-only; unlabeled positives stay — the gate moves only rows it
     // can classify.
-    const outSetRows = [];
+    const boundaryRows = [];
     // the class-count map — computed once at the END of the gate, read by
-    // the out_set log AND the generated log; null prototype so a
+    // the boundary log AND the generated log; null prototype so a
     // '__proto__' subject_class is counted, never silently dropped
-    let outSetClasses = Object.create(null);
+    let boundaryClasses = Object.create(null);
     if (binding) {
       // Class tags canonicalize through slugify (the SSOT this repo
       // already runs on — #1190) before membership: the model produces
@@ -920,10 +935,10 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
         // the persisted label caps at 80 — a runaway model label would
         // otherwise bloat every migrated row and the log map's keys
         const clsLabel = labeled.slice(0, 80);
-        outSetRows.push({
+        boundaryRows.push({
           query: String(p.query).trim(),
           kind: 'negative',
-          cls: 'out_set',
+          cls: 'boundary',
           source: 'llm',
           subject_class: clsLabel,
           expected_repo: null,
@@ -934,15 +949,15 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
             '" is carried by NO repository in the evaluated carrier — unanswerable by construction (boundary probe, not a positive)'
         });
       }
-      outSetClasses = outSetRows.reduce(
+      boundaryClasses = boundaryRows.reduce(
         (m, r) => ((m[r.subject_class] = (m[r.subject_class] || 0) + 1), m),
         Object.create(null)
       );
-      if (outSetRows.length) {
-        logger.info('head-suite.generate.out_set', {
+      if (boundaryRows.length) {
+        logger.info('head-suite.generate.boundary', {
           repo_id: repoId,
-          migrated: outSetRows.length,
-          classes: outSetClasses,
+          migrated: boundaryRows.length,
+          classes: boundaryClasses,
           carrier_map: [...carrierMap]
         });
       }
@@ -1086,7 +1101,7 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
         // pass bar stays honest); the Lab's boundary machinery owns them.
         // Absent on a suite minted without a context — the gate never
         // fired, and an empty array would claim it did.
-        ...(binding ? { out_set: outSetRows } : {}),
+        ...(binding ? { boundary: boundaryRows } : {}),
         keywords: llm.keywords.filter((k) => typeof k === 'string'),
         notes: [],
         // #2061 phase 3 (E-7): the CONTEXT SNAPSHOT this suite was minted
@@ -1116,11 +1131,10 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
       return m;
     }, {});
     span.setAttribute('okf.headsuite.positives', dedupedPositives.length);
-    // 'out_set' here is the MIGRATED BOUNDARY POSITIVES (payload.out_set
-    // below) — NOT the binding's out_set (the context's excluded
-    // repositories, the abstention source). Same words, different things;
-    // the comment is the fence.
-    span.setAttribute('okf.headsuite.out_set', outSetRows.length);
+    // The MIGRATED BOUNDARY POSITIVES (payload.boundary below) — distinct
+    // from the binding's out_set (the context's excluded repositories, the
+    // abstention source), which keeps its name after the WI-7 rename.
+    span.setAttribute('okf.headsuite.boundary', boundaryRows.length);
     span.setAttribute('okf.headsuite.negatives', suiteDoc.payload.negative.length);
     span.setAttribute('okf.headsuite.offdomain', byClass['off-domain'] || 0);
     span.setAttribute('okf.headsuite.meta', byClass.meta || 0);
@@ -1132,8 +1146,8 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
       negatives: suiteDoc.payload.negative.length,
       by_class: byClass,
       off_domain_topics: randomTopics,
-      out_set: binding ? outSetRows.length : null,
-      out_set_classes: binding ? outSetClasses : null
+      boundary: binding ? boundaryRows.length : null,
+      boundary_classes: binding ? boundaryClasses : null
     });
     return suiteDoc;
   });
@@ -3645,7 +3659,7 @@ async function explainSuiteFailures(repoId, suiteKey, opts = {}) {
       err.status = 404;
       throw err;
     }
-    const failing = (run.payload.results || []).filter((q) => q && q.kind && q.kind !== 'positive' && q.head_claimed);
+    const failing = (run.payload.results || []).filter((q) => claimedNegative(q));
     // Story 1-8d — the loop must see BOTH failure kinds. Killed positives
     // are the over-suppression signature: aggregate their veto attribution
     // so the advice is tag REMOVAL (one-click in the Lab), not addition.
@@ -3679,6 +3693,29 @@ async function explainSuiteFailures(repoId, suiteKey, opts = {}) {
         failureClassification.no_winner += 1;
       }
     }
+    // #2338 WI-7 — the six-class grouping: the run's rows partition into
+    // the per-row classes; the suite's boundary population (payload.boundary)
+    // feeds class 4. The suite doc is loaded FAIL-SOFT — a vanished suite is
+    // honest absence (count 0), never a broken explain.
+    let boundaryRows = [];
+    try {
+      const suiteDoc = await loadSuiteDoc(db, repoId, suiteKey);
+      boundaryRows = suiteBoundaryRows(suiteDoc);
+    } catch (e) {
+      logger.warn('head-suite.explain.boundary_load_failed', {
+        repo_id: repoId,
+        suite_key: suiteKey,
+        error: e.message
+      });
+    }
+    const classified = classifyFailureRows(run.payload.results || [], repoId, { boundaryRows });
+    span.setAttribute('okf.headsuite.failing_classified', classified.failing_total);
+    logger.info('head-suite.explain.failure_classes', {
+      repo_id: repoId,
+      suite_key: suiteKey,
+      classified: classified.failing_total,
+      counts: Object.fromEntries(FAILURE_CLASSES.map((k) => [k, classified.classes[k].count]))
+    });
     const removalSuggestions = Object.entries(vetoCounts)
       .map(([tag, killed]) => ({ tag, killed }))
       .sort((a, b) => b.killed - a.killed);
@@ -3720,6 +3757,10 @@ async function explainSuiteFailures(repoId, suiteKey, opts = {}) {
       // stays null when there were no positives at all: the accounting was
       // not measured, which is not the same claim as "nothing was stolen".
       failure_classification: failureClassification,
+      // #2338 WI-7 — the six-class grouping (additive; the four-way
+      // accounting above stays for every existing consumer).
+      failure_classes: classified.classes,
+      failure_rows: classified.failure_rows,
       // #2334 WI-3 — the deterministic collision cards (early warning on
       // PASSING queries too, not only the killed ones).
       forbidden_collision_cards: collisionCards,

@@ -3873,6 +3873,32 @@ export default {
         positiveFailuresTitle: 'Por que os positivos deixaram de passar',
         classification:
           'Positivos perdidos: {steal} roubados por um rival, {veto} vetados por etiquetas próprias, {margin} eliminados por margem, {nowin} sem reclamante.',
+        classes: {
+          rivalLexicalEcho: '{n} pergunta(s) que um repositório vizinho ganha porque as palavras se parecem',
+          rivalLexicalEchoAction:
+            'Ensine o rival vencedor a se afastar — adicione etiquetas distintas à lista proibida dele.',
+          outOfFamilyAdvertising:
+            '{n} pergunta(s) que este repositório reivindicou embora estejam fora do que deveria responder',
+          outOfFamilyAdvertisingAction:
+            'Remova ou reformule as etiquetas amplas demais que fazem o repositório reivindicar o que não deve.',
+          victimForbiddenSelfSabotage:
+            '{n} pergunta(s) do próprio repositório bloqueada(s) pelas suas próprias etiquetas proibidas',
+          victimForbiddenSelfSabotageAction: 'Reformule a etiqueta proibida em colisão — a evidência acima a nomeia.',
+          aspirationalFrontmatter: '{n} pergunta(s) sobre um tema que nenhum repositório do escopo avaliado cobre',
+          aspirationalFrontmatterAction:
+            'Corrija os temas declarados ou divida o corpus — estas perguntas foram para o conjunto fronteira da suíte.',
+          carrierAccessLeak: '{n} pergunta(s) respondida(s) embora pertençam fora do escopo avaliado',
+          carrierAccessLeakAction:
+            'Corrija o acesso — conceda ou delimite o escopo no painel Access. Nenhum ajuste de etiquetas se aplica aqui.',
+          marginNoise: '{n} pergunta(s) perdida(s) por pouco — sem causa sistemática',
+          marginNoiseAction: 'Se se agruparem em torno de um mesmo tema, considere dividir o escopo do repositório.',
+          evidenceStolen: 'ganha por {name}',
+          evidenceMargin: 'margem {m}',
+          evidenceBelongsTo: 'pertence a {repo}',
+          evidenceVeto: 'bloqueada pela etiqueta «{tag}»',
+          evidenceCosine: 'proximidade da etiqueta {c}',
+          evidenceOutOfScope: 'fora do escopo avaliado'
+        },
         pairAdviceTitle: 'Positivos roubados — ordenados por falhas recuperáveis',
         impactRecovers: 'recupera {n}',
         impactSilences: 'silencia {m}',

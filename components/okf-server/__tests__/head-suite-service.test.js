@@ -276,8 +276,8 @@ describe('generateSuite', () => {
   });
 });
 
-// ---------- #2336 WI-5: the unanswerability gate (carrier-aware out_set) ----------
-describe('#2336 WI-5 — the unanswerability gate (carrier-aware out_set)', () => {
+// ---------- #2336 WI-5: the unanswerability gate (carrier-aware boundary) ----------
+describe('#2336 WI-5 — the unanswerability gate (carrier-aware boundary)', () => {
   // The aspirational-claim fixture: the repository under test ADVERTISES a
   // subject class ('commentary') its content does not carry, and the
   // carrier holds NO repository of that class. Rows minted for that class
@@ -306,7 +306,7 @@ describe('#2336 WI-5 — the unanswerability gate (carrier-aware out_set)', () =
     );
   }
 
-  it('moves aspirational-class positives to payload.out_set on a bare carrier', async () => {
+  it('moves aspirational-class positives to payload.boundary on a bare carrier', async () => {
     // the carrier's only sibling carries 'kenya-services' — NOT commentary
     mockSiblings([
       { repo_id: 'sib-x', name: 'Kenya Services', text: 'Kenya gov services', topics: ['kenya-services'] }
@@ -322,18 +322,18 @@ describe('#2336 WI-5 — the unanswerability gate (carrier-aware out_set)', () =
     const suite = await svc.generateSuite('me', { n_positive: 3 }, { binding: BINDING });
     expect(suite.payload.positive).toHaveLength(1);
     expect(suite.payload.positive[0].query).toBe('a primary text analysis query');
-    expect(suite.payload.out_set).toHaveLength(2);
-    expect(suite.payload.out_set[0]).toMatchObject({
+    expect(suite.payload.boundary).toHaveLength(2);
+    expect(suite.payload.boundary[0]).toMatchObject({
       query: 'a commentary query on the primary corpus',
       kind: 'negative',
-      cls: 'out_set',
+      cls: 'boundary',
       subject_class: 'commentary',
       source: 'llm',
       intended_carrier: 'in'
     });
     // the boundary rows never join the SCORED negatives — the run does not
     // score them (the pass bar stays honest; the boundary runtime owns them)
-    expect(suite.payload.negative.some((q) => q.cls === 'out_set')).toBe(false);
+    expect(suite.payload.negative.some((q) => q.cls === 'boundary')).toBe(false);
   });
 
   it('control: a carrier repo carrying X keeps X-candidates as positives', async () => {
@@ -351,7 +351,7 @@ describe('#2336 WI-5 — the unanswerability gate (carrier-aware out_set)', () =
     );
     const suite = await svc.generateSuite('me', { n_positive: 2 }, { binding: BINDING });
     expect(suite.payload.positive).toHaveLength(2);
-    expect(suite.payload.out_set).toHaveLength(0);
+    expect(suite.payload.boundary).toHaveLength(0);
   });
 
   it('unlabeled positives stay positives — the gate moves only rows it can classify', async () => {
@@ -365,7 +365,7 @@ describe('#2336 WI-5 — the unanswerability gate (carrier-aware out_set)', () =
     );
     const suite = await svc.generateSuite('me', { n_positive: 2 }, { binding: BINDING });
     expect(suite.payload.positive).toHaveLength(2);
-    expect(suite.payload.out_set).toHaveLength(0);
+    expect(suite.payload.boundary).toHaveLength(0);
   });
 
   it('without a binding the gate never fires (deployment suites unchanged)', async () => {
@@ -376,7 +376,7 @@ describe('#2336 WI-5 — the unanswerability gate (carrier-aware out_set)', () =
     );
     const suite = await svc.generateSuite('me', { n_positive: 1 }, {});
     expect(suite.payload.positive).toHaveLength(1);
-    expect(suite.payload.out_set).toBeUndefined();
+    expect(suite.payload.boundary).toBeUndefined();
     // and the prompt carried NO carrier map (the gate's vocabulary absent)
     const prompt = frontmatterService.vllmChatCompletions.mock.calls[0][0][0].content;
     expect(prompt).not.toContain('CARRIER TOPIC MAP');
@@ -406,8 +406,8 @@ describe('#2336 WI-5 — the unanswerability gate (carrier-aware out_set)', () =
     );
     const suite = await svc.generateSuite('me', { n_positive: 2 }, { binding: BINDING });
     expect(suite.payload.positive).toHaveLength(1);
-    expect(suite.payload.out_set).toHaveLength(1);
-    expect(suite.payload.out_set[0].subject_class).toBe('commentary');
+    expect(suite.payload.boundary).toHaveLength(1);
+    expect(suite.payload.boundary[0].subject_class).toBe('commentary');
   });
 
   it('class-tag variants canonicalize — a carried class spelled with spaces stays', async () => {
@@ -418,7 +418,7 @@ describe('#2336 WI-5 — the unanswerability gate (carrier-aware out_set)', () =
     );
     const suite = await svc.generateSuite('me', { n_positive: 1 }, { binding: BINDING });
     expect(suite.payload.positive).toHaveLength(1);
-    expect(suite.payload.out_set).toHaveLength(0);
+    expect(suite.payload.boundary).toHaveLength(0);
   });
 
   it('a __proto__ subject_class is counted in the migration log (null-prototype map)', async () => {
@@ -428,9 +428,9 @@ describe('#2336 WI-5 — the unanswerability gate (carrier-aware out_set)', () =
       ['primary-texts']
     );
     const suite = await svc.generateSuite('me', { n_positive: 1 }, { binding: BINDING });
-    expect(suite.payload.out_set).toHaveLength(1);
+    expect(suite.payload.boundary).toHaveLength(1);
     const { logger } = require('../../shared-lib/logger');
-    const call = logger.info.mock.calls.find((c) => c[0] === 'head-suite.generate.out_set');
+    const call = logger.info.mock.calls.find((c) => c[0] === 'head-suite.generate.boundary');
     expect(call).toBeTruthy();
     const arg = call[1];
     expect(arg.migrated).toBe(1);
@@ -450,7 +450,7 @@ describe('#2336 WI-5 — the unanswerability gate (carrier-aware out_set)', () =
     );
     const suite = await svc.generateSuite('me', { n_positive: 2 }, { binding: BINDING });
     expect(suite.payload.positive).toHaveLength(2);
-    expect(suite.payload.out_set).toHaveLength(0);
+    expect(suite.payload.boundary).toHaveLength(0);
   });
 
   it('the persisted subject_class caps the label length', async () => {
@@ -461,9 +461,9 @@ describe('#2336 WI-5 — the unanswerability gate (carrier-aware out_set)', () =
       ['primary-texts']
     );
     const suite = await svc.generateSuite('me', { n_positive: 1 }, { binding: BINDING });
-    expect(suite.payload.out_set).toHaveLength(1);
-    expect(suite.payload.out_set[0].subject_class.length).toBeLessThanOrEqual(80);
-    expect(suite.payload.out_set[0].subject_class).not.toBe(longLabel);
+    expect(suite.payload.boundary).toHaveLength(1);
+    expect(suite.payload.boundary[0].subject_class.length).toBeLessThanOrEqual(80);
+    expect(suite.payload.boundary[0].subject_class).not.toBe(longLabel);
   });
 });
 
@@ -1035,6 +1035,118 @@ describe('listRuns', () => {
     const [aql, bindVars] = __mockDb.query.mock.calls[0];
     expect(aql).not.toContain('@kind');
     expect(bindVars).not.toHaveProperty('kind');
+  });
+});
+
+// ---------- #2338 WI-7: explain carries the six-class failure grouping ----------
+
+describe('#2338 WI-7 — explainSuiteFailures carries the six-class grouping', () => {
+  // the mixed fixture: one row per per-row class + a passing row; the
+  // boundary population rides the suite doc in its own test
+  const { lostSteal, lostVeto, lostMargin, claimedNeg, claimedAbstention } = require('./fixtures/head-failure-rows');
+  // the SAME builders the unit suite rides (the /simplify round — the
+  // hand-rolled copies had already drifted thinner)
+  const SIX_ROWS = [
+    lostSteal({ query: 'q-steal' }),
+    lostVeto({ query: 'q-veto' }),
+    lostMargin({ query: 'q-margin' }),
+    claimedAbstention({ query: 'q-leak' }),
+    claimedNeg({ query: 'q-adv' }),
+    { query: 'q-pass', kind: 'negative', cls: 'confusable', head_claimed: false }
+  ];
+  function mockExplainRun(results, key = 'r1') {
+    __mockDb.query.mockImplementation(async (aql) => {
+      if (aql.includes('r.kind == "run"'))
+        return {
+          all: async () => [
+            {
+              _key: key,
+              repo_id: 'me',
+              kind: 'run',
+              suite_key: 's1',
+              created_at: '2026-12-05T00:00:00.000Z',
+              payload: { results, summary: { pass_rate: 0.5 } }
+            }
+          ]
+        };
+      return { all: async () => [] };
+    });
+    frontmatterService.vllmChatCompletions.mockResolvedValue(llmResponse({ tags: ['Tag One'], notes: 'n' }));
+    headTestService.guardSuggestions.mockResolvedValue({ accepted: ['tag-one'], rejected: [] });
+  }
+
+  it('the explain payload carries failure_classes + failure_rows; the four-way accounting stays', async () => {
+    mockExplainRun(SIX_ROWS);
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    expect(out.failure_classes.rival_lexical_echo.count).toBe(1);
+    expect(out.failure_classes.victim_forbidden_self_sabotage.count).toBe(1);
+    expect(out.failure_classes.margin_noise.count).toBe(1);
+    expect(out.failure_classes.carrier_access_leak.count).toBe(1);
+    expect(out.failure_classes.out_of_family_advertising.count).toBe(1);
+    // no suite doc seeded — class 4 is honestly absent
+    expect(out.failure_classes.aspirational_frontmatter.count).toBe(0);
+    expect(out.failure_rows).toHaveLength(5);
+    expect(out.failure_rows.every((r) => r.failure_class)).toBe(true);
+    // the four-way accounting is UNTOUCHED (incremental over the existing machinery)
+    expect(out.failure_classification).toEqual({ steal: 1, veto_kill: 1, margin_kill: 1, no_winner: 0 });
+  });
+
+  it("the suite's boundary population feeds class 4 (histogram by subject_class)", async () => {
+    mockExplainRun([{ query: 'q-margin', kind: 'positive', under_test_wins_head: false, head_claimed: false }]);
+    if (!__mockDb._stores.okf_head_test_runs) __mockDb._stores.okf_head_test_runs = {};
+    __mockDb._stores.okf_head_test_runs['s1'] = {
+      _key: 's1',
+      repo_id: 'me',
+      kind: 'suite',
+      suite_key: 's1',
+      payload: {
+        boundary: [
+          { query: 'b1', cls: 'boundary', subject_class: 'commentary' },
+          { query: 'b2', cls: 'boundary', subject_class: 'commentary' },
+          { query: 'b3', cls: 'boundary', subject_class: 'legal-aid' }
+        ]
+      }
+    };
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    expect(out.failure_classes.aspirational_frontmatter.count).toBe(3);
+    expect(out.failure_classes.aspirational_frontmatter.by_subject_class).toEqual({ commentary: 2, 'legal-aid': 1 });
+    expect(out.failure_rows).toHaveLength(1); // boundary rows never enter the per-row partition
+  });
+
+  it('a vanished suite degrades to class 4 = 0 — the explain never breaks on it', async () => {
+    mockExplainRun([]);
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    expect(out.failure_classes.aspirational_frontmatter.count).toBe(0);
+    const { logger } = require('../../shared-lib/logger');
+    expect(logger.warn.mock.calls.some((c) => c[0] === 'head-suite.explain.boundary_load_failed')).toBe(true);
+  });
+
+  it('a WI-5-era suite (payload.out_set, the pre-rename key) still feeds class 4', async () => {
+    mockExplainRun([{ query: 'q-margin', kind: 'positive', under_test_wins_head: false, head_claimed: false }]);
+    if (!__mockDb._stores.okf_head_test_runs) __mockDb._stores.okf_head_test_runs = {};
+    __mockDb._stores.okf_head_test_runs['s1'] = {
+      _key: 's1',
+      repo_id: 'me',
+      kind: 'suite',
+      suite_key: 's1',
+      payload: {
+        out_set: [
+          { query: 'o1', cls: 'out_set', subject_class: 'commentary' },
+          { query: 'o2', cls: 'out_set', subject_class: 'commentary' }
+        ]
+      }
+    };
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    expect(out.failure_classes.aspirational_frontmatter.count).toBe(2);
+    expect(out.failure_classes.aspirational_frontmatter.by_subject_class).toEqual({ commentary: 2 });
+  });
+
+  it('the persisted explain doc carries the grouping', async () => {
+    mockExplainRun(SIX_ROWS);
+    await svc.explainSuiteFailures('me', 's1', {});
+    const explain = Object.values(__mockDb._stores.okf_head_test_runs).find((d) => d.kind === 'explain');
+    expect(explain.payload.failure_classes.rival_lexical_echo.count).toBe(1);
+    expect(explain.payload.failure_rows).toHaveLength(5);
   });
 });
 

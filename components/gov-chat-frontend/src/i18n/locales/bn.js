@@ -3838,6 +3838,30 @@ export default {
         positiveFailuresTitle: 'পজিটিভগুলো কেন পাস করা বন্ধ করেছে',
         classification:
           'হারানো পজিটিভ: {steal} প্রতিপক্ষ চুরি করেছে, {veto} নিজের ট্যাগে ভেটো, {margin} মার্জিনে বাদ, {nowin} দাবিদার নেই।',
+        classes: {
+          rivalLexicalEcho: '{n}ট প্রশ্ন পাশের রিপোজিটরি জেতে কারণ শব্দগুলো একই রকম',
+          rivalLexicalEchoAction:
+            'বিজয়ী প্রতিপক্ষকে সরে যেতে শেখান — তার নিষিদ্ধ তালিকায় পার্থক্যমূলক ট্যাগ যোগ করুন।',
+          outOfFamilyAdvertising: '{n}ট প্রশ্ন এই রিপোজিটরি দাবি করেছে যদিও সেগুলো যা উত্তর দেওয়া উচিত তার বাইরে',
+          outOfFamilyAdvertisingAction:
+            'অতিরিক্ত প্রশস্ত ট্যাগগুলো সরান বা নতুন করে লিখুন — যেগুলোর জন্য রিপোজিটরি অযথা দাবি করে।',
+          victimForbiddenSelfSabotage: '{n}ট নিজের প্রশ্ন নিজেরই নিষিদ্ধ ট্যাগে বাধাপ্রাপ্ত',
+          victimForbiddenSelfSabotageAction: 'সংঘর্ষের নিষিদ্ধ ট্যাগটি নতুন করে লিখুন — উপরের প্রমাণ এটির নাম বলে।',
+          aspirationalFrontmatter: '{n}ট প্রশ্ন এমন বিষয়ে যা মূল্যায়িত পরিসরের কোনো রিপোজিটরিই কভার করে না',
+          aspirationalFrontmatterAction:
+            'ঘোষিত বিষয়গুলো ঠিক করুন বা কর্পাস ভাগ করুন — প্রশ্নগুলো স্যুটের সীমানা সেটে চলে গেছে।',
+          carrierAccessLeak: '{n}ট প্রশ্নের উত্তর এসেছে যদিও সেগুলো মূল্যায়িত পরিসরের বাইরের',
+          carrierAccessLeakAction:
+            'প্রবেশাধিকার ঠিক করুন — Access প্যানেলে পরিসর দিন বা সীমাবদ্ধ করুন। ট্যাগ সমন্বয় এখানে প্রযোজ্য নয়।',
+          marginNoise: '{n}ট প্রশ্ন সামান্য ব্যবধানে হেরেছে — কোনো সুসংগত কারণ নেই',
+          marginNoiseAction: 'একই বিষয়ের চারপাশে জড়ো হলে রিপোজিটরির পরিসর ভাগ করার কথা বিবেচনা করুন।',
+          evidenceStolen: 'জিতেছে {name}',
+          evidenceMargin: 'মার্জিন {m}',
+          evidenceBelongsTo: 'অন্তর্ভুক্ত {repo}',
+          evidenceVeto: 'ট্যাগ "{tag}" দ্বারা বাধাপ্রাপ্ত',
+          evidenceCosine: 'ট্যাগ নৈকট্য {c}',
+          evidenceOutOfScope: 'মূল্যায়িত পরিসরের বাইরে'
+        },
         pairAdviceTitle: 'চুরি হওয়া পজিটিভ — পুনরুদ্ধারযোগ্য ব্যর্থতা অনুসারে সাজানো',
         impactRecovers: '{n} পুনরুদ্ধার করে',
         impactSilences: '{m} নীরব করে',

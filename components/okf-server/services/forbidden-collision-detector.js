@@ -196,6 +196,18 @@ function isSteal(row, repoId) {
 }
 
 /**
+ * #2338 WI-7 — THE claimed-negative predicate (the third family predicate,
+ * beside lostPositive/isSteal): a row the under-test WRONGLY claimed — any
+ * non-positive kind whose gate claimed it. The drift law's third member:
+ * the explain's failing set, the four-way accounting and the six-class
+ * classifier must agree on what "wrongly claimed" means. Junk rows are
+ * not claimed.
+ */
+function claimedNegative(row) {
+  return !!row && !!row.kind && row.kind !== 'positive' && !!row.head_claimed;
+}
+
+/**
  * The card's proposal: reword (every colliding lemma of the tag has a
  * dictionary variant — swap each and name the swaps) or flag (a human
  * decision). One proposal per card; the tag is the remedy's subject.
@@ -303,4 +315,4 @@ function detectForbiddenCollisions(rows, forbiddenTags) {
   return cards;
 }
 
-module.exports = { tokenize, lemmatize, lostPositive, isSteal, detectForbiddenCollisions };
+module.exports = { tokenize, lemmatize, lostPositive, isSteal, claimedNegative, detectForbiddenCollisions };

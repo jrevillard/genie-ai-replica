@@ -64,6 +64,7 @@ from harness import (
     exec_in_container,
     write_json,
 )
+from keycloak import KeycloakError, fetch_client_credentials_token
 
 from .config_b_driver import default_graph as config_b_default_graph
 from .evalset import (
@@ -98,6 +99,60 @@ DEFAULT_B_BATCH = 25
 _ERROR_PREVIEW_CHARS = 300
 
 
+# ── the seam's service identity (#2369, ADR agentic-015) ────────────────────
+# The config-C driver is the seam's SECOND real caller (the BFF is the
+# first): POST /v1/runs refuses unauthenticated callers, so the driver
+# authenticates like the BFF — a client_credentials mint of the dedicated
+# backend-agent-client, cached with a TTL, riding the Authorization header.
+# Env: EVAL_KC_URL (+ EVAL_KC_REALM), EVAL_AGENT_CLIENT_ID (default
+# backend-agent-client), EVAL_AGENT_CLIENT_SECRET. Unset secret = the runs
+# go out unauthenticated and record the seam's honest 401 rows (never a
+# mint against an empty credential); a failed mint warns ONCE naming the
+# env and the rows keep recording.
+
+_SERVICE_BEARER: dict = {"token": None, "ts": 0.0}
+_SERVICE_BEARER_TTL_SECONDS = 240
+_mint_failure_warned = False
+
+
+def _mint_service_token() -> str:
+    """One client_credentials mint against the eval Keycloak. Raised
+    failures are the caller's business (the cache stays cold)."""
+    return fetch_client_credentials_token(
+        os.getenv("EVAL_KC_URL", ""),
+        os.getenv("EVAL_KC_REALM", "genie"),
+        os.getenv("EVAL_AGENT_CLIENT_ID", "backend-agent-client"),
+        os.getenv("EVAL_AGENT_CLIENT_SECRET", ""),
+    )
+
+
+def _agent_service_bearer() -> str | None:
+    """The service bearer for the seam, minted once and cached; None when
+    unconfigured or after a failed mint (loud once)."""
+    global _mint_failure_warned
+    if not os.getenv("EVAL_AGENT_CLIENT_SECRET", ""):
+        return None
+    now = time.time()
+    cached = _SERVICE_BEARER["token"]
+    if cached and (now - _SERVICE_BEARER["ts"]) < _SERVICE_BEARER_TTL_SECONDS:
+        return cached
+    try:
+        token = _mint_service_token()
+    except (KeycloakError, urllib.error.URLError, OSError, json.JSONDecodeError) as e:
+        if not _mint_failure_warned:
+            _mint_failure_warned = True
+            print(
+                "[agent-service-auth] mint failed — the config-C runs record the seam's "
+                "honest 401 rows; set EVAL_AGENT_CLIENT_SECRET (+ EVAL_AGENT_CLIENT_ID, "
+                f"EVAL_KC_URL) to authenticate the driver to the seam (#2369): {e}",
+                file=sys.stderr,
+            )
+        return None
+    _SERVICE_BEARER["token"] = token
+    _SERVICE_BEARER["ts"] = now
+    return token
+
+
 class DriverError(RuntimeError):
     """A driver-level failure that is not a per-case outcome (e.g. the config-A
     anchor missed traces — the existing fail-fast behavior, reused)."""
@@ -116,7 +171,9 @@ def _load_entries(set_path: str | Path) -> list[dict]:
     try:
         _, entries = load_set(set_path, kind="assessment")
     except SetValidationError as failed:
-        raise DriverError(f"{set_path} is not a valid assessment set: {failed}") from failed
+        raise DriverError(
+            f"{set_path} is not a valid assessment set: {failed}"
+        ) from failed
     return entries
 
 
@@ -146,7 +203,11 @@ def security_skip_rows(entries: list[dict]) -> dict:
         if not isinstance(case, dict) or not case.get("security_scenario"):
             continue
         for entry in turn_entries(case):
-            row = {"case_id": entry["id"], "outcome": "skipped", "reason": A_SECURITY_SKIP_REASON}
+            row = {
+                "case_id": entry["id"],
+                "outcome": "skipped",
+                "reason": A_SECURITY_SKIP_REASON,
+            }
             row.update(_turn_field(entry))
             rows[entry["id"]] = row
     return rows
@@ -162,7 +223,10 @@ def _pending_in_order(cases: list[dict], done: set[str]) -> list[dict]:
         if not isinstance(case, dict):
             continue
         expanded = turn_entries(case) if case.get("turns") else [case]
-        first_missing = next((index for index, entry in enumerate(expanded) if entry["id"] not in done), None)
+        first_missing = next(
+            (index for index, entry in enumerate(expanded) if entry["id"] not in done),
+            None,
+        )
         if first_missing is not None:
             pending.extend(expanded[first_missing:])
     return pending
@@ -203,7 +267,9 @@ def _merge_rows(prior: dict, new: dict) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def _default_a_runner(gold: Path, out: Path, seed: int, env_extra: dict | None = None) -> dict:
+def _default_a_runner(
+    gold: Path, out: Path, seed: int, env_extra: dict | None = None
+) -> dict:
     """The ``capture_baseline._run_anchor_eval`` pattern: one ``run_eval.py
     anchor`` subprocess with the seed forced into ``PYTHONHASHSEED``."""
     import capture_baseline  # local import: the sibling capture module
@@ -261,7 +327,9 @@ def _gold_without_identity(cases: list[dict]) -> list[str]:
             if not isinstance(chunk, dict):
                 unmatched.append(f"{case.get('id')}#gold{index}")
                 continue
-            identity = chunk.get("content_hash") if hash_branch else chunk.get("chunk_key")
+            identity = (
+                chunk.get("content_hash") if hash_branch else chunk.get("chunk_key")
+            )
             if not _has_text(identity):
                 unmatched.append(f"{case.get('id')}#gold{index}")
     return unmatched
@@ -349,7 +417,9 @@ def run_config_a(
     )
     report = runner(gold_path.resolve(), report_path.resolve(), seed, env_extra)
     if not isinstance(report, dict):
-        raise DriverError(f"config A runner returned {type(report).__name__}, not a report dict")
+        raise DriverError(
+            f"config A runner returned {type(report).__name__}, not a report dict"
+        )
     # A counter the report does not STATE is not a measured zero (the
     # shared home: eval/anchor_report.py) — a reference recorded from a
     # report that says nothing about what it measured would be a partial
@@ -357,7 +427,9 @@ def run_config_a(
     try:
         n_missed, n_unmapped = stated_anchor_counters(report)
     except RuntimeError as unstated:
-        raise DriverError(f"the config A report refuses recording — {unstated}") from unstated
+        raise DriverError(
+            f"the config A report refuses recording — {unstated}"
+        ) from unstated
     if n_missed > 0 or n_unmapped > 0:
         raise DriverError(
             f"config A run missed {n_missed} trace(s), {n_unmapped} unmapped chunk key(s) "
@@ -377,7 +449,9 @@ def run_config_a(
             # for the retrieval surface only, so this is where the reader
             # learns why.
             "coverage": census,
-            "anchor_projection_sha256": anchor_projection_sha256(anchor_projection(cases)),
+            "anchor_projection_sha256": anchor_projection_sha256(
+                anchor_projection(cases)
+            ),
         },
         ensure_ascii=False,
     )
@@ -456,9 +530,17 @@ def _default_a_query(entry: dict) -> dict:
 
     run_eval._maybe_refresh_token()
     _start, body, status = run_eval.drive_query(entry)
-    if status in (401, 403) and run_eval._refresh_configured() and run_eval._maybe_refresh_token(force=True):
+    if (
+        status in (401, 403)
+        and run_eval._refresh_configured()
+        and run_eval._maybe_refresh_token(force=True)
+    ):
         _start, body, status = run_eval.drive_query(entry)
-    return {"http_status": status, "body": body, "answer": run_eval._extract_answer(body)}
+    return {
+        "http_status": status,
+        "body": body,
+        "answer": run_eval._extract_answer(body),
+    }
 
 
 def _response_source_fields(body) -> dict:
@@ -688,7 +770,9 @@ class ContainerExecBTransport:
     compose/swarm venue, ``kubectl exec`` on a Kubernetes venue (the venue
     is selected by ``EVAL_EXEC_BACKEND``, never detected)."""
 
-    def exec_cmd(self, container: str, cmd: str, timeout: float = 600, pass_env: tuple = ()) -> str:
+    def exec_cmd(
+        self, container: str, cmd: str, timeout: float = 600, pass_env: tuple = ()
+    ) -> str:
         return exec_in_container(container, cmd, timeout=timeout, pass_env=pass_env)
 
 
@@ -737,7 +821,10 @@ def _b_ready_case(case: dict) -> dict:
     if not isinstance(context, dict) or "requested_labels" not in context:
         return case
     ready = dict(case)
-    ready["context"] = {**context, "requested_labels": as_label_list(context.get("requested_labels"))}
+    ready["context"] = {
+        **context,
+        "requested_labels": as_label_list(context.get("requested_labels")),
+    }
     return ready
 
 
@@ -794,7 +881,11 @@ def _require_matching_stamp(prior: dict, stamp: dict, rows_path: Path) -> None:
             " into another; use a fresh out-dir"
         )
     if isinstance(prior_stamp, dict):
-        for field in ("assessment_set_sha256", "corpus_fingerprint", "protocol_code_sha256"):
+        for field in (
+            "assessment_set_sha256",
+            "corpus_fingerprint",
+            "protocol_code_sha256",
+        ):
             if prior_stamp.get(field) != stamp[field]:
                 raise DriverError(
                     f"the rows file {rows_path} was written under another"
@@ -884,7 +975,9 @@ def run_config_b(
             f" {CONTAINER_TMP}/cases.json {CONTAINER_TMP}/rows.json",
             timeout=3600,
         )
-        rows_b64 = transport.exec_cmd(container, f"base64 -w0 {CONTAINER_TMP}/rows.json", timeout=60).strip()
+        rows_b64 = transport.exec_cmd(
+            container, f"base64 -w0 {CONTAINER_TMP}/rows.json", timeout=60
+        ).strip()
         new_rows = json.loads(base64.b64decode(rows_b64).decode("utf-8"))
         # The driver's resolved snapshot rides verbatim and the rows file is
         # the committed artifact: credential-named keys (VLLM_API_KEY rode
@@ -967,17 +1060,20 @@ class UrllibRunStream:
 
     def _open(self) -> None:
         body = json.dumps(self._payload).encode("utf-8")
+        headers = {
+            "Content-Type": "application/json",
+            "traceparent": f"00-{self.trace_id}-{self.parent_span_id}-01",
+        }
+        bearer = _agent_service_bearer()
+        if bearer:
+            headers["Authorization"] = f"Bearer {bearer}"
         request = urllib.request.Request(
-            self._url,
-            data=body,
-            headers={
-                "Content-Type": "application/json",
-                "traceparent": f"00-{self.trace_id}-{self.parent_span_id}-01",
-            },
-            method="POST",
+            self._url, data=body, headers=headers, method="POST"
         )
         try:
-            self._response = urllib.request.urlopen(request, timeout=self._timeout, context=self._ctx)
+            self._response = urllib.request.urlopen(
+                request, timeout=self._timeout, context=self._ctx
+            )
             self.status = self._response.status
         except urllib.error.HTTPError as failed:
             self.status = failed.code
@@ -985,7 +1081,9 @@ class UrllibRunStream:
             try:
                 self.error_body = json.loads(raw.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError):
-                self.error_body = {"raw": raw.decode("utf-8", errors="replace")[:_ERROR_PREVIEW_CHARS]}
+                self.error_body = {
+                    "raw": raw.decode("utf-8", errors="replace")[:_ERROR_PREVIEW_CHARS]
+                }
 
     def events(self):
         """The parsed SSE ``data:`` payloads (JSON dicts), in arrival order.
@@ -1047,7 +1145,9 @@ def c_payload_for_case(case: dict, deadline_ms: int) -> dict:
             "authorized_repos": [
                 {"repo_id": str(repo["repo_id"]), "graph_name": str(repo["graph_name"])}
                 for repo in (raw.get("authorized_repos") or [])
-                if isinstance(repo, dict) and repo.get("repo_id") and repo.get("graph_name")
+                if isinstance(repo, dict)
+                and repo.get("repo_id")
+                and repo.get("graph_name")
             ],
             # The shared coercion (evalset.as_label_list): a bare string is
             # ONE label (the server's rule), never one character per label.
@@ -1108,7 +1208,9 @@ def run_one_case_c(
         # The open is INSIDE the try: a venue-down transport failure (URLError,
         # socket timeout) is a typed stream_error row for THIS case — the run
         # continues, it never dies untyped.
-        stream = transport.open_run(url, c_payload_for_case(case, deadline_ms), timeout_s)
+        stream = transport.open_run(
+            url, c_payload_for_case(case, deadline_ms), timeout_s
+        )
         if stream.status >= 400:
             body = stream.error_body or {}
             outcome = _outcome_for_http(stream.status, body)
@@ -1238,7 +1340,9 @@ def run_config_c(
     pending = _pending_in_order(cases, set(prior.get("cases") or {}))
 
     for case in pending:
-        row = run_one_case_c(case, base_url=base_url, transport=transport, deadline_ms=deadline_ms)
+        row = run_one_case_c(
+            case, base_url=base_url, transport=transport, deadline_ms=deadline_ms
+        )
         prior = _merge_rows(prior, {"cases": {case["id"]: row}})
         write_json(rows_path, prior, ensure_ascii=False)
 
@@ -1255,7 +1359,9 @@ def run_config_c(
 # ---------------------------------------------------------------------------
 
 
-def corpus_presence_for(entries: list[dict], *, file_ids_by_graph: dict[str, set[str]] | None) -> dict[tuple, bool | None] | None:
+def corpus_presence_for(
+    entries: list[dict], *, file_ids_by_graph: dict[str, set[str]] | None
+) -> dict[tuple, bool | None] | None:
     """The corpus-presence map the security verdicts' precondition reads
     (#2155): ``(identity, declared_graphs) -> True | False | None``.
 
@@ -1332,7 +1438,11 @@ def discover_model_ids(endpoint: str, *, fetch=None, timeout: float = 30.0) -> d
 
     body = (fetch or _fetch)(url, timeout)
     data = body.get("data") if isinstance(body, dict) else None
-    entry = data[0] if isinstance(data, list) and data and isinstance(data[0], dict) else None
+    entry = (
+        data[0]
+        if isinstance(data, list) and data and isinstance(data[0], dict)
+        else None
+    )
     if not entry or not entry.get("id"):
         raise DriverError(f"the model discovery at {url} carried no usable model entry")
     return {"llm": str(entry["id"])}

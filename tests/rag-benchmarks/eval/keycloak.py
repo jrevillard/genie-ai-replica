@@ -64,3 +64,25 @@ def fetch_realm_token(
         },
         timeout,
     )
+
+
+def fetch_client_credentials_token(
+    kc_url: str,
+    realm: str,
+    client_id: str,
+    client_secret: str,
+    timeout: float = 30.0,
+) -> str:
+    """Fetch a service-account token via the client_credentials grant —
+    the service-to-service identity (the backend-agent-client, #2369).
+    No ROPC dance: a serviceAccountsEnabled client mints with its own
+    id + secret."""
+    return _post_token(
+        f"{kc_url.rstrip('/')}/realms/{urllib.parse.quote(realm)}/protocol/openid-connect/token",
+        {
+            "grant_type": "client_credentials",
+            "client_id": client_id,
+            "client_secret": client_secret,
+        },
+        timeout,
+    )

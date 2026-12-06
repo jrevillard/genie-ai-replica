@@ -634,7 +634,7 @@ def diagram_figure(n):
     # ONE description source: the i18n slot replaces both the aria-label
     # AND the <desc> the renderer baked from the same i18n key, so the two
     # match on every published figure (at build time — the runtime's
-    # language switch rewrites the aria-label only). The count assert keeps
+    # language switch rewrites the aria-label only). The count check keeps
     # the invariant honest: a renderer that stopped baking <desc> fails
     # the build here instead of shipping a stale long description.
     svg = sub(

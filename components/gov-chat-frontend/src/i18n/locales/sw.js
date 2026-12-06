@@ -3803,6 +3803,7 @@ export default {
           when: 'When',
           passRate: 'Pass rate',
           universe: 'Mfumo',
+          status: 'Hali',
           headVersion: 'Head',
           tags: 'Tag',
           actions: 'Hariri',

@@ -3822,6 +3822,7 @@ export default {
           when: 'Когда',
           passRate: 'Доля успешных',
           universe: 'Вселенная',
+          status: 'Статус',
           headVersion: 'Голова',
           tags: 'Теги',
           actions: 'Правка',

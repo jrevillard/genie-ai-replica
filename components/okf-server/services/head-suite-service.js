@@ -2446,6 +2446,12 @@ async function runSuite(repoId, suiteKey, opts = {}) {
       _key: runKey,
       repo_id: repoId,
       kind: 'run',
+      // #2345 — the EXPLICIT terminal: a completed run doc says 'done'.
+      // The async path used to replace the 'running' placeholder with a
+      // status-less doc, so only failure paths had a status and a poller
+      // waiting for the literal 'done' spun forever on a successful run.
+      // Failure stamps ('failed', RUN_INTERRUPTED) are unchanged.
+      status: 'done',
       suite_key: suiteKey,
       repo_version: repo.version || null,
       head_version: repo.head ? repo.head.version || null : null,
@@ -2744,6 +2750,11 @@ async function getRunSuite(repoId, suiteKey, runKey, opts = {}) {
     await redactPairAdvice(payload, opts);
     return { ...doc, payload };
   }
+  // #2345 — the reader tolerance: a run doc minted before the explicit
+  // terminal carried NO status; absent-status on a non-running, non-failed
+  // run IS completion (the old implicit contract). Suite docs polled
+  // through this endpoint keep passing through untouched.
+  if (doc.kind === 'run') return { ...doc, status: doc.status || 'done' };
   return doc;
 }
 
@@ -3184,7 +3195,12 @@ async function listRuns(repoId, payload = {}, opts = {}) {
       // 1-8g-w: the lifecycle fields ride the listing so the UI can badge
       // Running/Failed rows (a 'running' placeholder was indistinguishable
       // from a dead run) and find the in-flight run to re-attach to.
-      '{ status: d.status || null, error: HAS(d, "error") ? d.error : null, ' +
+      // #2345 — the badge field is honest for EVERY completed run: a
+      // stamped doc keeps its own status; a LEGACY completed run (minted
+      // before runDoc stamped anything) carries no status but has a landed
+      // summary — derive done for it, and only for run-kind docs.
+      '{ status: d.status ? d.status : (d.kind == "run" && HAS(d.payload, "summary") ? "done" : null), ' +
+      'error: HAS(d, "error") ? d.error : null, ' +
       'summary: HAS(d.payload, "summary") ? d.payload.summary : null, ' +
       'positives: HAS(d.payload, "positive") ? LENGTH(d.payload.positive) : null, ' +
       'negatives: HAS(d.payload, "negative") ? LENGTH(d.payload.negative) : null })',

@@ -3118,3 +3118,34 @@ describe('#2335 WI-4a review round — the ledger load is honest', () => {
     expect(ledgerLoads.length).toBeGreaterThanOrEqual(1); // the save reloaded the ledger
   });
 });
+
+describe('#2345 — the runs list carries the explicit terminal badge', () => {
+  it('renders a Status column with a pill per run row', async () => {
+    const w = mountDialog({ initialTab: 'suites' });
+    await w.vm.$nextTick();
+    w.vm.runs = [
+      {
+        _key: 'r-done',
+        created_at: '2026-12-06T10:00:00.000Z',
+        status: 'done',
+        summary: { pass_rate: 1, sibling_count: 2 },
+        head_version: 7,
+        tagset: { hash: 'aa11', forbidden: [] }
+      },
+      {
+        _key: 'r-fail',
+        created_at: '2026-12-06T09:00:00.000Z',
+        status: 'failed',
+        summary: null,
+        head_version: 7
+      }
+    ];
+    await w.vm.$nextTick();
+    // the runs table grows the Status column (the poll contract, visible)
+    const headers = w.findAll('th').map((h) => h.text());
+    expect(headers).toContain('Status');
+    // each row badges its terminal state (the RagasPanel pill pattern)
+    expect(w.html()).toContain('data-state="done"');
+    expect(w.html()).toContain('data-state="failed"');
+  });
+});

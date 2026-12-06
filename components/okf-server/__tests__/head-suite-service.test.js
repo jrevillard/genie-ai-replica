@@ -2596,14 +2596,48 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
     expect(finalReplace[1].payload.summary).toBeTruthy();
     // created_at is the MINT time (== the placeholder's), not completion time
     expect(finalReplace[1].created_at).toBe(placeholderCall.created_at);
-    // stored doc is terminal-complete: no status field (legacy completed shape)
+    // #2345 — the stored doc is terminal-complete WITH an explicit status:
+    // the poll contract is literal (a poller waiting for the literal 'done'
+    // must terminate on success too, not only on the envelope-vs-doc shape)
     const stored = __mockDb._stores.okf_head_test_runs[run_key];
-    expect(stored.status).toBeUndefined();
+    expect(stored.status).toBe('done');
     // the mint is visible in the logs (1-8g-w run-start observability)
     expect(logger.info).toHaveBeenCalledWith(
       'head-suite.run_started',
       expect.objectContaining({ run_key, positives: 2, negatives: 1 })
     );
+  });
+
+  it('#2345 — a legacy completed run (absent status) READS as done through the poll (the reader tolerance)', async () => {
+    const suite = await seedSuite({ positive: 1 });
+    const handle = runHandle();
+    await handle.save({
+      _key: 'rLegacy',
+      repo_id: 'me',
+      kind: 'run',
+      suite_key: suite._key,
+      created_at: '2026-12-01T10:00:00.000Z',
+      created_by: 'u1',
+      payload: { summary: { pass_rate: 1 }, results: [] }
+      // NO status field — the pre-#2345 completed shape minted by the old runDoc
+    });
+    const doc = await svc.getRunSuite('me', suite._key, 'rLegacy', {});
+    expect(doc.status).toBe('done'); // the implicit contract made literal
+  });
+
+  it('#2345 — the runs list derives done for legacy absent-status runs (the AQL contract)', async () => {
+    const suite = await seedSuite({ positive: 1 });
+    headTestService.routingTest.mockResolvedValue(fakeResult(true, 0.5, 0));
+    const { done } = await svc.beginRunSuite('me', suite._key, {});
+    await done;
+    await svc.listRuns('me', { kind: 'run' });
+    // the derivation lives in the AQL (the mock has no engine — the
+    // expression itself is the contract, the same source-pin the listRuns
+    // describe already uses for its filter clauses; the live smoke proves
+    // the real database honours it): a run doc with no stamped status but
+    // a landed summary reads done, everything else keeps its own status
+    const aql = __mockDb.query.mock.calls.find((c) => String(c[0]).includes('MERGE(KEEP'))[0];
+    expect(aql).toContain('d.kind == "run" && HAS(d.payload, "summary")');
   });
 
   it('RUN_IN_FLIGHT 409 carries details.run_key — the client can adopt the in-flight run', async () => {

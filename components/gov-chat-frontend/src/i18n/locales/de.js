@@ -1432,6 +1432,7 @@ export default {
       namedCompleted: '{operation} — abgeschlossen.',
       namedFailed: '{operation} — fehlgeschlagen.',
       verificationUnavailable: 'Überprüfung nicht möglich — die Antwort konnte nicht gegen die Quellen geprüft werden.',
+      verificationNotApplicable: 'Es wurde keine belegbasierte Antwort formuliert — Überprüfung nicht anwendbar.',
       verificationTranslationScope:
         'Die Überprüfung galt der Antwort in der Originalsprache — die Übersetzung wurde nicht geprüft.',
       operations: {

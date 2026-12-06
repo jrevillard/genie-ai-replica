@@ -253,10 +253,16 @@ test.describe('SSE contract — the agent activity line', () => {
     });
   });
 
-  test('unverified renders the neutral note and NEVER the ungrounded warning', async ({ browser }) => {
+  test('unverified with nothing served renders the dedicated no-evidence caption (#2363) and NEVER the ungrounded warning', async ({
+    browser
+  }) => {
     await withWelcomeSession(browser, DEFAULT_SESSION, async (page) => {
-      // The agent metadata assembly derives is_grounded FALSE for an
-      // unverified run — the exact case that must not read as ungrounded.
+      // Deliberate update (global review round 2): the nothing-served
+      // unverified shape (source_documents [] — the mechanical
+      // insufficiency, the social carve-out, or an older producer's
+      // absent decision key) renders the DEDICATED caption, not the
+      // generic verification note — silence or the generic note would
+      // leave a self-knowledge draft indistinguishable from a greeting.
       await mockChatStream(page, ['GENIE.AI answers, but verification could not run.'], {
         confidence_score: 0.6,
         is_grounded: false,
@@ -265,14 +271,38 @@ test.describe('SSE contract — the agent activity line', () => {
       });
       await page.locator('[data-testid="welcome-composer"] textarea').fill('What is GENIE.AI?');
       await page.locator('[data-testid="welcome-composer"] textarea').press('Enter');
-      // The note is itself the signal that the metadata frame has landed.
+      // The caption is itself the signal that the metadata frame has landed.
+      await page.waitForSelector('[data-testid="chat-message-bot"] [data-testid="answer-insufficiency-note"]', {
+        timeout: 45000
+      });
+      const note = page.locator('[data-testid="answer-insufficiency-note"]');
+      await expect(note).toHaveAttribute('role', 'note');
+      await expect(page.locator('[data-testid="answer-warning"]')).toHaveCount(0);
+      await expect(page.locator('[data-testid="answer-verification-note"]')).toHaveCount(0);
+      await expect(page.locator('[data-testid="answer-translation-scope"]')).toHaveCount(0);
+    });
+  });
+
+  test('unverified with served sources renders the generic verification note (#2363)', async ({ browser }) => {
+    await withWelcomeSession(browser, DEFAULT_SESSION, async (page) => {
+      // The verification-failed-after-evidence shape: served sources and
+      // no required insufficiency — the generic note is the honest
+      // "the judge could not complete over what was served" signal.
+      await mockChatStream(page, ['GENIE.AI answers, but verification could not run.'], {
+        confidence_score: 0.6,
+        is_grounded: false,
+        grounding_status: 'unverified',
+        source_documents: [{ document_id: 'doc-e2e-1', document_name: 'E2E source', url: '', score: 0.9 }]
+      });
+      await page.locator('[data-testid="welcome-composer"] textarea').fill('What is GENIE.AI?');
+      await page.locator('[data-testid="welcome-composer"] textarea').press('Enter');
       await page.waitForSelector('[data-testid="chat-message-bot"] [data-testid="answer-verification-note"]', {
         timeout: 45000
       });
       const note = page.locator('[data-testid="answer-verification-note"]');
       await expect(note).toHaveAttribute('role', 'note');
+      await expect(page.locator('[data-testid="answer-insufficiency-note"]')).toHaveCount(0);
       await expect(page.locator('[data-testid="answer-warning"]')).toHaveCount(0);
-      await expect(page.locator('[data-testid="answer-translation-scope"]')).toHaveCount(0);
     });
   });
 });

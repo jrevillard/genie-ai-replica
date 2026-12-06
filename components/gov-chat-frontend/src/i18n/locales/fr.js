@@ -1434,6 +1434,8 @@ export default {
       namedCompleted: '{operation} — terminé.',
       namedFailed: '{operation} — échec.',
       verificationUnavailable: 'Vérification indisponible — la réponse n’a pas pu être confrontée aux sources.',
+      verificationNotApplicable:
+        'Aucune réponse fondée sur des preuves n’a été produite — vérification non applicable.',
       verificationTranslationScope:
         'La vérification a porté sur la réponse dans la langue d’origine — la traduction n’a pas été vérifiée.',
       operations: {

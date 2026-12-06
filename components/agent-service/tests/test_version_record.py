@@ -82,6 +82,15 @@ def test_the_shipped_prompt_names_the_prod_version():
     assert record["prompt"]["sha256"] == short_sha256(PRODUCTION_SYSTEM_PROMPT)
 
 
+def test_the_prompt_version_tracks_the_template_text():
+    """A prompt text change is a version bump: the record's prompt axis
+    names which template the hash covers, so the shipped template's
+    version moves WITH its text. The social/self-knowledge carve-outs made
+    the shipped template prod-2 (prod-1 was the search-first-only
+    template); a future text edit bumps this pin with the edit."""
+    assert PROMPT_VERSION == "prod-2"
+
+
 def test_the_prompt_body_never_enters_the_record_only_its_hash():
     prompt = "the full prompt text with instructions"
     record = _record_for(config=orchestrator_config(system_prompt=prompt))

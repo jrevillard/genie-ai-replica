@@ -1089,7 +1089,12 @@ const Map<String, dynamic> ruLocale = {
       "working": "Работаю…",
       "stepCompleted": "Шаг завершён.",
       "stepFailed": "Шаг завершился с ошибкой.",
+      "namedRunning": "{operation}…",
+      "namedCompleted": "{operation} — выполнено.",
+      "namedFailed": "{operation} — сбой.",
       "verificationUnavailable": "Не удалось завершить проверку ответа.",
+      "verificationNotApplicable":
+          "Ответ, основанный на доказательствах, не был сформирован — проверка неприменима.",
       "verificationTranslationScope":
           "Проверка охватывала ответ на исходном языке — перевод не проверялся.",
       "operations": {

@@ -1094,8 +1094,13 @@ const Map<String, dynamic> stLocale = {
       "working": "O sebetsa…",
       "stepCompleted": "Mohato o phethetse.",
       "stepFailed": "Mohato o le mong o hlotsohetse.",
+      "namedRunning": "{operation}…",
+      "namedCompleted": "{operation} — e phethiloe.",
+      "namedFailed": "{operation} — e hlolehile.",
       "verificationUnavailable":
           "Ha e khonehe ho phethahatsa netefatso ea karabo.",
+      "verificationNotApplicable":
+          "Ha ho na karabo e thehiloeng holim’a bopaki — netefatso ha ea sebetsa.",
       "verificationTranslationScope":
           "Netefatso e ne e sebetsa karabong ea puo ea pele — phetolelo ha ea hlahlojoa.",
       "operations": {

@@ -1410,6 +1410,7 @@ export default {
       namedCompleted: '{operation} — เสร็จสิ้น',
       namedFailed: '{operation} — ล้มเหลว',
       verificationUnavailable: 'ไม่สามารถตรวจสอบได้ — ไม่ได้ตรวจคำตอบเทียบกับแหล่งข้อมูล',
+      verificationNotApplicable: 'ไม่มีคำตอบที่อ้างอิงจากหลักฐาน — การตรวจสอบไม่เกี่ยวข้อง',
       verificationTranslationScope: 'การตรวจสอบครอบคลุมคำตอบในภาษาต้นฉบับ — คำแปลไม่ได้รับการตรวจสอบ',
       operations: {
         search_knowledge: {

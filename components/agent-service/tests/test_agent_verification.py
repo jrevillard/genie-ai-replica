@@ -187,6 +187,47 @@ def test_a_refused_write_settles_nothing():
     assert verdict.insufficient_evidence["reasons"] == ["no_successful_retrieval"]
 
 
+def test_a_turn_that_never_dispatched_a_tool_is_not_an_insufficiency():
+    """The social carve-out's mechanical half: a turn the model answered
+    WITHOUT dispatching any tool never claimed corpus evidence, so the
+    ``no_successful_retrieval`` reason must not fire on it — otherwise the
+    gate would replace a greeting answered socially with the standard
+    message. The draft ships (the governed prompt owns when searching is
+    due) and the verdict stays the honest ``unverified``: nothing citable
+    was served, the judge is skipped, nothing is marked."""
+    pipeline, _ = _pipeline(judge_turns=(ModelTurn(content="never asked"),))
+    verdict = asyncio.run(pipeline.finalize("Hello! I am doing well, thank you."))
+
+    assert verdict.insufficient_required is False
+    assert verdict.insufficient_evidence["reasons"] == []
+    assert verdict.status == VERDICT_UNVERIFIED
+
+
+def test_the_ledger_counts_every_dispatch():
+    """The dispatch counter the insufficiency decision keys on: every
+    recorded result is a dispatch, whatever its outcome — the counter is
+    the fact ``a turn that never dispatched a tool`` reads off the
+    ledger."""
+    ledger = RetrievalLedger()
+    assert ledger.dispatch_count == 0
+    ledger.record("search_knowledge", SEARCH_INSUFFICIENT)
+    ledger.record("search_knowledge", SEARCH_ERROR)
+    assert ledger.dispatch_count == 2
+
+
+def test_a_dispatch_that_found_nothing_is_still_an_insufficiency():
+    """The carve-out covers the ZERO-dispatch turn only: a search that ran
+    and found nothing citable is an evidence claim that came back empty —
+    the insufficiency stands (the dispatch is what makes the replacement
+    honest)."""
+    pipeline, _ = _pipeline(judge_turns=(ModelTurn(content="never asked"),))
+    pipeline.record_tool_result("search_knowledge", SEARCH_INSUFFICIENT)
+    verdict = asyncio.run(pipeline.finalize("the corpus does not contain this"))
+
+    assert verdict.insufficient_required is True
+    assert verdict.insufficient_evidence["reasons"] == ["no_successful_retrieval"]
+
+
 def test_all_duplicate_hits_do_not_count_as_a_successful_retrieval():
     ledger = RetrievalLedger()
     ledger.record("search_knowledge", _search_payload([LEGACY_HIT]))
@@ -437,6 +478,27 @@ def test_an_insufficiency_outcome_verifies_unverified_never_marked_ungrounded():
     assert payload["judge"]["outcome"] == JUDGE_OUTCOME_SKIPPED
     assert payload["marking"] == {"required": False, "reason": None}
     assert monitor.aux_model_calls == 0
+
+
+def test_the_insufficiency_verdict_surfaces_no_source_documents():
+    """The answer's basis (#2366): the panel reads as "what this answer
+    rests on", and the insufficiency's delivered text is the standard
+    message — it cites nothing — so the client-facing projection of the
+    served pool must be EMPTY behind it. The diagnostics stay in
+    ``citations`` (the evidence is a fact, recorded verbatim); only the
+    ``source_documents`` projection empties — a degraded run with a served
+    passage keeps its evidence on the diagnostic field and shows no panel
+    row."""
+    pipeline, _ = _pipeline(judge_turns=(ModelTurn(content="never asked"),))
+    pipeline.record_tool_result(
+        "search_knowledge",
+        {"result": {"outcome": "degraded_availability", "hits": [LEGACY_HIT], "truncated": False}},
+    )
+    verdict = asyncio.run(pipeline.finalize("a drafted answer"))
+
+    assert verdict.insufficient_required is True
+    assert len(verdict.payload()["citations"]) == 1
+    assert verdict.payload()["source_documents"] == []
 
 
 def test_an_error_envelope_verifies_unverified_never_marked_ungrounded():

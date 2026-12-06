@@ -1102,8 +1102,13 @@ const Map<String, dynamic> deLocale = {
       "working": "Arbeite…",
       "stepCompleted": "Schritt abgeschlossen.",
       "stepFailed": "Ein Schritt ist fehlgeschlagen.",
+      "namedRunning": "{operation} …",
+      "namedCompleted": "{operation} — abgeschlossen.",
+      "namedFailed": "{operation} — fehlgeschlagen.",
       "verificationUnavailable":
           "Die Überprüfung der Antwort konnte nicht abgeschlossen werden.",
+      "verificationNotApplicable":
+          "Es wurde keine belegbasierte Antwort formuliert — Überprüfung nicht anwendbar.",
       "verificationTranslationScope":
           "Die Überprüfung galt der Antwort in der Originalsprache — die Übersetzung wurde nicht geprüft.",
       "operations": {

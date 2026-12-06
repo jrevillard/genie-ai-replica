@@ -1430,6 +1430,7 @@ export default {
       namedCompleted: '{operation} — e phethiloe.',
       namedFailed: '{operation} — e hlolehile.',
       verificationUnavailable: 'Netefatso ha e fumanehe — karabo ea ne ea hlahlojoa khahlanong le methopo.',
+      verificationNotApplicable: 'Ha ho na karabo e thehiloeng holim’a bopaki — netefatso ha ea sebetsa.',
       verificationTranslationScope: 'Netefatso e ne e sebetsa karabong ea puo ea pele — phetolelo ha ea hlahlojoa.',
       operations: {
         search_knowledge: {

@@ -1077,8 +1077,13 @@ const Map<String, dynamic> manLocale = {
       "working": "Working…",
       "stepCompleted": "Step completed.",
       "stepFailed": "A step failed.",
+      "namedRunning": "{operation}…",
+      "namedCompleted": "{operation} — jeant.",
+      "namedFailed": "{operation} — failsit.",
       "verificationUnavailable":
           "Response verification could not be completed.",
+      "verificationNotApplicable":
+          "Cha row coyrlie jeeraghit er ny chummey veih bun-sourceyn — shickyraghey neu-chosoylagh.",
       "verificationTranslationScope":
           "Hickyraghey dhen coyrlie ayns y chengey bunneydagh — cha nel y chyndaa shickyrit.",
       "operations": {

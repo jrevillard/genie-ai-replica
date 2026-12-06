@@ -1419,6 +1419,7 @@ export default {
       namedCompleted: '{operation} — imekamilika.',
       namedFailed: '{operation} — imeshindikana.',
       verificationUnavailable: 'Uthibitisho haupatikani — jibu halingeweza kuhakikiwa dhidi ya vyanzo.',
+      verificationNotApplicable: 'Hakuna jibu lililotungwa kwa msingi wa uthibitisho — uhakiki hauhusiki.',
       verificationTranslationScope: 'Uthibitisho ulihusu jibu katika lugha yake ya asili — tafsiri haikuhakikiwa.',
       operations: {
         search_knowledge: {

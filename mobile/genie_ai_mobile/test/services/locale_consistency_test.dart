@@ -63,7 +63,9 @@ dynamic resolveDottedKey(Map<String, dynamic> map, String dottedKey) {
 }
 
 /// The `chatbot.agentActivity.*` keys the activity-line contract names:
-/// the four state notes, the translated-grounded caption, and the two
+/// the four state notes, the dedicated insufficiency caption (#2363),
+/// the translated-grounded caption, the three NAMED frames' templates
+/// (#2367 — the uncurated operation names itself), and the two
 /// operations' three lifecycle labels each. Mobile locale parity has no
 /// CI fallback gate (a missing key degrades to English silently), so the
 /// full set is asserted here for EVERY shipped locale file.
@@ -72,7 +74,11 @@ const List<String> agentActivityKeys = [
   'stepCompleted',
   'stepFailed',
   'verificationUnavailable',
+  'verificationNotApplicable',
   'verificationTranslationScope',
+  'namedRunning',
+  'namedCompleted',
+  'namedFailed',
   'operations.search_knowledge.running',
   'operations.search_knowledge.completed',
   'operations.search_knowledge.failed',
@@ -80,6 +86,15 @@ const List<String> agentActivityKeys = [
   'operations.read_source.completed',
   'operations.read_source.failed',
 ];
+
+/// The named frames' interpolated parameter (#2367): every locale's
+/// template must consume it, or the rendered label carries the literal
+/// `{operation}` placeholder to the user.
+const Map<String, Set<String>> agentActivityPlaceholderContract = {
+  'namedRunning': {'operation'},
+  'namedCompleted': {'operation'},
+  'namedFailed': {'operation'},
+};
 
 /// The `chatbot.agentPause.*` keys the pause card renders: the caption, the
 /// approval pair's two labels and the decision-refusal fallback. Same
@@ -232,7 +247,7 @@ void main() {
     );
 
     test(
-      'all 11 chatbot.agentActivity keys ship in all 14 dart locale files',
+      'all 15 chatbot.agentActivity keys ship in all 14 dart locale files',
       () {
         final bad = <String>[];
         for (final entry in shippedLocales.entries) {
@@ -246,6 +261,46 @@ void main() {
             }
           }
         }
+        expect(bad, isEmpty);
+      },
+    );
+
+    test(
+      'the named frames consume the {operation} placeholder in every locale',
+      () {
+        // Same contract the web locale gate pins (localeConsistency.test.js):
+        // a template that misspells or drops {operation} renders the literal
+        // placeholder to the user; every placeholder the en leaf consumes
+        // must survive in EVERY locale's leaf, and none may ship a
+        // placeholder the en leaf does not name.
+        final bad = <String>[];
+        final enLocales = shippedLocales['en']!;
+        agentActivityPlaceholderContract.forEach((key, expectedTokens) {
+          for (final entry in shippedLocales.entries) {
+            final value =
+                resolveDottedKey(entry.value, 'chatbot.agentActivity.$key')
+                    as String?;
+            if (value == null) continue; // caught by the key-parity test
+            final tokens = RegExp(
+              r'\{(\w+)\}',
+            ).allMatches(value).map((match) => match.group(1)!).toSet();
+            final missing = expectedTokens.difference(tokens);
+            final extra = tokens.difference(expectedTokens);
+            if (missing.isNotEmpty || extra.isNotEmpty) {
+              bad.add(
+                '${entry.key}: $key placeholder contract violated: '
+                'missing $missing, unexpected $extra',
+              );
+            }
+          }
+          // The en leaf defines the contract itself — sanity-pin it.
+          final enValue =
+              resolveDottedKey(enLocales, 'chatbot.agentActivity.$key')
+                  as String?;
+          if (enValue == null || !enValue.contains('{operation}')) {
+            bad.add('en: $key must carry the {operation} placeholder');
+          }
+        });
         expect(bad, isEmpty);
       },
     );

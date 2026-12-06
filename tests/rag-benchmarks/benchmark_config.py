@@ -41,7 +41,8 @@ DOCUMENT_REPO_URL = os.getenv("DOCUMENT_REPO_URL", "http://localhost:3001")
 DATAPREP_CONTAINER = os.getenv("DATAPREP_CONTAINER", "dataprep-arango-service")
 
 # ============================================================================
-# Default RAG Parameters (same as rag_configs_test.py)
+# Default RAG Parameters (the archived tests/legacy/rag_config_grid.py
+# carries the same defaults plus a sweep this suite does not run)
 # ============================================================================
 DEFAULT_RAG_CONFIG = {
     "k": 10,

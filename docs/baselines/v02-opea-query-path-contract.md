@@ -9,7 +9,7 @@
 | Binds | FR-8, FR-29, AR-4 · gates V02 (S3 design) |
 | Venue | k3s, namespace `genieai`, chart `genieai-umbrella`, OPEA GPU mode `external` |
 | Machine-readable form | [`v02-opea-query-path-contract.fixtures.json`](v02-opea-query-path-contract.fixtures.json) |
-| Probe (re-runnable) | [`scripts/baselines/probe-v02-query-path.py`](../../scripts/baselines/probe-v02-query-path.py) |
+| Probe (re-runnable) | [`scripts/baseline/probe-v02-query-path.py`](../../scripts/baseline/probe-v02-query-path.py) |
 | Upstream authority | PRD `agentic-foundations`, architecture spine AD-10 (behavior frozen to this record) |
 | Owner | the story 1.1 worker · reviewers: the orchestrator's review chain (MR !948) |
 | Evidence | the probe run on the venue: `V02 contract verified: the live deployment matches the recorded measurement.` (exit 0), plus the live observations of §7 |
@@ -59,10 +59,10 @@ always does).
 
 ```bash
 # measure the live deployment and print the measurement
-scripts/baselines/probe-v02-query-path.py --namespace genieai
+scripts/baseline/probe-v02-query-path.py --namespace genieai
 
 # compare the live deployment against this record (exit 1 on a configuration drift)
-scripts/baselines/probe-v02-query-path.py \
+scripts/baseline/probe-v02-query-path.py \
   --verify docs/baselines/v02-opea-query-path-contract.fixtures.json
 ```
 

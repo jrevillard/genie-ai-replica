@@ -12,7 +12,7 @@
     "opea_gpu_mode": "external",
     "gpu_node_host": "https://ai.assembly.govstack.global:444"
   },
-  "probe": "scripts/baselines/probe-v02-query-path.py",
+  "probe": "scripts/baseline/probe-v02-query-path.py",
   "measured": {
     "probe": "v02-opea-query-path",
     "recorded_at": "2026-11-18T08:13:14+00:00",

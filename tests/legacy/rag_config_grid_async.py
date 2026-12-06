@@ -1,3 +1,7 @@
+# ARCHIVED 2026-12 from tests/run_rag_config_test_async.py (its caller,
+# run_hybrid_tests.sh, is deleted -- it was broken as written: it named its
+# partner by bare filename from a working directory it did not set).
+# Manual async variant of the rag_config_grid sweep -- see that file's header.
 import aiohttp
 import asyncio
 import time

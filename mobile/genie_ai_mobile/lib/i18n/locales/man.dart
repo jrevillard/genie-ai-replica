@@ -1077,8 +1077,15 @@ const Map<String, dynamic> manLocale = {
       "working": "Working…",
       "stepCompleted": "Step completed.",
       "stepFailed": "A step failed.",
+      // For an operation the catalogue does not curate: the tool identifier,
+      // humanized (web_search -> "Web search"), rides the translated frame.
+      "namedRunning": "{operation}…",
+      "namedCompleted": "{operation} — jeant.",
+      "namedFailed": "{operation} — failsit.",
       "verificationUnavailable":
           "Response verification could not be completed.",
+      "verificationNotApplicable":
+          "Cha row coyrlie jeeraghit er ny chummey veih bun-sourceyn — shickyraghey neu-chosoylagh.",
       "verificationTranslationScope":
           "Hickyraghey dhen coyrlie ayns y chengey bunneydagh — cha nel y chyndaa shickyrit.",
       "operations": {

@@ -974,7 +974,13 @@ const Map<String, dynamic> zhLocale = {
       "working": "处理中…",
       "stepCompleted": "步骤已完成。",
       "stepFailed": "一个步骤失败了。",
+      // For an operation the catalogue does not curate: the tool identifier,
+      // humanized (web_search -> "Web search"), rides the translated frame.
+      "namedRunning": "{operation}…",
+      "namedCompleted": "{operation} — 已完成。",
+      "namedFailed": "{operation} — 失败。",
       "verificationUnavailable": "无法完成回复的核实。",
+      "verificationNotApplicable": "未起草基于证据的回答 — 验证不适用。",
       "verificationTranslationScope": "验证针对的是原文回答 — 译文未经核查。",
       "operations": {
         "search_knowledge": {

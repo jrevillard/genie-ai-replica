@@ -1092,8 +1092,15 @@ const Map<String, dynamic> esLocale = {
       "working": "Trabajando…",
       "stepCompleted": "Paso completado.",
       "stepFailed": "Un paso ha fallado.",
+      // For an operation the catalogue does not curate: the tool identifier,
+      // humanized (web_search -> "Web search"), rides the translated frame.
+      "namedRunning": "{operation}…",
+      "namedCompleted": "{operation} — completado.",
+      "namedFailed": "{operation} — falló.",
       "verificationUnavailable":
           "No se pudo completar la verificación de la respuesta.",
+      "verificationNotApplicable":
+          "No se redactó ninguna respuesta basada en evidencia — verificación no aplicable.",
       "verificationTranslationScope":
           "La verificación cubrió la respuesta en el idioma original — la traducción no quedó verificada.",
       "operations": {

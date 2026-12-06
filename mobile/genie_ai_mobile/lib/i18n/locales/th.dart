@@ -1076,7 +1076,14 @@ const Map<String, dynamic> thLocale = {
       "working": "กำลังทำงาน…",
       "stepCompleted": "ขั้นตอนเสร็จสมบูรณ์",
       "stepFailed": "ขั้นตอนหนึ่งล้มเหลว",
+      // For an operation the catalogue does not curate: the tool identifier,
+      // humanized (web_search -> "Web search"), rides the translated frame.
+      "namedRunning": "{operation}…",
+      "namedCompleted": "{operation} — เสร็จสิ้น",
+      "namedFailed": "{operation} — ล้มเหลว",
       "verificationUnavailable": "ไม่สามารถตรวจสอบความถูกต้องของคำตอบได้",
+      "verificationNotApplicable":
+          "ไม่มีคำตอบที่อ้างอิงจากหลักฐาน — การตรวจสอบไม่เกี่ยวข้อง",
       "verificationTranslationScope":
           "การตรวจสอบครอบคลุมคำตอบในภาษาต้นฉบับ — คำแปลไม่ได้รับการตรวจสอบ",
       "operations": {

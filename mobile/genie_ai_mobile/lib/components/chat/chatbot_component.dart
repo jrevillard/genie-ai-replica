@@ -1160,13 +1160,19 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// to `is_grounded` alone, so an unfamiliar verdict can never silently
   /// retire the answer-level warning. The translated-grounded caption:
   /// grounded AND a translation DELIVERED (the delivery mode), never on
-  /// an untranslated original.
-  ({bool ungrounded, bool unverified, bool scopeCaption}) _verdictTruthTableOf(
-    Map<String, dynamic> msg,
-    bool isUser,
-  ) {
+  /// an untranslated original. The mechanical insufficiency pair
+  /// (#2363): nothing was drafted from evidence — the delivered text is
+  /// the standard message — so the dedicated no-evidence caption renders
+  /// instead of the generic one.
+  ({bool ungrounded, bool unverified, bool insufficient, bool scopeCaption})
+  _verdictTruthTableOf(Map<String, dynamic> msg, bool isUser) {
     if (isUser) {
-      return (ungrounded: false, unverified: false, scopeCaption: false);
+      return (
+        ungrounded: false,
+        unverified: false,
+        insufficient: false,
+        scopeCaption: false,
+      );
     }
     final groundingStatus = _groundingStatusOf(msg);
     final knownVerdict =
@@ -1176,7 +1182,20 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     final ungrounded =
         groundingStatus == 'ungrounded' ||
         (!knownVerdict && msg['isGrounded'] == false);
-    final unverified = groundingStatus == 'unverified';
+    final insufficient =
+        groundingStatus == 'unverified' &&
+        _metadataOf(msg['metadata'])?['insufficient_evidence'] is Map &&
+        _metadataOf(msg['metadata'])?['insufficient_evidence']['required'] ==
+            true;
+    // The generic caption is the verification-failed-after-evidence note
+    // (web parity, answerUnverified): unverified WITH served sources. A
+    // turn that served nothing and required no insufficiency (the social
+    // carve-out — a greeting answered socially) renders no caption at
+    // all: nothing was ever claimed, so nothing failed to verify.
+    final unverified =
+        groundingStatus == 'unverified' &&
+        !insufficient &&
+        (msg['sources'] as List?)?.isNotEmpty == true;
     // The translated-grounded caption, web parity (answerTranslationScoped):
     // grounded AND a translation delivered — the delivery mode the verdict
     // frame annotated ('streaming-units') or the translation frame marked
@@ -1189,6 +1208,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     return (
       ungrounded: ungrounded,
       unverified: unverified,
+      insufficient: insufficient,
       scopeCaption: scopeCaption,
     );
   }
@@ -1393,6 +1413,10 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     // agentic path (null on a legacy stream — the answer-level warning
     // then falls back to is_grounded alone).
     String? groundingStatus;
+    // The mechanical insufficiency decision (#2363), verdict-carrying on
+    // the agentic path (absent on a legacy stream): the dedicated
+    // no-evidence caption keys on `required` beside groundingStatus.
+    Map<String, dynamic>? insufficient;
     // The answer-translation delivery mode, the translation-scope
     // caption's live signal (web parity): the verdict frame annotates
     // 'streaming-units' when the relay delivered translated units; a
@@ -1510,11 +1534,13 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     isGrounded: final grounded,
                     :final queryTranslationStatus,
                     groundingStatus: final status,
+                    :final insufficientEvidence,
                   ):
                     sources = sourceDocuments;
                     confidence = confidenceScore;
                     isGrounded = grounded;
                     groundingStatus = status;
+                    insufficient = insufficientEvidence;
                     streamQueryTranslationStatus = queryTranslationStatus;
                   case SseTranslationEvent(:final content):
                     // A translation frame carries ANSWER text: it marks
@@ -1576,11 +1602,13 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     isGrounded: final grounded,
                     :final queryTranslationStatus,
                     groundingStatus: final status,
+                    :final insufficientEvidence,
                   ):
                     sources = sourceDocuments;
                     confidence = confidenceScore;
                     isGrounded = grounded;
                     groundingStatus = status;
+                    insufficient = insufficientEvidence;
                     streamQueryTranslationStatus = queryTranslationStatus;
                   case SseTranslationEvent(:final content):
                     accumulatedContent = content;
@@ -1639,6 +1667,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     'confidence_score': confidence,
                     'is_grounded': isGrounded,
                     'grounding_status': groundingStatus,
+                    // Presence-keyed by the removeWhere below (absence =
+                    // decision never reported — a legacy stream).
+                    'insufficient_evidence': insufficient,
                     'query_translation_status': streamQueryTranslationStatus,
                     // The agentic lane's answer-side V05 status (the done
                     // frame's live carrier) under the backend's persisted
@@ -3245,6 +3276,24 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                                           style: TextStyle(
                                             fontSize: tokens.textXs,
                                             color: tokens.warning,
+                                            fontStyle: FontStyle.italic,
+                                          ),
+                                        ),
+                                      )
+                                    else if (verdict.insufficient)
+                                      // The mechanical insufficiency pair
+                                      // (#2363): nothing was drafted from
+                                      // evidence — the generic caption
+                                      // would read as a failure of a
+                                      // verification that never applied.
+                                      Expanded(
+                                        child: Text(
+                                          tr(
+                                            'chatbot.agentActivity.verificationNotApplicable',
+                                          ),
+                                          style: TextStyle(
+                                            fontSize: tokens.textXs,
+                                            color: tokens.fg50,
                                             fontStyle: FontStyle.italic,
                                           ),
                                         ),

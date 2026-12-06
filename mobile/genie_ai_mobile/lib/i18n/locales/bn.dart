@@ -1092,7 +1092,14 @@ const Map<String, dynamic> bnLocale = {
       "working": "কাজ চলছে…",
       "stepCompleted": "ধাপ সম্পন্ন হয়েছে।",
       "stepFailed": "একটি ধাপ ব্যর্থ হয়েছে।",
+      // For an operation the catalogue does not curate: the tool identifier,
+      // humanized (web_search -> "Web search"), rides the translated frame.
+      "namedRunning": "{operation}…",
+      "namedCompleted": "{operation} — সম্পন্ন হয়েছে।",
+      "namedFailed": "{operation} — ব্যর্থ হয়েছে।",
       "verificationUnavailable": "উত্তরের যাচাই সম্পন্ন করা যায়নি।",
+      "verificationNotApplicable":
+          "কোনো প্রমাণভিত্তিক উত্তর তৈরি হয়নি — যাচাই প্রযোজ্য নয়।",
       "verificationTranslationScope":
           "যাচাইটি মূল ভাষার উত্তরকে কভার করেছিল — অনুবাদটি যাচাই করা হয়েনি।",
       "operations": {

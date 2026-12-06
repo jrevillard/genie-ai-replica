@@ -384,8 +384,13 @@ void main() {
   );
 
   testWidgets(
-    'an operation with no catalogue entry renders the generic label under the raw-name handle',
+    'an uncurated operation names itself in the activity line under the raw-name handle',
     (tester) async {
+      // Deliberate update (#2367 — the mobile twin of web commit
+      // 185169502): a catalogue miss used to render the generic state
+      // label; it now renders the NAMED frame with the identifier
+      // humanized (summarize_foo -> "Summarize foo"). The raw identifier
+      // keeps its own ValueKey handle.
       final controller = await mountStreaming(tester);
 
       controller.add(
@@ -401,11 +406,48 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.text('Working…'), findsOneWidget);
+      expect(find.text('Summarize foo…'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('agent-activity-op-summarize_foo')),
         findsOneWidget,
       );
+
+      await controller.close();
+    },
+  );
+
+  testWidgets(
+    'the named frame carries the lifecycle: completed and failed name the operation too',
+    (tester) async {
+      final controller = await mountStreaming(tester);
+
+      controller.add(
+        _frames([
+          {
+            'type': 'agent_activity',
+            'version': 1,
+            'status': 'completed',
+            'operation': 'web_search',
+            'callId': 'c9',
+          },
+        ]),
+      );
+      await tester.pump();
+      expect(find.text('Web search — completed.'), findsOneWidget);
+
+      controller.add(
+        _frames([
+          {
+            'type': 'agent_activity',
+            'version': 1,
+            'status': 'failed',
+            'operation': 'web_search',
+            'callId': 'c9',
+          },
+        ]),
+      );
+      await tester.pump();
+      expect(find.text('Web search — failed.'), findsOneWidget);
 
       await controller.close();
     },
@@ -433,7 +475,7 @@ void main() {
   );
 
   testWidgets(
-    'the unverified verdict renders the neutral note, never the ungrounded warning',
+    'the unverified verdict with served sources renders the neutral note, never the ungrounded warning',
     (tester) async {
       final controller = await mountStreaming(tester);
 
@@ -448,7 +490,19 @@ void main() {
           },
           {
             'type': 'metadata',
-            'source_documents': <dynamic>[],
+            // The generic caption is the verification-failed-after-evidence
+            // note (#2363): this shape carries served sources — the judge
+            // could not complete over them.
+            'source_documents': <dynamic>[
+              <String, dynamic>{
+                'id': 'doc-1',
+                'document_name': 'Doc one',
+                'url': '',
+                'categoryLabels': <String>[],
+                'serviceLabels': <String>[],
+                'score': 0.9,
+              },
+            ],
             'confidence_score': 0.9,
             'grounding_status': 'unverified',
             'is_grounded': false,
@@ -462,6 +516,96 @@ void main() {
       expect(
         find.text('Response verification could not be completed.'),
         findsOneWidget,
+      );
+      expect(
+        find.text('AI-generated — not based on library documents'),
+        findsNothing,
+      );
+    },
+  );
+
+  testWidgets(
+    'the insufficiency pair renders the dedicated no-evidence caption (#2363)',
+    (tester) async {
+      final controller = await mountStreaming(tester);
+
+      controller.add(
+        _frames([
+          {'type': 'chunk', 'content': 'Answer'},
+          {
+            'type': 'metadata',
+            'source_documents': <dynamic>[],
+            'confidence_score': null,
+            'grounding_status': 'unverified',
+            'is_grounded': false,
+            'insufficient_evidence': <String, dynamic>{
+              'required': true,
+              'reasons': <String>['no_successful_retrieval'],
+            },
+          },
+          {'type': 'done', 'queryId': 'q1'},
+        ]),
+      );
+      await controller.close();
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'No evidence-based answer was drafted — verification not applicable.',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Response verification could not be completed.'),
+        findsNothing,
+      );
+      expect(
+        find.text('AI-generated — not based on library documents'),
+        findsNothing,
+      );
+    },
+  );
+
+  testWidgets(
+    'the social turn (unverified, nothing served, no insufficiency) renders no caption',
+    (tester) async {
+      final controller = await mountStreaming(tester);
+
+      // The zero-dispatch carve-out's display half: a turn that never
+      // claimed evidence carries no caption — "verification could not be
+      // completed" reads as a failure of a verification that never
+      // applied, and the dedicated caption names an insufficiency that
+      // was not required either. The confidence row stays hidden too:
+      // the verdict-carrying metadata carries null (never reported).
+      controller.add(
+        _frames([
+          {'type': 'chunk', 'content': 'Answer'},
+          {
+            'type': 'metadata',
+            'source_documents': <dynamic>[],
+            'confidence_score': null,
+            'grounding_status': 'unverified',
+            'is_grounded': false,
+            'insufficient_evidence': <String, dynamic>{
+              'required': false,
+              'reasons': <String>[],
+            },
+          },
+          {'type': 'done', 'queryId': 'q1'},
+        ]),
+      );
+      await controller.close();
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Response verification could not be completed.'),
+        findsNothing,
+      );
+      expect(
+        find.text(
+          'No evidence-based answer was drafted — verification not applicable.',
+        ),
+        findsNothing,
       );
       expect(
         find.text('AI-generated — not based on library documents'),
@@ -947,7 +1091,21 @@ void main() {
       final mock = _RestoredVerdictMockClient(
         tree,
         messageMetadata: {
-          'sources': <dynamic>[],
+          // Deliberate fixture update (#2363): the generic caption is the
+          // verification-failed-after-evidence note, so the persisted doc
+          // carries served sources — a restored doc WITHOUT sources and
+          // without a required insufficiency is the social turn, which
+          // renders no caption at all.
+          'sources': <dynamic>[
+            <String, dynamic>{
+              'id': 'doc-1',
+              'document_name': 'Doc one',
+              'url': '',
+              'categoryLabels': <String>[],
+              'serviceLabels': <String>[],
+              'score': 0.9,
+            },
+          ],
           'confidence_score': 0.9,
           'grounding_status': 'unverified',
           'is_grounded': false,
@@ -1095,6 +1253,42 @@ void main() {
       expect(tester.widget<Text>(find.text('Reading source…')).maxLines, 1);
     },
   );
+
+  testWidgets(
+    'the named-frame table: every uncurated identifier humanizes by the web rule',
+    (tester) async {
+      // The web suite's table-driven coverage, mirrored (#2367): first
+      // letter of the FIRST word only — the rest stays as the deployment
+      // wrote it, so camelCase and acronym identifiers are not mangled.
+      const table = <String, String>{
+        'web_search': 'Web search…',
+        'web-search': 'Web search…',
+        'httpFetch': 'HttpFetch…',
+        'summarize_foo': 'Summarize foo…',
+      };
+      for (final entry in table.entries) {
+        final line = AgentActivityLine(status: 'started', operation: entry.key);
+        await tester.pumpWidget(testApp(line));
+        // A pump: the running marker animates forever.
+        await tester.pump();
+        expect(
+          find.text(entry.value),
+          findsOneWidget,
+          reason: '${entry.key} should humanize to "${entry.value}"',
+        );
+      }
+    },
+  );
+
+  testWidgets('a null operation keeps the generic label — nothing to name', (
+    tester,
+  ) async {
+    const line = AgentActivityLine(status: 'started', operation: null);
+    await tester.pumpWidget(testApp(line));
+    // A pump: the running marker animates forever.
+    await tester.pump();
+    expect(find.text('Working…'), findsOneWidget);
+  });
 
   testWidgets(
     'the JSON lane never stamps ok when the backend recorded no translation',

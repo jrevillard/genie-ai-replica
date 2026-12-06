@@ -1089,8 +1089,15 @@ const Map<String, dynamic> enLocale = {
       "working": "Working…",
       "stepCompleted": "Step completed.",
       "stepFailed": "A step failed.",
+      // For an operation the catalogue does not curate: the tool identifier,
+      // humanized (web_search -> "Web search"), rides the translated frame.
+      "namedRunning": "{operation}…",
+      "namedCompleted": "{operation} — completed.",
+      "namedFailed": "{operation} — failed.",
       "verificationUnavailable":
           "Response verification could not be completed.",
+      "verificationNotApplicable":
+          "No evidence-based answer was drafted — verification not applicable.",
       "verificationTranslationScope":
           "The verification covered the original-language answer — the translation was not verified.",
       "operations": {

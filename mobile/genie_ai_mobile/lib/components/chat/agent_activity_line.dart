@@ -5,6 +5,34 @@ import '../../design_system/tokens/spacing.dart';
 import '../../services/i18n_service.dart';
 import '../../utils/theme_manager.dart' show ThemeManager;
 
+/// The NAMED frames for an operation the catalogue does not curate (#2367,
+/// the mobile twin of web commit 185169502): the tool identifier,
+/// humanized (`web_search` -> "Web search"), rides a translated template.
+/// The frame still carries the lifecycle (running/completed/failed) and
+/// the raw identifier keeps its own ValueKey handle.
+const Map<String, String> _namedActivityKeys = {
+  'running': 'chatbot.agentActivity.namedRunning',
+  'completed': 'chatbot.agentActivity.namedCompleted',
+  'failed': 'chatbot.agentActivity.namedFailed',
+};
+
+/// `web_search` -> "Web search": the display copy of a raw tool
+/// identifier. First letter of the FIRST word only — the rest stays as
+/// the deployment wrote it, so a curated camelCase or acronym identifier
+/// is not mangled. (The web humanizeOperation's rule, mirrored.)
+String _humanizeOperation(String name) {
+  final words = name
+      .split(RegExp(r'[_\-\s]+'))
+      .where((word) => word.isNotEmpty)
+      .toList();
+  if (words.isEmpty) return name;
+  final first = words.first;
+  return [
+    '${first[0].toUpperCase()}${first.substring(1)}',
+    ...words.skip(1),
+  ].join(' ');
+}
+
 /// The agent activity line: one transient row reporting the operation the
 /// agent is currently running while it works on an answer.
 ///
@@ -81,11 +109,12 @@ class AgentActivityLine extends StatelessWidget {
     );
   }
 
-  /// The localized label for the current operation and state. A per-op
+  /// The localized label for the current operation and state. A curated
   /// catalogue entry (`chatbot.agentActivity.operations.<op>.<state>`)
-  /// wins; an operation with no catalogue entry falls back to the generic
-  /// state label — `tr()` returns the dotted key when nothing matches,
-  /// which is how the missing entry is detected.
+  /// renders its own copy; a catalogue miss rides the NAMED frame with
+  /// the identifier humanized into it; no operation at all renders the
+  /// state-generic label — `tr()` returns the dotted key when nothing
+  /// matches, which is how the missing entry is detected.
   String _label() {
     final (stateKey, genericKey) = switch (status) {
       'completed' => ('completed', 'chatbot.agentActivity.stepCompleted'),
@@ -96,6 +125,10 @@ class AgentActivityLine extends StatelessWidget {
       final key = 'chatbot.agentActivity.operations.$operation.$stateKey';
       final value = tr(key);
       if (value != key) return value;
+      return tr(
+        _namedActivityKeys[stateKey]!,
+        args: {'operation': _humanizeOperation(operation!)},
+      );
     }
     return tr(genericKey);
   }

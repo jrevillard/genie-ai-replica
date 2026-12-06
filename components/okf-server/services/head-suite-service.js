@@ -3327,44 +3327,95 @@ async function beginExplainFailures(repoId, suiteKey, opts = {}) {
  * keeps identity + counts + the victim's own queries.
  */
 async function redactPairAdvice(payload, opts = {}) {
-  if (!Array.isArray(payload.pair_advice)) return;
-  const redacted = [];
-  for (const pair of payload.pair_advice) {
-    if (pair && pair.by_repo) {
-      try {
-        await repositoryService.getById(pair.by_repo, { authz: opts.authz });
-        redacted.push(pair);
-        continue;
-      } catch (err) {
-        // The redaction is fail-closed, but it is never SILENT — a fence
-        // that fires tells the log which rival and why (verbose logging).
-        logger.warn('head-suite.explain.redaction_failed', {
-          by_repo: pair.by_repo,
-          code: (err && (err.code || err.errorNum || err.statusCode)) || null
-        });
-        // The SURVIVOR ALLOWLIST, not a strip list (the /simplify round):
-        // the pair legs are rival-authored wholesale — every field minted
-        // from the rival's runs (removals' reasons embed the rival's query
-        // text verbatim, scope notes, the WI-6 per-tag trade-off numbers)
-        // would leak through a strip list until someone remembered to
-        // delete it. An allowlist inverts the failure: a new leg must ADD
-        // itself here to survive redaction — the fail-closed direction.
-        const keep = {
-          by_repo: pair.by_repo,
-          by_name: pair.by_name,
-          count: pair.count,
-          recoverable: pair.recoverable,
-          in_carrier: pair.in_carrier,
-          queries: pair.queries,
-          note: pair.note || 'the rival is outside your access — counts and your own queries only'
-        };
-        redacted.push(keep);
-        continue;
+  let dominantTraversable = null; // the dominant rival's ONE fence verdict (null = none identified)
+  if (Array.isArray(payload.pair_advice)) {
+    const redacted = [];
+    for (const [pairIndex, pair] of payload.pair_advice.entries()) {
+      if (pair && pair.by_repo) {
+        try {
+          await repositoryService.getById(pair.by_repo, { authz: opts.authz });
+          redacted.push(pair);
+          if (pairIndex === 0) dominantTraversable = true;
+          continue;
+        } catch (err) {
+          if (pairIndex === 0) dominantTraversable = false;
+          // The redaction is fail-closed, but it is never SILENT — a fence
+          // that fires tells the log which rival and why (verbose logging).
+          logger.warn('head-suite.explain.redaction_failed', {
+            by_repo: pair.by_repo,
+            code: (err && (err.code || err.errorNum || err.statusCode)) || null
+          });
+          // The SURVIVOR ALLOWLIST, not a strip list (the /simplify round):
+          // the pair legs are rival-authored wholesale — every field minted
+          // from the rival's runs (removals' reasons embed the rival's query
+          // text verbatim, scope notes, the WI-6 per-tag trade-off numbers)
+          // would leak through a strip list until someone remembered to
+          // delete it. An allowlist inverts the failure: a new leg must ADD
+          // itself here to survive redaction — the fail-closed direction.
+          const keep = {
+            by_repo: pair.by_repo,
+            by_name: pair.by_name,
+            count: pair.count,
+            recoverable: pair.recoverable,
+            in_carrier: pair.in_carrier,
+            queries: pair.queries,
+            note: pair.note || 'the rival is outside your access — counts and your own queries only'
+          };
+          redacted.push(keep);
+          continue;
+        }
       }
+      redacted.push(pair);
     }
-    redacted.push(pair);
+    payload.pair_advice = redacted;
   }
-  payload.pair_advice = redacted;
+  // #2344 — the sharpening block rides the SAME caller-facing fence: it is
+  // minted FROM the dominant pair's rival (frontmatter + latest positives
+  // in the prompt; rival-derived terms, poach reasons and note out), the
+  // exact leak class MB-2 closed for pair_advice. The dominant rival's
+  // verdict is resolved ONCE by the pair loop above (the review round:
+  // a second read could disagree with the first and serve a
+  // self-contradicting payload) and threaded here; no identifiable
+  // dominant rival = withheld (fail-closed).
+  await redactSharpening(payload, dominantTraversable);
+}
+
+function redactSharpening(payload, dominantTraversable) {
+  const s = payload.sharpening;
+  if (!s) return;
+  if (dominantTraversable === true) return; // the pair loop proved the dominant rival traversable — the caller may see the rival-authored terms
+  if (dominantTraversable === false) {
+    logger.warn('head-suite.explain.redaction_failed', {
+      by_repo: payload.pair_advice && payload.pair_advice[0] ? payload.pair_advice[0].by_repo : null,
+      surface: 'sharpening',
+      code: 'RIVAL_UNREACHABLE'
+    });
+  } else {
+    logger.warn('head-suite.explain.redaction_failed', {
+      by_repo: null,
+      surface: 'sharpening',
+      code: 'NO_DOMINANT_PAIR'
+    });
+  }
+  // the SURVIVOR ALLOWLIST doctrine, sharpening edition: the block is
+  // rival-authored wholesale, so everything the rival's content produced
+  // is withheld; the COUNTS survive (the pair legs keep counts too) and
+  // the note names what actually happened.
+  payload.sharpening = {
+    claim_tags: [],
+    head_terms: [],
+    rejected: [],
+    counts: {
+      claim_tags: Array.isArray(s.claim_tags) ? s.claim_tags.length : 0,
+      head_terms: Array.isArray(s.head_terms) ? s.head_terms.length : 0,
+      rejected: Array.isArray(s.rejected) ? s.rejected.length : 0
+    },
+    note:
+      dominantTraversable === false
+        ? 'the dominant rival is outside your access — the rival-authored sharpening terms are withheld'
+        : 'no identifiable dominant rival — the rival-authored sharpening terms are withheld',
+    withheld: true
+  };
 }
 
 async function getExplainFailures(repoId, suiteKey, runKey, opts = {}) {

@@ -1345,6 +1345,75 @@ describe('explain', () => {
     expect(doc.error.message).toContain('db exploded mid-explain');
   });
 
+  // #2374 — the run-poll orphan-reap consults runInFlight, rescoreInFlight
+  // and sidecarJobIsLive, and the head-suite twin (the guard main landed in
+  // !1284) also consults explainInFlight: an EXPLAIN mid-generation carries
+  // no run lock, so its liveness lives in that map. The ragas explain is its
+  // own document today and loadOwnedRun's kind guard keeps it off the run
+  // path — this pin holds the contract for the day the run poll serves
+  // explain state, when without the consult the reap would declare a live
+  // explain's run RUN_INTERRUPTED.
+  it('an in-flight explain keeps the run poll from reaping a running run doc — and the reap fires once it settles', async () => {
+    // Force failing rows — the advisor call (where the explain parks) only
+    // runs when something failed.
+    const baseFetch = global.fetch;
+    global.fetch = jest.fn((url) => {
+      const u = String(url);
+      if (u.includes('/evaluate')) return Promise.resolve(okJson({ job_id: 'j-reap', status: 'queued' }));
+      if (u.includes('/jobs/j-reap'))
+        return Promise.resolve(
+          okJson({
+            job_id: 'j-reap',
+            status: 'done',
+            result: {
+              aggregate: {},
+              per_query: GEN_SAMPLES.map(() => ({ context_recall: 0.3, faithfulness: 1.0 })),
+              model: 'm',
+              n: 2
+            }
+          })
+        );
+      return baseFetch(url);
+    });
+    const { suite_key, run_key } = await makeSuiteWithRun();
+    global.fetch = baseFetch;
+    // The pairing the guard exists for: the run doc reads 'running' while an
+    // explain is live for it (beginExplainFailures validates ownership, not
+    // terminality — only the UI flow asserts terminal by convention).
+    __mockDb._stores.okf_head_test_runs[run_key].status = 'running';
+    // Park the advisor call: the explain flight map stays SET while it waits.
+    let releaseAdvisor;
+    const baseLlm = frontmatterService.vllmChatCompletions;
+    frontmatterService.vllmChatCompletions.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          releaseAdvisor = () => resolve({ data: { choices: [{ message: { content: '{}' } }] } });
+        })
+    );
+    try {
+      const begun = await svc.beginExplainFailures('me', suite_key, { run_key }, {});
+      // Let the async job reach the advisor call before polling.
+      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(frontmatterService.vllmChatCompletions).toHaveBeenCalled();
+      const doc = await svc.getRunSuite('me', suite_key, run_key);
+      expect(doc.status).toBe('running');
+      // The doc is untouched — no RUN_INTERRUPTED was written behind the
+      // poll's answer.
+      const stored = __mockDb._stores.okf_head_test_runs[run_key];
+      expect(stored.status).toBe('running');
+      expect(stored.error).toBeUndefined();
+      // Once the explain settles, the orphan reap fires exactly as before.
+      releaseAdvisor();
+      await begun.done;
+      const reaped = await svc.getRunSuite('me', suite_key, run_key);
+      expect(reaped.status).toBe('failed');
+      expect(reaped.error.code).toBe('RUN_INTERRUPTED');
+    } finally {
+      frontmatterService.vllmChatCompletions.mockImplementation(baseLlm);
+    }
+  });
+
   it('a TRANSIENT fault reading the run surfaces as the fault it is — not a 404 RUN_NOT_FOUND', async () => {
     const { suite_key, run_key } = await makeSuiteWithRun();
     // The run read faults at the transport layer (not absence): the pairing

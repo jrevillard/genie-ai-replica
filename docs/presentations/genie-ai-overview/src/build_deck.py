@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from html import escape
 from json import dumps, loads
 from pathlib import Path
-from re import IGNORECASE, findall, match, sub
+from re import IGNORECASE, findall, match, sub, subn
 
 from fetch_fonts import FACES, characters
 
@@ -631,12 +631,21 @@ def diagram_figure(n):
     """
     svg = (WORK / "mermaid-svg" / f"{n:02}.svg").read_text(encoding="utf-8")
     key = f"diagram.{n:02}.description"
+    # ONE description source: the i18n slot replaces both the aria-label
+    # AND the <desc> the renderer baked from the same i18n key, so the two
+    # match on every published figure (at build time — the runtime's
+    # language switch rewrites the aria-label only). The count check keeps
+    # the invariant honest: a renderer that stopped baking <desc> fails
+    # the build here instead of shipping a stale long description.
     svg = sub(
         r'aria-label="[^"]*"',
         f'aria-label="{e(T(key))}" data-i18n-aria="{key}"',
         svg,
         count=1,
     )
+    svg, n_desc = subn(r"<desc>[^<]*</desc>", f"<desc>{e(T(key))}</desc>", svg, count=1)
+    if n_desc != 1:
+        raise SystemExit(f"{key}: the rendered SVG carries no <desc> to substitute")
     return f'<figure class="diagram-paper">{svg}</figure>'
 
 

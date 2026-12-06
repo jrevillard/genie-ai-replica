@@ -83,6 +83,10 @@ def chart_commits():
     IS the branch's, so the merge commit would always look like an
     unbumped change. The log is bounded where it can be, so the gate does
     not materialize the branch's whole chart history to read two SHAs.
+
+    Returns None when a range that IS this change (the diff-base range)
+    was consulted and holds zero chart commits — a definitive answer the
+    caller must report as such, not a reason to look at older history.
     """
     base = os.environ.get("CI_MERGE_REQUEST_DIFF_BASE_SHA")
     if base:
@@ -97,8 +101,13 @@ def chart_commits():
         rc, out = git(
             "log", "--no-merges", "--format=%H", f"{base}..{head}", "--", *WATCHED
         )
-        if rc == 0 and out:
-            return out.split("\n")
+        if rc == 0:
+            # Zero chart commits in the diff-base range IS the answer
+            # (#2375): falling through to the merge-base range would
+            # compare OLDER chart commits the change never touched and
+            # print a branch-scoped verdict as if it validated this
+            # change.
+            return out.split("\n") if out else None
     # No MR base: a branch pipeline. The comparison must still stay
     # inside THIS branch's commits. HEAD's history on a DIVERGED branch
     # carries the shared base's commits too, and "the last two
@@ -127,6 +136,9 @@ def main():
         else os.environ.get("CHART", DEFAULT_CHART)
     )
     commits = chart_commits()
+    if commits is None:
+        print("no chart commits in this change — nothing to check")
+        return 0
     if not commits:
         print("no chart history to compare — nothing to check")
         return 0

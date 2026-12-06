@@ -6907,14 +6907,17 @@ describe('W9 browse affordance (answer cards)', () => {
         wrapper.unmount();
       });
 
-      it('unverified with nothing served and no insufficiency: neither note (the social turn)', async () => {
+      it('unverified with nothing served and no insufficiency: the dedicated caption (the social turn, review-round-1 rule)', async () => {
         const wrapper = await mountSettledAnswer();
-        // The zero-dispatch carve-out's display half: a turn that never
-        // claimed evidence (a greeting answered socially) carries no
-        // caption — "verification could not be completed" reads as a
-        // failure of a verification that never applied, and the
-        // dedicated no-evidence caption names an insufficiency that was
-        // not required either.
+        // Deliberate update (global review round 1): the zero-dispatch
+        // carve-out's display half renders the DEDICATED caption, not
+        // silence — a factual draft answered from the model's own
+        // knowledge (the search mandate ignored) is unverified with
+        // nothing served too, and silence would make the hallucination
+        // visually indistinguishable from a greeting. The caption is the
+        // honest "nothing here was verified against evidence" marker on
+        // both; the acceptance line allows it on the greeting ("no
+        // caption (or the dedicated one)").
         await mountAnswerWithMetadata(wrapper, {
           grounding_status: 'unverified',
           is_grounded: false,
@@ -6922,7 +6925,21 @@ describe('W9 browse affordance (answer cards)', () => {
         });
         expect(wrapper.find('[data-testid="answer-warning"]').exists()).toBe(false);
         expect(wrapper.find('[data-testid="answer-verification-note"]').exists()).toBe(false);
-        expect(wrapper.find('[data-testid="answer-insufficiency-note"]').exists()).toBe(false);
+        const note = wrapper.find('[data-testid="answer-insufficiency-note"]');
+        expect(note.exists()).toBe(true);
+        expect(note.text()).toContain(enAgent.verificationNotApplicable);
+        wrapper.unmount();
+      });
+
+      it('unverified with an absent decision key and nothing served: the dedicated caption (an older producer)', async () => {
+        const wrapper = await mountSettledAnswer();
+        // The verdict-less / mixed-version shape (global review round 1):
+        // a metadata without insufficient_evidence and without sources
+        // takes the dedicated caption too — absence of the decision reads
+        // as nothing-served, never as silence.
+        await mountAnswerWithMetadata(wrapper, { grounding_status: 'unverified', is_grounded: false });
+        expect(wrapper.find('[data-testid="answer-verification-note"]').exists()).toBe(false);
+        expect(wrapper.find('[data-testid="answer-insufficiency-note"]').exists()).toBe(true);
         wrapper.unmount();
       });
 

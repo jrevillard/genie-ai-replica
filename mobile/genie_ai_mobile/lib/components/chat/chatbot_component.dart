@@ -1182,20 +1182,31 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     final ungrounded =
         groundingStatus == 'ungrounded' ||
         (!knownVerdict && msg['isGrounded'] == false);
-    final insufficient =
+    // The no-evidence-served rule (web parity, review-round-1 rule): a
+    // TYPE-CHECKED sources read — a corrupted record whose sources is a
+    // Map/String degrades to "nothing served", it never throws inside the
+    // truth table (the _metadataOf invariant: fields degrade, the load
+    // never fails). `insufficient` is the DEDICATED-caption predicate:
+    // EVERY unverified turn with nothing served — the mechanical
+    // insufficiency (required: true), the zero-dispatch social carve-out
+    // (required: false), an older producer's absent decision key — takes
+    // the dedicated caption; silence would leave a self-knowledge factual
+    // draft indistinguishable from a greeting.
+    final servedSources =
+        msg['sources'] is List && (msg['sources'] as List).isNotEmpty;
+    final requiredInsufficiency =
         groundingStatus == 'unverified' &&
         _metadataOf(msg['metadata'])?['insufficient_evidence'] is Map &&
         _metadataOf(msg['metadata'])?['insufficient_evidence']['required'] ==
             true;
-    // The generic caption is the verification-failed-after-evidence note
-    // (web parity, answerUnverified): unverified WITH served sources. A
-    // turn that served nothing and required no insufficiency (the social
-    // carve-out — a greeting answered socially) renders no caption at
-    // all: nothing was ever claimed, so nothing failed to verify.
-    final unverified =
+    final insufficient =
         groundingStatus == 'unverified' &&
-        !insufficient &&
-        (msg['sources'] as List?)?.isNotEmpty == true;
+        (requiredInsufficiency || !servedSources);
+    // The generic caption is the verification-failed-after-evidence note
+    // (web parity, answerUnverified): unverified WITH served sources and
+    // no required insufficiency. Nothing-served shapes take the dedicated
+    // caption above — never silence.
+    final unverified = groundingStatus == 'unverified' && !insufficient;
     // The translated-grounded caption, web parity (answerTranslationScoped):
     // grounded AND a translation delivered — the delivery mode the verdict
     // frame annotated ('streaming-units') or the translation frame marked

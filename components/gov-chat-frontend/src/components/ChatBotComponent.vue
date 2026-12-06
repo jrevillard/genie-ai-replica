@@ -2455,23 +2455,37 @@ export default {
     // metadata row (the carrier of an answer restored from the transcript,
     // folded in at save time).
     answerInsufficient(msg) {
-      // The mechanical insufficiency pair (#2363): nothing was drafted from
-      // evidence — the delivered text is the standard message — so the
-      // generic "verification could not be completed" note would read as a
-      // failure of a verification that never applied. The dedicated
-      // caption names the honest fact instead.
-      return msg.metadata?.grounding_status === 'unverified' && msg.metadata?.insufficient_evidence?.required === true;
+      // The no-evidence-served pair (#2363, review-round-1 fix): EVERY
+      // unverified turn that carries no served rows renders the dedicated
+      // caption — the mechanical insufficiency (required: true, the
+      // delivered text is the standard message) AND the zero-dispatch turn
+      // (the social carve-out, required: false or the decision key absent
+      // on an older producer). Rendering nothing there would leave a
+      // factual draft answered from the model's own knowledge visually
+      // indistinguishable from a greeting — the caption is the honest
+      // "nothing here was verified against evidence" marker on both, and
+      // the acceptance line allows it on the greeting ("no caption (or
+      // the dedicated one)").
+      const meta = msg.metadata;
+      if (meta?.grounding_status !== 'unverified') return false;
+      if (meta?.insufficient_evidence?.required === true) return true;
+      return !this._answerHasServedSources(msg);
     },
     answerUnverified(msg) {
       // The generic caption is the verification-failed-after-evidence
-      // note: unverified WITH served sources. A turn that served nothing
-      // and required no insufficiency (the social carve-out — a greeting
-      // answered socially) renders no caption at all: nothing was ever
-      // claimed, so nothing failed to verify.
+      // note: unverified WITH served sources (the judge could not
+      // complete over them). Nothing-served unverified shapes render the
+      // dedicated caption above — never silence, never this note.
       const meta = msg.metadata;
       if (meta?.grounding_status !== 'unverified') return false;
-      if (this.answerInsufficient(msg)) return false;
-      return Array.isArray(msg.sources) ? msg.sources.length > 0 : true;
+      return !this.answerInsufficient(msg);
+    },
+    _answerHasServedSources(msg) {
+      // A non-array (or absent) sources shape is treated as "nothing
+      // served" on BOTH clients (web and mobile share the rule): a
+      // corrupted or dropped key degrades to the dedicated caption, the
+      // same verdict wording on every surface.
+      return Array.isArray(msg.sources) && msg.sources.length > 0;
     },
     answerTranslationScoped(msg) {
       return (

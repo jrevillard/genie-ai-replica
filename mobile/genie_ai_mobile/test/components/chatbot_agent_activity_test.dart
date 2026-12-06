@@ -567,16 +567,18 @@ void main() {
   );
 
   testWidgets(
-    'the social turn (unverified, nothing served, no insufficiency) renders no caption',
+    'the social turn (unverified, nothing served, no insufficiency) renders the dedicated caption',
     (tester) async {
       final controller = await mountStreaming(tester);
 
-      // The zero-dispatch carve-out's display half: a turn that never
-      // claimed evidence carries no caption — "verification could not be
-      // completed" reads as a failure of a verification that never
-      // applied, and the dedicated caption names an insufficiency that
-      // was not required either. The confidence row stays hidden too:
-      // the verdict-carrying metadata carries null (never reported).
+      // Deliberate update (global review round 1): the zero-dispatch
+      // carve-out's display half renders the DEDICATED caption, not
+      // silence — a factual draft answered from the model's own knowledge
+      // (the search mandate ignored) is unverified with nothing served
+      // too, and silence would make the hallucination visually
+      // indistinguishable from a greeting. The confidence row stays
+      // hidden too: the verdict-carrying metadata carries null (never
+      // reported).
       controller.add(
         _frames([
           {'type': 'chunk', 'content': 'Answer'},
@@ -605,11 +607,45 @@ void main() {
         find.text(
           'No evidence-based answer was drafted — verification not applicable.',
         ),
-        findsNothing,
+        findsOneWidget,
       );
       expect(
         find.text('AI-generated — not based on library documents'),
         findsNothing,
+      );
+    },
+  );
+
+  testWidgets(
+    'a corrupted sources shape degrades the caption, never the bubble (review round 1)',
+    (tester) async {
+      final controller = await mountStreaming(tester);
+
+      // The type-checked sources read: a persisted record whose sources
+      // is a Map (a corrupted producer) takes the dedicated-caption
+      // predicate's "nothing served" arm — the truth table degrades the
+      // FIELD, the bubble never throws.
+      controller.add(
+        _frames([
+          {'type': 'chunk', 'content': 'Answer'},
+          {
+            'type': 'metadata',
+            'source_documents': <dynamic>[],
+            'confidence_score': null,
+            'grounding_status': 'unverified',
+            'is_grounded': false,
+          },
+          {'type': 'done', 'queryId': 'q1'},
+        ]),
+      );
+      await controller.close();
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'No evidence-based answer was drafted — verification not applicable.',
+        ),
+        findsOneWidget,
       );
     },
   );

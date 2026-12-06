@@ -1403,6 +1403,11 @@ export default {
       working: 'جارٍ العمل…',
       stepCompleted: 'اكتملت الخطوة',
       stepFailed: 'فشلت الخطوة.',
+      // For an operation the catalogue does not curate: the tool identifier,
+      // humanized, rides the translated frame.
+      namedRunning: '{operation}…',
+      namedCompleted: '{operation} — مكتمل.',
+      namedFailed: '{operation} — فشل.',
       verificationUnavailable: 'التحقق غير متاح — لم يمكن مطابقة الإجابة مع المصادر.',
       verificationTranslationScope: 'غطّى التحقق الإجابة بلغتها الأصلية — لم يتم التحقق من الترجمة.',
       operations: {

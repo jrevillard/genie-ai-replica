@@ -6671,15 +6671,43 @@ describe('W9 browse affordance (answer cards)', () => {
       wrapper.unmount();
     });
 
-    it('an unknown operation and a null operation degrade to the generic label; the handle is omitted when null', async () => {
+    it('an operation the catalogue does not curate names itself — the identifier humanized into the translated frame', async () => {
       const wrapper = mountStreaming({ t: tCatalogue });
-      await frame(wrapper, 'started', 'other_tool');
-      let line = wrapper.find('[data-testid="agent-activity-line"]');
-      expect(line.text()).toContain(enAgent.working);
-      // An unknown op still names its handle — the handle follows the operation string.
-      expect(wrapper.find('[data-testid="agent-activity-op-other_tool"]').exists()).toBe(true);
+      // The web tool: real case that shipped as the generic "step completed".
+      // All THREE lifecycle states take the named frame — a named key that
+      // points at its sibling (running/completed/failed swapped) goes red.
+      const states = [
+        ['started', 'namedRunning'],
+        ['completed', 'namedCompleted'],
+        ['failed', 'namedFailed']
+      ];
+      for (const [status, key] of states) {
+        await frame(wrapper, status, 'web_search');
+        const line = wrapper.find('[data-testid="agent-activity-line"]');
+        expect(line.text()).toContain(enAgent[key].replace('{operation}', 'Web search'));
+        // The handle keeps the RAW identifier — the humanized copy is display-only.
+        expect(wrapper.find('[data-testid="agent-activity-op-web_search"]').exists()).toBe(true);
+      }
+      wrapper.unmount();
+    });
+
+    it('the humanizer keeps the promised shapes: dash-separated and camelCase identifiers', async () => {
+      const wrapper = mountStreaming({ t: tCatalogue });
+      await frame(wrapper, 'started', 'web-search');
+      expect(wrapper.find('[data-testid="agent-activity-line"]').text()).toContain(
+        enAgent.namedRunning.replace('{operation}', 'Web search')
+      );
+      await frame(wrapper, 'started', 'httpFetch');
+      expect(wrapper.find('[data-testid="agent-activity-line"]').text()).toContain(
+        enAgent.namedRunning.replace('{operation}', 'HttpFetch')
+      );
+      wrapper.unmount();
+    });
+
+    it('a null operation keeps the generic label — nothing to name; the handle is omitted', async () => {
+      const wrapper = mountStreaming({ t: tCatalogue });
       await frame(wrapper, 'started', null);
-      line = wrapper.find('[data-testid="agent-activity-line"]');
+      const line = wrapper.find('[data-testid="agent-activity-line"]');
       expect(line.text()).toContain(enAgent.working);
       expect(line.find('[data-testid^="agent-activity-op-"]').exists()).toBe(false);
       wrapper.unmount();

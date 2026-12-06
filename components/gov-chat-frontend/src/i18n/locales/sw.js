@@ -1413,6 +1413,11 @@ export default {
       working: 'Inafanya kazi…',
       stepCompleted: 'Hatima imekamilika',
       stepFailed: 'Hatima imeshindikana.',
+      // For an operation the catalogue does not curate: the tool identifier,
+      // humanized, rides the translated frame.
+      namedRunning: '{operation}…',
+      namedCompleted: '{operation} — imekamilika.',
+      namedFailed: '{operation} — imeshindikana.',
       verificationUnavailable: 'Uthibitisho haupatikani — jibu halingeweza kuhakikiwa dhidi ya vyanzo.',
       verificationTranslationScope: 'Uthibitisho ulihusu jibu katika lugha yake ya asili — tafsiri haikuhakikiwa.',
       operations: {

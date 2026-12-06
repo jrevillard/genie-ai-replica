@@ -1412,6 +1412,11 @@ export default {
       working: 'কাজ চলছে…',
       stepCompleted: 'ধাপ সম্পন্ন হয়েছে',
       stepFailed: 'ধাপ ব্যর্থ হয়েছে.',
+      // For an operation the catalogue does not curate: the tool identifier,
+      // humanized, rides the translated frame.
+      namedRunning: '{operation}…',
+      namedCompleted: '{operation} — সম্পন্ন হয়েছে।',
+      namedFailed: '{operation} — ব্যর্থ হয়েছে।',
       verificationUnavailable: 'যাচাই করা যায়নি — উত্তরটি উৎসের সঙ্গে মিলিয়ে দেখা যায়নি।',
       verificationTranslationScope: 'যাচাইটি মূল ভাষার উত্তরকে কভার করেছিল — অনুবাদটি যাচাই করা হয়নি।',
       operations: {

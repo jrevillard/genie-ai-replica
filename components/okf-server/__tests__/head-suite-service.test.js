@@ -2723,6 +2723,9 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
     // without _key — begin's own runs query ends "RETURN r._key" and
     // resolves normally). The flight map stays SET while the work parks.
     const prevImpl = __mockDb.query.getMockImplementation();
+    // BRANCH ORDER IS LOAD-BEARING: begin's aql ("LIMIT 1 RETURN r._key")
+    // is a SUPERSTRING of the work's ("LIMIT 1 RETURN r") — the _key test
+    // must come first, or begin's own query pends and the test hangs.
     __mockDb.query.mockImplementation(async (aql, vars) => {
       if (aql.includes('RETURN r._key')) {
         return { all: async () => [{ _key: 'rPrior' }] };
@@ -2737,6 +2740,10 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
       // the curator polls the RUN endpoint while the explain generates
       const out = await svc.getRunSuite('me', suite._key, run_key);
       expect(out.status).toBe('running');
+      // the envelope is the flight-map shape (getExplainFailures' own):
+      // NO doc payload rides the keep-waiting answer
+      expect(out.kind).toBe('explain');
+      expect(out.payload).toEqual({});
       const stored = __mockDb._stores.okf_head_test_runs[run_key];
       expect(stored.status).toBe('running');
       expect(stored.error).toBeUndefined();

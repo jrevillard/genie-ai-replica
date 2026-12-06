@@ -424,10 +424,7 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
       expect([...COMPONENTS].sort()).toEqual(Object.keys(COMPONENT_TO_COMPOSE_SERVICES).sort());
     });
 
-    const LEGACY_FAMILY = [
-      ...COMPONENTS.flatMap((c) => COMPONENT_TO_COMPOSE_SERVICES[c]),
-      ...COMPOSE_ONLY_FAMILY
-    ];
+    const LEGACY_FAMILY = [...COMPONENTS.flatMap((c) => COMPONENT_TO_COMPOSE_SERVICES[c]), ...COMPOSE_ONLY_FAMILY];
 
     test('the opea profile alone renders dataprep and none of the legacy family', () => {
       const ingestionOnly = runComposeConfig(['docker-compose.yaml'], ['opea'], { json: true });

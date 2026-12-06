@@ -37,8 +37,15 @@ _idempotency: dict[str, dict] = {}
 
 
 def seed_slots() -> None:
-    """Reset the calendar to the mock's fixed two-day availability."""
+    """Reset the calendar to the mock's fixed two-day availability.
+
+    The WHOLE state resets: the availability list, the write ledger and
+    the idempotency map — a reset that only re-seeded the slots would
+    leave booked slots hidden (the ledger still marked them) and the
+    dedupe map still replaying pre-reset writes."""
     _slots.clear()
+    _appointments.clear()
+    _idempotency.clear()
     _slots["2026-12-01"] = [
         {"id": "s1", "start": "2026-12-01T08:00", "duration_min": 30},
         {"id": "s2", "start": "2026-12-01T09:00", "duration_min": 30},
@@ -113,8 +120,23 @@ def book_slot(ctx: Context, slot_id: str, patient_name: str) -> dict:
         return _error("UNKNOWN_SLOT", f"no slot {slot_id!r} in the calendar")
     if _slot_booked(slot_id):
         return _error("SLOT_ALREADY_BOOKED", f"slot {slot_id!r} is already booked")
+    appointment_id = f"apt-{slot_id}"
+    if appointment_id in _appointments:
+        # The id derives from the slot, so re-booking a freed slot would
+        # overwrite the cancelled record. The old record archives under a
+        # suffixed key — the cancelled booking stays readable, the live
+        # booking owns the canonical id.
+        archived = appointment_id
+        n = 1
+        while f"{archived}#{n}" in _appointments:
+            n += 1
+        old_record = _appointments.pop(archived)
+        # The record's own id moves with the key: get_appointment reads the
+        # id off the record, so the archived row must answer its archive key.
+        old_record["appointment_id"] = f"{archived}#{n}"
+        _appointments[old_record["appointment_id"]] = old_record
     appointment = {
-        "appointment_id": f"apt-{slot_id}",
+        "appointment_id": appointment_id,
         "slot_id": slot_id,
         "patient_name": patient_name,
         "status": "booked",

@@ -299,3 +299,40 @@ def test_wire_tools_and_idempotency(wire_server):
             )
 
     asyncio.run(_scenario())
+
+
+def test_seed_slots_is_a_true_reset(fresh_state):
+    """seed_slots resets the WHOLE calendar state: a booking made before
+    the reset leaves neither a hidden slot (the availability list shows
+    every seeded slot again) nor a live ledger entry (book_slot succeeds
+    for the same slot). The fixture's own teardown masks this contract
+    otherwise — it clears the dicts itself."""
+    assert scheduler.book_slot(_ctx({"idempotency_key": "k1"}), "s1", "Alice")["status"] == "booked"
+    scheduler.seed_slots()
+    assert [s["id"] for s in scheduler.list_slots("2026-12-01")["slots"]] == ["s1", "s2", "s3", "s4", "s5", "s6"]
+    assert scheduler.book_slot(_ctx({"idempotency_key": "k2"}), "s1", "Bob")["status"] == "booked"
+
+
+def test_rebooking_a_freed_slot_keeps_the_cancelled_record_readable(fresh_state):
+    """The appointment id derives from the slot (apt-<slot_id>), so a new
+    booking of a freed slot would overwrite the cancelled record. The
+    ledger archives the old record under a suffixed key instead — the
+    cancelled booking stays readable at apt-s1#1, the live booking owns
+    the canonical id."""
+    scheduler.book_slot(_ctx({"idempotency_key": "k1"}), "s1", "Alice")
+    scheduler.cancel_slot(_ctx({"idempotency_key": "k2"}), "apt-s1")
+    booking = scheduler.book_slot(_ctx({"idempotency_key": "k3"}), "s1", "Bob")
+    assert booking == {
+        "status": "booked",
+        "appointment_id": "apt-s1",
+        "slot_id": "s1",
+        "patient_name": "Bob",
+    }
+    assert scheduler.get_appointment("apt-s1")["patient_name"] == "Bob"
+    archived = scheduler.get_appointment("apt-s1#1")
+    assert archived == {
+        "appointment_id": "apt-s1#1",
+        "slot_id": "s1",
+        "patient_name": "Alice",
+        "status": "cancelled",
+    }

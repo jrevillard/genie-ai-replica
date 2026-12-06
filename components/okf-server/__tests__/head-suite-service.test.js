@@ -4230,8 +4230,9 @@ describe('#2332 fix round — run-poll redaction, drift producer, begin pre-flig
 // ---------- #2343 — the ADVISOR_* knobs parse hardened (never NaN) ----------
 
 describe('#2343 — the ADVISOR_* knobs parse via intEnv (the source contract)', () => {
-  // Math.max(1, parseInt('garbage')) = NaN: the damping/dup/rival-pair caps
-  // were NaN fail-open on garbage env. The knobs are module-load consts in
+  // Math.max(1, parseInt('garbage')) = NaN: the damping and add caps were
+  // NaN fail-open (unbounded adds, bypassed damping); the rival-pair cap
+  // failed OFF (slice(0, NaN) = [] — zero rival legs). The knobs are module-load consts in
   // a service whose behavioral harness needs the full db+LLM world — the
   // parse expression itself is the contract here (the shared parser's own
   // behavior is pinned at route-knobs level; the guard thresholds prove the

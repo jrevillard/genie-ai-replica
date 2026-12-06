@@ -99,7 +99,7 @@ const GEN_BATCH = 30;
 // (services/route-knobs.js) — the GATE_* copies of the retriever's env
 // values are gone, so the advisor can no longer drift away from the run it
 // is advising on. Read per call, like the run leg.
-const { routeKnobs, routeParity } = require('./route-knobs');
+const { routeKnobs, routeParity, intEnv } = require('./route-knobs');
 // Story 1-8e — ANTI-TREADMILL DAMPING (David 2026-10-09: the live cycle
 // added one admin tag per advisor round for +1 suppressed negative each —
 // "this type of gating must not become a long term full time job"). A tag
@@ -107,10 +107,11 @@ const { routeKnobs, routeParity } = require('./route-knobs');
 // that only suppresses negatives must clear a real margin, and one advisor
 // run may add at most ADVISOR_MAX_ADDS tags so the curator re-evaluates
 // between steps.
-const { intEnv } = require('./route-knobs');
-// #2343 — intEnv: Math.max(1, parseInt('garbage')) = NaN (the damping,
-// rival-pair and add caps were NaN fail-open on garbage env — every NaN
-// comparison is false); intEnv degrades to the verbatim default instead.
+// #2343 — intEnv: Math.max(1, parseInt('garbage')) = NaN. The damping and
+// add caps were NaN fail-open (every NaN comparison false — unbounded adds,
+// bypassed damping); MAX_RIVAL_PAIRS failed OFF (slice(0, NaN) = [] — zero
+// rival legs). Either way garbage env broke the knobs; intEnv degrades to
+// the verbatim default instead.
 const ADVISOR_MIN_NEGATIVE_GAIN = Math.max(1, intEnv(process.env.OKF_ADVISOR_MIN_NEGATIVE_GAIN, 2));
 // #2303 — how many dominant steal pairs get their own guardrailed proposal
 // leg. The ranked pair_advice list always carries EVERY pair; only the top

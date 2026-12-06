@@ -336,13 +336,9 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
   beforeAll(() => {
     // The ROCm shapes: the base files, the Strix Halo env, the rocm-models
     // profile. Nothing else — there is no overlay to merge anymore.
-    single = runComposeConfig(
-      ['docker-compose.yaml'],
-      ['opea', 'gpu-models', 'rocm-models', 'okf', 'legacy-query'],
-      {
-        json: true
-      }
-    );
+    single = runComposeConfig(['docker-compose.yaml'], ['opea', 'gpu-models', 'rocm-models', 'okf', 'legacy-query'], {
+      json: true
+    });
     gpu = runComposeConfig(['docker-compose.gpu.yaml'], ['rocm-models'], { json: true });
     // The NVIDIA shapes: the SAME files, no Strix Halo env, no rocm-models
     // profile. These are the renders every existing NVIDIA deployment gets.
@@ -439,7 +435,13 @@ describeCompose('ROCm compose render gate (single file set, vendor as values)', 
       // on every deployment that never heard of the split.
       const legacy = runComposeConfig(['docker-compose.yaml'], ['legacy-query'], { json: true });
       const services = JSON.parse(legacy.stdout).services;
-      for (const name of ['textgen', 'embedding', 'reranker', 'retriever-arango-service', 'chatqna-xeon-backend-server']) {
+      for (const name of [
+        'textgen',
+        'embedding',
+        'reranker',
+        'retriever-arango-service',
+        'chatqna-xeon-backend-server'
+      ]) {
         expect({ service: name, replicas: services[name].deploy.replicas }).toEqual({
           service: name,
           replicas: 0

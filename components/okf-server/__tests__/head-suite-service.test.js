@@ -2404,7 +2404,15 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
                 suite_key: suite._key,
                 created_at: '2026-10-11T00:00:00.000Z',
                 payload: {
-                  results: [{ query: 'hiv prevalence', kind: 'negative', cls: 'forbidden', head_claimed: true, head_claim: 'claim' }],
+                  results: [
+                    {
+                      query: 'hiv prevalence',
+                      kind: 'negative',
+                      cls: 'forbidden',
+                      head_claimed: true,
+                      head_claim: 'claim'
+                    }
+                  ],
                   summary: { pass_rate: 0 }
                 }
               }
@@ -2417,7 +2425,9 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
     const gate = new Promise((resolve) => {
       release = resolve;
     });
-    frontmatterService.vllmChatCompletions.mockImplementation(() => gate.then(() => llmResponse({ tags: [], notes: 'ok' })));
+    frontmatterService.vllmChatCompletions.mockImplementation(() =>
+      gate.then(() => llmResponse({ tags: [], notes: 'ok' }))
+    );
     const begun = await svc.beginExplainFailures('me', suite._key, {});
     // The poll WHILE the advisor call is gated mid-flight.
     const polled = await svc.getRunSuite('me', suite._key, begun.run_key);

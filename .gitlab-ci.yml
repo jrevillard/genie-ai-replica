@@ -5767,13 +5767,49 @@ chart:lint:
       --set observability.metrics.enabled=true
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       > /tmp/rendered-legacy-query-off.yaml
+    # The standalone family posture (#2376): the legacy-query gate ON with
+    # the tier OFF — the documented external-GPU rollback path
+    # (values.yaml opea.legacyQuery). The other two split-posture renders
+    # both carry opea.enabled=true, so a gate that AND-keyed the two
+    # switches would pass every one of them; this render is the one an
+    # AND-keyed helper fails.
+    - >-
+      helm template test charts/genieai-umbrella -n genieai --kube-version $(cat charts/ci/kube-version) $(cat charts/ci/render-base-flags)
+      --set opea.legacyQuery.enabled=true
+      --set observability.metrics.enabled=true
+      --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
+      > /tmp/rendered-legacy-query-standalone.yaml
     - |
       python3 - <<'PY'
-      import sys, yaml
+      import json, sys, yaml
 
-      LEGACY = ('chatqna', 'embedding', 'retriever', 'reranker', 'translation')
+      # The family membership's data home is opea.legacyQuery.components in
+      # the chart values (#2376): this scan derives its tuple from it
+      # instead of carrying a hard-coded copy. The membership's own
+      # cross-checks (dataprep must never be listed; every component must
+      # name a dependencyGraph.opea node) are the pre-install hook's
+      # render-time guards — scripts/ci/render-guards-check.sh exercises
+      # them, and every render in this job fails through them before this
+      # block runs, so duplicating them here would be a second copy of one
+      # contract.
+      vals = yaml.safe_load(open('charts/genieai-umbrella/values.yaml'))
+      # A structurally broken values.yaml should crash the job — with a
+      # message naming the contract, not a bare KeyError (the data home is
+      # exactly what a follow-up refactor might rename).
+      legacy_query = ((vals or {}).get('opea') or {}).get('legacyQuery') or {}
+      components = legacy_query.get('components')
+      if not isinstance(components, list):
+          sys.exit('opea.legacyQuery.components is missing or not a list in charts/genieai-umbrella/values.yaml - the data home this scan derives its family tuple from (#2376)')
+      LEGACY = tuple(sorted(components))
+      opea_graph = (vals or {}).get('dependencyGraph') or {}
+      opea_graph = opea_graph.get('opea')
+      if not isinstance(opea_graph, dict):
+          sys.exit('dependencyGraph.opea is missing or not a mapping in charts/genieai-umbrella/values.yaml - the nodes every gate derives from (#2376)')
+      opea_nodes = set(opea_graph)
       docs = [d for d in yaml.safe_load_all(open('/tmp/rendered-legacy-query-off.yaml')) if d]
       names = {d.get('metadata', {}).get('name', '') for d in docs}
+      deployments = {d['metadata']['name'] for d in docs if d.get('kind') == 'Deployment'}
+      policies = {d['metadata']['name'] for d in docs if d.get('kind') == 'NetworkPolicy'}
       leaked = [n for n in sorted(names) for part in LEGACY if n.endswith('umbrella-' + part)]
       # umbrella-prefixed only for Deployments: the in-cluster MODEL
       # Deployments are bare names (tei-reranker, vllm-translation) whose
@@ -5782,22 +5818,74 @@ chart:lint:
       # though — scan those kinds for the exact names, or a dead scrape
       # (a family scrape that outlived its Deployment) or a family
       # policy whose gate drifted reaches the default posture
-      # invisible.
+      # invisible. The translation Deployment is bare-named too (it does
+      # not go through the fullname helper) — exact-match the Deployment
+      # names as well, or a drifted bare-named family Deployment reaches
+      # the default posture invisible.
       for d in docs:
           if d.get('kind') not in ('Service', 'VMServiceScrape', 'NetworkPolicy'):
               continue
           n = d.get('metadata', {}).get('name', '')
           if n in LEGACY:
               leaked.append(n)
+      leaked += [n for n in sorted(deployments) if n in LEGACY]
       if leaked:
           sys.exit(f'legacy-query family rendered with the tier off: {leaked}')
-      deployments = {d['metadata']['name'] for d in docs if d.get('kind') == 'Deployment'}
-      policies = {d['metadata']['name'] for d in docs if d.get('kind') == 'NetworkPolicy'}
       dataprep = [n for n in deployments if n.endswith('-dataprep')]
       if not dataprep:
           sys.exit('dataprep Deployment missing from the opea-only render')
       if 'dataprep' not in policies:
           sys.exit('dataprep NetworkPolicy missing from the opea-only render')
+      # The hook's derivation, asserted against the render (#2376): the
+      # dep-graph ConfigMap's enabled.json must give every node the gate
+      # the components list assigns it — off here for the family (the
+      # legacy-query gate is at its default), on for the tier nodes. This
+      # guards the HOOK template only: the expected values derive from
+      # the same list the hook reads, so the assertion is self-consistent
+      # by construction and cannot catch a membership edit. Membership
+      # truth is asserted against the RENDERED Deployments instead (the
+      # leak scan above, and the on-render presence check below).
+      tier_nodes = opea_nodes - set(LEGACY)
+      cm = next((d for d in docs if d.get('kind') == 'ConfigMap' and d['metadata']['name'].endswith('dep-graph')), None)
+      if cm is None:
+          sys.exit('dep-graph ConfigMap missing from the opea-only render')
+      enabled = json.loads(cm['data']['enabled.json'])
+      wrong = {n: enabled.get(f'opea.{n}.enabled') for n in sorted(opea_nodes)
+               if enabled.get(f'opea.{n}.enabled') != (n in tier_nodes)}
+      if wrong:
+          sys.exit(f'enabled.json gates do not follow the two-switch derivation: {wrong}')
+      # And in the legacy-query-ON render the whole derived family renders.
+      # The umbrella-suffix pattern covers the fullname-prefixed family
+      # Deployments; the exact-name pattern covers the bare-named ones
+      # (translation does not go through the fullname helper).
+      on_names = {d['metadata']['name'] for d in yaml.safe_load_all(open('/tmp/rendered-okf-incluster.yaml')) if d and d.get('kind') == 'Deployment'}
+      missing = [c for c in LEGACY if not any(n.endswith('umbrella-' + c) or n == c for n in on_names)]
+      if missing:
+          sys.exit(f'legacy-query family Deployments missing from the legacy-query-on render: {missing}')
+      # The standalone posture: family ON, tier OFF. Every derived member
+      # renders; NOTHING of the tier does — no dataprep Deployment, no
+      # dataprep policy. A gate that AND-keyed the two switches renders
+      # no family here and the checks above all pass, which is why this
+      # render exists.
+      sa_docs = [d for d in yaml.safe_load_all(open('/tmp/rendered-legacy-query-standalone.yaml')) if d]
+      sa_deployments = {d['metadata']['name'] for d in sa_docs if d.get('kind') == 'Deployment'}
+      sa_policies = {d['metadata']['name'] for d in sa_docs if d.get('kind') == 'NetworkPolicy'}
+      sa_missing = [c for c in LEGACY if not any(n.endswith('umbrella-' + c) or n == c for n in sa_deployments)]
+      if sa_missing:
+          sys.exit(f'legacy-query family Deployments missing from the standalone render (tier off, family on): {sa_missing}')
+      sa_tier = [n for n in sa_deployments if n.endswith('-dataprep') or n == 'dataprep']
+      if sa_tier:
+          sys.exit(f'tier workloads rendered in the standalone posture (tier off): {sa_tier}')
+      if 'dataprep' in sa_policies:
+          sys.exit('dataprep NetworkPolicy rendered in the standalone posture (tier off)')
+      sa_cm = next((d for d in sa_docs if d.get('kind') == 'ConfigMap' and d['metadata']['name'].endswith('dep-graph')), None)
+      if sa_cm is None:
+          sys.exit('dep-graph ConfigMap missing from the standalone render')
+      sa_enabled = json.loads(sa_cm['data']['enabled.json'])
+      sa_wrong = {n: sa_enabled.get(f'opea.{n}.enabled') for n in sorted(opea_nodes)
+                  if sa_enabled.get(f'opea.{n}.enabled') != (n in LEGACY)}
+      if sa_wrong:
+          sys.exit(f'enabled.json gates wrong in the standalone render: {sa_wrong}')
       print('split posture: opea renders dataprep only —', dataprep[0])
       PY
     - python3 -c "import yaml; docs=list(yaml.safe_load_all(open('/tmp/rendered-incluster.yaml'))); d=next((x for x in docs if x and x.get('kind')=='Deployment' and x['metadata']['name']=='vllm'), None); assert d is not None, 'vllm Deployment missing from /tmp/rendered-incluster.yaml'; a=d['spec']['template']['spec']['containers'][0]['args']; assert '--tool-call-parser' in a and a[a.index('--tool-call-parser')+1]=='granite4' and '--enable-auto-tool-choice' in a, 'unexpected vllm args in /tmp/rendered-incluster.yaml ' + str(a)"
@@ -5857,13 +5945,13 @@ chart:lint:
       curl -fsSL
       https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz
       | tar -xz -C /usr/local/bin kubeconform
-    - kubeconform -summary -ignore-missing-schemas -kubernetes-version 1.33.0 /tmp/rendered.yaml /tmp/rendered-full.yaml /tmp/rendered-prod.yaml /tmp/rendered-incluster.yaml /tmp/rendered-incluster-override.yaml /tmp/rendered-incluster-granite3.yaml /tmp/rendered-okf-incluster.yaml /tmp/rendered-legacy-query-off.yaml
+    - kubeconform -summary -ignore-missing-schemas -kubernetes-version 1.33.0 /tmp/rendered.yaml /tmp/rendered-full.yaml /tmp/rendered-prod.yaml /tmp/rendered-incluster.yaml /tmp/rendered-incluster-override.yaml /tmp/rendered-incluster-granite3.yaml /tmp/rendered-okf-incluster.yaml /tmp/rendered-legacy-query-off.yaml /tmp/rendered-legacy-query-standalone.yaml
     # values.yaml goes through the same duplicate-key check as the renders:
     # Helm resolves a repeated key last-wins BEFORE anything downstream sees
     # it, so a `services.<svc>.env` declared twice renders identically whether
     # one copy or two are present — and an operator editing the copy Helm
     # ignores gets no error anywhere.
-    - python3 scripts/ci/strict-yaml.py charts/genieai-umbrella/values.yaml /tmp/rendered.yaml /tmp/rendered-full.yaml /tmp/rendered-prod.yaml /tmp/rendered-incluster.yaml /tmp/rendered-incluster-override.yaml /tmp/rendered-incluster-granite3.yaml /tmp/rendered-okf-incluster.yaml /tmp/rendered-legacy-query-off.yaml
+    - python3 scripts/ci/strict-yaml.py charts/genieai-umbrella/values.yaml /tmp/rendered.yaml /tmp/rendered-full.yaml /tmp/rendered-prod.yaml /tmp/rendered-incluster.yaml /tmp/rendered-incluster-override.yaml /tmp/rendered-incluster-granite3.yaml /tmp/rendered-okf-incluster.yaml /tmp/rendered-legacy-query-off.yaml /tmp/rendered-legacy-query-standalone.yaml
     # NetworkPolicy cross-check: the chart renders an ingress and an egress
     # side for every component, in different templates, edited
     # independently. A flow declared on one side and absent from the other

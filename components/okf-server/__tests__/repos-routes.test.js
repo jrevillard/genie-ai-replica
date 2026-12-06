@@ -206,6 +206,13 @@ describe('PATCH /api/okf/repos/:repo_id', () => {
       .send({ frontmatter: { topic: ['x'], summary: '', version: '2', legacy_note: 'keep me' } });
     expect(res.status).toBe(200);
     expect(repoService.update).toHaveBeenCalledTimes(1);
+    // the unknown keys must REACH the service (a stripUnknown-shaped
+    // 'fix' would keep this test green while silently dropping them)
+    expect(repoService.update).toHaveBeenCalledWith(
+      'r1',
+      expect.objectContaining({ frontmatter: expect.objectContaining({ version: '2', legacy_note: 'keep me' }) }),
+      expect.anything()
+    );
   });
 
   test('#2341 — the tag ceilings still hold under the read-back tolerance', async () => {

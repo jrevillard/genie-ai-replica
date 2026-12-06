@@ -57,12 +57,25 @@ const {
 //      JSON array of slot ids. A marginal model fails the spec HONESTLY
 //      (find refuses an unparseable or empty reply as a step failure) —
 //      that outcome is recorded, never retried.
-//   5. The mock's calendar is IN-MEMORY and resets on restart: seed_slots()
-//      seeds 2026-12-01 (s1–s6) and 2026-12-02 (s7, s8) at the mock's
-//      start, and list_slots offers OPEN slots only (a booked one leaves
-//      the list until a cancellation frees it). Consecutive runs book
-//      distinct slots; only an exhausted day — six bookings on one date
-//      without a restart — lands the honest no-slots red.
+//   5. The mock's calendar is IN-MEMORY: seed_slots() seeds 2026-12-01
+//      (s1–s6) and 2026-12-02 (s7, s8) at the mock's start, and list_slots
+//      offers OPEN slots only (a booked one leaves the list until a
+//      cancellation frees it). The spec resets the calendar ITSELF in the
+//      group's second beforeAll (POST /reset — the reset door, item 6), so
+//      consecutive runs start from the known calendar without a restart;
+//      a restart is no longer the reset path. Only a dead reset door — a
+//      non-200, an off-contract summary, a missing E2E_MOCK_SCHEDULER_URL —
+//      lands the honest red at setup, never a stale-calendar run.
+//
+//   6. The reset door is reachable FROM THE RUNNER: export
+//      E2E_MOCK_SCHEDULER_URL=<origin of the venue's mock-scheduler>.
+//      Compose: the service publishes NO host port — tunnel to the
+//      container's 8090 (e.g. a socat/ssh forward into genieai_network).
+//      k8s venue: `kubectl port-forward -n genieai svc/mock-scheduler
+//      18090:<service-port>` then
+//      E2E_MOCK_SCHEDULER_URL=http://127.0.0.1:18090. The endpoint is
+//      UNAUTHENTICATED — an ops door on the deployment's own network,
+//      never routed at the edge.
 //
 // ── the pinned question and its date ─────────────────────────────────────
 //
@@ -95,6 +108,21 @@ const PAUSE_ITEM_LABEL = 'book the appointment slot';
 // model listed first), so the exact assertion stops at the fact.
 const CONFIRM_VERDICT_PREFIX = '{"booked": true';
 
+// The reset door (issue #2364): the spec resets the venue's mock-scheduler
+// calendar ITSELF, in the group's second beforeAll — the last
+// order-dependence gone: consecutive full-suite runs start from the known
+// calendar no matter what a previous run booked. The door lives on the
+// deployment's own network (the agent's own route to the scheduler), never
+// at the edge: the runner names it with E2E_MOCK_SCHEDULER_URL (an http(s)
+// ORIGIN). On a compose venue the service publishes no host port — a
+// tunnel to the container's 8090; on the k8s venue a port-forward of the
+// mock-scheduler Service. The recipe item above names both.
+const RESET_BUDGET_MS = 15000;
+const E2E_MOCK_SCHEDULER_URL = 'E2E_MOCK_SCHEDULER_URL';
+// The summary POST /reset must answer — the seeded pinned day, computed
+// server-side from the state the reset re-seeded.
+const RESET_SUMMARY = { date: '2026-12-01', slots: 6 };
+
 // Real model work on a possibly loaded shared venue — an agent run's find
 // leg (tool-call turns + the pause mint), the resume leg (execute + confirm
 // dispatches through the scheduler) and the negative control's simple run
@@ -114,6 +142,50 @@ test.describe('Chatbot — an errand run pauses for the choice and the decision 
     // ERRORS the group instead of skipping it.
     test.setTimeout(SESSION_MINT_TIMEOUT_MS + AGENT_PROBE_BUDGET_MS + ANSWER_BUDGET_MS);
     await skipUnlessVenue(test, agentBranchReady, agentBranchMissingReason)();
+  });
+
+  // THE RESET (issue #2364): after the branch premise passes, the calendar
+  // goes back to the seeded day before the first turn. SETUP, bounded,
+  // loud: an unset variable, a non-200 or an off-contract summary is a
+  // FAIL naming what was observed — a stale calendar must never ride
+  // into the run, and no catch-and-continue exists here.
+  test.beforeAll(async () => {
+    test.setTimeout(RESET_BUDGET_MS);
+    const raw = process.env[E2E_MOCK_SCHEDULER_URL];
+    if (!raw) {
+      throw new Error(
+        `${E2E_MOCK_SCHEDULER_URL} is not set — the spec cannot reset the venue's mock-scheduler ` +
+          'calendar before the run. The provisioning recipe above names the door: an http(s) ORIGIN ' +
+          "the RUNNER can reach (compose: a tunnel to the container's 8090 — the service publishes no " +
+          'host port; k8s venue: a port-forward of the mock-scheduler Service).'
+      );
+    }
+    let base;
+    try {
+      base = new URL(raw);
+    } catch {
+      throw new Error(
+        `${E2E_MOCK_SCHEDULER_URL} is not a URL: ${JSON.stringify(raw)} — the reset door needs an ` +
+          'http(s) ORIGIN: scheme, host and port only (the recipe names the spellings).'
+      );
+    }
+    if (base.protocol !== 'http:' && base.protocol !== 'https:') {
+      throw new Error(`${E2E_MOCK_SCHEDULER_URL} must be an http(s) ORIGIN, got ${base.protocol}`);
+    }
+    const res = await fetch(`${base.origin}/reset`, {
+      method: 'POST',
+      signal: AbortSignal.timeout(RESET_BUDGET_MS)
+    });
+    if (res.status !== 200) {
+      throw new Error(
+        `the calendar reset answered HTTP ${res.status} (expected 200) — the run would start on a ` +
+          'stale calendar, so it fails here, naming the observed status'
+      );
+    }
+    const summary = await res.json();
+    expect(summary, `the reset must answer the seeded summary (observed: ${JSON.stringify(summary)})`).toEqual(
+      RESET_SUMMARY
+    );
   });
 
   test.describe.configure({ timeout: LOGIN_BUDGET_TIMEOUT_MS });

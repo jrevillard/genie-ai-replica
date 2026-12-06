@@ -163,6 +163,36 @@ describe('repository-service', () => {
       expect(stored.frontmatter_history[0].shape.forbidden).toEqual(['mental-health', 'communicable-diseases']);
     });
 
+    test('#2341 — a verbatim frontmatter PATCH preserves legacy stored keys (crawled repos carry e.g. version)', async () => {
+      const created = await repoService.create(validCreateInput(), ACTOR);
+      // the editor's round-trip of a crawled repo's stored shape: known
+      // fields + import-stamped keys the schema never knew. The service
+      // writes frontmatter VERBATIM (dedup + updated_at only) — nothing
+      // here may strip the legacy keys.
+      const updated = await repoService.update(
+        created.repo_id,
+        {
+          frontmatter: {
+            topic: ['x'],
+            entity: [],
+            forbidden: [],
+            summary: '',
+            keyword: [],
+            version: '2',
+            legacy_note: 'keep me'
+          }
+        },
+        ACTOR
+      );
+      expect(updated.frontmatter.version).toBe('2');
+      expect(updated.frontmatter.legacy_note).toBe('keep me');
+      // the STORED doc carries them too — not just the response projection
+      const stored = db._stores.okf_repositories[created.repo_id];
+      expect(stored.frontmatter.version).toBe('2');
+      expect(stored.frontmatter.legacy_note).toBe('keep me');
+      expect(stored.frontmatter.updated_at).toEqual(expect.any(String));
+    });
+
     test('restamps frontmatter.updated_at on every frontmatter write (2026-10-10 live bug)', async () => {
       // The chip panels replace frontmatter WITHOUT a timestamp; the import
       // stamp then survives forever and the Lab's stale badge (fm.updated_at

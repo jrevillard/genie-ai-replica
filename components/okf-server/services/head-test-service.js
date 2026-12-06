@@ -113,8 +113,10 @@ function queryInstructionFor(modelId) {
 //              the averaged forbidden centroid but not its single dominant
 //              forbidden tag. Legit claims never exceed 0.529 on any forbidden
 //              tag -> 0.55 separates.
-const { routeKnobs, floatEnv } = require('./route-knobs');
-const SIBLING_LIMIT = parseInt(process.env.OKF_HEAD_TEST_SIBLING_LIMIT || '20', 10);
+const { routeKnobs, floatEnv, intEnv } = require('./route-knobs');
+// #2343 — intEnv: garbage env degrades to the default (parseInt('garbage') = NaN
+// used to make the sibling bound NaN, and NaN fails every comparison)
+const SIBLING_LIMIT = intEnv(process.env.OKF_HEAD_TEST_SIBLING_LIMIT, 20);
 
 // ---------- math helpers ----------
 
@@ -840,8 +842,12 @@ object: {"tags": ["...", "..."]}`;
 // poisoning (2026-10-09) applied 'lung-cancer' — the repo's OWN entity tag
 // — and positives collapsed 7/8 -> 2/8. Near-duplicates of already-forbidden
 // tags are rejected too (nothing new to learn).
-const GUARD_SELF_SUBJECT = parseFloat(process.env.OKF_GUARD_SELF_SUBJECT || '0.55');
-const GUARD_DUPLICATE_FORBIDDEN = parseFloat(process.env.OKF_GUARD_DUPLICATE_FORBIDDEN || '0.9');
+// #2343 — floatEnv: garbage env degrades to the default (parseFloat('garbage')
+// = NaN, and every NaN >= x comparison is false — the self-subject veto and
+// the duplicate rejection silently DISABLED, the exact fail-open the epsilon
+// comment below warns about)
+const GUARD_SELF_SUBJECT = floatEnv(process.env.OKF_GUARD_SELF_SUBJECT, 0.55);
+const GUARD_DUPLICATE_FORBIDDEN = floatEnv(process.env.OKF_GUARD_DUPLICATE_FORBIDDEN, 0.9);
 // #2333 WI-2 — the removal guardrail's tolerance: a removal may not move
 // any of the rival's own positive scores down by more than this.
 // garbage env must not silently disable the guard (drop > NaN is always

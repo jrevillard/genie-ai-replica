@@ -6611,6 +6611,7 @@ chart:install:
       --set "data.keycloak.clientSecrets.proxyClient=${CI_JOB_ID}-proxy"
       --set "data.keycloak.clientSecrets.dataprep=${CI_JOB_ID}-dataprep"
       --set "data.keycloak.clientSecrets.grafana=${CI_JOB_ID}-grafana"
+      --set "data.keycloak.clientSecrets.agentClient=${CI_JOB_ID}-agent"
       --wait --timeout 30m
     # Wait on Deployments, NOT pods: pre-install hook pods (dependency
     # check) are Succeeded-phase and never become Ready — `kubectl wait

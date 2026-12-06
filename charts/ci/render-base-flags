@@ -25,3 +25,4 @@
 --set data.keycloak.clientSecrets.proxyClient=lint-dummy
 --set data.keycloak.clientSecrets.dataprep=lint-dummy
 --set data.keycloak.clientSecrets.grafana=lint-dummy
+--set data.keycloak.clientSecrets.agentClient=lint-dummy

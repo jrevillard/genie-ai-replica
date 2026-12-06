@@ -40,7 +40,7 @@ sets it is the same overlay that names the Secrets.
 {{- range $k := list "proxyClient" "dataprep" "grafana" "agentClient" -}}
 {{- $v := dig $k "" $cs -}}
 {{- if or (not $v) (eq $v "") (hasPrefix "change-me" $v) -}}
-{{- fail (printf "data.keycloak.clientSecrets.%s is empty or a placeholder (change-me-*). This value is NOT what reaches Keycloak: the realm\u0027s client secrets come from the operator-provided Secrets the convergence Job exports (data.keycloak.convergence.envSecrets), and the guard below checks that every one of them is wired. This value is the chart\u0027s formal ticket that the deployment was configured for the realm at all — it must not be left at the chart default. Set it to any non-default string, and put the real secret in the Secret the matching envSecrets row names. Set data.keycloak.failOnPlaceholderSecrets=false only where the placeholder is acceptable" $k) -}}
+{{- fail (printf "data.keycloak.clientSecrets.%s is empty or a placeholder (change-me-*). This value is NOT what reaches Keycloak: the realm\u0027s client secrets come from the operator-provided Secrets the convergence Job exports (data.keycloak.convergence.envSecrets), and the guard below checks that every one of them is wired. This value is the chart\u0027s formal ticket that the deployment was configured for the realm at all — it must not be left at the chart default. Set it to any non-default string, and put the real secret in the operator Secret the convergence Job exports the variable from (a hardcoded export like the okf-server and agent-client secrets, or an envSecrets row for the rest). Set data.keycloak.failOnPlaceholderSecrets=false only where the placeholder is acceptable" $k) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

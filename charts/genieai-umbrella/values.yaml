@@ -637,7 +637,9 @@ data:
       # so retries here cover genuine failures, not startup.
       backoffLimit: 2
       # Secret-backed realm parameters. One row per `$(env:VAR)` in
-      # files/genie-realm.yaml whose value is a secret. The chart wires
+      # files/genie-realm.yaml whose value is a secret — except the TWO
+      # the Job exports directly (the okf-server and agent-client client
+      # secrets, hardcoded secretKeyRef rows in the Job). The chart wires
       # `valueFrom.secretKeyRef`; it never renders the value.
       #
       # The five the realm actually needs — worked mapping:
@@ -646,7 +648,8 @@ data:
       #   clientSecrets.grafana     -> KC_GRAFANA_CLIENT_SECRET
       # (KC_AGENT_CLIENT_SECRET is NOT a row: the Job exports it directly
       # from the kc-agent-client-secret Secret, like the okf-server secret
-      # above — an envSecrets row naming it fails the collision guard.)
+      # in the convergence Job — an envSecrets row naming it fails the
+      # collision guard.)
       #   (admin)                   -> GENIE_ADMIN_PASSWORD
       #   (mail)                    -> EMAIL_PASSWORD
       envSecrets: []

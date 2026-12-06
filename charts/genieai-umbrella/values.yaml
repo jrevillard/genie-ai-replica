@@ -640,11 +640,13 @@ data:
       # files/genie-realm.yaml whose value is a secret. The chart wires
       # `valueFrom.secretKeyRef`; it never renders the value.
       #
-      # The six the realm actually needs — worked mapping:
+      # The five the realm actually needs — worked mapping:
       #   clientSecrets.proxyClient -> KC_PROXY_CLIENT_SECRET
       #   clientSecrets.dataprep    -> KC_DATAPREP_CLIENT_SECRET
       #   clientSecrets.grafana     -> KC_GRAFANA_CLIENT_SECRET
-      #   clientSecrets.agentClient -> KC_AGENT_CLIENT_SECRET
+      # (KC_AGENT_CLIENT_SECRET is NOT a row: the Job exports it directly
+      # from the kc-agent-client-secret Secret, like the okf-server secret
+      # above — an envSecrets row naming it fails the collision guard.)
       #   (admin)                   -> GENIE_ADMIN_PASSWORD
       #   (mail)                    -> EMAIL_PASSWORD
       envSecrets: []

@@ -3805,6 +3805,7 @@ export default {
           when: 'When',
           passRate: 'Pass rate',
           universe: 'Universitas',
+          status: 'Status',
           headVersion: 'Head',
           tags: 'Tag',
           actions: 'Edit',

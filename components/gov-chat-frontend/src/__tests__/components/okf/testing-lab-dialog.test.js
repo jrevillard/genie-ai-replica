@@ -3118,3 +3118,42 @@ describe('#2335 WI-4a review round — the ledger load is honest', () => {
     expect(ledgerLoads.length).toBeGreaterThanOrEqual(1); // the save reloaded the ledger
   });
 });
+
+describe('#2345 — the runs list carries the explicit terminal badge', () => {
+  it('renders a Status column with a pill per run row', async () => {
+    const w = mountDialog({ initialTab: 'suites' });
+    await w.vm.$nextTick();
+    w.vm.runs = [
+      {
+        _key: 'r-done',
+        created_at: '2026-12-06T10:00:00.000Z',
+        status: 'done',
+        summary: { pass_rate: 1, sibling_count: 2 },
+        head_version: 7,
+        tagset: { hash: 'aa11', forbidden: [] }
+      },
+      {
+        _key: 'r-fail',
+        created_at: '2026-12-06T09:00:00.000Z',
+        status: 'failed',
+        summary: null,
+        head_version: 7
+      }
+    ];
+    await w.vm.$nextTick();
+    // the runs table grows the Status column (the poll contract, visible)
+    const headers = w.findAll('th').map((h) => h.text());
+    expect(headers).toContain('Status');
+    // each row badges its terminal state (the RagasPanel pill pattern)
+    expect(w.html()).toContain('data-state="done"');
+    expect(w.html()).toContain('data-state="failed"');
+    // ALIGNMENT: the pill cell must sit under the Status HEADER, not merely
+    // exist somewhere in the row (the review round: th after When + td
+    // before When rendered the pill under the wrong header)
+    const statusCol = headers.indexOf('Status');
+    const row = w.findAll('tbody tr').find((r) => r.text().includes('r-done'));
+    expect(row).toBeTruthy();
+    const cells = row.findAll('td').map((c) => c.text());
+    expect(cells[statusCol]).toBe('done'); // the pill text, under the Status header
+  });
+});

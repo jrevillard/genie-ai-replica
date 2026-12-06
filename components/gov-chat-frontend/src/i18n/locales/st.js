@@ -3825,6 +3825,7 @@ export default {
           when: 'When',
           passRate: 'Pass rate',
           universe: 'Lefatše',
+          status: 'Seemo',
           headVersion: 'Head',
           tags: 'Matag',
           actions: 'Lokisa',

@@ -3792,6 +3792,7 @@ export default {
           when: 'তারিখ ও সময়',
           passRate: 'পাসের হার',
           universe: 'মহাবিশ্ব',
+          status: 'স্থিতি',
           headVersion: 'হেড',
           tags: 'ট্যাগ',
           actions: 'সম্পাদনা',

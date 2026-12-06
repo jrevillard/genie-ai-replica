@@ -262,12 +262,6 @@ class PydanticAiLoop(AgentLoop):
         # loop it parks the run task past every cancellation request. In
         # a thread, the await is cancellable — a disconnect ends the run
         # at once and the abandoned thread's agent object is discarded.
-        # OFF the loop, the twin of the deep-agents driver's build: the
-        # Agent construction (pydantic validation over the tool schemas
-        # and the model wrapper) is a synchronous stretch, and on the
-        # loop it parks the run task past every cancellation request. In
-        # a thread, the await is cancellable — a disconnect ends the run
-        # at once and the abandoned thread's agent object is discarded.
         agent = await asyncio.to_thread(
             Agent,
             _CoreBoundedModel(inputs),

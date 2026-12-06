@@ -93,9 +93,7 @@ def _slot_booked(slot_id: str) -> bool:
 @mcp.tool()
 def list_slots(date: str) -> dict:
     """List the scheduler's open slots for a calendar date (YYYY-MM-DD)."""
-    booked = {a["slot_id"] for a in _appointments.values() if a["status"] == "booked"}
-    open_slots = [s for s in _slots.get(date, []) if s["id"] not in booked]
-    return {"date": date, "slots": open_slots}
+    return {"date": date, "slots": [s for s in _slots.get(date, []) if not _slot_booked(s["id"])]}
 
 
 @mcp.tool()

@@ -639,13 +639,15 @@ class SlowUnwindLoopModel:
 
 
 class ThreadBackedLoopModel:
-    """A ``LoopModelClient`` double whose completion runs in an EXECUTOR
-    thread — the real model client's shape (a sync SDK call driven through
-    ``run_in_executor``). A running executor future cannot be cancelled:
-    the awaited task's cancellation request is refused while the thread
-    works, and a cancellation discipline that JOINS such a task holds the
-    admission slot for the whole thread call (the measured venue zombie:
-    fifteen seconds of held slot against the next turn)."""
+    """A ``LoopModelClient`` double whose completion awaits an executor
+    thread — the sync-SDK shape an ``asyncio.to_thread``/``run_in_executor``
+    call produces. The asyncio-layer await is PROMPTLY cancellable (the
+    thread is orphaned, its result lands discarded); what the double pins
+    is the teardown discipline: a teardown that JOINS the orphaned call
+    holds the admission slot for the thread's whole runtime, and these
+    bounds go red on exactly that regression. (The measured venue zombie's
+    fifteen-second park was a different stretch entirely — the drivers'
+    synchronous graph build — pinned by the driver tests.)"""
 
     def __init__(self, recorder: dict):
         self._recorder = recorder
@@ -657,8 +659,10 @@ class ThreadBackedLoopModel:
 
     def _thread_work(self) -> None:
         self._recorder["thread_started"] = True
-        # The un-cancellable stretch: a sync call a thread runs to its end.
-        time.sleep(5)
+        # The abandoned stretch: a sync call a thread runs to its end.
+        # One and a half seconds — long against the bounds the tests
+        # assert (sub-second), short for the suite's wall clock.
+        time.sleep(1.5)
         self._recorder["thread_done"] = True
 
 

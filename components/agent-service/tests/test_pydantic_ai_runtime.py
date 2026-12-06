@@ -11,6 +11,7 @@ the proof now belongs to the component, next to the runtime it pins.
 
 import asyncio
 import dataclasses
+import time
 
 import pytest
 from conftest import ScriptedLoopModel, run_budget
@@ -261,19 +262,15 @@ def test_a_cancellation_during_the_agent_build_ends_the_run_promptly(monkeypatch
     run task past every cancellation request (the #2356 venue zombie:
     the admission slot held the whole stretch); in a thread, the await
     is cancellable and the abandoned build's object is discarded."""
-    import time
-
-    import agent.runtimes.pydantic_ai as adapter_module
-
     recorder: dict = {}
 
     def _slow_build(*_args, **_kwargs):
         recorder["build_started"] = True
-        time.sleep(3)  # the sync stretch, un-yielding
+        time.sleep(2)  # the sync stretch, un-yielding
         recorder["build_finished"] = True
         raise AssertionError("the build result is never consumed past a cancellation")
 
-    monkeypatch.setattr(adapter_module, "Agent", _slow_build)
+    monkeypatch.setattr("agent.runtimes.pydantic_ai.Agent", _slow_build)
 
     executor = _EchoExecutor()
     inputs, _monitor, _token, _executor, _scripted = _inputs([ModelTurn(content="x")], executor)
@@ -288,6 +285,10 @@ def test_a_cancellation_during_the_agent_build_ends_the_run_promptly(monkeypatch
         with pytest.raises(asyncio.CancelledError):
             await run_task
         unwind = loop.time() - cancel_at
-        assert unwind < 1.5, f"the cancellation waited {unwind:.2f}s on the sync build"
+        assert unwind < 0.8, f"the cancellation waited {unwind:.2f}s on the sync build"
+        # The abandonment pin: the build was still mid-flight when the
+        # run task died (its sleeper runs three seconds; the run died
+        # bounded under two).
+        assert recorder.get("build_finished") is None
 
     asyncio.run(scenario())

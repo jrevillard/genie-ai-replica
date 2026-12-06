@@ -38,17 +38,12 @@ jest.mock('../services/repository-service', () => ({
     }
   }
 }));
-jest.mock('../controllers/evaluation-context-controller', () => {
-  const actual = jest.requireActual('../controllers/evaluation-context-controller');
-  return {
-    ...actual,
-    __esModule: true,
-    // delegate by default — the controller binds THIS exported name, so a
-    // bare jest.fn would 403 every real superadmin path; only the ledger
-    // gate test pins it deliberately.
-    isSuperadminCaller: jest.fn((...a) => actual.isSuperadminCaller(...a))
-  };
-});
+// #2342 — the real controller flows through: the gate factory closes over
+// the module-local predicate, so the tests drive REQUEST authority shapes
+// (okfIsSuperAdmin / okfScopes), never a mocked export.
+jest.mock('../controllers/evaluation-context-controller', () =>
+  jest.requireActual('../controllers/evaluation-context-controller')
+);
 jest.mock('../services/audit-service', () => ({
   writeAudit: jest.fn().mockResolvedValue(null),
   listRepoLogs: jest.fn().mockResolvedValue([])
@@ -2129,14 +2124,16 @@ describe('#2335 WI-4a review round — bulk gate + since validation', () => {
   });
 
   it('the ledger bulk gate speaks for ITSELF: a scoped caller gets the ledger message, not eval-contexts', async () => {
-    const { isSuperadminCaller } = require('../controllers/evaluation-context-controller');
-    isSuperadminCaller.mockReturnValue(false);
-    const { res, next } = await drive(controller.requireSuperadminLedger, {});
+    // #2342 — the gate factory closes over the real predicate, so the test
+    // drives the REQUEST's authority shape (tools-admin vs a repo scope)
+    const { res, next } = await drive(controller.requireSuperadminLedger, {
+      okfIsSuperAdmin: false,
+      okfScopes: ['okf:t:r:admin']
+    });
     expect(res.statusCode).toBe(403);
     expect(res.body.message).toContain('head-tuning ledger');
     expect(next).not.toHaveBeenCalled();
-    isSuperadminCaller.mockReturnValue(true);
-    const ok = await drive(controller.requireSuperadminLedger, {});
+    const ok = await drive(controller.requireSuperadminLedger, { okfIsSuperAdmin: true });
     expect(ok.next).toHaveBeenCalled();
   });
 });

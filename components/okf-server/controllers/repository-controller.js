@@ -53,10 +53,6 @@ const headTestService = require('../services/head-test-service');
 // #2061 phase 2 (E-2): the Evaluation Context catalogue — the carrier a
 // scoped run is measured against.
 const evaluationContextService = require('../services/evaluation-context-service');
-// #2061 phase 3 (E-7): the superadmin PREDICATE, asked in the same place as
-// the context write surface (the cross-context experiment is a
-// deployment-wide power too).
-const evaluationContextController = require('./evaluation-context-controller');
 const headSuiteService = require('../services/head-suite-service');
 const studioDraftService = require('../services/studio-draft-service');
 const ragasSuiteService = require('../services/ragas-suite-service');
@@ -197,7 +193,7 @@ const call =
 const adminOpts = (req) => ({ authz: authzForService(req), actor: actorFrom(req) });
 const readOpts = (req) => ({ authz: authzForService(req) });
 // #2335 WI-4a — the bulk ledger's gate reuses the ONE superadmin authority.
-const { isSuperadminCaller } = require('./evaluation-context-controller');
+const { requireSuperadminGate } = require('./evaluation-context-controller');
 
 async function createRepo(req, res, next) {
   try {
@@ -2463,15 +2459,13 @@ async function bindingFromRequest(req) {
 async function experimentFromRequest(req) {
   const body = req.body || {};
   if (!body.allow_cross_context) return null;
-  if (!evaluationContextController.isSuperadminCaller(req)) {
-    const err = new Error(
-      'lifting the cross-context block is a superadmin power — record the experiment as a superadmin ' +
-        '(the tools-admin role or a wildcard okf:*:*:admin scope)'
-    );
-    err.code = 'FORBIDDEN_SCOPE';
-    err.status = 403;
-    throw err;
-  }
+  // #2342 — the refusal rides the one gate factory (the message stays
+  // per-surface: this leg speaks for the EXPERIMENT)
+  requireSuperadminGate.throw(
+    req,
+    'lifting the cross-context block is a superadmin power — record the experiment as a superadmin ' +
+      '(the tools-admin role or a wildcard okf:*:*:admin scope)'
+  );
   const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
   if (!reason) {
     const err = new Error('a cross-context experiment must say why it is being run');
@@ -2613,16 +2607,14 @@ const generateTestSuite = call(
  */
 const bindTestSuite = call(
   async (req) => {
-    if (!evaluationContextController.isSuperadminCaller(req)) {
-      const err = new Error(
-        'binding a suite to an evaluation context is a superadmin power (the tools-admin role or a ' +
-          'wildcard okf:*:*:admin scope) — the bind says what the suite was measured for, and nobody ' +
-          'else may say it'
-      );
-      err.code = 'FORBIDDEN_SCOPE';
-      err.status = 403;
-      throw err;
-    }
+    // #2342 — the refusal rides the one gate factory (the message stays
+    // per-surface: this leg speaks for the BIND)
+    requireSuperadminGate.throw(
+      req,
+      'binding a suite to an evaluation context is a superadmin power (the tools-admin role or a ' +
+        'wildcard okf:*:*:admin scope) — the bind says what the suite was measured for, and nobody ' +
+        'else may say it'
+    );
     const contextId = (req.body || {}).context_id;
     if (!contextId) {
       const err = new Error('a bind names the evaluation context to bind to');
@@ -2809,14 +2801,10 @@ async function headTuningLedger(req, res, next) {
  * speaks for the LEDGER: the operator whose export was refused must not
  * be sent hunting in the eval-context UI).
  */
-function requireSuperadminLedger(req, res, next) {
-  if (isSuperadminCaller(req)) return next();
-  return res.status(403).json({
-    error: 'FORBIDDEN_SCOPE',
-    message:
-      'the bulk head-tuning ledger crosses repositories — a superadmin (the tools-admin role or a wildcard okf:*:*:admin scope) is required'
-  });
-}
+const requireSuperadminLedger = requireSuperadminGate(
+  'requireSuperadminLedger',
+  'the bulk head-tuning ledger crosses repositories — a superadmin (the tools-admin role or a wildcard okf:*:*:admin scope) is required'
+);
 
 async function headTuningLedgerBulk(req, res, next) {
   try {

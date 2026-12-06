@@ -7,7 +7,10 @@ the ``on_delta`` side-channel rides it at per-run construction, so every
 model call of the loop streams its text deltas into the run's sink while
 the pipeline executors and the judge (which hold the RAW client, not the
 bounded one) stay on the whole-body path — a pipeline's JSON shapes and
-the judge's verdict JSON never reach the chat as deltas.
+the judge's verdict JSON never reach the chat as deltas. The driver
+runtimes (pydantic-ai, deep-agents) cross the SAME seam through
+``AgentLoop._gated_model_turn`` — the parity pin at the bottom of this
+file proves every runtime in ``RUNTIME_REGISTRY`` streams through it.
 """
 
 import asyncio
@@ -18,12 +21,10 @@ from conftest import run_budget
 from agent.budget import RunBudgetMonitor
 from agent.cancellation import CancellationToken
 from agent.events import EventEmitter, EventKind
-from agent.loop import AgentLoop
 from agent.registry import build_registry
 from agent.runtime import BoundedModelClient, build_run_inputs
-from agent.runtimes.deep_agents import DeepAgentsLoop
-from agent.runtimes.pydantic_ai import PydanticAiLoop
-from agent.stream_sink import AnswerStreamSink
+from agent.runtimes import RUNTIME_REGISTRY
+from agent.stream_sink import answer_stream_sink
 from capabilities.model import ModelTurn
 
 
@@ -100,11 +101,10 @@ _DELTAS = ["The ", "corpus ", "says ", "hello."]
 class _DeltaFiringClient:
     """The raw client the way the ARMED adapter behaves: every text delta
     of the answer fires ``on_delta`` during the call, and the returned
-    turn is the identical whole text (the ``LoopModelClient`` contract).
-    The unarmed call stays whole-body, verbatim."""
+    turn is the identical whole text (the ``LoopModelClient`` contract)."""
 
     def __init__(self):
-        self.armed_with: list = []
+        self.armed_with = []
 
     async def complete(self, messages, tool_definitions, *, max_output_tokens, response_format=None, on_delta=None):
         self.armed_with.append(on_delta)
@@ -116,14 +116,16 @@ class _DeltaFiringClient:
 
 @pytest.mark.parametrize(
     "runtime",
-    [AgentLoop(), PydanticAiLoop(), DeepAgentsLoop()],
+    [factory() for _, factory in sorted(RUNTIME_REGISTRY.items())],
     ids=lambda runtime: runtime.runtime_id,
 )
 def test_every_runtime_streams_its_answer_through_the_sink(runtime):
     """The wire contract's streaming claim, pinned for EVERY runtime the
-    seam serves: with the production wiring (the sink armed at assembly),
-    a driver runtime's model call crosses the bounded client, the raw
-    client is armed, and the answer reaches the wire token by token — one
+    seam serves — derived from ``RUNTIME_REGISTRY`` itself, so a runtime
+    registered later enters the pin instead of silently missing it: with
+    the production wiring (the sink armed at assembly), a driver
+    runtime's model call crosses the bounded client, the raw client is
+    armed, and the answer reaches the wire token by token — one
     ``text_message_started``, one ``text_message_content`` per delta, and
     a per-turn join equal to the run's final text (the comparison
     governance's suppression reads). The driver runtimes are not
@@ -132,7 +134,7 @@ def test_every_runtime_streams_its_answer_through_the_sink(runtime):
 
     events = []
     emitter = EventEmitter(run_id="run-1", sink=events.append)
-    sink = AnswerStreamSink(emitter)
+    sink = answer_stream_sink(emitter, None)
     client = _DeltaFiringClient()
     inputs = build_run_inputs(
         question="what does the corpus say?",

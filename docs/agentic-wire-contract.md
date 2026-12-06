@@ -204,6 +204,7 @@ older BFF. The pair is deployed together.
 | the wire order and the byte-identical stream | `components/agent-service/tests/test_event_stream_gate.py` (the recorded fixture) |
 | the record's five axes | `components/agent-service/tests/test_version_record.py` |
 | the seam kinds the BFF projects, and the unknown-kind behaviour | `components/agent-service/tests/test_wire_contract.py` and `components/gov-chat-backend/__tests__/routes/agent-frame-writer.test.js` |
+| the streamed delta shape (an armed run streams its deltas; the held draft and the switch-off keep the whole-text shape) | `components/agent-service/tests/test_governed_streaming.py`, `components/agent-service/tests/test_agent_orchestrator.py` (the production-wiring armed/off/held tests) and `components/agent-service/tests/test_runtime_streaming.py` (the every-runtime parity pin) |
 | the RAG capability's behavior (unchanged by any of the above) | `components/agent-service/tests/test_equivalence_v02.py` |
 
 ## 8. Not in this contract

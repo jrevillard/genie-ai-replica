@@ -4193,6 +4193,124 @@ describe('#2332 fix round — run-poll redaction, drift producer, begin pre-flig
   });
 });
 
+// ---------- #2344 — the sharpening block is rival-authored: it rides the redaction ----------
+
+describe('#2344 — the sharpening block rides the caller-facing redaction', () => {
+  const SHARPENING = {
+    claim_tags: ['settlement-workflow'],
+    head_terms: ['claims-portal'],
+    rejected: [
+      {
+        term: 'near-rival-term',
+        channel: 'claim_tag',
+        reason: 'would poach the rival’s positives (similarity 0.61 >= 0.55)'
+      }
+    ],
+    note: 'rival-derived rationale'
+  };
+  const PAIRS = [
+    {
+      by_repo: 'rival-locked',
+      by_name: 'Locked Rival',
+      count: 2,
+      recoverable: 2,
+      in_carrier: true,
+      queries: ['Victim q']
+    }
+  ];
+  function lockRival() {
+    repositoryService.getById.mockImplementation(async (id) => {
+      if (id === 'rival-locked') throw LOCK_ERR();
+      return { _key: id };
+    });
+  }
+  function seedSharp(key) {
+    if (!__mockDb._stores.okf_head_test_runs) __mockDb._stores.okf_head_test_runs = {};
+    __mockDb._stores.okf_head_test_runs[key] = {
+      _key: key,
+      repo_id: 'me',
+      kind: 'explain',
+      suite_key: 's1',
+      status: 'done',
+      created_at: '2026-12-06T10:00:00.000Z',
+      updated_at: '2026-12-06T10:05:00.000Z',
+      payload: { pair_advice: JSON.parse(JSON.stringify(PAIRS)), sharpening: JSON.parse(JSON.stringify(SHARPENING)) }
+    };
+  }
+
+  it('IMPORTANT — the sharpening block is rival-authored: a locked dominant rival withholds it (arrays emptied, counts kept)', async () => {
+    lockRival();
+    seedSharp('x11');
+    const authz = { scopes: ['okf:t:me:read'], isSuperAdmin: false };
+    const out = await svc.getRunSuite('me', 's1', 'x11', { authz });
+    const s = out.payload.sharpening;
+    expect(s.withheld).toBe(true);
+    expect(s.claim_tags).toEqual([]);
+    expect(s.head_terms).toEqual([]);
+    expect(s.rejected).toEqual([]);
+    expect(s.counts).toEqual({ claim_tags: 1, head_terms: 1, rejected: 1 });
+    expect(s.note).toContain('outside your access');
+    // no rival-authored text survives anywhere in the served payload
+    const raw = JSON.stringify(out.payload);
+    expect(raw).not.toContain('settlement-workflow');
+    expect(raw).not.toContain('poach');
+    expect(raw).not.toContain('rival-derived');
+  });
+
+  it('a traversable dominant rival keeps the sharpening intact', async () => {
+    repositoryService.getById.mockResolvedValue({ _key: 'rival-locked' });
+    seedSharp('x12');
+    const authz = { scopes: ['okf:t:me:read', 'okf:r:rival-locked:read'], isSuperAdmin: false };
+    const out = await svc.getRunSuite('me', 's1', 'x12', { authz });
+    expect(out.payload.sharpening).toMatchObject({
+      claim_tags: ['settlement-workflow'],
+      head_terms: ['claims-portal']
+    });
+    expect(out.payload.sharpening.note).toBe('rival-derived rationale');
+    expect(out.payload.sharpening.withheld).toBeUndefined();
+  });
+
+  it('the fence uses the CALLER’s authz (null authz keeps the full view — the superadmin posture)', async () => {
+    repositoryService.getById.mockResolvedValue({ _key: 'rival-locked' });
+    seedSharp('x13');
+    const out = await svc.getRunSuite('me', 's1', 'x13', {});
+    expect(repositoryService.getById).toHaveBeenCalledWith('rival-locked', { authz: undefined });
+    expect(out.payload.sharpening.claim_tags).toEqual(['settlement-workflow']);
+  });
+
+  it('sharpening WITHOUT an identifiable dominant pair is withheld fail-closed', async () => {
+    lockRival();
+    if (!__mockDb._stores.okf_head_test_runs) __mockDb._stores.okf_head_test_runs = {};
+    __mockDb._stores.okf_head_test_runs['x14'] = {
+      _key: 'x14',
+      repo_id: 'me',
+      kind: 'explain',
+      suite_key: 's1',
+      status: 'done',
+      created_at: '2026-12-06T10:00:00.000Z',
+      updated_at: '2026-12-06T10:05:00.000Z',
+      payload: { sharpening: JSON.parse(JSON.stringify(SHARPENING)) }
+    };
+    const out = await svc.getRunSuite('me', 's1', 'x14', { authz: { scopes: [], isSuperAdmin: false } });
+    expect(out.payload.sharpening.withheld).toBe(true);
+    expect(out.payload.sharpening.claim_tags).toEqual([]);
+  });
+
+  it('the getExplainFailures read path withholds too (one redaction seam, both readers)', async () => {
+    lockRival();
+    seedSharp('x15');
+    const out = await svc.getExplainFailures('me', 's1', 'x15', { authz: { scopes: [], isSuperAdmin: false } });
+    expect(out.payload.sharpening.withheld).toBe(true);
+  });
+
+  it('no sharpening in the payload -> the redaction invents nothing', async () => {
+    lockRival();
+    seedExplainDoc('x16', JSON.parse(JSON.stringify(PAIRS)));
+    const out = await svc.getRunSuite('me', 's1', 'x16', { authz: { scopes: [], isSuperAdmin: false } });
+    expect(out.payload.sharpening).toBeUndefined();
+  });
+});
+
 // ---------- #2333 WI-2 — the rival removal + scope legs ----------
 
 describe('#2333 WI-2 — the rival removal + scope legs', () => {

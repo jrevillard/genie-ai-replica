@@ -53,10 +53,10 @@ def _resume_body(raw: str) -> dict:
 
 
 def _is_auth_pass(response) -> bool:
+    """Past the door = the fail-closed assembly's own 503 sentinel."""
     if response.status_code != 503:
         return False
-    body = response.json()
-    return body.get("error") in AUTH_PASS_CODES
+    return response.json().get("error") in AUTH_PASS_CODES
 
 
 def test_a_tokenless_call_is_refused_401_before_body_validation(service_auth):
@@ -101,8 +101,8 @@ def test_a_valid_service_token_reaches_the_run_surface(service_auth):
     token = service_auth.mint(service_auth.claims())
     with TestClient(app_module.app) as client:
         response = client.post("/v1/runs", json=BODY, headers={"Authorization": f"Bearer {token}"})
+    assert _is_auth_pass(response)
     assert response.status_code == 503
-    assert response.json()["error"] in AUTH_PASS_CODES
 
 
 def test_a_pre_deploy_continuation_resumes_over_the_authenticated_leg(service_auth):
@@ -114,8 +114,8 @@ def test_a_pre_deploy_continuation_resumes_over_the_authenticated_leg(service_au
         response = client.post(
             "/v1/runs", json=_resume_body(_minted_continuation()), headers={"Authorization": f"Bearer {token}"}
         )
+    assert _is_auth_pass(response)
     assert response.status_code == 503
-    assert response.json()["error"] in AUTH_PASS_CODES
 
 
 def test_the_same_continuation_without_a_token_is_refused_cleanly(service_auth):

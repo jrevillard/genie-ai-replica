@@ -475,6 +475,23 @@ spec:
       ports:
         - protocol: TCP
           port: {{ $servicesDocRepo.port | default 3001 }}
+    # The realm JWKS fetch (#2369 ingress authentication): the validator
+    # reads Keycloak's certs on the first authenticated run — KEYCLOAK_URL
+    # points at keycloak-service. WITHOUT this row the default-deny egress
+    # drops the fetch, the cache stays cold, and every authenticated run
+    # answers 503 identity_provider_unavailable on a policy-enforcing CNI.
+    # The Keycloak pod is operator-managed and carries no genieai.io/
+    # component label; these are its real pod labels (the same pair
+    # templates/data/keycloak-networkpolicy.yaml selects on). Peer half:
+    # that policy's same-namespace consumer list admits agent-service.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: keycloak
+              app.kubernetes.io/managed-by: keycloak-operator
+      ports:
+        - protocol: TCP
+          port: 8080
     {{- if $okfEnabled }}
     # The OKF server (AGENT_OKF_URL): the concept card the citation
     # read resolves. Peer half of the tier's own ingress rule — one

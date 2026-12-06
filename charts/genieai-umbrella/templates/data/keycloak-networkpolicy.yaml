@@ -64,6 +64,9 @@ spec:
               genieai.io/component: dataprep
         - podSelector:
             matchLabels:
+              genieai.io/component: agentservice
+        - podSelector:
+            matchLabels:
               genieai.io/component: identity
         - podSelector:
             matchLabels:

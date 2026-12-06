@@ -80,7 +80,7 @@ def fetch_client_credentials_token(
     client_id: str,
     client_secret: str,
     timeout: float = 30.0,
-) -> str:
+) -> tuple[str, int]:
     """Fetch a service-account token via the client_credentials grant —
     the service-to-service identity (the backend-agent-client, #2369).
     No ROPC dance: a serviceAccountsEnabled client mints with its own

@@ -59,10 +59,10 @@ re-owned before the backend starts (the Ansible path converges it via
 its migration tasks instead).
 
 - **Docker Engine 23+** with Compose v2 (`docker compose` subcommand)
-- **NVIDIA Container Toolkit** (only if using `--profile opea` with an
+- **NVIDIA Container Toolkit** (only if using `--profile opea --profile gpu-models` with a local
   NVIDIA GPU; on an AMD ROCm host no toolkit is needed — see
   [GPU Deployment → ROCm](/docs/deploy/gpu/))
-- **Hugging Face API token** (only if using `--profile opea` — set
+- **Hugging Face API token** (only if using `--profile gpu-models` — set
   `HUGGING_FACE_HUB_TOKEN` in `.env`)
 
 For full system context, see
@@ -92,8 +92,9 @@ flowchart TD
     VL[(VictoriaLogs)] -.always-on.-|> OTEL
 
     %% Profile-gated services
-    CQ[ChatQnA] -.profile opea.-|> BE
-    OPEA[OPEA services] -.profile opea.-|> ADB
+    CQ[ChatQnA] -.profile legacy-query.-|> BE
+    OPEA[Dataprep] -.profile opea.-|> ADB
+    LQ[Legacy-query services] -.profile legacy-query.-|> OPEA
     GPU[GPU models] -.profile gpu-models.-|> OPEA
     VM[VictoriaMetrics +<br/>VictoriaTraces +<br/>tempo-proxy + Grafana] -.profile observability.-|> OTEL
 ```
@@ -119,15 +120,19 @@ on top of it.
 |---|---|---|
 | **Core** (always on) | `docker compose up -d` | Frontend, Backend, ArangoDB, Redis, Document Repository, ClamAV, Keycloak, Kong, NGINX, PostgreSQL, the one-shots (`db-migrations`, `kong-migrations`, `kong-config`, `keycloak-config`, `postgres-init`) |
 | **Admin-logs substrate** (always on) | _(no flag)_ | OTel Collector + VictoriaLogs + `otel-collector-init` — ingest container logs from every service via the `fluentd` driver. Powers admin log endpoints regardless of `ENABLE_OBSERVABILITY` |
-| **OPEA** (`opea`) | `--profile opea` | Adds ChatQnA (`chatqna-xeon-backend-server`), Retriever (`retriever-arango-service`), Dataprep (`dataprep-arango-service`), Embedding, Reranker, Translation, Guardrail, TextGen. Also adds `chatqna-xeon-ui-server` and `chatqna-xeon-nginx-server`; in compose mode both start under this profile but are unused by the GENIE.AI stack, in Swarm they are pinned to `replicas: 0` (disabled). |
-| **GPU models** (`gpu-models`) | `--profile gpu-models` | Adds vLLM, vLLM translation guardrail, TEI embedding, TEI reranker — the GPU-heavy containers. Pair with `--profile opea` for a local RAG stack. |
+| **OPEA** (`opea`) | `--profile opea` | Adds Dataprep (`dataprep-arango-service`) — ingestion, the one OPEA service BOTH the agentic and the legacy chat paths share. Compose pairs it with `DEPLOY_OPEA` (Swarm's only gate for it, and the GPU-tier replica counts' default). |
+| **Legacy query** (`legacy-query`) | `--profile legacy-query` | Adds the retired chatqna family (#2359): ChatQnA (`chatqna-xeon-backend-server`), Retriever (`retriever-arango-service`), the Embedding/Reranker wrappers, Translation, Guardrail, TextGen, plus `chatqna-xeon-ui-server` and `chatqna-xeon-nginx-server` (pinned to `replicas: 0`). The agentic path carries none of them, so the family is OFF by default; `DEPLOY_LEGACY_QUERY=1` restores the BFF legacy relay (`AGENT_ENABLED=0`) — the rollback path (Swarm ignores profiles: there the env var alone gates the family). |
+| **GPU models** (`gpu-models`) | `--profile gpu-models` | Adds vLLM, vLLM translation guardrail, TEI embedding, TEI reranker — the GPU-heavy containers. Pair with `--profile opea` for a local ingestion stack. |
 | **Observability** (`observability`) | `--profile observability` | Adds VictoriaMetrics, VictoriaTraces, tempo-proxy, Grafana — optional metrics/traces storage and dashboards on top of the always-on log substrate. |
 | **Let's Encrypt** (`letsencrypt`) | `--profile letsencrypt` | Adds certbot for automatic TLS certificate provisioning and renewal on a public FQDN. |
 | **Agent** (`agent`) | `--profile agent` | Adds the agent-service (the Epic 1 agentic run path — internal only, no gateway route). Pair with `AGENT_ENABLED=1`: the profile starts the container in compose mode, the flag sets its replica count (and is the only gate on Swarm, which ignores profiles). |
 
-The OPEA orchestrators and the GPU models are split into two profiles so you
+The OPEA ingestion tier and the GPU models are split into two profiles so you
 can run the orchestrators locally and point them at a remote GPU node (see
-[Remote GPU Node](#6e-remote-gpu-node-optional)).
+[Remote GPU Node](#6e-remote-gpu-node-optional)). The legacy-query family
+lives on its own third profile for the same reason: the agentic path does not
+use it, and a deployment should be able to say so without losing ingestion
+(#2359).
 
 ## Step 1: Clone the repository
 
@@ -296,10 +301,10 @@ docker compose build
 docker compose build backend
 ```
 
-For OPEA services (only if using `--profile opea`):
+For OPEA and legacy-query services (only if using those profiles):
 
 ```bash
-docker compose --profile opea --profile gpu-models build
+docker compose --profile opea --profile gpu-models --profile legacy-query build
 ```
 
 ## Step 6: Deploy
@@ -327,6 +332,10 @@ NGINX, Keycloak, PostgreSQL.
 ```bash
 docker compose --profile opea --profile gpu-models up -d
 ```
+
+Starts the ingestion tier (dataprep) and the GPU serving tier. The chatqna
+family is NOT part of this stack (#2359): the agentic path answers chat, and
+the legacy relay needs the `legacy-query` profile (see the profile table).
 
 ### 6d. With GPU-specific settings
 
@@ -380,7 +389,7 @@ VLLM_API_KEY=<your-api-key>         # API key from the GPU node administrator
 OPEA_SSL_SKIP_VERIFY=1              # only if GPU node uses self-signed certs
 ```
 
-Then deploy the orchestrators only (GPU model containers are skipped):
+Then deploy the ingestion tier only (GPU model containers are skipped):
 
 ```bash
 docker compose --profile opea up -d
@@ -503,7 +512,7 @@ docker compose exec victorialogs wget -qO- 'http://127.0.0.1:9428/select/logsql/
 | Keycloak reachable | `curl -skI https://localhost/auth/realms/genie` | HTTP 200 (redirect to OIDC discovery) |
 | Kong configured | `docker compose logs kong-config --tail 5` | `"Configuration restored successfully"` |
 | Logs ingested | `docker compose exec victorialogs wget -qO- 'http://127.0.0.1:9428/select/logsql/query?query=*'` | Non-empty JSON response |
-| OPEA chatqna up | `docker compose ps chatqna-xeon-backend-server` | `(healthy)` (only with `--profile opea`) |
+| Legacy chatqna up | `docker compose ps chatqna-xeon-backend-server` | `(healthy)` (only with `--profile legacy-query` AND `DEPLOY_LEGACY_QUERY=1`) |
 
 Access:
 

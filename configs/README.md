@@ -62,6 +62,14 @@ deployment:
    }
    ```
 
+   **No `kind` on static entries.** A static source (`document`, `web`)
+   declares no `kind` — the source's own `ToolDefinition` is the one
+   declaration, and a second one is drift the loader refuses (the model
+   never sees the tool). Only DISCOVERED MCP entries carry `kind`: the
+   deployment's declaration for a tool whose definition the discovery
+   built. The chart's render refuses a merged catalog that breaks this
+   rule (#2353).
+
 2. **Set the flag AND the pair in `.env`** — three settings, and the flag
    comes FIRST: `AGENT_WEB_SEARCH_ENABLED=1` is the deployment's own INTENT
    (the run surface declares no web source without it — the pii-service

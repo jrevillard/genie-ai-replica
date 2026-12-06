@@ -7,9 +7,10 @@
   Container/listen port 8000.
 */}}
 {{- $opea := .Values.opea | default dict -}}
+{{- $legacyQuery := $opea.legacyQuery | default dict -}}
 {{- $opeaReranker := $opea.reranker | default dict -}}
 
-{{- if $opea.enabled -}}
+{{- if $legacyQuery.enabled -}}
 {{- $vals := deepCopy .Values -}}
 {{- $urls := list
     (dict "name" "TEI_RERANKING_ENDPOINT" "value" (include "genieai-umbrella.opeaGpuEndpoint" (dict "root" . "path" "reranker")))

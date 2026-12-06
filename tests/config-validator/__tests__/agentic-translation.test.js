@@ -57,10 +57,10 @@ describe('the agentic translation leg is wired and GPU-only (story 2.10)', () =>
     }
   });
 
-  test('the OPEA translation image stays profile-gated on the opea profile', () => {
+  test('the OPEA translation image stays profile-gated on the legacy-query profile', () => {
     const translation = contracts.find((entry) => entry.service === 'translation');
     expect(translation).toBeDefined();
-    expect(translation.profiles).toEqual(['opea']);
+    expect(translation.profiles).toEqual(['legacy-query']);
   });
 
   test('the OPEA translation service is the opea/translation image', () => {

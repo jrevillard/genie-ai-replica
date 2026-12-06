@@ -54,13 +54,14 @@ Single `docker-compose.yaml` for both `docker compose up` and `docker stack depl
 
 ```
 docker-compose.yaml (dual-mode)
-├── OPEA AI/ML (profiles: [opea], [gpu-models])
+├── OPEA AI/ML (profiles: [opea] = dataprep, [gpu-models] = serving)
+├── Legacy query (profile: [legacy-query] — the retired chatqna family, #2359)
 ├── GENIE.AI Services (always active)
 ├── API Gateway (always active)
 └── Observability (profile: [observability])
 ```
 
-**Swarm**: OPEA controlled by `DEPLOY_OPEA`, observability by `ENABLE_OBSERVABILITY`. Node labels: `gateway=true`, `gpu=true`, `genieai=true`.
+**Swarm**: OPEA controlled by `DEPLOY_OPEA`, the legacy-query family by `DEPLOY_LEGACY_QUERY` (default 0 — retired), observability by `ENABLE_OBSERVABILITY`. Node labels: `gateway=true`, `gpu=true`, `genieai=true`.
 
 **Remote GPU**: Set `GPU_NODE_HOST` in `.env`, skip `gpu-models` profile. Orchestrator endpoints overridden to GPU node. `VLLM_API_KEY` for auth. See `env` Section 14.
 

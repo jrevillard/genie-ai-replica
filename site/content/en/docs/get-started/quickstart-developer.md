@@ -166,8 +166,8 @@ docker compose logs --tail=200 keycloak-config db-migrations   # one-shots
 | `components/gov-chat-frontend/` | `frontend` | `docker compose build frontend && docker compose up -d frontend` |
 | `components/document-repository/` | `document-repository` | `docker compose build document-repository && docker compose up -d document-repository` |
 | `genie-ai-overlay/dataprep/` | `dataprep` | `docker compose build dataprep && docker compose up -d dataprep` |
-| `genie-ai-overlay/chatqna/` | `chatqna` (profile `opea` required) | `docker compose --profile opea build chatqna && docker compose up -d chatqna` |
-| `genie-ai-overlay/embedding/` etc. | profile-gated OPEA services | rebuild the matching profile |
+| `genie-ai-overlay/chatqna/` | `chatqna` (profile `legacy-query` required, `DEPLOY_LEGACY_QUERY=1`) | `docker compose --profile legacy-query build chatqna && docker compose up -d chatqna` |
+| `genie-ai-overlay/embedding/` etc. | profile-gated OPEA/legacy-query services | rebuild the matching profile |
 | `mobile/genie_ai_mobile/` | Flutter app | `cd mobile/genie_ai_mobile && flutter run -d <device>` (separate from Compose) |
 | `components/shared/` (shared lib) | rebuild all images that depend on it | `grep -RE "FROM shared\|COPY.*shared" components/ genie-ai-overlay/` first |
 
@@ -266,7 +266,9 @@ curl -sk -F "file=@/tmp/test.pdf" https://localhost/api/files/upload -H "Authori
 ```
 
 **Dataprep / OPEA changes** — invoke directly via its OpenAI-compatible
-endpoint (after `docker compose --profile opea up -d`):
+endpoint (after `docker compose --profile opea --profile gpu-models up -d`;
+the chatqna endpoint on 8888 additionally needs `--profile legacy-query`
+and `DEPLOY_LEGACY_QUERY=1`):
 
 ```bash
 curl -sk -X POST http://localhost:8888/v1/chatqna -H "Content-Type: application/json" \

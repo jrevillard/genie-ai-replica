@@ -38,17 +38,12 @@ jest.mock('../services/repository-service', () => ({
     }
   }
 }));
-jest.mock('../controllers/evaluation-context-controller', () => {
-  const actual = jest.requireActual('../controllers/evaluation-context-controller');
-  return {
-    ...actual,
-    __esModule: true,
-    // delegate by default — the controller binds THIS exported name, so a
-    // bare jest.fn would 403 every real superadmin path; only the ledger
-    // gate test pins it deliberately.
-    isSuperadminCaller: jest.fn((...a) => actual.isSuperadminCaller(...a))
-  };
-});
+// #2342 — the real controller flows through: the gate factory closes over
+// the module-local predicate, so the tests drive REQUEST authority shapes
+// (okfIsSuperAdmin / okfScopes), never a mocked export.
+jest.mock('../controllers/evaluation-context-controller', () =>
+  jest.requireActual('../controllers/evaluation-context-controller')
+);
 jest.mock('../services/audit-service', () => ({
   writeAudit: jest.fn().mockResolvedValue(null),
   listRepoLogs: jest.fn().mockResolvedValue([])

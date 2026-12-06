@@ -53,9 +53,6 @@ const headTestService = require('../services/head-test-service');
 // #2061 phase 2 (E-2): the Evaluation Context catalogue — the carrier a
 // scoped run is measured against.
 const evaluationContextService = require('../services/evaluation-context-service');
-// #2061 phase 3 (E-7): the superadmin PREDICATE, asked in the same place as
-// the context write surface (the cross-context experiment is a
-// deployment-wide power too).
 const headSuiteService = require('../services/head-suite-service');
 const studioDraftService = require('../services/studio-draft-service');
 const ragasSuiteService = require('../services/ragas-suite-service');

@@ -974,8 +974,6 @@ const Map<String, dynamic> zhLocale = {
       "working": "处理中…",
       "stepCompleted": "步骤已完成。",
       "stepFailed": "一个步骤失败了。",
-      // For an operation the catalogue does not curate: the tool identifier,
-      // humanized (web_search -> "Web search"), rides the translated frame.
       "namedRunning": "{operation}…",
       "namedCompleted": "{operation} — 已完成。",
       "namedFailed": "{operation} — 失败。",

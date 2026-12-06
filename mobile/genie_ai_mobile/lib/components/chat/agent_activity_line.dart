@@ -16,13 +16,17 @@ const Map<String, String> _namedActivityKeys = {
   'failed': 'chatbot.agentActivity.namedFailed',
 };
 
+/// The identifier's word separator, compiled once (the humanizer runs
+/// inside build on every streaming rebuild).
+final RegExp _operationSplitPattern = RegExp(r'[_\-\s]+');
+
 /// `web_search` -> "Web search": the display copy of a raw tool
 /// identifier. First letter of the FIRST word only — the rest stays as
 /// the deployment wrote it, so a curated camelCase or acronym identifier
 /// is not mangled. (The web humanizeOperation's rule, mirrored.)
 String _humanizeOperation(String name) {
   final words = name
-      .split(RegExp(r'[_\-\s]+'))
+      .split(_operationSplitPattern)
       .where((word) => word.isNotEmpty)
       .toList();
   if (words.isEmpty) return name;

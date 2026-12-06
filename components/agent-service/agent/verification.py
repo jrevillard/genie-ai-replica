@@ -31,10 +31,9 @@ Two checks, one pipeline, in a fixed order:
   retrieval, or one nobody classified, settles nothing), an insufficiency
   outcome, an error envelope, or
   an unprepared-query answer. When NO successful retrieval is recorded AND no
-  settled fact was served — on a run that DISPATCHED at least one tool (a
-  turn that never dispatched a tool never claimed evidence: the governed
-  prompt's social carve-out answers a greeting directly and its draft ships
-  unverified) — or ANY retrieval ran degraded, the response is an
+  settled fact was served — on a run that DISPATCHED at least one tool (see
+  :meth:`VerificationPipeline.insufficiency_decision` for the dispatch
+  precondition) — or ANY retrieval ran degraded, the response is an
   insufficiency response: the loop replaces the
   drafted answer text with :data:`INSUFFICIENCY_RESPONSE` and the verdict
   carries ``insufficient_evidence: {required: true, reasons: [...]}`` —
@@ -159,8 +158,7 @@ INSUFFICIENCY_RESPONSE = "I could not find supporting evidence in the knowledge 
 # the capability's own outcome code (the capability layer's degradation
 # signal); the no-retrieval reason is the ledger's honest statement that the
 # run searched (dispatched at least one tool) and no search or read ever
-# succeeded — a turn that never dispatched a tool never claimed evidence
-# (the governed prompt's social carve-out), so the reason stays off it.
+# succeeded (see insufficiency_decision for the dispatch precondition).
 REASON_DEGRADED_RETRIEVAL = "degraded_availability"
 REASON_NO_SUCCESSFUL_RETRIEVAL = "no_successful_retrieval"
 
@@ -183,12 +181,9 @@ class RetrievalLedger:
     finalize insufficiency decision reads mechanically:
 
     * ``dispatch_count`` — every dispatched tool result, whatever its
-      outcome. A turn whose ledger holds ZERO dispatches never claimed
-      corpus evidence (the governed prompt's social carve-out: a greeting
-      is answered directly, with no tool call), so the
-      ``no_successful_retrieval`` reason never fires on it — the draft
-      ships and the verdict stays ``unverified``. The reason is for the
-      run that DID dispatch and got nothing citable back;
+      outcome. The ``no_successful_retrieval`` reason never fires on a
+      zero-dispatch turn (see insufficiency_decision) — the reason is for
+      the run that DID dispatch and got nothing citable back;
     * ``successful_retrievals`` — the dispatches that actually grew the
       citable entries (a success whose hits were all duplicates, or whose
       content was blank, contributed nothing and counts as none);

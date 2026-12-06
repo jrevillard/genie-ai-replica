@@ -1094,8 +1094,6 @@ const Map<String, dynamic> ptLocale = {
       "working": "A trabalhar…",
       "stepCompleted": "Etapa concluída.",
       "stepFailed": "Uma etapa falhou.",
-      // For an operation the catalogue does not curate: the tool identifier,
-      // humanized (web_search -> "Web search"), rides the translated frame.
       "namedRunning": "{operation}…",
       "namedCompleted": "{operation} — concluído.",
       "namedFailed": "{operation} — falhou.",

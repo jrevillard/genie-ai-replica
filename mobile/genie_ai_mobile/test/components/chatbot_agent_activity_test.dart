@@ -137,6 +137,17 @@ class _SavingJsonMockClient extends _QueriesJsonMockClient {
   }
 }
 
+/// The served-row shape every caption predicate and the sources bar read
+/// — one const, the fixtures repeat it twice.
+const Map<String, dynamic> servedRow = {
+  'id': 'doc-1',
+  'document_name': 'Doc one',
+  'url': '',
+  'categoryLabels': <String>[],
+  'serviceLabels': <String>[],
+  'score': 0.9,
+};
+
 Uint8List _frames(List<Map<String, dynamic>> frames) => Uint8List.fromList(
   utf8.encode(frames.map((f) => 'data: ${jsonEncode(f)}\n\n').join()),
 );
@@ -493,16 +504,7 @@ void main() {
             // The generic caption is the verification-failed-after-evidence
             // note (#2363): this shape carries served sources — the judge
             // could not complete over them.
-            'source_documents': <dynamic>[
-              <String, dynamic>{
-                'id': 'doc-1',
-                'document_name': 'Doc one',
-                'url': '',
-                'categoryLabels': <String>[],
-                'serviceLabels': <String>[],
-                'score': 0.9,
-              },
-            ],
+            'source_documents': <dynamic>[servedRow],
             'confidence_score': 0.9,
             'grounding_status': 'unverified',
             'is_grounded': false,
@@ -1172,16 +1174,7 @@ void main() {
           // carries served sources — a restored doc WITHOUT sources and
           // without a required insufficiency is the social turn, which
           // renders no caption at all.
-          'sources': <dynamic>[
-            <String, dynamic>{
-              'id': 'doc-1',
-              'document_name': 'Doc one',
-              'url': '',
-              'categoryLabels': <String>[],
-              'serviceLabels': <String>[],
-              'score': 0.9,
-            },
-          ],
+          'sources': <dynamic>[servedRow],
           'confidence_score': 0.9,
           'grounding_status': 'unverified',
           'is_grounded': false,

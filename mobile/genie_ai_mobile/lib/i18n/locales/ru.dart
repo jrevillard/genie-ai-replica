@@ -1089,8 +1089,6 @@ const Map<String, dynamic> ruLocale = {
       "working": "Работаю…",
       "stepCompleted": "Шаг завершён.",
       "stepFailed": "Шаг завершился с ошибкой.",
-      // For an operation the catalogue does not curate: the tool identifier,
-      // humanized (web_search -> "Web search"), rides the translated frame.
       "namedRunning": "{operation}…",
       "namedCompleted": "{operation} — выполнено.",
       "namedFailed": "{operation} — сбой.",

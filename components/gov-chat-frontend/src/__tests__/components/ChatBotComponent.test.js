@@ -6748,6 +6748,9 @@ describe('W9 browse affordance (answer cards)', () => {
     });
 
     describe('the verdict truth table', () => {
+      // The served-row shape every caption predicate and the sources panel
+      // read — one const, the round-0 fixtures repeat it four times.
+      const servedRow = { id: 'doc-1', document_name: 'Doc one', url: '', categoryLabels: [], serviceLabels: [], score: 0.9 };
       // The real metadata path: the metadata frame lands through
       // setLastBotMetadata, exactly as sendStream's onMetadata commits it.
       function mountAnswerWithMetadata(wrapper, metadata, sources = []) {
@@ -6872,7 +6875,7 @@ describe('W9 browse affordance (answer cards)', () => {
         // note, so this shape carries served sources (#2363): the judge
         // could not complete over them.
         await mountAnswerWithMetadata(wrapper, { grounding_status: 'unverified', is_grounded: false }, [
-          { id: 'doc-1', document_name: 'Doc one', url: '', categoryLabels: [], serviceLabels: [], score: 0.9 }
+          servedRow
         ]);
         const warning = wrapper.find('[data-testid="answer-warning"]');
         expect(warning.exists()).toBe(false);
@@ -6897,7 +6900,7 @@ describe('W9 browse affordance (answer cards)', () => {
             is_grounded: false,
             insufficient_evidence: { required: true, reasons: ['no_successful_retrieval'] }
           },
-          [{ id: 'doc-1', document_name: 'Doc one', url: '', categoryLabels: [], serviceLabels: [], score: 0.9 }]
+          [servedRow]
         );
         expect(wrapper.find('[data-testid="answer-warning"]').exists()).toBe(false);
         expect(wrapper.find('[data-testid="answer-verification-note"]').exists()).toBe(false);
@@ -6968,7 +6971,7 @@ describe('W9 browse affordance (answer cards)', () => {
         // the panel's DEFAULT state is collapsed — the chip is the
         // headline.
         await mountAnswerWithMetadata(wrapper, { grounding_status: 'ungrounded', is_grounded: false }, [
-          { id: 'doc-1', document_name: 'Doc one', url: '', categoryLabels: [], serviceLabels: [], score: 0.9 }
+          servedRow
         ]);
         const list = wrapper.find('[data-testid="answer-sources-list"]');
         expect(list.exists()).toBe(true);
@@ -6980,7 +6983,7 @@ describe('W9 browse affordance (answer cards)', () => {
       it('grounded with served rows: the sources panel opens by default (unchanged)', async () => {
         const wrapper = await mountSettledAnswer();
         await mountAnswerWithMetadata(wrapper, { grounding_status: 'grounded', is_grounded: true }, [
-          { id: 'doc-1', document_name: 'Doc one', url: '', categoryLabels: [], serviceLabels: [], score: 0.9 }
+          servedRow
         ]);
         const list = wrapper.find('[data-testid="answer-sources-list"]');
         expect(list.exists()).toBe(true);

@@ -1086,8 +1086,6 @@ const Map<String, dynamic> idLocale = {
       "working": "Sedang bekerja…",
       "stepCompleted": "Langkah selesai.",
       "stepFailed": "Satu langkah gagal.",
-      // For an operation the catalogue does not curate: the tool identifier,
-      // humanized (web_search -> "Web search"), rides the translated frame.
       "namedRunning": "{operation}…",
       "namedCompleted": "{operation} — selesai.",
       "namedFailed": "{operation} — gagal.",

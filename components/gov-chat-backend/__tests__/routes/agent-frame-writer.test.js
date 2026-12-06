@@ -867,10 +867,12 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
       expect.anything()
     );
     expect(frames.find((f) => f.type === 'metadata').is_grounded).toBe(false);
-    // No verdict → the base shape stands: the legacy confidence 0 stays
-    // (the retirement is the verdict-carrying turn's deliberate override),
-    // and no decision object is invented.
-    expect(frames.find((f) => f.type === 'metadata').confidence_score).toBe(0);
+    // No verdict → the retirement STILL holds (deliberate update, quality
+    // pass): this module assembles AGENT turns only, and an agent turn
+    // whose verdict never arrived must carry "never reported" too — the
+    // base 0 would render a fabricated "0 %" on a crashed run. No
+    // decision object is invented.
+    expect(frames.find((f) => f.type === 'metadata').confidence_score).toBeNull();
     expect(frames.find((f) => f.type === 'metadata').insufficient_evidence).toBeUndefined();
     // No verdict frame on the wire either.
     expect(frames.find((f) => f.type === 'agent_verdict')).toBeUndefined();

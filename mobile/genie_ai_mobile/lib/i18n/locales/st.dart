@@ -1094,8 +1094,6 @@ const Map<String, dynamic> stLocale = {
       "working": "O sebetsa…",
       "stepCompleted": "Mohato o phethetse.",
       "stepFailed": "Mohato o le mong o hlotsohetse.",
-      // For an operation the catalogue does not curate: the tool identifier,
-      // humanized (web_search -> "Web search"), rides the translated frame.
       "namedRunning": "{operation}…",
       "namedCompleted": "{operation} — e phethiloe.",
       "namedFailed": "{operation} — e hlolehile.",

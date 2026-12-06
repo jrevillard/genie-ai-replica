@@ -1093,8 +1093,6 @@ const Map<String, dynamic> swLocale = {
       "working": "Inafanya kazi…",
       "stepCompleted": "Hatua imekamilika.",
       "stepFailed": "Hatua moja imeshindikana.",
-      // For an operation the catalogue does not curate: the tool identifier,
-      // humanized (web_search -> "Web search"), rides the translated frame.
       "namedRunning": "{operation}…",
       "namedCompleted": "{operation} — imekamilika.",
       "namedFailed": "{operation} — imeshindikana.",

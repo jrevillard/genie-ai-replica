@@ -1156,6 +1156,13 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   Map<String, dynamic>? _metadataOf(dynamic raw) =>
       raw is Map<String, dynamic> ? raw : null;
 
+  /// The message's citation rows as the typed list, or null — the same
+  /// one-home rule for the sources reads (review round 1 + simplify): a
+  /// corrupted record whose sources is a Map/String degrades to "nothing
+  /// served", it never throws in a build or a load. Every `msg['sources']`
+  /// consumer goes through THIS guard.
+  List<dynamic>? _sourcesOf(dynamic raw) => raw is List ? raw : null;
+
   /// The verdict truth table for one message — the three answer-level
   /// outcomes, all false for a user message (nothing answer-level ever
   /// renders on one). Known tri-state values decide; a legacy turn (no
@@ -1185,23 +1192,21 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     final ungrounded =
         groundingStatus == 'ungrounded' ||
         (!knownVerdict && msg['isGrounded'] == false);
-    // The no-evidence-served rule (web parity, review-round-1 rule): a
-    // TYPE-CHECKED sources read — a corrupted record whose sources is a
-    // Map/String degrades to "nothing served", it never throws inside the
-    // truth table (the _metadataOf invariant: fields degrade, the load
-    // never fails). `insufficient` is the DEDICATED-caption predicate:
+    // The no-evidence-served rule (web parity, review-round-1 rule): the
+    // one-home sources guard (`_sourcesOf`) decides "nothing served" — a
+    // corrupted record degrades the field, it never throws inside the
+    // truth table. `insufficient` is the DEDICATED-caption predicate:
     // EVERY unverified turn with nothing served — the mechanical
     // insufficiency (required: true), the zero-dispatch social carve-out
     // (required: false), an older producer's absent decision key — takes
     // the dedicated caption; silence would leave a self-knowledge factual
     // draft indistinguishable from a greeting.
-    final servedSources =
-        msg['sources'] is List && (msg['sources'] as List).isNotEmpty;
+    final servedSources = _sourcesOf(msg['sources'])?.isNotEmpty == true;
+    final decision = _metadataOf(msg['metadata'])?['insufficient_evidence'];
     final requiredInsufficiency =
         groundingStatus == 'unverified' &&
-        _metadataOf(msg['metadata'])?['insufficient_evidence'] is Map &&
-        _metadataOf(msg['metadata'])?['insufficient_evidence']['required'] ==
-            true;
+        decision is Map &&
+        decision['required'] == true;
     final insufficient =
         groundingStatus == 'unverified' &&
         (requiredInsufficiency || !servedSources);
@@ -3098,8 +3103,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     // computed once per tile in the builder's scope: a
                     // corrupted record whose sources is not a List
                     // degrades to "no bar", never a throw in the build.
-                    final List<dynamic>? barSources =
-                        msg['sources'] is List ? msg['sources'] as List : null;
+                    final List<dynamic>? barSources = msg['sources'] is List
+                        ? msg['sources'] as List
+                        : null;
                     // The turn's live pause: the card replaces the answer
                     // body (a paused turn has no answer — the resumed run
                     // streams a fresh one into its own turn).

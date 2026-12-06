@@ -1076,8 +1076,6 @@ const Map<String, dynamic> thLocale = {
       "working": "กำลังทำงาน…",
       "stepCompleted": "ขั้นตอนเสร็จสมบูรณ์",
       "stepFailed": "ขั้นตอนหนึ่งล้มเหลว",
-      // For an operation the catalogue does not curate: the tool identifier,
-      // humanized (web_search -> "Web search"), rides the translated frame.
       "namedRunning": "{operation}…",
       "namedCompleted": "{operation} — เสร็จสิ้น",
       "namedFailed": "{operation} — ล้มเหลว",

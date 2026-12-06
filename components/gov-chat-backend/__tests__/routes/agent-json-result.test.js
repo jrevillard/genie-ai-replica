@@ -541,10 +541,12 @@ describe('POST /api/queries — the insufficiency outcome (a successful answer t
     expect(response.body.metadata.abstained).toBeNull();
     expect(response.body.metadata.abstention_reason).toBeNull();
     expect(response.body.metadata.grounding_status).toBe('unverified');
-    // No verdict → the base shape stands: the legacy confidence 0 stays
-    // (the retirement is the verdict-carrying turn's deliberate override),
-    // and no decision object is invented.
-    expect(response.body.metadata.confidence_score).toBe(0);
+    // No verdict → the retirement STILL holds (deliberate update, quality
+    // pass): this module assembles AGENT turns only, and an agent turn
+    // whose verdict never arrived must carry "never reported" too — the
+    // base 0 would render a fabricated "0 %" on a crashed run. No
+    // decision object is invented.
+    expect(response.body.metadata.confidence_score).toBeNull();
     expect(response.body.metadata.insufficient_evidence).toBeUndefined();
   });
 });

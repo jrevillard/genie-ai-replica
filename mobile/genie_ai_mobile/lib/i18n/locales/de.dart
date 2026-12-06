@@ -1102,8 +1102,6 @@ const Map<String, dynamic> deLocale = {
       "working": "Arbeite…",
       "stepCompleted": "Schritt abgeschlossen.",
       "stepFailed": "Ein Schritt ist fehlgeschlagen.",
-      // For an operation the catalogue does not curate: the tool identifier,
-      // humanized (web_search -> "Web search"), rides the translated frame.
       "namedRunning": "{operation} …",
       "namedCompleted": "{operation} — abgeschlossen.",
       "namedFailed": "{operation} — fehlgeschlagen.",

@@ -1078,8 +1078,6 @@ const Map<String, dynamic> arLocale = {
       "working": "جارٍ العمل…",
       "stepCompleted": "اكتملت الخطوة.",
       "stepFailed": "فشلت إحدى الخطوات.",
-      // For an operation the catalogue does not curate: the tool identifier,
-      // humanized (web_search -> "Web search"), rides the translated frame.
       "namedRunning": "{operation}…",
       "namedCompleted": "{operation} — مكتمل.",
       "namedFailed": "{operation} — فشل.",

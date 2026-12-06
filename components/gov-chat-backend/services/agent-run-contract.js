@@ -242,6 +242,17 @@ function assembleAgentMetadata({
   if (Array.isArray(filterLabels)) {
     metadata.filter_labels = [...filterLabels];
   }
+  // The synthetic confidence score retires on EVERY agentic turn (#2360's
+  // decision — the tri-state verdict replaced the legacy score): the base
+  // 0 would render a fabricated "0 %" row on a grounded answer AND on a
+  // run whose verdict never arrived (this module is agent-only, so the
+  // override at the assembly root covers both branches — never a
+  // per-branch special case). Null is the file's own "never reported"
+  // encoding (self_confidence stays absent for the same reason). The
+  // LEGACY empty-stream shape is untouched: its consumer (the chatqna
+  // relay) overwrites the field with the measured number whenever chatqna
+  // actually reports one.
+  metadata.confidence_score = null;
   if (verdict) {
     metadata.grounding_status = verdict.grounding_status;
     metadata.is_grounded = verdict.is_grounded === true;
@@ -251,13 +262,6 @@ function assembleAgentMetadata({
     // a payload without it (an older service) carries empty sources — no
     // mapping lives here.
     metadata.source_documents = Array.isArray(verdict.source_documents) ? verdict.source_documents : [];
-    // The synthetic confidence score retires on a verdict-carrying turn:
-    // the tri-state verdict replaced the legacy score by decision (#2360),
-    // so the base 0 would render a fabricated "0 %" row on grounded agent
-    // answers and poison the confidence aggregates with zeros. Null is the
-    // file's own "never reported" encoding (self_confidence stays absent
-    // for the same reason).
-    metadata.confidence_score = null;
     // The mechanical insufficiency decision rides additively: the
     // dedicated no-evidence caption (#2363) keys on it beside
     // grounding_status, on the streamed frame AND in the persisted doc —

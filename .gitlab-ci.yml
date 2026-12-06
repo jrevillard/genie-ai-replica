@@ -2274,9 +2274,14 @@ build:okf-server:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes:
         paths: ["components/okf-server/**/*", "components/shared/**/*", ".gitlab-ci.yml"]
+    # #2362 — UNCONDITIONAL on the default branch: a main push that skips
+    # this job (e.g. an ansible-only commit) removes the security policy's
+    # container-scan BASELINE, and every open okf MR then re-arms the
+    # HIGH/CRITICAL approval with the image's standing base-image CVEs
+    # (measured live on !1274, 2026-12-06). A same-image rebuild+rescan is
+    # minutes; the baseline never vanishes again. The MR and release legs
+    # keep the changes gate.
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes:
-        paths: ["components/okf-server/**/*", "components/shared/**/*", ".gitlab-ci.yml"]
     - if: $CI_COMMIT_BRANCH =~ /^release\//
       changes:
         paths: ["components/okf-server/**/*", "components/shared/**/*", ".gitlab-ci.yml"]
@@ -2301,9 +2306,14 @@ scan:okf-server:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes:
         paths: ["components/okf-server/**/*", "components/shared/**/*", ".gitlab-ci.yml"]
+    # #2362 — UNCONDITIONAL on the default branch: a main push that skips
+    # this job (e.g. an ansible-only commit) removes the security policy's
+    # container-scan BASELINE, and every open okf MR then re-arms the
+    # HIGH/CRITICAL approval with the image's standing base-image CVEs
+    # (measured live on !1274, 2026-12-06). A same-image rebuild+rescan is
+    # minutes; the baseline never vanishes again. The MR and release legs
+    # keep the changes gate.
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes:
-        paths: ["components/okf-server/**/*", "components/shared/**/*", ".gitlab-ci.yml"]
     - if: $CI_COMMIT_BRANCH =~ /^release\//
       changes:
         paths: ["components/okf-server/**/*", "components/shared/**/*", ".gitlab-ci.yml"]

@@ -28,6 +28,9 @@ to the runtime. The bound is structural instead of a convention every call
 site must honour.
 """
 
+import asyncio
+import logging
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
@@ -323,3 +326,49 @@ class RuntimeDriver(Protocol):
     delivers_declared_output: bool
 
     async def run(self, inputs: RunInputs) -> RunResult: ...
+
+
+# --- the build pool -----------------------------------------------------
+#
+# The runtime drivers' synchronous build stretches (the deep-agents graph,
+# the pydantic-ai agent, the factory's first import chain) run in a DEDICATED
+# bounded pool, never the loop's default executor: the default pool is the
+# capability adapters' shared resource, and an abandoned build (a client
+# disconnect that cancelled the run mid-build — the thread is un-cancellable
+# and finishes alone) would pin a shared worker for the whole stretch and
+# queue every live run's retrieval legs behind it. A small dedicated pool
+# contains the abandonment: the adapters keep their workers, and a burst of
+# disconnects queues at most the builds.
+
+
+_BUILD_POOL: ThreadPoolExecutor | None = None
+_BUILD_POOL_MAX_WORKERS = 4
+
+
+def build_executor() -> ThreadPoolExecutor:
+    """The drivers' dedicated build pool, built once per process."""
+    global _BUILD_POOL
+    if _BUILD_POOL is None:
+        _BUILD_POOL = ThreadPoolExecutor(max_workers=_BUILD_POOL_MAX_WORKERS, thread_name_prefix="agent-build")
+    return _BUILD_POOL
+
+
+async def run_build_off_loop(fn, /, *args, **kwargs):
+    """Run one synchronous build stretch off the event loop, in the
+    dedicated build pool, logging an exception that lands in an
+    ABANDONED build (a cancelled run never reads its result, and
+    concurrent.futures does not warn on unretrieved exceptions — without
+    this wrap a build defect on a disconnected client leaves no trace).
+    A live run still gets the exception at its await: the wrap logs once
+    and re-raises."""
+    loop = asyncio.get_running_loop()
+    build_logger = logging.getLogger("agent.build")
+
+    def _logged():
+        try:
+            return fn(*args, **kwargs)
+        except Exception:
+            build_logger.warning("the %s build failed", getattr(fn, "__name__", "off-loop"), exc_info=True)
+            raise
+
+    return await loop.run_in_executor(build_executor(), _logged)

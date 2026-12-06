@@ -58,12 +58,11 @@ const {
 //      (find refuses an unparseable or empty reply as a step failure) —
 //      that outcome is recorded, never retried.
 //   5. The mock's calendar is IN-MEMORY and resets on restart: seed_slots()
-//      seeds 2026-12-01 (s1, s2) and 2026-12-02 (s3, s4) at the mock's
-//      start. A booking an earlier run made persists until that restart —
-//      option-0 would then be a booked slot, book_slot refuses
-//      SLOT_ALREADY_BOOKED and the confirm step refuses the unsettled
-//      booking (honest red). RESTART THE MOCK for a clean calendar before a
-//      fresh run.
+//      seeds 2026-12-01 (s1–s6) and 2026-12-02 (s7, s8) at the mock's
+//      start, and list_slots offers OPEN slots only (a booked one leaves
+//      the list until a cancellation frees it). Consecutive runs book
+//      distinct slots; only an exhausted day — six bookings on one date
+//      without a restart — lands the honest no-slots red.
 //
 // ── the pinned question and its date ─────────────────────────────────────
 //

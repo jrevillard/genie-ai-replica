@@ -64,7 +64,7 @@ from pydantic import ConfigDict, PrivateAttr, create_model
 from agent.dispatcher import dispatch_measured
 from agent.loop import AgentLoop
 from agent.registry import ApprovalRequired, UnregisteredToolError
-from agent.runtime import OUTCOME_ERROR, RunInputs
+from agent.runtime import OUTCOME_ERROR, RunInputs, run_build_off_loop
 from capabilities.model import ModelTurn, ToolCallRequest
 
 
@@ -301,7 +301,17 @@ class DeepAgentsLoop(AgentLoop):
         # graph stops BEFORE the tool runs — no event is emitted, and the
         # adapter returns the same paused record the reference loop builds.
         approval_names = [name for name in sorted(declared_names) if dispatcher.approval_required(name)]
-        agent = create_deep_agent(
+        # OFF the loop: the graph build (deepagents' own imports on a cold
+        # process, then langchain/langgraph object and pydantic-schema
+        # construction) is a SYNCHRONOUS stretch measured at fifteen
+        # seconds — on the loop it parks the run task past every
+        # cancellation request (a disconnect's cancel sits pending until
+        # the build yields) and starves every concurrent request on the
+        # single-replica service. In a thread, the run task's await is
+        # cancellable: a disconnect ends the run at once and the
+        # abandoned thread's result is discarded.
+        agent = await run_build_off_loop(
+            create_deep_agent,
             model=model,
             tools=wrapped,
             system_prompt=inputs.instruction,

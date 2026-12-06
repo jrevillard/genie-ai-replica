@@ -188,6 +188,7 @@ CORE_ALLOWED_STDLIB = (
     "__future__",
     "asyncio",
     "collections",
+    "concurrent",
     "contextlib",
     "copy",
     "dataclasses",

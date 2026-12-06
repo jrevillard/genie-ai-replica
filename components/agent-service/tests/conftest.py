@@ -638,6 +638,34 @@ class SlowUnwindLoopModel:
         await slow_unwind_until_released(self._recorder)
 
 
+class ThreadBackedLoopModel:
+    """A ``LoopModelClient`` double whose completion awaits an executor
+    thread — the sync-SDK shape an ``asyncio.to_thread``/``run_in_executor``
+    call produces. The asyncio-layer await is PROMPTLY cancellable (the
+    thread is orphaned, its result lands discarded); what the double pins
+    is the teardown discipline: a teardown that JOINS the orphaned call
+    holds the admission slot for the thread's whole runtime, and these
+    bounds go red on exactly that regression. (The measured venue zombie's
+    fifteen-second park was a different stretch entirely — the drivers'
+    synchronous graph build — pinned by the driver tests.)"""
+
+    def __init__(self, recorder: dict):
+        self._recorder = recorder
+
+    async def complete(self, messages, tool_definitions, *, max_output_tokens, response_format=None, on_delta=None):
+        self._recorder["started"] = True
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(None, self._thread_work)
+
+    def _thread_work(self) -> None:
+        self._recorder["thread_started"] = True
+        # The abandoned stretch: a sync call a thread runs to its end.
+        # One and a half seconds — long against the bounds the tests
+        # assert (sub-second), short for the suite's wall clock.
+        time.sleep(1.5)
+        self._recorder["thread_done"] = True
+
+
 def cancel_when_started(recorder: dict, token, key: str = "started"):
     """A coroutine that fires the token once the recorded work has started;
     hand it to ``create_task``."""
@@ -909,3 +937,17 @@ def scheduler_server():
     finally:
         proc.terminate()
         proc.wait(timeout=10)
+
+
+async def wait_for_record(recorder, key, timeout=5.0):
+    """A test's poll for a recorded event is BOUNDED: a key that never
+    lands fails at the deadline with the recorder's actual content — an
+    unbounded poll hangs the suite on the very defect it was written to
+    catch. The 5 s ceiling towers over the helpers' real settle times
+    (tens of milliseconds) while staying far under a CI hang."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while key not in recorder:
+        if loop.time() > deadline:
+            pytest.fail(f"the recorded key {key!r} never landed within {timeout}s (recorder: {sorted(recorder)})")
+        await asyncio.sleep(0.01)

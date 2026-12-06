@@ -27,6 +27,7 @@ registry refuses the runtime on an image that does not carry it, naming the
 package (see ``agent/runtimes/__init__.py``).
 """
 
+import asyncio
 import json
 from typing import Any
 
@@ -255,7 +256,20 @@ class PydanticAiLoop(AgentLoop):
         instructions = [inputs.instruction]
         if inputs.memory_block:
             instructions.append(inputs.memory_block)
-        agent = Agent(
+        # OFF the loop, the twin of the deep-agents driver's build: the
+        # Agent construction (pydantic validation over the tool schemas
+        # and the model wrapper) is a synchronous stretch, and on the
+        # loop it parks the run task past every cancellation request. In
+        # a thread, the await is cancellable — a disconnect ends the run
+        # at once and the abandoned thread's agent object is discarded.
+        # OFF the loop, the twin of the deep-agents driver's build: the
+        # Agent construction (pydantic validation over the tool schemas
+        # and the model wrapper) is a synchronous stretch, and on the
+        # loop it parks the run task past every cancellation request. In
+        # a thread, the await is cancellable — a disconnect ends the run
+        # at once and the abandoned thread's agent object is discarded.
+        agent = await asyncio.to_thread(
+            Agent,
             _CoreBoundedModel(inputs),
             instructions=instructions,
             toolsets=[ExternalToolset(tool_defs)],

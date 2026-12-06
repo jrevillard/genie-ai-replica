@@ -638,6 +638,30 @@ class SlowUnwindLoopModel:
         await slow_unwind_until_released(self._recorder)
 
 
+class ThreadBackedLoopModel:
+    """A ``LoopModelClient`` double whose completion runs in an EXECUTOR
+    thread — the real model client's shape (a sync SDK call driven through
+    ``run_in_executor``). A running executor future cannot be cancelled:
+    the awaited task's cancellation request is refused while the thread
+    works, and a cancellation discipline that JOINS such a task holds the
+    admission slot for the whole thread call (the measured venue zombie:
+    fifteen seconds of held slot against the next turn)."""
+
+    def __init__(self, recorder: dict):
+        self._recorder = recorder
+
+    async def complete(self, messages, tool_definitions, *, max_output_tokens, response_format=None, on_delta=None):
+        self._recorder["started"] = True
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(None, self._thread_work)
+
+    def _thread_work(self) -> None:
+        self._recorder["thread_started"] = True
+        # The un-cancellable stretch: a sync call a thread runs to its end.
+        time.sleep(5)
+        self._recorder["thread_done"] = True
+
+
 def cancel_when_started(recorder: dict, token, key: str = "started"):
     """A coroutine that fires the token once the recorded work has started;
     hand it to ``create_task``."""

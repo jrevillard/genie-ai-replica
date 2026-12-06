@@ -421,3 +421,48 @@ def test_the_resume_path_runs_over_this_driver():
     assert result.final_text == "settled: the echo said hi"
     assert executor.calls == [{"text": "hi"}]  # the pre-step dispatched the approved call
     assert resumed_monitor.evidence_bytes > 0
+
+
+def test_a_cancellation_during_the_sync_graph_build_ends_the_run_promptly(monkeypatch):
+    """The disconnect's cancellation can arrive while the adapter is
+    inside its SYNCHRONOUS graph build — create_deep_agent's import and
+    compile stretch, measured on the venue at fifteen seconds on a cold
+    process (the #2356 zombie: the admission slot held the whole
+    stretch). Sync code never yields to the event loop, so a build run
+    ON the loop makes the cancellation wait out the entire build. The
+    build must run OFF the loop: a cancellation delivered mid-build ends
+    the run task at once, and the abandoned thread's result is never
+    consumed."""
+    import time
+
+    import agent.runtimes.deep_agents as adapter_module
+
+    recorder: dict = {}
+
+    def _slow_build(**_kwargs):
+        recorder["build_started"] = True
+        time.sleep(3)  # the sync stretch, un-yielding
+        recorder["build_finished"] = True
+        raise AssertionError("the build result is never consumed past a cancellation")
+
+    monkeypatch.setattr(adapter_module, "create_deep_agent", _slow_build)
+
+    executor = _EchoExecutor()
+    inputs, _monitor, _token, _executor, _scripted, _collector = _inputs([ModelTurn(content="x")], executor)
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        run_task = asyncio.ensure_future(DeepAgentsLoop().run(inputs))
+        while "build_started" not in recorder:
+            await asyncio.sleep(0.01)
+        cancel_at = loop.time()
+        run_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await run_task
+        unwind = loop.time() - cancel_at
+        # The run did not wait out the build: bounded well under the
+        # sleeper's three seconds.
+        assert unwind < 1.5, f"the cancellation waited {unwind:.2f}s on the sync build"
+
+    asyncio.run(scenario())
+    assert "build_finished" not in recorder or recorder["build_finished"] is True

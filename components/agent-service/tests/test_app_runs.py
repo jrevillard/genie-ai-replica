@@ -13,7 +13,7 @@ event and releases the lane slot.
 
 import asyncio
 import json
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
 from functools import partial
 
@@ -28,6 +28,7 @@ from conftest import (
     HangingLoopModel,
     ScriptedLoopModel,
     SlowUnwindLoopModel,
+    ThreadBackedLoopModel,
     adapters_stub,
     fake_port,
     multihop_turns,
@@ -772,6 +773,125 @@ def test_a_disconnected_client_cancels_the_run_and_releases_the_slot(tmp_path, m
     asyncio.run(scenario())
 
     assert recorder["cancelled_in_flight"] is True  # the cancellation reached the in-flight model call
+    assert seen_frames == ["run_started"]  # no terminal event for a cancelled run
+
+
+def test_a_disconnected_streaming_response_abandons_the_thread_backed_run_promptly(tmp_path, monkeypatch):
+    """The PRODUCTION disconnect path, at the layer the venue runs: the
+    response is a Starlette ``StreamingResponse`` under anyio, and the
+    client's disconnect arrives as ``http.disconnect`` on the receive
+    callable — not as a plain asyncio cancellation of the consuming task.
+    The measured venue zombie held the admission slot fifteen seconds
+    past the disconnect while a thread-backed model call ran on. The
+    contract here: the run task is DEAD and the slot ADMITS a successor
+    within a bounded window of the disconnect, without waiting for the
+    un-cancellable thread call."""
+
+    async def scenario():
+        recorder: dict = {}
+        orchestrator = _runtime(ThreadBackedLoopModel(recorder), tmp_path)
+        request = app_module.AgentRunRequest(
+            question="q", deadline_ms=15000, context=CallerContext.model_validate(CONTEXT), bearer=None
+        )
+        admit_ctx = orchestrator.admit()
+        await admit_ctx.__aenter__()
+        response = app_module.StreamingResponse(
+            app_module._run_stream(orchestrator, request, admit_ctx), media_type="text/event-stream"
+        )
+
+        scope = {"type": "http", "method": "POST", "path": "/v1/runs", "headers": []}
+        disconnected = asyncio.Event()
+
+        async def receive():
+            # The client: the body's message, then the disconnect — the
+            # event uvicorn delivers when the TCP peer vanishes. The
+            # response's own listener loops on receive until it reads it.
+            if not disconnected.is_set():
+                disconnected.set()
+                return {"type": "http.request", "body": b"", "more_body": False}
+            await asyncio.sleep(0.05)  # one beat after the first frame
+            return {"type": "http.disconnect"}
+
+        sent: list[dict] = []
+
+        async def send(message):
+            sent.append(message)
+
+        app_task = asyncio.ensure_future(response(scope, receive, send))
+        while "thread_started" not in recorder:
+            await asyncio.sleep(0.01)
+        # The disconnect message was consumed above; give the response's
+        # own listener a beat to see it, then measure the run's death.
+        disconnect_at = asyncio.get_running_loop().time()
+        while orchestrator.take_usage_record("probe") is None and not app_task.done():
+            if asyncio.get_running_loop().time() - disconnect_at > 3.0:
+                app_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await app_task
+                raise AssertionError("the run outlived the client disconnect by more than the bounded window")
+            await asyncio.sleep(0.05)
+        # The slot admits the successor: the lane is free.
+        successor = orchestrator.admit()
+        try:
+            await asyncio.wait_for(successor.__aenter__(), timeout=1.0)
+            await successor.__aexit__(None, None, None)
+        except Exception as refused:  # noqa: BLE001 — the assertion names it
+            raise AssertionError(f"the released slot refused the successor: {refused}") from refused
+        app_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await app_task
+
+    asyncio.run(scenario())
+
+
+def test_a_thread_backed_model_call_is_abandoned_not_joined(tmp_path, monkeypatch):
+    """The real model client drives a SYNC completion through an executor
+    thread; a running executor future refuses the task's cancellation
+    request, and a discipline that JOINS such a task holds the admission
+    slot for the whole thread call — the measured venue zombie held the
+    single slot for fifteen seconds against the next turn. The contract
+    degrades honestly: the run's cancellation stops WAITING on the
+    un-cancellable call (the unwind is bounded by the task mechanics, not
+    by the thread), the slot releases, and the orphaned thread's result
+    lands discarded."""
+    recorder: dict = {}
+    orchestrator = _runtime(ThreadBackedLoopModel(recorder), tmp_path)
+    request = app_module.AgentRunRequest(
+        question="q", deadline_ms=15000, context=CallerContext.model_validate(CONTEXT), bearer=None
+    )
+    seen_frames: list[str] = []
+
+    async def scenario():
+        admit_ctx = orchestrator.admit()
+        await admit_ctx.__aenter__()
+        gen = app_module._run_stream(orchestrator, request, admit_ctx)
+        task = asyncio.ensure_future(drain(gen, seen_frames))
+        while "thread_started" not in recorder:
+            await asyncio.sleep(0.01)
+        # The disconnect: the stream's consumer is cancelled while the
+        # thread call is mid-flight.
+        task.cancel()
+        unwind_started = asyncio.get_running_loop().time()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        unwind_seconds = asyncio.get_running_loop().time() - unwind_started
+        # The unwind must not have waited for the thread (its call runs
+        # five seconds); bounded here at two, an order under the thread.
+        assert unwind_seconds < 2.0, f"the unwind waited {unwind_seconds:.2f}s for the un-cancellable thread call"
+        # The released slot admits the successor while the thread sleeps.
+        async with orchestrator.admit():
+            pass
+        # The orphaned thread completes alone (abandoned, not killed) and
+        # its result lands discarded — bounded wait for its completion so
+        # the assertion proves the abandonment shape, not a leaked task.
+        for _ in range(200):
+            if recorder.get("thread_done"):
+                break
+            await asyncio.sleep(0.05)
+        assert recorder.get("thread_done") is True
+
+    asyncio.run(scenario())
+
     assert seen_frames == ["run_started"]  # no terminal event for a cancelled run
 
 

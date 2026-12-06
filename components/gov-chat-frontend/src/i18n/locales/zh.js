@@ -3649,6 +3649,7 @@ export default {
           when: '时间',
           passRate: '通过率',
           universe: '范围',
+          status: '状态',
           headVersion: '头向量',
           tags: '标签',
           actions: '编辑',

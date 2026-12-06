@@ -1798,6 +1798,11 @@
             <tr>
               <th>{{ translate('okf.testingLab.suites.col.run', 'Run') }}</th>
               <th>{{ translate('okf.testingLab.suites.col.when', 'When') }}</th>
+              <!-- #2345 — the explicit terminal badge: the poll contract is
+                   literal (done/failed/running stamped on every run doc),
+                   and the column makes the contract visible to the curator
+                   (the same pill the RAGAS history renders). -->
+              <th>{{ translate('okf.testingLab.suites.col.status', 'Status') }}</th>
               <th>{{ translate('okf.testingLab.suites.col.passRate', 'Pass rate') }}</th>
               <th>{{ translate('okf.testingLab.suites.col.universe', 'Universe') }}</th>
               <th>{{ translate('okf.testingLab.suites.col.headVersion', 'Head') }}</th>
@@ -1810,6 +1815,13 @@
                 <code>{{ r._key }}</code>
               </td>
               <td>{{ shortDate(r.created_at) }}</td>
+              <td>
+                <DsPill
+                  :variant="r.status === 'done' ? 'success' : r.status === 'failed' ? 'danger' : 'warning'"
+                  :data-state="r.status || undefined"
+                  >{{ r.status || '—' }}</DsPill
+                >
+              </td>
               <td>{{ pct(r.summary ? r.summary.pass_rate : null) }}</td>
               <!-- #2061 phase 1d: the universe the score was measured
                    over. A pass rate without its denominator is the trap —

@@ -3744,6 +3744,7 @@ export default {
           when: 'เมื่อ',
           passRate: 'อัตราผ่าน',
           universe: 'จักรวาล',
+          status: 'สถานะ',
           headVersion: 'หัว',
           tags: 'แท็ก',
           actions: 'แก้ไข',

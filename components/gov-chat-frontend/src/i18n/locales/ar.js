@@ -3735,6 +3735,7 @@ export default {
           when: 'التاريخ والوقت',
           passRate: 'نسبة النجاح',
           universe: 'الكون',
+          status: 'الحالة',
           headVersion: 'الرأس',
           tags: 'الوسوم',
           actions: 'تعديل',

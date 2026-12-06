@@ -3855,6 +3855,7 @@ export default {
           when: 'When',
           passRate: 'Pass rate',
           universe: 'Universum',
+          status: 'Status',
           headVersion: 'Head',
           tags: 'Tags',
           actions: 'Bearbeiten',

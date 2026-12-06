@@ -21,8 +21,12 @@ Services read variables via `env_file` in `docker-compose.yaml` or system enviro
 # Core services only
 docker compose up -d
 
-# Full stack with OPEA
+# Full stack with OPEA (ingestion tier: dataprep; pair with --profile gpu-models for local serving)
 docker compose --profile opea up -d
+
+# The retired chatqna family (#2359) — the BFF legacy relay's stack
+# (compose: --profile legacy-query AND DEPLOY_LEGACY_QUERY=1; Swarm: the env only)
+docker compose --profile legacy-query up -d
 
 # Rebuild a specific service
 docker compose build [service_name]
@@ -60,16 +64,22 @@ In Swarm mode, only nginx and ArangoDB are exposed on the host. All other servic
 | PostgreSQL | 5432 |
 
 ### Internal — OPEA/AI (`DEPLOY_OPEA` controlled, container-only)
-| Service | Port |
-|---------|------|
-| vLLM | 8000 |
-| TEI Embedding | 80 |
-| Embedding | 6000 |
-| TEI Reranker | 80 |
-| Retriever | 7000 |
-| Reranker | 8000 |
-| ChatQnA | 8888 |
-| Translation | 9031 |
+| Service | Port | Profile |
+|---------|------|---------|
+| vLLM | 8000 | `gpu-models` |
+| TEI Embedding | 80 | `gpu-models` |
+| TEI Reranker | 80 | `gpu-models` |
+| Dataprep | 5000 | `opea` |
+
+### Internal — Legacy query (`DEPLOY_LEGACY_QUERY` controlled, container-only, RETIRED from the default deployment — #2359)
+| Service | Port | Profile |
+|---------|------|---------|
+| Embedding (wrapper) | 6000 | `legacy-query` |
+| Retriever | 7000 | `legacy-query` |
+| Reranker (wrapper) | 8000 | `legacy-query` |
+| ChatQnA | 8888 | `legacy-query` |
+| Translation (wrapper) | 9031 | `legacy-query` |
+| TextGen | 9000 | `legacy-query` |
 
 ### Internal — Observability (`ENABLE_OBSERVABILITY` controlled, container-only)
 | Service | Port | Notes |
@@ -87,8 +97,8 @@ All services use the fluentd logging driver to forward stdout/stderr to the Coll
 ### Disabled (`replicas: 0`, not running)
 | Service | Port | Reason |
 |---------|------|--------|
-| Guardrail | 9090 | Disabled |
-| OPEA UI/Nginx | 5173 | Disabled |
+| Guardrail | 9090 | Disabled (its `legacy-query` profile cannot start it) |
+| OPEA UI/Nginx | 5173 | Disabled (`legacy-query` profile, replicas pinned 0) |
 | Certbot | — | One-shot, `CERTBOT_REPLICAS:-0` |
 
 ## The concept-document ceiling and the document-context budget

@@ -24,6 +24,13 @@ docker compose -p genieai-rocm \
   up -d [<service>...]
 ```
 
+Since #2359 the chatqna family (chatqna, retriever, the embedding/reranker
+wrappers, translation) is retired from the default deployment: this venue
+answers chat through it (the RAGAS SERVE mode dials chatqna), so the venue
+`.env` must also carry `DEPLOY_LEGACY_QUERY=1` and the invocation the
+`--profile legacy-query` flag, or the family stays at `replicas: 0` and
+every SERVE-mode benchmark run fails at the chatqna leg.
+
 - `--profile okf` is needed whenever a command names okf-server,
   pii-service, or kong-config with OKF intent (the two OKF services are
   profile-gated; kong-config re-applies the declarative Kong config and

@@ -85,11 +85,12 @@ on every Swarm node. This is required so the fluentd logging driver
 (`localhost:24224` on every node) has a collector to forward logs to.
 
 > **Note on `chatqna-xeon-ui-server` / `chatqna-xeon-nginx-server`:** both
-> have `profiles: [opea]` and `replicas: 0` by default — they are disabled
-> in both `docker compose up` and `docker stack deploy`. They are listed in
-> the `gpu=true` column above for completeness but **do not run** unless you
-> explicitly raise `replicas: 1` (Swarm) or use `--profile opea` (Compose
-> dev). They are debug helpers, not part of the active RAG pipeline.
+> have `profiles: [legacy-query]` and `replicas: 0` by default — they are
+> disabled in both `docker compose up` and `docker stack deploy`. They are
+> listed in the `gpu=true` column above for completeness but **do not run**
+> unless you explicitly raise `replicas: 1` (Swarm) or use
+> `--profile legacy-query` with `DEPLOY_LEGACY_QUERY=1` (Compose dev). They
+> are debug helpers, not part of the active RAG pipeline.
 
 ## Profile matrix (Compose)
 
@@ -101,7 +102,8 @@ vars like `DEPLOY_OPEA` / `ENABLE_OBSERVABILITY` / `CERTBOT_REPLICAS`).
 | Profile | Compose command | Services added | Default in Swarm? |
 |---|---|---|---|
 | _(none)_ | `docker compose up -d` | `postgres`, `kong*`, `nginx`, `frontend`, `redis-cache`, `db-migrations`, `backend`, `document-repository`, `clamav`, `arango-vector-db`, `postgres-init`, `keycloak*`, `victorialogs`, `otel-collector`, `otel-collector-init` | All these always start in Swarm (15 named + 3 always-on observability backends) |
-| `opea` | `--profile opea` | `textgen`, `translation`, `guardrail`, `embedding`, `reranker`, `dataprep-arango-service`, `retriever-arango-service`, `chatqna-xeon-backend-server`, `chatqna-xeon-ui-server` (replicas 0), `chatqna-xeon-nginx-server` (replicas 0) | Gated by `DEPLOY_OPEA` (default `1`) |
+| `opea` | `--profile opea` | `dataprep-arango-service` — ingestion, the one OPEA service both chat paths share (#2359) | Gated by `DEPLOY_OPEA` (default `1`) |
+| `legacy-query` | `--profile legacy-query` | `chatqna-xeon-backend-server`, `retriever-arango-service`, `embedding`, `reranker`, `textgen`, `translation`, `guardrail` (replicas 0), `chatqna-xeon-ui-server` (replicas 0), `chatqna-xeon-nginx-server` (replicas 0) | Retired family (#2359): gated by `DEPLOY_LEGACY_QUERY` (default `0` — the agentic path carries none of it; set `1` to restore the BFF legacy relay) |
 | `gpu-models` | `--profile gpu-models` | `vllm`, `vllm-translation-guardrail`, `tei`, `tei_reranker` (the ROCm overlay adds `vllm-reranker` + `vllm-embedding`) | Gated by `GPU_MODEL_REPLICAS` (defaults to `DEPLOY_OPEA` — `1` by default; set `0` for remote GPU) |
 | `observability` | `--profile observability` | `victoriametrics`, `victoriatraces`, `tempo-proxy`, `grafana` | Gated by `ENABLE_OBSERVABILITY` (default `0`). Note: `victorialogs`, `otel-collector`, and `otel-collector-init` start regardless — they have no profile and run in `mode: global` / `replicas: 1` so admin endpoints and log collection stay functional. |
 | `letsencrypt` | `--profile letsencrypt` | `certbot` | Gated by `CERTBOT_REPLICAS` (default `0`) |
@@ -395,15 +397,16 @@ Deploy normally:
 docker stack deploy -c docker-compose.resolved.yaml genieai
 ```
 
-With `DEPLOY_OPEA=0`, the OPEA orchestrator services (`textgen`,
-`embedding`, `reranker`, `dataprep-arango-service`,
-`retriever-arango-service`, `chatqna-xeon-backend-server`) start with
-`replicas: 0` (their `replicas` are templated as
-`${DEPLOY_OPEA:-1}`). `translation` cascades to `replicas: 0` via
-`${GPU_MODEL_REPLICAS:-${DEPLOY_OPEA:-1}}`. `guardrail` is hardcoded to
-`replicas: 0` (always disabled — see the root `CLAUDE.md` port table).
-The `chatqna-xeon-ui-server` / `chatqna-xeon-nginx-server` are also at
-`replicas: 0`. The admin endpoints and chat UI still come up — chat
+With `DEPLOY_OPEA=0`, dataprep starts with `replicas: 0` (its `replicas`
+is templated as `${DEPLOY_OPEA:-1}`), and the GPU-tier services follow it
+through `${GPU_MODEL_REPLICAS:-${DEPLOY_OPEA:-1}}`. The legacy-query
+family (`textgen`, `embedding`, `reranker`,
+`retriever-arango-service`, `chatqna-xeon-backend-server`) starts with
+`replicas: 0` when `DEPLOY_LEGACY_QUERY` is at its default `0`
+(#2359 — retired: `translation` cascades via
+`${GPU_MODEL_REPLICAS:-${DEPLOY_LEGACY_QUERY:-0}}`, and `guardrail`,
+`chatqna-xeon-ui-server` / `chatqna-xeon-nginx-server` are hardcoded to
+`replicas: 0`). The admin endpoints and chat UI still come up — chat
 responses will return `abstain` (no retrieval = no relevant docs).
 
 ### Topology H — With observability (any topology A–G)
@@ -575,6 +578,7 @@ env var instead:
 | Compose profile | Swarm env var | Default |
 |---|---|---|
 | `--profile opea` | `DEPLOY_OPEA` | `1` |
+| `--profile legacy-query` | `DEPLOY_LEGACY_QUERY` | `0` (#2359) |
 | `--profile gpu-models` | `GPU_MODEL_REPLICAS` | cascades from `DEPLOY_OPEA` |
 | `--profile observability` | `ENABLE_OBSERVABILITY` | `0` |
 | `--profile letsencrypt` | `CERTBOT_REPLICAS` | `0` |

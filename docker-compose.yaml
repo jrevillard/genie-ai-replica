@@ -6,7 +6,7 @@
 #
 # 1. Single-node (docker compose up):
 #      docker compose up -d                    # Core services only (no OPEA)
-#      docker compose --profile opea --profile gpu-models up -d  # Full stack with OPEA/GPU
+#      docker compose --profile opea --profile gpu-models up -d  # Ingestion + GPU serving
 #      docker compose --profile observability up -d  # Core + Observability stack
 #
 # 2. Docker Swarm (docker stack deploy):
@@ -19,9 +19,19 @@
 #     docker compose up ignores them entirely
 #   - depends_on is for compose up ordering; Swarm ignores it
 #   - restart: is for compose up; Swarm uses deploy.restart_policy
-#   - profiles: [opea] controls OPEA orchestrator services in compose up; Swarm ignores profiles
+#   - profiles: [opea] controls the OPEA ingestion services (dataprep — the one
+#     service BOTH the agentic and the legacy paths share) in compose up; Swarm
+#     ignores profiles and keeps DEPLOY_OPEA as the gate (it also gates the
+#     GPU-tier replica counts, as it always did)
 #   - profiles: [gpu-models] controls GPU-heavy services (vllm, tei, tei_reranker,
 #     vllm-translation-guardrail); compose up with --profile gpu-models starts them
+#   - profiles: [legacy-query] controls the legacy-query services (chatqna x3,
+#     retriever, the embedding/reranker wrappers, textgen, translation, guardrail)
+#     — the BFF legacy relay's stack (issue #2359). The agentic path carries zero
+#     of them, so they are RETIRED from the default deployment: Swarm ignores
+#     profiles and uses DEPLOY_LEGACY_QUERY instead (default: 0 = not deployed).
+#     Rollback path: --profile legacy-query AND DEPLOY_LEGACY_QUERY=1 (compose),
+#     or DEPLOY_LEGACY_QUERY=1 (Swarm).
 #   - Local GPU: --profile opea --profile gpu-models; Remote GPU: --profile opea only
 #   - GPU_MODEL_REPLICAS: set to 0 to skip GPU-heavy containers in Swarm (remote GPU node)
 #   - Orchestrator endpoints use ${VAR:-default} pattern; override from .env for remote GPU
@@ -2382,7 +2392,7 @@ services:
     security_opt:
       - no-new-privileges:true
     logging: *fluent-logging
-    profiles: [opea]
+    profiles: [legacy-query]
     restart: unless-stopped
     build:
       context: .
@@ -2405,7 +2415,7 @@ services:
       retries: 10
       start_period: 120s
     deploy:
-      replicas: ${DEPLOY_OPEA:-1}
+      replicas: ${GPU_MODEL_REPLICAS:-${DEPLOY_LEGACY_QUERY:-0}}
       placement:
         constraints:
           - node.labels.gpu == true
@@ -2479,7 +2489,7 @@ services:
     security_opt:
       - no-new-privileges:true
     logging: *fluent-logging
-    profiles: [opea]
+    profiles: [legacy-query]
     restart: unless-stopped
     image: opea/translation:1.3
     environment:
@@ -2497,7 +2507,7 @@ services:
       retries: 10
       start_period: 120s
     deploy:
-      replicas: ${GPU_MODEL_REPLICAS:-${DEPLOY_OPEA:-1}}
+      replicas: ${GPU_MODEL_REPLICAS:-${DEPLOY_LEGACY_QUERY:-0}}
       placement:
         constraints:
           - node.labels.gpu == true
@@ -2513,7 +2523,7 @@ services:
     security_opt:
       - no-new-privileges:true
     logging: *fluent-logging
-    profiles: [opea]
+    profiles: [legacy-query]
     restart: unless-stopped
     image: opea/guardrails:1.5
     environment:
@@ -2587,7 +2597,7 @@ services:
     security_opt:
       - no-new-privileges:true
     logging: *fluent-logging
-    profiles: [opea]
+    profiles: [legacy-query]
     restart: unless-stopped
     build:
       context: .
@@ -2613,7 +2623,7 @@ services:
       retries: 10
       start_period: 120s
     deploy:
-      replicas: ${DEPLOY_OPEA:-1}
+      replicas: ${GPU_MODEL_REPLICAS:-${DEPLOY_LEGACY_QUERY:-0}}
       placement:
         constraints:
           - node.labels.gpu == true
@@ -2782,7 +2792,7 @@ services:
     security_opt:
       - no-new-privileges:true
     logging: *fluent-logging
-    profiles: [opea]
+    profiles: [legacy-query]
     restart: unless-stopped
     build:
       context: .
@@ -2844,7 +2854,7 @@ services:
       retries: 10
       start_period: 120s
     deploy:
-      replicas: ${DEPLOY_OPEA:-1}
+      replicas: ${GPU_MODEL_REPLICAS:-${DEPLOY_LEGACY_QUERY:-0}}
       placement:
         constraints:
           - node.labels.gpu == true
@@ -2860,6 +2870,8 @@ services:
     security_opt:
       - no-new-privileges:true
     logging: *fluent-logging
+    # The one OPEA service BOTH paths share (ingestion) — it stays on the opea
+    # profile while the legacy-query family moves to its own profile (#2359).
     profiles: [opea]
     depends_on:
       arango-vector-db:
@@ -3125,7 +3137,7 @@ services:
     security_opt:
       - no-new-privileges:true
     logging: *fluent-logging
-    profiles: [opea]
+    profiles: [legacy-query]
     depends_on:
       arango-vector-db:
         condition: service_healthy
@@ -3272,7 +3284,7 @@ services:
       retries: 10
       start_period: 120s
     deploy:
-      replicas: ${DEPLOY_OPEA:-1}
+      replicas: ${DEPLOY_LEGACY_QUERY:-0}
       placement:
         constraints:
           - node.labels.gpu == true
@@ -3288,7 +3300,7 @@ services:
     security_opt:
       - no-new-privileges:true
     logging: *fluent-logging
-    profiles: [opea]
+    profiles: [legacy-query]
     depends_on:
       embedding:
         condition: service_healthy
@@ -3443,7 +3455,7 @@ services:
       retries: 10
       start_period: 120s
     deploy:
-      replicas: ${DEPLOY_OPEA:-1}
+      replicas: ${DEPLOY_LEGACY_QUERY:-0}
       placement:
         constraints:
           - node.labels.gpu == true
@@ -3461,7 +3473,7 @@ services:
     security_opt:
       - no-new-privileges:true
     logging: *fluent-logging
-    profiles: [opea]
+    profiles: [legacy-query]
     restart: "no"
     image: opea/chatqna-ui:1.5
     # Internal OPEA service - no host port needed
@@ -3498,7 +3510,7 @@ services:
     security_opt:
       - no-new-privileges:true
     logging: *fluent-logging
-    profiles: [opea]
+    profiles: [legacy-query]
     restart: "no"
     image: opea/nginx:1.5
     # Internal OPEA service - no host port needed

@@ -739,6 +739,7 @@
       ansible.builtin.set_fact:
         _compose_profiles: >-
           {% if deploy_opea is not defined or deploy_opea != '0' %}--profile opea {% endif %}
+          {% if deploy_legacy_query is defined and deploy_legacy_query != '0' %}--profile legacy-query {% endif %}
           {% if certbot_replicas is defined and certbot_replicas != '0' %}--profile letsencrypt {% endif %}
           {% if enable_observability is defined and enable_observability == '1' %}--profile observability {% endif %}
 

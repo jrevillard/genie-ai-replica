@@ -99,12 +99,22 @@ HUGGING_FACE_HUB_TOKEN=
 # =============================================================================
 # SECTION 3b: DEPLOYMENT OPTIONS
 # =============================================================================
-# Control whether OPEA/AI services are deployed (vllm, tei, embedding, reranker,
-# retriever, dataprep, chatqna, guardrail, translation).
-# DEPLOY_OPEA=1  -> OPEA services deployed (default, requires GPU)
-# DEPLOY_OPEA=0  -> OPEA services skipped (core services only, no GPU needed)
+# DEPLOY_OPEA controls the ingestion tier and the GPU-tier replica counts
+# (dataprep; vllm, tei, tei_reranker, vllm-translation-guardrail and the ROCm
+# pooling pair).
+# DEPLOY_OPEA=1  -> ingestion + GPU serving deployed (default, requires GPU)
+# DEPLOY_OPEA=0  -> skipped (core services only, no GPU needed)
 #
 # DEPLOY_OPEA=1
+
+# DEPLOY_LEGACY_QUERY controls the legacy-query services (chatqna x3, retriever,
+# the embedding/reranker wrappers, textgen, translation, guardrail) — the stack
+# the BFF legacy relay (AGENT_ENABLED=0) answers through. The agentic path does
+# not use them, so they are RETIRED from the default deployment (issue #2359).
+# DEPLOY_LEGACY_QUERY=0 -> legacy-query services skipped (default)
+# DEPLOY_LEGACY_QUERY=1 -> deployed (compose also needs --profile legacy-query)
+#
+# DEPLOY_LEGACY_QUERY=0
 
 # =============================================================================
 # SECTION 4: AI/ML MODEL CONFIGURATION

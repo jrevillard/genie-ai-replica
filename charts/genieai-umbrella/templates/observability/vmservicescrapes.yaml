@@ -134,6 +134,23 @@ operator cannot see. */ -}}
 apiVersion: operator.victoriametrics.com/v1beta1
 kind: VMServiceScrape
 metadata:
+  name: dataprep
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "metrics") | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      genieai.io/component: dataprep
+  endpoints:
+    - port: http
+      interval: 30s
+{{- end }}
+{{ if $legacyQuery.enabled }}
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMServiceScrape
+metadata:
   name: chatqna
   namespace: {{ .Values.namespace }}
   labels:
@@ -157,21 +174,6 @@ spec:
   selector:
     matchLabels:
       genieai.io/component: retriever
-  endpoints:
-    - port: http
-      interval: 30s
----
-apiVersion: operator.victoriametrics.com/v1beta1
-kind: VMServiceScrape
-metadata:
-  name: dataprep
-  namespace: {{ .Values.namespace }}
-  labels:
-    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "metrics") | nindent 4 }}
-spec:
-  selector:
-    matchLabels:
-      genieai.io/component: dataprep
   endpoints:
     - port: http
       interval: 30s

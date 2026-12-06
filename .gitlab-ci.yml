@@ -5775,9 +5775,19 @@ chart:lint:
       docs = [d for d in yaml.safe_load_all(open('/tmp/rendered-legacy-query-off.yaml')) if d]
       names = {d.get('metadata', {}).get('name', '') for d in docs}
       leaked = [n for n in sorted(names) for part in LEGACY if n.endswith('umbrella-' + part)]
-      # umbrella-prefixed only: the in-cluster MODEL Deployments are bare
-      # names (tei-reranker, vllm-translation) whose suffixes would collide
-      # with the family scan on a future in-cluster variant of this render.
+      # umbrella-prefixed only for Deployments: the in-cluster MODEL
+      # Deployments are bare names (tei-reranker, vllm-translation) whose
+      # suffixes would collide with the family scan. The family's
+      # Services and VMServiceScrapes are BARE-named though — scan those
+      # kinds for the exact names, or a dead scrape (a family scrape
+      # that outlived its Deployment) reaches the default posture
+      # invisible.
+      for d in docs:
+          if d.get('kind') not in ('Service', 'VMServiceScrape'):
+              continue
+          n = d.get('metadata', {}).get('name', '')
+          if n in LEGACY:
+              leaked.append(n)
       if leaked:
           sys.exit(f'legacy-query family rendered with the tier off: {leaked}')
       deployments = {d['metadata']['name'] for d in docs if d.get('kind') == 'Deployment'}

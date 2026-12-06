@@ -39,12 +39,6 @@ from conftest import (
 from fastapi.testclient import TestClient
 
 
-@pytest.fixture(autouse=True)
-def _runs_ingress_bypass(service_auth_bypass):
-    """#2369 wires the real service-token ingress on POST /v1/runs; this
-    file exercises the run machinery, not the door — the override stands
-    in for a presented service bearer (the door's own behaviors live in
-    test_app_runs_service_auth.py)."""
 
 
 import app as app_module
@@ -66,10 +60,17 @@ BODY = {"question": "How are complaints handled?", "deadline_ms": 5000, "context
 # The app under test assembles over the SHIPPED tool catalog (a repository
 # peer, resolved by the conftest's layout discovery): a component-only
 # checkout has no catalog, and the whole file skips (#2309).
-pytestmark = pytest.mark.skipif(
-    peer_missing(SHIPPED_CATALOG),
-    reason="the shipped tool catalog is absent from this checkout (component-only layout)",
-)
+pytestmark = [
+    # #2369 wires the real service-token ingress on POST /v1/runs; this
+    # file exercises the run machinery, not the door — the override stands
+    # in for a presented service bearer (the door's own behaviors live in
+    # test_app_runs_service_auth.py).
+    pytest.mark.usefixtures("service_auth_bypass"),
+    pytest.mark.skipif(
+        peer_missing(SHIPPED_CATALOG),
+        reason="the shipped tool catalog is absent from this checkout (component-only layout)",
+    ),
+]
 
 
 def _runtime(model, tmp_path, lane=None, memory_store=None, legacy_graph_name=""):

@@ -15,8 +15,6 @@ service bearer is refused with a clean client-facing 401. Never a hang,
 never a silent failure.
 """
 
-import time
-
 from fastapi.testclient import TestClient
 
 import app as app_module
@@ -31,18 +29,6 @@ BODY = {
 }
 
 AUTH_PASS_CODES = {"budget_configuration_missing", "run_surface_unconfigured"}
-
-
-def _claims(harness, **overrides) -> dict:
-    now = int(time.time())
-    claims = {
-        "iss": harness.public_issuer(),
-        "azp": harness.client_id(),
-        "exp": now + 60,
-        "iat": now,
-    }
-    claims.update(overrides)
-    return claims
 
 
 def _minted_continuation() -> str:
@@ -85,7 +71,7 @@ def test_a_tokenless_call_is_refused_401_before_body_validation(service_auth):
 
 
 def test_a_foreign_client_token_is_refused_401(service_auth):
-    token = service_auth.mint(_claims(service_auth, azp="not-the-bff-client"))
+    token = service_auth.mint(service_auth.claims(azp="not-the-bff-client"))
     with TestClient(app_module.app) as client:
         response = client.post("/v1/runs", json=BODY, headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 401
@@ -101,7 +87,7 @@ def test_an_idp_outage_answers_503_not_401(service_auth, monkeypatch):
         raise ConnectionError("keycloak unreachable")
 
     monkeypatch.setattr(auth_module, "_fetch_jwks_http", _broken_fetch)
-    token = service_auth.mint(_claims(service_auth))
+    token = service_auth.mint(service_auth.claims())
     with TestClient(app_module.app) as client:
         response = client.post("/v1/runs", json=BODY, headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 503
@@ -112,7 +98,7 @@ def test_a_valid_service_token_reaches_the_run_surface(service_auth):
     """Auth passed: the request crosses the gate and meets the fail-closed
     assembly (503 naming the unconfigured budget) — the auth layer added
     no new refusal beyond the identity check."""
-    token = service_auth.mint(_claims(service_auth))
+    token = service_auth.mint(service_auth.claims())
     with TestClient(app_module.app) as client:
         response = client.post("/v1/runs", json=BODY, headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 503
@@ -123,7 +109,7 @@ def test_a_pre_deploy_continuation_resumes_over_the_authenticated_leg(service_au
     """Acceptance (b), the authenticated half: a continuation minted by the
     pre-change code (format untouched) crosses the gate on a resume — the
     ingress treats a resume like any run."""
-    token = service_auth.mint(_claims(service_auth))
+    token = service_auth.mint(service_auth.claims())
     with TestClient(app_module.app) as client:
         response = client.post(
             "/v1/runs", json=_resume_body(_minted_continuation()), headers={"Authorization": f"Bearer {token}"}
@@ -143,6 +129,33 @@ def test_the_same_continuation_without_a_token_is_refused_cleanly(service_auth):
     body = response.json()
     assert body["error"] == "unauthorized"
     assert body["message"]
+
+
+def test_a_run_subroute_is_private_by_default(service_auth):
+    """The door matches the run surface PREFIX: a future run subroute
+    (/v1/runs/{id} status, cancel) cannot silently open because someone
+    added a route and forgot the middleware — agent runs are PRIVATE
+    (ADR agentic-015), fail-closed by default."""
+    with TestClient(app_module.app) as client:
+        response = client.post("/v1/runs/some-future-subroute", json=BODY)
+    assert response.status_code == 401
+    assert response.json()["error"] == "unauthorized"
+
+
+def test_the_401_message_does_not_enumerate_the_deployment(service_auth):
+    """A foreign-issuer refusal names the fact, not the deployment's
+    issuer list — the caller is unauthenticated and gains nothing from
+    reading the internal hostnames back."""
+    token = service_auth.mint(service_auth.claims(iss="https://evil.example/realms/genie"))
+    with TestClient(app_module.app) as client:
+        response = client.post("/v1/runs", json=BODY, headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 401
+    message = response.json()["message"]
+    # The caller's own (forged) issuer claim may be echoed; the
+    # DEPLOYMENT's hosts must not be.
+    assert "kc-public.test" not in message
+    assert "kc-internal.test" not in message
+    assert "expected one of" not in message
 
 
 def test_health_and_ready_stay_open(service_auth):

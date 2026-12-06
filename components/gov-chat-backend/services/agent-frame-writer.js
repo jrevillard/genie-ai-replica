@@ -4,7 +4,7 @@ const axios = require('axios');
 const { trace } = require('@opentelemetry/api');
 const { logger, spanAttrs } = require('../shared-lib');
 const { agentRunUrl } = require('./agent-routing');
-const { getServiceToken } = require('./agent-service-token');
+const { serviceAuthHeaders } = require('./agent-service-token');
 const { parseAgentSeamLine } = require('./agent-seam-parser');
 const {
   resolveUpstreamTimeoutMs,
@@ -363,10 +363,6 @@ async function proxyAgentRun({
   // the wait and every refusal drain check (the close handler has already
   // run and persisted the honest cancelled outcome).
   const clientGone = () => res.writableEnded || res.destroyed;
-  // The #2369 service identity: mint ONCE per run (cached in the minter;
-  // a mint failure propagates — the run fails naming the real cause,
-  // never silently unauthenticated).
-  const agentServiceToken = await getServiceToken();
   let response;
   try {
     response = await axios.post(agentRunUrl(), runBody, {
@@ -376,9 +372,9 @@ async function proxyAgentRun({
         // client_credentials bearer (the dedicated backend-agent-client) —
         // the run's INGRESS authentication. The USER's bearer stays in the
         // run body (tool-adapter egress); the two are different tokens on
-        // purpose. Unconfigured minter → no header, and the agent service
-        // refuses the run with its own 401 (fail-closed downstream).
-        ...(agentServiceToken ? { Authorization: `Bearer ${agentServiceToken}` } : {})
+        // purpose. The policy (mint once, unconfigured → no header,
+        // fail-closed downstream) lives in ONE home beside the minter.
+        ...(await serviceAuthHeaders())
       },
       responseType: 'stream',
       timeout: effectiveTimeoutMs,

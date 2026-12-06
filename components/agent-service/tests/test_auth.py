@@ -21,18 +21,6 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 import auth
 
 
-def _claims(harness, **overrides) -> dict:
-    now = int(time.time())
-    claims = {
-        "iss": harness.public_issuer(),
-        "azp": harness.client_id(),
-        "exp": now + 60,
-        "iat": now,
-    }
-    claims.update(overrides)
-    return claims
-
-
 def _rogue_mint(pem: str, claims: dict) -> str:
     return jwt.encode(claims, pem, algorithm="RS256", headers={"kid": "test-key"})
 
@@ -42,7 +30,7 @@ def _validate(token: str) -> dict:
 
 
 def test_valid_service_token_decodes_and_carries_the_client(service_auth):
-    payload = _validate(service_auth.mint(_claims(service_auth)))
+    payload = _validate(service_auth.mint(service_auth.claims()))
     assert payload["azp"] == service_auth.client_id()
 
 
@@ -52,27 +40,27 @@ def test_missing_token_is_refused(service_auth):
 
 
 def test_expired_token_is_refused(service_auth):
-    expired = _claims(service_auth, exp=int(time.time()) - 10)
+    expired = service_auth.claims(exp=int(time.time()) - 10)
     with pytest.raises(auth.ServiceUnauthorized):
         _validate(service_auth.mint(expired))
 
 
 def test_foreign_client_is_refused(service_auth):
-    foreign = _claims(service_auth, azp="not-the-bff-client")
+    foreign = service_auth.claims(azp="not-the-bff-client")
     with pytest.raises(auth.ServiceUnauthorized) as refused:
         _validate(service_auth.mint(foreign))
     assert "azp" in str(refused.value)
 
 
 def test_token_without_azp_is_refused(service_auth):
-    claims = _claims(service_auth)
+    claims = service_auth.claims()
     del claims["azp"]
     with pytest.raises(auth.ServiceUnauthorized):
         _validate(service_auth.mint(claims))
 
 
 def test_foreign_issuer_is_refused(service_auth):
-    foreign = _claims(service_auth, iss="https://evil.example/realms/genie")
+    foreign = service_auth.claims(iss="https://evil.example/realms/genie")
     with pytest.raises(auth.ServiceUnauthorized):
         _validate(service_auth.mint(foreign))
 
@@ -82,10 +70,10 @@ def test_public_url_widens_the_issuer_set(service_auth, monkeypatch):
     host while carrying the PUBLIC alias beside it — the issuer set accepts
     both hosts of the SAME deployment and nothing else."""
     monkeypatch.setenv("KEYCLOAK_PUBLIC_URL", "https://genie.example/auth")
-    public = _claims(service_auth, iss="https://genie.example/auth/realms/genie")
+    public = service_auth.claims(iss="https://genie.example/auth/realms/genie")
     payload = _validate(service_auth.mint(public))
     assert payload["azp"] == service_auth.client_id()
-    foreign = _claims(service_auth, iss="https://other.example/auth/realms/genie")
+    foreign = service_auth.claims(iss="https://other.example/auth/realms/genie")
     with pytest.raises(auth.ServiceUnauthorized):
         _validate(service_auth.mint(foreign))
 
@@ -94,7 +82,7 @@ def test_internal_issuer_is_accepted(service_auth):
     """#1636: the mint host stamps iss — a token minted through the
     deployment's internal host carries the internal issuer and must be
     accepted beside the public one."""
-    internal = _claims(service_auth, iss=service_auth.internal_issuer())
+    internal = service_auth.claims(iss=service_auth.internal_issuer())
     payload = _validate(service_auth.mint(internal))
     assert payload["azp"] == service_auth.client_id()
 
@@ -107,12 +95,12 @@ def test_signature_from_a_key_outside_the_jwks_is_refused(service_auth):
         serialization.NoEncryption(),
     )
     with pytest.raises(auth.ServiceUnauthorized):
-        _validate(_rogue_mint(rogue_pem, _claims(service_auth)))
+        _validate(_rogue_mint(rogue_pem, service_auth.claims()))
 
 
 def test_unknown_kid_is_refused(service_auth):
     with pytest.raises(auth.ServiceUnauthorized):
-        _validate(service_auth.mint(_claims(service_auth), kid="no-such-key"))
+        _validate(service_auth.mint(service_auth.claims(), kid="no-such-key"))
 
 
 def test_malformed_token_is_refused(service_auth):
@@ -129,7 +117,7 @@ def test_jwks_unreachable_with_empty_cache_is_an_idp_outage(service_auth, monkey
 
     monkeypatch.setattr(auth, "_fetch_jwks_http", _broken_fetch)
     with pytest.raises(auth.IdentityProviderUnavailable):
-        _validate(service_auth.mint(_claims(service_auth)))
+        _validate(service_auth.mint(service_auth.claims()))
 
 
 def test_an_empty_jwks_document_engages_the_cache(service_auth, monkeypatch):
@@ -145,7 +133,7 @@ def test_an_empty_jwks_document_engages_the_cache(service_auth, monkeypatch):
 
     monkeypatch.setattr(auth, "_fetch_jwks_http", _counting_fetch)
     with pytest.raises(auth.ServiceUnauthorized):  # no key matches the kid
-        _validate(service_auth.mint(_claims(service_auth)))
+        _validate(service_auth.mint(service_auth.claims()))
     assert len(calls) == 1
 
     async def _broken_fetch():
@@ -153,14 +141,14 @@ def test_an_empty_jwks_document_engages_the_cache(service_auth, monkeypatch):
 
     monkeypatch.setattr(auth, "_fetch_jwks_http", _broken_fetch)
     with pytest.raises(auth.ServiceUnauthorized):  # served FROM CACHE (the outage branch never ran)
-        _validate(service_auth.mint(_claims(service_auth)))
+        _validate(service_auth.mint(service_auth.claims()))
     assert len(calls) == 1
 
 
 def test_jwks_unreachable_with_warm_cache_still_validates(service_auth, monkeypatch):
     """Keycloak down AFTER a successful fetch: the cached keys keep serving —
     a rotation-less outage must not take the seam down with the IdP."""
-    token = service_auth.mint(_claims(service_auth))
+    token = service_auth.mint(service_auth.claims())
     _validate(token)  # warms the cache
 
     async def _broken_fetch():
@@ -173,7 +161,7 @@ def test_jwks_unreachable_with_warm_cache_still_validates(service_auth, monkeypa
 
 def test_dependency_reads_the_bearer_header(service_auth):
     class _Request:
-        headers = {"Authorization": f"Bearer {service_auth.mint(_claims(service_auth))}"}
+        headers = {"Authorization": f"Bearer {service_auth.mint(service_auth.claims())}"}
 
     asyncio.run(auth.require_service_token(_Request()))
 

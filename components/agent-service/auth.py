@@ -208,7 +208,10 @@ async def validate_service_token(token: str) -> dict[str, Any]:
     issuers = _expected_issuers()
     if payload.get("iss") not in issuers:
         raise ServiceUnauthorized(
-            f"bearer issuer {payload.get('iss')!r} is not this deployment's realm (expected one of {issuers})"
+            # The refusal names the fact, never the deployment's issuer
+            # list: the caller is unauthenticated and gains nothing from
+            # reading the internal hostnames back.
+            f"bearer issuer {payload.get('iss')!r} is not this deployment's realm"
         )
     if payload.get("azp") != expected_client_id():
         raise ServiceUnauthorized(

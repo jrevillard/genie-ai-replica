@@ -641,7 +641,16 @@ class RunsIngressAuth:
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] == "http" and scope.get("method") == "POST" and scope.get("path") == "/v1/runs":
+        path = scope.get("path") or ""
+        # The PREFIX, not the exact string: a future run subroute
+        # (/v1/runs/{id} status, cancel) must be private BY DEFAULT — a
+        # new route that forgets the door is refused, never open (ADR
+        # agentic-015: agent runs are PRIVATE).
+        if (
+            scope["type"] == "http"
+            and scope.get("method") == "POST"
+            and (path == "/v1/runs" or path.startswith("/v1/runs/"))
+        ):
             try:
                 await require_service_token(fastapi.Request(scope))
             except ServiceUnauthorized as exc:

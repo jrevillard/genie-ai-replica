@@ -13,12 +13,7 @@ from conftest import REQUIRED_KNOBS, ScriptedLoopModel, adapters_stub
 from fastapi.testclient import TestClient
 
 
-@pytest.fixture(autouse=True)
-def _runs_ingress_bypass(service_auth_bypass):
-    """#2369 wires the real service-token ingress on POST /v1/runs; this
-    file exercises the run machinery, not the door — the override stands
-    in for a presented service bearer (the door's own behaviors live in
-    test_app_runs_service_auth.py)."""
+pytestmark = pytest.mark.usefixtures("service_auth_bypass")
 
 
 import app as app_module

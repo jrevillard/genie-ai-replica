@@ -141,9 +141,24 @@ function _resetForTesting() {
   _warnedUnconfigured = false;
 }
 
+/**
+ * The Authorization headers for one agent-leg call: mint ONCE per run
+ * (cached in the minter; a mint failure propagates — the run fails
+ * naming the real cause, never silently unauthenticated). The ONE home
+ * of the #2369 ingress-header policy, beside the minter both POST call
+ * sites share: unconfigured → {} (no header; the agent service refuses
+ * the run with its own 401, fail-closed downstream), configured →
+ * { Authorization: 'Bearer <service token>' }.
+ * @returns {Promise<Object>} headers to spread into the axios call.
+ */
+async function serviceAuthHeaders() {
+  const serviceToken = await getServiceToken();
+  return serviceToken ? { Authorization: `Bearer ${serviceToken}` } : {};
+}
+
 module.exports = {
   getServiceToken,
+  serviceAuthHeaders,
   isConfigured: () => Boolean(CLIENT_SECRET()),
-  tokenEndpoint: () => tokenEndpointCandidates()[0],
   _resetForTesting
 };

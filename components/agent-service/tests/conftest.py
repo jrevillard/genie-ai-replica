@@ -1023,6 +1023,20 @@ class ServiceAuthHarness:
     def mint(self, claims: dict, *, kid: str = "test-key") -> str:
         return self._mint(claims, kid=kid)
 
+    def claims(self, **overrides) -> dict:
+        """The default valid-claims shape (public issuer, the dedicated
+        client, fresh exp) — ONE home for both auth test files."""
+        import time
+
+        claims = {
+            "iss": self.public_issuer(),
+            "azp": self.client_id(),
+            "exp": int(time.time()) + 60,
+            "iat": int(time.time()),
+        }
+        claims.update(overrides)
+        return claims
+
 
 @pytest.fixture
 def service_auth(monkeypatch, service_keypair):

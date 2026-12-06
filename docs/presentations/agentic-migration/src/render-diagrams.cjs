@@ -48,8 +48,8 @@ async function main() {
       flowchart: { htmlLabels:false, nodeSpacing:35, rankSpacing:45, curve:"basis", padding:13, subGraphTitleMargin:{top:6,bottom:18} }
     }));
     for (const [id, {idleEdges = []}] of Object.entries(specs)) {
-  const description = descriptions[`diagram.${id}.description`];
-  if (!description) throw new Error(`i18n/en.json is missing diagram.${id}.description`);
+    const description = descriptions[`diagram.${id}.description`];
+    if (!description) throw new Error(`i18n/en.json is missing diagram.${id}.description`);
       const source = readFileSync(join(__dirname, "diagrams", id + ".mmd"), "utf8");
       const result = await page.evaluate(async ({id,source,description,idleEdges}) => {
         const {svg} = await mermaid.render("genie-diagram-" + id, source);

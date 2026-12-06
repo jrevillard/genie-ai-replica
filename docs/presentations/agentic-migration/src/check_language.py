@@ -57,7 +57,7 @@ def main():
     codes = argv[1:]
     if not codes:
         print('usage: python3 src/check_language.py <code> [<code> ...]')
-        return 0
+        return 2
     failed = False
     for code in codes:
         if not (SLIDES / f'{code}.txt').exists():

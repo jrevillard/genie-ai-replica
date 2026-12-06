@@ -325,7 +325,7 @@ def runtime_keys():
     build's own render path never touches — the completeness gate covers
     them here, at the build, or the first blocked-speaker-view alert says
     undefined instead of the message."""
-    return sorted(set(findall(r'slots(?:\[[a-z]+\])?\["([a-zA-Z0-9._]+)"\]', (WORK / "deck.js").read_text(encoding="utf-8"))))
+    return sorted(set(findall(r'slots(?:\[[a-z]+\])?\["([a-zA-Z0-9._-]+)"\]', (WORK / "deck.js").read_text(encoding="utf-8"))))
 
 
 def T(key):
@@ -450,9 +450,6 @@ def blocks(prefix, items, css="blocks", guided=False, marks=()):
     )
 
 
-
-
-
 def cover(prefix, slide):
     return (
         f'<img class="itu" src="{asset("epfl-itu.webp")}" alt="{e(T("chrome.itu.alt"))}" data-i18n-alt="chrome.itu.alt">'
@@ -462,8 +459,6 @@ def cover(prefix, slide):
         f'<p class="cover-intro"{A(f"{prefix}.items.0.f1")}>{e(t(f"{prefix}.items.0.f1", slide.items[0][1]))}</p>'
         "</div>"
     )
-
-
 
 
 def diagram_figure(n):
@@ -483,8 +478,13 @@ def diagram_figure(n):
     # substitution to own — a stale SVG missing either is a build error,
     # not a silent no-op. (For English the text already equals what the
     # renderer baked from the same slot; equality is not a defect.)
-    for pattern in (r'aria-label="[^"]*"', r"<desc>[^<]*</desc>"):
-        assert len(findall(pattern, svg)) == 1, key
+    label_count = len(findall(r'aria-label="[^"]*"', svg))
+    desc_count = len(findall(r"<desc>[^<]*</desc>", svg))
+    if (label_count, desc_count) != (1, 1):
+        raise SystemExit(
+            f"{key}: mermaid-svg/{n:02}.svg must carry exactly one aria-label and one <desc>, "
+            f"found {label_count}/{desc_count}"
+        )
     described = sub(r"<desc>[^<]*</desc>", f"<desc>{text}</desc>", svg, count=1)
     labelled = sub(
         r'aria-label="[^"]*"', f'aria-label="{text}" data-i18n-aria="{key}"', described, count=1
@@ -505,9 +505,6 @@ def documented_diagram(prefix, slide, n):
         f'<div class="scene mermaid-stage mermaid-{spec["layout"]}" data-scene>'
         f"{diagram_figure(n)}{explanation}{stages(len(slide.items))}</div>"
     )
-
-
-
 
 
 def chapter_opening(prefix, slide):
@@ -542,11 +539,6 @@ def chapter_opening(prefix, slide):
         ),
         f"chapter.{number}.notes",
     )
-
-
-
-
-
 
 
 MENU = (

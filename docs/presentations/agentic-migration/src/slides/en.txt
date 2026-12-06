@@ -16,7 +16,7 @@ The shared ground|Both serve the same ingested corpus, run behind the same Keycl
 
 @split|What the governed run adds.|+light
 ? THE DELTAS THAT PAY FOR THE MIGRATION
-A verdict, not a vibe|Every run ends in a governed tri-state verdict — grounded, partial, insufficient — produced by the recorded policy, never by a synthetic confidence score.
+A verdict, not a vibe|Every run ends in a governed tri-state verdict — grounded, ungrounded, unverified — produced by the recorded policy, never by a synthetic confidence score.
 A fence, not a filter|Retrieval stays inside the authorized graphs and repositories of the caller; a permission case the campaign ran showed the agent fencing what the legacy path disclosed.
 Tools that declare themselves|The tool catalog is deployment data: every call is measured, idempotency-keyed and budget-counted, and a consequential action can pause for a human decision.
 = The deltas are governance facts, measured in the campaign — not promises on a slide.
@@ -91,7 +91,7 @@ Resume|The backend resumes service-to-service, forwarding the stored continuatio
 ? THE RUNTIME PORT · AGENT_RUNTIME_ID
 custom-minimal-loop|The reference loop and the deployment default: model call, dispatcher, drafted text. Every campaign leg and the acceptance run served on it.
 pydantic-ai|The typed harness behind the same port, shipped as the runtime-pydantic-ai image — the base build plus its own dependency (+18 MB). The S7 spike’s second-runtime candidate.
-deep-agents|Adapted to the seam, its packages in the test tree. The spike recorded four reservations — state and checkpointer among them — and does not recommend it for production.
+deep-agents|Adapted to the seam, shipped in its own variant image — the base build plus its declared dependency. The spike recorded four reservations — state and checkpointer among them — and does not recommend it for production.
 = One wire contract: a runtime that cannot serve the seam refuses, whatever its brand.
 ! The runtime port is ADR agentic-004’s design: the core owns the loop’s governance, the runtime drives the model call. The S7 spike proved the port swappable on the real endpoint — three runtimes, the same wire parity suite. The selection among them is not taste: the default is what the evidence ran on; pydantic-ai is the candidate with a shipped image and a lock file; deep-agents carries design reservations (its state model contradicts the persistence posture the programme chose) that its skills and subagents do not offset today. The harness chapter of the deck is three slides because the decision it records is small: the default, one alternative, one not-recommended.
 ~ completion|adr004
@@ -102,7 +102,7 @@ An unknown name refuses|A typo never serves the default: the orchestrator’s as
 A missing dependency refuses|A runtime whose packages the image does not carry refuses too, naming the package — the base image asked for pydantic-ai answers with a refusal naming pydantic_ai, never a half-served run.
 The refusal lands on the first run|The orchestrator builds lazily: /health and /ready never need it, so the service starts and the first run request gets the refusal — before the run executes.
 = Serving the alternative runtime is a deliberate act: build the variant image, set the id.
-! The fail-closed selection is the same posture the retrieval knobs have: the record defines what is served, and everything else refuses loudly. Serving pydantic-ai is a two-step act — build the variant target of the agent service’s Dockerfile, set AGENT_RUNTIME_ID=pydantic-ai — and CI publishes the base image only, so no lane accidentally ships a harness the deployment did not choose. The deep-agents tree stays in the test requirements for the same reason: present for tests, absent from serving images until its reservations are answered.
+! The fail-closed selection is the same posture the retrieval knobs have: the record defines what is served, and everything else refuses loudly. Serving pydantic-ai is a two-step act — build the variant target of the agent service’s Dockerfile, set AGENT_RUNTIME_ID=pydantic-ai — and CI publishes the base image only, so no lane accidentally ships a harness the deployment did not choose. Deep-agents’s package is absent from the base image by the same base-weight ruling: it ships in the variant image, and serving it is as deliberate an act as serving pydantic-ai — the fail-closed selection treats both identically.
 ~ adr004|completion
 
 @rail|Choosing between them.
@@ -111,7 +111,7 @@ When to stay default|The measured path: the campaign, the acceptance run and eve
 When to move to pydantic-ai|A measured need for its typing and tool ecosystem: the image is one build target away, the wire contract is gated by a dedicated test suite, the spike measured +18 MB.
 When to reconsider deep-agents|Only if its Layer 2 — skills and subagents — becomes a requirement the port cannot express; its state and checkpointer model reopens the persistence record (ADR agentic-011’s context) — carry that cost knowingly.
 = The harness is a deployment choice with an evidence cost — pick with the ledger, not the brochure.
-! The comparison is honest about what was measured: the latency/cost numbers in chapter 1 are custom-minimal-loop numbers. pydantic-ai’s wire parity is proven in CI (the same event stream, message shapes and budget behavior), but its venue row is thinner. deep-agents is in the tree because the spike ran it, not because it is recommended: the four reservations are recorded in the spike report the completion plan cites. A deployment that cannot state its reason to leave the default has no reason to leave the default.
+! The comparison is honest about what was measured: the latency/cost numbers in chapter 1 are custom-minimal-loop numbers. pydantic-ai’s wire parity is proven in CI (the same event stream, message shapes and budget behavior), but its venue row is thinner. deep-agents’s variant image exists because the spike ran it, not because it is recommended: the four reservations are recorded in the spike report the completion plan cites. A deployment that cannot state its reason to leave the default has no reason to leave the default.
 ~ completion|adr004
 
 # The configuration|26:00–32:00

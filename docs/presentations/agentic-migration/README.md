@@ -21,7 +21,7 @@ translation is a `slides/<lang>.txt` + `i18n/<lang>.json` pair away).
    OPEA comps; the governance machinery; the wire frames; the pause
    round-trip.
 3. **The three harnesses** — `custom-minimal-loop` (default), `pydantic-ai`
-   (variant image), `deep-agents` (test tree); fail-closed selection; the
+   (variant image), `deep-agents` (variant image); fail-closed selection; the
    comparison ledger from the S7 spike.
 4. **The configuration** — the agent knobs; the RAG→agentic knob parity
    (issue #2360; the site's

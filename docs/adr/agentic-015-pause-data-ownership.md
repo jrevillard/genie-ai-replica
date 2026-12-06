@@ -1,7 +1,9 @@
 # ADR agentic-015: The pause-data ownership — one client-facing identity owned by the BFF, the core run private
 
-- **Status**: Proposed (2026-12-06 — the direction is the operator's delegation of the same
-  day; the operator accepts this record)
+- **Status**: Accepted (2026-12-06 — the operator accepted this record as it stands,
+  relayed by the orchestrator. The service identity on `POST /v1/runs` that Decision 2
+  creates is the enforcement follow-up **#2369**, not yet implemented: Accepted is not
+  enforced)
 - **Date**: 2026-12-06
 - **Decision owners**: GENIE.AI engineering (the operator's delegation of 2026-12-06, raised
   live during the agentic walkthrough; this record states it and reads the shipped trust path

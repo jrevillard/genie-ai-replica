@@ -27,7 +27,6 @@ registry refuses the runtime on an image that does not carry it, naming the
 package (see ``agent/runtimes/__init__.py``).
 """
 
-import asyncio
 import json
 from typing import Any
 
@@ -52,7 +51,7 @@ from capabilities.model import ModelTurn, ToolCallRequest
 from ..dispatcher import dispatch_measured
 from ..loop import AgentLoop
 from ..registry import ApprovalRequired, UnregisteredToolError
-from ..runtime import OUTCOME_ERROR, RunInputs
+from ..runtime import OUTCOME_ERROR, RunInputs, run_build_off_loop
 
 
 class _ModelProtocolAnomaly(ValueError):
@@ -262,7 +261,7 @@ class PydanticAiLoop(AgentLoop):
         # loop it parks the run task past every cancellation request. In
         # a thread, the await is cancellable — a disconnect ends the run
         # at once and the abandoned thread's agent object is discarded.
-        agent = await asyncio.to_thread(
+        agent = await run_build_off_loop(
             Agent,
             _CoreBoundedModel(inputs),
             instructions=instructions,

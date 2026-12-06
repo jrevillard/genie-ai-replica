@@ -64,7 +64,7 @@ from pydantic import ConfigDict, PrivateAttr, create_model
 from agent.dispatcher import dispatch_measured
 from agent.loop import AgentLoop
 from agent.registry import ApprovalRequired, UnregisteredToolError
-from agent.runtime import OUTCOME_ERROR, RunInputs
+from agent.runtime import OUTCOME_ERROR, RunInputs, run_build_off_loop
 from capabilities.model import ModelTurn, ToolCallRequest
 
 
@@ -310,7 +310,7 @@ class DeepAgentsLoop(AgentLoop):
         # single-replica service. In a thread, the run task's await is
         # cancellable: a disconnect ends the run at once and the
         # abandoned thread's result is discarded.
-        agent = await asyncio.to_thread(
+        agent = await run_build_off_loop(
             create_deep_agent,
             model=model,
             tools=wrapped,

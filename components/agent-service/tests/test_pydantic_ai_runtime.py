@@ -14,7 +14,7 @@ import dataclasses
 import time
 
 import pytest
-from conftest import ScriptedLoopModel, run_budget
+from conftest import ScriptedLoopModel, run_budget, wait_for_record
 
 from agent.budget import RunBudgetMonitor
 from agent.cancellation import CancellationToken
@@ -278,8 +278,7 @@ def test_a_cancellation_during_the_agent_build_ends_the_run_promptly(monkeypatch
     async def scenario():
         loop = asyncio.get_running_loop()
         run_task = asyncio.ensure_future(PydanticAiLoop().run(inputs))
-        while "build_started" not in recorder:
-            await asyncio.sleep(0.01)
+        await wait_for_record(recorder, "build_started")
         cancel_at = loop.time()
         run_task.cancel()
         with pytest.raises(asyncio.CancelledError):

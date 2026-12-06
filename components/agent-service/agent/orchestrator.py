@@ -87,6 +87,7 @@ from .runtime import (
     RuntimeDriver,
     apply_turn_bounds,
     build_run_inputs,
+    run_build_off_loop,
 )
 from .sources import ToolSourceContext
 from .stream_sink import answer_stream_sink
@@ -828,7 +829,11 @@ class RequestOrchestrator:
             # drivers pull langchain/langgraph/pydantic-ai), and an import
             # is a synchronous stretch like any other — on the loop it
             # parks the run task past cancellation inside the held slot.
-            runtime = await asyncio.to_thread(self._runtime_factory)
+            # The factory runs in the DEDICATED build pool and must not
+            # touch loop-bound objects (it is plain import + constructor
+            # work); the same contract binds every build the drivers
+            # push through run_build_off_loop.
+            runtime = await run_build_off_loop(self._runtime_factory)
             if not isinstance(runtime, RuntimeDriver):
                 raise TypeError(
                     f"the runtime factory returned {type(runtime).__name__}, "

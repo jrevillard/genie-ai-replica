@@ -937,3 +937,17 @@ def scheduler_server():
     finally:
         proc.terminate()
         proc.wait(timeout=10)
+
+
+async def wait_for_record(recorder, key, timeout=5.0):
+    """A test's poll for a recorded event is BOUNDED: a key that never
+    lands fails at the deadline with the recorder's actual content — an
+    unbounded poll hangs the suite on the very defect it was written to
+    catch. The 5 s ceiling towers over the helpers' real settle times
+    (tens of milliseconds) while staying far under a CI hang."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while key not in recorder:
+        if loop.time() > deadline:
+            pytest.fail(f"the recorded key {key!r} never landed within {timeout}s (recorder: {sorted(recorder)})")
+        await asyncio.sleep(0.01)

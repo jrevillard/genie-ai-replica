@@ -34,6 +34,7 @@ from conftest import (
     multihop_turns,
     orchestrator_config,
     peer_missing,
+    wait_for_record,
 )
 from fastapi.testclient import TestClient
 
@@ -825,8 +826,7 @@ def test_a_disconnected_streaming_response_abandons_the_thread_backed_run_prompt
             sent.append(message)
 
         app_task = asyncio.ensure_future(response(scope, receive, send))
-        while "thread_started" not in recorder:
-            await asyncio.sleep(0.01)
+        await wait_for_record(recorder, "thread_started")
         # The disconnect message was consumed above; give the response's
         # own listener a beat to see it, then measure the run's death.
         disconnect_at = asyncio.get_running_loop().time()
@@ -873,8 +873,7 @@ def test_a_thread_backed_model_call_is_abandoned_not_joined(tmp_path):
         await admit_ctx.__aenter__()
         gen = app_module._run_stream(orchestrator, request, admit_ctx)
         task = asyncio.ensure_future(drain(gen, seen_frames))
-        while "thread_started" not in recorder:
-            await asyncio.sleep(0.01)
+        await wait_for_record(recorder, "thread_started")
         # The disconnect: the stream's consumer is cancelled while the
         # thread call is mid-flight.
         task.cancel()

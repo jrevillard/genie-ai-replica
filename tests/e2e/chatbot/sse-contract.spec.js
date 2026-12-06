@@ -253,7 +253,9 @@ test.describe('SSE contract — the agent activity line', () => {
     });
   });
 
-  test('unverified with nothing served renders the dedicated no-evidence caption (#2363) and NEVER the ungrounded warning', async ({ browser }) => {
+  test('unverified with nothing served renders the dedicated no-evidence caption (#2363) and NEVER the ungrounded warning', async ({
+    browser
+  }) => {
     await withWelcomeSession(browser, DEFAULT_SESSION, async (page) => {
       // Deliberate update (global review round 2): the nothing-served
       // unverified shape (source_documents [] — the mechanical

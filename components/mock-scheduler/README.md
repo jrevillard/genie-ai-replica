@@ -73,10 +73,10 @@ the known calendar without a restart.
 
 The reset is an out-of-band ops action, NOT synchronized with the tool
 handlers: it belongs before traffic (at startup, or the spec's
-`beforeAll` before the first turn). A write landing mid-reset — its
-idempotency key cleared before the ledger records it — is outside the
-mock's stated usage, and the idempotency pin holds only outside that
-window.
+`beforeAll` before the first turn). A write landing mid-reset — a
+completed write whose key the reset then clears lets a retry re-attempt —
+is outside the mock's stated usage, and the idempotency pin holds only
+outside that window.
 
 ## The `_meta` idempotency contract
 
@@ -116,10 +116,10 @@ Everything is lost on restart. There is no persistence, no eviction, no
 clock: the seeded calendar is fixed two days (`2026-12-01` with six slots
 `s1`–`s6`, `2026-12-02` with `s7`–`s8`) and is reset by `seed_slots()` —
 on startup and by the test fixture between tests. The wide day one is
-deliberate: a venue's calendar lives until the pod restarts, and a
-consumer that books "the first open slot" takes one slot per run — six
-keeps consecutive suite runs order-independent before the restart that
-resets them.
+deliberate: a venue's calendar lives until a reset — the POST /reset door
+(above) or a pod restart — and a consumer that books "the first open
+slot" takes one slot per run — six keeps consecutive suite runs
+order-independent no matter which of the two resets them.
 
 ## Tests
 

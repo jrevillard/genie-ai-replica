@@ -18,7 +18,8 @@ opts back in.
 **Manual step required.** Do one of:
 
 - Compose: set `DEPLOY_LEGACY_QUERY=1` in `.env` and add
-  `--profile legacy-query` to the `docker compose up` invocation.
+  `--profile legacy-query` to the `docker compose up` invocation
+  (Swarm ignores profiles: there the env var alone gates the family).
 - Ansible: set `deploy_legacy_query: "1"` in `group_vars`.
 - Kubernetes: set `opea.legacyQuery.enabled: true` in the chart values
   (chart 0.2.207). In the chart's in-cluster GPU mode the flag goes

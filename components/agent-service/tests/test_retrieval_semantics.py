@@ -19,6 +19,7 @@ from conftest import BASELINES_FIXTURES, peer_missing
 from capabilities.adapters.arango_retrieval import (
     ArangoRetrievalAdapter,
     build_aql_filter_clause,
+    build_aql_repo_fence_clause,
     chunk_passes_label_filter,
     normalize_chunk_id,
     rrf_fuse,
@@ -600,8 +601,6 @@ def test_cap1_join_is_the_recorded_graph_scoped_concept_join():
 # its absence on the legacy leg and on a deployment without the OKF pillar.
 # It is deleted by slice 11, not kept.
 
-OKF_FENCE_MARKER = "okf_repositories"
-
 
 def _fence_clause(adapter, marker):
     """The AQL of the one executed query containing ``marker``."""
@@ -624,7 +623,12 @@ def test_dense_leg_carries_the_owner_fence_on_an_okf_graph():
     assert "fence.acl.restricted != true" in aql
     assert "m.graph_name == @fence_graph" in aql
     assert "m.concept_id == doc.file_id" in aql
-    assert "fence.repo_id == m.repo_id" in aql
+    assert "fence._key == m.repo_id" in aql
+    # The terminal count is exact: `> 0`, not `>= 0` (which would let every
+    # chunk through and read as a working fence). Asserted on the RENDERED
+    # AQL, independently of the builder, then the whole clause by value.
+    assert ") > 0" in aql and ">= 0" not in aql
+    assert build_aql_repo_fence_clause() in aql
     # It runs BEFORE the LIMIT: a fenced row must not consume a top-k slot.
     assert aql.index("okf_repositories") < aql.index("LIMIT")
 
@@ -647,6 +651,9 @@ def test_bm25_leg_carries_the_same_owner_fence():
     aql = _fence_clause(adapter, "BM25(")
     assert "FOR fence IN okf_repositories" in aql
     assert "m.graph_name == @fence_graph" in aql
+    # Same exact clause as the dense leg, terminal count included.
+    assert ") > 0" in aql and ">= 0" not in aql
+    assert build_aql_repo_fence_clause() in aql
     assert aql.index("okf_repositories") < aql.index("LIMIT")
 
 

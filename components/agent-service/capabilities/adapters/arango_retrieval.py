@@ -147,6 +147,10 @@ def build_aql_repo_fence_clause() -> str:
       identify;
     * the live-doc rule: ``deleted_at == null``.
 
+    A chunk with no meta identity row (or whose repository doc fails a
+    gate) is excluded: the fence is fail-closed by construction, and a
+    chunk the control plane cannot attribute is treated as not readable.
+
     It is a query-side predicate placed BEFORE the ``LIMIT`` so a fenced
     row never consumes a top-k slot, and it binds ``@fence_graph`` (the
     leg's graph name). DELETED BY SLICE 11, not kept: nothing may build on
@@ -157,7 +161,7 @@ def build_aql_repo_fence_clause() -> str:
                         FILTER m.graph_name == @fence_graph
                         FILTER m.concept_id == doc.file_id
                         FOR fence IN okf_repositories
-                            FILTER fence.repo_id == m.repo_id
+                            FILTER fence._key == m.repo_id
                             FILTER fence.lifecycle_state == "publish"
                             FILTER fence.ingested_at != null
                             FILTER fence.deleted_at == null
@@ -268,9 +272,14 @@ class ArangoRetrievalAdapter:
     def collection_name(self) -> str:
         return f"{self.graph_name}_SOURCE"
 
-    def _repo_fence(self) -> tuple[str, dict]:
+    def _repo_fence(self, graph_name: str) -> tuple[str, dict]:
         """The INTERIM per-repo content fence for this leg (ADR-017 D10):
         the clause and its bind, or no clause.
+
+        ``graph_name`` is the graph the query actually reads (the dense leg's
+        collection and the BM25 leg's view both derive from it) — the fence
+        binds the same one, so it can never fence against another graph's
+        meta rows.
 
         Applies only when the deployment runs the OKF pillar
         (``OKF_ENABLED=1``, the same gate the CAP-1 join reads) AND the leg
@@ -278,9 +287,9 @@ class ArangoRetrievalAdapter:
         not a repository, so no repository doc names it and a fence there
         would empty it. Deleted by slice 11, not kept.
         """
-        if not self._config.okf_identity_enabled or not self.graph_name.startswith("OKF_"):
+        if not self._config.okf_identity_enabled or not graph_name.startswith("OKF_"):
             return "", {}
-        return build_aql_repo_fence_clause(), {"fence_graph": self.graph_name}
+        return build_aql_repo_fence_clause(), {"fence_graph": graph_name}
 
     # ------------------------------------------------------------------
     # Dense leg
@@ -299,7 +308,7 @@ class ArangoRetrievalAdapter:
         reproduces.
         """
         filter_clause = build_aql_filter_clause(labels_to_filter, filter_strategy)
-        fence_clause, fence_binds = self._repo_fence()
+        fence_clause, fence_binds = self._repo_fence(self.graph_name)
         aql = f"""
             FOR doc IN @@collection
                 {filter_clause}
@@ -416,7 +425,7 @@ class ArangoRetrievalAdapter:
         view_name = f"{graph_name}_BM25_VIEW"
         n = max(self._config.k, self._hybrid.bm25_candidates)
         filter_clause = build_aql_filter_clause(labels_to_filter, filter_strategy)
-        fence_clause, fence_binds = self._repo_fence()
+        fence_clause, fence_binds = self._repo_fence(graph_name)
         aql = f"""
             FOR doc IN `{view_name}`
                 SEARCH ANALYZER(doc.{ARANGO_TEXT_FIELD} IN TOKENS(@query, @analyzer), @analyzer)

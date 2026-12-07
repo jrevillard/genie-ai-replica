@@ -13,6 +13,7 @@ const { runInBackgroundSpan } = require('../shared-lib/tracing-background');
 
 const { logger } = require('../shared-lib');
 const { isValidDateStr } = require('./path-sanitizer');
+const logReader = require('../src/adapters/victorialogs/log-reader');
 
 // Canonical log-type patterns used by `_getLogsSummaryFromVL()` to
 // project a summary rollup. Hoisted to module scope so the constant
@@ -163,6 +164,7 @@ class LogsService {
    * @param {import('../../shared/lib/melt').VictoriaLogsClient|null} client
    */
   setVictoriaLogsClient(client) {
+    logReader.setClient(client);
     this._vlClient = client;
     // Clear the cached single-flight promise so the next caller after a
     // swap does not await a stale rejection from the previous VL outage.
@@ -186,29 +188,9 @@ class LogsService {
    * independent adapters.
    */
   _getVlClient() {
-    if (this._vlClient) return this._vlClient;
-    if (this._vlClientPromise) return this._vlClientPromise;
-    const melt = require('../shared-lib/melt');
-    if (!melt || !melt.VictoriaLogsClient) {
-      throw new Error('VictoriaLogsClient is not available on the MELT seam');
-    }
-    this._vlClientPromise = (async () => {
-      const client = new melt.VictoriaLogsClient({
-        // Tests pass `{skipHealthProbe: true}` via the
-        // option; production skips the flag and the adapter probes lazily.
-        skipHealthProbe: process.env.NODE_ENV === 'test'
-      });
-      // First reference completes the assignment; subsequent callers
-      // see `_vlClient` set and skip the construction path entirely.
-      this._vlClient = client;
-      this._vlClientPromise = null;
-      return client;
-    })().catch((err) => {
-      // Reset on rejection so next call retries (no pod restart).
-      this._vlClientPromise = null;
-      throw err;
-    });
-    return this._vlClientPromise;
+    // The log-reader port's connector (src/adapters/victorialogs), injected
+    // here; it owns the MELT client's single-flight construction.
+    return logReader.getClient();
   }
 
   /**

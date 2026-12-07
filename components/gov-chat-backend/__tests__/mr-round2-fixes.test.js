@@ -83,11 +83,18 @@ describe('MELT wrapper (components/shared/lib/melt)', () => {
 describe('LogsService (components/gov-chat-backend/services/logs-service.js)', () => {
   const src = readBackend('services/logs-service.js');
 
-  it('finding #4 — _getVlClient resets _vlClientPromise on constructor failure', () => {
-    // The IIFE wraps `new VictoriaLogsClient(...)` + assignment. On rejection
-    // the catch clause must reset `this._vlClientPromise = null` so the next
-    // call retries. v1 only resets on success — stuck forever.
-    expectRequiredPattern(src, '_getVlClient failure reset', /catch[\s\S]{0,200}_vlClientPromise\s*=\s*null/);
+  it('finding #4 — the VL client construction resets its single-flight on failure', () => {
+    // The construction moved to src/adapters/victorialogs/log-reader.js (the
+    // log-reader port's connector) and _getVlClient delegates to it. On a
+    // rejected construction the pending promise must be cleared so the next
+    // call retries. v1 only reset on success — stuck forever.
+    const adapter = readBackend('src/adapters/victorialogs/log-reader.js');
+    expectRequiredPattern(adapter, 'log-reader failure reset', /catch[\s\S]{0,200}pending\s*=\s*null/);
+    expectRequiredPattern(
+      src,
+      '_getVlClient delegates to the adapter',
+      /_getVlClient\(\)\s*\{[\s\S]{0,400}logReader\.getClient\(\)/
+    );
   });
 
   it('finding #11 — searchLogs wires client.count() for `total` (not allRows.length)', () => {

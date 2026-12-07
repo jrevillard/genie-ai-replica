@@ -215,17 +215,30 @@ describe('QueryService', () => {
       expect(queryService.analyticsService).toBe(mockSvc);
     });
 
-    it('should set chat history service via setter', async () => {
-      const mockSvc = { createConversationFromQuery: jest.fn(), linkQueryToConversation: jest.fn() };
-      await queryService.setChatHistoryService(mockSvc);
+    it('should set chat history service via setter', () => {
+      const mockSvc = {
+        createConversationFromQuery: jest.fn(),
+        linkQueryToConversation: jest.fn(),
+        findMessagesForQuery: jest.fn()
+      };
+      queryService.setChatHistoryService(mockSvc);
       expect(queryService.chatHistoryService).toBe(mockSvc);
     });
 
-    it('should refuse a chat history service that does not implement the port', async () => {
-      await expect(queryService.setChatHistoryService({ getConversation: jest.fn() })).rejects.toThrow(
-        /does not implement the chat-history port/
-      );
-    });
+    it.each(['createConversationFromQuery', 'linkQueryToConversation', 'findMessagesForQuery'])(
+      'should refuse a chat history service missing %s',
+      (missing) => {
+        const port = {
+          createConversationFromQuery: jest.fn(),
+          linkQueryToConversation: jest.fn(),
+          findMessagesForQuery: jest.fn()
+        };
+        delete port[missing];
+        expect(() => queryService.setChatHistoryService(port)).toThrow(
+          new RegExp(`does not implement the chat-history port \\(${missing}\\)`)
+        );
+      }
+    );
   });
 
   describe('getQuery', () => {

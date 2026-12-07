@@ -8,8 +8,9 @@
 // @property {Object} [assistantMessage] - present when a response text was given
 //
 // @typedef {Object} ChatHistory
-// @property {(queryId: string, options?: Object) => Promise<ConversationFromQueryResult>} createConversationFromQuery
+// @property {(queryId: string, userId: string, options?: Object) => Promise<ConversationFromQueryResult>} createConversationFromQuery
 // @property {(queryId: string, conversationId: string, messageId: string, options?: Object) => Promise<Object>} linkQueryToConversation
+// @property {(queryId: string, userId: string) => Promise<Array|null>} findMessagesForQuery
 //
 // The implementation is injected by the host (index.js composition);
 // the domain never requires one.

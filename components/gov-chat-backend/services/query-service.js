@@ -287,9 +287,11 @@ class QueryService {
    * Set the chat history service
    * @param {Object} chatHistoryService - Chat history service instance
    */
-  async setChatHistoryService(chatHistoryService) {
-    // The injected connector must satisfy the chat-history port.
-    for (const method of ['createConversationFromQuery', 'linkQueryToConversation']) {
+  setChatHistoryService(chatHistoryService) {
+    // The injected connector must satisfy the chat-history port. Synchronous
+    // on purpose: the caller in index.js does not await, so a throw here is a
+    // startup error, not an unhandled rejection.
+    for (const method of ['createConversationFromQuery', 'linkQueryToConversation', 'findMessagesForQuery']) {
       if (typeof chatHistoryService?.[method] !== 'function') {
         throw new TypeError(`chatHistoryService does not implement the chat-history port (${method})`);
       }

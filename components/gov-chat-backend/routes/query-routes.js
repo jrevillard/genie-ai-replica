@@ -781,6 +781,10 @@ module.exports = (queryService) => {
     // revert failure is logged and swallowed, never thrown over the
     // original error.
     let decisionRecorded = false;
+    // The revert call itself — ONE literal, two consumers: the
+    // start-failure helper below and the writer's in-stream refusal hook
+    // (ADR-017 D3b). Both best-effort; each keeps its own error contract.
+    const revertDecision = () => queryService.revertAgentPauseDecision(queryId, pauseId);
     const revertDecisionIfStartFailed = async () => {
       // Nothing was consumed yet (a refusal at resolution/arity/validation
       // time): there is nothing to un-consume. The SSE stream opened
@@ -791,7 +795,7 @@ module.exports = (queryService) => {
         return;
       }
       try {
-        await queryService.revertAgentPauseDecision(queryId, pauseId);
+        await revertDecision();
       } catch (revertError) {
         logger.error(`Error reverting agent pause decision for query ${queryId}: ${revertError.message}`, {
           stack: revertError.stack
@@ -890,7 +894,7 @@ module.exports = (queryService) => {
         // `resume_refused` marker event — the start-failure revert below
         // cannot (its predicate reads a 200-with-headers as a started run).
         // Best-effort by the same contract as the revert helper.
-        onResumeRefused: () => queryService.revertAgentPauseDecision(queryId, pauseId)
+        onResumeRefused: revertDecision
       });
       // The start-failure revert. The single-use decision was consumed
       // BEFORE the resumed run existed; a start that never opened its SSE

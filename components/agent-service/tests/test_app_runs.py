@@ -308,12 +308,7 @@ def _signed_continuation(**overrides):
 
 
 def _resume_body(continuation_raw, decisions):
-    return {
-        "question": "How are complaints handled?",
-        "deadline_ms": 5000,
-        "context": CONTEXT,
-        "resume": {"continuation": continuation_raw, "decisions": decisions},
-    }
+    return {**BODY, "resume": {"continuation": continuation_raw, "decisions": decisions}}
 
 
 def test_a_refused_resume_answers_422_before_any_stream_byte(tmp_path, monkeypatch):

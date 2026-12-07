@@ -377,13 +377,14 @@ class ResumeRefused(RuntimeError):
 
 
 def _validate_resume(request: AgentRunRequest, *, secret: str = "") -> ResumedSegment:
-    """The resume's ordered refusals — each ONE honest terminal, like a
-    bad plan (the caller's ``except Exception`` path turns the raise into
-    the run_error event and the "error" usage record, after the
-    handshake). Each refusal raises :class:`ResumeRefused`, so the run
-    surface can run this validation BEFORE the stream opens too (the
-    pre-stream gate, ADR-017 D3b) and the in-stream path can mark the
-    refusal:
+    """The resume's ordered refusals (ADR-017 D3b). Each refusal raises
+    :class:`ResumeRefused`; the run surface calls this validation BEFORE
+    the stream opens (the pre-stream gate) and answers a refusal as a 4xx
+    JSON body — the primary outcome. This in-run call is the AUTHORITY for
+    the expiry race the gate can miss; its raise lands in-stream as the
+    ``resume_refused`` marker before the run_error terminal (the caller's
+    ``except Exception`` path turns it into the marker, the terminal and
+    the "error" usage record):
 
     1. the deployment carries a pause secret — an empty
        ``AGENT_PAUSE_SECRET`` cannot verify a continuation's signature,
@@ -811,10 +812,12 @@ class RequestOrchestrator:
 
         try:
             # The resume validates FIRST (the ordered refusals of
-            # _validate_resume — each ONE honest terminal, like a bad
-            # plan): the parsed continuation, the decided names to remove
-            # from the approval set, and the carried keys to bind into the
-            # executors all come from it.
+            # _validate_resume — the pre-stream gate answered nearly every
+            # refusal as a 422; this re-validation is the authority for the
+            # expiry race the gate can miss, and its raise lands in-stream
+            # as the resume_refused marker): the parsed continuation, the
+            # decided names to remove from the approval set, and the
+            # carried keys to bind into the executors all come from it.
             resumed = (
                 _validate_resume(request, secret=self._config.pause_secret) if request.resume is not None else None
             )

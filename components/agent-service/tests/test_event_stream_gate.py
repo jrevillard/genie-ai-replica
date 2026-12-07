@@ -161,6 +161,17 @@ def test_the_frozen_stream_is_the_pre_port_baseline_plus_the_recorded_deltas():
             if card.get("document_id") == "f-1":
                 card["document_name"] = "f-1 resolved.md"
 
+    # Delta 3 — the grounding judge's advisory annotation rides the
+    # verdict event: the payload gains a top-level (ALWAYS present, empty
+    # on a bare verdict) ``grounding_unsupported`` list and the judge
+    # record gains ``unsupported`` (ADR agentic-016, #2387).
+    for record in baseline:
+        payload = record.get("payload", {})
+        judge = payload.get("judge")
+        if isinstance(judge, dict):
+            judge.setdefault("unsupported", [])
+            payload.setdefault("grounding_unsupported", [])
+
     assert _canonical(baseline) == FIXTURE.read_text(encoding="utf-8"), (
         "the frozen stream is not the pre-port recording plus the recorded deltas: "
         "the wire moved by something no ADR carries"

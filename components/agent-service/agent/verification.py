@@ -127,18 +127,38 @@ JUDGE_OUTCOME_TIMEOUT = "timeout"
 JUDGE_OUTCOME_BUDGET_EXHAUSTED = "budget_exhausted"
 JUDGE_OUTCOME_ERROR = "error"
 
+# The advisory annotation's bounds — ONE declaration each: the guided
+# schema, the prompt prose and the parser all size from these, so the
+# contract cannot drift between them (the parser re-applies them because a
+# provider may ignore the guided schema; the schema states them so a
+# compliant provider enforces them server-side).
+UNSUPPORTED_MAX_ITEMS = 10
+UNSUPPORTED_MAX_CHARS = 200
+
 # The judge's request-level output constraint: guided JSON shaped to the
-# EXACT contract `parse_judge_verdict` accepts — one key, the two values,
-# no room for a reasoning field beside it. `{"type": "json_object"}` would
-# guarantee only SOME object: a model that appends `"reason": "..."`
-# under it still parses as a judge error and the run stays `unverified`.
+# EXACT contract `parse_judge_reply` accepts — the verdict plus AT MOST the
+# advisory `unsupported` annotation (#2387), never a free-form reasoning
+# field. `{"type": "json_object"}` would guarantee only SOME object: a
+# model that appends `"reason": "..."` under it still parses as a judge
+# error and the run stays `unverified`.
 JUDGE_RESPONSE_FORMAT = {
     "type": "json_schema",
     "json_schema": {
         "name": "grounding_verdict",
         "schema": {
             "type": "object",
-            "properties": {"verdict": {"enum": [VERDICT_GROUNDED, VERDICT_UNGROUNDED]}},
+            "properties": {
+                "verdict": {"enum": [VERDICT_GROUNDED, VERDICT_UNGROUNDED]},
+                "unsupported": {
+                    "type": "array",
+                    "items": {"type": "string", "maxLength": UNSUPPORTED_MAX_CHARS},
+                    "maxItems": UNSUPPORTED_MAX_ITEMS,
+                    "description": (
+                        "Verbatim short quotes of the answer's factual assertions the cited "
+                        "passages do not support. Present only when the verdict is ungrounded."
+                    ),
+                },
+            },
             "required": ["verdict"],
             "additionalProperties": False,
         },
@@ -466,12 +486,12 @@ class GroundingJudge:
                 logger.info("grounding judge refused: %s", spent)
                 result = {"ran": False, "outcome": JUDGE_OUTCOME_BUDGET_EXHAUSTED, "verdict": None}
             else:
-                verdict = parse_judge_verdict(turn.content)
+                parsed = parse_judge_reply(turn.content)
                 # The call was served, so its usage is accounted for whatever
                 # the verdict says — an unparseable answer does not make the
                 # served tokens unreportable.
                 self.monitor.record_usage(turn.prompt_tokens, turn.completion_tokens)
-                if verdict is None:
+                if parsed is None:
                     # A None verdict here is a CONTRACT miss, not just a
                     # parse failure: an output bound that truncated the
                     # object (finish_reason=length) or a schema the served
@@ -486,7 +506,23 @@ class GroundingJudge:
                     )
                     result = {"ran": True, "outcome": JUDGE_OUTCOME_ERROR, "verdict": None}
                 else:
-                    result = {"ran": True, "outcome": JUDGE_OUTCOME_COMPLETED, "verdict": verdict}
+                    verdict, unsupported = parsed
+                    if verdict == VERDICT_GROUNDED and unsupported:
+                        # The annotation contradicts the verdict it rides on;
+                        # the verdict is authoritative, the annotation noise
+                        # is not projected — logged, never acted on.
+                        logger.info(
+                            "grounding judge marked grounded but annotated %d unsupported quotes; annotation dropped",
+                            len(unsupported),
+                        )
+                        unsupported = []
+                    result = {
+                        "ran": True,
+                        "outcome": JUDGE_OUTCOME_COMPLETED,
+                        "verdict": verdict,
+                        "unsupported": unsupported,
+                    }
+                    judge_span.set_attribute("unsupported_count", len(unsupported))
                 judge_span.set_attribute("finish_reason", str(turn.finish_reason))
             judge_span.set_attribute("outcome", result["outcome"])
             return result
@@ -498,9 +534,12 @@ def judge_messages(answer_text: str, citations: list[dict]) -> list[dict]:
 
     The JSON contract rides BOTH the prompt and the request (the judge's
     call carries ``JUDGE_RESPONSE_FORMAT`` — guided JSON shaped to the
-    exact one-key contract, so a prose-first model still answers the bare
-    object); a non-conforming answer is a judge error, and an error is
-    ``unverified`` — never parse-guessed into ``grounded``.
+    exact verdict-plus-annotation contract, so a prose-first model still
+    answers the bare object); a non-conforming answer is a judge error,
+    and an error is ``unverified`` — never parse-guessed into
+    ``grounded``. The annotation's bounds interpolate the SAME constants
+    the schema and the parser read, so the three statements of the
+    contract cannot drift apart.
     """
     passages = "\n\n".join(f"[{index}] {entry['text']}" for index, entry in enumerate(citations, start=1))
     system = (
@@ -509,19 +548,34 @@ def judge_messages(answer_text: str, citations: list[dict]) -> list[dict]:
         "supported by those passages. Answer with ONLY a JSON object: "
         '{"verdict": "grounded"} when every assertion is supported by the passages, '
         '{"verdict": "ungrounded"} when any assertion is unsupported or contradicted. '
-        "No other keys, no prose."
+        "When the verdict is ungrounded, add an "
+        f'"unsupported" key: an array of at most {UNSUPPORTED_MAX_ITEMS} short VERBATIM quotes of the '
+        "assertions the passages do not support, each at most "
+        f"{UNSUPPORTED_MAX_CHARS} characters, "
+        "empty or omitted when the verdict is grounded. No other keys, no prose."
     )
     user = f"ANSWER:\n{answer_text}\n\nCITED PASSAGES:\n{passages if passages.strip() else '(none)'}"
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
-def parse_judge_verdict(content: object) -> str | None:
-    """Extract the judge's verdict from its reply — strictly.
+def parse_judge_reply(content: object) -> tuple[str, list[str]] | None:
+    """Extract the judge's verdict and its advisory annotation — strictly
+    about the verdict, tolerantly about the annotation.
 
-    Accepts only a JSON object of exactly one key whose ``verdict`` is
-    exactly ``grounded`` or ``ungrounded``; anything else (prose, fenced
-    JSON, extra keys, unknown values) is ``None`` — a judge error, and an
-    error is ``unverified``.
+    Accepts a JSON object whose ``verdict`` is exactly ``grounded`` or
+    ``ungrounded`` and whose ONLY possible other key is ``unsupported``
+    (#2387: the advisory list of unsupported assertions); anything else
+    (prose, fenced JSON, a third key, unknown verdict values) is ``None``
+    — a judge error, and an error is ``unverified``.
+
+    The verdict path keeps every failure mode of the pre-annotation
+    contract. The annotation's STRUCTURE is part of the contract: a
+    non-list ``unsupported`` is a judge error (a model dumping its
+    reasoning prose under the annotation key is not following the
+    contract, and an error is ``unverified`` — never parse-guessed).
+    What is advisory is the annotation's CONTENT: out-of-contract items
+    (non-string or empty items, items past the char cap, more than the
+    item cap) are dropped item by item and never poison the verdict.
     """
     if not isinstance(content, str) or not content.strip():
         return None
@@ -529,12 +583,20 @@ def parse_judge_verdict(content: object) -> str | None:
         parsed = json.loads(content)
     except json.JSONDecodeError:
         return None
-    if not isinstance(parsed, dict) or set(parsed) != {"verdict"}:
+    if not isinstance(parsed, dict) or not set(parsed) <= {"verdict", "unsupported"}:
         return None
     verdict = parsed.get("verdict")
-    if verdict in (VERDICT_GROUNDED, VERDICT_UNGROUNDED):
-        return verdict
-    return None
+    if verdict not in (VERDICT_GROUNDED, VERDICT_UNGROUNDED):
+        return None
+    unsupported = parsed.get("unsupported")
+    if unsupported is None:
+        unsupported = []
+    elif not isinstance(unsupported, list):
+        return None
+    else:
+        unsupported = [item.strip() for item in unsupported if isinstance(item, str) and item.strip()]
+        unsupported = [item for item in unsupported if len(item) <= UNSUPPORTED_MAX_CHARS][:UNSUPPORTED_MAX_ITEMS]
+    return verdict, unsupported
 
 
 @dataclass
@@ -606,6 +668,11 @@ class Verdict:
             "invalid_citations": list(self.invalid_citations),
             "insufficient_evidence": dict(self.insufficient_evidence),
             "findings": list(self.findings),
+            # The judge's advisory annotation (#2387): verbatim quotes of the
+            # assertions it could not ground. EMPTY on every verdict that did
+            # not come from a completed judged call — the mechanical
+            # insufficiency and the degraded paths have no judge annotation.
+            "grounding_unsupported": list(self.judge.get("unsupported") or []),
             "source_documents": []
             if self.insufficient_required
             else source_documents_from_citations(self.delivered_citations, records=self.source_records),

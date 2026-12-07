@@ -269,6 +269,15 @@ function assembleAgentMetadata({
     if (verdict.insufficient_evidence && typeof verdict.insufficient_evidence === 'object') {
       metadata.insufficient_evidence = { ...verdict.insufficient_evidence };
     }
+    // The judge's advisory annotation (#2387): verbatim quotes of the
+    // assertions the judge could not ground. Additive and ABSENT when the
+    // annotation is empty or the verdict predates the field — absence
+    // reads as "nothing to attribute" on a grounded turn and on an older
+    // service alike; the quotes are the measurement substrate (which
+    // assertions the strict judge refuses) until a consumer reads them.
+    if (Array.isArray(verdict.grounding_unsupported) && verdict.grounding_unsupported.length > 0) {
+      metadata.grounding_unsupported = [...verdict.grounding_unsupported];
+    }
   } else {
     metadata.grounding_status = 'unverified';
     metadata.is_grounded = false;

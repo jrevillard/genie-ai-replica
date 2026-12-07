@@ -139,6 +139,7 @@
       ],
       "findings": [],
       "grounding_status": "grounded",
+      "grounding_unsupported": [],
       "insufficient_evidence": {
         "reasons": [],
         "required": false
@@ -148,6 +149,7 @@
       "judge": {
         "outcome": "completed",
         "ran": true,
+        "unsupported": [],
         "verdict": "grounded"
       },
       "marking": {

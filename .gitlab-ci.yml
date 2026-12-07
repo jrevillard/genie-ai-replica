@@ -6329,8 +6329,8 @@ chart:parity:
       $(cat charts/ci/render-agent-flags)
       --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
       > /tmp/rendered.yaml
-    # --min-compared is the floor on variables actually compared (404 —
-    # the number the gate compares TODAY, with the OPEA, OKF and agent
+    # --min-compared is the floor on variables actually compared (the
+    # number the gate compares at each re-measure, with the OPEA, OKF and agent
     # tiers switched on; secretProvided, mayDiffer and
     # codeDefault rows are excluded from the count, so growing ANY of
     # those categories drops the number and trips the floor instead of
@@ -6389,14 +6389,28 @@ chart:parity:
     # the compared set for mayDiffer — the same treatment the eleven
     # agent.run knobs got from #2348 (a fixture-set budget differs from
     # Compose's empty default by design). 389 is the measured count.
-    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=389
+    # The parity manifest's shared knob family (#2403) moved it
+    # 389 → 415: the compose agent-service block forwards the
+    # twenty-six retrieval/rerank knobs the legacy lane shares with the
+    # agent, the chart renders the same rows from the same values keys,
+    # and all twenty-six compare equal and count.
+    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=415
+    # Gate (c) of the parity manifest (the chart-CI half — the
+    # config-validator suite is static and renders nothing): the agent
+    # render above carries every non-waived agent-read knob under the
+    # manifest's default, and no waived knob rides the agent surface.
+    # The manifest and the chart are the same checkout, so the render is
+    # always judged against the contract it was rendered from.
+    - python3 scripts/ci/agent-knob-parity.py /tmp/rendered.yaml
   rules:
     # The gate verifies its `notRead` claims against the APPLICATION
     # source: a commit under components/ or genie-ai-overlay/ that starts
     # reading a claimed-unread variable falsifies the claim. Without
     # those paths in `changes`, the job is not even added to the
     # pipeline and the claim stays unverified while the pipeline stays
-    # green.
+    # green. tests/config-validator rides the same reasoning in
+    # reverse: the parity manifest this job's gate (c) reads lives
+    # there, so a manifest-only edit must retrigger the job.
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
         - charts/**/*
@@ -6406,6 +6420,7 @@ chart:parity:
         - .gitlab-ci.yml
         - components/**/*
         - genie-ai-overlay/**/*
+        - tests/config-validator/**/*
       when: on_success
     - if: '$CI_COMMIT_BRANCH'
       changes:
@@ -6416,6 +6431,7 @@ chart:parity:
         - .gitlab-ci.yml
         - components/**/*
         - genie-ai-overlay/**/*
+        - tests/config-validator/**/*
       when: on_success
 
 chart:crd-validate:

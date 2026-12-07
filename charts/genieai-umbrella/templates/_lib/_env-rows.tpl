@@ -240,3 +240,17 @@ operator override for the same name failed the install). */ -}}
 {{- if kindIs "invalid" $v -}}{{- $v = .default -}}{{- end -}}
 {{- ternary "1" "0" $v -}}
 {{- end -}}
+{{- define "genieai-umbrella.numEnvValue" -}}
+{{- /* args: value (any), default (string). Renders the operator's value
+  VERBATIM when the key is present — Sprig's default/coalesce treat a
+  numeric 0 as empty, so a `| default` on a numeric knob silently
+  dropped an operator's zero (a legitimate tuning value: a 0 weight is
+  pure-lexical retrieval, a 0 temperature greedy reranking) — while the
+  compose lane honors the same value. ABSENT (kindIs "invalid" — the
+  key removed or the whole block cleared) falls back to the declared
+  default. An explicit empty string renders empty: the code default
+  applies on both surfaces, compose included. */ -}}
+{{- $v := .value -}}
+{{- if kindIs "invalid" $v -}}{{- $v = .default -}}{{- end -}}
+{{- $v | toString -}}
+{{- end -}}

@@ -17,10 +17,10 @@
     (dict "name" "ENABLE_OBSERVABILITY" "value" (include "genieai-umbrella.observabilityEnabledFlag" .))
     (dict "name" "OTEL_EXPORTER_OTLP_ENDPOINT" "value" (include "genieai-umbrella.otlpEndpoint" .))
     (dict "name" "LOG_LEVEL" "value" ($opeaReranker.logLevel | default "info" | toString))
-    (dict "name" "NOVELTY_SIGMOID_A" "value" ($opeaReranker.noveltySigmoidA | default "20.0" | toString))
-    (dict "name" "NOVELTY_SIGMOID_B" "value" ($opeaReranker.noveltySigmoidB | default "0.25" | toString))
-    (dict "name" "CONTEXT_DECAY_FACTOR" "value" ($opeaReranker.contextDecayFactor | default "0.0025" | toString))
-    (dict "name" "MIN_VALUE_THRESHOLD" "value" ($opeaReranker.minValueThreshold | default "-1.0" | toString))
+    (dict "name" "NOVELTY_SIGMOID_A" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaReranker.noveltySigmoidA "default" "20.0")))
+    (dict "name" "NOVELTY_SIGMOID_B" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaReranker.noveltySigmoidB "default" "0.25")))
+    (dict "name" "CONTEXT_DECAY_FACTOR" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaReranker.contextDecayFactor "default" "0.0025")))
+    (dict "name" "MIN_VALUE_THRESHOLD" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaReranker.minValueThreshold "default" "-1.0")))
 -}}
 {{- $secretEnv := include "genieai-umbrella.gpuApiKeyEnv" (dict "keys" (list "HF_TOKEN" "VLLM_API_KEY")) | fromJsonArray -}}
 {{- /* opea.reranker.env: see the parity gate. */ -}}

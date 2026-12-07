@@ -81,6 +81,24 @@ function makeQueryData(overrides = {}) {
 
 const BEARER = { authorization: 'Bearer test-token' };
 
+// The one db-mock builder for every sticky/carrier test: initStreamQuery's
+// seams (queries/serviceCategories/services collections + the AQL cursor).
+// Every consumer wires the SAME surface — one copy to maintain.
+function stickyDb(rows) {
+  const mockDb = {
+    collection: jest.fn().mockReturnValue({
+      save: jest.fn().mockResolvedValue({ _key: 'query-1' }),
+      update: jest.fn().mockResolvedValue({ _key: 'query-1' })
+    }),
+    query: jest.fn().mockResolvedValue({ all: jest.fn().mockResolvedValue(rows) })
+  };
+  queryService.db = mockDb;
+  queryService.queries = mockDb.collection();
+  queryService.serviceCategories = mockDb.collection();
+  queryService.services = mockDb.collection();
+  return mockDb;
+}
+
 // The one warning channel for an unknown posture. Counting the emissions
 // pins the "ONE emission site" invariant: a duplicated warning would double
 // the dashboard's degraded-query count.
@@ -523,23 +541,6 @@ describe('QueryService fan-out carrier — createQuery non-stream path (Story 1.
 });
 
 describe('QueryService sticky routing (Story 1.3 — conversation continuity)', () => {
-  function stickyDb(rows) {
-    // _loadStickyGraphs uses this.db.query(aql, bindVars) → cursor.all().
-    // The Arango driver returns the rows directly; the mock must match.
-    const mockDb = {
-      collection: jest.fn().mockReturnValue({
-        save: jest.fn().mockResolvedValue({ _key: 'query-1' }),
-        update: jest.fn().mockResolvedValue({ _key: 'query-1' })
-      }),
-      query: jest.fn().mockResolvedValue({ all: jest.fn().mockResolvedValue(rows) })
-    };
-    queryService.db = mockDb;
-    queryService.queries = mockDb.collection();
-    queryService.serviceCategories = mockDb.collection();
-    queryService.services = mockDb.collection();
-    return mockDb;
-  }
-
   it('STICKY_ATTACHED: prior routed graphs ride the hybrid carrier as sticky_graph_names', async () => {
     process.env.ARANGO_GRAPH_NAME = 'GRAPH';
     const mockDb = stickyDb([['OKF_agro_v1']]);
@@ -627,21 +628,6 @@ describe('QueryService sticky routing (Story 1.3 — conversation continuity)', 
 });
 
 describe('QueryService carrier hardening (#2081 F3/F5/F6)', () => {
-  function hardDb(rows) {
-    const mockDb = {
-      collection: jest.fn().mockReturnValue({
-        save: jest.fn().mockResolvedValue({ _key: 'query-1' }),
-        update: jest.fn().mockResolvedValue({ _key: 'query-1' })
-      }),
-      query: jest.fn().mockResolvedValue({ all: jest.fn().mockResolvedValue(rows) })
-    };
-    queryService.db = mockDb;
-    queryService.queries = mockDb.collection();
-    queryService.serviceCategories = mockDb.collection();
-    queryService.services = mockDb.collection();
-    return mockDb;
-  }
-
   afterEach(() => {
     delete process.env.OKF_CARRIER_MAX_GRAPHS;
   });
@@ -652,7 +638,7 @@ describe('QueryService carrier hardening (#2081 F3/F5/F6)', () => {
   // routes this caller's query.
   it('F3 STICKY_USER_SCOPED: the sticky lookup filters by BOTH sessionId and userId', async () => {
     process.env.ARANGO_GRAPH_NAME = 'GRAPH';
-    const mockDb = hardDb([['OKF_agro_v1']]);
+    const mockDb = stickyDb([['OKF_agro_v1']]);
     retrievalConfigClient.getRetrievalConfig.mockResolvedValue(
       okfConfig({ config: { mode: 'hybrid' }, engaged: true, serving_graph_count: 2 })
     );
@@ -671,8 +657,7 @@ describe('QueryService carrier hardening (#2081 F3/F5/F6)', () => {
     // userId is REQUIRED upstream (initStreamQuery validates it), so the
     // undefined-bind guard on the lookup itself is only reachable directly —
     // this pins the guard that keeps the AQL from ever binding undefined.
-    const mockDb = hardDb([[]]);
-    queryService.db = mockDb;
+    const mockDb = stickyDb([[]]);
 
     await queryService._loadStickyGraphs('session-1', undefined, 'query-1');
 
@@ -689,7 +674,7 @@ describe('QueryService carrier hardening (#2081 F3/F5/F6)', () => {
   // working until an operator pins a number.
   it('F5 CARRIER_CAP: an oversized authorized carrier is head-clamped to 4096 with ONE warn', async () => {
     process.env.ARANGO_GRAPH_NAME = 'GRAPH';
-    hardDb([[]]);
+    stickyDb([[]]);
     retrievalConfigClient.getRetrievalConfig.mockResolvedValue(
       okfConfig({ config: { mode: 'hybrid' }, engaged: true, serving_graph_count: 4200 })
     );
@@ -716,7 +701,7 @@ describe('QueryService carrier hardening (#2081 F3/F5/F6)', () => {
   it('F5 CARRIER_CAP_ENV: OKF_CARRIER_MAX_GRAPHS is env-tunable', async () => {
     process.env.OKF_CARRIER_MAX_GRAPHS = '3';
     process.env.ARANGO_GRAPH_NAME = 'GRAPH';
-    hardDb([[]]);
+    stickyDb([[]]);
     retrievalConfigClient.getRetrievalConfig.mockResolvedValue(
       okfConfig({ config: { mode: 'hybrid' }, engaged: true, serving_graph_count: 3 })
     );
@@ -735,7 +720,7 @@ describe('QueryService carrier hardening (#2081 F3/F5/F6)', () => {
 
   it('F5 CARRIER_CAP_OKF_ONLY: okf_only clamps the carrier AND the sticky set to the same cap', async () => {
     process.env.OKF_CARRIER_MAX_GRAPHS = '2';
-    hardDb([['OKF_a_v1', 'OKF_b_v1', 'OKF_c_v1', 'OKF_d_v1']]);
+    stickyDb([['OKF_a_v1', 'OKF_b_v1', 'OKF_c_v1', 'OKF_d_v1']]);
     retrievalConfigClient.getRetrievalConfig.mockResolvedValue(
       okfConfig({ config: { mode: 'okf_only' }, engaged: true, serving_graph_count: 4 })
     );
@@ -761,7 +746,7 @@ describe('QueryService carrier hardening (#2081 F3/F5/F6)', () => {
 
   it('F5 CARRIER_CAP_UNREACHED: a carrier within the cap never warns', async () => {
     process.env.ARANGO_GRAPH_NAME = 'GRAPH';
-    hardDb([[]]);
+    stickyDb([[]]);
     retrievalConfigClient.getRetrievalConfig.mockResolvedValue(
       okfConfig({ config: { mode: 'hybrid' }, engaged: true, serving_graph_count: 2 })
     );
@@ -779,7 +764,7 @@ describe('QueryService carrier hardening (#2081 F3/F5/F6)', () => {
   // very graph its exclude_legacy=true forbids — and the retriever searches
   // sticky graphs unconditionally, so the stick would defeat the exclusion.
   it('F6 STICKY_LEGACY_OKF_ONLY: the legacy graph never sticks in okf_only either (hybrid symmetry)', async () => {
-    hardDb([['GRAPH', 'OKF_a_v1']]);
+    stickyDb([['GRAPH', 'OKF_a_v1']]);
     retrievalConfigClient.getRetrievalConfig.mockResolvedValue(
       okfConfig({ config: { mode: 'okf_only' }, engaged: true, serving_graph_count: 2 })
     );
@@ -789,5 +774,81 @@ describe('QueryService carrier hardening (#2081 F3/F5/F6)', () => {
 
     expect(opeaPayload.context.exclude_legacy).toBe(true);
     expect(opeaPayload.context.sticky_graph_names).toEqual(['OKF_a_v1']);
+  });
+});
+
+describe('QueryService carrier hardening — #2082 review round', () => {
+  afterEach(() => {
+    delete process.env.OKF_CARRIER_MAX_GRAPHS;
+  });
+
+  it('R1 STICKY_USER_ON_CREATEQUERY: the non-stream path binds the caller userId too', async () => {
+    // Regression guard: createQuery hands the carrier to the worker with the
+    // SAME sticky semantics as the stream path — the userId bind included.
+    process.env.ARANGO_GRAPH_NAME = 'GRAPH';
+    const mockDb = stickyDb([['OKF_agro_v1']]);
+    queryService.runOPEAWorker = jest.fn().mockResolvedValue({ response: 'ok', metadata: {}, responseTime: 5 });
+    retrievalConfigClient.getRetrievalConfig.mockResolvedValue(
+      okfConfig({ config: { mode: 'hybrid' }, engaged: true, serving_graph_count: 2 })
+    );
+    retrievalConfigClient.getAuthorizedGraphs.mockResolvedValue({ graph_names: ['OKF_agro_v1'] });
+    // createQuery resolves the (non-null) categoryLabel through AQL.
+    queryService.db.query.mockImplementation((aqlOrString) =>
+      String(aqlOrString).includes('okfRoutedGraphs')
+        ? Promise.resolve({ all: jest.fn().mockResolvedValue([['OKF_agro_v1']]) })
+        : Promise.resolve({ next: jest.fn().mockResolvedValue(null) })
+    );
+
+    await queryService.createQuery(makeQueryData(), BEARER);
+
+    const stickyCall = mockDb.query.mock.calls.find(([q]) => String(q).includes('okfRoutedGraphs'));
+    expect(stickyCall).toBeDefined();
+    expect(String(stickyCall[0])).toContain('q.userId == @userId');
+    expect(stickyCall[1]).toEqual({ sessionId: 'session-1', userId: 'user-1' });
+    expect(queryService.runOPEAWorker.mock.calls[0][1].context.sticky_graph_names).toEqual(['OKF_agro_v1']);
+  });
+
+  it('R2 STICKY_WITHIN_CAPPED_SET: sticky cleans against the CAPPED authorized carrier', async () => {
+    // When the authorized list alone exceeds the cap, a sticky graph that
+    // falls PAST the cap window is absent from the carrier — attaching it
+    // would make the retriever's diagnostics name a set it never searches.
+    process.env.OKF_CARRIER_MAX_GRAPHS = '2';
+    process.env.ARANGO_GRAPH_NAME = 'GRAPH';
+    // The sticky set carries a graph that sits BEYOND the cap window (c) and
+    // one within it (a) — only the within-window one may survive.
+    stickyDb([['OKF_c_v1', 'OKF_a_v1']]);
+    retrievalConfigClient.getRetrievalConfig.mockResolvedValue(
+      okfConfig({ config: { mode: 'okf_only' }, engaged: true, serving_graph_count: 4 })
+    );
+    retrievalConfigClient.getAuthorizedGraphs.mockResolvedValue({
+      graph_names: ['OKF_a_v1', 'OKF_b_v1', 'OKF_c_v1', 'OKF_d_v1']
+    });
+
+    const { opeaPayload } = await queryService.initStreamQuery(makeQueryData(), BEARER);
+
+    // authorized head-clamped to [OKF_a_v1, OKF_b_v1]; sticky keeps only
+    // what is IN that capped carrier.
+    expect(opeaPayload.context.authorized_graph_names).toEqual(['OKF_a_v1', 'OKF_b_v1']);
+    expect(opeaPayload.context.sticky_graph_names).toEqual(['OKF_a_v1']);
+  });
+
+  it('R3 CARRIER_CAP_STRICT_PARSE: a malformed pin falls back to the default (parity with the Python int() parse)', async () => {
+    // "100abc" must NOT parse as 100 (JS parseInt prefix) — the Python
+    // siblings take the default on the same typo, and the three layers must
+    // not silently run different caps on one deployment.
+    process.env.OKF_CARRIER_MAX_GRAPHS = '100abc';
+    process.env.ARANGO_GRAPH_NAME = 'GRAPH';
+    stickyDb([[]]);
+    retrievalConfigClient.getRetrievalConfig.mockResolvedValue(
+      okfConfig({ config: { mode: 'hybrid' }, engaged: true, serving_graph_count: 2 })
+    );
+    const four = ['OKF_a_v1', 'OKF_b_v1', 'OKF_c_v1', 'OKF_d_v1'];
+    retrievalConfigClient.getAuthorizedGraphs.mockResolvedValue({ graph_names: four });
+
+    const { opeaPayload } = await queryService.initStreamQuery(makeQueryData(), BEARER);
+
+    // The default cap is 4096 — nothing is dropped on a 4-graph carrier.
+    expect(opeaPayload.context.authorized_graph_names).toEqual(['GRAPH', ...four]);
+    expect(logger.warn).not.toHaveBeenCalledWith('QueryService.carrier_clamped', expect.anything());
   });
 });

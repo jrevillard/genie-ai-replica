@@ -24,7 +24,7 @@ from metrics import (
 
 from core.embedding_backend import embeddings_backend_active, resolved_embed_model
 from core.embedding_query_prefix import TEI_EMBED_MODEL, get_query_instruction
-from core.label_contract import build_filter_labels, encode_filter_labels
+from core.label_contract import build_filter_labels, carrier_max_graphs, encode_filter_labels
 from core.model_cache import (
     MAX_SANE_MODEL_WINDOW_TOKENS,
     ModelDiscoveryError,
@@ -86,28 +86,10 @@ from langdetect import detect
 logger = CustomLogger("GENIE.AI_CHATQNA")
 
 
-# #2081 — the carrier cap (env OKF_CARRIER_MAX_GRAPHS, default 4096; the BFF
-# clamps first, this module clamps its own copy — defense in depth). Generous
-# by default so a crawl-scale deployment keeps working until an operator pins
-# a number.
-CARRIER_MAX_GRAPHS_DEFAULT = 4096
-
-
-def _carrier_max_graphs() -> int:
-    raw = os.getenv("OKF_CARRIER_MAX_GRAPHS")
-    if not raw:
-        return CARRIER_MAX_GRAPHS_DEFAULT
-    try:
-        value = int(raw)
-    except ValueError:
-        return CARRIER_MAX_GRAPHS_DEFAULT
-    return value if value >= 1 else CARRIER_MAX_GRAPHS_DEFAULT
-
-
-def _clamp_carrier(graphs, limit):
+def _clamp_carrier(graphs, limit, what):
     if len(graphs) > limit:
         logger.warning(
-            f"Carrier clamped to {limit} graphs (was {len(graphs)}) — "
+            f"{what} clamped to {limit} graphs (was {len(graphs)}) — "
             "raise OKF_CARRIER_MAX_GRAPHS if the deployment is larger by design"
         )
         return graphs[:limit]
@@ -2674,9 +2656,9 @@ def align_inputs(self, inputs, cur_node, runtime_graph, llm_parameters_dict, **k
         _sticky_graph_names = (_ctx.get("sticky_graph_names") or []) or (_gp(kwargs, "sticky_graph_names", []) or [])
         # #2081 F5b — clamp both carrier lists (env OKF_CARRIER_MAX_GRAPHS,
         # default 4096): an oversized carrier must not reach the wire.
-        _carrier_limit = _carrier_max_graphs()
-        _graph_names = _clamp_carrier(_graph_names, _carrier_limit)
-        _sticky_graph_names = _clamp_carrier(_sticky_graph_names, _carrier_limit)
+        _carrier_limit = carrier_max_graphs()
+        _graph_names = _clamp_carrier(_graph_names, _carrier_limit, "Authorized carrier")
+        _sticky_graph_names = _clamp_carrier(_sticky_graph_names, _carrier_limit, "Sticky set")
         if _exclude_legacy:
             logger.info("Carrier carries the okf_only signal (::no_legacy:) — the legacy free-form corpus is excluded")
         if _sticky_graph_names:

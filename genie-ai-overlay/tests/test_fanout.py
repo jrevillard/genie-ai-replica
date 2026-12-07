@@ -1512,7 +1512,9 @@ class TestCarrierClamp:
             mock_tracer.return_value.start_span.return_value = span
             await mod.invoke_fanout(stub, input, input_dict, ["GRAPH", "OKF_A_v1"])
         attrs = {c.args[0]: c.args[1] for c in span.set_attribute.call_args_list if c.args}
-        assert attrs.get("rag.route.sticky") == "OKF_A_v1,OKF_B_v1"
+        # Bounded echo: count + head — a crawl-scale sticky set must not ride
+        # a span attribute as a deployment fingerprint.
+        assert attrs.get("rag.route.sticky") == "n=2;head=OKF_A_v1,OKF_B_v1"
 
     async def test_has_graph_miss_logs_count_not_inventory(self):
         """The has_graph-miss error names the COUNT of server graphs, never

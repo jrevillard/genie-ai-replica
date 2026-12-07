@@ -64,18 +64,23 @@ derived defaults. */ -}}
        two-switch gate (#2385): a member of opea.legacyQuery.components
        follows opea.legacyQuery.enabled, every other node (dataprep)
        follows opea.enabled — the same genieai-umbrella.opeaGate helper
-       the Deployments and the pre-install dep-check read, so this list
-       and what the TIER renders cannot drift. The list names the OPEA
-       orchestrators whose Deployment mounts the vllm-api-key Secret
-       through a NON-optional secretKeyRef (gpuApiKeyEnv); translation
-       is a family member that mounts no Secret, so it is not here.
-       Scope: the OPEA tier ONLY. The agent and OKF tiers mount the same
-       Secret under their own switches (agent-service, okf-server, the
-       ragas sidecar) and are NOT covered by this list — a separate gap,
-       tracked in #2393, not an OPEA membership question. Adding an OPEA
-       consumer = add it to THIS list AND to the assertion block below
-       (the file-top contract holds: the gate and the assertions are two
-       halves of one contract). */ -}}
+       the Deployments and the pre-install dep-check read, so the GATES
+       cannot drift off what renders. The LIST half is hand-maintained:
+       Helm cannot introspect another template's gpuApiKeyEnv includes,
+       so nothing enforces this enumeration against the rendered
+       Deployments — a consumer added without it is silently uncovered
+       (the file top's run-14/15 history is exactly that class). The
+       list names the OPEA orchestrators whose Deployment mounts the
+       vllm-api-key Secret through a NON-optional secretKeyRef
+       (gpuApiKeyEnv); translation is a family member that mounts no
+       Secret, so it is not here. Scope: the OPEA tier ONLY. The agent
+       and OKF tiers mount the same Secret under their own switches
+       (agent-service, okf-server, the ragas sidecar) and are NOT
+       covered by this list — a separate gap, tracked in #2393, not an
+       OPEA membership question. Adding an OPEA consumer = add it to
+       THIS list AND to the assertion block below (the file-top
+       contract holds: the gate and the assertions are two halves of
+       one contract). */ -}}
 {{- $gpuSecretConsumers := list "chatqna" "embedding" "retriever" "reranker" "dataprep" -}}
 {{- $gpuSecretOn := false -}}
 {{- range $node := $gpuSecretConsumers -}}

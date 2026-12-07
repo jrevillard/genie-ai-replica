@@ -727,7 +727,7 @@ A: In `auto` mode, it falls back to CPU and retries. In `gpu` mode, the translat
 
 - **Architecture Specification:** `TRANSLATION-SERVICE-ARCHITECTURE.md`
 - **Language Maps:** `services/translation/language-maps/`
-- **Backend Implementations:** `services/translation/cpu-translate-backend.js`, `services/translation/gpu-translate-backend.js`
+- **Backend Implementations:** `src/adapters/cpu-translation/translation.js`, `src/adapters/vllm/translation.js`
 - **Main Service:** `services/translation-service.js`
 
 ---

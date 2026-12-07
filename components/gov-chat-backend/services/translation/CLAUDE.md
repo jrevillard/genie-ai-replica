@@ -37,7 +37,7 @@ same `(content, lang, model)` could change. Examples:
 
 - Changes to `text-edges.js` (`splitEdges` — lead/core/trail handling).
 - Changes to `markdown-normalize.js` (`normalizeInlineSpacing` — run-in bold fix, script gate).
-- Changes to the LLM prompt (`gpu-translate-backend.js` `formatRequest`, or `CHATQNA_*` prompt env vars that affect translation).
+- Changes to the LLM prompt (`src/adapters/vllm/translation.js` `formatRequest`, or `CHATQNA_*` prompt env vars that affect translation).
 - Changes to how text nodes are extracted/replaced in `translation-service.js`.
 - Changes to the `stream-boundary.js` separator logic that affects what units reach the translator.
 
@@ -104,5 +104,5 @@ one-off operator script must not race the connection handshake.
 | `markdown-normalize.js`                                 | `normalizeInlineSpacing` — inject space for run-in `**bold**Text`.                                                                                                                                   |
 | `translation-cache-key.js`                              | `translationCacheKey` + `TRANSLATION_LOGIC_VERSION`.                                                                                                                                                 |
 | `stream-boundary.js`                                    | Streaming unit boundary detection (used by `routes/query-routes.js`).                                                                                                                                |
-| `gpu-translate-backend.js` / `cpu-translate-backend.js` | Translation backends (vLLM / NLLB).                                                                                                                                                                  |
+| `src/adapters/vllm/translation.js` / `src/adapters/cpu-translation/translation.js` | Translation backends (vLLM / NLLB).                                                                                                                                                                  |
 | `language-maps/`                                        | Per-model language code maps, derived from `language-registry.json` — the single source of the supported languages (canonical code, name, script, per-model codes), shared with the chatqna service. |

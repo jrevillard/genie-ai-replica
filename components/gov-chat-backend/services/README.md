@@ -223,14 +223,14 @@ The Translation Service provides comprehensive language translation capabilities
 
 #### Backend Architecture
 
-**CPU Backend** (`translation/cpu-translate-backend.js`):
+**CPU Backend** (`../../src/adapters/cpu-translation/translation.js`):
 - Uses `@xenova/transformers` for local ML translation
 - Supports NLLB-200 model by default (configurable via `.env`)
 - Runs in dedicated worker thread to prevent main thread blocking
 - Configurable thread count and batch processing
 - Ideal for development and low-volume translation needs
 
-**GPU Backend** (`translation/gpu-translate-backend.js`):
+**GPU Backend** (`../../src/adapters/vllm/translation.js`):
 - Uses vLLM translation guardrail service for GPU-accelerated translation
 - Supports TranslateGemma and Gemma-3 models (configurable via `.env`)
 - Faster translation for high-volume scenarios
@@ -334,7 +334,7 @@ const translated = await translationService.translate(
 
 #### CPU Translation Worker
 
-**File**: `translation/cpu-translation-worker.js`
+**File**: `../../src/adapters/cpu-translation/cpu-translation-worker.js`
 
 Runs in a separate worker thread to handle CPU-intensive translation:
 
@@ -665,7 +665,7 @@ The translation service uses a modular language map system to support multiple t
 
 4. **Register Language Map** (in backend):
    ```javascript
-   // cpu-translate-backend.js or gpu-translate-backend.js
+   // src/adapters/cpu-translation/translation.js or src/adapters/vllm/translation.js
    loadLanguageMap(modelId) {
      const modelToMap = {
        'existing-model': './language-maps/existing-map.js',

@@ -1,5 +1,5 @@
 const { parentPort, workerData } = require('worker_threads');
-const { logger } = require('../../shared-lib');
+const { logger } = require('../../../shared-lib');
 
 /**
  * CPU Translation Worker

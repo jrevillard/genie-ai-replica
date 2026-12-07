@@ -1,5 +1,8 @@
 'use strict';
 
+const fs = require('fs');
+const path = require('path');
+
 require('../setup-env');
 
 jest.mock('dotenv', () => ({ config: jest.fn() }));
@@ -95,6 +98,13 @@ describe('CpuTranslateBackend', () => {
     });
 
     it('should spawn worker and send init message', () => {
+      // The worker must exist beside its adapter: a moved adapter with a
+      // stale worker path only fails asynchronously in production.
+      const workerPath = path.join(
+        path.dirname(require.resolve('../../src/adapters/cpu-translation/translation')),
+        'cpu-translation-worker.js'
+      );
+      expect(fs.existsSync(workerPath)).toBe(true);
       expect(Worker).toHaveBeenCalledWith(
         expect.stringContaining('cpu-translation-worker.js'),
         expect.objectContaining({

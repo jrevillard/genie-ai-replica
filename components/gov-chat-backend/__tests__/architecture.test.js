@@ -20,7 +20,6 @@ const LEGACY_ALLOWLIST = [
   'routes',
   'scripts',
   'services',
-  'shared-lib', // logical spec: the Docker image's copy of shared/lib
   'test-fixtures',
   'tests',
   'tracing.js',
@@ -100,7 +99,9 @@ function makeGate(root) {
       const spec = m[1];
       // shared-lib is a LOGICAL spec (jest moduleNameMapper; the Dockerfile
       // copies shared/lib there), never a filesystem path, whatever the
-      // relative prefix resolves to: treat it as a library target.
+      // relative prefix resolves to: treat it as a library target (target
+      // null), so R1 catches it in domain/ and the path rules never see it.
+      // The regex deliberately matches any directory named shared/lib.
       const logical = /(^|\/)shared(-lib|\/lib)(\/|$)/.test(spec);
       const target = logical
         ? null

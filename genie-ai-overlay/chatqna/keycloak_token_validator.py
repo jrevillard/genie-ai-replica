@@ -67,6 +67,12 @@ def _expected_issuers() -> list:
 _jwks_keys: list | None = None
 _jwks_fetched_at: float = 0.0
 _JWKS_CACHE_TTL = 300  # 5 minutes
+# The refetch-on-unknown-kid path (see validate_token) bypasses the TTL cache,
+# so it carries its own bound: at most one FORCED refetch per this window.
+# Without it, a caller sending random kids would turn every miss into a
+# Keycloak GET — a fetch storm against the identity provider.
+_JWKS_FORCE_REFETCH_COOLDOWN = 10.0  # seconds
+_jwks_forced_at: float = 0.0
 # One lock per running event loop. ``asyncio.Lock`` binds to whichever loop
 # created it; pytest-asyncio spawns a fresh loop per test, so a module-level
 # lock breaks across the second test. Key by ``id(loop)`` to stay portable.
@@ -89,20 +95,43 @@ def _jwks_lock() -> asyncio.Lock:
     return lock
 
 
-async def _fetch_jwks():
-    """Fetch JWKS from Keycloak with caching. Concurrent callers share one HTTP GET."""
-    global _jwks_keys, _jwks_fetched_at
+async def _fetch_jwks(force: bool = False):
+    """Fetch JWKS from Keycloak with caching. Concurrent callers share one HTTP GET.
+
+    ``force=True`` is the refetch-on-unknown-kid path: it BYPASSES the TTL
+    freshness check (a realm key rotation can invalidate the cached set long
+    before the 300 s window expires) while keeping the single-flight lock,
+    and it is BOUNDED to one forced refetch per
+    ``_JWKS_FORCE_REFETCH_COOLDOWN``: when any fetch — a forced one
+    (including a failed attempt) or a normal-path refresh — already ran
+    inside the window, the cached set answers (the caller's kid miss
+    stands) and no GET reaches Keycloak. Bar an in-window rotation: the
+    miss then stands until the window lapses, still bounded.
+    """
+    global _jwks_keys, _jwks_fetched_at, _jwks_forced_at
 
     now = datetime.now(UTC).timestamp()
     # Fast path: cached and still fresh → return without taking the lock.
-    if _jwks_keys and (now - _jwks_fetched_at) < _JWKS_CACHE_TTL:
+    if not force and _jwks_keys and (now - _jwks_fetched_at) < _JWKS_CACHE_TTL:
         return _jwks_keys
 
     async with _jwks_lock():
         # Double-check under the lock: a parallel fetcher may have just refreshed it.
         now = datetime.now(UTC).timestamp()
-        if _jwks_keys and (now - _jwks_fetched_at) < _JWKS_CACHE_TTL:
+        if not force and _jwks_keys and (now - _jwks_fetched_at) < _JWKS_CACHE_TTL:
             return _jwks_keys
+
+        if force:
+            if (now - max(_jwks_fetched_at, _jwks_forced_at)) < _JWKS_FORCE_REFETCH_COOLDOWN:
+                # Any fetch of ANY kind inside the cooldown window — a
+                # forced refetch (including a FAILED one: a dead identity
+                # provider is not retried per request) or a normal-path
+                # refresh, whose set a forced GET would just reproduce —
+                # answers from the cache and the kid miss stands. Barring a
+                # rotation INSIDE the window: the miss then stands until
+                # the window lapses — still bounded.
+                return _jwks_keys
+            _jwks_forced_at = now
 
         # .rstrip('/'), like _expected_issuers: a deployment setting the var
         # with a trailing slash must not double it into the JWKS path — the
@@ -112,7 +141,17 @@ async def _fetch_jwks():
             async with httpx.AsyncClient(timeout=10.0) as client:
                 response = await client.get(jwks_uri)
                 response.raise_for_status()
-                _jwks_keys = response.json().get("keys", [])
+                keys = response.json().get("keys", [])
+                if not keys:
+                    # An empty answer is NOT a refresh: it must not replace
+                    # the cached set. An empty cache never satisfies the
+                    # freshness fast path (it is falsy), so caching it would
+                    # turn every request into a Keycloak GET — a fetch storm
+                    # the freshness fast path exists to prevent. The cached
+                    # set keeps serving; a kid miss still stands.
+                    logger.warning(f"JWKS refresh from {jwks_uri} carried no key; keeping the cached set")
+                    return _jwks_keys
+                _jwks_keys = keys
                 _jwks_fetched_at = now
                 logger.info(f"JWKS refreshed from {jwks_uri} ({len(_jwks_keys)} keys)")
                 return _jwks_keys
@@ -165,6 +204,13 @@ async def validate_token(token: str) -> dict | None:
             return None
 
         key_data = _find_key(keys, kid)
+        if key_data is None:
+            # The realm may have rotated its signing key since the cache was
+            # filled: force ONE cache-invalidated refetch before refusing
+            # (bounded — see _fetch_jwks). A kid the REFRESHED set still
+            # does not carry is a genuine unknown kid.
+            keys = await _fetch_jwks(force=True)
+            key_data = _find_key(keys, kid)
         if not key_data:
             logger.warning(f"No matching JWKS key for kid: {kid}")
             return None

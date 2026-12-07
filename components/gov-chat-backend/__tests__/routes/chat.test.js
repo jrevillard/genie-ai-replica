@@ -614,15 +614,63 @@ describe('GET /api/chat/query/:queryId/messages', () => {
 });
 
 describe('GET /api/chat/messages/:messageId/query', () => {
-  it('should return 200 with originating query', async () => {
-    const originQuery = { _id: 'queries/q-1', _key: 'q-1', text: 'What is AI?' };
+  // The stored pause block a paused turn reads back — the shape
+  // agentPauseBlock persists, mirrored from query-routes.test.js's
+  // STORED_PAUSE (the seam-faithful items: tool + label + argument_summary).
+  const STORED_PAUSE = {
+    pause_id: 'pause-123',
+    kind: 'choice',
+    items: [{ tool: 'book_slot', label: 'Book the slot', argument_summary: '{"slot_id": "slot-b"}' }],
+    options: ['Monday 09:00', 'Tuesday 14:00'],
+    minted_at: 1764300000.5,
+    lifetime_s: 3600,
+    continuation: 'v1.opaque-signed-continuation.not-opened-by-the-bff',
+    decided: false
+  };
+
+  it('should return 200 with the client-facing projection of the own originating query', async () => {
+    const originQuery = {
+      query: {
+        _id: 'queries/q-1',
+        _key: 'q-1',
+        userId: mockUser.iss_sub,
+        text: 'What is AI?',
+        metadata: { agent_run: { run_id: 'run-1', pause: { ...STORED_PAUSE } } }
+      },
+      relationship: { responseType: 'primary', confidenceScore: 0.9, createdAt: '2025-01-01T00:00:00.000Z' }
+    };
     chatHistoryService.findOriginatingQuery.mockResolvedValue(originQuery);
 
     const response = await authGet('/api/chat/messages/msg-1/query');
 
     expect(response.status).toBe(200);
-    expect(response.body).toEqual(originQuery);
-    expect(chatHistoryService.findOriginatingQuery).toHaveBeenCalledWith('msg-1');
+    expect(chatHistoryService.findOriginatingQuery).toHaveBeenCalledWith('msg-1', mockUser.iss_sub);
+    // The doc's display-safe fields and the relationship ride through…
+    expect(response.body.relationship).toEqual(originQuery.relationship);
+    expect(response.body.query._key).toBe('q-1');
+    expect(response.body.query.text).toBe('What is AI?');
+    expect(response.body.query.metadata.agent_run.run_id).toBe('run-1');
+    expect(response.body.query.metadata.agent_run.pause.pause_id).toBe('pause-123');
+    expect(response.body.query.metadata.agent_run.pause.items).toEqual(STORED_PAUSE.items);
+    // …the persisted pause block's server-side pair never does.
+    expect(response.body.query.metadata.agent_run.pause.continuation).toBeUndefined();
+    expect(response.body.query.metadata.agent_run.pause.decided).toBeUndefined();
+  });
+
+  // The foreign-owner refusal lives at the SERVICE (a foreign query reads
+  // as none — pinned in chat-history-service.test.js); through this route
+  // it is indistinguishable from the missing-document 404 below.
+
+  it('should return 401 when req.user.iss_sub is missing', async () => {
+    // req.user is the provisioned user document (the middleware attaches
+    // it, not the decoded claims), so the provisioning override is what
+    // removes iss_sub from the request.
+    userProvisioningService.provisionUser.mockResolvedValue({ ...mockUser, iss_sub: undefined });
+
+    const response = await authGet('/api/chat/messages/msg-1/query');
+
+    expect(response.status).toBe(401);
+    expect(response.body.error).toBe('UNAUTHENTICATED');
   });
 
   it('should return 404 when no originating query found', async () => {

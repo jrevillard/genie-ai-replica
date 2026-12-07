@@ -1429,7 +1429,11 @@ def test_an_expired_continuation_is_refused_naming_the_lifetime(tmp_path):
     assert record.outcome == OUTCOME_ERROR
     assert "3600" in record.error  # the carried lifetime is named
     assert "expired" in record.error
-    assert [event.kind.value for event in events] == ["run_started", "run_error"]
+    # The refusal is DISTINGUISHABLE on the seam (ADR-017 D3b): the
+    # resume_refused marker precedes the run_error terminal, carrying the
+    # reason — the BFF's revert consumes it even after the SSE 200 opened.
+    assert [event.kind.value for event in events] == ["run_started", "resume_refused", "run_error"]
+    assert "expired" in events[1].payload["message"]
     assert adapter.calls == []
 
 
@@ -1538,7 +1542,9 @@ def test_a_corrupt_continuation_is_refused_as_the_one_terminal(tmp_path):
 
     assert record.outcome == OUTCOME_ERROR
     assert "continuation" in record.error
-    assert [event.kind.value for event in events] == ["run_started", "run_error"]
+    # D3b: a resume refusal carries the marker before the terminal — the
+    # run_error stays the ONE terminal (the marker is not one).
+    assert [event.kind.value for event in events] == ["run_started", "resume_refused", "run_error"]
     assert adapter.calls == []
 
 

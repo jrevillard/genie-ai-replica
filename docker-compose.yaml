@@ -3022,6 +3022,10 @@ services:
       # defaults on every ingest.
       RETRIEVER_ARANGO_DISTANCE_STRATEGY: ${RETRIEVER_ARANGO_DISTANCE_STRATEGY:-COSINE}
       RETRIEVER_ARANGO_NUM_CENTROIDS: ${RETRIEVER_ARANGO_NUM_CENTROIDS:-1}
+      # The BM25 view this service creates at ingest links THIS analyzer —
+      # the same variable the retriever's BM25 queries tokenize with
+      # (mismatch = zero rows for every BM25 query).
+      RETRIEVER_HYBRID_BM25_ANALYZER: ${RETRIEVER_HYBRID_BM25_ANALYZER:-text_en}
       DOCUMENT_REPOSITORY_URL: http://document-repository:3001
       BACKEND_SERVICE_URL: http://backend:3000
       # Content-only chunking — OKF concept completion callbacks

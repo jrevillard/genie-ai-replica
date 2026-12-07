@@ -1445,14 +1445,54 @@ describe('POST /', () => {
 // AC1.5: GET /:queryId
 // ============================================================
 describe('GET /:queryId', () => {
-  it('should return 200 with query', async () => {
-    const query = { _key: 'q1', text: 'test' };
+  it('should return 200 with the client-facing projection of the own query', async () => {
+    // STORED_PAUSE (below, with the pause decision endpoint's tests) is the
+    // canonical persisted block this file pins against.
+    const query = {
+      _key: 'q1',
+      userId: 'http://localhost:8080/realms/genie#user-123',
+      text: 'test',
+      metadata: { agent_run: { run_id: 'run-1', pause: { ...STORED_PAUSE } } }
+    };
     queryService.getQuery.mockResolvedValue(query);
 
     const response = await authGet('/api/queries/q1');
 
     expect(response.status).toBe(200);
-    expect(response.body).toEqual(query);
+    // The doc's display-safe fields ride through…
+    expect(response.body._key).toBe('q1');
+    expect(response.body.text).toBe('test');
+    expect(response.body.metadata.agent_run.run_id).toBe('run-1');
+    expect(response.body.metadata.agent_run.pause.pause_id).toBe(STORED_PAUSE.pause_id);
+    expect(response.body.metadata.agent_run.pause.items).toEqual(STORED_PAUSE.items);
+    // …the persisted pause block's server-side pair never does.
+    expect(response.body.metadata.agent_run.pause.continuation).toBeUndefined();
+    expect(response.body.metadata.agent_run.pause.decided).toBeUndefined();
+  });
+
+  it("should return 404 for another user's query — existence never revealed", async () => {
+    queryService.getQuery.mockResolvedValue({
+      _key: 'q1',
+      userId: 'http://localhost:8080/realms/genie#someone-else',
+      text: "another user's question"
+    });
+
+    const response = await authGet('/api/queries/q1');
+
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({ message: 'Query not found' });
+  });
+
+  it('should return 401 when req.user.iss_sub is missing', async () => {
+    keycloakAuthMiddleware.authenticate.mockImplementation((req, res, next) => {
+      req.user = { _key: 'user-123' }; // missing iss_sub
+      next();
+    });
+
+    const response = await authGet('/api/queries/q1');
+
+    expect(response.status).toBe(401);
+    expect(response.body.error).toBe('UNAUTHENTICATED');
   });
 
   it('should return 500 on service error', async () => {
@@ -3063,9 +3103,13 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
 
   // ── the start-failure revert: the single-use decision is consumed BEFORE
   // the resumed run exists. A start failure before any SSE header (a proxy
-  // 502/429/503/504, a posture throw, a user abort) must revert the pause
-  // block, or every retry 409s forever. A failure AFTER the SSE headers is
-  // the relay's stream — the pause stays decided.
+  // 502/429/503/504, a posture throw, a user abort — and since ADR-017
+  // D3b, the agent's pre-stream resume refusal: a 4xx JSON answer) must
+  // revert the pause block, or every retry 409s forever. A failure AFTER
+  // the SSE headers is the relay's stream — the pause stays decided,
+  // EXCEPT the distinguishable refusal: a resumed run the agent refuses
+  // in-stream announces `resume_refused`, and that marker un-consumes the
+  // decision through the writer's hook.
   it('a 502 from the proxy start reverts the recorded decision — the pause stays decidable', async () => {
     setupPauseResolution();
     queryService.initStreamQuery.mockResolvedValue({
@@ -3099,6 +3143,45 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
 
     expect(response.status).toBe(500);
     expect(response.body.message).toBe('db down');
+    expect(queryService.revertAgentPauseDecision).toHaveBeenCalledWith('q1', 'pause-123');
+  });
+
+  it('the agent’s pre-stream resume_refused 422 reaches the client and reverts the recorded decision', async () => {
+    // ADR-017 D3b's headline path, end to end at the BFF: the agent refuses
+    // the resume BEFORE its stream opens (a 422 JSON body), the writer's
+    // refusal ladder answers it before any SSE header, and the route's
+    // start-failure revert un-consumes the decision — the pause is
+    // decidable again, and a repaired retry can succeed.
+    setupPauseResolution();
+    queryService.initStreamQuery.mockResolvedValue({
+      queryId: 'q-resumed',
+      opeaUrl: 'http://chatqna:8888/v1/chatqna',
+      opeaPayload: { messages: [] },
+      authHeaders: { authorization: `Bearer ${validToken}` },
+      queryData: { userId: 'user-123', sessionId: 's1', messages: [] }
+    });
+    queryService.revertAgentPauseDecision.mockResolvedValue({ status: 'reverted' });
+    const refusalStream = new Readable({ read() {} });
+    refusalStream.push(
+      JSON.stringify({
+        error: 'resume_refused',
+        message: 'the resume decisions cover call indices [] but the pending calls are [0]'
+      })
+    );
+    refusalStream.push(null);
+    axios.post.mockResolvedValue({ status: 422, headers: {}, data: refusalStream });
+
+    const response = await authDecide('q1', 'pause-123', { decision: DECISION });
+
+    // The refusal reaches the client verbatim (the passthrough), as JSON —
+    // no SSE 200 ever opened.
+    expect(response.status).toBe(422);
+    expect(response.headers['content-type']).toContain('application/json');
+    expect(response.body.error).toBe('resume_refused');
+    expect(response.body.message).toContain('[0]');
+    // The consumed decision was un-consumed through the start-failure
+    // revert: the strand #2402 kills is impossible on this path.
+    expect(queryService.revertAgentPauseDecision).toHaveBeenCalledTimes(1);
     expect(queryService.revertAgentPauseDecision).toHaveBeenCalledWith('q1', 'pause-123');
   });
 
@@ -3140,6 +3223,62 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
     // decision's — reverting would let the stream's partial answer race a
     // second decision.
     expect(queryService.revertAgentPauseDecision).not.toHaveBeenCalled();
+  });
+
+  it('a mid-stream resume_refused marker DOES revert — the distinguishable refusal un-consumes the decision', async () => {
+    // ADR-017 D3b: a resume the agent refuses IN-STREAM (the pre-stream
+    // gate's expiry race) leaves the recorded decision consumed behind an
+    // OPENED 200, where the start-failure revert cannot fire. The
+    // `resume_refused` marker event is the distinguishable answer: the
+    // writer fires the route's revert hook once, then the run_error that
+    // follows ends the stream with the legacy error contract. The marker
+    // itself writes no client frame.
+    setupPauseResolution();
+    queryService.initStreamQuery.mockResolvedValue({
+      queryId: 'q-resumed',
+      opeaUrl: 'http://chatqna:8888/v1/chatqna',
+      opeaPayload: { messages: [] },
+      authHeaders: { authorization: `Bearer ${validToken}` },
+      queryData: { userId: 'user-123', sessionId: 's1', messages: [] }
+    });
+    queryService.revertAgentPauseDecision.mockResolvedValue({ status: 'reverted' });
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
+
+    const responsePromise = authDecide('q1', 'pause-123', { decision: DECISION });
+    responsePromise.catch(() => {});
+    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+    mockStream.push(
+      `data: ${JSON.stringify(envelope('resume_refused', { message: 'the continuation expired' }, { seq: 0 }))}\n\n`
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    mockStream.push(
+      `data: ${JSON.stringify(envelope('run_error', { code: 'error', message: 'the continuation expired' }, { seq: 1 }))}\n\n`
+    );
+    const response = await responsePromise;
+    // The hook is fire-and-forget on the writer side: bounded wait until it
+    // reached the mock (a resolved mock, so the wait is short and bounded).
+    for (let i = 0; i < 500 && queryService.revertAgentPauseDecision.mock.calls.length === 0; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+
+    expect(response.status).toBe(200);
+    expect(response.headers['content-type']).toContain('text/event-stream');
+    const frames = response.text
+      .split('\n')
+      .filter((line) => line.startsWith('data: '))
+      .map((line) => JSON.parse(line.slice(6)));
+    // The marker rides no client frame — the error contract is the client's
+    // whole view; the revert is server-side.
+    expect(frames.map((f) => f.type)).toEqual(['error']);
+    expect(frames[0].code).toBe('AGENT_RUN_ERROR');
+    // The consumed decision was un-consumed through the marker: the pause is
+    // decidable again, on the SAME gates the record used, reversed.
+    expect(queryService.revertAgentPauseDecision).toHaveBeenCalledTimes(1);
+    expect(queryService.revertAgentPauseDecision).toHaveBeenCalledWith('q1', 'pause-123');
   });
 });
 

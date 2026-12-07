@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { keycloakAuthMiddleware } = require('../middleware/keycloak-auth-middleware');
+const { clientFacingMetadata } = require('../services/agent-run-contract');
 const { logger } = require('../shared-lib');
 const { parsePositiveInt } = require('../shared-lib');
 
@@ -678,17 +679,27 @@ module.exports = (chatHistoryService) => {
    */
   router.get('/messages/:messageId/query', async (req, res, next) => {
     try {
+      const userId = extractUserId(req);
+      if (!userId) {
+        return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
+      }
       const { messageId } = req.params;
 
       logger.info(`Finding originating query for message ${messageId}`);
 
       const query = await chatHistoryService.findOriginatingQuery(messageId);
 
-      if (!query) {
+      // The ownership gate (the idiom the pause decision endpoint applies
+      // to this collection): a foreign query and a missing one share one
+      // 404 — existence is never revealed. The strip keeps the pause
+      // block's server-side pair (the signed continuation and the decided
+      // single-use fact) off the wire; only the doc's owner ever sees the
+      // display-safe remainder.
+      if (!query || !query.query || query.query.userId !== userId) {
         return res.status(404).json({ message: 'No originating query found for this message' });
       }
 
-      res.json(query);
+      res.json({ ...query, query: { ...query.query, metadata: clientFacingMetadata(query.query.metadata) } });
     } catch (error) {
       logger.error(`Error finding originating query for message ${req.params.messageId}: ${error.message}`, {
         stack: error.stack

@@ -614,15 +614,75 @@ describe('GET /api/chat/query/:queryId/messages', () => {
 });
 
 describe('GET /api/chat/messages/:messageId/query', () => {
-  it('should return 200 with originating query', async () => {
-    const originQuery = { _id: 'queries/q-1', _key: 'q-1', text: 'What is AI?' };
+  it('should return 200 with the client-facing projection of the own originating query', async () => {
+    const originQuery = {
+      query: {
+        _id: 'queries/q-1',
+        _key: 'q-1',
+        userId: mockUser.iss_sub,
+        text: 'What is AI?',
+        metadata: {
+          agent_run: {
+            run_id: 'run-1',
+            pause: {
+              pause_id: 'pause-1',
+              kind: 'tool_approval',
+              minted_at: '2026-12-07T00:00:00.000Z',
+              lifetime_s: 900,
+              items: [{ label: 'write_file', summary: 'path.txt' }],
+              continuation: 'signed-continuation-blob',
+              decided: false
+            }
+          }
+        }
+      },
+      relationship: { responseType: 'primary', confidenceScore: 0.9, createdAt: '2025-01-01T00:00:00.000Z' }
+    };
     chatHistoryService.findOriginatingQuery.mockResolvedValue(originQuery);
 
     const response = await authGet('/api/chat/messages/msg-1/query');
 
     expect(response.status).toBe(200);
-    expect(response.body).toEqual(originQuery);
     expect(chatHistoryService.findOriginatingQuery).toHaveBeenCalledWith('msg-1');
+    // The doc's display-safe fields and the relationship ride through…
+    expect(response.body.relationship).toEqual(originQuery.relationship);
+    expect(response.body.query._key).toBe('q-1');
+    expect(response.body.query.text).toBe('What is AI?');
+    expect(response.body.query.metadata.agent_run.run_id).toBe('run-1');
+    expect(response.body.query.metadata.agent_run.pause.pause_id).toBe('pause-1');
+    expect(response.body.query.metadata.agent_run.pause.items).toEqual([{ label: 'write_file', summary: 'path.txt' }]);
+    // …the persisted pause block's server-side pair never does.
+    expect(response.body.query.metadata.agent_run.pause.continuation).toBeUndefined();
+    expect(response.body.query.metadata.agent_run.pause.decided).toBeUndefined();
+  });
+
+  it("should return 404 for another user's originating query — existence never revealed", async () => {
+    chatHistoryService.findOriginatingQuery.mockResolvedValue({
+      query: {
+        _id: 'queries/q-1',
+        _key: 'q-1',
+        userId: 'http://localhost:8080/realms/genie#someone-else',
+        text: "another user's question"
+      },
+      relationship: { responseType: 'primary' }
+    });
+
+    const response = await authGet('/api/chat/messages/msg-1/query');
+
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({ message: 'No originating query found for this message' });
+  });
+
+  it('should return 401 when req.user.iss_sub is missing', async () => {
+    // req.user is the provisioned user document (the middleware attaches
+    // it, not the decoded claims), so the provisioning override is what
+    // removes iss_sub from the request.
+    userProvisioningService.provisionUser.mockResolvedValue({ ...mockUser, iss_sub: undefined });
+
+    const response = await authGet('/api/chat/messages/msg-1/query');
+
+    expect(response.status).toBe(401);
+    expect(response.body.error).toBe('UNAUTHENTICATED');
   });
 
   it('should return 404 when no originating query found', async () => {

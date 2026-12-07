@@ -22,7 +22,7 @@ const {
 } = require('../services/translation/language-request');
 const { writeSSEFrame } = require('../services/sse-frame');
 const { parsePositiveInt } = require('../shared-lib');
-const { AppError } = require('../middleware/errors');
+const { AppError, NotFoundError } = require('../middleware/errors');
 
 /**
  * @description The language the caller asked for, normalized.
@@ -1304,6 +1304,8 @@ module.exports = (queryService) => {
    *                   type: string
    *                 response:
    *                   type: string
+   *       401:
+   *         description: Unauthorized
    *       404:
    *         description: Query not found
    *       500:
@@ -1311,9 +1313,22 @@ module.exports = (queryService) => {
    */
   router.get('/:queryId', async (req, res) => {
     try {
+      const userId = req.user?.iss_sub;
+      if (!userId) {
+        return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
+      }
       logger.info(`Fetching query with ID: ${req.params.queryId}`);
       const query = await queryService.getQuery(req.params.queryId);
-      res.json(query);
+      // The client door's ownership gate (the idiom the pause decision
+      // endpoint applies to this collection): a foreign query and a missing
+      // one share one 404 — existence is never revealed. The strip below
+      // keeps the pause block's server-side pair (the signed continuation
+      // and the decided single-use fact) off the wire; only the doc's owner
+      // ever sees the display-safe remainder.
+      if (!query || query.userId !== userId) {
+        throw new NotFoundError('Query not found');
+      }
+      res.json({ ...query, metadata: clientFacingMetadata(query.metadata) });
     } catch (error) {
       // A typed error (the service's own NotFoundError for a genuine
       // miss) renders its own statusCode and message — the same mapping

@@ -364,10 +364,10 @@ LABELING_STRATEGY = os.getenv("LABELING_STRATEGY", "llm")
 EMBEDDING_LABEL_THRESHOLD = float(os.getenv("EMBEDDING_LABEL_THRESHOLD", "0.75"))
 BM25_LABEL_THRESHOLD = float(os.getenv("BM25_LABEL_THRESHOLD", "2.00"))
 CONTENT_EXTRACTION_METHOD = os.getenv("CONTENT_EXTRACTION_METHOD", "opea")
-# D13 (ADR-017 slice 4): the analyzer the <GRAPH>_BM25_VIEW is linked with at
-# ingest. Same variable + default the retriever's BM25 queries use
-# (retriever/config.py) — a view linked with a different analyzer than the
-# queries tokenize with answers zero rows to every BM25 query.
+# The analyzer the <GRAPH>_BM25_VIEW is linked with at ingest. Same variable
+# + default the retriever's BM25 queries use (retriever/config.py) — a view
+# linked with a different analyzer than the queries tokenize with answers
+# zero rows to every BM25 query.
 HYBRID_BM25_ANALYZER = os.getenv("RETRIEVER_HYBRID_BM25_ANALYZER", "text_en")
 LOCK_FILE_PATH = "/tmp/genie_dataprep.lock"
 # PARALLEL INGEST (David, 2026-09-03: "repositories are independent units of
@@ -4533,20 +4533,20 @@ class GenieArangoDataprep(OpeaArangoDataprep):
                     inserted, last_err = await _retry_round("r2")
                 return {"inserted": inserted, "failed": True, "last_error": last_err or str(ve)[:300]}
 
-    def _ensure_bm25_view(self, graph_name: str):
+    def _create_bm25_view(self, graph_name: str) -> None:
         """Create the <graph>_BM25_VIEW ArangoSearch view over the graph's
-        _SOURCE collection (D13, ADR-017 slice 4: the view has ONE creator —
-        dataprep, the schema owner, at ingest).
+        _SOURCE collection. This method is the view's ONLY creator (see
+        ADR-017, D13): the retriever and the agent only read it — the
+        retriever degrades dense-only, observably, while the view is missing.
 
         Runs on every ingest of the graph and is idempotent: the registration
         path covers new graphs; the healthy-graph path covers graphs that
-        pre-date the slice, so an existing repo is never dense-only forever.
-        A view that already exists (pre-slice lazy creates by the retriever or
-        the agent) is skipped, never recreated. Best-effort: never raises —
-        on failure the retriever degrades dense-only, observably, until the
-        next ingest of the graph retries. Links the chunk ``text`` field plus
-        ``chunk_labels`` (the shape the retriever's BM25 leg queries); the
-        analyzer comes from the shared RETRIEVER_HYBRID_BM25_ANALYZER knob.
+        pre-date view-at-ingest, so an existing repo is never dense-only
+        forever. A view that already exists is skipped, never recreated.
+        Best-effort: never raises — on failure the next ingest of the graph
+        retries. Links the chunk ``text`` field plus ``chunk_labels`` (the
+        shape the retriever's BM25 leg queries); the analyzer comes from the
+        shared RETRIEVER_HYBRID_BM25_ANALYZER knob.
         """
         view_name = f"{graph_name}_BM25_VIEW"
         collection = f"{graph_name}_SOURCE"
@@ -4591,17 +4591,17 @@ class GenieArangoDataprep(OpeaArangoDataprep):
         DEFINITION (collections untouched) and re-register — auto-creation
         fills exactly the gaps. A healthy graph is a no-op return.
 
-        D13 (ADR-017 slice 4): also ensures the graph's <GRAPH>_BM25_VIEW —
-        on EVERY ingest of the graph (healthy graphs included), so graphs
-        that pre-date the view-at-ingest ownership get it on their next
-        re-ingest. See _ensure_bm25_view.
+        Also creates the graph's <GRAPH>_BM25_VIEW — on EVERY ingest of the
+        graph (healthy graphs included), so graphs that pre-date
+        view-at-ingest get it on their next re-ingest. See _create_bm25_view.
         """
         suffixes = ("_SOURCE", "_ENTITY", "_HAS_SOURCE", "_LINKS_TO")
         try:
             missing = [s for s in suffixes if not self.db.has_collection(f"{graph_name}{s}")]
             if self.db.has_graph(graph_name):
                 if not missing:
-                    self._ensure_bm25_view(graph_name)  # D13: healthy graphs get the view too (transition)
+                    # transition: graphs that pre-date view-at-ingest get theirs here
+                    self._create_bm25_view(graph_name)
                     return  # healthy — nothing else to do
                 logger.warning(
                     f"[ ensure-graph ] Graph {graph_name} exists but {len(missing)} member collection(s) "
@@ -4624,7 +4624,7 @@ class GenieArangoDataprep(OpeaArangoDataprep):
                 ],
             )
             logger.info(f"[ ensure-graph ] Registered named graph {graph_name}")
-            self._ensure_bm25_view(graph_name)  # D13: the view is born with the graph
+            self._create_bm25_view(graph_name)
         except Exception as e:  # pragma: no cover - already-exists / transient
             logger.warning(f"[ ensure-graph ] Could not register named graph {graph_name}: {e}")
 

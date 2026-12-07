@@ -46,11 +46,9 @@ labeling a graph under the old name. */ -}}
 {{- /* MODEL_HUB_EMBED_TIMEOUT_SECONDS bounds a wedged /embed read on the
 TEI/HF hub clients — Compose derives the same row (issue #1381: the live
 incident held an ingest thread 30+ min with no log line). */ -}}
-{{- /* D13 (ADR-017): the RETRIEVER_HYBRID_BM25_ANALYZER row reads the
-retriever block's key — the BM25 view dataprep creates at ingest links the
-analyzer the retriever's BM25 queries tokenize with; a view linked with a
-different analyzer answers zero rows. Cross-block read, like
-ARANGO_GRAPH_NAME below. */ -}}
+{{- /* The BM25 view dataprep creates at ingest links the analyzer from
+the retriever block's key (mismatch = zero rows for every BM25 query).
+Cross-block read, like ARANGO_GRAPH_NAME below. */ -}}
 {{- $tuningEnv := list
     (dict "name" "DATAPREP_COMPONENT_NAME" "value" ($opeaDataprep.dataprepComponentName | default "GENIE_DATAPREP_ARANGODB" | toString))
     (dict "name" "DATAPREP_INGEST_CONCURRENCY" "value" ($opeaDataprep.dataprepIngestConcurrency | default "1" | toString))

@@ -686,8 +686,8 @@ class GenieaiArangoRetriever(OpeaComponent):
         # ArangoDB round-trips for known-good graphs.
         self._bm25_views_ensured: set[str] = set()
         # graph_names whose BM25-channel problem was already REPORTED once
-        # (D13): a missing view or a failed availability check. The
-        # degradation stays observable without spamming one line per request.
+        # (missing view or failed availability check): the degradation stays
+        # observable without spamming one line per request.
         self._bm25_views_warned: set[str] = set()
 
         self._initialize_client()
@@ -840,30 +840,21 @@ class GenieaiArangoRetriever(OpeaComponent):
                 logger.debug(f"Connected to ArangoDB {self.db.version()}.")
 
             # Verify the BM25 ArangoSearch view for the default graph (Contextual
-            # Retrieval Part B). D13 (ADR-017 slice 4): the view's single
-            # creator is dataprep, at ingest — this is an availability CHECK;
-            # a missing view degrades dense-only, warned by the check itself.
-            # Other graph_names are checked lazily in _bm25_search on first use.
+            # Retrieval Part B). The view's single creator is dataprep, at
+            # ingest — a missing view degrades dense-only, warned by the check
+            # itself. Other graph_names are checked lazily in _bm25_search.
             if HYBRID_RETRIEVAL_ENABLED:
-                self._ensure_bm25_view(ARANGO_GRAPH_NAME)
+                self._check_bm25_view(ARANGO_GRAPH_NAME)
 
-    def _ensure_bm25_view(self, graph_name: str) -> bool:
+    def _check_bm25_view(self, graph_name: str) -> bool:
         """Verify the ArangoSearch BM25 view over <graph_name>_SOURCE exists.
 
-        D13 (ADR-017 slice 4): the view has ONE creator — dataprep, at ingest
-        (the schema owner). The retriever NEVER creates schema (P1: no write
-        by a non-owner); when the view is missing the BM25 channel degrades
-        fail-soft to dense-only, observably — one WARNING per graph per
-        process. Missing views are re-checked on every request (no negative
-        caching), so a view dataprep creates at its next ingest is picked up
-        without a restart. Returns True when the view is available.
-
-        (Pre-slice this method lazily CREATED the view; that write is gone.)
-
-        Best-effort: never raises. The view indexes the chunk ``text`` field
-        (the same field Part A populates with contextual prefixes) plus
-        ``chunk_labels`` so BM25 candidates can be label-filtered; the file id
-        is resolved downstream by the existing per-chunk enrichment AQL.
+        The view has ONE creator — dataprep, at ingest (see ADR-017, D13);
+        the retriever never writes schema. A missing view degrades the BM25
+        channel fail-soft to dense-only, reported once per graph per process.
+        Missing views are re-checked on every request (no negative caching),
+        so a view dataprep creates at its next ingest is picked up without a
+        restart. Returns True when the view is available. Never raises.
         """
         if graph_name in self._bm25_views_ensured:
             return True
@@ -912,11 +903,9 @@ class GenieaiArangoRetriever(OpeaComponent):
         safety net on the already-filtered rows. ``doc.id`` is the chunk ``_key`` so RRF can
         match identities across channels. Never raises — logs and returns [].
         """
-        if not self._ensure_bm25_view(graph_name):
-            # D13 transition: the view does not exist (dataprep has not
-            # ingested this graph since the slice landed). Dense-only,
-            # without querying a non-existent view — the degradation was
-            # warned once by the availability check itself.
+        if not self._check_bm25_view(graph_name):
+            # View absent — dense-only, without querying a non-existent view;
+            # the availability check reported the degradation once.
             return []
         view_name = f"{graph_name}_BM25_VIEW"
 

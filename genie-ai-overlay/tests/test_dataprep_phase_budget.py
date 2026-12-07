@@ -2861,10 +2861,11 @@ class TestTheDegradedPathIsActuallyGuarded:
         chunk indexed with no labels, indistinguishable downstream from a chunk
         the model genuinely labelled with nothing.
 
-        Scoped to chunk-METADATA dicts: a chunk write carries file_id /
-        chunk_index alongside chunk_labels. Dicts that merely NAME the field —
-        the <GRAPH>_BM25_VIEW link spec's ``"fields": {"chunk_labels": {}}``
-        options map (D13, ADR-017 slice 4) — are not chunk writes.
+        The scan is GLOBAL over every ``chunk_labels`` dict entry; the only
+        carve-out is by VALUE shape: a dict value is an options map (the
+        <GRAPH>_BM25_VIEW link spec's ``"fields": {"chunk_labels": {}}``),
+        never a label assignment, and a chunk write site renamed or added
+        anywhere keeps its list-valued entry guarded.
         """
         tree, _ = self._module_tree()
         offenders = []
@@ -2872,13 +2873,12 @@ class TestTheDegradedPathIsActuallyGuarded:
         for node in ast.walk(tree):
             if not (isinstance(node, ast.Dict) and node.keys):
                 continue
-            sibling_keys = {k.value for k in node.keys if isinstance(k, ast.Constant) and isinstance(k.value, str)}
-            if not ({"file_id", "chunk_index"} & sibling_keys):
-                continue
             for key, value in zip(node.keys, node.values, strict=True):
                 if not (isinstance(key, ast.Constant) and key.value == "chunk_labels"):
                     continue
                 seen += 1
+                if isinstance(value, ast.Dict):
+                    continue
                 if isinstance(value, ast.List) and not value.elts:
                     offenders.append(f"line {node.lineno}: chunk_labels is a literal []")
                 elif not (

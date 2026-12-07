@@ -1426,16 +1426,31 @@ describe('split-family round (#1857 #1859)', () => {
     expect(result.action).toBe('created');
   });
 
-  it('upsertConceptMeta createOnly refuses the unique-race update retry too (no silent overwrite)', async () => {
-    // Seed through the store directly: a row whose (repo_id, concept_id) the
-    // create-only path would collide on. The create branch sees the unique
-    // violation from the store; under createOnly it must REFUSE, not retry
-    // as an update.
+  it('upsertConceptMeta createOnly: the CREATE branch that loses the unique race REFUSES — never retried as an update', async () => {
+    // The exact #1857 race: the find sees NO row, the create hits the unique
+    // index, and the loser must refuse — not silently take the update path
+    // (the found-row refusal is covered by the first test in this describe;
+    // THIS one drives the unique-violation branch, which found-row tests
+    // never reach).
     mockDb._stores.okf_concepts_meta = mockDb._stores.okf_concepts_meta || {};
-    await conceptMeta.upsertConceptMeta('r1', parsedInput());
-    await expect(conceptMeta.upsertConceptMeta('r1', parsedInput(), { createOnly: true })).rejects.toMatchObject({
-      code: 'PART_ID_CONFLICT'
-    });
+    const col = mockDb.collection('okf_concepts_meta');
+    const realSave = col.save;
+    try {
+      col.save.mockImplementationOnce(async () => {
+        const e = new Error('unique constraint violated');
+        e.errorNum = 1210;
+        throw e;
+      });
+      // The row the concurrent writer landed between our find (empty) and
+      // our save (violation).
+      mockDb._stores.okf_concepts_meta['c1'] = { repo_id: 'r1', concept_id: 'concepts/health-policy', _key: 'c1' };
+      await expect(conceptMeta.upsertConceptMeta('r1', parsedInput(), { createOnly: true })).rejects.toMatchObject({
+        code: 'PART_ID_CONFLICT',
+        status: 409
+      });
+    } finally {
+      col.save = realSave; // restore even on assertion failure (no leak into sibling tests)
+    }
   });
 
   // #1859 — the ONE content-changed predicate: a title-only editor patch of a

@@ -570,6 +570,51 @@ describe('split-family round (#1856 #1857 #1858 #1860 #1863)', () => {
     expect(cap[1]).toMatchObject({ scan_pool: 4, source: 'default' });
   });
 
+  // M3 — a RACED part write (createOnly refused mid-write) surfaces AS its
+  // typed 409 naming the raced id, after the rollback restored the corpus —
+  // not the generic SPLIT_WRITE_FAILED 500.
+  test('a mid-write createOnly race keeps its 409 PART_ID_CONFLICT (rollback still ran)', async () => {
+    upsertConceptMeta.mockImplementation(async (_repo, parsed) => {
+      if (parsed.concept_id === 'big-concept-part-2') {
+        const e = new Error('createOnly: concept big-concept-part-2 already exists in repo r1');
+        e.code = 'PART_ID_CONFLICT';
+        e.status = 409;
+        throw e;
+      }
+      return { action: parsed.concept_id === 'big-concept' ? 'updated' : 'created' };
+    });
+    await expect(
+      svc().splitConcept({ repo_id: 'r1', lifecycle_state: 'draft' }, 'big-concept', {})
+    ).rejects.toMatchObject({ code: 'PART_ID_CONFLICT', status: 409 });
+    // the rollback ran: a part written BEFORE the raced one was removed
+    expect(deleteConceptMeta).toHaveBeenCalled();
+    // part 1 was never written (the failure beat the final overwrite)
+    const upsertedIds = upsertConceptMeta.mock.calls.map((c) => c[1].concept_id);
+    expect(upsertedIds).not.toContain('big-concept');
+  });
+
+  // M4 — the FR-7 tolerance: a throwing link extractor never kills the
+  // split; the part rows carry empty links and the warn names the part.
+  test('a link re-derivation failure degrades to empty links (the split proceeds)', async () => {
+    const parserService = require('../services/parser-service');
+    const spy = jest.spyOn(parserService, 'extractConceptLinks').mockImplementation(() => {
+      throw new Error('markdown-it exploded');
+    });
+    try {
+      const result = await svc().splitConcept({ repo_id: 'r1', lifecycle_state: 'draft' }, 'big-concept', {});
+      expect(result.parts.length).toBeGreaterThan(1);
+      for (const call of upsertConceptMeta.mock.calls) {
+        expect(call[1].links).toEqual([]);
+      }
+      expect(theLogger().warn).toHaveBeenCalledWith(
+        'concept.split link re-derivation failed (non-fatal)',
+        expect.objectContaining({ concept_id: expect.any(String), error: 'markdown-it exploded' })
+      );
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   // #1863 — re-splitting a part composes from the BASE id: the new sibling
   // ids continue AFTER the re-split row and the suffix never compounds.
   test('re-splitting a part composes ids/titles/paths from the BASE — no compound suffixes', async () => {

@@ -284,6 +284,16 @@ async function splitConcept(repoDoc, concept_id, opts = {}) {
   // bodies never reference the target. sources[] stays carried UNCHANGED —
   // provenance is not partitioned (David, 2026-11-14).
   const { extractConceptLinks } = require('./parser-service');
+  // FR-7 tolerance, same contract the import path applies: broken/malformed
+  // link sources are tolerated (empty links), never fatal for the split.
+  const safeLinks = (body, fm, ownId) => {
+    try {
+      return extractConceptLinks(body, fm, ownId);
+    } catch (err) {
+      logger.warn('concept.split link re-derivation failed (non-fatal)', { concept_id: ownId, error: err.message });
+      return [];
+    }
+  };
   const parsedParts = plan.parts.map((part, i) => ({
     concept_id: part.concept_id,
     path: part.path,
@@ -293,7 +303,7 @@ async function splitConcept(repoDoc, concept_id, opts = {}) {
     // plan the preflight computed — ONE computation, never re-derived here.
     frontmatter: i === 0 ? meta.frontmatter || {} : { ...(meta.frontmatter || {}), title: part.title },
     body: plan.bodies[i],
-    links: extractConceptLinks(plan.bodies[i], meta.frontmatter, part.concept_id),
+    links: safeLinks(plan.bodies[i], meta.frontmatter, part.concept_id),
     sources: meta.sources,
     status: meta.lifecycle_status, // never downgrade a row's lifecycle below what it held
     trust_tier: meta.trust_tier
@@ -317,10 +327,22 @@ async function splitConcept(repoDoc, concept_id, opts = {}) {
 
   // #1858 — absorb the own-provenance orphans the preflight identified,
   // BEFORE the writes: the retry of a crashed attempt removes the stale part
-  // rows it left behind and rewrites them fresh. Warn-logged — the removal
-  // of rows is always on the record.
+  // rows it left behind and rewrites them fresh. Warn-logged ONCE (with the
+  // full set) — the removal of rows is always on the record. A failed
+  // absorb throws TYPED (the ONE-vocabulary contract): nothing was written
+  // yet, so the corpus is untouched.
   for (const cid of plan.absorbed || []) {
-    await metaService.deleteConceptMeta(repo_id, cid);
+    try {
+      await metaService.deleteConceptMeta(repo_id, cid);
+    } catch (err) {
+      throw new SplitOperationError(
+        'SPLIT_WRITE_FAILED',
+        `absorbing the orphan part ${cid} failed (${err.message}) — the split was not attempted; concept ${concept_id} is unchanged`,
+        500
+      );
+    }
+  }
+  if ((plan.absorbed || []).length) {
     logger.warn('concept.split absorbed orphan rows', { repo_id, concept_id, absorbed: plan.absorbed });
   }
 
@@ -368,6 +390,12 @@ async function splitConcept(repoDoc, concept_id, opts = {}) {
       original_intact: true,
       error: err.message
     });
+    // #1857 — a RACED part write (createOnly refused: a concurrent writer
+    // created the -part-N id between the pre-check and the write) surfaces
+    // AS its typed 409, naming the raced id — not the generic 500. The
+    // rollback above already restored the corpus; the operator sees the
+    // benign race, not a storage fault.
+    if (err && err.code === 'PART_ID_CONFLICT') throw err;
     throw new SplitOperationError(
       'SPLIT_WRITE_FAILED',
       `the split failed mid-write and was rolled back; concept ${concept_id} is unchanged` +

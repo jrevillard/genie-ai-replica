@@ -45,8 +45,14 @@ def default_matches(rendered: str, manifest_default: str) -> bool:
         return rendered == manifest_default
 
 
-def agent_env(docs) -> dict:
-    """The env rows of the rendered agent-service workload, by name."""
+def agent_workloads(docs) -> list:
+    """(name, env) for every rendered agent-service workload.
+
+    The agent tier is one Deployment with one container today; a second
+    workload carrying the component label (a canary, a future Job) makes
+    the judged surface ambiguous, and the gate refuses to guess which one
+    the contract is about — naming every match instead."""
+    matches = []
     for doc in docs:
         if not isinstance(doc, dict) or doc.get("kind") not in (
             "Deployment",
@@ -62,11 +68,20 @@ def agent_env(docs) -> dict:
                 name = row.get("name")
                 if name:
                     env[name] = row.get("value")
-        return env
-    raise SystemExit(
-        f"no rendered workload carries the {AGENT_COMPONENT_LABEL}={AGENT_COMPONENT} label — "
-        "render with the agent tier enabled (agent.enabled=true), or the gate judged nothing"
-    )
+        matches.append(((doc.get("metadata") or {}).get("name") or "?", env))
+    if not matches:
+        raise SystemExit(
+            f"no rendered workload carries the {AGENT_COMPONENT_LABEL}={AGENT_COMPONENT} label — "
+            "render with the agent tier enabled (agent.enabled=true), or the gate judged nothing"
+        )
+    if len(matches) > 1:
+        names = ", ".join(name for name, _ in matches)
+        raise SystemExit(
+            f"{len(matches)} rendered workloads carry the {AGENT_COMPONENT_LABEL}={AGENT_COMPONENT} "
+            f"label ({names}) — the knob contract names one workload; teach this gate which one "
+            "before the render grows a second"
+        )
+    return matches
 
 
 def main() -> int:
@@ -78,7 +93,7 @@ def main() -> int:
     manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8"))
     with open(args.rendered) as handle:
         docs = [d for d in yaml.safe_load_all(handle) if d]
-    env = agent_env(docs)
+    workload_name, env = agent_workloads(docs)[0]
 
     drifts = []
     judged = 0
@@ -115,9 +130,14 @@ def main() -> int:
         for drift in drifts:
             print(f"  DRIFT {drift}")
         return 1
+    waived_absent = sum(
+        1
+        for r in manifest.get("variables", [])
+        if r.get("waived") and not r.get("class")
+    )
     print(
-        f"agent knob parity: {judged} agent-read knobs rendered from the manifest's defaults, "
-        f"{len(manifest.get('variables', [])) - judged - sum(1 for r in manifest.get('variables', []) if r.get('class'))} waived rows absent, clean"
+        f"agent knob parity: {workload_name} judged, {judged} agent-read knobs rendered from "
+        f"the manifest's defaults, {waived_absent} waived rows absent, clean"
     )
     return 0
 

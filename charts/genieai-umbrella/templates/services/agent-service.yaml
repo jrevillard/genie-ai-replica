@@ -334,23 +334,42 @@
     (dict "name" "MODEL_DETECT_TTL" "value" "60")
     (dict "name" "MODEL_PROBE_TIMEOUT_SECONDS" "value" "10")
 -}}
+{{- /* The search mode the agent serves: the agent's recorded retrieval
+  surface is VECTOR ONLY — its adapter refuses every other value at load
+  (an unsupported configuration is a boot error naming the knob, never a
+  request-time fallback), and a crash-looping agent pod beside a legacy
+  lane running hybrid happily is the worst place to learn that. The
+  hybrid mode stays the legacy retriever's own capability; this tier's
+  render refuses the combination by name at install instead. The guard
+  lives INSIDE the agent gate, so a deployment that runs the retriever
+  hybrid with the agent off renders untouched. */ -}}
+{{- $agentSearchMode := ($opeaRetriever.retrieverArangoSearchMode | default "vector" | toString) -}}
+{{- if ne $agentSearchMode "vector" -}}
+{{- fail (printf "agent.enabled is true but opea.retriever.retrieverArangoSearchMode is %q: the agent's recorded retrieval surface serves vector only (the adapter refuses every other mode at load) - the hybrid mode is the legacy retriever's own. Run the retrieval tier on vector, or switch the agent tier off." $agentSearchMode) -}}
+{{- end -}}
 {{- /* The retrieval/rerank knob family — the SAME names the legacy
   query path reads, rendered from the SAME values keys the sibling
   templates render them from (opea.retriever.* for the retrieval knobs,
-  opea.chatqna.* for the rerank selection chatqna authoritatively reads,
   opea.reranker.* for the adaptive-selection math, opea.embedding.modelId
   for the embedding model the TEI tier serves). One values override moves
-  both lanes. The family, its defaults and its written waivers are pinned
-  by the parity manifest (tests/config-validator/parity-manifest.json):
-  chart CI reads that manifest against THIS template's render
+  both lanes. One split is deliberate: RERANKING_STRATEGY follows the
+  RETRIEVAL tier's key (opea.retriever.rerankingStrategy — the same key
+  the retriever template reads), so an operator tuning retrieval moves
+  the agent with it; RERANKING_THRESHOLD, RERANKER_TOP_N and the
+  RERANKER_SCORE_* pair follow opea.chatqna.* because those keys exist
+  nowhere else in the chart — the chatqna block is their only home. The
+  family, its defaults and its written waivers are pinned by the parity
+  manifest (tests/config-validator/parity-manifest.json): chart CI reads
+  that manifest against THIS template's render
   (scripts/ci/agent-knob-parity.py, the chart:parity job), so a knob
   dropped here fails the pipeline, and a waived knob is refused here for
   the same reason it is refused in the compose agent block. The three
   MODEL_* timeout literals are Compose's own defaults — the tuning
   constants this template's head describes, with no values key anywhere
-  in the chart. */ -}}
+  in the chart; a Kubernetes deployment overrides one through the tier's
+  own operator rows (agent.server.env), which merge LAST and win. */ -}}
 {{- $knobEnv := list
-    (dict "name" "RETRIEVER_ARANGO_SEARCH_MODE" "value" ($opeaRetriever.retrieverArangoSearchMode | default "vector" | toString))
+    (dict "name" "RETRIEVER_ARANGO_SEARCH_MODE" "value" $agentSearchMode)
     (dict "name" "RETRIEVER_ARANGO_SEARCH_START" "value" ($opeaRetriever.retrieverArangoSearchStart | default "chunk" | toString))
     (dict "name" "RETRIEVER_ARANGO_DISTANCE_STRATEGY" "value" ($opeaRetriever.retrieverArangoDistanceStrategy | default "COSINE" | toString))
     (dict "name" "RETRIEVER_ARANGO_FILTER_STRATEGY" "value" ($opeaRetriever.retrieverArangoFilterStrategy | default "OR" | toString))
@@ -362,7 +381,7 @@
     (dict "name" "RETRIEVER_HYBRID_DENSE_WEIGHT" "value" ($opeaRetriever.retrieverHybridDenseWeight | default "1.0" | toString))
     (dict "name" "RETRIEVER_HYBRID_LEXICAL_WEIGHT" "value" ($opeaRetriever.retrieverHybridLexicalWeight | default "1.0" | toString))
     (dict "name" "RETRIEVER_HYBRID_BM25_ANALYZER" "value" ($opeaRetriever.retrieverHybridBm25Analyzer | default "text_en" | toString))
-    (dict "name" "RERANKING_STRATEGY" "value" ($opeaChatqna.rerankingStrategy | default "slice" | toString))
+    (dict "name" "RERANKING_STRATEGY" "value" ($opeaRetriever.rerankingStrategy | default "slice" | toString))
     (dict "name" "RERANKING_THRESHOLD" "value" ($opeaChatqna.rerankingThreshold | default "0.75" | toString))
     (dict "name" "RERANKER_TOP_N" "value" ($opeaChatqna.rerankerTopN | default "3" | toString))
     (dict "name" "RERANKER_SCORE_CALIBRATION" "value" ($opeaChatqna.rerankerScoreCalibration | default "none" | toString))

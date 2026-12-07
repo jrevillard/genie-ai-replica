@@ -518,7 +518,7 @@ async def test_forced_refetch_failure_fails_closed():
 async def test_a_just_refreshed_set_skips_the_forced_refetch():
     """A set the normal path fetched moments ago cannot be stale-by-rotation:
     the kid miss refuses the token WITHOUT a second back-to-back GET — the
-    forced refetch would return the identical set (review round 1, !1302)."""
+    forced refetch would return the identical set (#2389)."""
     from datetime import UTC, datetime
 
     from chatqna import keycloak_token_validator as v

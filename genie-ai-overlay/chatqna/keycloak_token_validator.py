@@ -134,6 +134,9 @@ async def _fetch_jwks(force: bool = False):
                 # The set was fetched moments ago by the normal path: a
                 # forced GET right now would return the identical set, and
                 # the kid miss stands — one GET per miss is pure waste.
+                # (Barring a rotation INSIDE this window: the miss then
+                # stands until the window lapses — still bounded, the same
+                # bound the forced-refetch cooldown already imposes.)
                 return _jwks_keys
             _jwks_forced_at = now
 

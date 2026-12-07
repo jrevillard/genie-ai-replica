@@ -37,16 +37,18 @@ def _config():
 
 
 class _FakeStreamTransport:
-    """A streaming transport over a recorded chunk sequence.
+    """A streaming transport over a recorded event sequence.
 
-    ``data_lines`` are the SSE ``data:`` payload strings (the JSON bodies,
-    without the ``data: `` prefix). ``post_stream`` yields them verbatim;
+    ``events`` are the SSE event payloads the real transport yields: one
+    string per SSE EVENT, the event's ``data:`` lines already joined (the
+    framing lives in the transport — see the #2380 tests in
+    ``test_adapters_httpx.py``). ``post_stream`` yields them verbatim;
     the assertion surface records whether the stream context was CLOSED
     (an abort mid-stream must close it, not leak the connection).
     """
 
-    def __init__(self, data_lines, status=200, error_body=None):
-        self._data_lines = data_lines
+    def __init__(self, events, status=200, error_body=None):
+        self._events = events
         self._status = status
         self._error_body = error_body
         self.closed = False
@@ -58,8 +60,8 @@ class _FakeStreamTransport:
             self.closed = True
             raise TransportStreamStatusError(self._status, json.dumps(self._error_body))
         try:
-            for line in self._data_lines:
-                yield line
+            for event in self._events:
+                yield event
         finally:
             self.closed = True
 

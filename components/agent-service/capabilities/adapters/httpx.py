@@ -118,9 +118,11 @@ class HttpxTransport:
                         data = line[len("data:") :].strip()
                         if data:
                             buffered.append(data)
-                    elif not line.strip():
-                        # A blank line ends the event: dispatch what its
-                        # data lines joined hold.
+                    elif line == "":
+                        # An EMPTY line ends the event: dispatch what its
+                        # data lines joined hold. (A whitespace-only line
+                        # is a field line per the framing rules — ignored,
+                        # not a dispatch.)
                         if buffered:
                             yield "\n".join(buffered)
                             buffered.clear()

@@ -250,10 +250,18 @@ def test_a_trailing_event_without_its_blank_line_still_dispatches(monkeypatch):
 def test_comment_and_field_lines_do_not_dispatch_an_event(monkeypatch):
     """SSE comment (``:``) and field (``event:``/``id:``) lines carry no
     data: they must neither yield nor terminate the buffered event — only
-    a blank line does."""
+    an EMPTY line dispatches (a whitespace-only line is a field line per
+    the framing rules, ignored like the rest)."""
     _client_streaming(
         monkeypatch,
-        [": keepalive", "event: completion", 'data: {"choices": [{"delta": {"content": "a"}}]}', "", ""],
+        [
+            ": keepalive",
+            "event: completion",
+            'data: {"choices": [{"delta": {"content": "a"}}]}',
+            "   ",
+            "",
+            "",
+        ],
     )
     transport = HttpxTransport(verify=True)
 

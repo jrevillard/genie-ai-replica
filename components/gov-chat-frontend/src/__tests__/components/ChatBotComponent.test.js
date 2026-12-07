@@ -7376,14 +7376,32 @@ describe('ChatBotComponent handleResize — the right drawer close is the crossi
     // In flow the stored choice stands: the panel starts open.
     expect(wrapper.vm.rightSidebarCollapsed).toBe(false);
 
-    // The REAL event path: the dispatch reaches the handler through the
-    // window listener mounted() attached, not through a direct call —
-    // a regression that breaks the attachment cannot stay green.
     window.innerWidth = 1399;
-    window.dispatchEvent(new Event('resize'));
+    wrapper.vm.handleResize();
     runRightDrawerFrames();
 
     expect(wrapper.vm.rightSidebarCollapsed).toBe(true);
+    wrapper.unmount();
+  });
+
+  // The wiring the handler depends on: the component registers a
+  // 'resize' listener with ITS OWN handler, so a viewport change
+  // reaches the drawer. Asserted through a spy on the registration
+  // rather than a dispatched event: this file mounts the component
+  // hundreds of times without unmounting it, so a real dispatch would
+  // reach every stale listener of the earlier tests and couple this
+  // suite to their teardown.
+  it('registers the resize handler on the window', async () => {
+    const addEventListener = jest.spyOn(window, 'addEventListener');
+    window.innerWidth = 1600;
+    const wrapper = createChatBotWrapper();
+    await flushPromises();
+
+    expect(
+      addEventListener.mock.calls.some(([type, handler]) => type === 'resize' && handler === wrapper.vm.handleResize)
+    ).toBe(true);
+
+    addEventListener.mockRestore();
     wrapper.unmount();
   });
 

@@ -56,7 +56,7 @@ function runFrame() {
   frames.forEach((cb) => cb());
 }
 
-function createAppStore() {
+function createAppStore(initialize) {
   return createStore({
     state: {},
     getters: {
@@ -64,7 +64,7 @@ function createAppStore() {
       currentUser: () => ({ id: 'user-1', name: 'Test User' })
     },
     actions: {
-      initialize: () => Promise.resolve(),
+      initialize: initialize || (() => Promise.resolve()),
       logout: () => Promise.resolve()
     },
     modules: {
@@ -80,10 +80,10 @@ function createAppStore() {
   });
 }
 
-async function mountApp() {
+async function mountApp({ initialize = null, awaitInit = true } = {}) {
   const wrapper = shallowMount(App, {
     global: {
-      plugins: [createAppStore()],
+      plugins: [createAppStore(initialize)],
       // The template reads $route.meta (the sidebar's route gate) and the
       // store's auth getters; the resize behaviour under test needs none
       // of the router itself.
@@ -91,7 +91,7 @@ async function mountApp() {
       stubs: { 'router-view': true }
     }
   });
-  await flushPromises();
+  if (awaitInit) await flushPromises();
   return wrapper;
 }
 
@@ -161,6 +161,39 @@ describe('App.vue handleResize — the drawer close is the crossing (#2379)', ()
     runFrame();
 
     expect(wrapper.vm.isSidebarOpen).toBe(false);
+    wrapper.unmount();
+  });
+
+  // The listener attaches after the ASYNC init (OIDC + folders), so a
+  // viewport change in that gap reaches no handler: the width the app
+  // reacted to is the one the mount itself saw, not the one the
+  // instance was created at. A tracker left at the creation width
+  // would read the FIRST resize afterwards as a wide→narrow crossing
+  // and force-close a drawer the user opened at the narrow width —
+  // the very symptom #2379 removes.
+  it('keeps a drawer opened at a narrow width open when the viewport narrowed while the app was still initializing', async () => {
+    let releaseInit;
+    const initialize = () =>
+      new Promise((resolve) => {
+        releaseInit = resolve;
+      });
+    const wrapper = await mountApp({ initialize, awaitInit: false });
+
+    // The gap: the window narrows before the init settles.
+    window.innerWidth = 900;
+    releaseInit();
+    await flushPromises();
+
+    // The first view at the narrow width mounts the drawer closed
+    // (#2233); the user then opens it through the handle.
+    expect(wrapper.vm.isSidebarOpen).toBe(false);
+    wrapper.vm.onLeftCollapsedChange(false);
+    expect(wrapper.vm.isSidebarOpen).toBe(true);
+
+    window.dispatchEvent(new Event('resize'));
+    runFrame();
+
+    expect(wrapper.vm.isSidebarOpen).toBe(true);
     wrapper.unmount();
   });
 });

@@ -222,6 +222,14 @@ export default {
 
     this.initTheme();
     this.initFontSize();
+    // The resize listener attaches after the ASYNC init (OIDC + folders),
+    // so a viewport change in that gap reaches no handler. The width the
+    // crossing tracker compares against must be the one the mount
+    // itself saw, not the one the instance was created at (#2379): a
+    // tracker left at the creation width would read the FIRST resize
+    // afterwards as a wide→narrow crossing and force-close a drawer the
+    // user opened at the narrow width.
+    this.viewportWidth = window.innerWidth;
     this.checkScreenSize();
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('storage', this.handleStorage);

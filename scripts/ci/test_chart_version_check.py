@@ -104,15 +104,17 @@ def _history(repo, steps, main_count, origin_main=True, origin_at_head=False):
         _git(repo, "commit", "-qm", f"step {index} {kind}")
         shas.append(_git(repo, "rev-parse", "HEAD"))
 
-    split = shas[main_count]
-    if main_count == len(steps) and not origin_at_head:
-        # Every step sat on the default branch: the branch still exists,
-        # carrying nothing (an MR pipeline whose result is a no-op merge).
-        _git(repo, "branch", "feature", split)
     if origin_at_head:
         # A default-branch push: everything is on the fetched tip.
         _git(repo, "branch", "origin/main", "HEAD")
         return shas[-1]
+    split = shas[main_count]
+    if main_count == len(steps):
+        # The mid-loop fork never fired (every step sat on the default
+        # branch): the branch still exists, carrying nothing. Stand on it
+        # the way the mid-loop fork leaves the other shapes, so `main`
+        # can be rewound to the fork point.
+        _git(repo, "checkout", "-q", "-b", "feature", split)
     _git(repo, "branch", "-f", "main", split)
     if origin_main:
         _git(repo, "branch", "origin/main", split)
@@ -121,7 +123,9 @@ def _history(repo, steps, main_count, origin_main=True, origin_at_head=False):
 
 def _merge_result(repo):
     """The merge-result checkout a merge-request pipeline tests against:
-    HEAD is a merge commit whose second parent is the branch."""
+    a merge commit whose second parent is the branch — unless the branch
+    carries nothing, where the no-op merge leaves HEAD on the default
+    branch's tip and the gate reads the diff base straight from HEAD."""
     _git(repo, "checkout", "-q", "main")
     _git(repo, "merge", "-q", "--no-ff", "-m", "merge result", "feature")
 
@@ -301,5 +305,18 @@ def test_a_merge_tip_whose_branch_has_no_chart_commit_is_not_judged_on_older_his
     # origin/main stays at the pre-merge default-branch tip: merge-base
     # (HEAD, origin/main) is that tip, not the merge commit.
     code, first = _run(repo)
+    assert code == 0
+    assert first == "no chart commits in this change — nothing to check"
+
+
+def test_an_mr_whose_branch_carries_no_commit_of_its_own_reports_nothing(tmp_path):
+    """The empty-branch shape: every step sits on the default branch, the
+    merge result is a no-op, and the diff base IS the checkout — the
+    diff-base range is empty, so the answer is "no chart commits in this
+    change", not the older history's chart pair."""
+    repo = tmp_path / "empty-branch"
+    repo.mkdir()
+    diff_base = _history(repo, [CHART_NOBUMP, CHART_NOBUMP, OTHER], main_count=3)
+    code, first = _run(repo, "mr", diff_base)
     assert code == 0
     assert first == "no chart commits in this change — nothing to check"

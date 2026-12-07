@@ -743,8 +743,14 @@ module.exports = (queryService) => {
    *         description: The pause's minted lifetime has passed.
    *       422:
    *         description: |
-   *           The pause carries more pending calls than the one decision
-   *           this endpoint records (the core mints one call per pause).
+   *           Two shapes. `PAUSE_ARITY_UNSUPPORTED`: the pause carries more
+   *           pending calls than the one decision this endpoint records
+   *           (the core mints one call per pause). `resume_refused`: the
+   *           agent service refused the resumed run BEFORE its stream
+   *           opened (ADR-017 D3b — an unusable, unsigned, expired or
+   *           foreign continuation, a pipeline mismatch, a decision-coverage
+   *           gap, or an option outside the set); the recorded decision was
+   *           reverted, so a repaired retry can succeed.
    *       502:
    *         description: |
    *           Agent service unavailable. A start failure this early means

@@ -774,6 +774,7 @@ async def runs(body: RunRequestBody):
             },
             status_code=503,
         )
+    refusal: str | None = None
     try:
         request = AgentRunRequest(
             question=body.question,
@@ -792,21 +793,24 @@ async def runs(body: RunRequestBody):
         # the 4xx to its pause-decision revert (the decision it recorded
         # before this call is decidable again); a refusal that slips past
         # this gate (the expiry race) announces the distinguishable
-        # `resume_refused` seam event from inside the run instead. The
-        # claim releases here — the refused request held it only for the
-        # validation, and a leaked slot would strand the lane.
+        # `resume_refused` seam event from inside the run instead.
         refusal = runtime.resume_refusal(request)
-        if refusal is not None:
-            logger.info("run refused at the pre-stream resume gate: %s", refusal)
-            await admit_ctx.__aexit__(None, None, None)
-            return JSONResponse({"error": "resume_refused", "message": refusal}, status_code=422)
-        return StreamingResponse(
-            _run_stream(runtime, request, admit_ctx),
-            media_type="text/event-stream",
-        )
+        if refusal is None:
+            return StreamingResponse(
+                _run_stream(runtime, request, admit_ctx),
+                media_type="text/event-stream",
+            )
     except BaseException:
         # Between the claim and the stream start no generator owns the
-        # release yet — a failure here (request assembly, response
+        # release yet — a failure here (request assembly, the gate, response
         # construction) must release the slot itself, never leak it.
         await admit_ctx.__aexit__(None, None, None)
         raise
+    # The refusal branch answers OUTSIDE the try: the release below is this
+    # branch's own and must not re-enter the except's release — an
+    # asynccontextmanager cannot be exited twice, and a fault in the release
+    # must surface as the refusal's own failure, never mask the 422 with a
+    # 500 from a second exit.
+    logger.info("run refused at the pre-stream resume gate: %s", refusal)
+    await admit_ctx.__aexit__(None, None, None)
+    return JSONResponse({"error": "resume_refused", "message": refusal}, status_code=422)

@@ -7397,11 +7397,14 @@ describe('ChatBotComponent handleResize — the right drawer close is the crossi
     const wrapper = createChatBotWrapper();
     await flushPromises();
 
-    expect(
-      addEventListener.mock.calls.some(([type, handler]) => type === 'resize' && handler === wrapper.vm.handleResize)
-    ).toBe(true);
-
+    // Read the calls and restore the spy BEFORE asserting, so a failing
+    // assertion cannot leak the spy into the rest of the file.
+    const registered = addEventListener.mock.calls.some(
+      ([type, handler]) => type === 'resize' && handler === wrapper.vm.handleResize
+    );
     addEventListener.mockRestore();
+
+    expect(registered).toBe(true);
     wrapper.unmount();
   });
 

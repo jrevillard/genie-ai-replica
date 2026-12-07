@@ -230,6 +230,11 @@ export default {
     // afterwards as a wide→narrow crossing and force-close a drawer the
     // user opened at the narrow width.
     this.viewportWidth = window.innerWidth;
+    // The clamp data() applied ran against the CREATION viewport; with
+    // the real width now known, re-bind so a panel rendered open cannot
+    // sit outside its own maximum until the first resize event — the
+    // same gate the resize pass uses.
+    if (this.isSidebarOpen) this.rebindLeftWidth();
     this.checkScreenSize();
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('storage', this.handleStorage);

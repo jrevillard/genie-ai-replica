@@ -15,6 +15,7 @@
 
 const { shallowMount, flushPromises } = require('@vue/test-utils');
 const { createStore } = require('vuex');
+const { persistWidth } = require('../composables/sidebarLayout');
 
 const mockGetUserFolders = jest.fn().mockResolvedValue([]);
 jest.mock('../services/chatHistoryService', () => ({
@@ -194,6 +195,29 @@ describe('App.vue handleResize — the drawer close is the crossing (#2379)', ()
     runFrame();
 
     expect(wrapper.vm.isSidebarOpen).toBe(true);
+    wrapper.unmount();
+  });
+
+  // data() clamps the panel width against the CREATION viewport; the
+  // mount-time viewport sync must re-bind, or a panel rendered open
+  // sits outside its own maximum until the first resize event.
+  it('re-binds the panel width to the real viewport when the app initialized across a viewport change', async () => {
+    persistWidth('left', 600);
+    let releaseInit;
+    const initialize = () =>
+      new Promise((resolve) => {
+        releaseInit = resolve;
+      });
+    const wrapper = await mountApp({ initialize, awaitInit: false });
+
+    // The gap: the window narrows while the init is still pending, to a
+    // width where the clamp binds.
+    window.innerWidth = 1400;
+    releaseInit();
+    await flushPromises();
+
+    // 1400 - 480 (centre floor) - 320 (right default) - 24 (chrome) = 576
+    expect(wrapper.vm.leftSidebarWidth).toBe(576);
     wrapper.unmount();
   });
 });

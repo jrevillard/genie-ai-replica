@@ -16,6 +16,7 @@
 const { shallowMount, flushPromises } = require('@vue/test-utils');
 const { createStore } = require('vuex');
 const { persistWidth } = require('../composables/sidebarLayout');
+const { installFrameStub, runFrames, restoreFrameStub } = require('./helpers/rafFrameStub');
 
 const mockGetUserFolders = jest.fn().mockResolvedValue([]);
 jest.mock('../services/chatHistoryService', () => ({
@@ -35,27 +36,6 @@ jest.mock('../utils/ThemeManager', () => ({
 }));
 
 const App = require('../App.vue').default;
-
-// jsdom ships no requestAnimationFrame; the handler coalesces onto one.
-// The stub captures the frame so a test can run exactly one coalesced
-// pass — the same determinism rule the E2E suite holds.
-let pendingFrames = [];
-
-function installFrameStub() {
-  pendingFrames = [];
-  window.requestAnimationFrame = (cb) => {
-    pendingFrames.push(cb);
-    return pendingFrames.length;
-  };
-  window.cancelAnimationFrame = () => {};
-}
-
-// Run ONE coalesced pass — the single frame the handler scheduled.
-function runFrame() {
-  const frames = pendingFrames;
-  pendingFrames = [];
-  frames.forEach((cb) => cb());
-}
 
 function createAppStore(initialize) {
   return createStore({
@@ -110,8 +90,7 @@ describe('App.vue handleResize — the drawer close is the crossing (#2379)', ()
   });
 
   afterEach(() => {
-    window.requestAnimationFrame = originalRaf;
-    window.cancelAnimationFrame = originalCancelRaf;
+    restoreFrameStub(originalRaf, originalCancelRaf);
   });
 
   it('closes an open in-flow sidebar when the viewport crosses into the narrow range', async () => {
@@ -124,7 +103,7 @@ describe('App.vue handleResize — the drawer close is the crossing (#2379)', ()
     // a regression that breaks the attachment cannot stay green.
     window.innerWidth = 1399;
     window.dispatchEvent(new Event('resize'));
-    runFrame();
+    runFrames();
 
     expect(wrapper.vm.isSidebarOpen).toBe(false);
     wrapper.unmount();
@@ -142,7 +121,7 @@ describe('App.vue handleResize — the drawer close is the crossing (#2379)', ()
     // The soft keyboard / orientation change / zoom step: resize at an
     // unchanged narrow width.
     wrapper.vm.handleResize();
-    runFrame();
+    runFrames();
 
     expect(wrapper.vm.isSidebarOpen).toBe(true);
     wrapper.unmount();
@@ -156,10 +135,10 @@ describe('App.vue handleResize — the drawer close is the crossing (#2379)', ()
     // A resize that stays narrow, then one that widens past the
     // breakpoint: neither may force the drawer's state.
     wrapper.vm.handleResize();
-    runFrame();
+    runFrames();
     window.innerWidth = 1600;
     wrapper.vm.handleResize();
-    runFrame();
+    runFrames();
 
     expect(wrapper.vm.isSidebarOpen).toBe(false);
     wrapper.unmount();
@@ -192,7 +171,7 @@ describe('App.vue handleResize — the drawer close is the crossing (#2379)', ()
     expect(wrapper.vm.isSidebarOpen).toBe(true);
 
     window.dispatchEvent(new Event('resize'));
-    runFrame();
+    runFrames();
 
     expect(wrapper.vm.isSidebarOpen).toBe(true);
     wrapper.unmount();

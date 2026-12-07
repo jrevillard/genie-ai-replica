@@ -1079,10 +1079,6 @@ export default {
       // The left sidebar's width, mirrored here so the max computed
       // has a reactive dependency. App.vue is the single writer.
       leftWidthSnapshot: SIDEBAR_DEFAULTS.left,
-      // The width the last resize pass painted — the "previous" side of
-      // the WIDE→NARROW crossing test (#2379). Not reactive on purpose:
-      // nothing renders from it, only the crossing read does.
-      lastViewportWidth: typeof window !== 'undefined' ? window.innerWidth : 1920,
       // rAF handle for the resize coalescing; 0 = no pending frame.
       resizeRaf: 0
     };
@@ -1409,10 +1405,15 @@ export default {
     // default, never persisted): the stored wide-viewport preference
     // must not mount the off-canvas sheet over the chat.
     this.rightSidebarCollapsed = closedForViewport(!readStoredOpen('right', true), window.innerWidth);
-    // The crossing tracker is seeded at data() creation; the listener is
-    // attached here. Re-sync so a resize that landed in a gap between the
-    // two (a lazy chunk, a transition) cannot leave a stale seed and fake
-    // a wide-to-narrow crossing (#2379).
+    // The crossing tracker (#2379) is a PLAIN instance property, not a
+    // data() field: Vue 3 makes every data() field reactive, nothing
+    // renders from this one, and one future template read would turn
+    // every width write during a drag into a render dependency. This
+    // assignment is the seed — the only reader is handleResize, which
+    // is reachable only through the listener attached right below, so
+    // no earlier value is ever observed. The seed here also means a
+    // resize that landed between data() and mount cannot leave a stale
+    // value behind and fake a wide-to-narrow crossing.
     this.lastViewportWidth = window.innerWidth;
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('storage', this.handleStorage);
@@ -1654,8 +1655,9 @@ export default {
       if (this.resizeRaf) return;
       this.resizeRaf = requestAnimationFrame(() => {
         this.resizeRaf = 0;
-        const forcesClose = resizeForcesClose(this.lastViewportWidth, window.innerWidth);
-        this.lastViewportWidth = window.innerWidth;
+        const width = window.innerWidth;
+        const forcesClose = resizeForcesClose(this.lastViewportWidth, width);
+        this.lastViewportWidth = width;
         this.refreshLeftWidth(this.leftWidthSnapshot);
         // `refreshLeftWidth` already rebinds, but the viewport itself
         // also moved — and that is the viewport half of "the clamp
@@ -1678,7 +1680,7 @@ export default {
           // says — the arguments are carried for contract symmetry with
           // the left panel's openForViewport pass, not to re-derive
           // anything from the stored preference.
-          this.rightSidebarCollapsed = closedForViewport(this.rightSidebarCollapsed, window.innerWidth);
+          this.rightSidebarCollapsed = closedForViewport(this.rightSidebarCollapsed, width);
         }
       });
     },

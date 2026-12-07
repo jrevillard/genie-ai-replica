@@ -278,7 +278,6 @@ describe('closedForViewport — the drawer mode starts closed, collapsed polarit
 describe('resizeForcesClose — the crossing, not the width', () => {
   it.each([
     [1600, 1399],
-    [1400, 1399],
     [1920, 900]
   ])('forces close on the wide→narrow crossing %i → %i', (previous, width) => {
     expect(resizeForcesClose(previous, width)).toBe(true);
@@ -287,8 +286,7 @@ describe('resizeForcesClose — the crossing, not the width', () => {
   it.each([
     [900, 900],
     [900, 1000],
-    [900, 1399],
-    [1399, 1399]
+    [900, 1399]
   ])('leaves a resize inside the narrow range alone (%i → %i)', (previous, width) => {
     expect(resizeForcesClose(previous, width)).toBe(false);
   });

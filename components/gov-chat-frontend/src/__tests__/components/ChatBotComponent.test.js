@@ -13,6 +13,7 @@ const { createAuthenticatedState } = require('../fixtures/store-state');
 // The real en locale — the wording the notification must end up showing.
 const enChatbot = require('../../i18n/locales/en.js').default.chatbot;
 const { realI18nMock } = require('../helpers/realI18n');
+const { installFrameStub, runFrames, restoreFrameStub } = require('../helpers/rafFrameStub');
 
 // ---------------------------------------------------------------------------
 // Service mocks (closure-based refs for per-test control)
@@ -321,16 +322,9 @@ function resetQuickHelpButtons() {
   });
 }
 
-// jsdom ships no requestAnimationFrame; the resize handler coalesces onto
-// one. The stub captures the frame so a test can run exactly one
-// coalesced pass (#2379 resize tests).
-let pendingRightDrawerFrames = [];
-
-function runRightDrawerFrames() {
-  const frames = pendingRightDrawerFrames;
-  pendingRightDrawerFrames = [];
-  frames.forEach((cb) => cb());
-}
+// The rAF stub the #2379 resize tests use comes from the shared helper
+// (src/__tests__/helpers/rafFrameStub.js) — the same owner the
+// gatedStore.js extraction gave the fake store.
 
 // ---------------------------------------------------------------------------
 // Tests
@@ -7355,18 +7349,12 @@ describe('ChatBotComponent handleResize — the right drawer close is the crossi
     originalRaf = window.requestAnimationFrame;
     originalCancelRaf = window.cancelAnimationFrame;
     originalInnerWidth = window.innerWidth;
-    window.requestAnimationFrame = (cb) => {
-      pendingRightDrawerFrames.push(cb);
-      return pendingRightDrawerFrames.length;
-    };
-    window.cancelAnimationFrame = () => {};
+    installFrameStub();
   });
 
   afterEach(() => {
-    window.requestAnimationFrame = originalRaf;
-    window.cancelAnimationFrame = originalCancelRaf;
+    restoreFrameStub(originalRaf, originalCancelRaf);
     window.innerWidth = originalInnerWidth;
-    pendingRightDrawerFrames = [];
   });
 
   it('collapses the open right panel when the viewport crosses into the narrow range', async () => {
@@ -7378,7 +7366,7 @@ describe('ChatBotComponent handleResize — the right drawer close is the crossi
 
     window.innerWidth = 1399;
     wrapper.vm.handleResize();
-    runRightDrawerFrames();
+    runFrames();
 
     expect(wrapper.vm.rightSidebarCollapsed).toBe(true);
     wrapper.unmount();
@@ -7421,7 +7409,7 @@ describe('ChatBotComponent handleResize — the right drawer close is the crossi
     // The soft keyboard / orientation change / zoom step: resize at an
     // unchanged narrow width.
     wrapper.vm.handleResize();
-    runRightDrawerFrames();
+    runFrames();
 
     expect(wrapper.vm.rightSidebarCollapsed).toBe(false);
     wrapper.unmount();
@@ -7436,10 +7424,10 @@ describe('ChatBotComponent handleResize — the right drawer close is the crossi
     // A resize that stays narrow, then one that widens past the
     // breakpoint: neither may force the drawer's state.
     wrapper.vm.handleResize();
-    runRightDrawerFrames();
+    runFrames();
     window.innerWidth = 1600;
     wrapper.vm.handleResize();
-    runRightDrawerFrames();
+    runFrames();
 
     expect(wrapper.vm.rightSidebarCollapsed).toBe(true);
     wrapper.unmount();

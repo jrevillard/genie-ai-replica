@@ -396,13 +396,13 @@ async function check() {
       }
       // A diagram's aria-label and its SVG <desc> come from one slot, so
       // the language switch must rewrite both. A figure that kept its
-      // English <desc> under a translated label fails here.
+      // English <desc> under a translated label fails here; the figure
+      // count itself is pinned in the default-language pass above.
       const described = await page.locator("figure.diagram-paper svg").evaluateAll((figures) =>
         figures.map((figure) => {
           const desc = figure.querySelector("desc");
           return [figure.getAttribute("aria-label"), desc ? desc.textContent : null];
         }));
-      assert.ok(described.length === spec.diagrams, "every diagram is described in " + code);
       for (const [label, desc] of described) {
         assert.equal(desc, label, "a diagram description reads another language than its label in " + code);
       }

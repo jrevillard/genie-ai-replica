@@ -394,6 +394,18 @@ async function check() {
         const prose = await page.locator("#slide-06 .slide-content").textContent();
         assert.notEqual(prose, englishProse, "slide 6 still reads English in " + code);
       }
+      // A diagram's aria-label and its SVG <desc> come from one slot, so
+      // the language switch must rewrite both. A figure that kept its
+      // English <desc> under a translated label fails here.
+      const described = await page.locator("figure.diagram-paper svg").evaluateAll((figures) =>
+        figures.map((figure) => {
+          const desc = figure.querySelector("desc");
+          return [figure.getAttribute("aria-label"), desc ? desc.textContent : null];
+        }));
+      assert.ok(described.length === spec.diagrams, "every diagram is described in " + code);
+      for (const [label, desc] of described) {
+        assert.equal(desc, label, "a diagram description reads another language than its label in " + code);
+      }
       if (variant === "light") await assertFormatMentions(code);
       if (code === "ar") {
         // A Latin name of several words is one island on the right-to-left

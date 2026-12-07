@@ -1065,8 +1065,16 @@ class ChatHistoryService {
         logger.info(`No originating query found for message ${messageId}`);
         return null;
       }
-      if (ownerIds[0] !== userId) {
-        logger.warn(`User ${userId} attempted to access query of message ${messageId} owned by ${ownerIds[0]}`);
+      // A message can carry edges from more than one query, and the
+      // engine's row order is not ours to assume — the gate asks whether
+      // ANY candidate belongs to the caller, never whether the first one
+      // does. The fetch below re-filters by owner, so the returned
+      // document is caller-owned by construction whichever row order the
+      // engine picks. The refusal logs the caller, never the owner: the
+      // owner's identity is the same fact the shared 404 refuses to
+      // reveal over the wire.
+      if (!ownerIds.includes(userId)) {
+        logger.warn(`User ${userId} attempted to access a query of message ${messageId} they do not own`);
         return null;
       }
 
@@ -1076,6 +1084,7 @@ class ChatHistoryService {
 
           FOR q IN queries
             FILTER q._id == edge._from
+            FILTER q.userId == ${userId}
 
             RETURN {
               query: q,

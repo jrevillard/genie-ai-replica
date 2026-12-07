@@ -2233,7 +2233,8 @@ async function runSuite(repoId, suiteKey, opts = {}) {
 
     // Review !622 round 9, #78665: prefetch the static per-row context ONCE
     // (after the suite check, so a 404 does not pay for it). routingTest
-    // re-fetches the repo (getById → metrics + doc-repo refs) and re-scans
+    // re-fetches the repo (the authz-gated getById — lean since #2340 —
+    // plus its own doc-field reads) and re-scans
     // the sibling list per call, and Run-All executes it once per suite row.
     // Both objects are read-only inside routingTest, so the 4-way worker
     // pool shares them safely. Single-test endpoints pass no prefetch.
@@ -2728,6 +2729,17 @@ async function getRunSuite(repoId, suiteKey, runKey, opts = {}) {
     // died without writing its terminal state (crash, or the failure
     // replace itself failed). Reap lazily so the poll TERMINATES with the
     // truth instead of spinning forever on a ghost.
+    // #2358 — the orphan test consults BOTH liveness signals: the RUN lock
+    // above covers run docs; an EXPLAIN mid-generation carries no run lock
+    // — its liveness is explainInFlight. The run poll serves BOTH kinds
+    // (the #2332 round), and without this consult it reaped an in-flight
+    // explain as a false RUN_INTERRUPTED. The envelope comes from the Map
+    // (getExplainFailures' shape) so the earliest poll reads nothing stale
+    // from the doc. After a restart the Map is empty — a running explain
+    // doc from a dead process IS an orphan and reaps exactly as before.
+    if (doc.kind === 'explain' && explainInFlight.get(suiteKey) === runKey) {
+      return { run_key: runKey, kind: 'explain', status: 'running', payload: {} };
+    }
     const failDoc = {
       ...doc,
       status: 'failed',

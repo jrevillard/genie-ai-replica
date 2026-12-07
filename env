@@ -37,6 +37,15 @@
 # Used by: backend, document-repository, dataprep, retriever
 ARANGO_PASSWORD=
 
+# The agent run store's user password (ADR-017 D2) - a LEAST-PRIVILEGE
+# credential, NOT the root one above: the migrate tier creates the
+# 'agent-service' user in the 'genie-agent' database with it, and only the
+# agent service authenticates with it. Generate a random value
+# (python3 -c "import secrets; print(secrets.token_urlsafe(32))"); on
+# Kubernetes it rides an operator-provided Secret instead.
+# Used by: agent-run-store-migrations, agent-service
+AGENT_ARANGO_PASSWORD=
+
 # Redis cache password (translation service caching)
 # Used by: redis-cache, translation service, backend user-provisioning cache invalidation
 TRANSLATION_CACHE_PASSWORD=

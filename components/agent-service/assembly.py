@@ -117,23 +117,30 @@ class _PillarNotDeployed:
         )
 
 
-def _arango_db_factory(arango_config: ArangoConfig):
+def _arango_db_factory(arango_config: ArangoConfig, *, database: str | None = None):
     """The one Arango client and the one factory the assembly hands out.
 
     The client is built HERE (the import stays a call-time import, so the
     seam stays import-light) and the factory closes over it: two copies of
     this closure were two clients, two factories and two signatures.
+
+    ``database`` names the handle's database when the caller needs the
+    OTHER one of the two this config carries (ADR-017 D2: the run store and
+    the corpus share the server, not the database): the corpus adapters
+    read ``corpus_database``, the memory store writes ``database``. Left
+    unset, the handle is the store's - the credential's home.
     """
     import arango
 
     client = arango.ArangoClient(hosts=arango_config.url)
+    target = database or arango_config.database
 
     def db_factory(_graph_name: str = ""):
         # One factory for the whole assembly: the search capability names
         # the graph it searches, the chunk adapter does not — the handle is
         # the same database either way.
         return client.db(
-            arango_config.database,
+            target,
             username=arango_config.username,
             password=arango_config.password,
         )
@@ -255,8 +262,15 @@ def build_memory_store(env=None, *, db_factory) -> ArangoMemoryStore | None:
     pillar owns is not a presence signal, and the database URL is such a
     knob). The TTL and the per-user cap are the store's own settings, read
     tolerantly with SHIPPED DEFAULTS (``AGENT_MEMORY_TTL_SECONDS`` 7 days,
-    ``AGENT_MEMORY_MAX_PER_SCOPE`` 100); the handle comes from the SAME
-    db factory the corpus adapters share — one client, one database.
+    ``AGENT_MEMORY_MAX_PER_SCOPE`` 100); the handle comes from the store's
+    OWN db factory (ADR-017 D2: the agent's database, never the corpus's).
+
+    The store's schema is DEMANDED here, at build: the deployment's
+    migrate tier provisions it, and a misprovisioned store refuses the
+    assembly with the missing piece named (ADR-017 D2: fail fast, never
+    create schema at runtime). A store outage DURING a run stays fail-soft
+    (the memory leg degrades to no memory); a store that was never
+    provisioned is a deployment defect and stops the boot.
     """
     source = os.environ if env is None else env
     # The same tolerant reader family every core config reads with — one
@@ -266,7 +280,9 @@ def build_memory_store(env=None, *, db_factory) -> ArangoMemoryStore | None:
         return None
     ttl_s = tolerant_positive_int(source, "AGENT_MEMORY_TTL_SECONDS", 604800)
     max_per_scope = tolerant_positive_int(source, "AGENT_MEMORY_MAX_PER_SCOPE", 100)
-    return ArangoMemoryStore(db_factory(), ttl_s=ttl_s, max_per_scope=max_per_scope)
+    store = ArangoMemoryStore(db_factory(), ttl_s=ttl_s, max_per_scope=max_per_scope)
+    store.require_provisioned()
+    return store
 
 
 def build_stateless_adapters(env=None) -> StatelessAdapters:
@@ -282,6 +298,11 @@ def build_stateless_adapters(env=None) -> StatelessAdapters:
     pillar is NOT deployed, the okf-server base URL is not required — the
     assembly runs in the legacy posture, the concept read refuses with the
     honest reason, and the retrieval does not attempt the OKF identity join.
+
+    Two database handles, one credential (ADR-017 D2): the corpus adapters
+    (retrieval, chunks) read ``corpus_database``, and the agent's own store
+    (memory) is ``database``. They are the same handle when the deployment
+    names one database.
     """
     source = os.environ if env is None else env
     docrepo = build_metadata_source(source)
@@ -296,20 +317,22 @@ def build_stateless_adapters(env=None) -> StatelessAdapters:
     # dependency only a live assembly needs, and keeping it off the module
     # import path keeps importing the seam (loop/budget/events consumers)
     # free of it.
-    db_factory = _arango_db_factory(arango_config)
+    corpus_factory = _arango_db_factory(arango_config, database=arango_config.corpus_database)
+    store_factory = _arango_db_factory(arango_config)
     # The RESOLVED environment, not the raw argument: inside one assembly
     # the ``env`` argument means one thing — the mapping the adapters read.
-    search = build_search_capability(source, db_factory=db_factory, arango_config=arango_config)
+    search = build_search_capability(source, db_factory=corpus_factory, arango_config=arango_config)
     # The agent's memory store (ADR agentic-011): built ONLY when the
     # deployment declares it (``AGENT_MEMORY_ENABLED=1`` — the presence
     # signal is the declared intent, never a knob another pillar owns);
-    # ``None`` keeps the memory path dark.
-    memory_store = build_memory_store(source, db_factory=db_factory)
+    # ``None`` keeps the memory path dark. It writes the agent's OWN store
+    # (ADR-017 D2), never the corpus database.
+    memory_store = build_memory_store(source, db_factory=store_factory)
 
     return StatelessAdapters(
         docrepo=docrepo,
         okf=concept,
-        chunks=LegacyChunkAdapter(db_factory),
+        chunks=LegacyChunkAdapter(corpus_factory),
         search_port=search,
         legacy_graph_name=arango_config.graph_name,
         memory_store=memory_store,

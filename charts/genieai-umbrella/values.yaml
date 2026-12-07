@@ -1278,6 +1278,19 @@ okf:
 # AGENT_ENABLED row is DERIVED from this one, never a second switch.
 agent:
   enabled: false
+  # The agent's OWN run store (ADR-017 D2): database, least-privilege user
+  # and the Secret carrying the user's password. The migrate-tier hook Job
+  # (templates/migrate/run-store-migrations-job.yaml) provisions them; the
+  # agent service authenticates with them and fails fast when the store is
+  # missing - it never creates schema itself. The corpus read (the interim
+  # grant of slice 5) lands on data.arangodb.database, read-only.
+  store:
+    database: genie-agent
+    user: agent-service
+    # Operator-provided Secret carrying AGENT_ARANGO_PASSWORD - the agent
+    # user's password, read by BOTH the provisioning Job and the agent
+    # workload (one Secret, one value).
+    secretName: agent-arango-secret
   # The admission lane's slot count (AGENT_LANE_SLOTS): how many agent runs
   # may be in flight at once. One slot is enough for one user. A shared
   # venue that runs an E2E suite next to a human tester needs more — a

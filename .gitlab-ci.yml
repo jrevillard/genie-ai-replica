@@ -3139,14 +3139,14 @@ build:db-migrations:
     - if: $CI_COMMIT_TAG
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: ["components/gov-chat-backend/scripts/migrations/**/*", "components/gov-chat-backend/scripts/run-store/**/*", "components/gov-chat-backend/Dockerfile.migrations", ".gitlab-ci.yml"]
         compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: ["components/gov-chat-backend/scripts/migrations/**/*", "components/gov-chat-backend/scripts/run-store/**/*", "components/gov-chat-backend/Dockerfile.migrations", ".gitlab-ci.yml"]
     - if: $CI_COMMIT_BRANCH =~ /^release\//
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: ["components/gov-chat-backend/scripts/migrations/**/*", "components/gov-chat-backend/scripts/run-store/**/*", "components/gov-chat-backend/Dockerfile.migrations", ".gitlab-ci.yml"]
 
 scan:db-migrations:
   <<: *scan_template
@@ -3164,14 +3164,14 @@ scan:db-migrations:
     - if: $CI_COMMIT_TAG
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: ["components/gov-chat-backend/scripts/migrations/**/*", "components/gov-chat-backend/scripts/run-store/**/*", "components/gov-chat-backend/Dockerfile.migrations", ".gitlab-ci.yml"]
         compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: ["components/gov-chat-backend/scripts/migrations/**/*", "components/gov-chat-backend/scripts/run-store/**/*", "components/gov-chat-backend/Dockerfile.migrations", ".gitlab-ci.yml"]
     - if: $CI_COMMIT_BRANCH =~ /^release\//
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: ["components/gov-chat-backend/scripts/migrations/**/*", "components/gov-chat-backend/scripts/run-store/**/*", "components/gov-chat-backend/Dockerfile.migrations", ".gitlab-ci.yml"]
 
 promote:db-migrations:
   <<: *promote_template
@@ -3190,14 +3190,14 @@ promote:db-migrations:
     - if: $CI_COMMIT_TAG
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: ["components/gov-chat-backend/scripts/migrations/**/*", "components/gov-chat-backend/scripts/run-store/**/*", "components/gov-chat-backend/Dockerfile.migrations", ".gitlab-ci.yml"]
         compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: ["components/gov-chat-backend/scripts/migrations/**/*", "components/gov-chat-backend/scripts/run-store/**/*", "components/gov-chat-backend/Dockerfile.migrations", ".gitlab-ci.yml"]
     - if: $CI_COMMIT_BRANCH =~ /^release\//
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: ["components/gov-chat-backend/scripts/migrations/**/*", "components/gov-chat-backend/scripts/run-store/**/*", "components/gov-chat-backend/Dockerfile.migrations", ".gitlab-ci.yml"]
 
 # genie-ai-document-repository
 build:document-repository:

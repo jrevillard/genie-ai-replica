@@ -1,0 +1,235 @@
+'use strict';
+
+/**
+ * 000-provision-agent-store.js (ADR-017 D2, slice 5): the migrate-tier
+ * migration that provisions the agent run store.
+ *
+ * The suite drives the migration over a fake _system database that
+ * records every user/database/grant call, and pins the CONTRACT the
+ * deployment depends on:
+ *
+ *   - the wanted grant set: database read (no schema rights) on the store,
+ *     collection rw on the agent's collections, database read on the
+ *     corpus (the interim grant slice 11 revokes);
+ *   - the sweep: a stale grant (including a _system one, the
+ *     whole-server leak) is CLEARED, and a second run changes nothing
+ *     (idempotency);
+ *   - the fail-fast: a missing AGENT_ARANGO_PASSWORD throws before any
+ *     write.
+ */
+
+const migration = require('../../scripts/run-store/000-provision-agent-store.js');
+
+const MANIFEST = require('../../scripts/run-store/manifest.json');
+
+class FakeCollection {
+  constructor(name, state) {
+    this.name = name;
+    this.state = state;
+  }
+
+  async exists() {
+    return this.state.collections.has(this.name);
+  }
+
+  async indexes() {
+    return [...(this.state.indexes.get(this.name) || [])];
+  }
+
+  async ensureIndex(index) {
+    this.state.calls.push(`ensureIndex:${this.name}:${index.type}`);
+    this.state.indexes.get(this.name).push({ type: index.type, fields: index.fields });
+    return { id: `idx-${index.type}` };
+  }
+}
+
+class FakeDatabase {
+  constructor(state) {
+    this.state = state;
+  }
+
+  collection(name) {
+    return new FakeCollection(name, this.state);
+  }
+
+  async createCollection(name) {
+    this.state.calls.push(`createCollection:${name}`);
+    this.state.collections.add(name);
+    if (!this.state.indexes.has(name)) this.state.indexes.set(name, []);
+    return this.collection(name);
+  }
+}
+
+class FakeSystemDb extends FakeDatabase {
+  constructor({ databases = ['_system', 'genie-ai'], users = [], grants = {} } = {}) {
+    const state = { collections: new Set(), indexes: new Map(), calls: [] };
+    super(state);
+    this.databases = [...databases];
+    this.users = [...users];
+    this.grants = JSON.parse(JSON.stringify(grants));
+  }
+
+  get calls() {
+    return this.state.calls;
+  }
+
+  database(name) {
+    this.calls.push(`database:${name}`);
+    return new FakeDatabase(this.state);
+  }
+
+  async listDatabases() {
+    this.calls.push('listDatabases');
+    return this.databases;
+  }
+
+  async createDatabase(name) {
+    this.calls.push(`createDatabase:${name}`);
+    this.databases.push(name);
+  }
+
+  async listUsers() {
+    this.calls.push('listUsers');
+    return this.users.map((user) => ({ user }));
+  }
+
+  async createUser(user, password) {
+    this.calls.push(`createUser:${user}:${password}`);
+    this.users.push(user);
+  }
+
+  async updateUser(user, options) {
+    this.calls.push(`updateUser:${user}:${options.passwd}`);
+  }
+
+  async setUserAccessLevel(user, { database, collection, grant }) {
+    this.calls.push(`grant:${database}:${collection || '*'}:${grant}`);
+    this.grants[database] = this.grants[database] || { permission: 'none', collections: {} };
+    if (collection) {
+      this.grants[database].collections[collection] = grant;
+    } else {
+      this.grants[database].permission = grant;
+    }
+  }
+
+  async clearUserAccessLevel(user, { database, collection }) {
+    this.calls.push(`clear:${database}:${collection || '*'}`);
+    const entry = this.grants[database];
+    if (!entry) return;
+    if (collection) {
+      delete entry.collections[collection];
+    } else {
+      entry.permission = 'none';
+    }
+  }
+
+  async getUserDatabases() {
+    const out = {};
+    for (const [database, entry] of Object.entries(this.grants)) {
+      if (entry.permission && entry.permission !== 'none') out[database] = { permission: entry.permission };
+      else out[database] = {};
+      if (Object.keys(entry.collections || {}).length) {
+        out[database].collections = { ...entry.collections };
+      }
+    }
+    return out;
+  }
+}
+
+const ENV = { ARANGO_DB: 'genie-ai', AGENT_ARANGO_PASSWORD: 's3cret' };
+
+function withEnv(env, fn) {
+  const saved = {};
+  for (const key of Object.keys(env)) {
+    saved[key] = process.env[key];
+    process.env[key] = env[key];
+  }
+  return Promise.resolve(fn()).finally(() => {
+    for (const key of Object.keys(env)) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+  });
+}
+
+describe('run-store migration (ADR-017 D2)', () => {
+  test('provisions the store and grants the two-step credential', async () => {
+    const db = new FakeSystemDb();
+    await withEnv(ENV, () => migration.up(db));
+    expect(db.calls).toContain(`createDatabase:${MANIFEST.database}`);
+    expect(db.calls).toContain(`createUser:${MANIFEST.user}:s3cret`);
+    // The store: database read (no schema rights) + collection rw.
+    expect(db.calls).toContain(`grant:${MANIFEST.database}:*:ro`);
+    for (const collection of MANIFEST.agentCollections) {
+      expect(db.calls).toContain(`grant:${MANIFEST.database}:${collection}:rw`);
+    }
+    // The interim corpus read - database-level, the grant slice 11 revokes.
+    expect(db.calls).toContain('grant:genie-ai:*:ro');
+    // Never a grant on _system (it would hand over the whole server).
+    expect(db.calls.filter((call) => call.startsWith('grant:_system'))).toEqual([]);
+    // Never database-level rw anywhere (schema rights belong to migrations).
+    expect(db.calls.filter((call) => call.endsWith(':rw') && call.split(':')[2] === '*')).toEqual([]);
+  });
+
+  test('sweeps a stale grant, including a _system one, and is idempotent', async () => {
+    const db = new FakeSystemDb({
+      users: [MANIFEST.user],
+      grants: {
+        _system: { permission: 'rw', collections: {} },
+        'some-old-db': { permission: 'rw', collections: { legacy: 'rw' } }
+      }
+    });
+    await withEnv(ENV, () => migration.up(db));
+    expect(db.calls).toContain('clear:_system:*');
+    expect(db.calls).toContain('clear:some-old-db:*');
+    expect(db.calls).toContain('clear:some-old-db:legacy');
+
+    const second = new FakeSystemDb();
+    await withEnv(ENV, () => migration.up(second));
+    const afterFirst = [...db.calls];
+    const writesFirstRun = afterFirst.filter((call) => call.startsWith('grant:') || call.startsWith('clear:'));
+    const writesSecondRun = second.calls.filter((call) => call.startsWith('grant:') || call.startsWith('clear:'));
+    // The second run re-grants the same set (idempotent: same writes, no
+    // new clears once the sweep ran).
+    expect(writesSecondRun.filter((call) => call.startsWith('clear:'))).toEqual([]);
+    expect(writesSecondRun.filter((call) => call.startsWith('grant:'))).toEqual(
+      writesFirstRun.filter((call) => call.startsWith('grant:'))
+    );
+  });
+
+  test('refreshes an existing user and never creates it twice', async () => {
+    const db = new FakeSystemDb({ users: [MANIFEST.user] });
+    await withEnv(ENV, () => migration.up(db));
+    expect(db.calls).toContain(`updateUser:${MANIFEST.user}:s3cret`);
+    expect(db.calls.filter((call) => call.startsWith('createUser:'))).toEqual([]);
+  });
+
+  test('fails fast on a missing password before any write', async () => {
+    const db = new FakeSystemDb();
+    await expect(withEnv({ ARANGO_DB: 'genie-ai' }, () => migration.up(db))).rejects.toThrow(
+      /AGENT_ARANGO_PASSWORD is required/
+    );
+    expect(db.calls).toEqual([]);
+  });
+
+  test("creates the agent's collections and the indexes the store demands", async () => {
+    // The agent never creates schema (ADR-017 D2): it DEMANDS the
+    // collection, a ttl index on expires_at and a persistent index on
+    // (scope.user_id, created_at) at assembly. This migration is the only
+    // writer of that schema.
+    const db = new FakeSystemDb();
+    await withEnv(ENV, () => migration.up(db));
+    for (const collection of MANIFEST.agentCollections) {
+      expect(db.calls).toContain(`createCollection:${collection}`);
+      expect(db.calls).toContain(`ensureIndex:${collection}:ttl`);
+      expect(db.calls).toContain(`ensureIndex:${collection}:persistent`);
+    }
+    // Idempotent: a second run on the SAME state (the schema now exists)
+    // creates nothing again.
+    const callsBefore = db.calls.length;
+    await withEnv(ENV, () => migration.up(db));
+    const newCalls = db.calls.slice(callsBefore);
+    expect(newCalls.filter((call) => call.startsWith('createCollection:'))).toEqual([]);
+    expect(newCalls.filter((call) => call.startsWith('ensureIndex:'))).toEqual([]);
+  });
+});

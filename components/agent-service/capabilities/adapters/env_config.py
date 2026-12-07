@@ -43,12 +43,23 @@ STRATEGIES = ("slice", "threshold", "slice_threshold", "knee_threshold", "adapti
 
 @dataclass(frozen=True)
 class ArangoConfig:
-    """The ArangoDB connection and retrieval knobs as the record measures them."""
+    """The ArangoDB connection and retrieval knobs as the record measures them.
+
+    One server, two databases (ADR-017 D2): ``database`` is the agent's OWN
+    run store - the home of its credential (ARANGO_DB, ARANGO_USERNAME,
+    ARANGO_PASSWORD), provisioned by the deployment's migrate tier;
+    ``corpus_database`` is where the corpus adapters READ
+    (``CORPUS_ARANGO_DB``) - the deployment's shared database, where this
+    credential holds only the named interim grants of slice 5 (slice 11
+    revokes them). ``CORPUS_ARANGO_DB`` defaults to ``ARANGO_DB`` so a
+    deployment that names one database keeps the single-database posture.
+    """
 
     url: str
     username: str
     password: str | None
     database: str
+    corpus_database: str
     graph_name: str
     search_mode: str
     search_start: str
@@ -96,6 +107,12 @@ class ArangoConfig:
             username=str(source.get("ARANGO_USERNAME", "root")),
             password=source.get("ARANGO_PASSWORD"),
             database=str(source.get("ARANGO_DB", "genie-ai")),
+            # Where the corpus adapters read: the deployment's shared
+            # database, named on its own so a deployment that separates the
+            # agent's store from the corpus says so once. Unset = the same
+            # database the credential lives in (the single-database posture
+            # the record's env carries).
+            corpus_database=str(source.get("CORPUS_ARANGO_DB") or source.get("ARANGO_DB", "genie-ai")),
             graph_name=str(source.get("ARANGO_GRAPH_NAME", "GRAPH")),
             search_mode=search_mode,
             search_start=search_start,

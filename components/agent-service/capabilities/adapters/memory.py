@@ -3,12 +3,18 @@
 """The memory store's adapter (ADR agentic-011 §3): the deployment's
 database carries the agent's memory.
 
-The adapter owns the platform's rules: the collection and its indexes
-(ensured once, idempotently, at the first call), the AQL, the stored doc
-shape, the TTL stamp and the per-user cap eviction. The TTL and the cap
-are ITS configuration (read once at build from the deployment's knobs);
-the per-call budget bounds each call's deadline — the same vocabulary
-every tool runs under (ADR §6).
+The adapter owns the platform's rules: the AQL, the stored doc shape, the
+TTL stamp and the per-user cap eviction. The TTL and the cap are ITS
+configuration (read once at build from the deployment's knobs); the
+per-call budget bounds each call's deadline — the same vocabulary every
+tool runs under (ADR §6).
+
+The COLLECTION and its indexes are NOT the adapter's: the deployment's
+migrate tier provisions them (ADR-017 D2), and the adapter demands what it
+needs at construction, failing fast with the missing piece named. The
+agent never creates schema in a store it does not own at runtime: a
+lazy ensure hides a misprovisioned deployment behind a root-privileged
+write that only succeeds by accident of privilege.
 
 One stored doc is one memory item's durable shape: the item's own fields
 (``kind``, ``text``, ``provenance``, ``scope``) plus the two storage
@@ -51,18 +57,61 @@ class ArangoMemoryStore:
         self.max_per_scope = max_per_scope
         self._collection = _COLLECTION
         self._now = now
-        self._ready = False
-        # The bootstrap's serialization: two first calls racing (the
-        # admission lane allows concurrency > 1) must not both create the
-        # collection — the loser would take the driver's collection-exists
-        # error and report a phantom store outage for no outage.
-        self._ensure_lock = asyncio.Lock()
+
+    def require_provisioned(self) -> None:
+        """Demand the store's schema, fail fast with the gap named.
+
+        The deployment's migrate tier creates the collection and its two
+        indexes (ADR-017 D2); a deployment missing them is MISPROVISIONED,
+        and a run against it must say so by name instead of degrading to a
+        silent no-op store. Called by the assembly at build time (the boot
+        of the run surface), never per request: the schema is static for
+        the process life.
+        """
+        try:
+            exists = self._db.has_collection(self._collection)
+        except Exception as failure:  # noqa: BLE001 - any driver failure is the store's absence
+            # The database itself missing, an auth refusal, an unreachable
+            # server: all are "the store this credential names is not
+            # there", and the boot must say so by name rather than leak a
+            # driver exception. The next request retries (the runtime is
+            # not cached on a failed build), so a transient outage heals.
+            raise ValueError(
+                f"the agent run store is not usable ({type(failure).__name__}: {failure}): "
+                "the deployment's migrate tier provisions the store (ADR-017 D2) - "
+                "run the migrations for this deployment before starting the agent"
+            ) from failure
+        if not exists:
+            raise ValueError(
+                f"the agent run store has no {self._collection!r} collection: "
+                "the deployment's migrate tier provisions it (ADR-017 D2) - "
+                "run the migrations for this deployment before starting the agent"
+            )
+        indexes = self._db.collection(self._collection).indexes()
+        missing = [
+            name
+            for name, wanted in (
+                ("ttl", lambda index: index.get("type") == "ttl" and index.get("fields") == [_TTL_FIELD]),
+                (
+                    "persistent",
+                    lambda index: (
+                        index.get("type") == "persistent" and index.get("fields") == ["scope.user_id", "created_at"]
+                    ),
+                ),
+            )
+            if not any(wanted(index) for index in indexes)
+        ]
+        if missing:
+            raise ValueError(
+                f"the agent run store's {self._collection!r} collection is missing its "
+                f"{', '.join(missing)} index(es): the deployment's migrate tier creates them "
+                "(ADR-017 D2) - run the migrations for this deployment before starting the agent"
+            )
 
     async def recall(self, user_id: str, limit: int, budget: OperationBudget) -> tuple[MemoryItem, ...]:
         """The user's unexpired items, newest first, never more than
         ``limit`` — the LIMIT the caller asked for IS the bound (the
         budget bounds the deadline, not the volume)."""
-        await self._ensure_ready(budget)
         query = (
             f"FOR d IN {self._collection} "
             "FILTER d.scope.user_id == @user_id AND d.expires_at > @now "
@@ -107,7 +156,6 @@ class ArangoMemoryStore:
         keep list and the REMOVE run under the query's own snapshot, so a
         concurrent insert cannot fall into the window between "read the
         keep list" and "delete the rest"."""
-        await self._ensure_ready(budget)
         now = self._now()
         batch = items[: budget.max_results]
         if batch:
@@ -145,35 +193,3 @@ class ArangoMemoryStore:
                 ),
                 budget,
             )
-
-    async def _ensure_ready(self, budget: OperationBudget) -> None:
-        """The collection and its indexes, ensured once (idempotent): the
-        store creates what it needs at the first call — a deployment that
-        flips the feature on never serves a silent no-op store. The TTL
-        index retires expired docs; the compound index serves the recall's
-        filter-and-sort and the prune's filter (both stay bounded to ONE
-        user's compartment instead of scanning every user's). A failed
-        ensure keeps the retry flag down: the next call tries again, and
-        this call's failure propagates to the fail-soft wrapper. Concurrent
-        first calls take the ensure lock — one bootstrap, not a race."""
-        if self._ready:
-            return
-        async with self._ensure_lock:
-            if self._ready:
-                return
-
-            def _ensure() -> None:
-                if not self._db.has_collection(self._collection):
-                    self._db.create_collection(self._collection)
-                collection = self._db.collection(self._collection)
-                existing = collection.indexes()
-                if not any(index.get("type") == "ttl" and index.get("fields") == [_TTL_FIELD] for index in existing):
-                    collection.add_ttl_index(fields=[_TTL_FIELD], expiry_time=0)
-                if not any(
-                    index.get("type") == "persistent" and index.get("fields") == ["scope.user_id", "created_at"]
-                    for index in existing
-                ):
-                    collection.add_persistent_index(fields=["scope.user_id", "created_at"])
-
-            await run_within_deadline(lambda: asyncio.to_thread(_ensure), budget)
-            self._ready = True

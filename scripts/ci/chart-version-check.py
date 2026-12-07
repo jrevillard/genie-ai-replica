@@ -118,7 +118,8 @@ def chart_commits():
     # change here read as bumped). The merge-base with the default
     # branch is the same boundary the MR path uses.
     rc, out = git("merge-base", "HEAD", "origin/main")
-    if rc == 0 and out:
+    _, head_sha = git("rev-parse", "HEAD")
+    if rc == 0 and out and out != head_sha:
         rc, log = git("log", "--no-merges", "--format=%H", f"{out}..HEAD", "--", *WATCHED)
         if rc == 0:
             # Zero chart commits in the merge-base range IS the answer
@@ -128,7 +129,11 @@ def chart_commits():
             # never touched.
             return log.split("\n") if log else None
     # No merge-base either (a shallow checkout without the default
-    # branch): the last two chart commits of HEAD. Weaker, but the
+    # branch) — or HEAD is already inside the default branch (the push
+    # to it, or a fully-merged branch being re-pushed): there the
+    # merge-base range is empty BY CONSTRUCTION and says nothing about
+    # the push, so the last two chart commits of HEAD are exactly the
+    # pair the gate must judge. Weaker than a bounded range, but the
     # gate still compares two commits of THIS history rather than
     # nothing.
     rc, out = git("log", "--no-merges", "-2", "--format=%H", "--", *WATCHED)

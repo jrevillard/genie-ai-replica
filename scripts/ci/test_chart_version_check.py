@@ -55,13 +55,16 @@ def _write(repo, name, text):
     path.write_text(text, encoding="utf-8")
 
 
-def _history(repo, steps, main_count, origin_main=True):
+def _history(repo, steps, main_count, origin_main=True, origin_at_head=False):
     """A git history shaped like the pipeline the gate runs in.
 
     The first `main_count` steps sit on the default branch, the rest on a
     feature branch cut from it. `origin/main` is the ref the gate's
     merge-base path reads; `origin_main=False` models the shallow
-    checkout that has no default branch at all.
+    checkout that has no default branch at all. `origin_at_head=True`
+    models a push to the default branch itself — the runner fetches the
+    pushed tip, so `origin/main` IS `HEAD` and the merge-base range is
+    empty by construction.
 
     Returns the SHA the default branch points at — the merge base the
     branch pipelines compare from, and the diff base a merge-request
@@ -96,6 +99,10 @@ def _history(repo, steps, main_count, origin_main=True):
         shas.append(_git(repo, "rev-parse", "HEAD"))
 
     split = shas[main_count]
+    if origin_at_head:
+        # A default-branch push: everything is on the fetched tip.
+        _git(repo, "branch", "origin/main", "HEAD")
+        return _git(repo, "rev-parse", "HEAD")
     _git(repo, "branch", "feature", split)
     _git(repo, "checkout", "-q", "feature")
     for sha in shas[main_count + 1 :]:
@@ -130,10 +137,11 @@ def _run(repo, pipeline="branch", diff_base=None):
 def gate(tmp_path):
     """Drive the gate over a history built to order."""
 
-    def _drive(steps, main_count, pipeline="branch", origin_main=True):
+    def _drive(steps, main_count, pipeline="branch", origin_main=True,
+               origin_at_head=False):
         repo = tmp_path / "history"
         repo.mkdir()
-        diff_base = _history(repo, steps, main_count, origin_main)
+        diff_base = _history(repo, steps, main_count, origin_main, origin_at_head)
         return _run(repo, pipeline, diff_base)
 
     return _drive
@@ -216,5 +224,28 @@ def test_a_checkout_without_the_default_branch_passes_on_a_bumped_pair(gate):
     code, first = gate(
         [CHART_BUMP, CHART_BUMP, OTHER], main_count=2, origin_main=False
     )
+    assert code == 0
+    assert first == "the chart's version moved 0.2.2 -> 0.2.3 with its content"
+
+
+def test_a_push_to_the_default_branch_still_judges_its_own_chart_pair(gate):
+    """A default-branch push puts `origin/main` AT `HEAD`, so the
+    merge-base range is empty by construction and is NOT the #2381
+    answer: the last two chart commits of HEAD are the pair this push
+    must be judged on, and an unbumped pair still FAILS. Before the
+    merge-base==HEAD guard this returned "no chart commits in this
+    change" — the gate stopped catching a missing bump on the very
+    branch the deploy overlay reads."""
+    code, first = gate([CHART_NOBUMP, CHART_NOBUMP], main_count=0,
+                       origin_at_head=True)
+    assert code == 1
+    assert first.startswith("FAIL: the chart's content changed without a version bump.")
+
+
+def test_a_push_to_the_default_branch_with_a_bump_passes(gate):
+    """The default-branch push's pass branch: the pushed chart pair
+    carries its bump."""
+    code, first = gate([CHART_BUMP, CHART_BUMP], main_count=0,
+                       origin_at_head=True)
     assert code == 0
     assert first == "the chart's version moved 0.2.2 -> 0.2.3 with its content"

@@ -9,15 +9,23 @@ checklist pointer, not a second protocol.
 - Worktree per slice under `.claude/worktrees/`, never the main checkout.
 - English everywhere (code, comments, commits, MR text).
 - One MR = one slice; draft from the first coherent commit; `Closes #<iid>`.
-- Before EVERY global: `review_policy.py --facts ... --log ... --cap C --require-global`;
-  invoke `/code-review` once only on exit 0 + action=global_review.
-- Review log under `~/.claude/state/review/`, unique per dispatch, never edited.
+- Before EVERY global: `review_policy.py --facts <run-facts.json> --log <run-review.jsonl>
+  --cap C --require-global`; invoke `/code-review` once only on exit 0 +
+  action=global_review. Record finish with the same command WITHOUT `--require-global`.
+- Review log: one unique log per dispatch, under `~/.claude/state/review/` (never
+  /tmp), reused, never edited to refill counters; its path is reported to the orchestrator.
 - C=5 global / F=3 fix reviews (this run's budgets.json defaults unless overridden).
 - Findings: smallest fix / already handled / extracted issue (`status::backlog` once).
+- Review roles are labelled in the description: `Global code-review`, `FIX-REVIEW`,
+  `Simplify: <angle>`, `Test-audit: <angle>`.
 - Quality pass always: `/simplify` then `/test-audit`; broad impact resets c=0.
 - At C or F not clean: keep draft, post disposition, `status::awaiting-operator`, park.
+- A slow reviewer is working, not stuck: no time-based cut, no inline replacement, no
+  unbounded polling; end the turn and wait for the completion notification.
 - Never push to `main`/`release/*`. Never merge or enable auto-merge.
-- This repo is merge-train: never rebase.
+- Merge strategy comes from the project config (`merge_strategy` in the home
+  manifest / `PROJECT_CONFIG_JSON`): `rebase` = one merge-prep rebase on
+  `origin/main`; `merge-train` = never rebase. Do not assume which one applies.
 - Doubt/blocker: comment on the issue, `status::awaiting-operator`, continue independent work.
 - KISS/LEAN; mobile twin for frontend; local test infra only; report validation gaps.
 - Finish: green CI, full coverage of HEAD, no review in flight, report, un-draft LAST.

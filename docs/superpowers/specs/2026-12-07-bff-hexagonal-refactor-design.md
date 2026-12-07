@@ -10,10 +10,13 @@
 
 ## Context
 
-The BFF is 36k LOC with no architectural boundary: 12 routers (up to 56 KB),
-21 services (up to 83 KB), 3 controllers, 2 middlewares, 34 imports of
-`shared-lib`. I/O is concentrated in the services (arangojs ×9, axios ×5,
-fs ×8, ioredis ×1). The agent service, built alongside it, is hexagonal with
+The BFF is ~26k non-test LOC (25 971 in the product directories) with no
+architectural boundary: 11 routers, 19 top-level services (34 files under
+`services/` recursively, the translation subdirectory included), 3
+middlewares, 46 `shared-lib` imports outside tests and scripts. I/O is
+concentrated in the services (measured over
+services+routes+controllers+middleware+root: arangojs ×9, axios ×5, fs ×8,
+ioredis ×1). The agent service, built alongside it, is hexagonal with
 enforced dependency rules; the BFF should speak the same language.
 
 Style survey (settled in session): hexagonal, onion and clean architecture
@@ -65,6 +68,7 @@ components/gov-chat-backend/
       vllm/
       victorialogs/
       docrepo/
+      okf/
       redis/
       clamav/
       smtp/
@@ -87,21 +91,41 @@ The BFF's counterpart of the agent service's R1/R2:
 | `adapters/` | only `ports/` and its own tool directory |
 | `host/` | anything (it is the composition root) |
 
+Rule names used by the gate (the plan's vocabulary; the agent service's own
+R1/R2 are different rules and are not reused here):
+
+| Name | Rule |
+|---|---|
+| C1 | `domain/` imports only `domain/` and `ports/` |
+| R1 | `domain/` imports no I/O library (`express`, `arangojs`, `axios`, `ioredis`, `redis`, `pg`, `nodemailer`, `fs`, `child_process`, `http`, `https`, `net`, `shared-lib`, …) |
+| C2 | `ports/` imports nothing concrete |
+| C3 | an adapter imports only `ports/` and its own tool directory |
+| C4 | `host/` imports no legacy file (the allowlist shrinks only) |
+
+Bare package specs (`require('shared-lib')`) are checked by R1's forbidden
+list, not by the path rules: `importsOf` only resolves relative specs.
+
+How `shared-lib` is reached: in the checkout there is no `shared-lib`
+directory. The Docker image copies `shared/lib` to `./shared-lib`
+(`Dockerfile:15`, `:65`), and local Jest resolves `./shared-lib/...` through
+`moduleNameMapper` entries. The gate therefore treats `shared-lib` as a bare
+spec and forbids it inside `domain/`.
+
 ## Mapping of existing code
 
 | Existing | Destination |
 |---|---|
 | `services/query-service.js` (83 KB) | `domain/chat/` split into use cases (`askQuestion`, `streamAnswer`, `translateAnswer`, …) + `domain/chat/model/` |
 | `services/chat-history-service.js` (83 KB) | `domain/chat/history/` + `ports/conversation-store.js` |
-| `services/service-category-service.js`, `routes/service-category-routes.js` | `domain/catalog/` |
+| `services/service-category-service.js`; the logic of `routes/service-category-routes.js` | `domain/catalog/` (the route file itself stays a driving adapter in `host/http/routers/`, like every other route: only its business logic moves) |
 | `services/{session,user-profile,user-provisioning,keycloak-proxy}-service.js` | `domain/identity/` behind `ports/token-verifier.js` / `identity-provider.js` |
 | `services/{admin-dashboard,analytics,logs,database-operations}-service.js` | `domain/admin/` behind `ports/log-reader.js` |
-| `services/translation-service.js`, `services/translation/` | `domain/chat/translation/` + `ports/translation.js` |
+| `services/translation-service.js`, `services/translation/` | `domain/chat/translation/` + `ports/translation.js` (the in-process CPU backend is an adapter of the same port, under `adapters/cpu-translation/`, next to `adapters/vllm/`) |
 | `services/{retrieval-config-client,opea-worker,security-scan-service,redis-cache-client}.js` | ports `retrieval`, `security-scan`, `cache` |
 | `routes/*.js` | `host/http/routers/` (thin driving adapters) |
 | `controllers/*.js` | `host/http/controllers/` or use cases, per content |
 | `middleware/{keycloak-auth,errors,metrics}` | `host/http/middleware/` + `ports/token-verifier` |
-| `shared-lib` (34 sites) | behind ports: `logger` (host), `dbService` → per-domain `*-store` ports, `validation-utils` → pure domain |
+| `shared-lib` (46 sites outside tests/scripts) | behind ports: `logger` (host), `dbService` → per-domain `*-store` ports, `validation-utils` → pure domain |
 
 Migration order (one MR each): 1) skeleton + architecture test with the
 legacy allowlist → 2) chat/query → 3) chat/history → 4) identity →
@@ -119,6 +143,12 @@ What the rule guarantees:
   (`arango.collection('conversations').byExample(...)`);
 - the port lives with the domain, not with the adapter;
 - one tool may implement several ports; one port may have several adapters.
+
+Naming: an adapter is written `<tool>/<port>` (e.g. `opea/llm-chat`); the
+tool directory is the physical unit (`adapters/opea/` holds the chatqna and
+retriever connectors). The tool directories are `arangodb`, `keycloak`,
+`opea`, `okf`, `vllm`, `victorialogs`, `docrepo`, `redis`, `clamav`, `smtp`
+and `cpu-translation`.
 
 What the rule does not say: split every tool into micro-ports. Keycloak is
 one "identity provider" concept to the domain; inventing three micro-ports
@@ -177,7 +207,8 @@ rule. It cannot police this codebase's `require()` graph.
 
 The gate is a small custom Jest test (~90 lines, built-ins only): walk every
 `.js` file, extract `require('...')` specs by regex, resolve relative specs,
-and compare paths against zone rules. Rules:
+and compare paths against zone rules. The rules are C1, R1, C2, C3 and C4,
+defined in the Dependency rule section above.
 
 Ratchet mechanics:
 

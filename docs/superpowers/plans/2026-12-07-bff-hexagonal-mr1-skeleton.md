@@ -19,7 +19,7 @@
 - Jest testMatch is `**/__tests__/**/*.test.js`; the gate lives at `components/gov-chat-backend/__tests__/architecture.test.js`.
 - The gate must run in the existing CI Jest job (`npm test`) and fail the pipeline when red.
 - Ratchet rule: `LEGACY_ALLOWLIST` entries are removed only by the MR that migrates their area; adding an entry requires a visible review-able edit of the test file.
-- The legacy directories are `config.js constants controllers middleware routes services scripts tests tracing.js tracing-db.js metrics.js swagger-*.js index.js` and the loose root files; the shared library is reached as `./shared-lib` (a symlink to `../shared/lib`).
+- The legacy directories are `config.js constants controllers middleware routes services scripts tests tracing.js tracing-db.js metrics.js swagger-*.js index.js` and the loose root files. `shared-lib` exists only in the Docker image (`COPY shared/lib ./shared-lib`) and is resolved locally by jest `moduleNameMapper`; the gate treats it as a bare spec forbidden in `domain/` by R1.
 
 ---
 
@@ -166,13 +166,13 @@ describe('architecture: import boundaries', () => {
 module.exports = { ZONES, LEGACY_ALLOWLIST, importsOf };
 ```
 
-- [ ] **Step 2: Run the test to verify it fails**
+- [ ] **Step 2: Run the test to see its initial state**
 
 Run:
 ```bash
 cd components/gov-chat-backend && npx jest __tests__/architecture.test.js
 ```
-Expected: the first test (`the gate actually inspects files`) PASSES (the legacy tree has files) and the four zone tests PASS vacuously (`src/` does not exist yet, C1's walker returns `[]`). The suite is green but proves nothing yet about the zones; Step 3 creates the skeleton so the zone tests exercise real paths.
+Expected: the first test (`the gate actually inspects files`) PASSES (the legacy tree has 180 `.js` files outside node_modules/coverage/logs) and the zone tests PASS vacuously (`src/` does not exist yet). This step is NOT a red TDD step: a boundary gate has nothing to make red until a violation exists. Steps 3-4 provide the red: a planted violation per rule, each verified to fail, before the green run in Step 5.
 
 - [ ] **Step 3: Create the skeleton directories**
 
@@ -185,25 +185,75 @@ printf '# src/adapters/: one directory per tool. Import only ports/ and itself (
 printf '# src/host/: composition root and HTTP driving adapters.\n' > src/host/README.md
 ```
 
-- [ ] **Step 4: Plant a forbidden import and verify C1 catches it**
+- [ ] **Step 4: Plant one forbidden import per rule and verify each is caught**
 
 ```bash
 cd components/gov-chat-backend
+# C1: domain -> adapters
 printf "const x = require('../adapters/probe');\nmodule.exports = x;\n" > src/domain/probe.js
 npx jest __tests__/architecture.test.js -t "C1"
+# R1: domain -> express
+printf "const x = require('express');\nmodule.exports = x;\n" > src/domain/probe.js
+npx jest __tests__/architecture.test.js -t "R1"
+# C2: ports -> host
+printf "const x = require('../host/probe');\nmodule.exports = x;\n" > src/ports/probe.js
+npx jest __tests__/architecture.test.js -t "C2"
+# C3: adapters/arangodb -> adapters/vllm
+mkdir -p src/adapters/arangodb src/adapters/vllm
+printf "const x = require('../vllm/probe');\nmodule.exports = x;\n" > src/adapters/arangodb/probe.js
+npx jest __tests__/architecture.test.js -t "C3"
+# C4: host -> legacy
+printf "const x = require('../../services/query-service');\nmodule.exports = x;\n" > src/host/probe.js
+npx jest __tests__/architecture.test.js -t "C4"
 ```
-Expected: FAIL with `src/domain/probe.js -> src/adapters/probe`.
+Expected: each run FAILS with the planted pair, e.g.
+`src/domain/probe.js -> src/adapters/probe`, `src/domain/probe.js -> express`,
+`src/ports/probe.js -> src/host/probe`,
+`src/adapters/arangodb/probe.js -> src/adapters/vllm/probe`,
+`src/host/probe.js -> services/query-service`.
 
-- [ ] **Step 5: Remove the probe and verify the suite is green**
+- [ ] **Step 5: Remove the probes and verify the suite is green**
 
 ```bash
 cd components/gov-chat-backend
-rm src/domain/probe.js
+rm -f src/domain/probe.js src/ports/probe.js src/adapters/arangodb/probe.js src/host/probe.js
+rmdir src/adapters/arangodb src/adapters/vllm 2>/dev/null || true
 npm test
 ```
-Expected: full Jest suite PASS (86 existing suites + the new architecture suite).
+Expected: full Jest suite PASS. Jest runs two roots (`<rootDir>` and
+`<rootDir>/../shared/lib/__tests__`): 86 test files under `__tests__/` plus
+10 under `shared/lib/__tests__`, plus the new architecture suite. Pin the
+outcome by the summary line Jest prints (all suites passed, 0 failed), not by
+a count guessed in this document.
 
-- [ ] **Step 6: Commit**
+- [ ] **Step 6: Lint and format the new file**
+
+```bash
+cd components/gov-chat-backend && npm run lint -- __tests__/architecture.test.js && npm run format:check -- __tests__/architecture.test.js
+```
+Expected: PASS (fix any ESLint/Prettier finding before committing; the flat
+config may complain about the `module.exports` of the constants or an unused
+export — adjust the file, not the config).
+
+- [ ] **Step 7: Cross-check the allowlist against the real legacy tree**
+
+```bash
+cd components/gov-chat-backend
+node -e "
+const fs=require('fs'),path=require('path');
+const A=['config.js','constants','controllers','index.js','metrics.js','middleware','routes','scripts','services','tests','tracing.js','tracing-db.js','swagger-definition.js','swagger-oauth2-base.js','swagger-schemas.js'];
+const top=fs.readdirSync('.').filter(n=>!['node_modules','coverage','coverage-json','logs','reports','__tests__','src','.git'].includes(n));
+const covered=top.filter(n=>A.includes(n));
+const missing=top.filter(n=>!A.includes(n)&&fs.statSync(n).isFile()&&n.endsWith('.js'));
+console.log('covered:', covered.length);
+console.log('uncovered root .js files:', missing);
+"
+```
+Expected: every root-level `.js` file is either in the allowlist or listed as
+uncovered. Add any uncovered file to `LEGACY_ALLOWLIST` (visible edit) before
+committing.
+
+- [ ] **Step 8: Commit**
 
 ```bash
 git add components/gov-chat-backend/__tests__/architecture.test.js components/gov-chat-backend/src
@@ -216,5 +266,7 @@ git commit -m "test(bff): import-boundary gate and hexagonal skeleton"
 - Spec § Dependency rule: C1, R1, C2, C3 encoded; host is the root (C4 only forbids legacy imports from host).
 - Spec § Architecture test and ratchet: allowlist lives in the test file, shrink-only.
 - Spec § CI: runs inside `npm test`, no new job.
-- Deviation from the design doc: ArchUnitTS was replaced by the custom gate after it was probed and could not follow CommonJS `require()` edges (only self-edges reported). The design doc is amended in the same MR.
+- Spec § Dependency rule: the rule names C1/R1/C2/C3/C4 are defined in the design doc's table.
+- ArchUnitTS was replaced by the custom gate after it was probed and could not follow CommonJS `require()` edges (only self-edges reported); the design doc records the decision.
+- Counts re-measured after review: 11 routers, 19 top-level services (34 recursive), 46 shared-lib imports outside tests/scripts, ~26k non-test LOC.
 - Placeholder scan: none; every step carries its commands and code.

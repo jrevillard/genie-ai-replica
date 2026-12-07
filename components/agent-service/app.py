@@ -36,6 +36,8 @@ import fastapi
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from auth import IdentityProviderUnavailable, UserUnauthorized, require_run_caller
+
 from agent.cancellation import cancel_and_join
 from agent.continuation import ResumeBody
 from agent.events import AgentEvent, terminal_kinds
@@ -720,10 +722,28 @@ async def runs(body: RunRequestBody):
     """One governed agent run: the SEAM stream over SSE + the terminal
     usage record.
 
+    Authentication precedes every stream byte: the ingress proves the
+    CALLER'S OWN user bearer (#2369, ADR agentic-015 Decision 2 revised)
+    and that the asserted caller IS that bearer's subject. An
+    unauthenticated caller answers ``401`` and never reaches the
+    admission lane, so it never consumes a slot.
+
     Admission precedes every stream byte: the claim is taken HERE, so a
     saturated lane answers ``429`` before any stage runs, and unconfigured
     budget knobs answer ``503`` naming the knobs — no run starts unbounded.
     """
+    try:
+        await require_run_caller(body.bearer, body.context.user_id)
+    except UserUnauthorized as refused:
+        logger.info("run refused at the ingress: %s", refused)
+        return JSONResponse(
+            {"error": "unauthorized"},
+            status_code=401,
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    except IdentityProviderUnavailable as unavailable:
+        logger.error("run refused at the ingress: the identity provider is unavailable: %s", unavailable)
+        return JSONResponse({"error": "identity_provider_unavailable"}, status_code=503)
     try:
         runtime = _runtime()
     except MissingKnobsError as missing:

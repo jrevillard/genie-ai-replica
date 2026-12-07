@@ -1,0 +1,186 @@
+# Copyright (C) 2026 International Telecommunication Union (ITU)
+# SPDX-License-Identifier: Apache-2.0
+"""The ``/v1/runs`` ingress authentication (#2369, ADR agentic-015 Decision 2).
+
+Real-crypto tests: the session RSA keypair (conftest ``service_keypair``)
+signs every token, the JWKS document built from its public numbers is what
+the patched round trip serves, and the validator verifies signatures through
+the same pyjwt path production uses — no mock stands in for the signature
+check itself. Only the JWKS *fetch* (the Keycloak round trip) is replaced
+per test, which is the boundary the validator owns.
+"""
+
+import asyncio
+import time
+
+import jwt
+import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+import auth
+
+
+def _rogue_mint(pem: str, claims: dict) -> str:
+    return jwt.encode(claims, pem, algorithm="RS256", headers={"kid": "test-key"})
+
+
+def _validate(token: str) -> dict:
+    return asyncio.run(auth.validate_user_bearer(token))
+
+
+def _require(bearer_header: str | None, asserted_user_id: str | None) -> str:
+    return asyncio.run(auth.require_run_caller(bearer_header, asserted_user_id))
+
+
+def test_a_valid_user_bearer_is_accepted(service_auth):
+    claims = service_auth.claims()
+    payload = _validate(service_auth.mint(claims))
+    assert payload["sub"] == claims["sub"]
+
+
+def test_a_missing_bearer_is_refused(service_auth):
+    with pytest.raises(auth.UserUnauthorized):
+        _validate("")
+
+
+def test_an_expired_bearer_is_refused(service_auth):
+    expired = service_auth.claims(exp=int(time.time()) - 10)
+    with pytest.raises(auth.UserUnauthorized):
+        _validate(service_auth.mint(expired))
+
+
+def test_a_foreign_issuer_is_refused(service_auth):
+    foreign = service_auth.claims(iss="https://evil.example/realms/genie")
+    with pytest.raises(auth.UserUnauthorized):
+        _validate(service_auth.mint(foreign))
+
+
+def test_the_internal_issuer_is_accepted_beside_the_public_one(service_auth):
+    """#1636: the mint host stamps iss — a token minted through the
+    deployment's internal host carries the internal issuer and must be
+    accepted beside the public one."""
+    payload = _validate(service_auth.mint(service_auth.claims(iss=service_auth.internal_issuer())))
+    assert payload["sub"] == service_auth.subject()
+
+
+def test_a_foreign_issuer_refusal_does_not_enumerate_the_accepted_hosts(service_auth):
+    """The refusal names the fact, never the deployment's issuer set."""
+    foreign = service_auth.claims(iss="https://evil.example/realms/genie")
+    with pytest.raises(auth.UserUnauthorized) as refused:
+        _validate(service_auth.mint(foreign))
+    message = str(refused.value)
+    assert service_auth.public_issuer() not in message
+    assert service_auth.internal_issuer() not in message
+
+
+def test_a_signature_from_a_key_outside_the_jwks_is_refused(service_auth):
+    rogue = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    rogue_pem = rogue.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+    with pytest.raises(auth.UserUnauthorized):
+        _validate(_rogue_mint(rogue_pem, service_auth.claims()))
+
+
+def test_an_unknown_kid_is_refused(service_auth):
+    with pytest.raises(auth.UserUnauthorized):
+        _validate(service_auth.mint(service_auth.claims(), kid="no-such-key"))
+
+
+def test_a_malformed_bearer_is_refused(service_auth):
+    with pytest.raises(auth.UserUnauthorized):
+        _validate("not-a-jwt")
+
+
+def test_the_jwks_unreachable_with_an_empty_cache_is_an_idp_outage(service_auth, monkeypatch):
+    """The typed boundary: an IdP outage must surface as 503-class, never
+    read as a bad-token 401."""
+
+    async def _broken_fetch():
+        raise ConnectionError("keycloak unreachable")
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _broken_fetch)
+    with pytest.raises(auth.IdentityProviderUnavailable):
+        _validate(service_auth.mint(service_auth.claims()))
+
+
+def test_an_empty_jwks_document_engages_the_cache(service_auth, monkeypatch):
+    """A realm mid-import can serve an EMPTY key document: it is a fetched
+    fact — the TTL engages (no per-request refetch) and an outage serves
+    the empty cache instead of raising."""
+
+    calls = []
+
+    async def _counting_fetch():
+        calls.append(1)
+        return []
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _counting_fetch)
+    with pytest.raises(auth.UserUnauthorized):  # no key matches the kid
+        _validate(service_auth.mint(service_auth.claims()))
+    assert len(calls) == 1
+
+    async def _broken_fetch():
+        raise ConnectionError("keycloak unreachable")
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _broken_fetch)
+    with pytest.raises(auth.UserUnauthorized):  # served FROM CACHE (the outage branch never ran)
+        _validate(service_auth.mint(service_auth.claims()))
+    assert len(calls) == 1
+
+
+def test_the_jwks_unreachable_with_a_warm_cache_still_validates(service_auth, monkeypatch):
+    """Keycloak down AFTER a successful fetch: the cached keys keep serving —
+    a rotation-less outage must not take the seam down with the IdP."""
+    token = service_auth.mint(service_auth.claims())
+    _validate(token)  # warms the cache
+
+    async def _broken_fetch():
+        raise ConnectionError("keycloak unreachable")
+
+    monkeypatch.setattr(auth, "_fetch_jwks_http", _broken_fetch)
+    payload = _validate(token)
+    assert payload["sub"] == service_auth.subject()
+
+
+def test_the_issuer_set_covers_both_hosts_of_the_same_deployment(service_auth):
+    assert service_auth.public_issuer() in auth._expected_issuers()
+    assert service_auth.internal_issuer() in auth._expected_issuers()
+
+
+def test_the_gate_accepts_the_bare_subject(service_auth):
+    subject = service_auth.subject()
+    assert _require(f"Bearer {service_auth.mint(service_auth.claims())}", subject) == subject
+
+
+def test_the_gate_accepts_the_bff_iss_sub_form(service_auth):
+    """The BFF stamps ``${iss}#${sub}`` — that is the form every product
+    run carries in ``context.user_id``."""
+    claims = service_auth.claims()
+    asserted = f"{claims['iss']}#{claims['sub']}"
+    assert _require(f"Bearer {service_auth.mint(claims)}", asserted) == claims["sub"]
+
+
+def test_the_gate_refuses_a_caller_asserting_another_subject(service_auth):
+    claims = service_auth.claims()
+    with pytest.raises(auth.UserUnauthorized):
+        _require(f"Bearer {service_auth.mint(claims)}", "someone-else")
+
+
+def test_the_gate_refuses_a_missing_bearer(service_auth):
+    with pytest.raises(auth.UserUnauthorized):
+        _require(None, service_auth.subject())
+
+
+def test_the_gate_refuses_a_non_bearer_scheme(service_auth):
+    with pytest.raises(auth.UserUnauthorized):
+        _require(f"Basic {service_auth.mint(service_auth.claims())}", service_auth.subject())
+
+
+def test_the_gate_accepts_the_scheme_in_any_case(service_auth):
+    """RFC 7235: the scheme is case-insensitive."""
+    subject = service_auth.subject()
+    assert _require(f"bearer {service_auth.mint(service_auth.claims())}", subject) == subject

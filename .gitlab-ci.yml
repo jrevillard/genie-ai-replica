@@ -1499,6 +1499,16 @@ container_scanning:
     ".gitlab-ci.yml"
   ]
 
+# The chart version gate's own paths: the gate AND the test file that
+# drives its branches — an MR that loosens the gate must run the gate's
+# tests, the property the lock checker's lane carries (#2182).
+.chart_version_check_changes: &chart_version_check_changes
+  [
+    "scripts/ci/chart-version-check.py",
+    "scripts/ci/test_chart_version_check.py",
+    ".gitlab-ci.yml"
+  ]
+
 # The mock scheduler's own paths: its image jobs and its test lane answer
 # the same question — "did the sidecar change?" — so the list is named once.
 .mock_scheduler_source_changes: &mock_scheduler_source_changes
@@ -7011,6 +7021,47 @@ verify:demo-seed:
     - if: $CI_COMMIT_BRANCH =~ /^release\//
       changes:
         paths: *demo_seed_changes
+
+
+# The chart version gate's OWN branches (#2381): which commits it
+# compares depends on the pipeline shape it runs in — the diff-base
+# range (a merge-request pipeline), the merge-base range (a branch
+# pipeline), or the last two chart commits of HEAD (a checkout without
+# the default branch) — and each choice is a verdict. A gate that
+# starts comparing commits the change never touched reports a bump
+# that is not there: it failed on a chart pair an older branch commit
+# carried. A gate that stops comparing a range it should judge
+# silently stops catching a missing bump. The gate's branches are
+# TESTED (the same idiom the lock checker and the demo seed above
+# follow).
+verify:chart-version-check:
+  stage: config
+  image: python:3.11-slim
+  interruptible: true
+  dependencies: []
+  before_script:
+    # git builds the histories the gate reads: the test drives the gate
+    # over real commits, and a lane without git would assert nothing.
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends git
+    # pyyaml parses the Chart.yaml the gate compares.
+    - pip install --no-cache-dir "pytest==${PYTEST_VERSION}" "pyyaml==6.0.2"
+  script:
+    - python3 -m pytest "${CI_PROJECT_DIR}/scripts/ci/test_chart_version_check.py" -q
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *chart_version_check_changes
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        paths: *chart_version_check_changes
+    - if: $CI_COMMIT_BRANCH =~ /^release\//
+      changes:
+        paths: *chart_version_check_changes
 
 
 # The SLIM locks (issue #2000) are verified for all three modules in ONE job:

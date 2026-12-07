@@ -79,6 +79,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The CAP-1 identity join reads through okf-server** (#2412, ADR-017 D12). The
+  retriever's raw `okf_concepts_meta` AQL join — which ran on the database ROOT
+  credential by default — is replaced by the new batched cross-repo identity
+  endpoint (`POST /api/okf/concepts/resolve-repos`): 1..500 (graph_name,
+  concept_id) pairs in, order-aligned identity rows out, every row through the
+  same per-row gate stack the concept-card path runs (read authz, the 6-1c
+  restricted fence, the publication gate). A pair the caller cannot read
+  contributes no row and no distinguishable signal. The retriever lane
+  authenticates with a dedicated Keycloak service client (`OKF_IDENTITY_JOIN_URL`
+  + `OKF_IDENTITY_CLIENT_ID`/`OKF_IDENTITY_CLIENT_SECRET`/`OKF_KEYCLOAK_TOKEN_URL`;
+  all four unset = the enrichment skips with one warn, retrieval itself
+  unaffected) whose service account carries the okf read scope — never issuable
+  to a user. okf-server is now the only reader of its control plane in the
+  system; the unitary #1817 resolver and the batch endpoint share one
+  candidate-loop implementation. Chunk-citation behavior is unchanged once the
+  credential is wired. Kubernetes chart wiring follows in a separate change;
+  compose and ansible ship the knobs.
 - **The OKF fan-out carrier is hardened at three layers** (#2081). The sticky
   conversation-continuity set is scoped to the session AND the user (a session id is
   client-supplied; a set persisted by another user can no longer route this caller's

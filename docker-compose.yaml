@@ -2785,6 +2785,18 @@ services:
       # needs OPENAI_API_KEY — a variable this service is not given, so on
       # every shipped topology that line is parsed and then unused here.
       MODEL_SUMMARIZER_TIMEOUT_SECONDS: ${MODEL_SUMMARIZER_TIMEOUT_SECONDS:-600}
+      # #2412 (ADR-017 D12) — the CAP-1 identity join rides the okf-server
+      # batch endpoint with the deployment service credential (client-
+      # credentials grant). ALL FOUR unset (the shipped default) = the
+      # enrichment skips with one warn: chunk citations lose repo_id/
+      # bundle_version, the leg never breaks. The client is NEVER a user:
+      # its service account carries the okf read scope (okf:*:*:read or an
+      # explicit repo list) provisioned in the realm; the endpoint's
+      # per-row gate stack is the real fence.
+      OKF_IDENTITY_JOIN_URL: ${OKF_IDENTITY_JOIN_URL:-}
+      OKF_IDENTITY_CLIENT_ID: ${OKF_IDENTITY_CLIENT_ID:-}
+      OKF_IDENTITY_CLIENT_SECRET: ${OKF_IDENTITY_CLIENT_SECRET:-}
+      OKF_KEYCLOAK_TOKEN_URL: ${OKF_KEYCLOAK_TOKEN_URL:-}
     networks:
       - genieai_network
     healthcheck:

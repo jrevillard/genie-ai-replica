@@ -168,6 +168,132 @@ class GenieEmbedDoc(EmbedDoc):
 
 logger = CustomLogger("genieai_retriever_arangodb")
 
+# #2412 (ADR-017 D12) — the CAP-1 identity join rides the okf-server batch
+# endpoint (POST /api/okf/concepts/resolve-repos) with the deployment service
+# credential (client-credentials grant). The RAW control-plane read this
+# module carried before is DELETED: okf-server is the only reader of its
+# own control plane, and the root-credential default never touches the
+# identity lane again. Every new knob is operator-provisioned (env) — unset means the
+# enrichment is SKIPPED with one warn (a config state, not a leg failure),
+# matching the graceful-degradation contract the raw read sat behind.
+_IDENTITY_JOIN_WARNED = False
+
+
+def _identity_join_config():
+    """The (url, client_id, client_secret, token_url) quadruple, or None when
+    the deployment did not wire the service credential."""
+    import os
+
+    url = (os.getenv("OKF_IDENTITY_JOIN_URL") or "").strip()
+    client_id = (os.getenv("OKF_IDENTITY_CLIENT_ID") or "").strip()
+    client_secret = (os.getenv("OKF_IDENTITY_CLIENT_SECRET") or "").strip()
+    token_url = (os.getenv("OKF_KEYCLOAK_TOKEN_URL") or "").strip()
+    if not (url and client_id and client_secret and token_url):
+        return None
+    return (url, client_id, client_secret, token_url)
+
+
+def _post_oauth_token(token_url, form):
+    import httpx
+
+    resp = httpx.post(token_url, data=form, timeout=10.0)
+    resp.raise_for_status()
+    return resp.json()
+
+
+_token_cache = {"token": None, "expires_at": 0.0}
+
+
+def _service_token():
+    """The deployment service credential's token, minted once and reused
+    until 60s before expiry (the join fires per chunk batch — one mint per
+    process, not one per batch)."""
+    import time
+
+    cfg = _identity_join_config()
+    if not cfg:
+        raise RuntimeError("identity join not configured")
+    now = time.time()
+    if _token_cache["token"] and now < _token_cache["expires_at"]:
+        return _token_cache["token"]
+    fresh = _post_oauth_token(
+        cfg[3],
+        {"grant_type": "client_credentials", "client_id": cfg[1], "client_secret": cfg[2]},
+    )
+    _token_cache["token"] = fresh["access_token"]
+    _token_cache["expires_at"] = now + max(30.0, float(fresh.get("expires_in", 300)) - 60.0)
+    return _token_cache["token"]
+
+
+def _identity_join_post(url, token, payload):
+    import httpx
+
+    resp = httpx.post(
+        url,
+        json=payload,
+        headers={"Authorization": f"Bearer {token}"},
+        timeout=10.0,
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
+def _resolve_identity_join(graph_name, file_id_by_key):
+    """(graph_name, concept_id) pairs → {chunk_key: {repo_id, bundle_version}}.
+    Raises on endpoint failure (the call-site try degrades to untouched
+    metadata, the same contract the raw AQL read had); returns {} when the
+    deployment never wired the service credential."""
+    global _IDENTITY_JOIN_WARNED
+
+    cfg = _identity_join_config()
+    if not cfg:
+        if not _IDENTITY_JOIN_WARNED:
+            _IDENTITY_JOIN_WARNED = True
+            logger.warning(
+                "OKF identity join not configured (OKF_IDENTITY_JOIN_URL / OKF_IDENTITY_CLIENT_ID / "
+                "OKF_IDENTITY_CLIENT_SECRET / OKF_KEYCLOAK_TOKEN_URL) — chunk identity enrichment skipped"
+            )
+        return {}
+    # Unique pairs, deduped per (graph_name, concept_id): the endpoint's
+    # per-row gate stack runs once per unique concept, and the response maps
+    # back onto EVERY chunk key that carries the same file id.
+    seen = []
+    seen_set = set()
+    for fid in file_id_by_key.values():
+        if fid and fid not in seen_set:
+            seen_set.add(fid)
+            seen.append({"graph_name": graph_name, "concept_id": fid})
+    if not seen:
+        return {}
+    token = _service_token()
+    by_concept = {}
+    # The endpoint caps a batch at 500 pairs — slice defensively (a chunk
+    # batch never approaches it, but a mis-sized caller must not 400).
+    for start in range(0, len(seen), 500):
+        body = {"pairs": seen[start : start + 500]}
+        for row in _identity_join_post(cfg[0], token, body).get("results", []):
+            if row.get("resolved"):
+                by_concept[row["concept_id"]] = {"repo_id": row["repo_id"], "bundle_version": row["bundle_version"]}
+    out = {}
+    for key, fid in file_id_by_key.items():
+        ident = by_concept.get(fid)
+        if ident and ident.get("repo_id"):
+            out[key] = ident
+    return out
+
+
+def _apply_identity_enrichment(search_res, identity_by_key):
+    """Write repo_id/bundle_version into chunk metadata — the EXACT shape and
+    positions the raw AQL join wrote (the migration's round-trip contract)."""
+    for r in search_res:
+        cid = r["doc"].id
+        if cid:
+            ident = identity_by_key.get(cid) or {}
+            if ident.get("repo_id"):
+                r["doc"].metadata["repo_id"] = ident["repo_id"]
+            if ident.get("bundle_version") is not None:
+                r["doc"].metadata["bundle_version"] = ident["bundle_version"]
+
 
 def _clamp_carrier(graphs, limit, what):
     "#2081 F5c — labeled clamp; the PARSE lives in core.label_contract beside the carrier codec."
@@ -213,12 +339,16 @@ ARANGO_EMBEDDING_FIELD = "embedding"
 ARANGO_FILE_ID_FIELD = "file_id"
 
 # CAP-1 (chat-source resolution spec): OKF chunk citations carry repo_id +
-# bundle_version as FIRST-CLASS data — resolved by joining okf_concepts_meta on
-# (graph_name, concept_id), never by parsing OKF_ graph-name strings downstream.
-# The meta rows carry graph_name themselves (concept-meta-service.js buildMetaDoc),
-# so the join is exact per repo and NATURALLY EMPTY for legacy graphs (no meta row
-# ever names a legacy graph) — no prefix sniffing anywhere.
-OKF_CONCEPTS_META_COLLECTION = "okf_concepts_meta"
+# bundle_version as FIRST-CLASS data — resolved through the okf-server batch
+# identity endpoint on (graph_name, concept_id), never by parsing OKF_ graph-
+# name strings downstream.
+# (ADR-017 D12) the raw CAP-1 identity read is GONE from this module — the
+# join rides the okf-server batch endpoint (see _resolve_identity_join
+# below). No local constant names the control plane any more: the only-reader
+# ratchet is pinned by tests/test_retriever_identity_join.py. The meta rows
+# carry graph_name server-side (concept-meta-service.js buildMetaDoc), so the
+# endpoint's join is exact per repo and NATURALLY EMPTY for legacy graphs —
+# no prefix sniffing anywhere.
 
 # Deployment default for the per-request ``fetch_k``. Mirrors the constant
 # chatqna builds from the same environment variable (genieai_chatqna.py:503).
@@ -2006,39 +2136,23 @@ class GenieaiArangoRetriever(OpeaComponent):
                         if cid:
                             fid = file_id_by_key.get(cid)
                             r["doc"].metadata["file_ids"] = [fid] if fid else []
-                    # CAP-1 identity enrichment: resolve repo_id + bundle_version
-                    # from okf_concepts_meta (join on graph_name + concept_id —
+                    # CAP-1 identity enrichment (#2412, ADR-017 D12): resolve
+                    # repo_id + bundle_version through the okf-server batch
+                    # identity endpoint (join on graph_name + concept_id —
                     # first-class data, no graph-name parsing). Additive and
-                    # failure-isolated: a meta join that cannot run (collection
-                    # absent, transient DB error) leaves the chunk's metadata
-                    # untouched exactly as before — the same graceful-degradation
-                    # contract as the hybrid channel above; it never breaks the leg.
+                    # failure-isolated: an endpoint problem leaves the chunk's
+                    # metadata untouched exactly as before — the same
+                    # graceful-degradation contract as the hybrid channel
+                    # above; it never breaks the leg.
                     try:
-                        identity_aql = f"""
-                            FOR doc IN `{collection_name}`
-                                FILTER doc._key IN @chunk_ids
-                                LET meta = FIRST(
-                                    FOR m IN {OKF_CONCEPTS_META_COLLECTION}
-                                        FILTER m.graph_name == @graph_name
-                                            AND m.concept_id == doc.{ARANGO_FILE_ID_FIELD}
-                                        RETURN m
-                                )
-                                RETURN {{key: doc._key, repo_id: meta.repo_id, bundle_version: meta.bundle_version}}
-                        """
-                        identity_by_key = {
-                            row["key"]: row
-                            for row in self.db.aql.execute(
-                                identity_aql, bind_vars={"chunk_ids": chunk_ids, "graph_name": graph_name}
-                            )
-                        }
-                        for r in search_res:
-                            cid = r["doc"].id
-                            if cid:
-                                ident = identity_by_key.get(cid) or {}
-                                if ident.get("repo_id"):
-                                    r["doc"].metadata["repo_id"] = ident["repo_id"]
-                                if ident.get("bundle_version") is not None:
-                                    r["doc"].metadata["bundle_version"] = ident["bundle_version"]
+                        # #2412 (ADR-017 D12) — the identity join rides the
+                        # okf-server batch endpoint (the per-row fenced gate
+                        # stack, per-row anti-oracle); the raw AQL join is
+                        # gone. An endpoint failure lands in the SAME except
+                        # the raw read sat behind — chunk identity left
+                        # as-is, the leg never breaks.
+                        identity_by_key = _resolve_identity_join(graph_name, file_id_by_key)
+                        _apply_identity_enrichment(search_res, identity_by_key)
                     except Exception as e:
                         logger.error(f"OKF identity enrichment failed (chunk identity left as-is): {e}")
                 logger.info(f"Adding file id metadata after similarity search: {search_res}")
@@ -2417,7 +2531,7 @@ def _attach_provenance(items, graph_name, repo_id=None):
     content-only-chunking invariant — chunk `file_id == concept_id`, see
     ingest-service.js:1109) and is preserved verbatim from chunk metadata.
     `repo_id` and `bundle_version` (CAP-1) arrive as chunk metadata from the
-    leg's okf_concepts_meta enrichment join — the wholesale `dict(metadata)`
+    leg's identity enrichment join (the okf-server batch endpoint) — the wholesale `dict(metadata)`
     copy carries them without this attacher knowing their names. The legacy
     `repo_id` parameter stays for the Story 1.2 chat-side resolver path;
     nothing passes it today. Missing items are skipped

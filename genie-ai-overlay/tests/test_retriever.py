@@ -17,7 +17,6 @@ from core.label_contract import encode_filter_labels
 from retriever.genieai_retriever_arangodb import (
     ARANGO_GRAPH_NAME,
     ARANGO_TRAVERSAL_QUERY,
-    OKF_CONCEPTS_META_COLLECTION,
     GenieaiArangoRetriever,
     QueryInstructionEmbeddingsWrapper,
     _build_aql_filter_clause,
@@ -767,10 +766,18 @@ class TestInvoke:
         assert result[0]["doc"].metadata["file_ids"] == ["file_abc"]
 
     @pytest.mark.asyncio
-    async def test_okf_identity_enrichment_sets_repo_and_version(self, invoke_env):
-        # CAP-1 (chat-source resolution): the chunk-start leg enriches
-        # repo_id + bundle_version from okf_concepts_meta — joined on
-        # (graph_name, concept_id), first-class data, no graph-name parsing.
+    async def test_okf_identity_enrichment_sets_repo_and_version(self, invoke_env, monkeypatch):
+        # CAP-1 (chat-source resolution) via the okf-server batch endpoint
+        # (#2412, ADR-017 D12): the chunk-start leg resolves repo_id +
+        # bundle_version through POST /api/okf/concepts/resolve-repos with
+        # the deployment service credential — the raw control-plane read is
+        # gone from this module (the only-reader ratchet).
+        monkeypatch.setenv("OKF_IDENTITY_JOIN_URL", "http://okf-server:3000/api/okf/concepts/resolve-repos")
+        monkeypatch.setenv("OKF_IDENTITY_CLIENT_ID", "okf-identity-join")
+        monkeypatch.setenv("OKF_IDENTITY_CLIENT_SECRET", "s3cret")
+        monkeypatch.setenv("OKF_KEYCLOAK_TOKEN_URL", "https://kc/token")
+        import retriever.genieai_retriever_arangodb as rmod
+
         mock_doc = MagicMock()
         mock_doc.id = "chunk1"
         mock_doc.page_content = "text"
@@ -778,24 +785,33 @@ class TestInvoke:
         invoke_env["vector_db"].asimilarity_search_with_relevance_scores = AsyncMock(return_value=[(mock_doc, 0.9)])
         file_cursor = MagicMock()
         file_cursor.__iter__ = MagicMock(return_value=iter([{"key": "chunk1", "file_id": "concept_abc"}]))
-        identity_cursor = MagicMock()
-        identity_cursor.__iter__ = MagicMock(
-            return_value=iter([{"key": "chunk1", "repo_id": "alpha", "bundle_version": 3}])
-        )
-        invoke_env["db"].aql.execute.side_effect = [file_cursor, identity_cursor]
+        invoke_env["db"].aql.execute.return_value = file_cursor
 
-        result = await invoke_env["retriever"].invoke(create_mock_input(search_start="chunk"))
+        with (
+            patch.object(rmod, "_service_token", return_value="svc-token"),
+            patch.object(rmod, "_identity_join_post") as post,
+        ):
+            post.return_value = {
+                "results": [
+                    {
+                        "graph_name": "GRAPH",
+                        "concept_id": "concept_abc",
+                        "resolved": True,
+                        "repo_id": "alpha",
+                        "bundle_version": 3,
+                    }
+                ]
+            }
+            result = await invoke_env["retriever"].invoke(create_mock_input(search_start="chunk"))
         md = result[0]["doc"].metadata
         assert md["file_ids"] == ["concept_abc"]
         assert md["repo_id"] == "alpha"
         assert md["bundle_version"] == 3
-        # The identity join must be bound per-graph (no prefix parsing anywhere).
-        bind_vars = invoke_env["db"].aql.execute.call_args_list[1][1]["bind_vars"]
-        assert bind_vars["graph_name"] == "GRAPH"
-        assert "OKF_" not in bind_vars["graph_name"]
-        identity_aql = invoke_env["db"].aql.execute.call_args_list[1][0][0]
-        assert OKF_CONCEPTS_META_COLLECTION in identity_aql
-        assert "m.graph_name == @graph_name" in identity_aql
+        # The endpoint carries the graph the leg resolved (no prefix parsing
+        # anywhere): the pair names the graph verbatim.
+        pairs = post.call_args.args[2]["pairs"]
+        assert pairs == [{"graph_name": "GRAPH", "concept_id": "concept_abc"}]
+        assert "OKF_" not in pairs[0]["graph_name"]
 
     @pytest.mark.asyncio
     async def test_okf_identity_enrichment_failure_is_graceful(self, invoke_env):

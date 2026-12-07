@@ -2138,3 +2138,226 @@ describe('#2335 WI-4a review round — bulk gate + since validation', () => {
     expect(ok.next).toHaveBeenCalled();
   });
 });
+
+// ===========================================================================
+// #2412 (ADR-017 D12) — resolveConceptReposBatch: THE single cross-repo
+// identity-resolution surface. POST {pairs:[{graph_name, concept_id}]} →
+// {results:[...]} ORDER-ALIGNED with the request: a pair the caller may read
+// AND that a serving repo holds resolves to {resolved:true, repo_id,
+// bundle_version, name}; EVERY other pair (foreign, fenced, non-serving,
+// unknown concept, wrong graph twin) resolves to the SAME {graph_name,
+// concept_id, resolved:false} row — no reason, no distinguishable signal
+// (the route must not become a scope-bypass oracle over restricted repos'
+// concept identities). The per-row gate stack is resolveConceptRepo's own
+// candidate loop — one implementation, two entry points.
+// ===========================================================================
+describe('repository-controller — #2412 resolveConceptReposBatch', () => {
+  const conceptMetaService = require('../services/concept-meta-service');
+  const auditService = require('../services/audit-service');
+  const RESTRICTED = {
+    repo_id: 'r-restricted',
+    name: 'RS',
+    acl: { restricted: true, required_scopes: ['okf:t:dom:admin'] }
+  };
+  const servingRepo = (over = {}) => ({
+    repo_id: 'r-open',
+    name: 'R',
+    lifecycle_state: 'publish',
+    ingested_at: '2026-11-04T00:00:00Z',
+    ...over
+  });
+
+  beforeEach(() => {
+    conceptMetaService.listReposForConcept.mockReset().mockResolvedValue([]);
+    conceptMetaService.getConceptMeta.mockReset();
+    auditService.writeAudit.mockClear();
+    repoService.getById.mockReset().mockResolvedValue(null);
+  });
+
+  it('missing / empty pairs → 400 CONCEPT_PAIRS_REQUIRED before any lookup', async () => {
+    for (const body of [undefined, {}, { pairs: [] }]) {
+      const { res, next } = await drive(controller.resolveConceptReposBatch, { body });
+      expect(res.statusCode).toBe(400);
+      expect(res.body.error).toBe('CONCEPT_PAIRS_REQUIRED');
+      expect(next).not.toHaveBeenCalled();
+    }
+    expect(conceptMetaService.listReposForConcept).not.toHaveBeenCalled();
+  });
+
+  it('over-cap batch (501 pairs) → 400 IDENTITY_BATCH_TOO_LARGE naming the cap', async () => {
+    const pairs = Array.from({ length: 501 }, (_, i) => ({ graph_name: 'OKF_r_v1', concept_id: 'c' + i }));
+    const { res, next } = await drive(controller.resolveConceptReposBatch, { body: { pairs } });
+    expect(res.statusCode).toBe(400);
+    expect(res.body.error).toBe('IDENTITY_BATCH_TOO_LARGE');
+    expect(String(res.body.message)).toContain('500');
+    expect(conceptMetaService.listReposForConcept).not.toHaveBeenCalled();
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('a malformed pair (no concept_id) → 400, nothing resolved', async () => {
+    const { res, next } = await drive(controller.resolveConceptReposBatch, {
+      body: { pairs: [{ graph_name: 'OKF_r_v1' }] }
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.body.error).toBe('CONCEPT_PAIRS_REQUIRED');
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('mixed batch: visible serving resolves, fenced and unknown are indistinguishable', async () => {
+    // c1 → r-open (serving, visible), c2 → r-restricted only, c3 → nowhere.
+    conceptMetaService.listReposForConcept.mockImplementation(async (cid) =>
+      cid === 'c1' ? ['r-open'] : cid === 'c2' ? ['r-restricted'] : []
+    );
+    repoService.getById.mockImplementation(async (repo_id) => {
+      if (repo_id === 'r-open') return servingRepo();
+      if (repo_id === 'r-restricted') return RESTRICTED;
+      return null;
+    });
+    conceptMetaService.getConceptMeta.mockImplementation(async (repo_id, cid) => ({
+      concept_id: cid,
+      repo_id,
+      graph_name: 'OKF_r-open_v1',
+      bundle_version: 3,
+      title: 'Tax Payments'
+    }));
+
+    const { res, next } = await drive(controller.resolveConceptReposBatch, {
+      okfIsSuperAdmin: false,
+      okfScopes: [],
+      body: {
+        pairs: [
+          { graph_name: 'OKF_r-open_v1', concept_id: 'c1' },
+          { graph_name: 'OKF_r-restricted_v1', concept_id: 'c2' },
+          { graph_name: 'OKF_nowhere_v1', concept_id: 'c3' }
+        ]
+      }
+    });
+
+    expect(next).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(200);
+    expect(res.body.results).toHaveLength(3);
+    expect(res.body.results[0]).toEqual({
+      graph_name: 'OKF_r-open_v1',
+      concept_id: 'c1',
+      resolved: true,
+      repo_id: 'r-open',
+      bundle_version: 3,
+      name: 'Tax Payments'
+    });
+    // The fenced and the unknown pair carry the SAME row — no reason field,
+    // no distinguishable signal.
+    expect(res.body.results[1]).toEqual({ graph_name: 'OKF_r-restricted_v1', concept_id: 'c2', resolved: false });
+    expect(res.body.results[2]).toEqual({ graph_name: 'OKF_nowhere_v1', concept_id: 'c3', resolved: false });
+    // The fence audited the denied candidate exactly as the card path does.
+    expect(auditService.writeAudit).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'authz.denied.repo', repo_id: 'r-restricted' })
+    );
+  });
+
+  it('graph_name filters: a concept held under ANOTHER graph does not resolve', async () => {
+    conceptMetaService.listReposForConcept.mockResolvedValueOnce(['r-open']);
+    repoService.getById.mockResolvedValueOnce(servingRepo());
+    conceptMetaService.getConceptMeta.mockResolvedValueOnce({
+      concept_id: 'c1',
+      repo_id: 'r-open',
+      graph_name: 'OKF_r-open_v1',
+      bundle_version: 2,
+      title: 'T'
+    });
+    const { res } = await drive(controller.resolveConceptReposBatch, {
+      okfIsSuperAdmin: false,
+      okfScopes: [],
+      body: { pairs: [{ graph_name: 'OKF_OTHER_v9', concept_id: 'c1' }] }
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.body.results[0]).toEqual({ graph_name: 'OKF_OTHER_v9', concept_id: 'c1', resolved: false });
+  });
+
+  it('UNITARY PARITY: the batch row matches resolveConceptRepo for the same caller and concept', async () => {
+    conceptMetaService.listReposForConcept.mockResolvedValue(['r-open']);
+    repoService.getById.mockResolvedValue(servingRepo());
+    conceptMetaService.getConceptMeta.mockResolvedValue({
+      concept_id: 'c1',
+      repo_id: 'r-open',
+      graph_name: 'OKF_r-open_v1',
+      bundle_version: 7,
+      title: 'T'
+    });
+    const unitary = await drive(controller.resolveConceptRepo, {
+      okfIsSuperAdmin: false,
+      okfScopes: [],
+      query: { concept_id: 'c1' }
+    });
+    const batch = await drive(controller.resolveConceptReposBatch, {
+      okfIsSuperAdmin: false,
+      okfScopes: [],
+      body: { pairs: [{ graph_name: 'OKF_r-open_v1', concept_id: 'c1' }] }
+    });
+    expect(unitary.res.body).toEqual({ repo_id: 'r-open', bundle_version: 7 });
+    expect(batch.res.body.results[0]).toMatchObject({
+      resolved: true,
+      repo_id: unitary.res.body.repo_id,
+      bundle_version: unitary.res.body.bundle_version
+    });
+  });
+
+  it('STEWARD PARITY: a superadmin resolves a draft repo in the batch (the steward contract)', async () => {
+    conceptMetaService.listReposForConcept.mockResolvedValueOnce(['r-open']);
+    repoService.getById.mockResolvedValueOnce(servingRepo({ lifecycle_state: 'draft' }));
+    conceptMetaService.getConceptMeta.mockResolvedValueOnce({
+      concept_id: 'c1',
+      repo_id: 'r-open',
+      graph_name: 'OKF_r-open_v1',
+      bundle_version: 9,
+      title: 'T'
+    });
+    const { res, next } = await drive(controller.resolveConceptReposBatch, {
+      okfIsSuperAdmin: true,
+      okfScopes: [],
+      body: { pairs: [{ graph_name: 'OKF_r-open_v1', concept_id: 'c1' }] }
+    });
+    expect(next).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(200);
+    expect(res.body.results[0]).toMatchObject({ resolved: true, repo_id: 'r-open', bundle_version: 9 });
+  });
+
+  it('cap boundary: exactly 500 pairs accepted, order-aligned, unknown → unresolved', async () => {
+    const pairs = Array.from({ length: 500 }, (_, i) => ({ graph_name: 'OKF_r_v1', concept_id: 'c' + i }));
+    const { res, next } = await drive(controller.resolveConceptReposBatch, {
+      okfIsSuperAdmin: false,
+      okfScopes: [],
+      body: { pairs }
+    });
+    expect(next).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(200);
+    expect(res.body.results).toHaveLength(500);
+    expect(res.body.results[499]).toEqual({ graph_name: 'OKF_r_v1', concept_id: 'c499', resolved: false });
+  });
+
+  it('duplicate pairs dedupe the RESOLUTION but stay order-aligned in the response', async () => {
+    conceptMetaService.listReposForConcept.mockResolvedValue(['r-open']);
+    repoService.getById.mockResolvedValue(servingRepo());
+    conceptMetaService.getConceptMeta.mockResolvedValue({
+      concept_id: 'c1',
+      repo_id: 'r-open',
+      graph_name: 'OKF_r-open_v1',
+      bundle_version: 1,
+      title: 'T'
+    });
+    const { res } = await drive(controller.resolveConceptReposBatch, {
+      okfIsSuperAdmin: false,
+      okfScopes: [],
+      body: {
+        pairs: [
+          { graph_name: 'OKF_r-open_v1', concept_id: 'c1' },
+          { graph_name: 'OKF_r-open_v1', concept_id: 'c1' }
+        ]
+      }
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.body.results).toHaveLength(2);
+    expect(res.body.results[0]).toEqual(res.body.results[1]);
+    // The candidate loop ran ONCE for the duplicated pair.
+    expect(conceptMetaService.listReposForConcept).toHaveBeenCalledTimes(1);
+  });
+});

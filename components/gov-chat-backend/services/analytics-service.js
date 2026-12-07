@@ -7,7 +7,7 @@ const {
   CURRENT_PERIOD_KEY,
   PREVIOUS_PERIOD_KEY,
   SATISFACTION_WEEK_DURATION_MS
-} = require('../constants/satisfaction-periods');
+} = require('../src/domain/analytics/satisfaction-periods');
 
 /**
  * Build the five weekly satisfaction periods, most recent first.

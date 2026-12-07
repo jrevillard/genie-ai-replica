@@ -59,7 +59,7 @@ const path = require('path');
 const DEFAULT_SAMPLE_LIMIT = 50;
 
 // --- The husk signature, defined once --------------------------------------
-// Deliberately NOT imported from constants/jit-fields.js: that module describes
+// Deliberately NOT imported from the constants module: that module describes
 // the fields the CURRENT reset (post-#1428) manages, while this signature
 // describes the shape the OLD reset (pre-#1428) left behind — the husk keeps
 // only the timestamps that reset preserved.

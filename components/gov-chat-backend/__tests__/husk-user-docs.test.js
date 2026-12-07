@@ -11,7 +11,7 @@
  * job, issue #1501).
  */
 
-const { JIT_PROTECTED_FIELDS } = require('../constants/jit-fields');
+const { JIT_PROTECTED_FIELDS } = require('../src/domain/user/jit-fields');
 const {
   isHuskDoc,
   compareSignatureSets,

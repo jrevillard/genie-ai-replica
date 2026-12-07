@@ -3,7 +3,7 @@
 const { aql } = require('arangojs');
 const { logger, dbService, erasureTombstoneKey, createClientCredentialsMinter } = require('../shared-lib');
 const { NotFoundError } = require('../middleware/errors');
-const { GOV_PROFILE_SECTIONS } = require('../constants/jit-fields');
+const { GOV_PROFILE_SECTIONS } = require('../src/domain/user/jit-fields');
 const userProvisioningService = require('./user-provisioning-service');
 const userProfileService = require('./user-profile-service');
 

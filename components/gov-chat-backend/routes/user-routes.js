@@ -5,7 +5,7 @@ const { keycloakAuthMiddleware } = require('../middleware/keycloak-auth-middlewa
 const { AppError } = require('../middleware/errors');
 const { logger } = require('../shared-lib');
 const keycloakProxyService = require('../services/keycloak-proxy-service');
-const { JIT_FORWARD_FIELDS } = require('../constants/jit-fields');
+const { JIT_FORWARD_FIELDS } = require('../src/domain/user/jit-fields');
 
 /**
  * @swagger

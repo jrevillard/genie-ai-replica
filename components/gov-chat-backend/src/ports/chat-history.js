@@ -10,7 +10,8 @@
 // @typedef {Object} ChatHistory
 // @property {(queryId: string, userId: string, options?: Object) => Promise<ConversationFromQueryResult>} createConversationFromQuery
 // @property {(queryId: string, conversationId: string, messageId: string, options?: Object) => Promise<Object>} linkQueryToConversation
-// @property {(queryId: string, userId: string) => Promise<Array|null>} findMessagesForQuery
+// @property {(queryId: string, userId: string) => Promise<Array|{forbidden: true}|null>} findMessagesForQuery
+//   (array on success, { forbidden: true } when the query belongs to another user, null when it does not exist)
 //
 // The implementation is injected by the host (index.js composition);
 // the domain never requires one.

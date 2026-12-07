@@ -1,5 +1,4 @@
 {{- /* Component label context, same pattern as templates/namespace.yaml. */ -}}
-{{- $opea := .Values.opea | default dict -}}
 
 {{- $componentValues := dict "Chart" .Chart "Release" .Release "Values" .Values "component" "test" -}}
 apiVersion: v1
@@ -61,7 +60,28 @@ derived defaults. */ -}}
 {{- $redisCache := $services.redisCache | default dict -}}
 {{- $ingress := .Values.ingress | default dict -}}
 {{- $ingressTls := $ingress.tls | default dict -}}
-{{- if or $arangodb.enabled $keycloak.enabled $postgres.enabled $redisCache.enabled $opea.enabled (and $backend.enabled $translation.endpoint) (and $ingress.enabled $ingressTls.enabled $ingressTls.secretName) }}
+{{- /* The vllm-api-key Secret's consumers, each under its OWN two-switch
+       gate (#2385): a member of opea.legacyQuery.components follows
+       opea.legacyQuery.enabled, every other node (dataprep) follows
+       opea.enabled — the same genieai-umbrella.opeaGate helper the
+       Deployments and the pre-install dep-check read, so this list and
+       what actually renders cannot drift. The list names the OPEA
+       orchestrators whose Deployment mounts the vllm-api-key Secret
+       through a NON-optional secretKeyRef (gpuApiKeyEnv); translation
+       is a family member that mounts no Secret, so it is not here.
+       Adding a consumer = add it to THIS list AND to the assertion
+       block below (the file-top contract holds: the gate and the
+       assertions are two halves of one contract). */ -}}
+{{- $gpuSecretConsumers := list "chatqna" "embedding" "retriever" "reranker" "dataprep" -}}
+{{- $gpuSecretOn := false -}}
+{{- range $node := $gpuSecretConsumers -}}
+{{- if eq (include "genieai-umbrella.opeaGate" (dict "name" $node "Values" $.Values)) "true" -}}
+{{- $gpuSecretOn = true -}}
+{{- end -}}
+{{- end -}}
+{{- $dataprepOn := eq (include "genieai-umbrella.opeaGate" (dict "name" "dataprep" "Values" .Values)) "true" -}}
+{{- $vllmApiKeyRequired := or $gpuSecretOn (and $backend.enabled $translation.endpoint) -}}
+{{- if or $arangodb.enabled $keycloak.enabled $postgres.enabled $redisCache.enabled $vllmApiKeyRequired (and $ingress.enabled $ingressTls.enabled $ingressTls.secretName) }}
 ---
 apiVersion: v1
 kind: Pod
@@ -146,21 +166,30 @@ metadata:
           # without it.
           required_secrets="$required_secrets {{ include "genieai-umbrella.validatedSecretName" (dict "name" $ingressTls.secretName "key" "ingress.tls.secretName") }}"
           {{- end }}
-          {{- if $opea.enabled }}
-          # The OPEA tier mounts both through NON-optional secretKeyRefs
-          # (gpuApiKeyEnv for every GPU consumer, the KC_DATAPREP row on
-          # dataprep) — a missing Secret is a CreateContainerConfigError
-          # at first pod start, so the install must fail here instead.
-          required_secrets="$required_secrets vllm-api-key kc-dataprep-client-secret"
-          {{- else if and $backend.enabled $translation.endpoint }}
-          # OPEA off but a translation endpoint EXPLICITLY named and the
-          # backend (its only non-OPEA consumer) rendered: the backend
-          # Deployment carries a NON-optional secretKeyRef on
-          # vllm-api-key (the named API is mandatory and authenticated),
-          # so the Secret is required. With the backend disabled nothing
+          {{- if $vllmApiKeyRequired }}
+          # The vllm-api-key Secret is mounted through NON-optional
+          # secretKeyRefs by every GPU consumer — dataprep and the
+          # legacy-query family's chatqna/embedding/retriever/reranker
+          # (each under its OWN two-switch gate, opeaGate) — and by the
+          # backend when a translation endpoint is EXPLICITLY named (its
+          # only non-OPEA consumer: the named API is mandatory and
+          # authenticated). A missing Secret is a
+          # CreateContainerConfigError at first pod start, so the
+          # install must fail here instead — and the legacy-only posture
+          # (tier off, family on) asserts what the family mounts (#2385).
+          # With no consumer rendered and no named endpoint nothing
           # consumes the Secret, and asserting it would be a false
           # positive.
           required_secrets="$required_secrets vllm-api-key"
+          {{- end }}
+          {{- if $dataprepOn }}
+          # The KC_DATAPREP row on dataprep mounts the
+          # kc-dataprep-client-secret Secret through a NON-optional
+          # secretKeyRef. dataprep follows opea.enabled — it is
+          # deliberately absent from the legacy-query membership (#2376)
+          # — so the family-only posture renders no consumer and the
+          # Secret is not asserted there.
+          required_secrets="$required_secrets kc-dataprep-client-secret"
           {{- end }}
           missing=""
           for name in $required_secrets; do

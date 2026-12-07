@@ -2791,22 +2791,162 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
     expect(stored.error.message).toContain('interrupted');
   });
 
+  // #2373 — the liveness lease: the boot sweep and the lazy reap consult a
+  // doc-borne lease (liveness: {instance, at}) instead of the per-process
+  // maps alone, so a second replica cannot reap the first replica live
+  // generation. Lease states under test: ABSENT (legacy), FRESH FOREIGN
+  // (skip — another replica holds it), STALE FOREIGN (reap — holder dead).
+  const LEASE_AT_NOW = () => new Date().toISOString();
+  const LEASE_AT_STALE = () => new Date(Date.now() - 10 * 60 * 1000).toISOString();
+
+  async function seed2373Doc(key, liveness) {
+    const handle = runHandle();
+    const doc = {
+      _key: key,
+      repo_id: 'me',
+      kind: 'explain',
+      status: 'running',
+      suite_key: 's1',
+      created_at: liveness ? LEASE_AT_STALE() : '2026-10-11T00:00:00.000Z',
+      payload: {}
+    };
+    if (liveness) doc.liveness = liveness;
+    await handle.save(doc);
+    return doc;
+  }
+
+  function sweep2373Query(keys) {
+    // the run-kind query resolves empty; the explain-kind query (added by
+    // #2373) returns the seeded candidates
+    const prev = __mockDb.query.getMockImplementation();
+    __mockDb.query.mockImplementation(async (aql) => {
+      if (aql.includes("d.kind == 'run'")) return { all: async () => [] };
+      if (aql.includes("d.kind == 'explain'")) return { all: async () => keys.map((k) => ({ _key: k })) };
+      return prev ? prev(aql) : { all: async () => [] };
+    });
+  }
+
+  it('#2373 — the boot sweep SKIPS a running RUN whose lease is FRESH and FOREIGN (the same cross-replica fix, run kind)', async () => {
+    const handle = runHandle();
+    await handle.save({
+      _key: 'rForeignLive',
+      repo_id: 'me',
+      kind: 'run',
+      status: 'running',
+      suite_key: 's1',
+      created_at: new Date().toISOString(),
+      liveness: { instance: 'other-replica-host', at: new Date().toISOString() },
+      payload: {}
+    });
+    // the run-kind query fires first in the sweep; the mock returns the
+    // candidate row and the JS loop + lease test decide
+    const prev = __mockDb.query.getMockImplementation();
+    __mockDb.query.mockImplementation(async (aql) => {
+      if (aql.includes("d.kind == 'run'")) return { all: async () => [{ _key: 'rForeignLive' }] };
+      if (aql.includes("d.kind == 'explain'")) return { all: async () => [] };
+      return prev ? prev(aql) : { all: async () => [] };
+    });
+    try {
+      await svc.sweepInterruptedRuns();
+      const stored = __mockDb._stores.okf_head_test_runs.rForeignLive;
+      expect(stored.status).toBe('running');
+    } finally {
+      __mockDb.query.mockImplementation(prev || (() => Promise.resolve({ all: async () => [] })));
+    }
+  });
+
+  it('#2373 — the boot sweep repairs an orphaned running EXPLAIN (no lease: the holder is gone)', async () => {
+    await seed2373Doc('xOrphan', null);
+    sweep2373Query(['xOrphan']);
+    await svc.sweepInterruptedRuns();
+    const stored = __mockDb._stores.okf_head_test_runs.xOrphan;
+    expect(stored.status).toBe('failed');
+    expect(stored.error.code).toBe('RUN_INTERRUPTED');
+  });
+
+  it('#2373 — the boot sweep SKIPS a running explain whose lease is FRESH and FOREIGN (another replica holds it)', async () => {
+    await seed2373Doc('xForeignLive', { instance: 'other-replica-host', at: LEASE_AT_NOW() });
+    sweep2373Query(['xForeignLive']);
+    await svc.sweepInterruptedRuns();
+    const stored = __mockDb._stores.okf_head_test_runs.xForeignLive;
+    expect(stored.status).toBe('running');
+  });
+
+  it('#2373 — the boot sweep reaps a running explain whose foreign lease is STALE (holder died)', async () => {
+    await seed2373Doc('xStaleBoot', { instance: 'dead-replica-host', at: LEASE_AT_STALE() });
+    sweep2373Query(['xStaleBoot']);
+    await svc.sweepInterruptedRuns();
+    const stored = __mockDb._stores.okf_head_test_runs.xStaleBoot;
+    expect(stored.status).toBe('failed');
+    expect(stored.error.code).toBe('RUN_INTERRUPTED');
+  });
+
+  it('#2373 — the run-poll lazy reap SKIPS a fresh-foreign-lease explain (the cross-replica fix on the read path)', async () => {
+    const suite = await seedSuite({ positive: 1 });
+    await seed2373Doc('xFreshForeign', { instance: 'other-replica-host', at: LEASE_AT_NOW() });
+    __mockDb._stores.okf_head_test_runs.xFreshForeign.suite_key = suite._key;
+    const out = await svc.getRunSuite('me', suite._key, 'xFreshForeign');
+    expect(out.status).toBe('running');
+    const stored = __mockDb._stores.okf_head_test_runs.xFreshForeign;
+    expect(stored.status).toBe('running');
+  });
+
+  it('#2373 — the run-poll lazy reap still reaps a STALE-lease explain (baseline: absent-lease docs reap too)', async () => {
+    const suite = await seedSuite({ positive: 1 });
+    await seed2373Doc('xStalePoll', { instance: 'dead-replica-host', at: LEASE_AT_STALE() });
+    __mockDb._stores.okf_head_test_runs.xStalePoll.suite_key = suite._key;
+    const out = await svc.getRunSuite('me', suite._key, 'xStalePoll');
+    expect(out.status).toBe('failed');
+  });
+
+  it('#2373 — the run path takes the lease at begin and releases it at completion', async () => {
+    const suite = await seedSuite({ positive: 1 });
+    headTestService.routingTest.mockResolvedValue(fakeResult(true, 0.5, 0));
+    const { run_key, done } = await svc.beginRunSuite('me', suite._key, {});
+    const inFlight = __mockDb._stores.okf_head_test_runs[run_key];
+    expect(inFlight.liveness).toBeDefined();
+    expect(inFlight.liveness.instance).toContain(require('os').hostname());
+    await done;
+    const landed = __mockDb._stores.okf_head_test_runs[run_key];
+    expect(landed.liveness).toBeFalsy();
+  });
+
   it('the boot sweep marks every running doc failed (sweepInterruptedRuns)', async () => {
-    await seedSuite({ positive: 1 });
-    __mockDb.query.mockResolvedValueOnce({ all: async () => [{ _key: 'rGhost1' }, { _key: 'rGhost2' }] });
-    const n = await svc.sweepInterruptedRuns();
-    expect(n).toBe(2);
-    const sweepCall = __mockDb.query.mock.calls.find((c) => c[0] && c[0].includes('RUN_INTERRUPTED'));
-    expect(sweepCall).toBeTruthy();
-    const [aql] = sweepCall;
-    expect(aql).toContain("d.kind == 'run'");
-    expect(aql).toContain("d.status == 'running'");
-    expect(aql).toContain('UPDATE d WITH');
-    expect(aql).toContain('RUN_INTERRUPTED');
-    expect(logger.warn).toHaveBeenCalledWith(
-      'head-suite.run.sweep_interrupted',
-      expect.objectContaining({ reaped: 2, run_keys: ['rGhost1', 'rGhost2'] })
-    );
+    const suite = await seedSuite({ positive: 1 });
+    const handle = runHandle();
+    for (const k of ['rGhost1', 'rGhost2']) {
+      await handle.save({
+        _key: k,
+        repo_id: 'me',
+        kind: 'run',
+        status: 'running',
+        suite_key: suite._key,
+        created_at: '2026-10-11T00:00:00.000Z',
+        payload: {}
+      });
+    }
+    const prev = __mockDb.query.getMockImplementation();
+    __mockDb.query.mockImplementation(async (aql) => {
+      if (aql.includes("d.kind == 'run'")) return { all: async () => [{ _key: 'rGhost1' }, { _key: 'rGhost2' }] };
+      if (aql.includes("d.kind == 'explain'")) return { all: async () => [] };
+      return prev ? prev(aql) : { all: async () => [] };
+    });
+    try {
+      // the sweep loop replaces through the mock store — the reaped verdict
+      // is store-verified, not just counted
+      const n = await svc.sweepInterruptedRuns();
+      expect(n).toBe(2);
+      expect(__mockDb._stores.okf_head_test_runs.rGhost1.status).toBe('failed');
+      expect(__mockDb._stores.okf_head_test_runs.rGhost2.status).toBe('failed');
+      expect(__mockDb._stores.okf_head_test_runs.rGhost1.error.code).toBe('RUN_INTERRUPTED');
+      expect(__mockDb._stores.okf_head_test_runs.rGhost1.liveness).toBeNull();
+      expect(logger.warn).toHaveBeenCalledWith(
+        'head-suite.run.sweep_interrupted',
+        expect.objectContaining({ reaped: 2, run_keys: ['rGhost1', 'rGhost2'] })
+      );
+    } finally {
+      __mockDb.query.mockImplementation(prev || (() => Promise.resolve({ all: async () => [] })));
+    }
   });
 
   it('deleteSuite refuses while a run is executing, and succeeds once it lands', async () => {

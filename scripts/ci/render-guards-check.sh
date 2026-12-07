@@ -743,6 +743,36 @@ expect_render_lacks \
   "vllm-api-key" \
   $(valid_flags) --set services.backend.enabled=false --set services.backend.translation.endpoint=https://gpu.guard.example.org:444/v1
 
+# 33d. The legacy-only posture (#2385): the family gate ON with the tier
+#      OFF — the family's chatqna/embedding/retriever/reranker render and
+#      mount the GPU Secret through NON-optional secretKeyRefs, so the
+#      data-deps test must require it. The requirement follows each
+#      consumer's OWN two-switch gate (opeaGate), not the raw tier
+#      switch — this render is the one a tier-keyed assertion misses.
+expect_render_contains \
+  "the GPU Secret is asserted in the legacy-only posture" \
+  'required_secrets="$required_secrets vllm-api-key"' \
+  $(valid_flags) --set opea.legacyQuery.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
+
+# 33e. dataprep is deliberately absent from the legacy-query membership
+#      (#2376): it follows opea.enabled, so the family-only posture
+#      renders no dataprep and its Secret is NOT asserted there. The
+#      convergence tier is off so the fixture's own kc-dataprep
+#      envSecrets row cannot mask the dataprep branch's absence.
+expect_render_lacks \
+  "no dataprep Secret in the family-only posture" \
+  'required_secrets="$required_secrets kc-dataprep-client-secret"' \
+  $(valid_flags) --set data.keycloak.convergence.enabled=false --set opea.legacyQuery.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
+
+# 33f. The tier-on posture keeps asserting dataprep's Secret from the
+#      dataprep branch itself, not only through the convergence rows:
+#      convergence off, tier on — the dataprep Deployment renders and
+#      mounts it non-optionally.
+expect_render_contains \
+  "the dataprep Secret is asserted with the tier on (convergence off)" \
+  'required_secrets="$required_secrets kc-dataprep-client-secret"' \
+  $(valid_flags) --set data.keycloak.convergence.enabled=false --set opea.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
+
 # 34. An operator-supplied Secret name reaches the test pods' shell:
 #     a value that is not a Kubernetes Secret name fails the RENDER
 #     naming the values key, never the shell inside the pod. One case

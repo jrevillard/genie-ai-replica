@@ -36,8 +36,6 @@ import fastapi
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from auth import IdentityProviderUnavailable, UserUnauthorized, require_run_caller
-
 from agent.cancellation import cancel_and_join
 from agent.continuation import ResumeBody
 from agent.events import AgentEvent, terminal_kinds
@@ -61,6 +59,7 @@ from agent.sources import (
 )
 from agent.version_record import IMPLEMENTATION_VERSION
 from assembly import build_mcp_server_adapter, build_stateless_adapters, build_web_search_port, mcp_server_url_knob
+from auth import IdentityProviderUnavailable, UserUnauthorized, require_run_caller
 from capabilities.adapters.httpx import HttpxTransport
 from capabilities.adapters.vllm import VllmModelClient
 from capabilities.contract import CallerContext

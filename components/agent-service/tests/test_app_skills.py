@@ -8,8 +8,8 @@ rule: no catalogue and no tool)."""
 
 import json
 
-from conftest import REQUIRED_KNOBS, ScriptedLoopModel, adapters_stub
 import pytest
+from conftest import REQUIRED_KNOBS, ScriptedLoopModel, adapters_stub
 from fastapi.testclient import TestClient
 
 import app as app_module

@@ -8,6 +8,37 @@ change requires manual action from deployers.
 
 ## Unreleased
 
+### The agent service's run surface is now authenticated
+
+`POST /v1/runs` on the agent service refuses every caller that cannot
+present the BFF's own service identity — a client_credentials bearer
+minted by the dedicated `backend-agent-client` Keycloak client (#2369,
+ADR agentic-015).
+
+**Manual step required.** Every Kubernetes deployment upgrading to
+chart **0.2.218+** must provision the credential, regardless of the
+tier (agent on or off):
+
+- Create the operator Secret **`kc-agent-client-secret`** in the app
+  namespace, carrying the client's secret under the key
+  `KC_AGENT_CLIENT_SECRET`.
+- Add the **`clientSecrets.agentClient`** value row to the overlay
+  (the convergence Job exports `KC_AGENT_CLIENT_SECRET` from that
+  Secret itself — no `envSecrets` row; naming the Job's fixed
+  variables there fails the render).
+
+Without them the upgrade stops in two steps: the placeholder guard at
+its default fails the chart render until `clientSecrets.agentClient`
+is replaced, and once the value is set a missing
+`kc-agent-client-secret` Secret kills the convergence import on the
+unresolved realm placeholder. An agent-tier-off deployment with the
+Secret in place behaves exactly as before.
+
+Compose: a deployment enabling the agentic tier (`AGENT_ENABLED=1`)
+sets `KC_AGENT_CLIENT_SECRET` in `.env`; an unset credential means
+every agent run is refused (401) and the backend logs one loud warning
+naming the variable.
+
 ### The legacy-query chat pipeline is retired from the default deployment
 
 The `opea` profile / `DEPLOY_OPEA` gate no longer deploys the ChatQnA

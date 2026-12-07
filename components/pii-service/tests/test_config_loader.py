@@ -105,8 +105,14 @@ def test_all_entries_invalid_drops_whole_key_with_alarm(monkeypatch, capfd):
 
 
 def test_defaults_registry_shape_is_untouched():
-    # The score invariant the module's own docstring demands: every shipped
-    # score >= DEFAULT_SCORE_THRESHOLD (0.35) or the recognizer never fires.
+    # The score invariant the module's own docstring demands, evolved by
+    # #2252: every shipped entry can CROSS DEFAULT_SCORE_THRESHOLD — either
+    # its score already does, or it is a context-gated placeholder whose base
+    # plus the presidio context bonus does. (The pytest that pins the
+    # context-gating itself lives in test_placeholder_precision.py.)
     for patterns in app_module.NATIONAL_ID_PATTERNS.values():
         for p in patterns:
-            assert p["score"] >= app_module.DEFAULT_SCORE_THRESHOLD
+            effective = p["score"] + (
+                app_module.CONTEXT_SIMILARITY_FACTOR if p.get("context") else 0.0
+            )
+            assert effective >= app_module.DEFAULT_SCORE_THRESHOLD

@@ -303,8 +303,13 @@ async function declaredRepos(okfScopes, isSuperAdmin) {
     )
   ).all();
   const { authorizedRepoIds, scopeMode } = deriveReadAuthz(okfScopes, isSuperAdmin);
-  const privileged = authorizedRepoIds === null;
-  const named = privileged || scopeMode === 'open' ? rows : rows.filter((r) => authorizedRepoIds.has(r.repo_id));
+  // #2124: privilege is isSuperAdmin (role or ADMIN wildcard); a READ
+  // wildcard keeps the unrestricted READ base (null set) without privilege.
+  const privileged = isSuperAdmin;
+  const named =
+    privileged || scopeMode === 'open' || authorizedRepoIds === null
+      ? rows
+      : rows.filter((r) => authorizedRepoIds.has(r.repo_id));
   return named
     .filter((r) => callerMayTraverseRepo(r, okfScopes, privileged))
     .map((r) => ({ repo_id: r.repo_id, name: r.name, domain: r.domain || null, graph_name: null, serving: false }));

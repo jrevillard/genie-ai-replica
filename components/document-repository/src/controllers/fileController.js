@@ -125,9 +125,12 @@ const mayServeOkfRestricted = (req, file) => {
     return true;
   }
   // D4's own letter: refused WITHOUT the okf scope — a caller holding the
-  // repo's scope (exact repo, read or admin level) or a wildcard is INSIDE
-  // the fence's exception. Same grammar as okf-server's deriveScopeAuthz,
-  // parsed locally (doc-repo has no scope-authz dependency).
+  // repo's scope (exact repo, read or admin level) or an ADMIN wildcard is
+  // INSIDE the fence's exception. Same grammar as okf-server's
+  // deriveScopeAuthz, parsed locally (doc-repo has no scope-authz
+  // dependency). #2124: a READ-level wildcard does NOT cross the fence —
+  // okf-server's fence gates the `*` on the admin level, this copy must
+  // not become the side door around that gate.
   const repoId = file && file.okf_repo_id;
   if (!repoId) return false; // fail-closed: no repo id, no scope to match
   const scopes = req.user && Array.isArray(req.user.okfScopes) ? req.user.okfScopes : [];
@@ -138,7 +141,7 @@ const mayServeOkfRestricted = (req, file) => {
       parts.length === 4 &&
       parts[0] === 'okf' &&
       (parts[3] === 'read' || parts[3] === 'admin') &&
-      (parts[2] === '*' || parts[2] === repoId)
+      ((parts[2] === '*' && parts[3] === 'admin') || parts[2] === repoId)
     );
   });
 };

@@ -90,7 +90,8 @@ const { actorFrom } = require('./actor-from');
  * Default-deny authorization context (Story 6.1 — replaces the no-op
  * okf_domain seam). Derived from req.okfScopes (set by middleware/auth.js):
  * `okf:{tenant}:{repo}:{level}` → the caller's authorized repo set. Wildcard
- * scopes and the tools-admin bootstrap super-role ⇒ isSuperAdmin (unrestricted).
+ * scopes and the tools-admin bootstrap super-role ⇒ isSuperAdmin; a READ
+ * wildcard (#2124) is unrestricted-read-only — never isSuperAdmin.
  * A caller with no okf scopes gets an EMPTY set — list returns nothing, and
  * getById 404s every repo (G3 closed).
  *
@@ -102,10 +103,13 @@ function callerAuthz(req) {
   return scopeAuthzService.deriveScopeAuthz(req.okfScopes, req.okfIsSuperAdmin);
 }
 
-/** Service-facing authz param: null = unrestricted, Set = filter. */
+/** Service-facing authz param: null = unrestricted, Set = filter.
+ * #2124: a READ wildcard derives authorizedRepoIds null WITHOUT privilege —
+ * the management surface is default-deny, so it filters through an EMPTY
+ * set, never null. */
 function authzForService(req) {
   const { isSuperAdmin, authorizedRepoIds } = callerAuthz(req);
-  return isSuperAdmin ? null : authorizedRepoIds;
+  return isSuperAdmin ? null : authorizedRepoIds || new Set();
 }
 
 /**
@@ -148,13 +152,14 @@ function readAuthzForService(req) {
  * verdict and could read a RESTRICTED repo's full meta row (title, labels,
  * body). Denial mirrors getById byte-for-byte — RepoError REPO_NOT_FOUND 404,
  * audited — so foreign and fenced stay indistinguishable (anti-enumeration,
- * AC7 posture). `privileged` here is DERIVED privilege only (superadmin /
- * wildcard scope), never the open-mode "unrestricted" verdict — that exact
- * confusion is what the 6-1c integration test caught.
+ * AC7 posture). `privileged` here is DERIVED privilege only (superadmin:
+ * the tools-admin role or an ADMIN wildcard — a READ wildcard is NOT
+ * privileged, #2124), never the open-mode "unrestricted" verdict — that
+ * exact confusion is what the 6-1c integration test caught.
  */
 async function assertRepoReadableByCaller(req, repoDoc) {
-  const { authorizedRepoIds } = callerAuthz(req);
-  const privileged = authorizedRepoIds === null;
+  const { isSuperAdmin } = callerAuthz(req);
+  const privileged = isSuperAdmin;
   if (accessControlService.callerMayTraverseRepo(repoDoc, req.okfScopes, privileged)) return;
   auditService
     .writeAudit({
@@ -1190,11 +1195,13 @@ const CONCEPT_CARD_FIELDS = [
   'links'
 ];
 
-/** Steward class for the publication gate: derived privilege or a scope
- * naming THIS repo (deriveScopeAuthz is the single scope authority). */
+/** Steward class for the publication gate: derived privilege (the
+ * tools-admin role or an ADMIN wildcard — a READ wildcard is NOT a steward,
+ * #2124) or a scope naming THIS repo (deriveScopeAuthz is the single scope
+ * authority). */
 function callerIsStewardForRepo(req, repoId) {
   const { isSuperAdmin, authorizedRepoIds } = callerAuthz(req);
-  return isSuperAdmin || authorizedRepoIds === null || authorizedRepoIds.has(repoId);
+  return isSuperAdmin || (!!authorizedRepoIds && authorizedRepoIds.has(repoId));
 }
 
 /** The retrieval-serving state every citizen serving read requires (review

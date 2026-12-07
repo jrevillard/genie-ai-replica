@@ -12,10 +12,12 @@
 // carries the stamp).
 //
 // A caller may traverse a RESTRICTED repo when they are privileged
-// (superadmin / wildcard) OR hold ANY grammar-valid
-// scope naming this repo (read level is enough to read) OR hold a scope that
-// satisfies one of the repo's declared required_scopes (the hand-set path —
-// an operator who stamped okf:t:{domain}:admin on a user's attribute).
+// (superadmin: the tools-admin role or an ADMIN wildcard — #2124) OR hold
+// ANY grammar-valid scope naming this repo (read level is enough to read
+// THAT repo; a wildcard `*` counts only at admin level) OR hold a scope
+// that satisfies one of the repo's declared required_scopes (the hand-set
+// path — an operator who stamped okf:t:{domain}:admin on a user's
+// attribute).
 //
 // Grant/REVOKe (the admin facility) lives in keycloak-access-service: it
 // writes okf:{tenant}:{repo_id}:{level} entries into a user's okf_scopes
@@ -39,20 +41,24 @@ function scopeSatisfies(holder, required) {
  *        a SERVING row (lifecycle already verified by the caller).
  * @param {string[]} okfScopes the RAW claim list from the caller's token.
  * @param {boolean} privileged DERIVED privilege only — the tools-admin role
- *        or a wildcard scope (deriveReadAuthz's authorizedRepoIds === null).
- *        NOT the open-mode "unrestricted" verdict: a default-open scopeless
- *        caller reaches every UNRESTRICTED repo but is fenced OUT of
- *        restricted ones until granted — that is the entire purpose of this
- *        facility. Confusing the two flags was caught by the integration
- *        test (a scopeless caller traversed a restricted repo).
+ *        or an ADMIN wildcard (deriveScopeAuthz's isSuperAdmin; a READ
+ *        wildcard is NOT privileged, #2124). NOT the open-mode
+ *        "unrestricted" verdict: a default-open scopeless caller reaches
+ *        every UNRESTRICTED repo but is fenced OUT of restricted ones until
+ *        granted — that is the entire purpose of this facility. Confusing
+ *        the two flags was caught by the integration test (a scopeless
+ *        caller traversed a restricted repo).
  * @returns {boolean} may this caller traverse this repo?
  */
 function callerMayTraverseRepo(repo, okfScopes, privileged) {
   const acl = repo && repo.acl;
   if (!acl || !acl.restricted) return true; // never restricted → no second gate
-  if (privileged) return true; // superadmin / wildcard
+  if (privileged) return true; // superadmin (role or ADMIN wildcard)
   const holders = (Array.isArray(okfScopes) ? okfScopes : []).map(parseOkfScope).filter(Boolean);
-  if (holders.some((h) => h.repo === '*' || h.repo === repo.repo_id)) return true;
+  // #2124: the wildcard `*` is admin-level only here — a READ wildcard
+  // must not cross the restricted fence (an exact-repo grant stays
+  // level-blind: read level is enough to read THAT repo).
+  if (holders.some((h) => (h.repo === '*' && h.level === 'admin') || h.repo === repo.repo_id)) return true;
   const required = (Array.isArray(acl.required_scopes) ? acl.required_scopes : []).map(parseOkfScope).filter(Boolean);
   return holders.some((h) => required.some((r) => scopeSatisfies(h, r)));
 }

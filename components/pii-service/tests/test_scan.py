@@ -92,24 +92,35 @@ def test_scan_rejects_unsupported_language(client):
 
 
 def test_national_id_registry_config_shape():
-    """The registry is config: every entry is entity -> [{name, regex, score}]."""
+    """The registry is config: every entry is entity -> [{name, regex, score}(+ context)]."""
     for entity, patterns in app_module.NATIONAL_ID_PATTERNS.items():
         assert entity.endswith("_NATIONAL_ID")
         for p in patterns:
-            assert set(p.keys()) == {"name", "regex", "score"}
+            assert set(p.keys()) >= {"name", "regex", "score"}
+            assert set(p.keys()) <= {"name", "regex", "score", "context"}
             assert 0.0 < p["score"] < 1.0
 
 
-def test_national_id_scores_above_default_threshold():
-    """Code-review #6: a shipped recognizer below DEFAULT_SCORE_THRESHOLD is a
-    silent no-op on the authoritative gate (presidio filters score >= threshold)
-    -> personal data passes as 'clean'. This invariant can never self-disable."""
+def test_national_id_effective_score_crosses_threshold():
+    """Code-review #6, evolved by #2252: a shipped recognizer whose EFFECTIVE
+    score cannot cross DEFAULT_SCORE_THRESHOLD is a silent no-op on the
+    authoritative gate (presidio filters score >= threshold AFTER applying
+    the context bonus) -> personal data passes as 'clean'. The shipped
+    placeholders are deliberately BELOW the threshold but context-gated:
+    their base + presidio's LemmaContextAwareEnhancer bonus crosses it.
+    A context-less entry must still sit at/above the threshold."""
     for entity, patterns in app_module.NATIONAL_ID_PATTERNS.items():
         for p in patterns:
-            assert p["score"] >= app_module.DEFAULT_SCORE_THRESHOLD, (
-                f"{entity} {p['name']} score {p['score']} < threshold "
-                f"{app_module.DEFAULT_SCORE_THRESHOLD} — silent false-negative"
-            )
+            if p.get("context"):
+                assert p["score"] + app_module.CONTEXT_SIMILARITY_FACTOR >= app_module.DEFAULT_SCORE_THRESHOLD, (
+                    f"{entity} {p['name']} effective score below threshold — "
+                    "silent false-negative even with context"
+                )
+            else:
+                assert p["score"] >= app_module.DEFAULT_SCORE_THRESHOLD, (
+                    f"{entity} {p['name']} score {p['score']} below threshold "
+                    "without context — silent false-negative"
+                )
 
 
 @pytest.mark.skipif(

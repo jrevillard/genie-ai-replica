@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+# Copyright (C) 2026 International Telecommunication Union (ITU)
+# SPDX-License-Identifier: Apache-2.0
+"""Unit tests for the chart version gate (main()).
+
+The gate answers ONE question: did THIS change move the chart's version
+when it moved the chart's content? WHICH commits it compares depends on
+the pipeline shape it runs in:
+
+  * a merge-request pipeline compares the diff-base range (the change's
+    own commits);
+  * a branch pipeline compares the merge-base range with the default
+    branch (the branch's own commits);
+  * a checkout WITHOUT the default branch compares the last two
+    chart-touching commits of HEAD (the last resort).
+
+Each of those is a VERDICT, so each is pinned here. A gate that starts
+comparing commits the change never touched reports a bump that is not
+there (or fails on a pair the change never made — #2381); a gate that
+stops comparing a range it should judge silently stops catching a
+missing bump. Every test builds a real git history shaped like the
+pipeline it models and asserts the gate's own exit code and its own
+words.
+"""
+
+import itertools
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).with_name("chart-version-check.py")
+CHART = "charts/genieai-umbrella"
+
+# The commit kinds a fixture history is built from. "chart-nobump" and
+# "chart-bump" both change the chart's CONTENT; only the second moves the
+# version with it. "other" touches no chart at all.
+CHART_NOBUMP = "chart-nobump"
+CHART_BUMP = "chart-bump"
+OTHER = "other"
+
+
+def _git(repo, *args):
+    proc = subprocess.run(
+        ["git", *args], cwd=repo, capture_output=True, text=True, check=False
+    )
+    assert proc.returncode == 0, f"git {' '.join(args)} failed: {proc.stderr}"
+    return proc.stdout.strip()
+
+
+def _write(repo, name, text):
+    path = repo / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def _history(repo, steps, main_count, origin_main=True, origin_at_head=False):
+    """A git history shaped like the pipeline the gate runs in.
+
+    The first `main_count` steps sit on the default branch, the rest on a
+    feature branch cut from it. `origin/main` is the ref the gate's
+    merge-base path reads; `origin_main=False` models the shallow
+    checkout that has no default branch at all. `origin_at_head=True`
+    models a push to the default branch itself — the runner fetches the
+    pushed tip, so `origin/main` IS `HEAD` and the merge-base range is
+    empty by construction. `origin_at_head` takes precedence: when it is
+    set, `main_count` and `origin_main` are ignored and every step sits
+    on the default branch.
+
+    Returns the SHA the default branch points at — the merge base the
+    branch pipelines compare from, and the diff base a merge-request
+    pipeline compares from.
+    """
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "config", "user.email", "gate@example.org")
+    _git(repo, "config", "user.name", "Gate")
+    _git(repo, "config", "commit.gpgsign", "false")
+    _write(repo, f"{CHART}/Chart.yaml", "name: genieai-umbrella\nversion: 0.2.1\n")
+    _write(repo, f"{CHART}/values.yaml", "a: 0\n")
+    _write(repo, "README.md", "readme\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "base")
+    shas = [_git(repo, "rev-parse", "HEAD")]
+    version, value = 1, 0
+    for index, kind in enumerate(steps):
+        if index == main_count and not origin_at_head:
+            # The branch forks here: the remaining steps are its own.
+            _git(repo, "checkout", "-q", "-b", "feature", "HEAD")
+        if kind in (CHART_NOBUMP, CHART_BUMP):
+            value += 1
+            _write(repo, f"{CHART}/values.yaml", f"a: {value}\n")
+            if kind == CHART_BUMP:
+                version += 1
+                _write(
+                    repo,
+                    f"{CHART}/Chart.yaml",
+                    f"name: genieai-umbrella\nversion: 0.2.{version}\n",
+                )
+        else:
+            _write(repo, "README.md", f"readme line {index}\n")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-qm", f"step {index} {kind}")
+        shas.append(_git(repo, "rev-parse", "HEAD"))
+
+    if origin_at_head:
+        # A default-branch push: everything is on the fetched tip.
+        _git(repo, "branch", "origin/main", "HEAD")
+        return shas[-1]
+    split = shas[main_count]
+    if main_count == len(steps):
+        # The mid-loop fork never fired (every step sat on the default
+        # branch): the branch still exists, carrying nothing. Stand on it
+        # the way the mid-loop fork leaves the other shapes, so `main`
+        # can be rewound to the fork point.
+        _git(repo, "checkout", "-q", "-b", "feature", split)
+    _git(repo, "branch", "-f", "main", split)
+    if origin_main:
+        _git(repo, "branch", "origin/main", split)
+    return split
+
+
+def _merge_result(repo):
+    """The merge-result checkout a merge-request pipeline tests against:
+    a merge commit whose second parent is the branch — unless the branch
+    carries nothing, where the no-op merge leaves HEAD on the default
+    branch's tip and the gate reads the diff base straight from HEAD."""
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "merge result", "feature")
+
+
+def _run(repo, pipeline="branch", diff_base=None):
+    """The gate's own verdict: (exit code, first line of its output)."""
+    env = dict(os.environ)
+    env.pop("CI_MERGE_REQUEST_DIFF_BASE_SHA", None)
+    if pipeline == "mr":
+        _merge_result(repo)
+        env["CI_MERGE_REQUEST_DIFF_BASE_SHA"] = diff_base
+    proc = subprocess.run(
+        [sys.executable, str(SCRIPT), CHART],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+    output = (proc.stdout.strip() or proc.stderr.strip()).split("\n")
+    return proc.returncode, output[0]
+
+
+@pytest.fixture
+def gate(tmp_path):
+    """Drive the gate over a history built to order. Each call gets its
+    own directory, so one test may drive several shapes side by side."""
+    made = itertools.count()
+
+    def _drive(steps, main_count, pipeline="branch", origin_main=True,
+               origin_at_head=False):
+        repo = tmp_path / f"history-{next(made)}"
+        repo.mkdir()
+        diff_base = _history(repo, steps, main_count, origin_main, origin_at_head)
+        return _run(repo, pipeline, diff_base)
+
+    return _drive
+
+
+def test_a_branch_change_that_touches_no_chart_is_not_judged_on_older_commits(gate):
+    """The branch pipeline's merge-base range holds no chart commit: the
+    change made none, so the gate says so. Before #2381 it fell through
+    to the last two chart commits of HEAD and FAILED on a pair the
+    change never touched — a false FAIL on a branch whose older history
+    carried an unbumped chart pair."""
+    code, first = gate([CHART_NOBUMP, CHART_NOBUMP, OTHER], main_count=2)
+    assert code == 0
+    assert first == "no chart commits in this change — nothing to check"
+
+
+def test_a_branch_change_that_touches_no_chart_reports_nothing_to_check(gate):
+    """The same shape with a BUMPED older pair: the change made no chart
+    commit, so the gate must not report a bump it did not make — the
+    verdict stays a pass, the words become honest."""
+    code, first = gate([CHART_BUMP, CHART_BUMP, OTHER], main_count=2)
+    assert code == 0
+    assert first == "no chart commits in this change — nothing to check"
+
+
+def test_the_gate_still_fails_a_branch_change_that_changes_the_chart_without_a_bump(gate):
+    """The fix must not neuter the gate: a change that touches the chart
+    and leaves the version behind still FAILS."""
+    code, first = gate([OTHER, CHART_NOBUMP], main_count=1)
+    assert code == 1
+    assert first.startswith("FAIL: the chart's content changed without a version bump.")
+
+
+def test_a_branch_change_that_bumps_the_version_passes(gate):
+    """A branch change that moves the version with the content passes."""
+    code, first = gate([OTHER, CHART_BUMP], main_count=1)
+    assert code == 0
+    assert first == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
+
+
+def test_the_merge_request_range_is_judged_on_its_own_commits(gate):
+    """The merge-request path is untouched by the branch-path fix: the
+    diff-base range's own unbumped pair still FAILS."""
+    code, first = gate([CHART_NOBUMP, CHART_NOBUMP], main_count=0, pipeline="mr")
+    assert code == 1
+    assert first.startswith("FAIL: the chart's content changed without a version bump.")
+
+
+def test_the_merge_request_range_with_a_bumped_pair_passes(gate):
+    """The merge-request path's own bumped pair still passes."""
+    code, first = gate([CHART_BUMP, CHART_BUMP], main_count=0, pipeline="mr")
+    assert code == 0
+    assert first == "the chart's version moved 0.2.2 -> 0.2.3 with its content"
+
+
+def test_the_merge_request_range_does_not_fall_through_to_older_history(gate):
+    """The #2375 fix, still true: an empty diff-base range is the answer,
+    even when the branch's older history carries an unbumped chart pair."""
+    code, first = gate(
+        [CHART_NOBUMP, CHART_NOBUMP, OTHER], main_count=2, pipeline="mr"
+    )
+    assert code == 0
+    assert first == "no chart commits in this change — nothing to check"
+
+
+def test_a_checkout_without_the_default_branch_still_compares_two_chart_commits(gate):
+    """The last resort is the ONLY fall-through: a checkout with no
+    default branch has no merge-base, so the gate compares the last two
+    chart commits of HEAD — and still fails on an unbumped pair."""
+    code, first = gate(
+        [CHART_NOBUMP, CHART_NOBUMP, OTHER], main_count=2, origin_main=False
+    )
+    assert code == 1
+    assert first.startswith("FAIL: the chart's content changed without a version bump.")
+
+
+def test_a_checkout_without_the_default_branch_passes_on_a_bumped_pair(gate):
+    """The last resort's pass branch: the two chart commits it compares
+    carry their bump."""
+    code, first = gate(
+        [CHART_BUMP, CHART_BUMP, OTHER], main_count=2, origin_main=False
+    )
+    assert code == 0
+    assert first == "the chart's version moved 0.2.2 -> 0.2.3 with its content"
+
+
+def test_a_push_to_the_default_branch_still_judges_its_own_chart_pair(gate):
+    """A default-branch push puts `origin/main` AT `HEAD`, so the
+    merge-base range is empty by construction and is NOT the #2381
+    answer: the last two chart commits of HEAD are the pair this push
+    must be judged on, and an unbumped pair still FAILS. Before the
+    merge-base==HEAD guard this returned "no chart commits in this
+    change" — the gate stopped catching a missing bump on the very
+    branch the deploy overlay reads."""
+    code, first = gate([CHART_NOBUMP, CHART_NOBUMP], main_count=0,
+                       origin_at_head=True)
+    assert code == 1
+    assert first.startswith("FAIL: the chart's content changed without a version bump.")
+
+
+def test_a_push_to_the_default_branch_with_a_bump_passes(gate):
+    """The default-branch push's pass branch: the pushed chart pair
+    carries its bump."""
+    code, first = gate([CHART_BUMP, CHART_BUMP], main_count=0,
+                       origin_at_head=True)
+    assert code == 0
+    assert first == "the chart's version moved 0.2.2 -> 0.2.3 with its content"
+
+
+def test_a_fully_merged_branch_being_repushed_is_judged_on_its_last_chart_pair(
+    tmp_path,
+):
+    """A branch FULLY merged into the default branch and then re-pushed
+    stands at `merge-base HEAD origin/main` == HEAD: the merge-base
+    range is empty by construction and is NOT the #2381 answer, so the
+    gate falls through to the last two chart commits of HEAD. This
+    verdict MOVED in the #2381 fix — the first cut answered "no chart
+    commits in this change" — so this pin keeps the fall-through
+    visible."""
+    repo = tmp_path / "merged-repush"
+    repo.mkdir()
+    _history(repo, [CHART_NOBUMP, CHART_NOBUMP, OTHER], main_count=2)
+    _merge_result(repo)
+    _git(repo, "branch", "-f", "origin/main", "HEAD")
+    _git(repo, "checkout", "-q", "feature")
+    code, first = _run(repo)
+    assert code == 1
+    assert first.startswith("FAIL: the chart's content changed without a version bump.")
+
+
+def test_a_merge_tip_whose_branch_has_no_chart_commit_is_not_judged_on_older_history(
+    tmp_path,
+):
+    """A merged-result tip whose branch commit touches no chart reaches
+    the merge-base path with merge-base != HEAD and an empty range (the
+    merge commit itself is excluded by --no-merges): the empty range is
+    the #2381 answer, not a reason to compare the older history's chart
+    pair."""
+    repo = tmp_path / "merge-tip"
+    repo.mkdir()
+    _history(repo, [CHART_NOBUMP, CHART_NOBUMP, OTHER], main_count=2)
+    _merge_result(repo)
+    # origin/main stays at the pre-merge default-branch tip: merge-base
+    # (HEAD, origin/main) is that tip, not the merge commit.
+    code, first = _run(repo)
+    assert code == 0
+    assert first == "no chart commits in this change — nothing to check"
+
+
+def test_an_mr_whose_branch_carries_no_commit_of_its_own_reports_nothing(tmp_path):
+    """The empty-branch shape: every step sits on the default branch, the
+    merge result is a no-op, and the diff base IS the checkout — the
+    diff-base range is empty, so the answer is "no chart commits in this
+    change", not the older history's chart pair."""
+    repo = tmp_path / "empty-branch"
+    repo.mkdir()
+    diff_base = _history(repo, [CHART_NOBUMP, CHART_NOBUMP, OTHER], main_count=3)
+    code, first = _run(repo, "mr", diff_base)
+    assert code == 0
+    assert first == "no chart commits in this change — nothing to check"

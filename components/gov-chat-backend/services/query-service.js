@@ -686,7 +686,7 @@ class QueryService {
    *   decision endpoint only, never read from the request body.
    * @returns {Promise<Object>} { queryId, opeaUrl, opeaPayload, authHeaders, queryData }
    */
-  async initStreamQuery(queryData, authHeaders, { skipFanoutCarrier = false, resumedFrom = null } = {}) {
+  async initStreamQuery(queryData, authHeaders, { skipFanoutCarrier = false, resumedFrom } = {}) {
     logger.info('QueryService.init_stream_query_start');
 
     // Validation (reuse same logic as createQuery)
@@ -751,7 +751,7 @@ class QueryService {
     // an ordinary question writes no key. Taken from the SERVER-side `opts`,
     // never the request body (initStreamQuery is also the ordinary send
     // path: a body-supplied origin would forge the link).
-    if (typeof resumedFrom === 'string' && resumedFrom) {
+    if (resumedFrom) {
       basicQueryDoc.resumed_from = resumedFrom;
     }
 

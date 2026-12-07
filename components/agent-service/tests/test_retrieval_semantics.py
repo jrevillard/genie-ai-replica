@@ -624,10 +624,13 @@ def test_dense_leg_carries_the_owner_fence_on_an_okf_graph():
     assert "m.graph_name == @fence_graph" in aql
     assert "m.concept_id == doc.file_id" in aql
     assert "fence._key == m.repo_id" in aql
-    # The terminal count is exact: `> 0`, not `>= 0` (which would let every
-    # chunk through and read as a working fence). Asserted on the RENDERED
-    # AQL, independently of the builder, then the whole clause by value.
-    assert ") > 0" in aql and ">= 0" not in aql
+    # The terminal test is exact: the subquery must RETURN a row for a
+    # passing chunk, so the predicate is `FIRST(...) != null` and the inner
+    # loop stops at LIMIT 1. Asserted on the RENDERED AQL, independently of
+    # the builder (a `!= null` flipped to `== null`, or the LIMIT dropped,
+    # changes what a fenced row means), then the whole clause by value.
+    assert "FILTER FIRST(" in aql and ") != null" in aql
+    assert "LIMIT 1" in aql
     assert build_aql_repo_fence_clause() in aql
     # It runs BEFORE the LIMIT: a fenced row must not consume a top-k slot.
     assert aql.index("okf_repositories") < aql.index("LIMIT")
@@ -651,8 +654,8 @@ def test_bm25_leg_carries_the_same_owner_fence():
     aql = _fence_clause(adapter, "BM25(")
     assert "FOR fence IN okf_repositories" in aql
     assert "m.graph_name == @fence_graph" in aql
-    # Same exact clause as the dense leg, terminal count included.
-    assert ") > 0" in aql and ">= 0" not in aql
+    # Same exact clause as the dense leg, terminal test included.
+    assert "FILTER FIRST(" in aql and ") != null" in aql
     assert build_aql_repo_fence_clause() in aql
     assert aql.index("okf_repositories") < aql.index("LIMIT")
 
@@ -681,9 +684,9 @@ def test_no_fence_on_a_deployment_without_the_okf_pillar(caplog):
     The skip is LOUD (once per graph per process): a content control that
     silently stops applying is the misconfiguration this warning exists
     for. Two legs, one warning."""
-    import capabilities.adapters.arango_retrieval as module
+    from capabilities.adapters.arango_retrieval import _report_fence_skipped
 
-    module._FENCE_SKIPPED_REPORTED.clear()
+    _report_fence_skipped.cache_clear()
     adapter = make_adapter({"COSINE_SIMILARITY": []}, graph_name="OKF_gov_v1")
     with caplog.at_level("WARNING"):
         run(adapter.dense_search([0.1], [], "OR"))

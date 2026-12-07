@@ -47,6 +47,7 @@ stops at the stages above).
 
 import asyncio
 import logging
+from functools import cache
 
 from ..retrieval import RetrievedChunk
 from .env_config import ArangoConfig, HybridConfig
@@ -57,13 +58,20 @@ ARANGO_TEXT_FIELD = "text"
 ARANGO_EMBEDDING_FIELD = "embedding"
 ARANGO_FILE_ID_FIELD = "file_id"
 OKF_CONCEPTS_META_COLLECTION = "okf_concepts_meta"
-# Graphs whose "OKF_ENABLED off, interim fence not applied" warning was
-# already logged: once per graph per process (the retriever's own discipline
-# for its degraded channels). The fence runs per leg per request, so an
-# undeduped warning would be log noise rather than signal.
-_FENCE_SKIPPED_REPORTED: set[str] = set()
 # ArangoDB's "collection or view not found" (ERROR_ARANGO_DATA_SOURCE_NOT_FOUND).
 ARANGO_ERROR_DATA_SOURCE_NOT_FOUND = 1203
+
+
+@cache
+def _report_fence_skipped(graph_name: str) -> None:
+    """Warn ONCE per graph per process that the interim fence did not apply.
+
+    The fence runs per leg per request, so an undeduped warning would be log
+    noise rather than signal (the retriever's discipline for its degraded
+    channels). ``cache`` is the dedup: the key is the graph, the cached
+    answer is "already reported". Bounded by the deployment's graph count.
+    """
+    logger.warning(f"OKF graph '{graph_name}' queried with OKF_ENABLED off: the interim content fence is NOT applied")
 
 
 def _is_missing_okf_collection(error) -> bool:
@@ -161,8 +169,8 @@ def build_aql_repo_fence_clause() -> str:
     leg's graph name). DELETED BY SLICE 11, not kept: nothing may build on
     it.
     """
-    return """FILTER LENGTH(
-                    FOR m IN okf_concepts_meta
+    return f"""FILTER FIRST(
+                    FOR m IN {OKF_CONCEPTS_META_COLLECTION}
                         FILTER m.graph_name == @fence_graph
                         FILTER m.concept_id == doc.file_id
                         FOR fence IN okf_repositories
@@ -171,8 +179,9 @@ def build_aql_repo_fence_clause() -> str:
                             FILTER fence.ingested_at != null
                             FILTER fence.deleted_at == null
                             FILTER fence.acl.restricted != true
+                            LIMIT 1
                             RETURN 1
-                ) > 0"""
+                ) != null"""
 
 
 def chunk_passes_label_filter(chunk_labels, labels_to_filter, filter_strategy) -> bool:
@@ -298,15 +307,9 @@ class ArangoRetrievalAdapter:
             # The fence is a content control: on an OKF leg with the pillar
             # flag off it would silently serve restricted content. The flag
             # stays the gate (the same one the CAP-1 join reads), but the
-            # misconfiguration is made loud instead of fail-open-and-quiet.
-            # Reported ONCE per graph per process (the retriever's discipline
-            # for its own degraded channels): the fence runs per leg per
-            # request, and unbounded repetition is log noise, not signal.
-            if graph_name not in _FENCE_SKIPPED_REPORTED:
-                _FENCE_SKIPPED_REPORTED.add(graph_name)
-                logger.warning(
-                    f"OKF graph '{graph_name}' queried with OKF_ENABLED off: the interim content fence is NOT applied"
-                )
+            # misconfiguration is made loud instead of fail-open-and-quiet
+            # (once per graph per process — _report_fence_skipped).
+            _report_fence_skipped(graph_name)
             return "", {}
         return build_aql_repo_fence_clause(), {"fence_graph": graph_name}
 

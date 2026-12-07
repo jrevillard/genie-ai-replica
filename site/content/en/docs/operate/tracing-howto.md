@@ -154,7 +154,7 @@ a fixed allow-list of PII keys (`user_id`, `email`, `query_text`,
 3. Confirm user ids and file ids are present (those are non-sensitive), but
    nothing labelled `token`, `password`, `email`, `query_text`, or
    `document_text` ever appears. If you see one, file an issue — the allow-list
-   in `components/gov-chat-backend/middleware/metrics-middleware.js` or the
+   in `components/gov-chat-backend/src/host/http/middleware/metrics-middleware.js` or the
    regex in `shared/lib/tracing-pii.js` needs updating.
 
 ## Sampling

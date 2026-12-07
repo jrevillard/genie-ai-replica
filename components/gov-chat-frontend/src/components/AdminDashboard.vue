@@ -2047,11 +2047,13 @@ export default {
       documentFilters: {
         status: 'all'
       },
-      // Debounce timer for the document search box. Without this, every
-      // keystroke fires loadDocuments() in parallel — the response for
-      // "c" can arrive after the response for "cucu" and overwrite the
-      // results with stale data (see documentSearchTerm watcher).
+      // Debounce timer for the document search box: it collapses the
+      // keystrokes of a typed query into one request. Overlapping loads
+      // cannot overwrite each other — loadDocuments() ignores a superseded
+      // response.
       searchDebounceTimer: null,
+      // Generation counter for document loads.
+      documentsLoadSeq: 0,
       selectedDocuments: [],
 
       // --- END: DOCUMENT and HIERARCHY DATA ---
@@ -4364,6 +4366,9 @@ export default {
     },
 
     async loadDocuments() {
+      // Only the newest call may write the table: an earlier response can
+      // arrive after a later one and restore its rows.
+      const loadSeq = ++this.documentsLoadSeq;
       this.isDocumentsLoading = true;
       try {
         // 1. Prepare Params
@@ -4389,6 +4394,7 @@ export default {
 
         // 2. Call API
         const response = await documentFileService.getFiles(params);
+        if (loadSeq !== this.documentsLoadSeq) return;
 
         // 3. Normalize Data
         // Map DB 'uploaded_date' to UI 'upload_date' so the client-side table renders dates correctly
@@ -4406,11 +4412,12 @@ export default {
           this.documentPagination.page = response.pagination.currentPage || 1;
         }
       } catch (error) {
+        if (loadSeq !== this.documentsLoadSeq) return;
         console.error('Error loading documents:', error);
         this.showNotification(this.translate('admin.documents.loadError', 'Failed to load documents.'), 'error');
         this.documents = [];
       } finally {
-        this.isDocumentsLoading = false;
+        if (loadSeq === this.documentsLoadSeq) this.isDocumentsLoading = false;
       }
     }
   }

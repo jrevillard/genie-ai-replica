@@ -31,7 +31,13 @@ const { parseOkfScope, LEVEL_SATISFIES } = require('./scope-authz-service');
  */
 function scopeSatisfies(holder, required) {
   if (!holder) return false;
-  if (holder.repo === '*') return LEVEL_SATISFIES[required.level || 'read'](holder.level);
+  // #2124: a wildcard `*` holder crosses the restricted fence at ADMIN
+  // level only — a read wildcard satisfies no required_scopes entry, or the
+  // hand-set path would re-open the fence the direct `*` bypass closed.
+  // Exact-repo holders keep the documented level-blind path (read level is
+  // enough to read THAT repo); an admin wildcard satisfies any required
+  // level (admin implies read).
+  if (holder.repo === '*') return holder.level === 'admin' && LEVEL_SATISFIES[required.level || 'read'](holder.level);
   return holder.repo === required.repo && LEVEL_SATISFIES[required.level || 'read'](holder.level);
 }
 

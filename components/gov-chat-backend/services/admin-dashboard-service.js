@@ -2,6 +2,7 @@ const { logger, dbService, parsePositiveInt, formatSize, readCollectionUsage } =
 const os = require('os');
 const fs = require('fs').promises;
 const path = require('path');
+const logReader = require('../src/adapters/victorialogs/log-reader');
 
 // Escape LIKE wildcards so a user-supplied search term matches literally;
 // ArangoDB LIKE treats % and _ as wildcards unless backslash-escaped.
@@ -639,24 +640,9 @@ class AdminDashboardService {
    * failed probe observed the same rejection until pod restart).
    */
   _getVlClient() {
-    if (this._vlClient) return this._vlClient;
-    if (this._vlClientPromise) return this._vlClientPromise;
-    const melt = require('../shared-lib/melt');
-    if (!melt || !melt.VictoriaLogsClient) {
-      throw new Error('VictoriaLogsClient is not available on the MELT seam');
-    }
-    this._vlClientPromise = (async () => {
-      const client = new melt.VictoriaLogsClient({
-        skipHealthProbe: process.env.NODE_ENV === 'test'
-      });
-      this._vlClient = client;
-      return client;
-    })();
-    // Clear the cached promise on rejection so the next caller retries.
-    this._vlClientPromise.catch(() => {
-      this._vlClientPromise = null;
-    });
-    return this._vlClientPromise;
+    // The log-reader adapter owns the MELT client and its single-flight
+    // construction (src/adapters/victorialogs/log-reader.js).
+    return logReader.getClient();
   }
 
   /**

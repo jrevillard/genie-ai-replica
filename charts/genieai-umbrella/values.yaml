@@ -1261,6 +1261,11 @@ okf:
 # AGENT_ENABLED row is DERIVED from this one, never a second switch.
 agent:
   enabled: false
+  # The admission lane's slot count (AGENT_LANE_SLOTS): how many agent runs
+  # may be in flight at once. One slot is enough for one user. A shared
+  # venue that runs an E2E suite next to a human tester needs more — a
+  # refused run answers 429 and no answer is streamed (issue #2388).
+  laneSlots: 1
   # The VARIANT suffix for the agent-server image's tag — the runtime
   # variant the CI publishes per harness (the per-target lanes of the
   # publishing tier):

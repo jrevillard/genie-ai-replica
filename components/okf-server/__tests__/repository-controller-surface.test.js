@@ -220,9 +220,10 @@ jest.mock('../services/scope-authz-service', () => {
   // The suite's standing assumption: every driven caller is privileged. The
   // CAP-2 fence delegates the SCOPE GRAMMAR (parseOkfScope/LEVEL_SATISFIES)
   // to the real module via access-control-service — keep those real — and
-  // reads authorizedRepoIds === null as privilege, so the mock must mirror
-  // the real derivation's SHAPE (null when superadmin, else the scope set)
-  // or the privileged fence case would fence the superadmin.
+  // consumers read isSuperAdmin as privilege (#2124: a READ wildcard derives
+  // a null set WITHOUT privilege), so the mock must mirror the real
+  // derivation's SHAPE (null when superadmin or read-wildcard, else the
+  // scope set) or the privileged fence case would fence the superadmin.
   const real = jest.requireActual('../services/scope-authz-service');
   return {
     ...real,

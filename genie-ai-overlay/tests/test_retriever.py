@@ -972,49 +972,70 @@ def _mk_result(key, score=0.0):
 
 
 # ---------------------------------------------------------------------------
-# Test: _ensure_bm25_view — idempotent lazy view creation (Part B, AC5)
+# Test: _check_bm25_view — availability check, NOT creation
 # ---------------------------------------------------------------------------
 
 
-class TestEnsureBm25View:
-    """Tests for idempotent ArangoSearch view creation."""
+class TestCheckBm25View:
+    """<GRAPH>_BM25_VIEW has ONE creator — dataprep, at ingest (the schema
+    owner). The retriever only VERIFIES availability: when the view is
+    missing the BM25 channel degrades fail-soft (dense-only), observably
+    (one WARNING per graph per process), and the retriever never creates
+    schema. A view dataprep creates later is picked up without a restart
+    (missing views are re-checked on every request — no negative caching)."""
 
-    def test_creates_view_when_missing(self):
+    def test_missing_view_is_not_created_and_reports_unavailable(self):
         db = MagicMock()
         db.views.return_value = []
         retriever = create_retriever(db_mock=db)
-        retriever._ensure_bm25_view("GRAPH")
-        db.create_arangosearch_view.assert_called_once()
-        view_name, properties = db.create_arangosearch_view.call_args.args
-        assert view_name == "GRAPH_BM25_VIEW"
-        assert "GRAPH_SOURCE" in properties["links"]
+        assert retriever._check_bm25_view("GRAPH") is False
+        db.create_arangosearch_view.assert_not_called()
 
-    def test_skips_when_exists(self):
+    def test_missing_view_warns_once_and_keeps_rechecking(self):
+        db = MagicMock()
+        db.views.return_value = []
+        retriever = create_retriever(db_mock=db)
+        with patch("retriever.genieai_retriever_arangodb.logger") as mock_logger:
+            retriever._check_bm25_view("GRAPH")
+            retriever._check_bm25_view("GRAPH")
+        mock_logger.warning.assert_called_once()  # observable once, not per request
+        assert db.views.call_count == 2  # re-checked: no negative caching
+
+    def test_existing_view_reports_available_without_create(self):
         db = MagicMock()
         db.views.return_value = [{"name": "GRAPH_BM25_VIEW"}]
         retriever = create_retriever(db_mock=db)
-        retriever._ensure_bm25_view("GRAPH")
+        assert retriever._check_bm25_view("GRAPH") is True
         db.create_arangosearch_view.assert_not_called()
 
-    def test_cached_no_repeat_call(self):
+    def test_available_view_is_cached_no_repeat_check(self):
         db = MagicMock()
-        db.views.return_value = []
+        db.views.return_value = [{"name": "GRAPH_BM25_VIEW"}]
         retriever = create_retriever(db_mock=db)
-        retriever._ensure_bm25_view("GRAPH")
-        retriever._ensure_bm25_view("GRAPH")  # cached: second call must not hit ArangoDB
+        retriever._check_bm25_view("GRAPH")
+        retriever._check_bm25_view("GRAPH")  # cached: second call must not hit ArangoDB
         assert db.views.call_count == 1
-        assert db.create_arangosearch_view.call_count == 1
 
-    def test_failure_not_cached_so_retries(self):
-        # A transient create failure must NOT be cached (otherwise the channel
-        # dies silently forever).
+    def test_view_created_by_dataprep_later_is_picked_up(self):
         db = MagicMock()
-        db.views.return_value = []
-        db.create_arangosearch_view.side_effect = Exception("transient")
+        db.views.side_effect = [[], [{"name": "GRAPH_BM25_VIEW"}]]
         retriever = create_retriever(db_mock=db)
-        retriever._ensure_bm25_view("GRAPH")  # logs, does not raise
-        retriever._ensure_bm25_view("GRAPH")  # retries (not cached)
+        assert retriever._check_bm25_view("GRAPH") is False  # missing before dataprep's ingest
+        assert retriever._check_bm25_view("GRAPH") is True  # available after it — no restart
+
+    def test_availability_check_failure_not_cached_so_retries(self):
+        # A transient check failure must NOT be cached (otherwise the channel
+        # dies silently forever) — but its ERROR is reported once per graph
+        # per process, like the missing-view warning (an ArangoDB outage must
+        # not log one line per hybrid request).
+        db = MagicMock()
+        db.views.side_effect = Exception("transient")
+        retriever = create_retriever(db_mock=db)
+        with patch("retriever.genieai_retriever_arangodb.logger") as mock_logger:
+            assert retriever._check_bm25_view("GRAPH") is False  # logs, does not raise
+            assert retriever._check_bm25_view("GRAPH") is False  # retried (not cached)
         assert db.views.call_count == 2
+        mock_logger.error.assert_called_once()
 
     def test_init_ensures_default_view_when_enabled(self):
         # _initialize_client must ensure the default-graph BM25 view at boot when
@@ -1022,7 +1043,7 @@ class TestEnsureBm25View:
         with (
             patch("retriever.genieai_retriever_arangodb.HYBRID_RETRIEVAL_ENABLED", True),
             patch("retriever.genieai_retriever_arangodb.ArangoClient") as client_cls,
-            patch.object(GenieaiArangoRetriever, "_ensure_bm25_view") as ensure,
+            patch.object(GenieaiArangoRetriever, "_check_bm25_view") as ensure,
         ):
             sys_db = MagicMock()
             sys_db.has_database.return_value = True
@@ -1036,7 +1057,7 @@ class TestEnsureBm25View:
         with (
             patch("retriever.genieai_retriever_arangodb.HYBRID_RETRIEVAL_ENABLED", False),
             patch("retriever.genieai_retriever_arangodb.ArangoClient") as client_cls,
-            patch.object(GenieaiArangoRetriever, "_ensure_bm25_view") as ensure,
+            patch.object(GenieaiArangoRetriever, "_check_bm25_view") as ensure,
         ):
             sys_db = MagicMock()
             sys_db.has_database.return_value = True
@@ -1121,6 +1142,19 @@ class TestBm25Search:
         db.aql.execute.side_effect = Exception("boom")
         retriever = create_retriever(db_mock=db)
         assert retriever._bm25_search("query", "GRAPH", n=50, labels_to_filter=[], filter_strategy="OR") == []
+
+    def test_missing_view_degrades_dense_only_without_aql(self):
+        # The view does not exist yet (dataprep has not
+        # ingested this graph). The BM25 leg returns empty WITHOUT querying a
+        # non-existent view (no per-request error noise — the degradation is
+        # warned once by the availability check); fusion runs dense-only.
+        db = MagicMock()
+        db.views.return_value = []
+        db.aql.execute.return_value = _make_bm25_cursor([])
+        retriever = create_retriever(db_mock=db)
+        results = retriever._bm25_search("query", "GRAPH", n=50, labels_to_filter=[], filter_strategy="OR")
+        assert results == []
+        db.aql.execute.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

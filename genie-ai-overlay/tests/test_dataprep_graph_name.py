@@ -220,6 +220,7 @@ class TestEnsureGraphCollections:
         db = MagicMock()
         db.has_graph.return_value = has_graph
         db.has_collection.side_effect = lambda name: member_exists
+        db.views.return_value = []  # no views yet (fresh graph)
         instance.db = db
         return instance, db
 
@@ -235,10 +236,57 @@ class TestEnsureGraphCollections:
         }
 
     def test_healthy_graph_is_a_noop(self):
+        # No GRAPH mutation on a healthy graph. (The BM25 view ensure that
+        # also runs here is tested separately — it is not a graph mutation.)
         instance, db = self._bare(has_graph=True, member_exists=True)
         instance._ensure_graph_collections("OKF_repo1")
         db.create_graph.assert_not_called()
         db.delete_graph.assert_not_called()
+
+    def test_fresh_graph_registration_creates_the_bm25_view(self):
+        # dataprep — the schema owner — creates the view with the graph.
+        instance, db = self._bare(has_graph=False, member_exists=False)
+        instance._ensure_graph_collections("OKF_repo1")
+        db.create_arangosearch_view.assert_called_once()
+        view_name, properties = db.create_arangosearch_view.call_args.args
+        assert view_name == "OKF_repo1_BM25_VIEW"
+        link = properties["links"]["OKF_repo1_SOURCE"]
+        assert link["fields"] == {"text": {}, "chunk_labels": {}}
+        assert link["analyzers"] == ["text_en"]
+
+    def test_view_analyzer_follows_the_shared_env_knob(self):
+        # Shared knob with the retriever's BM25 queries (see the parity test).
+        instance, db = self._bare(has_graph=True, member_exists=True)
+        with patch("dataprep.genieai_dataprep_arangodb.HYBRID_BM25_ANALYZER", "fr_analyzer"):
+            instance._ensure_graph_collections("OKF_repo1")
+        _, properties = db.create_arangosearch_view.call_args.args
+        assert properties["links"]["OKF_repo1_SOURCE"]["analyzers"] == ["fr_analyzer"]
+
+    def test_healthy_graph_still_ensures_the_view(self):
+        # Transition: graphs that pre-date view-at-ingest have no view yet — the next
+        # ingest of ANY graph (healthy included) must create it, or every
+        # pre-existing repo stays dense-only forever.
+        instance, db = self._bare(has_graph=True, member_exists=True)
+        instance._ensure_graph_collections("OKF_repo1")
+        db.create_graph.assert_not_called()
+        db.create_arangosearch_view.assert_called_once()
+
+    def test_pre_existing_view_is_not_recreated(self):
+        # The view may already exist (the retriever/agent lazy-created it
+        # before this slice). Creating over an existing name fails — the
+        # ensure must skip it (single creator, idempotent per ingest).
+        instance, db = self._bare(has_graph=True, member_exists=True)
+        db.views.return_value = [{"name": "OKF_repo1_BM25_VIEW"}]
+        instance._ensure_graph_collections("OKF_repo1")
+        db.create_arangosearch_view.assert_not_called()
+
+    def test_view_create_failure_never_breaks_ingestion(self):
+        # Ingestion's schema-ensure contract is best-effort: a failed view
+        # create leaves the BM25 channel dense-only (retriever-side,
+        # observably) until the next ingest retries — never fails the ingest.
+        instance, db = self._bare(has_graph=True, member_exists=True)
+        db.create_arangosearch_view.side_effect = Exception("409 conflict")
+        instance._ensure_graph_collections("OKF_repo1")  # must not raise
 
     def test_missing_member_reregisters_the_definition(self):
         # Crash debris: graph exists, a member collection is missing. The
@@ -280,3 +328,42 @@ class TestEnsureGraphCollections:
         assert links["from_vertex_collections"] == ["OKF_repo1_ENTITY"] and links["to_vertex_collections"] == [
             "OKF_repo1_ENTITY"
         ]
+
+
+class TestBm25AnalyzerParity:
+    """The view's analyzer contract lives as ONE env name + default pair in
+    BOTH modules: dataprep links the view with it, the retriever's BM25
+    queries tokenize with it. A drift in either module (name or default)
+    makes every view answer zero rows to every BM25 query — pinned here
+    because the two constants are plain os.getenv reads in separate images
+    and no import can see them together."""
+
+    def test_dataprep_and_retriever_read_the_same_env_pair(self):
+        import ast
+        import pathlib
+
+        expected_default = "text_en"
+        expected_env = "RETRIEVER_HYBRID_BM25_ANALYZER"
+        base = pathlib.Path(__file__).resolve().parent.parent
+        for rel in ("dataprep/genieai_dataprep_arangodb.py", "retriever/config.py"):
+            tree = ast.parse((base / rel).read_text(encoding="utf-8"))
+            hits = [
+                node
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Call)
+                and (
+                    (isinstance(node.func, ast.Name) and node.func.id == "getenv")
+                    or (isinstance(node.func, ast.Attribute) and node.func.attr == "getenv")
+                )
+                and node.args
+                and isinstance(node.args[0], ast.Constant)
+                and node.args[0].value == expected_env
+            ]
+            assert hits, f"{rel} no longer reads {expected_env} at all"
+            for node in hits:
+                default = node.args[1].value if len(node.args) > 1 and isinstance(node.args[1], ast.Constant) else None
+                assert default == expected_default, (
+                    f"{rel} reads {expected_env} with default {default!r} — dataprep links the view "
+                    f"with its copy and the retriever tokenizes queries with its own; a drift "
+                    f"between the two defaults silently answers zero rows to every BM25 query"
+                )

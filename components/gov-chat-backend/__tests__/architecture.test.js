@@ -172,7 +172,8 @@ function makeGate(root) {
     const out = new Set();
     for (const edge of c3()) {
       const target = edge.split(' -> ')[1];
-      if (LEGACY_ALLOWLIST.some((a) => target === a || target.startsWith(a + '/'))) {
+      // Same normalization as isLegacy: the target is extensionless.
+      if (legacy.some((a) => target === a || target.startsWith(a + '/'))) {
         out.add(edge);
       }
     }

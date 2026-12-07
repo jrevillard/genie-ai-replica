@@ -85,6 +85,9 @@ def _history(repo, steps, main_count, origin_main=True, origin_at_head=False):
     shas = [_git(repo, "rev-parse", "HEAD")]
     version, value = 1, 0
     for index, kind in enumerate(steps):
+        if index == main_count and not origin_at_head:
+            # The branch forks here: the remaining steps are its own.
+            _git(repo, "checkout", "-q", "-b", "feature", "HEAD")
         if kind in (CHART_NOBUMP, CHART_BUMP):
             value += 1
             _write(repo, f"{CHART}/values.yaml", f"a: {value}\n")
@@ -102,18 +105,25 @@ def _history(repo, steps, main_count, origin_main=True, origin_at_head=False):
         shas.append(_git(repo, "rev-parse", "HEAD"))
 
     split = shas[main_count]
+    if main_count == len(steps) and not origin_at_head:
+        # Every step sat on the default branch: the branch still exists,
+        # carrying nothing (an MR pipeline whose result is a no-op merge).
+        _git(repo, "branch", "feature", split)
     if origin_at_head:
         # A default-branch push: everything is on the fetched tip.
         _git(repo, "branch", "origin/main", "HEAD")
-        return _git(repo, "rev-parse", "HEAD")
-    _git(repo, "branch", "feature", split)
-    _git(repo, "checkout", "-q", "feature")
-    for sha in shas[main_count + 1 :]:
-        _git(repo, "cherry-pick", "-x", sha)
+        return shas[-1]
     _git(repo, "branch", "-f", "main", split)
     if origin_main:
         _git(repo, "branch", "origin/main", split)
     return split
+
+
+def _merge_result(repo):
+    """The merge-result checkout a merge-request pipeline tests against:
+    HEAD is a merge commit whose second parent is the branch."""
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "merge result", "feature")
 
 
 def _run(repo, pipeline="branch", diff_base=None):
@@ -121,8 +131,7 @@ def _run(repo, pipeline="branch", diff_base=None):
     env = dict(os.environ)
     env.pop("CI_MERGE_REQUEST_DIFF_BASE_SHA", None)
     if pipeline == "mr":
-        _git(repo, "checkout", "-q", "main")
-        _git(repo, "merge", "-q", "--no-ff", "-m", "merge result", "feature")
+        _merge_result(repo)
         env["CI_MERGE_REQUEST_DIFF_BASE_SHA"] = diff_base
     proc = subprocess.run(
         [sys.executable, str(SCRIPT), CHART],
@@ -269,8 +278,7 @@ def test_a_fully_merged_branch_being_repushed_is_judged_on_its_last_chart_pair(
     repo = tmp_path / "merged-repush"
     repo.mkdir()
     _history(repo, [CHART_NOBUMP, CHART_NOBUMP, OTHER], main_count=2)
-    _git(repo, "checkout", "-q", "main")
-    _git(repo, "merge", "-q", "--no-ff", "-m", "merge result", "feature")
+    _merge_result(repo)
     _git(repo, "branch", "-f", "origin/main", "HEAD")
     _git(repo, "checkout", "-q", "feature")
     code, first = _run(repo)
@@ -289,8 +297,7 @@ def test_a_merge_tip_whose_branch_has_no_chart_commit_is_not_judged_on_older_his
     repo = tmp_path / "merge-tip"
     repo.mkdir()
     _history(repo, [CHART_NOBUMP, CHART_NOBUMP, OTHER], main_count=2)
-    _git(repo, "checkout", "-q", "main")
-    _git(repo, "merge", "-q", "--no-ff", "-m", "merge result", "feature")
+    _merge_result(repo)
     # origin/main stays at the pre-merge default-branch tip: merge-base
     # (HEAD, origin/main) is that tip, not the merge commit.
     code, first = _run(repo)

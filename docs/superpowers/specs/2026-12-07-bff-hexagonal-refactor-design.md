@@ -166,24 +166,18 @@ Port shape (example, JSDoc in plain JS):
 
 ## Architecture test and ratchet
 
-One file, `__tests__/architecture.test.js`, in the existing Jest run:
+One file, `__tests__/architecture.test.js`, in the existing Jest run.
 
-```js
-const { projectFiles } = require('archunit');
+Tool decision (2026-12-07): **ArchUnitTS is not used.** Probed at 2.5.5 on
+this machine against a plain CommonJS JS project (and again with `.ts` files,
+a clean tsconfig, cache cleared): it matches files but reports only
+SELF-edges (`From src/domain/usecase.js to src/domain/usecase.js`) and never
+the edge to the imported file, so a `domain -> adapters` import passes the
+rule. It cannot police this codebase's `require()` graph.
 
-it('domain imports nothing but itself and ports', async () => {
-  const rule = projectFiles()
-    .inFolder('src/domain/**')
-    .shouldNot()
-    .dependOnFiles()
-    .inPath('src/{adapters,host}/**');
-  await expect(rule).toPassAsync();
-});
-```
-
-Rules: C1 domain → no adapter/host import; R1 no I/O library in `domain/`;
-C2 ports depend on nothing concrete; C3 an adapter imports only `ports/`
-and its own tool directory; cycle detection. `host/` has no rule (root).
+The gate is a small custom Jest test (~90 lines, built-ins only): walk every
+`.js` file, extract `require('...')` specs by regex, resolve relative specs,
+and compare paths against zone rules. Rules:
 
 Ratchet mechanics:
 

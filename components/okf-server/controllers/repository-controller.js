@@ -2036,8 +2036,10 @@ async function previewConceptSplit(req, res, next) {
       // verbatim and maps the code 1:1 to its state.
       return res.status(out.status || 400).json({ ok: false, error: out.code, message: out.message });
     }
-    const { concept_id: cid, parts, ceiling, body_chars } = out.plan;
-    res.status(200).json({ ok: true, concept_id: cid, parts, ceiling, body_chars });
+    // absorbed rides the answer (#1858): the curator sees what a retry
+    // will absorb BEFORE confirming (normally empty).
+    const { concept_id: cid, parts, ceiling, body_chars, absorbed } = out.plan;
+    res.status(200).json({ ok: true, concept_id: cid, parts, ceiling, body_chars, absorbed });
   } catch (err) {
     next(err);
   }

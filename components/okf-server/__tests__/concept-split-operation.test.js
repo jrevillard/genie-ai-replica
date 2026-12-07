@@ -172,12 +172,22 @@ describe('splitConcept — CAP-1: the lossless, ceiling-bounded split', () => {
       // The caller carries NO claim-reset patch: the reset on a content
       // change is owned by the ONE update path (applyUpdate, the #1020
       // contract) — pinned in the concept-meta-service suite, not re-carried
-      // (and re-drifted) here.
-      expect(opts.patch).toBeUndefined();
+      // (and re-drifted) here. The ONLY patch the split itself passes is the
+      // #1858 provenance on the CREATED rows (parts 2..N); part 1 — the
+      // overwrite of the original row — carries none.
+      if (opts.createOnly) {
+        expect(opts.patch).toMatchObject({ split_provenance: { source_concept_id: 'big-concept' } });
+      } else {
+        expect(opts.patch).toBeUndefined();
+        expect(opts.createOnly).toBeUndefined();
+      }
     }
-    // Part 1 carries the row's own metadata through the update...
+    // Part 1 carries the row's own metadata through the update. Its LINKS
+    // are re-derived (#1856) from part 1's own body + the carried frontmatter
+    // — this fixture body carries no links and the frontmatter none, so the
+    // re-derivation is empty (the spurious inheritance is the bug).
     const lastCall = upsertConceptMeta.mock.calls[upsertConceptMeta.mock.calls.length - 1];
-    expect(lastCall[1].links).toEqual(META_ROW().links);
+    expect(lastCall[1].links).toEqual([]);
     // ...and parts 2..N carry sources[] UNCHANGED — provenance is not partitioned.
     for (const call of upsertConceptMeta.mock.calls.slice(0, -1)) {
       expect(call[1].sources).toEqual(META_ROW().sources);
@@ -429,6 +439,202 @@ describe('previewConceptSplit — the preflight both surfaces run (#1577 story 2
       code: 'CONCEPT_TOO_LARGE',
       status: 409
     });
+  });
+});
+
+describe('split-family round (#1856 #1857 #1858 #1860 #1863)', () => {
+  // The logger handle comes INSIDE each test: beforeEach runs
+  // jest.resetModules(), which re-instantiates the mocked logger module — a
+  // describe-scope handle would be a stale instance the service never sees.
+  const theLogger = () => require('../shared-lib/logger').logger;
+
+  afterEach(() => {
+    delete process.env.OKF_IMPORT_CONCURRENCY;
+    delete process.env.OKF_SPLIT_SCAN_CONCURRENCY;
+    delete process.env.PII_WEB_CONCURRENCY;
+  });
+
+  // #1856 — outgoing links are PER-PART: a body-derived link rides the part
+  // whose body references it; the frontmatter-derived links ride EVERY part
+  // (the frontmatter carries unchanged, so its links are frontmatter facts).
+  test('links partition: body wiki-links land on their part, frontmatter links ride every part', async () => {
+    const FM = { type: 'topic', title: 'Big Concept', links: [{ target: './other.md', label: 'Other' }] };
+    const BODY_WITH_LINK = BODY.replace('# Gamma', '# Gamma\n\nsee [[gamma-peer.md|Peer]]');
+    getConceptMeta.mockResolvedValue(
+      META_ROW({
+        frontmatter: FM,
+        body: BODY_WITH_LINK,
+        links: [
+          { to_concept_id: 'other', label: 'Other' },
+          { to_concept_id: 'gamma-peer', label: 'Peer' }
+        ]
+      })
+    );
+    await svc().splitConcept({ repo_id: 'r1', lifecycle_state: 'draft' }, 'big-concept', {});
+    expect(upsertConceptMeta.mock.calls.length).toBeGreaterThan(2);
+    let sawTarget = false;
+    for (const call of upsertConceptMeta.mock.calls) {
+      const ids = call[1].links.map((l) => l.to_concept_id);
+      expect(ids).toContain('other'); // the frontmatter link — every part
+      if (call[1].body.includes('[[gamma-peer.md|Peer]]')) {
+        expect(ids).toContain('gamma-peer');
+        sawTarget = true;
+      } else {
+        expect(ids).not.toContain('gamma-peer'); // no spurious inheritance
+      }
+    }
+    expect(sawTarget).toBe(true); // the wiki link really landed on exactly one part
+  });
+
+  // #1857 — the created part rows write CREATE-ONLY: a concurrent create of
+  // a -part-N id between the pre-check and the writes fails loudly (the meta
+  // service refuses) instead of silently overwriting the unrelated row.
+  test('parts 2..N pass createOnly to the upsert; part 1 — the overwrite — does not', async () => {
+    await svc().splitConcept({ repo_id: 'r1', lifecycle_state: 'draft' }, 'big-concept', {});
+    const calls = upsertConceptMeta.mock.calls;
+    expect(calls[calls.length - 1][2].createOnly).toBeUndefined();
+    for (const call of calls.slice(0, -1)) {
+      expect(call[2].createOnly).toBe(true);
+    }
+  });
+
+  // #1858 — created rows carry split provenance (covered from the shape side
+  // in the born-right test above); here the SELF-HEALING retry: rows a
+  // crashed attempt of THIS split left behind are absorbed, not 409.
+  test('own-provenance orphan rows from a crashed attempt are absorbed — the split proceeds, the orphan removed', async () => {
+    conceptIdsExist.mockResolvedValue(['big-concept-part-2']);
+    getConceptMeta.mockImplementation(async (_r, cid) => {
+      if (cid === 'big-concept') return META_ROW();
+      return {
+        concept_id: cid,
+        body: 'stale part from the crashed attempt',
+        split_provenance: { source_concept_id: 'big-concept', at: '2026-12-01T00:00:00.000Z' }
+      };
+    });
+    const result = await svc().splitConcept({ repo_id: 'r1', lifecycle_state: 'draft' }, 'big-concept', {});
+    expect(result.parts.length).toBeGreaterThan(1);
+    expect(deleteConceptMeta).toHaveBeenCalledWith('r1', 'big-concept-part-2');
+    expect(theLogger().warn).toHaveBeenCalledWith(
+      'concept.split absorbed orphan rows',
+      expect.objectContaining({ repo_id: 'r1', concept_id: 'big-concept', absorbed: ['big-concept-part-2'] })
+    );
+    expect(upsertConceptMeta).toHaveBeenCalled();
+  });
+
+  test('a MIXED collision (own orphan + foreign row) refuses 409 naming ONLY the foreign one — nothing deleted', async () => {
+    conceptIdsExist.mockResolvedValue(['big-concept-part-2', 'big-concept-part-3']);
+    getConceptMeta.mockImplementation(async (_r, cid) => {
+      if (cid === 'big-concept') return META_ROW();
+      if (cid === 'big-concept-part-2') {
+        return {
+          concept_id: cid,
+          body: 'x',
+          split_provenance: { source_concept_id: 'big-concept', at: '2026-12-01T00:00:00.000Z' }
+        };
+      }
+      return { concept_id: cid, body: 'an unrelated concept — no provenance' };
+    });
+    await expect(
+      svc().splitConcept({ repo_id: 'r1', lifecycle_state: 'draft' }, 'big-concept', {})
+    ).rejects.toMatchObject({
+      code: 'PART_ID_CONFLICT',
+      status: 409,
+      message: expect.stringMatching(/big-concept-part-3/)
+    });
+    expect(deleteConceptMeta).not.toHaveBeenCalled();
+    expect(upsertConceptMeta).not.toHaveBeenCalled();
+  });
+
+  // #1860 — the scan pool derives from the paired capacity settings and the
+  // capacity actually used is logged (the import path precedent).
+  test('the split scan pool derives from OKF_IMPORT_CONCURRENCY and is logged with the pairing verdict', async () => {
+    process.env.OKF_IMPORT_CONCURRENCY = '2';
+    await svc().splitConcept({ repo_id: 'r1', lifecycle_state: 'draft' }, 'big-concept', {});
+    const cap = theLogger().info.mock.calls.find((c) => c[0] === 'OKF split scan capacity');
+    expect(cap).toBeTruthy();
+    expect(cap[1]).toMatchObject({ repo_id: 'r1', scan_pool: 2, source: 'OKF_IMPORT_CONCURRENCY' });
+  });
+
+  test('the split scan pool honors its own env first, and falls back to 4 when nothing is set', async () => {
+    process.env.OKF_SPLIT_SCAN_CONCURRENCY = '7';
+    await svc().splitConcept({ repo_id: 'r1', lifecycle_state: 'draft' }, 'big-concept', {});
+    let cap = theLogger().info.mock.calls.find((c) => c[0] === 'OKF split scan capacity');
+    expect(cap[1]).toMatchObject({ scan_pool: 7, source: 'OKF_SPLIT_SCAN_CONCURRENCY' });
+
+    delete process.env.OKF_SPLIT_SCAN_CONCURRENCY;
+    delete process.env.OKF_IMPORT_CONCURRENCY;
+    await svc().splitConcept({ repo_id: 'r1', lifecycle_state: 'draft' }, 'big-concept', {});
+    cap = theLogger()
+      .info.mock.calls.filter((c) => c[0] === 'OKF split scan capacity')
+      .pop();
+    expect(cap[1]).toMatchObject({ scan_pool: 4, source: 'default' });
+  });
+
+  // M3 — a RACED part write (createOnly refused mid-write) surfaces AS its
+  // typed 409 naming the raced id, after the rollback restored the corpus —
+  // not the generic SPLIT_WRITE_FAILED 500.
+  test('a mid-write createOnly race keeps its 409 PART_ID_CONFLICT (rollback still ran)', async () => {
+    upsertConceptMeta.mockImplementation(async (_repo, parsed) => {
+      if (parsed.concept_id === 'big-concept-part-2') {
+        const e = new Error('createOnly: concept big-concept-part-2 already exists in repo r1');
+        e.code = 'PART_ID_CONFLICT';
+        e.status = 409;
+        throw e;
+      }
+      return { action: parsed.concept_id === 'big-concept' ? 'updated' : 'created' };
+    });
+    await expect(
+      svc().splitConcept({ repo_id: 'r1', lifecycle_state: 'draft' }, 'big-concept', {})
+    ).rejects.toMatchObject({ code: 'PART_ID_CONFLICT', status: 409 });
+    // the rollback ran: a part written BEFORE the raced one was removed
+    expect(deleteConceptMeta).toHaveBeenCalled();
+    // part 1 was never written (the failure beat the final overwrite)
+    const upsertedIds = upsertConceptMeta.mock.calls.map((c) => c[1].concept_id);
+    expect(upsertedIds).not.toContain('big-concept');
+  });
+
+  // M4 — the FR-7 tolerance: a throwing link extractor never kills the
+  // split; the part rows carry empty links and the warn names the part.
+  test('a link re-derivation failure degrades to empty links (the split proceeds)', async () => {
+    const parserService = require('../services/parser-service');
+    const spy = jest.spyOn(parserService, 'extractConceptLinks').mockImplementation(() => {
+      throw new Error('markdown-it exploded');
+    });
+    try {
+      const result = await svc().splitConcept({ repo_id: 'r1', lifecycle_state: 'draft' }, 'big-concept', {});
+      expect(result.parts.length).toBeGreaterThan(1);
+      for (const call of upsertConceptMeta.mock.calls) {
+        expect(call[1].links).toEqual([]);
+      }
+      expect(theLogger().warn).toHaveBeenCalledWith(
+        'concept.split link re-derivation failed (non-fatal)',
+        expect.objectContaining({ concept_id: expect.any(String), error: 'markdown-it exploded' })
+      );
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  // #1863 — re-splitting a part composes from the BASE id: the new sibling
+  // ids continue AFTER the re-split row and the suffix never compounds.
+  test('re-splitting a part composes ids/titles/paths from the BASE — no compound suffixes', async () => {
+    getConceptMeta.mockImplementation(async (_r, cid) =>
+      cid === 'big-concept-part-2'
+        ? META_ROW({
+            concept_id: 'big-concept-part-2',
+            path: 'docs/big-concept-part-2.md',
+            title: 'Big Concept — part 2'
+          })
+        : null
+    );
+    const result = await svc().splitConcept({ repo_id: 'r1', lifecycle_state: 'draft' }, 'big-concept-part-2', {});
+    expect(result.parts[0].concept_id).toBe('big-concept-part-2'); // part 1 keeps the input id
+    const rest = result.parts.slice(1).map((p) => p.concept_id);
+    for (const id of rest) expect(id).toMatch(/^big-concept-part-\d+$/); // the documented shape
+    expect(rest[0]).toBe('big-concept-part-3'); // siblings continue AFTER the input part number
+    const byId = Object.fromEntries(upsertConceptMeta.mock.calls.map((c) => [c[1].concept_id, c[1]]));
+    expect(byId['big-concept-part-3'].frontmatter.title).toBe('Big Concept — part 3'); // no compound title
+    expect(byId['big-concept-part-3'].path).toBe('docs/big-concept-part-3.md'); // no compound path
   });
 });
 

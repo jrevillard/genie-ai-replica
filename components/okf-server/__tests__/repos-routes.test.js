@@ -1531,7 +1531,8 @@ describe('GET /api/okf/repos/:repo_id/concepts/:concept_id/split-preview (#1577 
           { concept_id: 'c1-part-2', path: 'docs/c1-part-2.md', title: 'C1 — part 2', chars: 90 }
         ],
         ceiling: 250000,
-        body_chars: 210
+        body_chars: 210,
+        absorbed: ['c1-part-2']
       }
     });
     const res = await request(createApp())
@@ -1549,7 +1550,8 @@ describe('GET /api/okf/repos/:repo_id/concepts/:concept_id/split-preview (#1577 
         { concept_id: 'c1-part-2', path: 'docs/c1-part-2.md', title: 'C1 — part 2', chars: 90 }
       ],
       ceiling: 250000,
-      body_chars: 210
+      body_chars: 210,
+      absorbed: ['c1-part-2']
     });
     expect(res.body.bodies).toBeUndefined();
     expect(res.body._meta).toBeUndefined();

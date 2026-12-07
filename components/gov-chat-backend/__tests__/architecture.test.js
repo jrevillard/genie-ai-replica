@@ -3,17 +3,10 @@
 // Ratchet: LEGACY_ALLOWLIST may only shrink. Removing an entry happens in
 // the MR that migrates its area; adding one is a visible, reviewable edit.
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
-const SRC = path.join(ROOT, 'src');
-
-const ZONES = {
-  domain: (p) => p.startsWith('src/domain/'),
-  ports: (p) => p.startsWith('src/ports/'),
-  adapters: (p) => p.startsWith('src/adapters/'),
-  host: (p) => p.startsWith('src/host/')
-};
 
 // Legacy areas not yet migrated into src/. One line per area; each line is
 // removed by the MR that migrates it (final state: empty).
@@ -36,37 +29,160 @@ const LEGACY_ALLOWLIST = [
   'swagger-schemas.js'
 ];
 
-function rel(p) {
-  return path.relative(ROOT, p).split(path.sep).join('/');
-}
-
 const SKIP = new Set(['node_modules', 'coverage', 'coverage-json', 'logs', 'reports']);
 
 function walk(dir) {
   if (!fs.existsSync(dir)) return [];
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
     const full = path.join(dir, e.name);
-    if (e.isDirectory()) return SKIP.has(e.name) ? [] : walk(full);
-    return e.isFile() && e.name.endsWith('.js') ? [full] : [];
+    let st;
+    try {
+      st = fs.statSync(full); // follows symlinks: a linked file is still a file
+    } catch {
+      return [];
+    }
+    if (st.isDirectory()) return SKIP.has(e.name) ? [] : walk(full);
+    return st.isFile() && e.name.endsWith('.js') ? [full] : [];
   });
 }
 
-function importsOf(file) {
-  const code = fs.readFileSync(file, 'utf8');
-  const re = /require\(\s*['"]([^'"]+)['"]\s*\)/g;
-  const out = [];
-  let m;
-  while ((m = re.exec(code))) {
-    const spec = m[1];
-    if (!spec.startsWith('.')) continue; // package imports are checked by R1
-    out.push(path.resolve(path.dirname(file), spec));
-  }
-  return out;
+// Conservative comment stripper: block comments and whole-line comments.
+// A require inside a trailing comment would still count as an import; that
+// errs on the side of a false violation, never a silent pass.
+function stripComments(code) {
+  return code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
 }
 
-function isLegacy(p) {
-  const r = rel(p);
-  return LEGACY_ALLOWLIST.some((a) => r === a || r.startsWith(a + '/'));
+function makeGate(root) {
+  const src = path.join(root, 'src');
+  const relRoot = (p) => path.relative(root, p).split(path.sep).join('/');
+  const relSrc = (p) => path.relative(src, p).split(path.sep).join('/');
+  const inZone = (r, z) => r === z || r.startsWith(z + '/');
+  const legacy = LEGACY_ALLOWLIST.map((a) => a.replace(/\.js$/, ''));
+
+  function isLegacy(p) {
+    const r = relRoot(p).replace(/\.js$/, '');
+    return legacy.some((a) => r === a || r.startsWith(a + '/'));
+  }
+
+  function scan(file) {
+    const code = stripComments(fs.readFileSync(file, 'utf8'));
+    const re = /require\(\s*['"]([^'"]+)['"]\s*\)/g;
+    const imports = [];
+    let m;
+    while ((m = re.exec(code))) {
+      const spec = m[1];
+      const target = spec.startsWith('.')
+        ? path.resolve(path.dirname(file), spec)
+        : path.isAbsolute(spec)
+          ? spec
+          : null; // null: a bare package spec
+      imports.push({ spec, target });
+    }
+    return { code, imports };
+  }
+
+  // C1: domain imports only domain and ports. Bare specs are R1's.
+  function c1() {
+    const v = [];
+    for (const file of walk(path.join(src, 'domain'))) {
+      for (const { spec, target } of scan(file).imports) {
+        if (target === null) continue;
+        const r = relSrc(target);
+        if (inZone(r, 'domain') || inZone(r, 'ports')) continue;
+        v.push(`${relRoot(file)} -> ${spec.startsWith('.') ? relRoot(target) : spec}`);
+      }
+    }
+    return v;
+  }
+
+  // R1: domain imports no package. Allowlist, not blocklist: a pure library
+  // added here is a visible edit; anything else (I/O, shared-lib, node:fs)
+  // is caught.
+  const PURE_LIBS = [];
+  function r1() {
+    const v = [];
+    for (const file of walk(path.join(src, 'domain'))) {
+      for (const { spec } of scan(file).imports) {
+        if (spec.startsWith('.') || path.isAbsolute(spec)) continue;
+        if (PURE_LIBS.includes(spec)) continue;
+        v.push(`${relRoot(file)} -> ${spec}`);
+      }
+    }
+    return v;
+  }
+
+  // C2: ports import nothing concrete: no package, no file outside ports/.
+  function c2() {
+    const v = [];
+    for (const file of walk(path.join(src, 'ports'))) {
+      for (const { spec, target } of scan(file).imports) {
+        if (target === null) {
+          v.push(`${relRoot(file)} -> ${spec}`);
+          continue;
+        }
+        if (inZone(relSrc(target), 'ports')) continue;
+        v.push(`${relRoot(file)} -> ${relRoot(target)}`);
+      }
+    }
+    return v;
+  }
+
+  // C3: an adapter imports only ports/ and its own tool directory.
+  function c3() {
+    const v = [];
+    for (const file of walk(path.join(src, 'adapters'))) {
+      const tool = `adapters/${relSrc(file).split('/')[1]}`;
+      for (const { target } of scan(file).imports) {
+        if (target === null) continue; // its tool libraries are the adapter's job
+        const r = relSrc(target);
+        if (inZone(r, 'ports')) continue;
+        if (inZone(r, tool)) continue;
+        v.push(`${relRoot(file)} -> ${relRoot(target)}`);
+      }
+    }
+    return v;
+  }
+
+  // C4: host imports nothing legacy (the allowlist shrinks only).
+  function c4() {
+    const v = [];
+    for (const file of walk(path.join(src, 'host'))) {
+      for (const { target } of scan(file).imports) {
+        if (target !== null && isLegacy(target)) {
+          v.push(`${relRoot(file)} -> ${relRoot(target)}`);
+        }
+      }
+    }
+    return v;
+  }
+
+  // A non-literal require (variable or template) is invisible to the rules.
+  function dynamicRequires() {
+    const v = [];
+    for (const file of walk(src)) {
+      const { code, imports } = scan(file);
+      const calls = (code.match(/require\s*\(/g) || []).length;
+      if (calls !== imports.length) v.push(relRoot(file));
+    }
+    return v;
+  }
+
+  return { c1, r1, c2, c3, c4, dynamicRequires };
+}
+
+const gate = makeGate(ROOT);
+
+// A temporary project carrying one planted violation per rule (and a legal
+// import per rule that must NOT be flagged).
+function fixture(files) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bff-gate-'));
+  for (const [p, content] of Object.entries(files)) {
+    const full = path.join(dir, p);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, content);
+  }
+  return dir;
 }
 
 describe('architecture: import boundaries', () => {
@@ -76,80 +192,79 @@ describe('architecture: import boundaries', () => {
     expect(walk(ROOT).length).toBeGreaterThan(0);
   });
 
-  test('C1: domain imports only domain and ports', () => {
-    const violations = [];
-    for (const file of walk(path.join(SRC, 'domain'))) {
-      for (const target of importsOf(file)) {
-        if (ZONES.domain(rel(target)) || ZONES.ports(rel(target))) continue;
-        violations.push(`${rel(file)} -> ${rel(target)}`);
-      }
+  test('every zone directory exists', () => {
+    for (const z of ['domain', 'ports', 'adapters', 'host']) {
+      expect(fs.existsSync(path.join(ROOT, 'src', z))).toBe(true);
     }
-    expect(violations).toEqual([]);
   });
 
-  test('R1: domain imports no I/O library', () => {
-    const IO = [
-      'express',
-      'arangojs',
-      'axios',
-      'ioredis',
-      'redis',
-      'pg',
-      'keycloak-connect',
-      'nodemailer',
-      'fs',
-      'child_process',
-      'http',
-      'https',
-      'net',
-      'shared-lib',
-      'shared/lib'
-    ];
-    const violations = [];
-    for (const file of walk(path.join(SRC, 'domain'))) {
-      const code = fs.readFileSync(file, 'utf8');
-      for (const lib of IO) {
-        // node:fs and node:child_process are the same libraries under the prefix.
-        if (new RegExp(`require\\(\\s*['"](node:)?${lib}(/[^'"]*)?['"]\\s*\\)`).test(code)) {
-          violations.push(`${rel(file)} -> ${lib}`);
-        }
-      }
-    }
-    expect(violations).toEqual([]);
+  test('C1: domain imports only domain and ports', () => {
+    expect(gate.c1()).toEqual([]);
+  });
+
+  test('R1: domain imports no package', () => {
+    expect(gate.r1()).toEqual([]);
   });
 
   test('C2: ports import nothing concrete', () => {
-    const violations = [];
-    for (const file of walk(path.join(SRC, 'ports'))) {
-      for (const target of importsOf(file)) {
-        if (!ZONES.ports(rel(target))) violations.push(`${rel(file)} -> ${rel(target)}`);
-      }
-    }
-    expect(violations).toEqual([]);
+    expect(gate.c2()).toEqual([]);
   });
 
   test('C3: an adapter imports only ports and its own tool directory', () => {
-    const violations = [];
-    for (const file of walk(path.join(SRC, 'adapters'))) {
-      const ownTool = rel(file).split('/').slice(0, 3).join('/'); // src/adapters/<tool>
-      for (const target of importsOf(file)) {
-        if (ZONES.ports(rel(target))) continue;
-        if (rel(target).startsWith(ownTool + '/')) continue;
-        violations.push(`${rel(file)} -> ${rel(target)}`);
-      }
-    }
-    expect(violations).toEqual([]);
+    expect(gate.c3()).toEqual([]);
   });
 
   test('C4: host imports nothing legacy (allowlist shrinks only)', () => {
-    const violations = [];
-    for (const file of walk(path.join(SRC, 'host'))) {
-      for (const target of importsOf(file)) {
-        if (isLegacy(target)) violations.push(`${rel(file)} -> ${rel(target)}`);
-      }
-    }
-    expect(violations).toEqual([]);
+    expect(gate.c4()).toEqual([]);
+  });
+
+  test('no non-literal require under src', () => {
+    expect(gate.dynamicRequires()).toEqual([]);
+  });
+
+  test('each rule detects a planted violation', () => {
+    const dir = fixture({
+      'src/domain/a.js': "require('../adapters/arangodb/x');\nrequire('express');\nrequire('node:fs');\n",
+      'src/adapters/arangodb/x.js': "require('../vllm/y');\n",
+      'src/adapters/vllm/y.js': '',
+      'src/ports/p.js': "require('../host/h');\nrequire('arangojs');\n",
+      'src/host/h.js': "require('../../services/query-service');\nrequire('../../index');\nrequire('../ports/p');\n"
+    });
+    const g = makeGate(dir);
+    expect(g.c1().length).toBeGreaterThan(0);
+    expect(g.r1().length).toBeGreaterThan(0);
+    expect(g.c2().length).toBeGreaterThan(0);
+    expect(g.c3().length).toBeGreaterThan(0);
+    // services/ is allowlisted, index (extensionless for index.js) must be too.
+    expect(g.c4().length).toBe(2);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test('legal imports are not flagged', () => {
+    const dir = fixture({
+      'src/domain/a.js': "require('../ports');\nrequire('./b');\n",
+      'src/domain/b.js': '',
+      'src/ports/index.js': '',
+      'src/adapters/arangodb/x.js': "require('../../ports');\nrequire('./helper');\nrequire('arangojs');\n",
+      'src/adapters/arangodb/helper.js': '',
+      'src/host/h.js': "require('../domain/a');\nrequire('./http');\n",
+      'src/host/http/server.js': ''
+    });
+    const g = makeGate(dir);
+    expect(g.c1()).toEqual([]);
+    expect(g.r1()).toEqual([]);
+    expect(g.c2()).toEqual([]);
+    expect(g.c3()).toEqual([]);
+    expect(g.c4()).toEqual([]);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test('a non-literal require is reported', () => {
+    const dir = fixture({
+      'src/host/h.js': "const p = './x';\nrequire(p);\nrequire(`./y`);\n"
+    });
+    const g = makeGate(dir);
+    expect(g.dynamicRequires()).toEqual(['src/host/h.js']);
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 });
-
-module.exports = { ZONES, LEGACY_ALLOWLIST, importsOf };

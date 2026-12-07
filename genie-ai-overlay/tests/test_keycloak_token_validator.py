@@ -470,7 +470,7 @@ async def test_random_kids_cannot_storm_the_idp():
     with (
         patch(
             "chatqna.keycloak_token_validator.jwt.get_unverified_header",
-            return_value={"kid": "forged", "alg": "RS256"},
+            side_effect=[{"kid": f"forged-{i}", "alg": "RS256"} for i in range(5)],
         ),
         patch("httpx.AsyncClient.get", new=fake_get),
     ):

@@ -43,22 +43,6 @@ function setClient(next) {
   pending = null;
 }
 
-/**
- * @param {Object} query
- * @returns {Promise<Object>} { logs, total, limit, offset }
- */
-async function query(q) {
-  const c = await getClient();
-  return c.query(q);
-}
-
-/**
- * @param {Object} query
- * @returns {Promise<number>}
- */
-async function count(q) {
-  const c = await getClient();
-  return c.count(q);
-}
-
-module.exports = { getClient, setClient, query, count };
+// The MELT client itself carries query()/count(); callers get the client
+// from getClient() rather than a second copy of its surface here.
+module.exports = { getClient, setClient };

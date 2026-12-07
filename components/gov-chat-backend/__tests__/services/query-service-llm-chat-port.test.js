@@ -4,16 +4,9 @@
 const mockChat = jest.fn();
 
 jest.mock('dotenv', () => ({ config: jest.fn() }));
-jest.mock(
-  '../../shared-lib',
-  () => ({
-    logger: { info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() },
-    dbService: { getConnection: jest.fn() },
-    // retrieval-config-client destructures these from the barrel at load time
-    parsePositiveInt: (v, d) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : d)
-  }),
-  { virtual: true }
-);
+// The shared mock re-exports the real parsePositiveInt (retrieval-config-client
+// destructures it from the barrel at load time).
+jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });
 jest.mock('arangojs', () => ({ aql: jest.fn() }));
 
 describe('QueryService llm-chat port', () => {

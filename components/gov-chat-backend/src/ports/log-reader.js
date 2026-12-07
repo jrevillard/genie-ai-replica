@@ -8,8 +8,7 @@
 // @property {number} offset
 //
 // @typedef {Object} LogReader
-// @property {(query: LogQuery) => Promise<{logs: Array, total: number, limit: number, offset: number}>} query
-// @property {(query: LogQuery) => Promise<number>} count
+// @property {() => Promise<{query: (q: LogQuery) => Promise<{logs: Array, total: number, limit: number, offset: number}>, count: (q: LogQuery) => Promise<number>}>} getClient
 //
 // Implemented by the victorialogs connector; injected by the host (the logs
 // service's setVictoriaLogsClient seam today).

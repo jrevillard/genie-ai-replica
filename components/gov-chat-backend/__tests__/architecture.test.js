@@ -90,7 +90,11 @@ function makeGate(root) {
     return legacy.some((a) => r === a || r.startsWith(a + '/'));
   }
 
+  // Every rule reads the same files; one cache per gate instance.
+  const scanCache = new Map();
+
   function scan(file) {
+    if (scanCache.has(file)) return scanCache.get(file);
     const code = stripComments(fs.readFileSync(file, 'utf8'));
     const re = /require\(\s*['"]([^'"]+)['"]\s*\)/g;
     const imports = [];
@@ -112,7 +116,9 @@ function makeGate(root) {
             : null; // null: a bare package spec
       imports.push({ spec, target });
     }
-    return { code, imports };
+    const result = { code, imports };
+    scanCache.set(file, result);
+    return result;
   }
 
   // C1: domain imports only domain and ports. Bare specs are R1's.
@@ -239,8 +245,9 @@ function fixture(files) {
 
 describe('architecture: import boundaries', () => {
   test('the gate actually inspects files', () => {
-    // A gate that matches nothing passes forever. The legacy tree always
-    // carries files, so an empty scan means the walker broke.
+    // A gate that matches nothing passes forever. The tree always carries
+    // files, so an empty scan means the walker broke.
+    expect(walk(path.join(ROOT, 'src')).length).toBeGreaterThan(0);
     expect(walk(ROOT).length).toBeGreaterThan(0);
   });
 

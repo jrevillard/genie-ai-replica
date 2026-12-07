@@ -7,6 +7,41 @@ const { NotFoundError } = require('../middleware/errors');
 const { normalizeRequestedLanguage } = require('./translation/language-request');
 const api = require('@opentelemetry/api');
 const { parsePositiveInt } = require('../shared-lib');
+
+// #2081 F5a — hard ceiling on the fan-out carrier (authorized_graph_names /
+// sticky_graph_names) handed to chatqna. Generous by default so a
+// crawl-scale deployment keeps working; an operator pins a smaller number
+// via OKF_CARRIER_MAX_GRAPHS. chatqna and the retriever clamp their own
+// copies (defense in depth) — this is the source-side bound.
+const CARRIER_MAX_GRAPHS_DEFAULT = 4096;
+const carrierLimit = (queryId) => {
+  const limit = parsePositiveInt(process.env.OKF_CARRIER_MAX_GRAPHS, CARRIER_MAX_GRAPHS_DEFAULT, { min: 1 });
+  if (limit !== CARRIER_MAX_GRAPHS_DEFAULT) {
+    logger.info('QueryService.carrier_limit_pinned', { queryId, limit });
+  }
+  return limit;
+};
+const capCarrierGraphs = (graphs, limit) => (Array.isArray(graphs) ? graphs.slice(0, limit) : graphs);
+// ONE emission per query when a cap bit: the original/final counts say how
+// much was dropped, so an operator can size OKF_CARRIER_MAX_GRAPHS from the
+// logs instead of guessing.
+const emitCarrierClampWarn = (context, { queryId, correlationId, composedOriginal, stickyOriginal }) => {
+  const authorizedFinal = Array.isArray(context.authorized_graph_names) ? context.authorized_graph_names.length : 0;
+  const stickyFinal = Array.isArray(context.sticky_graph_names) ? context.sticky_graph_names.length : 0;
+  // A sticky set that was never attached contributes 0/0 — nothing dropped.
+  const stickyAttachedOriginal = context.sticky_graph_names ? stickyOriginal : 0;
+  if (authorizedFinal < composedOriginal || stickyFinal < stickyAttachedOriginal) {
+    logger.warn('QueryService.carrier_clamped', {
+      queryId,
+      correlationId,
+      limit: carrierLimit(queryId),
+      authorized_original: composedOriginal,
+      authorized_final: authorizedFinal,
+      sticky_original: stickyAttachedOriginal,
+      sticky_final: stickyFinal
+    });
+  }
+};
 const retrievalConfigClient = require('./retrieval-config-client');
 
 // Pick the user-visible question to store in queries.text for the Query Inspector.
@@ -641,7 +676,7 @@ class QueryService {
     // Fail-closed: any resolver problem (except a 401, which propagates — the
     // request itself is invalid) degrades to the legacy carrier, i.e. the
     // payload stays byte-identical to pre-1.1.
-    await this._attachFanoutCarrier(opeaPayload, authHeaders, queryId, queryData.sessionId);
+    await this._attachFanoutCarrier(opeaPayload, authHeaders, queryId, queryData.sessionId, queryData.userId);
 
     return { queryId, opeaUrl, opeaPayload, authHeaders, queryData };
   }
@@ -672,7 +707,7 @@ class QueryService {
    * @param {string} queryId - For log correlation.
    * @returns {Promise<Object>} The same payload (mutated in place).
    */
-  async _attachFanoutCarrier(opeaPayload, authHeaders, queryId, sessionId = null) {
+  async _attachFanoutCarrier(opeaPayload, authHeaders, queryId, sessionId = null, userId = null) {
     const context = opeaPayload && opeaPayload.context;
     // single-message mode has no context object — nothing to carry.
     if (!context) {
@@ -736,7 +771,7 @@ class QueryService {
       let stickyGraphs = [];
       const stickyPromise =
         engaged && sessionId
-          ? this._loadStickyGraphs(sessionId, queryId).catch((stickyErr) => {
+          ? this._loadStickyGraphs(sessionId, userId, queryId).catch((stickyErr) => {
               // Sticky is an optimization — a lookup problem must never break the query.
               logger.warn('QueryService.sticky_load_failed', { queryId, correlationId, error: stickyErr?.message });
               return [];
@@ -765,12 +800,28 @@ class QueryService {
 
       if (mode === 'hybrid') {
         context.mode = mode;
-        context.authorized_graph_names = engaged ? [...new Set([legacyGraph, ...authorizedGraphs])] : [];
+        // #2081 F5a — the carrier is capped (env OKF_CARRIER_MAX_GRAPHS,
+        // default 4096): a crawl-scale deployment can be authorized for
+        // thousands of graphs and the payload handed to chatqna — and echoed
+        // back by the retriever's debug response — must stay bounded.
+        // Head-clamp keeps the legacy graph (it rides FIRST in hybrid).
+        const composed = engaged ? [...new Set([legacyGraph, ...authorizedGraphs])] : [];
+        context.authorized_graph_names = capCarrierGraphs(composed, carrierLimit(queryId));
         const stickyClean = stickyGraphs.filter((g) => authorizedGraphs.includes(g) && g !== legacyGraph);
         if (engaged && stickyClean.length) {
-          context.sticky_graph_names = stickyClean;
-          logger.info('QueryService.sticky_carrier_attached', { queryId, correlationId, sticky: stickyClean });
+          context.sticky_graph_names = capCarrierGraphs(stickyClean, carrierLimit(queryId));
+          logger.info('QueryService.sticky_carrier_attached', {
+            queryId,
+            correlationId,
+            sticky: context.sticky_graph_names
+          });
         }
+        emitCarrierClampWarn(context, {
+          queryId,
+          correlationId,
+          composedOriginal: composed.length,
+          stickyOriginal: stickyClean.length
+        });
         // A REAL hybrid zero-serving response needs no warning (normal
         // free-form-only operation, per the okf-server's own engagement
         // comment); a degraded hybrid posture is covered by the single
@@ -780,13 +831,28 @@ class QueryService {
         // NEVER queried, regardless of engaged (resolved Open Question,
         // 2026-10-06). The exclude_legacy signal enforces it retriever-side.
         context.mode = mode;
-        context.authorized_graph_names = engaged ? [...new Set(authorizedGraphs)] : [];
+        const composed = engaged ? [...new Set(authorizedGraphs)] : [];
+        context.authorized_graph_names = capCarrierGraphs(composed, carrierLimit(queryId));
         context.exclude_legacy = true;
-        const stickyClean = stickyGraphs.filter((g) => authorizedGraphs.includes(g));
+        // #2081 F6 — sticky-filter symmetry with hybrid: the legacy graph is
+        // dropped here too. The retriever searches sticky graphs
+        // UNCONDITIONALLY, so a sticky set carrying the legacy name would
+        // defeat this branch's own exclude_legacy=true.
+        const stickyClean = stickyGraphs.filter((g) => authorizedGraphs.includes(g) && g !== legacyGraph);
         if (engaged && stickyClean.length) {
-          context.sticky_graph_names = stickyClean;
-          logger.info('QueryService.sticky_carrier_attached', { queryId, correlationId, sticky: stickyClean });
+          context.sticky_graph_names = capCarrierGraphs(stickyClean, carrierLimit(queryId));
+          logger.info('QueryService.sticky_carrier_attached', {
+            queryId,
+            correlationId,
+            sticky: context.sticky_graph_names
+          });
         }
+        emitCarrierClampWarn(context, {
+          queryId,
+          correlationId,
+          composedOriginal: composed.length,
+          stickyOriginal: stickyClean.length
+        });
         if (!engaged && !postureUnknown) {
           // Structured telemetry for the admin dashboard (NOT surfaced to the
           // user chat): a REAL okf_only zero-serving response (the upstream
@@ -831,7 +897,7 @@ class QueryService {
    * @param {string} queryId - Correlation for logs
    * @returns {Promise<string[]>} Sticky graph names (possibly empty)
    */
-  async _loadStickyGraphs(sessionId, queryId) {
+  async _loadStickyGraphs(sessionId, userId, queryId) {
     // The most recent query that has PERSISTED a routed set — an EMPTY set
     // counts. Sticky sets must reset when routing moves on: loading "most
     // recent NON-empty" glued a session to a graph that had stopped serving
@@ -840,11 +906,11 @@ class QueryService {
     // still authorized — review 2026-10-29).
     const cursor = await this.db.query(
       `FOR q IN queries
-         FILTER q.sessionId == @sessionId AND q.okfRoutedGraphs != null
+         FILTER q.sessionId == @sessionId AND q.userId == @userId AND q.okfRoutedGraphs != null
          SORT q.timestamp DESC
          LIMIT 1
          RETURN q.okfRoutedGraphs`,
-      { sessionId }
+      { sessionId, userId: userId || null }
     );
     const rows = await cursor.all();
     const sticky = Array.isArray(rows[0]) ? rows[0] : [];

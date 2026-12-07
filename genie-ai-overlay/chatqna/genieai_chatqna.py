@@ -84,6 +84,36 @@ from keycloak_token_validator import JwksUnavailableError, validate_token
 from langdetect import detect
 
 logger = CustomLogger("GENIE.AI_CHATQNA")
+
+
+# #2081 — the carrier cap (env OKF_CARRIER_MAX_GRAPHS, default 4096; the BFF
+# clamps first, this module clamps its own copy — defense in depth). Generous
+# by default so a crawl-scale deployment keeps working until an operator pins
+# a number.
+CARRIER_MAX_GRAPHS_DEFAULT = 4096
+
+
+def _carrier_max_graphs() -> int:
+    raw = os.getenv("OKF_CARRIER_MAX_GRAPHS")
+    if not raw:
+        return CARRIER_MAX_GRAPHS_DEFAULT
+    try:
+        value = int(raw)
+    except ValueError:
+        return CARRIER_MAX_GRAPHS_DEFAULT
+    return value if value >= 1 else CARRIER_MAX_GRAPHS_DEFAULT
+
+
+def _clamp_carrier(graphs, limit):
+    if len(graphs) > limit:
+        logger.warning(
+            f"Carrier clamped to {limit} graphs (was {len(graphs)}) — "
+            "raise OKF_CARRIER_MAX_GRAPHS if the deployment is larger by design"
+        )
+        return graphs[:limit]
+    return graphs
+
+
 setup_trace_logging("GENIE.AI_CHATQNA")
 setup_json_logging("GENIE.AI_CHATQNA")
 install_uvicorn_access_logging()
@@ -2642,6 +2672,11 @@ def align_inputs(self, inputs, cur_node, runtime_graph, llm_parameters_dict, **k
         # first query of a conversation / feature absent → segment omitted and
         # the mocked pre-1.3 encode never sees the kwarg.
         _sticky_graph_names = (_ctx.get("sticky_graph_names") or []) or (_gp(kwargs, "sticky_graph_names", []) or [])
+        # #2081 F5b — clamp both carrier lists (env OKF_CARRIER_MAX_GRAPHS,
+        # default 4096): an oversized carrier must not reach the wire.
+        _carrier_limit = _carrier_max_graphs()
+        _graph_names = _clamp_carrier(_graph_names, _carrier_limit)
+        _sticky_graph_names = _clamp_carrier(_sticky_graph_names, _carrier_limit)
         if _exclude_legacy:
             logger.info("Carrier carries the okf_only signal (::no_legacy:) — the legacy free-form corpus is excluded")
         if _sticky_graph_names:

@@ -427,3 +427,78 @@ class TestAuthorizedGraphNamesKwargPlumbing:
         kwargs = {"authorized_graph_names": ["GRAPH", "OKF_retired-repo_v5"]}
         out = _gp(kwargs, "authorized_graph_names", [])
         assert "OKF_retired-repo_v5" in out
+
+
+# ─── #2081 F5b — the chat-side carrier cap (defense in depth) ─────────────────
+
+
+class TestCarrierClamp:
+    """#2081 F5b: the BFF clamps the carrier first; chatqna clamps its own
+    copy (env OKF_CARRIER_MAX_GRAPHS, default 4096) so an oversized carrier
+    can never reach the wire — the encoded search_start, the retriever
+    kwargs and every downstream echo stay bounded. One warning per query
+    when the cap bites."""
+
+    def _align(self, retrieval_context):
+        self_mock = MagicMock()
+        self_mock.services = {"retriever_node": create_mock_service_node(FakeServiceType.RETRIEVER)}
+        inputs = {"text": "query", "search_start": "chunk"}
+        captured = {}
+
+        def fake_encode(base_mode, labels=None, graphs=None, no_legacy=False, sticky=None):
+            captured["graphs"] = graphs
+            captured["sticky"] = sticky
+            return "chunk::clamped"
+
+        with (
+            patch("chatqna.genieai_chatqna.ServiceType", FakeServiceType),
+            patch.dict("sys.modules", {"core.label_contract": MagicMock()}),
+            patch("chatqna.genieai_chatqna.logger") as mock_logger,
+        ):
+            import sys
+
+            sys.modules["core.label_contract"].encode.side_effect = fake_encode
+            sys.modules["core.label_contract"].encode_filter_labels.side_effect = lambda base, labels: fake_encode(
+                base, labels=labels, graphs=None
+            )
+            _ = align_inputs(
+                self_mock,
+                inputs,
+                "retriever_node",
+                MagicMock(),
+                {},
+                genie_params={"retrieval_context": retrieval_context},
+            )
+        return captured, mock_logger
+
+    def test_oversized_carrier_head_clamped_to_default_4096(self, monkeypatch):
+        monkeypatch.delenv("OKF_CARRIER_MAX_GRAPHS", raising=False)
+        graphs = ["GRAPH"] + [f"OKF_bulk_{i}_v1" for i in range(4200)]
+        captured, mock_logger = self._align({"authorized_graph_names": graphs})
+        assert len(captured["graphs"]) == 4096
+        # Head-clamp keeps the legacy graph (it rides FIRST).
+        assert captured["graphs"][0] == "GRAPH"
+        assert mock_logger.warning.called
+
+    def test_env_pin_overrides_the_default(self, monkeypatch):
+        monkeypatch.setenv("OKF_CARRIER_MAX_GRAPHS", "2")
+        captured, mock_logger = self._align({"authorized_graph_names": ["GRAPH", "OKF_a_v1", "OKF_b_v1", "OKF_c_v1"]})
+        assert captured["graphs"] == ["GRAPH", "OKF_a_v1"]
+        assert mock_logger.warning.called
+
+    def test_oversized_sticky_clamped_with_the_same_cap(self, monkeypatch):
+        monkeypatch.setenv("OKF_CARRIER_MAX_GRAPHS", "3")
+        sticky = [f"OKF_s_{i}_v1" for i in range(6)]
+        captured, _ = self._align(
+            {
+                "authorized_graph_names": ["GRAPH", "OKF_a_v1", "OKF_b_v1"],
+                "sticky_graph_names": sticky,
+            }
+        )
+        assert len(captured["sticky"]) == 3
+
+    def test_carrier_within_cap_untouched_and_warning_free(self, monkeypatch):
+        monkeypatch.delenv("OKF_CARRIER_MAX_GRAPHS", raising=False)
+        captured, mock_logger = self._align({"authorized_graph_names": ["GRAPH", "OKF_a_v1"]})
+        assert captured["graphs"] == ["GRAPH", "OKF_a_v1"]
+        assert not mock_logger.warning.called

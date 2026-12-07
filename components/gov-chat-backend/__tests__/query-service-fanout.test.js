@@ -555,7 +555,8 @@ describe('QueryService sticky routing (Story 1.3 — conversation continuity)', 
     expect(opeaPayload.context.sticky_graph_names).toEqual(['OKF_agro_v1']);
     expect(opeaPayload.context.authorized_graph_names).toEqual(['GRAPH', 'OKF_agro_v1', 'OKF_health_v2']);
     expect(mockDb.query).toHaveBeenCalledWith(expect.stringContaining('okfRoutedGraphs'), {
-      sessionId: 'session-1'
+      sessionId: 'session-1',
+      userId: 'user-1'
     });
   });
 
@@ -622,5 +623,171 @@ describe('QueryService sticky routing (Story 1.3 — conversation continuity)', 
       'QueryService.sticky_load_failed',
       expect.objectContaining({ queryId: 'query-1' })
     );
+  });
+});
+
+describe('QueryService carrier hardening (#2081 F3/F5/F6)', () => {
+  function hardDb(rows) {
+    const mockDb = {
+      collection: jest.fn().mockReturnValue({
+        save: jest.fn().mockResolvedValue({ _key: 'query-1' }),
+        update: jest.fn().mockResolvedValue({ _key: 'query-1' })
+      }),
+      query: jest.fn().mockResolvedValue({ all: jest.fn().mockResolvedValue(rows) })
+    };
+    queryService.db = mockDb;
+    queryService.queries = mockDb.collection();
+    queryService.serviceCategories = mockDb.collection();
+    queryService.services = mockDb.collection();
+    return mockDb;
+  }
+
+  afterEach(() => {
+    delete process.env.OKF_CARRIER_MAX_GRAPHS;
+  });
+
+  // F3 — sticky scoping. A sessionId is client-supplied, so two different
+  // users' conversations can carry the SAME session id; the sticky lookup
+  // must bind the userId too, so a set persisted by another user never
+  // routes this caller's query.
+  it('F3 STICKY_USER_SCOPED: the sticky lookup filters by BOTH sessionId and userId', async () => {
+    process.env.ARANGO_GRAPH_NAME = 'GRAPH';
+    const mockDb = hardDb([['OKF_agro_v1']]);
+    retrievalConfigClient.getRetrievalConfig.mockResolvedValue(
+      okfConfig({ config: { mode: 'hybrid' }, engaged: true, serving_graph_count: 2 })
+    );
+    retrievalConfigClient.getAuthorizedGraphs.mockResolvedValue({ graph_names: ['OKF_agro_v1'] });
+
+    const { opeaPayload } = await queryService.initStreamQuery(makeQueryData(), BEARER);
+
+    expect(opeaPayload.context.sticky_graph_names).toEqual(['OKF_agro_v1']);
+    expect(mockDb.query).toHaveBeenCalledWith(expect.stringContaining('q.userId == @userId'), {
+      sessionId: 'session-1',
+      userId: 'user-1'
+    });
+  });
+
+  it('F3 STICKY_USER_ABSENT: an undefined userId binds null (Arango refuses undefined bind values)', async () => {
+    // userId is REQUIRED upstream (initStreamQuery validates it), so the
+    // undefined-bind guard on the lookup itself is only reachable directly —
+    // this pins the guard that keeps the AQL from ever binding undefined.
+    const mockDb = hardDb([[]]);
+    queryService.db = mockDb;
+
+    await queryService._loadStickyGraphs('session-1', undefined, 'query-1');
+
+    expect(mockDb.query).toHaveBeenCalledWith(expect.any(String), {
+      sessionId: 'session-1',
+      userId: null
+    });
+  });
+
+  // F5a — the carrier-length cap (BFF side). Crawl-scale deployments can be
+  // authorized for thousands of graphs; the payload handed to chatqna (and
+  // echoed by the retriever's debug response) grows unbounded. The cap is
+  // env-tunable with a generous default (4096) so a crawl-scale venue keeps
+  // working until an operator pins a number.
+  it('F5 CARRIER_CAP: an oversized authorized carrier is head-clamped to 4096 with ONE warn', async () => {
+    process.env.ARANGO_GRAPH_NAME = 'GRAPH';
+    hardDb([[]]);
+    retrievalConfigClient.getRetrievalConfig.mockResolvedValue(
+      okfConfig({ config: { mode: 'hybrid' }, engaged: true, serving_graph_count: 4200 })
+    );
+    const oversized = Array.from({ length: 4200 }, (_, i) => 'OKF_bulk_' + i + '_v1');
+    retrievalConfigClient.getAuthorizedGraphs.mockResolvedValue({ graph_names: oversized });
+
+    const { opeaPayload } = await queryService.initStreamQuery(makeQueryData(), BEARER);
+
+    expect(opeaPayload.context.authorized_graph_names).toHaveLength(4096);
+    // Head-clamp: the legacy graph rides FIRST in hybrid, so the cap keeps it.
+    expect(opeaPayload.context.authorized_graph_names[0]).toBe('GRAPH');
+    expect(logger.warn).toHaveBeenCalledWith(
+      'QueryService.carrier_clamped',
+      expect.objectContaining({
+        queryId: 'query-1',
+        limit: 4096,
+        authorized_original: 4201,
+        authorized_final: 4096
+      })
+    );
+    expect(fanoutWarnings()).toHaveLength(0);
+  });
+
+  it('F5 CARRIER_CAP_ENV: OKF_CARRIER_MAX_GRAPHS is env-tunable', async () => {
+    process.env.OKF_CARRIER_MAX_GRAPHS = '3';
+    process.env.ARANGO_GRAPH_NAME = 'GRAPH';
+    hardDb([[]]);
+    retrievalConfigClient.getRetrievalConfig.mockResolvedValue(
+      okfConfig({ config: { mode: 'hybrid' }, engaged: true, serving_graph_count: 3 })
+    );
+    retrievalConfigClient.getAuthorizedGraphs.mockResolvedValue({
+      graph_names: ['OKF_a_v1', 'OKF_b_v1', 'OKF_c_v1']
+    });
+
+    const { opeaPayload } = await queryService.initStreamQuery(makeQueryData(), BEARER);
+
+    expect(opeaPayload.context.authorized_graph_names).toEqual(['GRAPH', 'OKF_a_v1', 'OKF_b_v1']);
+    expect(logger.warn).toHaveBeenCalledWith(
+      'QueryService.carrier_clamped',
+      expect.objectContaining({ limit: 3, authorized_original: 4, authorized_final: 3 })
+    );
+  });
+
+  it('F5 CARRIER_CAP_OKF_ONLY: okf_only clamps the carrier AND the sticky set to the same cap', async () => {
+    process.env.OKF_CARRIER_MAX_GRAPHS = '2';
+    hardDb([['OKF_a_v1', 'OKF_b_v1', 'OKF_c_v1', 'OKF_d_v1']]);
+    retrievalConfigClient.getRetrievalConfig.mockResolvedValue(
+      okfConfig({ config: { mode: 'okf_only' }, engaged: true, serving_graph_count: 4 })
+    );
+    retrievalConfigClient.getAuthorizedGraphs.mockResolvedValue({
+      graph_names: ['OKF_a_v1', 'OKF_b_v1', 'OKF_c_v1', 'OKF_d_v1']
+    });
+
+    const { opeaPayload } = await queryService.initStreamQuery(makeQueryData(), BEARER);
+
+    expect(opeaPayload.context.authorized_graph_names).toHaveLength(2);
+    expect(opeaPayload.context.sticky_graph_names).toHaveLength(2);
+    expect(logger.warn).toHaveBeenCalledWith(
+      'QueryService.carrier_clamped',
+      expect.objectContaining({
+        limit: 2,
+        authorized_original: 4,
+        authorized_final: 2,
+        sticky_original: 4,
+        sticky_final: 2
+      })
+    );
+  });
+
+  it('F5 CARRIER_CAP_UNREACHED: a carrier within the cap never warns', async () => {
+    process.env.ARANGO_GRAPH_NAME = 'GRAPH';
+    hardDb([[]]);
+    retrievalConfigClient.getRetrievalConfig.mockResolvedValue(
+      okfConfig({ config: { mode: 'hybrid' }, engaged: true, serving_graph_count: 2 })
+    );
+    retrievalConfigClient.getAuthorizedGraphs.mockResolvedValue({ graph_names: ['OKF_a_v1'] });
+
+    const { opeaPayload } = await queryService.initStreamQuery(makeQueryData(), BEARER);
+
+    expect(opeaPayload.context.authorized_graph_names).toEqual(['GRAPH', 'OKF_a_v1']);
+    expect(logger.warn).not.toHaveBeenCalledWith('QueryService.carrier_clamped', expect.anything());
+  });
+
+  // F6 — sticky-filter symmetry. In hybrid the sticky filter drops the
+  // legacy graph; okf_only forgot the same conjunct. A resolver that hands
+  // back the legacy name (misconfiguration) would make okf_only STICK the
+  // very graph its exclude_legacy=true forbids — and the retriever searches
+  // sticky graphs unconditionally, so the stick would defeat the exclusion.
+  it('F6 STICKY_LEGACY_OKF_ONLY: the legacy graph never sticks in okf_only either (hybrid symmetry)', async () => {
+    hardDb([['GRAPH', 'OKF_a_v1']]);
+    retrievalConfigClient.getRetrievalConfig.mockResolvedValue(
+      okfConfig({ config: { mode: 'okf_only' }, engaged: true, serving_graph_count: 2 })
+    );
+    retrievalConfigClient.getAuthorizedGraphs.mockResolvedValue({ graph_names: ['GRAPH', 'OKF_a_v1'] });
+
+    const { opeaPayload } = await queryService.initStreamQuery(makeQueryData(), BEARER);
+
+    expect(opeaPayload.context.exclude_legacy).toBe(true);
+    expect(opeaPayload.context.sticky_graph_names).toEqual(['OKF_a_v1']);
   });
 });

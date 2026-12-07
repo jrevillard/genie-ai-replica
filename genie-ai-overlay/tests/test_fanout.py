@@ -1454,3 +1454,92 @@ class TestExtractDimensionProbe:
         collection, mock_vector = await self._run_extract(None)
         collection.random.assert_called_once()
         assert mock_vector.call_args.kwargs["embedding_dimension"] == 768
+
+
+# ─── #2081 F5c — the retriever-side carrier cap + the inventory-echo closure ───
+
+
+class TestCarrierClamp:
+    """#2081 F5c: the retriever clamps the carrier it fans out over (env
+    OKF_CARRIER_MAX_GRAPHS, default 4096) and the sticky set it echoes into
+    the span — an oversized carrier must not multiply into oversized legs,
+    spans, or debug echoes."""
+
+    async def test_fanout_clamps_oversized_carrier_legs(self, monkeypatch):
+        monkeypatch.setenv("OKF_CARRIER_MAX_GRAPHS", "3")
+        import retriever.genieai_retriever_arangodb as mod
+
+        seen = []
+
+        async def fake_leg(self_, graph_name, input_dict, input, query=None):
+            seen.append(graph_name)
+            return [{"doc": "h"}]
+
+        stub = type("StubRetriever", (), {"_invoke_leg": fake_leg})()
+        input = MagicMock()
+        input.embedding = None
+        input.k = 10
+        carrier = ["GRAPH", "OKF_A_v1", "OKF_B_v1", "OKF_C_v1", "OKF_D_v1"]
+        input_dict = {"text": "q"}
+        with (
+            patch("tracing.get_tracer") as mock_tracer,
+            patch.object(mod, "_invoke_leg", fake_leg),
+        ):
+            mock_tracer.return_value.start_span.return_value = MagicMock()
+            await mod.invoke_fanout(stub, input, input_dict, carrier)
+        assert seen == ["GRAPH", "OKF_A_v1", "OKF_B_v1"]
+
+    async def test_sticky_span_echo_is_clamped(self, monkeypatch):
+        monkeypatch.setenv("OKF_CARRIER_MAX_GRAPHS", "2")
+        import retriever.genieai_retriever_arangodb as mod
+
+        async def fake_leg(self_, graph_name, input_dict, input, query=None):
+            return [{"doc": "h"}]
+
+        stub = type("StubRetriever", (), {"_invoke_leg": fake_leg})()
+        input = MagicMock()
+        input.embedding = None
+        input.k = 10
+        input_dict = {
+            "search_start": "chunk::graphs:GRAPH,OKF_A_v1::sticky:OKF_A_v1,OKF_B_v1,OKF_C_v1,OKF_D_v1,OKF_E_v1",
+            "text": "q",
+        }
+        with (
+            patch("tracing.get_tracer") as mock_tracer,
+            patch.object(mod, "_invoke_leg", fake_leg),
+        ):
+            span = MagicMock()
+            mock_tracer.return_value.start_span.return_value = span
+            await mod.invoke_fanout(stub, input, input_dict, ["GRAPH", "OKF_A_v1"])
+        attrs = {c.args[0]: c.args[1] for c in span.set_attribute.call_args_list if c.args}
+        assert attrs.get("rag.route.sticky") == "OKF_A_v1,OKF_B_v1"
+
+    async def test_has_graph_miss_logs_count_not_inventory(self):
+        """The has_graph-miss error names the COUNT of server graphs, never
+        the inventory: the full graph list is a deployment fingerprint an
+        error log must not carry (and enumerating it on every miss is wasted
+        work on a large server)."""
+        import retriever.genieai_retriever_arangodb as mod
+
+        inst = mod.GenieaiArangoRetriever.__new__(mod.GenieaiArangoRetriever)
+        db = MagicMock()
+        db.has_graph.return_value = False
+        db.graphs.return_value = [{"name": f"OKF_secret_{i}_v1"} for i in range(7)]
+        inst.db = db
+        input = MagicMock()
+        input.embedding = [0.1] * 8
+        input_dict = {"search_start": "chunk"}
+        with patch.object(mod, "logger") as mock_logger:
+            out = await inst._extract_for_graph(
+                graph_name="OKF_MISSING_v1",
+                input_dict=input_dict,
+                input=input,
+                query="q",
+                start_time=0.0,
+                span=MagicMock(),
+            )
+        assert out == []
+        error_text = " ".join(str(c.args) for c in mock_logger.error.call_args_list)
+        assert "does not exist" in error_text
+        assert "OKF_secret_0_v1" not in error_text
+        assert "7" in error_text

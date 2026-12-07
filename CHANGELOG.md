@@ -79,6 +79,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The OKF fan-out carrier is hardened at three layers** (#2081). The sticky
+  conversation-continuity set is scoped to the session AND the user (a session id is
+  client-supplied; a set persisted by another user can no longer route this caller's
+  query). The carrier handed to chatqna is capped at `OKF_CARRIER_MAX_GRAPHS` graphs —
+  default 4096, env-tunable, one structured warning per query when the cap bites —
+  enforced at the BFF, chatqna and the retriever (the retriever also stops echoing the
+  full sticky set into its span and names the COUNT of server-side graphs on a
+  missing-graph error instead of the full inventory). And in `okf_only` mode the legacy
+  graph can no longer ride the sticky set: the retriever searches sticky graphs
+  unconditionally, so a sticky legacy name would defeat the mode's own
+  `exclude_legacy` signal.
+- **okf-server's OpenTelemetry stack is aligned with its siblings** (#2082):
+  `sdk-node` ^0.222.0, `auto-instrumentations-node` ^0.80.0,
+  `exporter-trace-otlp-http` ^0.222.0, `propagator-jaeger` ^2.11.0 (pinned directly —
+  the nested 2.7.1 copy is gone), core/sdk-metrics/resources ^2.11.0,
+  semantic-conventions ^1.43.0. Dependency-only: no source change; the nested
+  `sdk-node` copy no longer survives dedupe.
 - **A read-level wildcard scope no longer confers privilege** (#2124). `okf:*:*:read` still grants
   unrestricted reading of every unrestricted repository, but it no longer behaves as the admin
   wildcard: restricted repositories refuse it, draft repositories' content is not served to it, the

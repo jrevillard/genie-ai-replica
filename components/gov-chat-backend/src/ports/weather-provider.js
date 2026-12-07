@@ -5,5 +5,6 @@
 //   Resolves the upstream payload (current + daily fields for the point).
 //   Rejects on any upstream failure; the caller classifies the outage.
 //
-// Implemented by the open-meteo connector; injected by the host.
+// Implemented by the open-meteo connector; injected by its caller (today the
+// weather service's constructor, later the host composition root).
 module.exports = {};

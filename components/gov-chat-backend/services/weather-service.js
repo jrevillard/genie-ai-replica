@@ -15,6 +15,9 @@ class WeatherService {
     this.dbService = dbService;
     // The weather-provider port's connector (src/adapters/open-meteo).
     this.weatherProvider = require('../src/adapters/open-meteo/weather-provider');
+    if (typeof this.weatherProvider?.fetchForecast !== 'function') {
+      throw new TypeError('weatherProvider does not implement the weather-provider port (fetchForecast)');
+    }
     this.db = null;
     this.weatherRequests = null;
     this.initialized = false;

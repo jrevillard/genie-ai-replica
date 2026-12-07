@@ -31,4 +31,9 @@ describe('adapters/open-meteo weather-provider', () => {
     mockGet.mockRejectedValue(new Error('ETIMEDOUT'));
     await expect(Provider.fetchForecast(1, 2)).rejects.toThrow('ETIMEDOUT');
   });
+
+  it('returns undefined when the response carries no body', async () => {
+    mockGet.mockResolvedValue({ status: 204 });
+    await expect(Provider.fetchForecast(1, 2)).resolves.toBeUndefined();
+  });
 });

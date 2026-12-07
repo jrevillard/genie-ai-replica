@@ -149,7 +149,7 @@ Naming: an adapter is written `<tool>/<port>` (e.g. `opea/llm-chat`); the
 tool directory is the physical unit (`adapters/opea/` holds the chatqna and
 retriever connectors). The tool directories are `arangodb`, `keycloak`,
 `opea`, `okf`, `vllm`, `victorialogs`, `docrepo`, `redis`, `clamav`, `smtp`
-and `cpu-translation`.
+, `cpu-translation` and `open-meteo`.
 
 What the rule does not say: split every tool into micro-ports. Keycloak is
 one "identity provider" concept to the domain; inventing three micro-ports

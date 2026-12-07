@@ -1,8 +1,6 @@
 require('dotenv').config();
 const { aql } = require('arangojs');
 const { logger, dbService } = require('../shared-lib');
-const { Worker } = require('worker_threads');
-const path = require('path');
 const { NotFoundError } = require('../middleware/errors');
 const { normalizeRequestedLanguage } = require('./translation/language-request');
 const api = require('@opentelemetry/api');
@@ -84,6 +82,7 @@ function pickLanguage(context) {
 class QueryService {
   constructor() {
     this.dbService = dbService; // Store the service reference instead of the promise
+    this.llmChat = require('../src/adapters/opea/llm-chat'); // the llm-chat port's connector, injectable
     this.db = null;
     this.queries = null;
     this.serviceCategories = null;
@@ -297,30 +296,9 @@ class QueryService {
    * @returns {Promise<Object>} The worker result
    */
   runOPEAWorker(url, payload, headers = null) {
-    return new Promise((resolve, reject) => {
-      const workerPath = path.join(__dirname, './opea-worker.js');
-      const worker = new Worker(workerPath);
-
-      worker.on('message', (msg) => {
-        if (msg.status === 'success') {
-          resolve(msg.data);
-        } else {
-          reject(new Error(msg.error ? msg.error.message : 'Worker execution failed'));
-        }
-        worker.terminate();
-      });
-
-      worker.on('error', (err) => {
-        reject(err);
-        worker.terminate();
-      });
-
-      worker.on('exit', (code) => {
-        if (code !== 0) reject(new Error(`Worker stopped with exit code ${code}`));
-      });
-
-      worker.postMessage({ url, payload, headers });
-    });
+    // The llm-chat port's connector (worker thread mechanics live in
+    // src/adapters/opea/llm-chat.js, injected in the constructor).
+    return this.llmChat.chat({ url, payload, headers });
   }
 
   /**

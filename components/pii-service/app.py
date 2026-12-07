@@ -36,6 +36,7 @@ import threading
 
 from fastapi import FastAPI, HTTPException
 from presidio_analyzer import AnalyzerEngine, Pattern, PatternRecognizer
+from presidio_analyzer.context_aware_enhancers import LemmaContextAwareEnhancer
 from presidio_analyzer.nlp_engine import NlpEngineProvider
 from presidio_anonymizer import AnonymizerEngine
 from presidio_anonymizer.entities import OperatorConfig
@@ -148,13 +149,13 @@ _DEFAULT_HANDLE_PATTERNS: dict[str, list[dict]] = {
             "name": "handle-at",
             "regex": r"@[A-Za-z0-9_]{3,}",
             "score": 0.3,
-            "context": ["user", "handle", "member", "account", "profile", "login"],
+            "context": ["user", "username", "handle", "member", "account", "profile", "login"],
         },
         {
             "name": "handle-colon",
             "regex": r"\b(?:user|username|login|handle)\s*[:=]\s*[A-Za-z0-9_.@-]{3,}",
             "score": 0.3,
-            "context": ["user", "handle", "account", "login", "member"],
+            "context": ["user", "username", "handle", "account", "login", "member"],
         },
     ],
 }
@@ -323,7 +324,11 @@ def resolve_default_entities() -> list[str]:
     """The entity list a scan runs when the request names none. ONE copy of
     the resolution rule — the corpus harness goes through the endpoint
     precisely so it cannot fork this rule (see corpus/run_corpus.py)."""
-    return DEFAULT_ENTITIES + list(NATIONAL_ID_PATTERNS) + list(HANDLE_PATTERNS) + list(EXTRA_ENTITIES)
+    # Deduped, order-preserving: an operator may name an entity the defaults
+    # already carry; presidio treats a duplicated name as inert, but the
+    # resolved list should still say each entity once.
+    resolved = DEFAULT_ENTITIES + list(NATIONAL_ID_PATTERNS) + list(HANDLE_PATTERNS) + list(EXTRA_ENTITIES)
+    return list(dict.fromkeys(resolved))
 
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
@@ -342,7 +347,19 @@ def create_analyzer() -> AnalyzerEngine:
             "models": [{"lang_code": "en", "model_name": SPACY_MODEL}],
         }
     )
-    analyzer = AnalyzerEngine(nlp_engine=provider.create_engine(), supported_languages=["en"])
+    # Context matching must be WHOLE-WORD: the default "substring" mode
+    # matches a context word inside ANY surrounding lemma — "national" sits
+    # inside "international" (one of the most common adjectives in this
+    # corpus), "member" inside "remember" — and the +0.35 boost would fire
+    # the placeholders on bare numbers near such words, resurrecting exactly
+    # the crawl-job-id false-positive class the context gate exists to kill
+    # (code review of !1308). With whole_word, "national ID number: 12345678"
+    # still boosts (lemma equality) while "international ..." does not.
+    analyzer = AnalyzerEngine(
+        nlp_engine=provider.create_engine(),
+        supported_languages=["en"],
+        context_aware_enhancer=LemmaContextAwareEnhancer(context_matching_mode="whole_word"),
+    )
     for registry in (NATIONAL_ID_PATTERNS, HANDLE_PATTERNS):
         for entity, patterns in registry.items():
             warn_sub_threshold_patterns(entity, patterns)

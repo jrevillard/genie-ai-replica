@@ -81,7 +81,7 @@ never fire — a silent false-negative on the authoritative gate. The rules:
   (0.35) to fire at all.
 - A pattern **with** context words fires when its base score plus the context
   bonus (0.35) crosses the threshold — that is the shipped placeholder tier
-  (base 0.3 + bonus 0.65).
+  (base 0.3 + bonus 0.35 = 0.65).
 - At analyzer construction the sidecar alarms (CRITICAL in the container log)
   on any registry entry — shipped or operator-provided — whose effective
   score sits below the threshold. The alarm names the entity, the entry and

@@ -178,8 +178,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and traversed a RESTRICTED repository — re-opening the fence the direct wildcard bypass gate had
   closed, reachable by a steward PATCHing a read-level (or `*`) entry onto a restricted repo's
   `acl.required_scopes`. Wildcard holders now cross that path at admin level only; exact-repo
-  grants keep their documented level-blind reading. The document-repository fence copy carries the
-  same gate, so both fences answer identically.
+  grants keep their documented level-blind reading. The document-repository
+  fence copy carries the same gate, and the access-panel reads (a restricted
+  repository's posture and holder lists) go through the same
+  `callerMayTraverseRepo` verdict as the serving reads, so every fence
+  answers identically.
 
 ## [3.1.2] - 2026-11-26
 

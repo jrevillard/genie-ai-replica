@@ -223,6 +223,25 @@ class TestRealEngineContextGating:
         res = self._scan("username: @jdoe99 reported the outage.")
         assert "ONLINE_HANDLE" in res["counts_by_type"]
 
+    def test_international_adjective_does_not_boost_the_placeholder(self):
+        """'national' is a SUBSTRING of 'international' — with the default
+        substring context matching the adjective boosted the placeholder and
+        a bare number near 'international' fired again (the crawl-job-id FP
+        class, resurrected through the context channel). Whole-word matching
+        closes the channel without losing the real form."""
+        res = self._scan(
+            "The international survey collected 99113095 responses this year."
+        )
+        assert "LS_NATIONAL_ID" not in res["counts_by_type"]
+        res = self._scan("National identity register entry 12345678 updated.")
+        assert "LS_NATIONAL_ID" in res["counts_by_type"]
+
+    def test_remember_does_not_boost_the_handle(self):
+        """'member' is a substring of 'remember' — the default matching made
+        'Remember @jdoe99' fire. Whole-word matching keeps it silent."""
+        res = self._scan("Remember @jdoe99 when you re-run the report.")
+        assert "ONLINE_HANDLE" not in res["counts_by_type"]
+
     def test_email_swallows_the_handle_fragment(self):
         """The @-handle regex matches inside an email address; the email's
         higher score must supersede it (dedup keeps one hit, the email)."""

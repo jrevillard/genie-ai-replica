@@ -252,11 +252,12 @@ class VllmModelClient:
         the default — takes the whole-body path verbatim; a callable
         arms the stream (``stream: true`` + ``include_usage``), every
         text delta fires the callable in order, and the returned turn is
-        the SAME shape the whole-body call returns. Only the typed
-        transport failures wrap into :class:`VllmTransientError`; an
-        exception the CALLER raises inside ``on_delta`` propagates
-        untouched (the sink's abort is governance, not a transport
-        failure).
+        the SAME shape the whole-body call returns. Every transport
+        failure wraps into :class:`VllmTransientError` — the same
+        classification the whole-body path applies, so one fault
+        classifies one way whatever the delivery path; an exception the
+        CALLER raises inside ``on_delta`` propagates untouched (the
+        sink's abort is governance, not a transport failure).
 
         An oversized prompt (room <= 0) OMITS the field, and the endpoint
         then applies its own default output cap — it does not fail on its
@@ -339,37 +340,45 @@ class VllmModelClient:
         payload["stream"] = True
         payload["stream_options"] = {"include_usage": True}
         assembler = _StreamAssembler()
-        try:
-            # aclosing: a consumer that breaks out of an ``async for``
-            # (the [DONE] sentinel) never calls aclose() itself — without
-            # this, the transport's connection closes only when the async
-            # generator finalizer happens to run (a GC-timed release of a
-            # pooled connection, not a deterministic close).
-            async with contextlib.aclosing(
-                self._transport.post_stream(url, headers, payload, self._config.llm_timeout_seconds)
-            ) as stream:
-                async for data in stream:
-                    if data == "[DONE]":
-                        break
-                    try:
-                        chunk = json.loads(data)
-                    except ValueError:
-                        continue
-                    if not isinstance(chunk, dict):
-                        continue
-                    for delta in assembler.feed(chunk):
-                        on_delta(delta)
-        except TransportStreamStatusError as failure:
-            raise VllmTransientError(
-                f"the generation endpoint answered {failure.status}: {failure.body[:200]}"
-            ) from failure
-        except TimeoutError as failure:
-            raise VllmTransientError(
-                f"the generation call failed: {type(failure).__name__}: {str(failure)[:200]}"
-            ) from failure
-        # Anything else travels raw: the caller's on_delta exceptions
-        # (the sink's abort) are governance, and the transport's untyped
-        # failures carry the upstream error body by contract.
+        # aclosing: a consumer that breaks out of the loop (the [DONE]
+        # sentinel) never calls aclose() itself — without this, the
+        # transport's connection closes only when the async generator
+        # finalizer happens to run (a GC-timed release of a pooled
+        # connection, not a deterministic close).
+        async with contextlib.aclosing(
+            self._transport.post_stream(url, headers, payload, self._config.llm_timeout_seconds)
+        ) as stream:
+            iterator = aiter(stream)
+            while True:
+                try:
+                    data = await anext(iterator)
+                except StopAsyncIteration:
+                    break
+                except TransportStreamStatusError as failure:
+                    raise VllmTransientError(
+                        f"the generation endpoint answered {failure.status}: {failure.body[:200]}"
+                    ) from failure
+                except Exception as failure:  # noqa: BLE001 — every transport failure is transient
+                    raise VllmTransientError(
+                        f"the generation call failed: {type(failure).__name__}: {str(failure)[:200]}"
+                    ) from failure
+                if data == "[DONE]":
+                    break
+                try:
+                    chunk = json.loads(data)
+                except ValueError:
+                    continue
+                if not isinstance(chunk, dict):
+                    continue
+                for delta in assembler.feed(chunk):
+                    on_delta(delta)
+        # The classification guard above covers ONLY the transport read
+        # (``anext``) — the caller's ``on_delta`` exceptions travel raw:
+        # the sink's abort is governance, not a transport failure (the
+        # ``LoopModelClient`` contract). Every transport failure is the
+        # typed transient — the SAME rule the whole-body path applies, so
+        # one fault classifies one way whatever the delivery path, and the
+        # original exception rides as ``__cause__``.
         # The stream's honesty checks — a failed generation must never
         # stream back as a successful truncated answer: the endpoint's
         # mid-stream error chunk fails the call with the ENGINE's message

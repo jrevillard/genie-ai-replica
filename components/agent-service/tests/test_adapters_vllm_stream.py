@@ -15,6 +15,7 @@ turn whose call still counted server-side).
 import asyncio
 import json
 
+import httpx
 import pytest
 
 from capabilities.adapters.vllm import VllmModelClient, VllmTransientError
@@ -371,3 +372,45 @@ def test_the_stream_connection_closes_when_the_loop_breaks_on_done():
         assert transport.closed
 
     asyncio.run(_run())
+
+
+# ---------------------------------------------------------------------
+# Transport-failure classification parity (issue #2378)
+# ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        httpx.ConnectError("connection refused"),
+        httpx.ReadError("connection reset mid-stream"),
+        httpx.RemoteProtocolError("peer closed connection without sending the complete body"),
+    ],
+)
+def test_streamed_transport_failures_classify_like_the_whole_body_path(failure):
+    """ONE classification rule per fault, whatever the delivery path: the
+    whole-body path wraps every transport failure into the typed transient,
+    and the streamed path must not surface a raw ``httpx.ReadError`` where
+    the identical fault on the whole-body path surfaces
+    ``VllmTransientError`` (issue #2378). The original rides as the
+    ``__cause__``, so the upstream error body stays reachable — the same
+    contract the whole-body wrap keeps."""
+
+    class _WholeRaisingTransport:
+        async def post_json(self, url, headers, payload, timeout_s):
+            raise failure
+
+    class _StreamRaisingTransport:
+        async def post_stream(self, url, headers, payload, timeout_s):
+            raise failure
+            yield  # pragma: no cover — makes this an async generator
+
+    whole_client = VllmModelClient(_config(), transport=_WholeRaisingTransport())
+    with pytest.raises(VllmTransientError) as whole:
+        asyncio.run(whole_client.complete([{"role": "user", "content": "q"}], (), max_output_tokens=100))
+
+    with pytest.raises(VllmTransientError) as streamed:
+        asyncio.run(_collect(_StreamRaisingTransport(), lambda t: None))
+
+    assert str(streamed.value) == str(whole.value)
+    assert streamed.value.__cause__ is failure

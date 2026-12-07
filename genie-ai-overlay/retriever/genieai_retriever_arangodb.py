@@ -685,7 +685,8 @@ class GenieaiArangoRetriever(OpeaComponent):
         # the availability check is per-graph; this set avoids repeated
         # ArangoDB round-trips for known-good graphs.
         self._bm25_views_ensured: set[str] = set()
-        # graph_names whose missing view was already WARNED about (D13): the
+        # graph_names whose BM25-channel problem was already REPORTED once
+        # (D13): a missing view or a failed availability check. The
         # degradation stays observable without spamming one line per request.
         self._bm25_views_warned: set[str] = set()
 
@@ -885,7 +886,12 @@ class GenieaiArangoRetriever(OpeaComponent):
             self._bm25_views_ensured.add(graph_name)
             return True
         except Exception as e:
-            logger.error(f"Failed to check BM25 view '{view_name}': {e}")
+            # Same once-per-graph reporting discipline as the missing-view
+            # warning: an ArangoDB outage must not log one ERROR per hybrid
+            # request. The check itself keeps re-running (not cached).
+            if graph_name not in self._bm25_views_warned:
+                self._bm25_views_warned.add(graph_name)
+                logger.error(f"Failed to check BM25 view '{view_name}': {e}")
             return False
 
     def _bm25_search(

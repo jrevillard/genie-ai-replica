@@ -4571,9 +4571,13 @@ class GenieArangoDataprep(OpeaArangoDataprep):
             self.db.create_arangosearch_view(view_name, properties)
             logger.info(f"[ ensure-graph ] Created ArangoSearch BM25 view '{view_name}' on collection '{collection}'.")
         except Exception as e:  # pragma: no cover - already-exists / transient
+            # Not a claim about the channel's state: a concurrent ingest lane
+            # may have created the view between views() and create (409), or
+            # an existing view may answer with a stale spec. The view is
+            # simply not created by THIS ingest; the next one retries.
             logger.warning(
-                f"[ ensure-graph ] Could not create BM25 view '{view_name}': {e} — "
-                "the BM25 channel stays dense-only until the next ingest of this graph."
+                f"[ ensure-graph ] Could not create BM25 view '{view_name}' this ingest: {e} — "
+                "the next ingest of this graph retries."
             )
 
     def _ensure_graph_collections(self, graph_name: str):

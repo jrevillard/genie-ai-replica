@@ -1026,13 +1026,17 @@ class TestEnsureBm25View:
 
     def test_availability_check_failure_not_cached_so_retries(self):
         # A transient check failure must NOT be cached (otherwise the channel
-        # dies silently forever).
+        # dies silently forever) — but its ERROR is reported once per graph
+        # per process, like the missing-view warning (an ArangoDB outage must
+        # not log one line per hybrid request).
         db = MagicMock()
         db.views.side_effect = Exception("transient")
         retriever = create_retriever(db_mock=db)
-        assert retriever._ensure_bm25_view("GRAPH") is False  # logs, does not raise
-        assert retriever._ensure_bm25_view("GRAPH") is False  # retried (not cached)
+        with patch("retriever.genieai_retriever_arangodb.logger") as mock_logger:
+            assert retriever._ensure_bm25_view("GRAPH") is False  # logs, does not raise
+            assert retriever._ensure_bm25_view("GRAPH") is False  # retried (not cached)
         assert db.views.call_count == 2
+        mock_logger.error.assert_called_once()
 
     def test_init_ensures_default_view_when_enabled(self):
         # _initialize_client must ensure the default-graph BM25 view at boot when

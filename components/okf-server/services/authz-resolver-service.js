@@ -3,12 +3,14 @@
 // Story 6.1b (G8) — the READ-side authz resolver: a verified token's okf
 // scopes → the exact set of serving OKF graphs the caller may traverse.
 //
-// SINGLE SCOPE AUTHORITY: the scope-parsing semantics below are the SAME
+// SINGLE SCOPE AUTHORITY: the scope-parsing semantics are the SAME
 // implementation the write-side callerAuthz uses (repository-controller now
 // delegates here) — super-role ⇒ unrestricted; grammar-valid scopes with a
-// `*` repo segment ⇒ unrestricted; exact repo segments ⇒ the authorized set;
-// typo levels grant nothing; the tenant segment is currently ignored (6.1
-// consistency — the write side ignores it too).
+// `*` repo segment are LEVEL-AWARE (#2124): an admin wildcard ⇒
+// superadmin, a read wildcard ⇒ unrestricted read without privilege; exact
+// repo segments ⇒ the authorized set; typo levels grant nothing; the tenant
+// segment is currently ignored (6.1 consistency — the write side ignores it
+// too).
 //
 // The graph set is SERVING ∩ AUTHORIZED (zero-hit guarantee by construction):
 // serving truth comes from retrieval-config-service.servingRepos (publish +
@@ -24,7 +26,7 @@
 
 const { DateTime } = require('luxon');
 const { servingRepos, SERVING_TTL_MS } = require('./retrieval-config-service');
-const { deriveScopeAuthz, deriveReadAuthz } = require('./scope-authz-service');
+const { deriveScopeAuthz, deriveReadAuthz, baseWithinMode } = require('./scope-authz-service');
 const { filterServingByAcl } = require('./access-control-service');
 const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
@@ -48,16 +50,21 @@ async function resolveGraphSet(caller) {
     //     mode too, which made a single grant strip a user of every open
     //     repo — caught in review against the product model.)
     //   - CLOSED mode: the historical exact list (scopes = the whole
-    //     universe a caller may reach). Privileged callers (role/wildcard —
-    //     authorizedRepoIds === null) get everything in both modes.
+    //     universe a caller may reach). Privileged callers (role or ADMIN
+    //     wildcard — isSuperAdmin) get everything in both modes; a READ
+    //     wildcard (#2124) keeps the unrestricted READ base (null set) in
+    //     both modes but never the privilege.
     // STORY 6-1c then applies the per-repo restriction gate IDENTICALLY in
     // both modes: a RESTRICTED repo needs privilege or a grant regardless.
     // This view, the retrieval-config serving view and the scope gate share
     // the single scope authority, so they can never drift apart. The WRITE
     // side never sees these rules — repository-controller callerAuthz keeps
     // the closed list.
-    const privileged = authorizedRepoIds === null;
-    const base = scopeMode === 'open' || privileged ? serving : serving.filter((r) => authorizedRepoIds.has(r.repo_id));
+    const privileged = isSuperAdmin;
+    // The shared base-set selector (scope-authz-service): open mode bases
+    // everyone on all serving rows; the null set is the unrestricted READ
+    // base in both modes; the restricted fence applies below.
+    const base = baseWithinMode(authorizedRepoIds, scopeMode, serving);
     const allowed = filterServingByAcl(base, caller.okfScopes, privileged);
     const graph_names = allowed.map((r) => r.graph_name);
     const per_graph_labels = {};
@@ -71,13 +78,13 @@ async function resolveGraphSet(caller) {
     }
     span.setAttribute('okf.authz.superadmin', isSuperAdmin);
     span.setAttribute('okf.authz.scope_mode', scopeMode);
-    span.setAttribute('okf.authz.privileged', authorizedRepoIds === null);
+    span.setAttribute('okf.authz.privileged', privileged);
     span.setAttribute('okf.authz.serving_count', serving.length);
     span.setAttribute('okf.authz.authorized_graphs', graph_names.length);
     logger.info('Graph set resolved', {
       superadmin: isSuperAdmin,
       scope_mode: scopeMode,
-      privileged: authorizedRepoIds === null,
+      privileged,
       serving: serving.length,
       authorized: graph_names.length
     });

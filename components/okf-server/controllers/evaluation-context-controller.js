@@ -13,7 +13,7 @@
 // name, never by editing one.
 
 const evalCtxService = require('../services/evaluation-context-service');
-const { parseOkfScope, LEVEL_SATISFIES } = require('../services/scope-authz-service');
+const { deriveScopeAuthz } = require('../services/scope-authz-service');
 const { actorFrom } = require('./actor-from');
 
 /**
@@ -26,12 +26,11 @@ const { actorFrom } = require('./actor-from');
  * same place: the cross-context experiment is a deployment-wide power too.
  */
 function isSuperadminCaller(req) {
-  if (req.okfIsSuperAdmin) return true;
-  const wildcardAdmin = (Array.isArray(req.okfScopes) ? req.okfScopes : []).some((s) => {
-    const p = parseOkfScope(s);
-    return !!p && p.repo === '*' && LEVEL_SATISFIES.admin(p.level);
-  });
-  return wildcardAdmin;
+  // The authority's answer (deriveScopeAuthz): the tools-admin role OR an
+  // ADMIN-level wildcard is superadmin — a read wildcard is NOT (#2124).
+  // This used to hand-parse the wildcard inline; two copies of "who is
+  // superadmin" drift (altitude review of !1308).
+  return deriveScopeAuthz(req.okfScopes, req.okfIsSuperAdmin).isSuperAdmin;
 }
 
 /**

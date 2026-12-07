@@ -44,8 +44,9 @@ Three facts define the model:
 
 | Caller | Authorized OKF graph set |
 |---|---|
-| `tools-admin` super-role | Every serving repository |
-| A wildcard scope (`okf:*:*:read` or `admin`) | Every serving repository |
+| `tools-admin` super-role | Every serving repository, plus the steward class (drafts, restricted traversal, governance) |
+| A wildcard **admin** scope (`okf:*:*:admin`) | Same as the super-role |
+| A wildcard **read** scope (`okf:*:*:read`) | Every serving **unrestricted** repository — never restricted traversal, drafts or stewardship (#2124) |
 | No `okf:*` scopes (the default for every regular user) | Every serving **unrestricted** repository (open mode) — or nothing (closed mode) |
 | Holding grants (one or more exact scopes) | **Open mode:** every unrestricted repository *plus* the restricted repositories they are granted — grants add on top of public access, they never remove it. **Closed mode:** exactly the scoped list. |
 
@@ -70,7 +71,10 @@ okf:{tenant}:{repo}:{level}
 - **level** must be `read` or `admin`. `admin` implies `read`. Anything else
   (a typo such as `write`) grants nothing.
 - **repo** is a repository id, or `*` for all repositories. A `*` repo segment
-  makes the whole scope unrestricted.
+  makes the scope unrestricted, and its **level** decides what unrestricted
+  means: `admin` grants the superadmin class (restricted traversal,
+  stewardship, write access); `read` grants unrestricted *reading* of
+  non-restricted repositories only (#2124).
 - **tenant** is currently ignored (reserved for future multi-tenancy).
 - Malformed scopes are ignored, never an error: a broken scope grants nothing
   and cannot fail a login.
@@ -166,8 +170,9 @@ the wizard. It shows each repository's posture and a toggle:
   repository)*: the repository follows the deployment's mode — in the default
   `open` mode, every signed-in user's queries can reach it.
 - **Restricted**: the repository is fenced off. Only stewards (super-role or
-  wildcard scope) and users holding a grant for that repository can query it —
-  in EITHER mode. Default-open does not bypass a restriction: a scopeless
+  an **admin** wildcard — a read wildcard does not cross the fence, #2124)
+  and users holding a grant for that repository can query it — in EITHER
+  mode. Default-open does not bypass a restriction: a scopeless
   regular user reaches every *unrestricted* repo but is fenced out of
   restricted ones until granted.
 

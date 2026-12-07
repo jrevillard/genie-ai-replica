@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Pseudonymous handles are screened for personal data** (#2253). The PII scanner gained an
+  `ONLINE_HANDLE` recognizer: `@name` mentions and the `user:` / `username:` / `login:` colon
+  forms are flagged as online identifiers — but only under identity context. A bare @mention in
+  prose (credits, citations) deliberately stays silent: flagging every mention was the
+  false-positive flood that teaches a reviewer to stop reading findings. The residual — a handle
+  with no identity context around it — stays a documented steward-review duty.
+- **Jurisdiction PII recognizers can be activated by name** (#2252). A new
+  `OKF_PII_EXTRA_ENTITIES` setting turns on presidio's built-in jurisdiction recognizers
+  (`US_SSN`, `ES_NIF`, ...) for a deployment, without a code change. Malformed names are dropped
+  loudly; a well-formed name presidio does not know alarms at model load — a silently ignored
+  entity would be a coverage hole. The per-deployment activation procedure (confirm the official
+  ID format, validate against the corpus harness, override, verify live) now has a page:
+  `site/content/en/docs/knowledge-base/pii-national-id-activation.md`.
 - **The Testing Lab finds the thieves: a carrier-wide Steal Matrix** (#2332).
   Explain Failures is per-repository; with dozens of siblings nobody finds which rival won
   the stolen positives. One endpoint — `GET /okf/repos/:id/routing-steal-matrix?run_key=`
@@ -66,6 +79,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A read-level wildcard scope no longer confers privilege** (#2124). `okf:*:*:read` still grants
+  unrestricted reading of every unrestricted repository, but it no longer behaves as the admin
+  wildcard: restricted repositories refuse it, draft repositories' content is not served to it, the
+  management surface lists nothing for it, and it is not a steward. The admin wildcard
+  (`okf:*:*:admin`) is unchanged, and exact per-repository grants are unchanged. Nothing shipped
+  mints read-level wildcards (the Access panel grants per repository; the realm provisions only
+  `okf:*:*:admin`), so a deployment that never hand-set an `okf_scopes` attribute sees no
+  difference; a deployment that DID hand-set one must move those users to per-repo grants or the
+  admin wildcard.
+- **The shipped national-ID PII placeholders fire only under identity context** (#2252). The
+  Lesotho/Bangladesh/Gambia placeholder patterns were bare digit-count regexes that flagged every
+  8/9/10/13/17-digit number — crawl job ids, survey references, statistics — which is precisely the
+  false-positive noise that desensitises reviewers. They now require identity context words nearby
+  ("identity", "passport", "national", "nid", "voter"): a bare number is no longer flagged, a
+  number under identity context still is. **Activating a jurisdiction is unchanged and now the
+  supported path**: an `OKF_PII_NATIONAL_ID_PATTERNS` override at score >= 0.35 needs no context
+  and fires bare. A pattern that cannot reach the scan threshold (with or without its context
+  bonus) raises a CRITICAL alarm at sidecar startup instead of failing silently.
 - **Redis is pinned to `redis:7.2-alpine`** (was the floating `redis:7-alpine`) in the compose file, the chart's template default and the chart values. The floating tag now resolves to 7.4.x, whose licence changed to RSALv2/SSPLv1 (source-available, not OSI-approved) — the pin restores the BSD-3-Clause line (7.2.17) the deployment always assumed. No data migration: same server, older line.
 - **ArangoDB runs the maintained Docker Official Image `library/arangodb:3.12.14`** (was `arangodb/arangodb:3.12.4`, unpatched since April 2025). Deployers must also know: ArangoDB 3.12+ ships under **BSL 1.1 + the ArangoDB Community License** — a **< 100 GB aggregated dataset** cap in production, internal-business-purposes-only use, and no redistribution or embedding of the image (the terms are now documented in THIRD_PARTY.md). A deployment that may exceed the 100 GB cap needs the ArangoDB Enterprise edition — evaluate before scaling, not after.
 - **PyMuPDF (AGPL-3.0) no longer ships in the dataprep or retriever images** — the PDF extraction path runs on pypdf (BSD-3-Clause). Ingestion behaviour is preserved; a scanned PDF whose embedded images cannot be decoded (CCITT/JBIG2 raw streams, which PyMuPDF used to re-encode transparently) now skips that image's OCR with a warning instead of failing the whole document.
@@ -138,6 +169,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The editor's concept-list crawl runs in parallel windows and can actually be cancelled** (#2188, measured 2026-11-26 on a 10,001-concept repo: ~50 sequential `?limit=200&offset=` requests at 400–700 ms apiece — every one a 304 cache hit, so the ~18 s wait was pure client round-trips and re-renders). The store's crawl was sequential "by design — each offset needs the previous count", a false premise: only page 1's `total` is needed. Pages 2..N now fetch in windows of five concurrent requests, commit ONCE per wave instead of once per page (the per-page full-accumulator commit was the O(n²) render work that saturated the main thread), and pin each wave's offsets from the rows loaded so far; a page that comes back short — the collection mutated mid-crawl — is followed by a sequential refill of the exact hole, so no row is skipped and none duplicated. The renderer yields between waves so the progress bar keeps painting. The #2195 promise closes: the concept-list operation is CANCELLABLE — the overlay's Cancel drives a real `AbortController` threaded through every page request; a deliberate cancel keeps the rows already loaded and raises no error — surfaces that judge data completeness (the PII review's fail-closed verdict) still honestly report a cancelled read as partial. No new i18n strings (the overlay's keys shipped with #2195).
 
 - **The Studio's concept rail renders a window, not the whole collection** (#2189, measured 2026-11-26 on the 6,352-concept repo: after #2188 the network crawl took 1.1 s but the mount still pinned the main thread for tens of seconds — the rail v-for'd every concept, so each of the ~7 wave commits re-diffused the full list). ConceptList now mounts an initial window and extends it as the curator scrolls near its bottom — through the rail's own scrollbar (the editor) or any ancestor scroll container (the wizard workbench and the concept browser scroll around the rail) — with a tail spacer standing in for the unrendered rows so the scrollbar reflects the whole collection, sized from a measured row height rather than a hardcoded estimate. A deep jump (End key, scrollbar fling) keeps filling past the scroll event that triggered it — extension swaps rendered rows for spacer height, so no follow-up scroll event ever arrives — and a collapsed rail does not extend into its hidden children. Collections at or under 300 concepts render exactly as before: the common repo's DOM is byte-identical to the pre-#2189 component, and the filter's small result always renders fully.
+
+### Security
+
+- **The per-repository restriction fence can no longer be crossed by a read-level wildcard through
+  the hand-set path** (#2124). The fence's `required_scopes` satisfaction checked a wildcard holder
+  only against the REQUIRED scope's level, so a read wildcard satisfied a read-level required entry
+  and traversed a RESTRICTED repository — re-opening the fence the direct wildcard bypass gate had
+  closed, reachable by a steward PATCHing a read-level (or `*`) entry onto a restricted repo's
+  `acl.required_scopes`. Wildcard holders now cross that path at admin level only; exact-repo
+  grants keep their documented level-blind reading. The document-repository
+  fence copy carries the same gate, and the access-panel reads (a restricted
+  repository's posture and holder lists) go through the same
+  `callerMayTraverseRepo` verdict as the serving reads, so every fence
+  answers identically.
 
 ## [3.1.2] - 2026-11-26
 

@@ -14,7 +14,7 @@ function getClient() {
   if (pending) return pending;
   pending = Promise.resolve()
     .then(() => {
-      const melt = require('../../shared-lib/melt');
+      const melt = require('../../../shared-lib/melt');
       if (!melt || !melt.VictoriaLogsClient) {
         throw new Error('VictoriaLogsClient is not available on the MELT seam');
       }

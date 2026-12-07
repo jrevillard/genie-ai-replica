@@ -122,9 +122,8 @@ class LogsService {
       return LogsService.instance;
     }
     this.initialized = false;
-    // Lazy VL client (constructed on first VL-path call). Tests may inject
-    // a stub via `setVictoriaLogsClient()`.
-    this._vlClient = null;
+    // The VL client lives in the log-reader adapter (src/adapters/victorialogs);
+    // tests may inject a stub via `setVictoriaLogsClient()`.
     logger.info('LogsService constructor called');
     LogsService.instance = this;
     return this;
@@ -164,14 +163,9 @@ class LogsService {
    * @param {import('../../shared/lib/melt').VictoriaLogsClient|null} client
    */
   setVictoriaLogsClient(client) {
+    // The adapter owns the client and its single-flight promise; setting
+    // null clears both so the next call rebuilds after an outage.
     logReader.setClient(client);
-    this._vlClient = client;
-    // Clear the cached single-flight promise so the next caller after a
-    // swap does not await a stale rejection from the previous VL outage.
-    // Without this, `setVictoriaLogsClient(null)` followed by a real
-    // VL outage retries the previously-cached rejection instead of
-    // building a fresh client.
-    this._vlClientPromise = null;
   }
 
   /**

@@ -41,7 +41,8 @@ const KNOWN_ADAPTER_IMPORTERS = [
   'src/adapters/vllm/translation.js -> services/translation/language-log',
   'src/adapters/vllm/translation.js -> services/translation/language-map-lookup',
   'src/adapters/vllm/translation.js -> services/translation/language-maps/gemma-3-map.js',
-  'src/adapters/vllm/translation.js -> services/translation/language-maps/translategemma-map.js'
+  'src/adapters/vllm/translation.js -> services/translation/language-maps/translategemma-map.js',
+  'src/adapters/arangodb/tracing.js -> tracing'
 ];
 
 const SKIP = new Set(['node_modules', 'coverage', 'coverage-json', 'logs', 'reports']);

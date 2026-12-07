@@ -3,7 +3,7 @@ const nodeCrypto = require('crypto');
 const { aql } = require('arangojs');
 const { logger, dbService } = require('../shared-lib');
 const { NotFoundError, ForbiddenError } = require('../middleware/errors');
-const { traceQuery } = require('../tracing-db');
+const { traceQuery } = require('../src/adapters/arangodb/tracing');
 
 //const initDB = dbService.getConnection();
 

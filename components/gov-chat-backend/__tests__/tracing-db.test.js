@@ -1,4 +1,4 @@
-const { traceQuery } = require('../tracing-db');
+const { traceQuery } = require('../src/adapters/arangodb/tracing');
 
 describe('tracing-db.js', () => {
   it('calls the query function and returns the result', async () => {
@@ -50,8 +50,9 @@ describe('tracing-db.js span lifecycle (with mock tracer)', () => {
     const mockTracer = { startSpan: jest.fn().mockReturnValue(mockSpan) };
 
     jest.isolateModules(() => {
-      jest.doMock('../tracing', () => ({ getTracer: () => mockTracer }));
-      traceQueryMocked = require('../tracing-db').traceQuery;
+      const adapter = require('../src/adapters/arangodb/tracing');
+      adapter.setTracer(mockTracer);
+      traceQueryMocked = adapter.traceQuery;
     });
   });
 

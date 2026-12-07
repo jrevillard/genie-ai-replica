@@ -1159,6 +1159,11 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
       },
       kept: {
         positive: dedupedPositives.length,
+        // NOT comparable to requested.negative: requested budgets the
+        // confusable/forbidden ask only, while kept is the FINAL deduped
+        // array (all six classes after the deterministic fillers landed).
+        // The panel reads positives only — the shortfall question lives
+        // there, where no fallback exists.
         negative: dedupedNegatives.length,
         boundary_migrated: boundaryRows.length
       },

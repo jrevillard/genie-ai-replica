@@ -766,13 +766,18 @@
                  fallback) — say it, don't overstate the coverage. -->
             <span v-if="suiteShortfall" class="okf-headtest__stale-suite">
               {{
-                translate(
-                  'okf.testingLab.suites.generationShortfall',
-                  'Generated {got} of {want} positives — the generator came up short{stall}. Regenerate if the coverage matters.'
+                (suiteShortfall.stalled
+                  ? translate(
+                      'okf.testingLab.suites.generationShortfallStalled',
+                      'Generated {got} of {want} positives — the generator stalled mid-generation. Regenerate if the coverage matters.'
+                    )
+                  : translate(
+                      'okf.testingLab.suites.generationShortfall',
+                      'Generated {got} of {want} positives — the generator came up short. Regenerate if the coverage matters.'
+                    )
                 )
                   .replace('{got}', String(suiteShortfall.got))
                   .replace('{want}', String(suiteShortfall.want))
-                  .replace('{stall}', suiteShortfall.stalled ? ' mid-generation' : '')
               }}
             </span>
             <!-- 2026-10-10 (live 409): say WHY the corpus column cannot fill

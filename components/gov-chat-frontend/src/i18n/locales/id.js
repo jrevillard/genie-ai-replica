@@ -3898,7 +3898,9 @@ export default {
         tripwire: 'Siklus ini merusak {n} tes positif — tag yang ditambahkan terlalu menekan. Kembalikan?',
         tripwireRevert: 'Lihat opsi pengembalian',
         generationShortfall:
-          'Menghasilkan {got} dari {want} positif — generator berhenti sebelum target{stall}. Buat ulang jika cakupan penting.',
+          'Menghasilkan {got} dari {want} positif — generator berhenti sebelum target. Buat ulang jika cakupan penting.',
+        generationShortfallStalled:
+          'Menghasilkan {got} dari {want} positif — generator berhenti di tengah proses. Buat ulang jika cakupan penting.',
         staleSnapshot: 'Tag berubah sejak suite ini dibuat — buat ulang untuk baris terlarang yang terbaru.',
         ledger: {
           title: 'Buku besar suntingan',

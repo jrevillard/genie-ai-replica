@@ -3921,7 +3921,9 @@ export default {
         tripwire: 'Potong ena e robile diteko {n} tsa positive — ditag tse kentsoeng di thibela haholo. Khutlisa?',
         tripwireRevert: 'Likhetho tsa ho khutlisa',
         generationShortfall:
-          'Hlahilwe {got} ea {want} tse ntle — mohlahisi o khutlisitse ka pele{stall}. Hlahisa hape haeba phehello ea bohlokoa.',
+          'Hlahilwe {got} ea {want} tse ntle — mohlahisi o khutlisitse ka pele. Hlahisa hape haeba phehello ea bohlokoa.',
+        generationShortfallStalled:
+          'Hlahilwe {got} ea {want} tse ntle — mohlahisi o emetse hara pepelo. Hlahisa hape haeba phehello ea bohlokoa.',
         staleSnapshot:
           'Ditag li fetotsoe ho tloha ha suite ena e hlahisitsoe — hlahisa hape bakeng sa mela e ncha ea thibelo.',
         ledger: {

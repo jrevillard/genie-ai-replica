@@ -3938,7 +3938,9 @@ export default {
         tripwire: 'Ce cycle a cassé {n} tests positifs — les tags ajoutés sur-suppriment. Revenir en arrière ?',
         tripwireRevert: 'Options de retour arrière',
         generationShortfall:
-          '{got} positifs générés sur {want} — le générateur est tombé court{stall}. Régénérez si la couverture compte.',
+          '{got} positifs générés sur {want} — le générateur est tombé court. Régénérez si la couverture compte.',
+        generationShortfallStalled:
+          '{got} positifs générés sur {want} — le générateur s’est arrêté en cours de génération. Régénérez si la couverture compte.',
         staleSnapshot:
           'Les tags ont changé depuis la génération de cette suite — régénérez pour des lignes interdites à jour.',
         ledger: {

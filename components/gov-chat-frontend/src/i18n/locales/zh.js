@@ -3730,7 +3730,8 @@ export default {
         removeTip: '移除“{tag}”——它否决了 {n} 个正例测试',
         tripwire: '本轮周期破坏了 {n} 个正例测试——新增标签过度抑制。是否回滚？',
         tripwireRevert: '查看回滚选项',
-        generationShortfall: '已生成 {got}/{want} 条正向用例——生成器未达目标{stall}。若覆盖重要请重新生成。',
+        generationShortfall: '已生成 {got}/{want} 条正向用例——生成器未达目标。若覆盖重要请重新生成。',
+        generationShortfallStalled: '已生成 {got}/{want} 条正向用例——生成器中途停滞。若覆盖重要请重新生成。',
         staleSnapshot: '自该测试集生成以来标签已发生变更——请重新生成以获得最新的禁用行。',
         ledger: {
           title: '修改台账',

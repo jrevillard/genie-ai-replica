@@ -3951,7 +3951,9 @@ export default {
           'Dieser Zyklus hat {n} Positiv-Tests gebrochen — die hinzugefügten Tags unterdrücken zu viel. Zurücksetzen?',
         tripwireRevert: 'Wiederherstellungsoptionen ansehen',
         generationShortfall:
-          '{got} von {want} Positiven erzeugt — der Generator hat das Ziel verfehlt{stall}. Neu erzeugen, wenn die Abdeckung zählt.',
+          '{got} von {want} Positiven erzeugt — der Generator hat das Ziel verfehlt. Neu erzeugen, wenn die Abdeckung zählt.',
+        generationShortfallStalled:
+          '{got} von {want} Positiven erzeugt — der Generator ist mittendrin stecken geblieben. Neu erzeugen, wenn die Abdeckung zählt.',
         staleSnapshot:
           'Die Tags wurden seit der Erzeugung dieser Suite geändert — für aktuelle verbotene Zeilen neu erzeugen.',
         ledger: {

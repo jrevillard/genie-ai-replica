@@ -75,6 +75,31 @@ describe('TestingLabDialog — #2173 the generation shortfall is visible', () =>
     expect(text).toContain('2 of 3');
   });
 
+  it('the stalled variant renders the TRANSLATED stalled sentence — no hardcoded English suffix', async () => {
+    const w = mountDialog({ initialTab: 'suites' });
+    await w.vm.$nextTick();
+    w.vm.suite = {
+      suite_key: 's4',
+      payload: {
+        positive: [{ query: 'q1', kind: 'positive' }],
+        negative: [],
+        generation: {
+          requested: { positive: 3 },
+          kept: { positive: 1 },
+          stalled: true,
+          calls: 2
+        }
+      }
+    };
+    await w.vm.$nextTick();
+    const text = w.element.textContent || '';
+    expect(text).toContain('1 of 3');
+    // the stalled sentence is its OWN translated key — the old
+    // hardcoded ' mid-generation' suffix would mix languages in the
+    // 13 non-English UIs (exactly when a stalled shortfall is read)
+    expect(text).toContain('stalled mid-generation');
+  });
+
   it('renders nothing when the tally is satisfied (or absent — legacy suites)', async () => {
     const w = mountDialog({ initialTab: 'suites' });
     await w.vm.$nextTick();

@@ -628,8 +628,6 @@ class AdminDashboardService {
    * single-flight construction (src/adapters/victorialogs/log-reader.js).
    */
   _getVlClient() {
-    // The log-reader adapter owns the MELT client and its single-flight
-    // construction (src/adapters/victorialogs/log-reader.js).
     return logReader.getClient();
   }
 

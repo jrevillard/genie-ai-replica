@@ -102,12 +102,11 @@ async def _fetch_jwks(force: bool = False):
     freshness check (a realm key rotation can invalidate the cached set long
     before the 300 s window expires) while keeping the single-flight lock,
     and it is BOUNDED to one forced refetch per
-    ``_JWKS_FORCE_REFETCH_COOLDOWN`` — when one already ran inside the
-    window, the cached set answers (the caller's kid miss stands) and no
-    further GET reaches Keycloak. A set the normal path fetched inside the
-    same window answers too: a forced GET seconds after a refresh would
-    return the identical set (bar an in-window rotation — the miss then
-    stands until the window lapses, still bounded).
+    ``_JWKS_FORCE_REFETCH_COOLDOWN``: when any fetch — a forced one
+    (including a failed attempt) or a normal-path refresh — already ran
+    inside the window, the cached set answers (the caller's kid miss
+    stands) and no GET reaches Keycloak. Bar an in-window rotation: the
+    miss then stands until the window lapses, still bounded.
     """
     global _jwks_keys, _jwks_fetched_at, _jwks_forced_at
 
@@ -123,21 +122,14 @@ async def _fetch_jwks(force: bool = False):
             return _jwks_keys
 
         if force:
-            if (now - _jwks_forced_at) < _JWKS_FORCE_REFETCH_COOLDOWN:
-                # A forced refetch already ran inside the cooldown window:
-                # the cached set answers, no further GET reaches Keycloak.
-                # A FAILED attempt consumes the window too — a dead
-                # identity provider is not retried per request; the next
-                # attempt (and the rotation self-heal) is bounded by the
-                # window.
-                return _jwks_keys
-            if (now - _jwks_fetched_at) < _JWKS_FORCE_REFETCH_COOLDOWN:
-                # The set was fetched moments ago by the normal path: a
-                # forced GET right now would return the identical set, and
-                # the kid miss stands — one GET per miss is pure waste.
-                # (Barring a rotation INSIDE this window: the miss then
-                # stands until the window lapses — still bounded, the same
-                # bound the forced-refetch cooldown already imposes.)
+            if (now - max(_jwks_fetched_at, _jwks_forced_at)) < _JWKS_FORCE_REFETCH_COOLDOWN:
+                # Any fetch of ANY kind inside the cooldown window — a
+                # forced refetch (including a FAILED one: a dead identity
+                # provider is not retried per request) or a normal-path
+                # refresh, whose set a forced GET would just reproduce —
+                # answers from the cache and the kid miss stands. Barring a
+                # rotation INSIDE the window: the miss then stands until
+                # the window lapses — still bounded.
                 return _jwks_keys
             _jwks_forced_at = now
 

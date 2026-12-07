@@ -348,10 +348,9 @@ class VllmModelClient:
         async with contextlib.aclosing(
             self._transport.post_stream(url, headers, payload, self._config.llm_timeout_seconds)
         ) as stream:
-            iterator = aiter(stream)
             while True:
                 try:
-                    data = await anext(iterator)
+                    data = await anext(stream)
                 except StopAsyncIteration:
                     break
                 except TransportStreamStatusError as failure:
@@ -373,12 +372,7 @@ class VllmModelClient:
                 for delta in assembler.feed(chunk):
                     on_delta(delta)
         # The classification guard above covers ONLY the transport read
-        # (``anext``) — the caller's ``on_delta`` exceptions travel raw:
-        # the sink's abort is governance, not a transport failure (the
-        # ``LoopModelClient`` contract). Every transport failure is the
-        # typed transient — the SAME rule the whole-body path applies, so
-        # one fault classifies one way whatever the delivery path, and the
-        # original exception rides as ``__cause__``.
+        # (``anext``): the caller's ``on_delta`` exceptions never enter it.
         # The stream's honesty checks — a failed generation must never
         # stream back as a successful truncated answer: the endpoint's
         # mid-stream error chunk fails the call with the ENGINE's message

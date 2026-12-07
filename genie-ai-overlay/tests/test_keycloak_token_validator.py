@@ -394,13 +394,14 @@ def test_empty_internal_url_env_behaves_like_unset(monkeypatch):
 # turn the validator into a fetch storm against the identity provider.
 
 
-def _seed_fresh_cache(v, keys):
-    """A cache inside its 300 s TTL window but older than the forced-refetch
-    cooldown, so a kid miss is allowed to force the refetch."""
+def _seed_fresh_cache(v, keys, fetched_age=30.0):
+    """A cache inside its 300 s TTL window, fetched ``fetched_age`` seconds
+    ago — old enough by default that a kid miss is allowed to force the
+    refetch."""
     from datetime import UTC, datetime
 
     v._jwks_keys = list(keys)
-    v._jwks_fetched_at = datetime.now(UTC).timestamp() - 30.0
+    v._jwks_fetched_at = datetime.now(UTC).timestamp() - fetched_age
     v._jwks_forced_at = 0.0
 
 
@@ -519,14 +520,10 @@ async def test_a_just_refreshed_set_skips_the_forced_refetch():
     """A set the normal path fetched moments ago cannot be stale-by-rotation:
     the kid miss refuses the token WITHOUT a second back-to-back GET — the
     forced refetch would return the identical set (#2389)."""
-    from datetime import UTC, datetime
-
     from chatqna import keycloak_token_validator as v
 
     keys = [{"kid": "abc", "kty": "RSA"}]
-    v._jwks_keys = list(keys)
-    v._jwks_fetched_at = datetime.now(UTC).timestamp()  # fetched moments ago
-    v._jwks_forced_at = 0.0
+    _seed_fresh_cache(v, keys, fetched_age=0.0)  # fetched moments ago
 
     fetches = 0
 

@@ -29,6 +29,10 @@ const LEGACY_ALLOWLIST = [
   'swagger-schemas.js'
 ];
 
+// C3 ratchet: adapter -> legacy helper edges that exist today, one per line,
+// each removed by the MR that migrates the helper. Empty is the goal.
+const KNOWN_ADAPTER_IMPORTERS = [];
+
 const SKIP = new Set(['node_modules', 'coverage', 'coverage-json', 'logs', 'reports']);
 
 // ancestors: the realpath chain of the directories being descended, so a
@@ -151,6 +155,9 @@ function makeGate(root) {
         const r = relSrc(target);
         if (inZone(r, 'ports')) continue;
         if (tool && inZone(r, tool)) continue;
+        // Ratchet (agent-service KNOWN_ADAPTER_IMPORTERS): a legacy helper a
+        // connector still needs is listed here, and the list only shrinks.
+        if (KNOWN_ADAPTER_IMPORTERS.some((k) => `${relRoot(file)} -> ${relRoot(target)}` === k)) continue;
         v.push(`${relRoot(file)} -> ${relRoot(target)}`);
       }
     }

@@ -267,7 +267,7 @@ describe('architecture: import boundaries', () => {
   test('each rule detects a planted violation', () => {
     const dir = fixture({
       'src/domain/a.js': "require('../adapters/arangodb/x');\nrequire('express');\nrequire('node:fs');\n",
-      'src/adapters/arangodb/x.js': "require('../../vllm/y');\nrequire('../../config');\n",
+      'src/adapters/arangodb/x.js': "require('../../vllm/y');\nrequire('../../../config');\n",
       'src/adapters/vllm/y.js': '',
       'src/ports/p.js': "require('../host/h');\nrequire('arangojs');\n",
       'src/host/h.js': "require('../../services/query-service');\nrequire('../../index');\nrequire('../ports/p');\n"

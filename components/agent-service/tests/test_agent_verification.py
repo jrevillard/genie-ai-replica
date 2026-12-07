@@ -18,6 +18,7 @@ the delivered set, the marking).
 """
 
 import asyncio
+import json
 import time
 
 import pytest
@@ -30,6 +31,7 @@ from agent.verification import (
     JUDGE_OUTCOME_ERROR,
     JUDGE_OUTCOME_SKIPPED,
     JUDGE_OUTCOME_TIMEOUT,
+    JUDGE_RESPONSE_FORMAT,
     POLICY_VERDICT_MARKED,
     TRANSLATION_MODE_NONE,
     VERDICT_GROUNDED,
@@ -39,7 +41,8 @@ from agent.verification import (
     RetrievalLedger,
     VerificationPipeline,
     check_reference_validity,
-    parse_judge_verdict,
+    judge_messages,
+    parse_judge_reply,
 )
 from capabilities.citations import provenance_identity
 from capabilities.model import ModelTurn
@@ -278,14 +281,142 @@ def test_an_okf_citation_inside_the_authorized_repos_is_delivered():
 
 
 def test_the_judge_parses_only_the_strict_verdict_object():
-    assert parse_judge_verdict('{"verdict": "grounded"}') == VERDICT_GROUNDED
-    assert parse_judge_verdict('{"verdict": "ungrounded"}') == VERDICT_UNGROUNDED
-    assert parse_judge_verdict('{"verdict": "unverified"}') is None  # not a judge answer
-    assert parse_judge_verdict('{"verdict": "grounded", "extra": 1}') is None  # extra keys: a judge error
-    assert parse_judge_verdict("grounded") is None
-    assert parse_judge_verdict('```json\n{"verdict": "grounded"}\n```') is None  # fenced: a judge error
-    assert parse_judge_verdict("") is None
-    assert parse_judge_verdict(None) is None
+    assert parse_judge_reply('{"verdict": "grounded"}') == (VERDICT_GROUNDED, [])
+    assert parse_judge_reply('{"verdict": "ungrounded"}') == (VERDICT_UNGROUNDED, [])
+    assert parse_judge_reply('{"verdict": "unverified"}') is None  # not a judge answer
+    assert parse_judge_reply("grounded") is None
+    assert parse_judge_reply('```json\n{"verdict": "grounded"}\n```') is None  # fenced: a judge error
+    assert parse_judge_reply("") is None
+    assert parse_judge_reply(None) is None
+
+
+# ---------------------------------------------------------------------
+# The judge's unsupported-assertion annotation (#2387): the verdict stays
+# the ONLY load-bearing output and its error shapes stay exactly as
+# strict as before; the annotation rides beside it, advisory, and an
+# out-of-contract item is dropped item by item — never the verdict.
+# ---------------------------------------------------------------------
+
+
+def test_parse_judge_reply_returns_the_verdict_alone():
+    assert parse_judge_reply('{"verdict": "grounded"}') == (VERDICT_GROUNDED, [])
+
+
+def test_parse_judge_reply_carries_the_unsupported_quotes_when_ungrounded():
+    assert parse_judge_reply(
+        '{"verdict": "ungrounded", "unsupported": ["the optimal protection", "limits acute spikes"]}'
+    ) == (VERDICT_UNGROUNDED, ["the optimal protection", "limits acute spikes"])
+
+
+def test_parse_judge_reply_an_empty_annotation_list_parses():
+    assert parse_judge_reply('{"verdict": "ungrounded", "unsupported": []}') == (VERDICT_UNGROUNDED, [])
+
+
+def test_parse_judge_reply_drops_out_of_contract_items_not_the_verdict():
+    assert parse_judge_reply('{"verdict": "ungrounded", "unsupported": ["ok", "", 7, "%s", "kept"]}' % ("x" * 201)) == (
+        VERDICT_UNGROUNDED,
+        ["ok", "kept"],
+    )
+
+
+def test_parse_judge_reply_caps_the_annotation_at_ten():
+    items = [f"claim {i}" for i in range(12)]
+    verdict, unsupported = parse_judge_reply(f'{{"verdict": "ungrounded", "unsupported": {json.dumps(items)}}}')
+    assert verdict == VERDICT_UNGROUNDED
+    assert len(unsupported) == 10
+
+
+def test_parse_judge_reply_a_non_list_annotation_is_a_judge_error():
+    """The annotation's STRUCTURE is contract: prose (or any non-list)
+    dumped under the annotation key means the model ignored the schema —
+    the old safety net stays armed, the run degrades to unverified."""
+    assert parse_judge_reply('{"verdict": "ungrounded", "unsupported": "the optimal protection"}') is None
+
+
+def test_parse_judge_reply_still_refuses_the_old_error_shapes():
+    assert parse_judge_reply('{"verdict": "grounded", "extra": 1}') is None  # a third key: still a judge error
+
+
+def test_the_judge_schema_names_the_unsupported_annotation():
+    props = JUDGE_RESPONSE_FORMAT["json_schema"]["schema"]["properties"]
+    assert props["unsupported"]["type"] == "array"
+    assert props["unsupported"]["maxItems"] == 10
+
+
+def test_the_judge_prompt_requests_the_quotes_when_ungrounded():
+    system = judge_messages("the answer", [{"text": "the passage"}])[0]["content"]
+    assert "unsupported" in system
+
+
+def test_the_judge_result_carries_the_annotation_to_the_pipeline():
+    monitor = RunBudgetMonitor(run_budget(max_total_tokens=5000))
+    judge = GroundingJudge(
+        model_client=ScriptedLoopModel(
+            (
+                ModelTurn(
+                    content='{"verdict": "ungrounded", "unsupported": ["claim a"]}',
+                    prompt_tokens=7,
+                    completion_tokens=3,
+                ),
+            )
+        ),
+        monitor=monitor,
+        timeout_seconds=5.0,
+    )
+    result = asyncio.run(judge.judge("the answer", [LEGACY_HIT]))
+    assert result["verdict"] == VERDICT_UNGROUNDED
+    assert result["unsupported"] == ["claim a"]
+
+
+def test_a_grounded_verdict_annotated_with_noise_drops_the_annotation():
+    """The verdict is authoritative: a model that marks grounded AND quotes
+    'unsupported' assertions contradicts itself — the annotation is noise,
+    dropped (logged), never projected."""
+    monitor = RunBudgetMonitor(run_budget(max_total_tokens=5000))
+    judge = GroundingJudge(
+        model_client=ScriptedLoopModel(
+            (
+                ModelTurn(
+                    content='{"verdict": "grounded", "unsupported": ["claim a"]}',
+                    prompt_tokens=7,
+                    completion_tokens=3,
+                ),
+            )
+        ),
+        monitor=monitor,
+        timeout_seconds=5.0,
+    )
+    result = asyncio.run(judge.judge("the answer", [LEGACY_HIT]))
+    assert result["verdict"] == VERDICT_GROUNDED
+    assert result["unsupported"] == []
+
+
+def test_an_annotated_ungrounded_verdict_projects_grounding_unsupported():
+    pipeline, _ = _pipeline(
+        judge_turns=(
+            ModelTurn(
+                content='{"verdict": "ungrounded", "unsupported": ["claim a", "claim b"]}',
+            ),
+        )
+    )
+    pipeline.record_tool_result("search_knowledge", SEARCH_SUCCESS)
+    verdict = asyncio.run(pipeline.finalize("an answer"))
+    assert verdict.status == VERDICT_UNGROUNDED
+    assert verdict.payload()["grounding_unsupported"] == ["claim a", "claim b"]
+
+
+def test_a_bare_ungrounded_verdict_projects_an_empty_annotation():
+    pipeline, _ = _pipeline(
+        judge_turns=(
+            ModelTurn(
+                content='{"verdict": "ungrounded"}',
+            ),
+        )
+    )
+    pipeline.record_tool_result("search_knowledge", SEARCH_SUCCESS)
+    verdict = asyncio.run(pipeline.finalize("an answer"))
+    assert verdict.status == VERDICT_UNGROUNDED
+    assert verdict.payload()["grounding_unsupported"] == []
 
 
 def test_the_judge_call_rides_the_aux_budget_and_the_remaining_bound():
@@ -296,7 +427,12 @@ def test_the_judge_call_rides_the_aux_budget_and_the_remaining_bound():
     judge = GroundingJudge(model_client=judge_model, monitor=monitor, timeout_seconds=5.0)
     result = asyncio.run(judge.judge("the answer", [LEGACY_HIT]))
 
-    assert result == {"ran": True, "outcome": JUDGE_OUTCOME_COMPLETED, "verdict": VERDICT_GROUNDED}
+    assert result == {
+        "ran": True,
+        "outcome": JUDGE_OUTCOME_COMPLETED,
+        "verdict": VERDICT_GROUNDED,
+        "unsupported": [],
+    }
     assert (monitor.model_calls, monitor.aux_model_calls) == (1, 1)  # the fleet budget, aux-tallied
     assert (monitor.prompt_tokens, monitor.completion_tokens) == (7, 3)  # served usage recorded
     request = judge_model.requests[0]
@@ -307,15 +443,27 @@ def test_the_judge_call_rides_the_aux_budget_and_the_remaining_bound():
     # schema is pinned (not the constant): a test that compares the request
     # to the same constant the judge sends cannot distinguish "the judge
     # sends the exact contract" from "the judge sends whatever it sends".
-    # The schema admits ONE key with TWO values — no room for a reasoning
-    # field beside the verdict, which is how a prose-first model fails.
+    # The schema admits the verdict plus AT MOST the advisory `unsupported`
+    # annotation — never a free-form reasoning field beside the verdict,
+    # which is how a prose-first model fails.
     assert request["response_format"] == {
         "type": "json_schema",
         "json_schema": {
             "name": "grounding_verdict",
             "schema": {
                 "type": "object",
-                "properties": {"verdict": {"enum": ["grounded", "ungrounded"]}},
+                "properties": {
+                    "verdict": {"enum": ["grounded", "ungrounded"]},
+                    "unsupported": {
+                        "type": "array",
+                        "items": {"type": "string", "maxLength": 200},
+                        "maxItems": 10,
+                        "description": (
+                            "Verbatim short quotes of the answer's factual assertions the cited "
+                            "passages do not support. Present only when the verdict is ungrounded."
+                        ),
+                    },
+                },
                 "required": ["verdict"],
                 "additionalProperties": False,
             },
@@ -541,7 +689,12 @@ def test_a_grounded_judge_verdict_grounds_the_answer():
     assert payload["is_grounded"] is True
     assert payload["translation_mode"] == TRANSLATION_MODE_NONE
     assert payload["policy"] == POLICY_VERDICT_MARKED
-    assert payload["judge"] == {"ran": True, "outcome": JUDGE_OUTCOME_COMPLETED, "verdict": VERDICT_GROUNDED}
+    assert payload["judge"] == {
+        "ran": True,
+        "outcome": JUDGE_OUTCOME_COMPLETED,
+        "verdict": VERDICT_GROUNDED,
+        "unsupported": [],
+    }
     assert payload["citations"] == [{"provenance": {"file_id": "f-1"}, "text": "the grievance passage", "score": 0.9}]
     assert payload["invalid_citations"] == []
     assert payload["marking"] == {"required": False, "reason": None}
@@ -621,6 +774,7 @@ def test_the_payload_is_the_projection_contract_verbatim():
         "citations",
         "invalid_citations",
         "insufficient_evidence",
+        "grounding_unsupported",
         "findings",
         "source_documents",
         "marking",

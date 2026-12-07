@@ -897,6 +897,37 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     const metadata = frames.find((f) => f.type === 'metadata');
     expect(metadata.grounding_status).toBe('ungrounded');
     expect(metadata.is_grounded).toBe(false);
+    // No annotation in this fixture: the key stays ABSENT (additive-absent
+    // — "nothing to attribute", not an empty claim).
+    expect(metadata.grounding_unsupported).toBeUndefined();
+  });
+
+  it('the judge annotation rides the verdict frame and the metadata additively', async () => {
+    // (#2387) An annotated ungrounded verdict: the verbatim quotes are the
+    // measurement substrate — which assertions the strict judge refuses —
+    // so they ride BOTH client frames, and a grounded verdict never
+    // carries the key.
+    setupAgentQuery();
+    const annotatedVerdict = {
+      ...UNGROUNDED_VERDICT,
+      grounding_unsupported: ['the optimal protection', 'limits acute spikes']
+    };
+    axios.post.mockResolvedValue({
+      status: 200,
+      headers: {},
+      data: answeredRunStream({ verdict: annotatedVerdict })
+    });
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'q' }]
+    });
+
+    const frames = parseSSEEvents(response.text);
+    const verdictFrame = frames.find((f) => f.type === 'agent_verdict');
+    expect(verdictFrame.grounding_unsupported).toEqual(['the optimal protection', 'limits acute spikes']);
+    const metadata = frames.find((f) => f.type === 'metadata');
+    expect(metadata.grounding_unsupported).toEqual(['the optimal protection', 'limits acute spikes']);
   });
 
   it('a completed insufficiency run persists the V05 abstention vocabulary (cross-mode parity)', async () => {

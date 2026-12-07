@@ -56,6 +56,7 @@ const { withSpan } = require('../shared-lib/tracing');
 // spied on in the tests, and a destructured copy would freeze the original
 // function before the spy is installed.
 const nodeCrypto = require('node:crypto');
+const os = require('os');
 const dbService = require('../shared-lib/db-connection-service');
 const { AsyncJobGate } = require('./async-job-gate');
 // ONE query-normalization helper (review !622 round 9, #78698): see
@@ -118,6 +119,64 @@ const ADVISOR_MIN_NEGATIVE_GAIN = Math.max(1, intEnv(process.env.OKF_ADVISOR_MIN
 // in-carrier pairs cost model calls.
 const ADVISOR_MAX_RIVAL_PAIRS = Math.max(1, intEnv(process.env.OKF_ADVISOR_MAX_RIVAL_PAIRS, 2));
 const ADVISOR_MAX_ADDS = Math.max(1, intEnv(process.env.OKF_ADVISOR_MAX_ADDS, 3));
+
+// #2373 — the liveness LEASE on run/explain placeholders. The in-flight
+// maps are per-process: a second replica (or a blue-green swap) answering a
+// poll holds an empty map and would reap the first replica live generation.
+// The lease is doc-borne (liveness: {instance, at}) — the topic-links lease
+// trio (TAKE/REFRESH/RELEASE, ownership predicates, DATE_TIMESTAMP
+// staleness; the DATE_PARSE trap is documented there and respected here).
+// The reap rule everywhere below: reap iff the lease is ABSENT (legacy
+// docs), OURS-but-not-in-flight (the post-restart ghost — the #2358 map
+// consult keeps same-process precision), or STALE (holder dead). SKIP iff a
+// FRESH FOREIGN lease — another replica holds the generation.
+const LEASE_INSTANCE = os.hostname();
+const LEASE_HEARTBEAT_MS = intEnv(process.env.OKF_HEAD_TEST_HEARTBEAT_MS, 10000);
+// The fresh window floors at two beats: a lease that expires BETWEEN two
+// refreshes makes the cross-process protection silently a no-op (the
+// topic-links invariant, verbatim).
+const LEASE_FRESH_MS = Math.max(
+  2 * LEASE_HEARTBEAT_MS,
+  intEnv(process.env.OKF_HEAD_TEST_LEASE_FRESH_MS, 6 * LEASE_HEARTBEAT_MS)
+);
+
+function isLeaseFresh(doc) {
+  const l = doc && doc.liveness;
+  if (!l || !l.instance || l.instance === LEASE_INSTANCE) return false;
+  const at = Date.parse(l.at);
+  if (Number.isNaN(at)) return false; // fail-safe toward cleanup
+  return Date.now() - at < LEASE_FRESH_MS;
+}
+
+// REFRESH/RELEASE with the own-instance predicate: a finishing generation
+// must not erase the lease of the replica that took over from it, and a
+// stalled generation must not stamp a foreign holder.
+const LEASE_REFRESH_AQL =
+  'FOR d IN ' +
+  'okf_head_test_runs' +
+  ' FILTER d._key == @key && d.liveness != null && d.liveness.instance == @instance ' +
+  'UPDATE d WITH { liveness: { instance: @instance, at: @at } } IN okf_head_test_runs';
+const LEASE_RELEASE_AQL =
+  'FOR d IN ' +
+  'okf_head_test_runs' +
+  ' FILTER d._key == @key && d.liveness != null && d.liveness.instance == @instance ' +
+  'UPDATE d WITH { liveness: null } IN okf_head_test_runs';
+
+// One unref-ed interval per in-flight generation. Unreachable DB: the
+// refresh is fire-and-forget — the staleness window, not the transport,
+// decides liveness.
+function startLeaseHeartbeat(db, runKey) {
+  const hb = setInterval(() => {
+    db.query(LEASE_REFRESH_AQL, { key: runKey, instance: LEASE_INSTANCE, at: new Date().toISOString() }).catch(
+      () => {}
+    );
+  }, LEASE_HEARTBEAT_MS);
+  hb.unref();
+  return () => {
+    clearInterval(hb);
+    db.query(LEASE_RELEASE_AQL, { key: runKey, instance: LEASE_INSTANCE }).catch(() => {});
+  };
+}
 // Sibling context for the LLM prompt (matches the lab's sibling bound).
 const SIBLING_CONTEXT_LIMIT = 20;
 // Deterministic forbidden-negative templates: {tag} is substituted.
@@ -2628,6 +2687,7 @@ async function beginRunSuite(repoId, suiteKey, opts = {}) {
     suite_key: suiteKey,
     created_at: new Date().toISOString(),
     created_by: (opts.actor && opts.actor.user_id) || 'system',
+    liveness: { instance: LEASE_INSTANCE, at: new Date().toISOString() },
     payload: {}
   };
   try {
@@ -2639,6 +2699,7 @@ async function beginRunSuite(repoId, suiteKey, opts = {}) {
     suiteRunInFlight.delete(suiteKey);
     throw e;
   }
+  const releaseLease = startLeaseHeartbeat(db, runKey);
   logger.info('head-suite.run_started', {
     repo_id: repoId,
     suite_key: suiteKey,
@@ -2673,6 +2734,10 @@ async function beginRunSuite(repoId, suiteKey, opts = {}) {
       const code = typeof e.code === 'string' && e.code ? e.code : 'RUN_FAILED';
       const failDoc = {
         ...placeholder,
+        // #2373 — RELEASE: the terminal doc must not carry a lease (a
+        // terminal doc is never reaped, but a dead holder stamp is noise
+        // the next reader would have to reason about)
+        liveness: null,
         status: 'failed',
         error: { code, message: e.message }
       };
@@ -2691,7 +2756,10 @@ async function beginRunSuite(repoId, suiteKey, opts = {}) {
         });
       throw e;
     })
-    .finally(() => suiteRunInFlight.delete(suiteKey));
+    .finally(() => {
+      suiteRunInFlight.delete(suiteKey);
+      releaseLease();
+    });
   done.catch((e) =>
     logger.error('head-suite.run.async_failed', {
       repo_id: repoId,
@@ -2739,6 +2807,12 @@ async function getRunSuite(repoId, suiteKey, runKey, opts = {}) {
     // doc from a dead process IS an orphan and reaps exactly as before.
     if (doc.kind === 'explain' && explainInFlight.get(suiteKey) === runKey) {
       return { run_key: runKey, kind: 'explain', status: 'running', payload: {} };
+    }
+    // #2373 — the third signal, cross-process: a FRESH FOREIGN lease means
+    // another replica holds the generation. Skip (the poll keeps waiting);
+    // only an ABSENT, OWN-but-not-in-flight, or STALE lease reaps.
+    if (isLeaseFresh(doc)) {
+      return { run_key: runKey, suite_key: suiteKey, status: 'running', progress: doc.progress || null };
     }
     const failDoc = {
       ...doc,
@@ -2797,7 +2871,47 @@ async function sweepInterruptedRuns() {
       run_keys: reaped.map((d) => d._key)
     });
   }
-  return reaped.length;
+  // #2373 — the SAME repair for explain placeholders: a 'running' explain
+  // doc this process does not hold in flight has no writer left (the
+  // process that would terminalize it is gone). Repaired ONCE here, at
+  // boot — the lazy reap covers only the window until the next restart.
+  // The lease decides (absent/ours-not-in-flight/stale reaps; fresh
+  // foreign skips), and each replace RE-READS the doc first — the
+  // completion race must not widen (a doc that terminalized between the
+  // query and here keeps its terminal state).
+  const explainRows = await (
+    await db.query(`FOR d IN ${HEAD_TEST_RUNS_COLLECTION} FILTER d.kind == 'explain' && d.status == 'running' RETURN d`)
+  ).all();
+  let sweptExplain = 0;
+  for (const d of explainRows) {
+    if (explainInFlight.get(suiteKeyOf(d)) === d._key) continue;
+    if (isLeaseFresh(d)) continue;
+    const fresh = await db
+      .collection(HEAD_TEST_RUNS_COLLECTION)
+      .document(d._key)
+      .catch(() => null);
+    if (!fresh || fresh.status !== 'running' || isLeaseFresh(fresh)) continue;
+    await db
+      .collection(HEAD_TEST_RUNS_COLLECTION)
+      .replace(d._key, {
+        ...fresh,
+        status: 'failed',
+        error: {
+          code: 'RUN_INTERRUPTED',
+          message: 'the run was interrupted (worker died or the server restarted) — start a new run'
+        }
+      })
+      .catch(() => {});
+    sweptExplain += 1;
+  }
+  if (sweptExplain) {
+    logger.warn('head-suite.explain.sweep_interrupted', { reaped: sweptExplain });
+  }
+  return reaped.length + sweptExplain;
+}
+
+function suiteKeyOf(doc) {
+  return doc && doc.suite_key;
 }
 
 /**
@@ -3298,6 +3412,7 @@ async function beginExplainFailures(repoId, suiteKey, opts = {}) {
     suite_key: suiteKey,
     created_at: new Date().toISOString(),
     created_by: (opts.actor && opts.actor.user_id) || 'system',
+    liveness: { instance: LEASE_INSTANCE, at: new Date().toISOString() },
     payload: {}
   };
   try {
@@ -3308,6 +3423,7 @@ async function beginExplainFailures(repoId, suiteKey, opts = {}) {
     explainInFlight.delete(suiteKey);
     throw e;
   }
+  const releaseLease = startLeaseHeartbeat(db, runKey);
   logger.info('head-suite.explain_started', { repo_id: repoId, suite_key: suiteKey, run_key: runKey });
   const done = explainSuiteFailures(repoId, suiteKey, { ...opts, runKey })
     .catch(async (e) => {
@@ -3322,6 +3438,7 @@ async function beginExplainFailures(repoId, suiteKey, opts = {}) {
         .update(runKey, {
           status: 'failed',
           error: { code, message: e.message },
+          liveness: null,
           updated_at: new Date().toISOString()
         })
         .catch((dbErr) => {
@@ -3334,7 +3451,10 @@ async function beginExplainFailures(repoId, suiteKey, opts = {}) {
         });
       throw e;
     })
-    .finally(() => explainInFlight.delete(suiteKey));
+    .finally(() => {
+      explainInFlight.delete(suiteKey);
+      releaseLease();
+    });
   done.catch((e) =>
     logger.error('head-suite.explain.async_failed', {
       repo_id: repoId,

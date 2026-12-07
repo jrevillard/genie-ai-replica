@@ -34,6 +34,9 @@
 {{- $okf := .Values.okf | default dict -}}
 {{- $opea := .Values.opea | default dict -}}
 {{- $opeaRetriever := index $opea "retriever" | default dict -}}
+{{- $opeaChatqna := index $opea "chatqna" | default dict -}}
+{{- $opeaReranker := index $opea "reranker" | default dict -}}
+{{- $opeaEmbedding := index $opea "embedding" | default dict -}}
 {{- $gpu := $opea.gpu | default dict -}}
 {{- $gpuMode := $gpu.mode | default "" -}}
 {{- $gpuNodeHost := $gpu.nodeHost | default "" -}}
@@ -331,6 +334,49 @@
     (dict "name" "MODEL_DETECT_TTL" "value" "60")
     (dict "name" "MODEL_PROBE_TIMEOUT_SECONDS" "value" "10")
 -}}
+{{- /* The retrieval/rerank knob family — the SAME names the legacy
+  query path reads, rendered from the SAME values keys the sibling
+  templates render them from (opea.retriever.* for the retrieval knobs,
+  opea.chatqna.* for the rerank selection chatqna authoritatively reads,
+  opea.reranker.* for the adaptive-selection math, opea.embedding.modelId
+  for the embedding model the TEI tier serves). One values override moves
+  both lanes. The family, its defaults and its written waivers are pinned
+  by the parity manifest (tests/config-validator/parity-manifest.json):
+  chart CI reads that manifest against THIS template's render
+  (scripts/ci/agent-knob-parity.py, the chart:parity job), so a knob
+  dropped here fails the pipeline, and a waived knob is refused here for
+  the same reason it is refused in the compose agent block. The three
+  MODEL_* timeout literals are Compose's own defaults — the tuning
+  constants this template's head describes, with no values key anywhere
+  in the chart. */ -}}
+{{- $knobEnv := list
+    (dict "name" "RETRIEVER_ARANGO_SEARCH_MODE" "value" ($opeaRetriever.retrieverArangoSearchMode | default "vector" | toString))
+    (dict "name" "RETRIEVER_ARANGO_SEARCH_START" "value" ($opeaRetriever.retrieverArangoSearchStart | default "chunk" | toString))
+    (dict "name" "RETRIEVER_ARANGO_DISTANCE_STRATEGY" "value" ($opeaRetriever.retrieverArangoDistanceStrategy | default "COSINE" | toString))
+    (dict "name" "RETRIEVER_ARANGO_FILTER_STRATEGY" "value" ($opeaRetriever.retrieverArangoFilterStrategy | default "OR" | toString))
+    (dict "name" "RETRIEVER_ARANGO_K" "value" ($opeaRetriever.retrieverArangoK | default "20" | toString))
+    (dict "name" "RETRIEVER_ARANGO_SCORE_THRESHOLD" "value" ($opeaRetriever.retrieverArangoScoreThreshold | default "0.2" | toString))
+    (dict "name" "RETRIEVER_HYBRID_RETRIEVAL_ENABLED" "value" (include "genieai-umbrella.boolEnvValue" (dict "value" $opeaRetriever.retrieverHybridRetrievalEnabled "default" true)))
+    (dict "name" "RETRIEVER_HYBRID_RRF_K" "value" ($opeaRetriever.retrieverHybridRrfK | default "60" | toString))
+    (dict "name" "RETRIEVER_HYBRID_BM25_CANDIDATES" "value" ($opeaRetriever.retrieverHybridBm25Candidates | default "50" | toString))
+    (dict "name" "RETRIEVER_HYBRID_DENSE_WEIGHT" "value" ($opeaRetriever.retrieverHybridDenseWeight | default "1.0" | toString))
+    (dict "name" "RETRIEVER_HYBRID_LEXICAL_WEIGHT" "value" ($opeaRetriever.retrieverHybridLexicalWeight | default "1.0" | toString))
+    (dict "name" "RETRIEVER_HYBRID_BM25_ANALYZER" "value" ($opeaRetriever.retrieverHybridBm25Analyzer | default "text_en" | toString))
+    (dict "name" "RERANKING_STRATEGY" "value" ($opeaChatqna.rerankingStrategy | default "slice" | toString))
+    (dict "name" "RERANKING_THRESHOLD" "value" ($opeaChatqna.rerankingThreshold | default "0.75" | toString))
+    (dict "name" "RERANKER_TOP_N" "value" ($opeaChatqna.rerankerTopN | default "3" | toString))
+    (dict "name" "RERANKER_SCORE_CALIBRATION" "value" ($opeaChatqna.rerankerScoreCalibration | default "none" | toString))
+    (dict "name" "RERANKER_SCORE_TEMPERATURE" "value" ($opeaChatqna.rerankerScoreTemperature | default "1.0" | toString))
+    (dict "name" "NOVELTY_SIGMOID_A" "value" ($opeaReranker.noveltySigmoidA | default "20.0" | toString))
+    (dict "name" "NOVELTY_SIGMOID_B" "value" ($opeaReranker.noveltySigmoidB | default "0.25" | toString))
+    (dict "name" "CONTEXT_DECAY_FACTOR" "value" ($opeaReranker.contextDecayFactor | default "0.0025" | toString))
+    (dict "name" "MIN_VALUE_THRESHOLD" "value" ($opeaReranker.minValueThreshold | default "-1.0" | toString))
+    (dict "name" "MODEL_RERANK_TIMEOUT_SECONDS" "value" "300")
+    (dict "name" "MODEL_CONNECT_TIMEOUT_SECONDS" "value" "30")
+    (dict "name" "MODEL_HUB_EMBED_TIMEOUT_SECONDS" "value" "600")
+    (dict "name" "TEI_EMBED_MODEL" "value" ($opeaEmbedding.modelId | default "BAAI/bge-large-en-v1.5" | toString))
+    (dict "name" "EMBEDDING_QUERY_INSTRUCTIONS" "value" "")
+-}}
 {{- /* The secrets the operator provides: the ArangoDB password (the
   chart's own arango-root-secret), the GPU node's API key (the chart's
   vllm-api-key Secret) and the pause continuation's HMAC key (an
@@ -357,7 +403,7 @@
     "securityContext" ($agentServer.securityContext | default dict)
     "volumes" (list (dict "name" "tool-catalog" "configMap" (dict "name" "agent-tool-catalog")))
     "volumeMounts" (list (dict "name" "tool-catalog" "mountPath" "/app/config" "readOnly" true))
-    "env" (include "genieai-umbrella.envRowsDedupe" (concat $addressEnv $budgetEnv $tuningEnv $secretEnv $existingRows | toJson) | fromJsonArray)
+    "env" (include "genieai-umbrella.envRowsDedupe" (concat $addressEnv $budgetEnv $tuningEnv $knobEnv $secretEnv $existingRows | toJson) | fromJsonArray)
     "probes" (dict
       "readiness" (dict "httpGet" (dict "path" "/ready" "port" $port) "initialDelaySeconds" 10 "periodSeconds" 30 "timeoutSeconds" 10 "failureThreshold" 3)
       "liveness" (dict "httpGet" (dict "path" "/ready" "port" $port) "initialDelaySeconds" 30 "periodSeconds" 30 "timeoutSeconds" 10 "failureThreshold" 3)

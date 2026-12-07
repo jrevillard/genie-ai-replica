@@ -101,10 +101,12 @@ class ArangoConfig:
             search_start=search_start,
             distance_strategy=distance_strategy,
             use_approx_search=str(source.get("RETRIEVER_ARANGO_USE_APPROX_SEARCH", "false")).lower() == "true",
-            # The record's discrepancy table: the deployed value is 20, the
-            # code default 4. The code default is what applies here.
-            k=int(source.get("RETRIEVER_ARANGO_K", 4)),
-            score_threshold=float(source.get("RETRIEVER_ARANGO_SCORE_THRESHOLD", 0.1)),
+            # The record's discrepancy table (deployed 20 / code 4) is
+            # closed: the code default is the deployed value, so one
+            # number governs both lanes and the parity manifest pins it
+            # (tests/config-validator/parity-manifest.json).
+            k=int(source.get("RETRIEVER_ARANGO_K", 20)),
+            score_threshold=float(source.get("RETRIEVER_ARANGO_SCORE_THRESHOLD", 0.2)),
             num_centroids=int(source.get("RETRIEVER_ARANGO_NUM_CENTROIDS", 1)),
             filter_strategy=filter_strategy,
             # The ONE knob here that is NOT a recorded knob: the deployment's

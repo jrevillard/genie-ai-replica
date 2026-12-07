@@ -1758,6 +1758,45 @@ services:
       - OPENAI_API_KEY=${VLLM_API_KEY:-}
       - VLLM_API_KEY=${VLLM_API_KEY:-}
       - OPEA_SSL_SKIP_VERIFY=${OPEA_SSL_SKIP_VERIFY:-}
+      # The retrieval/rerank knob family — the SAME names, with the SAME
+      # defaults, the legacy query path reads (the retriever, chatqna and
+      # reranker blocks carry the identical rows), so one .env line tunes
+      # both lanes. The family, its defaults and its written waivers are
+      # pinned by the parity manifest (tests/config-validator/
+      # parity-manifest.json): the waived knobs (FETCH_K, DISTANCE_THRESHOLD,
+      # LAMBDA_MULT, the traversal and exact-scan/index-shape knobs) are
+      # deliberately NOT forwarded — the agent's env surface does not read
+      # them, and forwarding a dead knob would only pretend it is honored.
+      - RETRIEVER_ARANGO_SEARCH_MODE=${RETRIEVER_ARANGO_SEARCH_MODE:-vector}
+      - RETRIEVER_ARANGO_SEARCH_START=${RETRIEVER_ARANGO_SEARCH_START:-chunk}
+      - RETRIEVER_ARANGO_DISTANCE_STRATEGY=${RETRIEVER_ARANGO_DISTANCE_STRATEGY:-COSINE}
+      - RETRIEVER_ARANGO_FILTER_STRATEGY=${RETRIEVER_ARANGO_FILTER_STRATEGY:-OR}
+      - RETRIEVER_ARANGO_K=${RETRIEVER_ARANGO_K:-20}
+      - RETRIEVER_ARANGO_SCORE_THRESHOLD=${RETRIEVER_ARANGO_SCORE_THRESHOLD:-0.2}
+      - RETRIEVER_HYBRID_RETRIEVAL_ENABLED=${RETRIEVER_HYBRID_RETRIEVAL_ENABLED:-true}
+      - RETRIEVER_HYBRID_RRF_K=${RETRIEVER_HYBRID_RRF_K:-60}
+      - RETRIEVER_HYBRID_BM25_CANDIDATES=${RETRIEVER_HYBRID_BM25_CANDIDATES:-50}
+      - RETRIEVER_HYBRID_DENSE_WEIGHT=${RETRIEVER_HYBRID_DENSE_WEIGHT:-1.0}
+      - RETRIEVER_HYBRID_LEXICAL_WEIGHT=${RETRIEVER_HYBRID_LEXICAL_WEIGHT:-1.0}
+      - RETRIEVER_HYBRID_BM25_ANALYZER=${RETRIEVER_HYBRID_BM25_ANALYZER:-text_en}
+      - RERANKING_STRATEGY=${RERANKING_STRATEGY:-slice}
+      - RERANKING_THRESHOLD=${RERANKING_THRESHOLD:-0.75}
+      - RERANKER_TOP_N=${RERANKER_TOP_N:-3}
+      - RERANKER_SCORE_CALIBRATION=${RERANKER_SCORE_CALIBRATION:-none}
+      - RERANKER_SCORE_TEMPERATURE=${RERANKER_SCORE_TEMPERATURE:-1.0}
+      - NOVELTY_SIGMOID_A=${NOVELTY_SIGMOID_A:-20.0}
+      - NOVELTY_SIGMOID_B=${NOVELTY_SIGMOID_B:-0.25}
+      - CONTEXT_DECAY_FACTOR=${CONTEXT_DECAY_FACTOR:-0.0025}
+      - MIN_VALUE_THRESHOLD=${MIN_VALUE_THRESHOLD:--1.0}
+      - MODEL_RERANK_TIMEOUT_SECONDS=${MODEL_RERANK_TIMEOUT_SECONDS:-300}
+      - MODEL_CONNECT_TIMEOUT_SECONDS=${MODEL_CONNECT_TIMEOUT_SECONDS:-30}
+      - MODEL_HUB_EMBED_TIMEOUT_SECONDS=${MODEL_HUB_EMBED_TIMEOUT_SECONDS:-600}
+      # The embedding model the deployment serves — the SAME fact the
+      # embedding tier's EMBEDDING_MODEL_ID names — so the agent resolves
+      # the query instruction for the model actually served, not for the
+      # code default. One .env line moves every consumer.
+      - TEI_EMBED_MODEL=${EMBEDDING_MODEL_ID:-BAAI/bge-large-en-v1.5}
+      - EMBEDDING_QUERY_INSTRUCTIONS=${EMBEDDING_QUERY_INSTRUCTIONS:-}
     volumes:
       # The tool catalog — read-only: the service reads the deployment's
       # file and never writes it.

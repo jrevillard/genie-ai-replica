@@ -1,0 +1,290 @@
+{
+  "version": 1,
+  "description": "The retrieval/rerank/generation knob-family parity manifest (ADR agentic-017, decision D18: the parity contract becomes a ratchet). One row per variable the recorded query path tunes, shared under the SAME name and the SAME default by the legacy lane and the agent service, plus the written waivers. Gates: (a) compose forward parity and (b) agent-code defaults equal to the manifest defaults run as static reads in this suite (validators/validate-agent-parity-manifest.js); gate (c), the chart render carrying every non-waived agent-read name, runs in chart CI (scripts/ci/agent-knob-parity.py, invoked by the chart:parity job) because the config-validator is static-file-only and renders nothing. The manifest is versioned: a change to the row set is a deliberate contract change, reviewed as such. Defaults are the DEPLOYED values (what the compose blocks forward and the chart renders), which the agent's code defaults must equal. Rows whose consumers include \"agent\" are the agent's env surface: capabilities/adapters/env_config.py and capabilities/adapters/query_instruction.py (the row's `source` names the file that reads the default). The family is the documented knob-prefix set (RETRIEVER_*, RERANKING_*/RERANKER_*, MODEL_RERANK_*/MODEL_CONNECT_TIMEOUT_SECONDS/MODEL_HUB_EMBED_TIMEOUT_SECONDS, NOVELTY_*, CONTEXT_DECAY_FACTOR, MIN_VALUE_THRESHOLD, TEI_EMBED_MODEL, EMBEDDING_QUERY_INSTRUCTIONS); connection facts and posture flags (ARANGO_*, TEI_*_ENDPOINT, VLLM_*, OKF_ENABLED) are addressing, not tuning, and stay out. TEI_EMBED_MODEL is the agent/retriever-side name for the embedding model the deployment serves; both deployment surfaces derive it from the embedding tier's own model id (compose: EMBEDDING_MODEL_ID, chart: opea.embedding.modelId), so one deployment setting moves every consumer.",
+  "variables": [
+    {
+      "name": "AGENT_TRANSLATION_MAX_CALLS",
+      "default": "",
+      "consumers": ["backend"],
+      "waived": true,
+      "waiver": "BFF-owned: the translation relay's call budget on the agent path; the agent service does not read it."
+    },
+    {
+      "name": "AGENT_TRANSLATION_MAX_TOKENS",
+      "default": "",
+      "consumers": ["backend"],
+      "waived": true,
+      "waiver": "BFF-owned: the translation relay's answer budget on the agent path; the agent service does not read it."
+    },
+    {
+      "name": "CHATQNA_TYPE",
+      "default": "ChatQnA",
+      "consumers": ["chatqna"],
+      "waived": true,
+      "waiver": "The legacy lane's OPEA pipeline selector; it dies with the legacy lane, which the ADR records as out of scope."
+    },
+    {
+      "name": "CONTEXT_DECAY_FACTOR",
+      "default": "0.0025",
+      "consumers": ["reranker", "agent"],
+      "source": "components/agent-service/capabilities/adapters/env_config.py"
+    },
+    {
+      "name": "EMBEDDING_QUERY_INSTRUCTIONS",
+      "default": "",
+      "consumers": ["retriever", "agent"],
+      "source": "components/agent-service/capabilities/adapters/query_instruction.py"
+    },
+    {
+      "name": "MIN_VALUE_THRESHOLD",
+      "default": "-1.0",
+      "consumers": ["reranker", "agent"],
+      "source": "components/agent-service/capabilities/adapters/env_config.py"
+    },
+    {
+      "name": "MODEL_CONNECT_TIMEOUT_SECONDS",
+      "default": "30",
+      "consumers": ["reranker", "chatqna", "dataprep", "agent"],
+      "source": "components/agent-service/capabilities/adapters/env_config.py"
+    },
+    {
+      "name": "MODEL_HUB_EMBED_TIMEOUT_SECONDS",
+      "default": "600",
+      "consumers": ["retriever", "dataprep", "agent"],
+      "source": "components/agent-service/capabilities/adapters/env_config.py"
+    },
+    {
+      "name": "MODEL_RERANK_TIMEOUT_SECONDS",
+      "default": "300",
+      "consumers": ["reranker", "agent"],
+      "source": "components/agent-service/capabilities/adapters/env_config.py"
+    },
+    {
+      "name": "NOVELTY_SIGMOID_A",
+      "default": "20.0",
+      "consumers": ["reranker", "agent"],
+      "source": "components/agent-service/capabilities/adapters/env_config.py"
+    },
+    {
+      "name": "NOVELTY_SIGMOID_B",
+      "default": "0.25",
+      "consumers": ["reranker", "agent"],
+      "source": "components/agent-service/capabilities/adapters/env_config.py"
+    },
+    {
+      "name": "RERANKER_SCORE_CALIBRATION",
+      "default": "none",
+      "consumers": ["chatqna", "agent"],
+      "source": "components/agent-service/capabilities/adapters/env_config.py"
+    },
+    {
+      "name": "RERANKER_SCORE_TEMPERATURE",
+      "default": "1.0",
+      "consumers": ["chatqna", "agent"],
+      "source": "components/agent-service/capabilities/adapters/env_config.py"
+    },
+    {
+      "name": "RERANKER_TOP_N",
+      "default": "3",
+      "consumers": ["chatqna", "okf-server", "agent"],
+      "source": "components/agent-service/capabilities/adapters/env_config.py"
+    },
+    {
+      "name": "RERANKING_STRATEGY",
+      "default": "slice",
+      "consumers": ["retriever", "chatqna", "okf-server", "agent"],
+      "source": "components/agent-service/capabilities/adapters/env_config.py"
+    },
+    {
+      "name": "RERANKING_THRESHOLD",
+      "default": "0.75",
+      "consumers": ["chatqna", "okf-server", "agent"],
+      "source": "components/agent-service/capabilities/adapters/env_config.py"
+    },
+    {
+      "name": "RETRIEVER_ARANGO_DISTANCE_STRATEGY",
+      "default": "COSINE",
+      "consumers": ["retriever", "dataprep", "agent"],
+      "source": "components/agent-service/capabilities/adapters/env_config.py"
+    },
+    {
+      "name": "RETRIEVER_ARANGO_DISTANCE_THRESHOLD",
+      "default": "1",
+      "consumers": ["retriever", "chatqna", "okf-server"],
+      "waived": true,
+      "waiver": "Forwarded on the deployed stack and read by nobody (the query-path contract records it)."
+    },
+    {
+      "name": "RETRIEVER_ARANGO_FETCH_K",
+      "default": "30",
+      "consumers": ["retriever", "chatqna", "okf-server"],
+      "waived": true,
+      "waiver": "Consulted only by the mmr search mode, which the served search mode (vector) never selects; the agent's env surface does not read it."
+    },
+    {
+      "name": "RETRIEVER_ARANGO_FILTER_STRATEGY",
+      "default": "OR",
+      "consumers": ["retriever", "agent"],
+      "source": "components/agent-service/capabilities/adapters/env_config.py"
+    },
+    {
+      "name": "RETRIEVER_ARANGO_K",
+      "default": "20",
+      "consumers": ["retriever", "chatqna", "okf-server", "agent"],
+      "source": "components/agent-service/capabilities/adapters/env_config.py"
+    },
+    {
+      "name": "RETRIEVER_ARANGO_LAMBDA_MULT",
+      "default": "0.5",
+      "consumers": ["retriever", "chatqna", "okf-server"],
+      "waived": true,
+      "waiver": "MMR-only; the agent's env surface does not read it."
+    },
+    {
+      "name": "RETRIEVER_ARANGO_NPROBE",
+      "default": "1",
+      "consumers": ["dataprep"],
+      "waived": true,
+      "waiver": "Read only by dataprep's vector-index maintenance; exact search (the deployed USE_APPROX_SEARCH=false) ignores it on the query path, so there is no agent-side default to share."
+    },
+    {
+      "name": "RETRIEVER_ARANGO_NUM_CENTROIDS",
+      "default": "1",
+      "consumers": ["dataprep", "retriever", "agent"],
+      "source": "components/agent-service/capabilities/adapters/env_config.py",
+      "waived": true,
+      "waiver": "Dead field in the agent's adapter: with exact search the IVF index is never consulted. The live consumer is dataprep's vector-index maintenance, which is not the agent's query path."
+    },
+    {
+      "name": "RETRIEVER_ARANGO_SCORE_THRESHOLD",
+      "default": "0.2",
+      "consumers": ["retriever", "chatqna", "okf-server", "agent"],
+      "source": "components/agent-service/capabilities/adapters/env_config.py"
+    },
+    {
+      "name": "RETRIEVER_ARANGO_SEARCH_MODE",
+      "default": "vector",
+      "consumers": ["retriever", "agent"],
+      "source": "components/agent-service/capabilities/adapters/env_config.py"
+    },
+    {
+      "name": "RETRIEVER_ARANGO_SEARCH_START",
+      "default": "chunk",
+      "consumers": ["retriever", "chatqna", "agent"],
+      "source": "components/agent-service/capabilities/adapters/env_config.py"
+    },
+    {
+      "name": "RETRIEVER_ARANGO_TRAVERSAL_CONCURRENT_BATCHES",
+      "default": "10",
+      "consumers": ["retriever"],
+      "waived": true,
+      "waiver": "The graph-traversal strategy is the legacy retriever's own capability; the agent's env surface does not read it."
+    },
+    {
+      "name": "RETRIEVER_ARANGO_TRAVERSAL_ENABLED",
+      "default": "true",
+      "consumers": ["retriever", "chatqna"],
+      "waived": true,
+      "waiver": "The graph-traversal strategy is the legacy retriever's own capability; the agent's env surface does not read it."
+    },
+    {
+      "name": "RETRIEVER_ARANGO_TRAVERSAL_MAX_DEPTH",
+      "default": "2",
+      "consumers": ["retriever", "chatqna"],
+      "waived": true,
+      "waiver": "The graph-traversal strategy is the legacy retriever's own capability; the agent's env surface does not read it."
+    },
+    {
+      "name": "RETRIEVER_ARANGO_TRAVERSAL_MAX_EDGES_PER_NODE",
+      "default": "2000",
+      "consumers": ["retriever"],
+      "waived": true,
+      "waiver": "The graph-traversal strategy is the legacy retriever's own capability; the agent's env surface does not read it."
+    },
+    {
+      "name": "RETRIEVER_ARANGO_TRAVERSAL_MAX_LINKS",
+      "default": "300000",
+      "consumers": ["retriever"],
+      "waived": true,
+      "waiver": "The graph-traversal strategy is the legacy retriever's own capability; the agent's env surface does not read it."
+    },
+    {
+      "name": "RETRIEVER_ARANGO_TRAVERSAL_MAX_RETURNED",
+      "default": "5",
+      "consumers": ["retriever", "chatqna"],
+      "waived": true,
+      "waiver": "The graph-traversal strategy is the legacy retriever's own capability; the agent's env surface does not read it."
+    },
+    {
+      "name": "RETRIEVER_ARANGO_TRAVERSAL_SCORE_THRESHOLD",
+      "default": "0.7",
+      "consumers": ["retriever", "chatqna"],
+      "waived": true,
+      "waiver": "The graph-traversal strategy is the legacy retriever's own capability; the agent's env surface does not read it."
+    },
+    {
+      "name": "RETRIEVER_ARANGO_USE_APPROX_SEARCH",
+      "default": "false",
+      "consumers": ["retriever", "agent"],
+      "source": "components/agent-service/capabilities/adapters/env_config.py",
+      "waived": true,
+      "waiver": "Dead field in the agent's adapter: the served search mode is vector with an exact scan, so the flag decides nothing on the query path. Forwarding it would green-wash the exact-scan scaling wall, which the ADR records as a measured dataprep/retriever follow-up, never a forwarding act."
+    },
+    {
+      "name": "RETRIEVER_HYBRID_BM25_ANALYZER",
+      "default": "text_en",
+      "consumers": ["retriever", "agent"],
+      "source": "components/agent-service/capabilities/adapters/env_config.py"
+    },
+    {
+      "name": "RETRIEVER_HYBRID_BM25_CANDIDATES",
+      "default": "50",
+      "consumers": ["retriever", "agent"],
+      "source": "components/agent-service/capabilities/adapters/env_config.py"
+    },
+    {
+      "name": "RETRIEVER_HYBRID_DENSE_WEIGHT",
+      "default": "1.0",
+      "consumers": ["retriever", "agent"],
+      "source": "components/agent-service/capabilities/adapters/env_config.py"
+    },
+    {
+      "name": "RETRIEVER_HYBRID_LEXICAL_WEIGHT",
+      "default": "1.0",
+      "consumers": ["retriever", "agent"],
+      "source": "components/agent-service/capabilities/adapters/env_config.py"
+    },
+    {
+      "name": "RETRIEVER_HYBRID_RETRIEVAL_ENABLED",
+      "default": "true",
+      "consumers": ["retriever", "agent"],
+      "source": "components/agent-service/capabilities/adapters/env_config.py"
+    },
+    {
+      "name": "RETRIEVER_HYBRID_RRF_K",
+      "default": "60",
+      "consumers": ["retriever", "agent"],
+      "source": "components/agent-service/capabilities/adapters/env_config.py"
+    },
+    {
+      "name": "TEI_EMBED_MODEL",
+      "default": "BAAI/bge-large-en-v1.5",
+      "consumers": ["retriever", "agent"],
+      "source": "components/agent-service/capabilities/adapters/query_instruction.py"
+    },
+    {
+      "name": "*_PASSWORD, *_SECRET, *_API_KEY, *_TOKEN, *_BEARER (secrets class)",
+      "class": "secrets",
+      "consumers": [],
+      "waived": true,
+      "waiver": "Secret material is delivered through Secrets and credential references on every surface, never as a comparable default; the chart's secretProvided wiring (scripts/ci/config-parity-allowlist.json) asserts the delivery."
+    },
+    {
+      "name": "VUE_APP_* (web) and the mobile app's build-time configuration (client-surface class)",
+      "class": "client-surface",
+      "consumers": [],
+      "waived": true,
+      "waiver": "Client-side surface: the browser and mobile apps consume their own build-time configuration; the service-side parity contract does not govern it."
+    }
+  ]
+}

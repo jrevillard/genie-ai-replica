@@ -83,6 +83,9 @@ class QueryService {
   constructor() {
     this.dbService = dbService; // Store the service reference instead of the promise
     this.llmChat = require('../src/adapters/opea/llm-chat'); // the llm-chat port's connector, injectable
+    if (typeof this.llmChat.chat !== 'function') {
+      throw new TypeError('llmChat connector does not implement the llm-chat port (chat)');
+    }
     this.db = null;
     this.queries = null;
     this.serviceCategories = null;
@@ -290,10 +293,11 @@ class QueryService {
   }
 
   /**
-   * Offload OPEA call to a worker thread
+   * Ask the configured llm-chat connector for an answer.
    * @param {string} url - The OPEA endpoint URL
    * @param {Object} payload - The request payload
-   * @returns {Promise<Object>} The worker result
+   * @param {Object|null} headers - Caller identity and trace headers to forward
+   * @returns {Promise<Object>} The connector result { response, metadata, responseTime }
    */
   runOPEAWorker(url, payload, headers = null) {
     // The llm-chat port's connector (worker thread mechanics live in
@@ -1063,7 +1067,6 @@ class QueryService {
         api.propagation.inject(api.context.active(), traceHeaders);
         const workerHeaders = { ...headers, ...traceHeaders };
 
-        // *** CHANGED: Use Worker Thread for OPEA Call ***
         const workerResult = await this.runOPEAWorker(opeaUrl, opeaPayload, workerHeaders);
 
         opeaResponseTime = workerResult.responseTime;

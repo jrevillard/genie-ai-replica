@@ -24,7 +24,7 @@ describe('adapters/opea llm-chat', () => {
     ({ Worker } = require('worker_threads'));
   });
 
-  it('resolves the worker answer and posts url, payload and headers', async () => {
+  it('resolves the worker answer, posts url/payload/headers, and terminates', async () => {
     const promise = Opea.chat({ url: 'http://opea:8888/v1/chatqna', payload: { messages: [] }, headers: { a: 'b' } });
     const worker = Worker.mock.results[0].value;
     worker.emit('message', { status: 'success', data: { response: 'hi', metadata: { m: 1 }, responseTime: 7 } });
@@ -34,6 +34,7 @@ describe('adapters/opea llm-chat', () => {
       payload: { messages: [] },
       headers: { a: 'b' }
     });
+    expect(worker.terminate).toHaveBeenCalled();
   });
 
   it('rejects with the worker error message', async () => {
@@ -41,6 +42,14 @@ describe('adapters/opea llm-chat', () => {
     const worker = Worker.mock.results[0].value;
     worker.emit('message', { status: 'error', error: { message: 'boom' } });
     await expect(promise).rejects.toThrow('boom');
+  });
+
+  it('rejects and terminates on a worker error event', async () => {
+    const promise = Opea.chat({ url: 'http://opea:8888/v1/chatqna', payload: {} });
+    const worker = Worker.mock.results[0].value;
+    worker.emit('error', new Error('spawn failed'));
+    await expect(promise).rejects.toThrow('spawn failed');
+    expect(worker.terminate).toHaveBeenCalled();
   });
 
   it('rejects when the worker exits nonzero', async () => {

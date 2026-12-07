@@ -287,7 +287,16 @@ class ArangoRetrievalAdapter:
         not a repository, so no repository doc names it and a fence there
         would empty it. Deleted by slice 11, not kept.
         """
-        if not self._config.okf_identity_enabled or not graph_name.startswith("OKF_"):
+        if not graph_name.startswith("OKF_"):
+            return "", {}
+        if not self._config.okf_identity_enabled:
+            # The fence is a content control: on an OKF leg with the pillar
+            # flag off it would silently serve restricted content. The flag
+            # stays the gate (the same one the CAP-1 join reads), but the
+            # misconfiguration is made loud instead of fail-open-and-quiet.
+            logger.warning(
+                f"OKF graph '{graph_name}' queried with OKF_ENABLED off: the interim content fence is NOT applied"
+            )
             return "", {}
         return build_aql_repo_fence_clause(), {"fence_graph": graph_name}
 

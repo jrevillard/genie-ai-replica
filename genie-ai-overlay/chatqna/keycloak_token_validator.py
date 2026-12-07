@@ -106,7 +106,8 @@ async def _fetch_jwks(force: bool = False):
     window, the cached set answers (the caller's kid miss stands) and no
     further GET reaches Keycloak. A set the normal path fetched inside the
     same window answers too: a forced GET seconds after a refresh would
-    return the identical set.
+    return the identical set (bar an in-window rotation — the miss then
+    stands until the window lapses, still bounded).
     """
     global _jwks_keys, _jwks_fetched_at, _jwks_forced_at
 

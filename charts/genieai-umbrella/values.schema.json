@@ -642,6 +642,11 @@
           "type": "boolean",
           "description": "THE activation switch of the tier: it decides both whether the agent workload renders and whether the backend routes the agentic branch to it (one flag, AD-9)."
         },
+        "laneSlots": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The admission lane's slot count (AGENT_LANE_SLOTS): how many agent runs may be in flight at once. One slot is enough for one user. A shared venue that runs an E2E suite next to a human tester needs more — a refused run answers 429 and no answer is streamed (issue #2388)."
+        },
         "imageTagSuffix": {
           "type": "string",
           "description": "The VARIANT suffix for the agent-server image's tag \u2014 the runtime variant the CI publishes per harness: \"\" (the default build), \"-pydantic-ai\", \"-deep-agents\". Applies to this ONE image; a per-service pin (agent.server.image.tag) names the exact tag and never receives it. The pull policy judges the BASE tag. The enum keeps the OPEA and agent vocabularies tail-disjoint (a custom suffix that is a TAIL of the other tier's would flip the strip).",

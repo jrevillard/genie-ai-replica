@@ -84,9 +84,10 @@ def chart_commits():
     unbumped change. The log is bounded where it can be, so the gate does
     not materialize the branch's whole chart history to read two SHAs.
 
-    Returns None when a range that IS this change (the diff-base range)
-    was consulted and holds zero chart commits — a definitive answer the
-    caller must report as such, not a reason to look at older history.
+    Returns None when a range that IS this change (the diff-base range
+    or the merge-base range) was consulted and holds zero chart commits —
+    a definitive answer the caller must report as such, not a reason to
+    look at older history.
     """
     base = os.environ.get("CI_MERGE_REQUEST_DIFF_BASE_SHA")
     if base:
@@ -118,11 +119,24 @@ def chart_commits():
     # branch is the same boundary the MR path uses.
     rc, out = git("merge-base", "HEAD", "origin/main")
     if rc == 0 and out:
-        rc, log = git("log", "--no-merges", "--format=%H", f"{out}..HEAD", "--", *WATCHED)
-        if rc == 0 and log:
-            return log.split("\n")
+        _, head_sha = git("rev-parse", "HEAD")
+        if out != head_sha:
+            rc, log = git(
+                "log", "--no-merges", "--format=%H", f"{out}..HEAD", "--", *WATCHED
+            )
+            if rc == 0:
+                # Zero chart commits in the merge-base range IS the answer
+                # (#2381), the same shape as the diff-base range above: the
+                # branch's older chart commits are already in the default
+                # branch, so comparing them would judge a pair this change
+                # never touched.
+                return log.split("\n") if log else None
     # No merge-base either (a shallow checkout without the default
-    # branch): the last two chart commits of HEAD. Weaker, but the
+    # branch) — or HEAD is already inside the default branch (the push
+    # to it, or a fully-merged branch being re-pushed): there the
+    # merge-base range is empty BY CONSTRUCTION and says nothing about
+    # the push, so the last two chart commits of HEAD are exactly the
+    # pair the gate must judge. Weaker than a bounded range, but the
     # gate still compares two commits of THIS history rather than
     # nothing.
     rc, out = git("log", "--no-merges", "-2", "--format=%H", "--", *WATCHED)

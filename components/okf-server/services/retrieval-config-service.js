@@ -41,7 +41,7 @@ const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
 const { isArangoNotFound, isArangoConflict } = require('./arango-errors');
-const { deriveReadAuthz } = require('./scope-authz-service');
+const { deriveReadAuthz, baseWithinMode } = require('./scope-authz-service');
 const { filterServingByAcl } = require('./access-control-service');
 const config = require('../config');
 const { workingGraphName } = require('./graph-lifecycle-service');
@@ -208,10 +208,7 @@ async function getRetrievalConfig(caller = {}) {
     // resolveGraphSet — this serving view and the carrier can never disagree
     // about what a caller may reach.
     const privileged = isSuperAdmin;
-    const base =
-      scopeMode === 'open' || authorizedRepoIds === null
-        ? allServing
-        : allServing.filter((r) => authorizedRepoIds.has(r.repo_id));
+    const base = baseWithinMode(authorizedRepoIds, scopeMode, allServing);
     const serving = filterServingByAcl(base, caller.okfScopes, privileged);
     const servingCount = serving.length;
     // WHITELIST, not negation: only a known non-legacy mode engages (a

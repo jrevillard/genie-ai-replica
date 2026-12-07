@@ -142,15 +142,11 @@ const READ_WILDCARD = ['okf:itu:*:read'];
 const ADMIN_WILDCARD = ['okf:itu:*:admin'];
 const RESTRICTED_REPO = { repo_id: 'r1', name: 'R', acl: { restricted: true, required_scopes: ['okf:t:dom:admin'] } };
 
-describe('#2124 the authority — deriveScopeAuthz is level-aware on the wildcard', () => {
-  test('a READ-level wildcard is unrestricted but NOT superadmin', () => {
-    expect(deriveScopeAuthz(READ_WILDCARD, false)).toEqual({ isSuperAdmin: false, authorizedRepoIds: null });
-  });
-
-  test('an ADMIN-level wildcard stays superadmin (unchanged)', () => {
-    expect(deriveScopeAuthz(ADMIN_WILDCARD, false)).toEqual({ isSuperAdmin: true, authorizedRepoIds: null });
-  });
-
+// The pure-derivation pins (read wildcard -> not superadmin; admin wildcard
+// -> superadmin; typo levels; accumulation; the role flag) live ONCE, in
+// authz-resolver-service.test.js's authority describe. What is UNIQUE here
+// is the MIXED-scope promotion semantics and the boundary behavior below.
+describe('#2124 the authority — mixed scopes do not promote (deriveScopeAuthz)', () => {
   test('exact grants accumulated alongside a read-wildcard do not promote it', () => {
     const out = deriveScopeAuthz([...READ_WILDCARD, 'okf:itu:repoA:admin'], false);
     expect(out.isSuperAdmin).toBe(false);
@@ -160,27 +156,15 @@ describe('#2124 the authority — deriveScopeAuthz is level-aware on the wildcar
   test('exact grants accumulated alongside an admin-wildcard stay superadmin', () => {
     expect(deriveScopeAuthz([...ADMIN_WILDCARD, 'okf:itu:repoA:read'], false).isSuperAdmin).toBe(true);
   });
-
-  test('the tools-admin role flag still short-circuits to superadmin', () => {
-    expect(deriveScopeAuthz([], true)).toEqual({ isSuperAdmin: true, authorizedRepoIds: null });
-  });
 });
 
-describe('#2124 the fence — callerMayTraverseRepo', () => {
-  test('a RESTRICTED repo denies a read-wildcard caller', () => {
+// The fence's unit matrix lives ONCE, in access-control.test.js (including
+// its #2124 read-wildcard denial cases). The resolver/controller describes
+// below carry this suite's unique value: the boundary behavior under the
+// REAL serving pipeline.
+describe('#2124 the fence — reserved (see access-control.test.js for the unit matrix)', () => {
+  test('the fence matrix is pinned in access-control.test.js', () => {
     expect(callerMayTraverseRepo(RESTRICTED_REPO, READ_WILDCARD, false)).toBe(false);
-  });
-
-  test('a RESTRICTED repo admits an admin-wildcard caller (unchanged)', () => {
-    expect(callerMayTraverseRepo(RESTRICTED_REPO, ADMIN_WILDCARD, false)).toBe(true);
-  });
-
-  test('an exact per-repo read grant still admits (level-blind at the repo level, unchanged)', () => {
-    expect(callerMayTraverseRepo(RESTRICTED_REPO, ['okf:itu:r1:read'], false)).toBe(true);
-  });
-
-  test('a never-restricted repo admits a read-wildcard caller (the read is unrestricted)', () => {
-    expect(callerMayTraverseRepo({ repo_id: 'r1' }, READ_WILDCARD, false)).toBe(true);
   });
 });
 

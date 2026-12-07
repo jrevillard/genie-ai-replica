@@ -35,14 +35,13 @@ from fastapi.testclient import TestClient
 
 import app as app_module
 
-# presidio's LemmaContextAwareEnhancer default factor — what a configured
-# context adds to a matched score. The invariant below must track it.
-CONTEXT_BONUS = 0.35
-
 
 def test_placeholder_national_ids_are_context_gated():
     """#2252: every shipped placeholder sits BELOW the threshold with context
-    words — a bare number can never fire (the crawl-job-id FP class dies)."""
+    words — a bare number can never fire (the crawl-job-id FP class dies).
+    The 'effective score crosses the threshold' half of the invariant is
+    pinned ONCE, in test_scan.py, through the canonical
+    effective_recognizer_score() helper — not re-derived here."""
     for entity, patterns in app_module.NATIONAL_ID_PATTERNS.items():
         for p in patterns:
             assert p["score"] < app_module.DEFAULT_SCORE_THRESHOLD, (
@@ -54,31 +53,32 @@ def test_placeholder_national_ids_are_context_gated():
                 f"{entity} {p['name']} carries no context words — a "
                 "below-threshold recognizer without context is a silent no-op"
             )
-
-
-def test_placeholder_effective_score_crosses_threshold():
-    """Context must lift every placeholder past the threshold (else the
-    recognizer is a false-negative on the authoritative gate)."""
-    for entity, patterns in app_module.NATIONAL_ID_PATTERNS.items():
-        for p in patterns:
-            effective = p["score"] + CONTEXT_BONUS
-            assert effective >= app_module.DEFAULT_SCORE_THRESHOLD, (
-                f"{entity} {p['name']} effective {effective} < threshold — "
-                "the context gate makes it a silent false-negative"
+            assert app_module.effective_recognizer_score(p) >= app_module.DEFAULT_SCORE_THRESHOLD, (
+                f"{entity} {p['name']} cannot cross the threshold — the "
+                "context gate makes it a silent false-negative"
             )
 
 
-def test_placeholder_context_words_are_substring_safe():
-    """The enhancer matches context as SUBSTRINGS of surrounding lemmas — a
-    context word like 'id' would fire on 'did' or 'consider'. The shipped
-    words must not be short enough to ride inside unrelated lemmas."""
+def test_placeholder_context_words_are_single_common_safe():
+    """The engine matches context WHOLE-WORD against surrounding lemmas (the
+    enhancer is constructed with context_matching_mode="whole_word"), so the
+    old substring threats ('id' inside 'did') are gone. What still matters:
+    a context word must be ONE token (a spaced entry can never equal a
+    single lemma — it would silently never boost) and long enough that its
+    EXACT form is not a ubiquitous lemma ('a', 'of', 'is' would boost every
+    sentence)."""
     for entity, patterns in app_module.NATIONAL_ID_PATTERNS.items():
         for p in patterns:
             for word in p["context"]:
+                assert " " not in word, (
+                    f"{entity} {p['name']} context word {word!r} carries a "
+                    "space — whole-word matching can never equal a single "
+                    "lemma, so it would silently never boost"
+                )
                 assert len(word) >= 3, (
                     f"{entity} {p['name']} context word {word!r} is short — "
-                    "substring matching makes short words fire on unrelated "
-                    "lemmas"
+                    "as an exact lemma match it would fire on ubiquitous "
+                    "short words"
                 )
 
 
@@ -241,6 +241,19 @@ class TestRealEngineContextGating:
         'Remember @jdoe99' fire. Whole-word matching keeps it silent."""
         res = self._scan("Remember @jdoe99 when you re-run the report.")
         assert "ONLINE_HANDLE" not in res["counts_by_type"]
+
+    def test_identity_context_before_an_address_leaks_nothing(self):
+        """The altitude-review leak: 'account' is a handle context word, so
+        with a substring-grammar @-pattern the fragment inside an address
+        boosted over the email and redaction masked only the fragment —
+        the local part rode through the authoritative gate. The lookbehind
+        keeps the handle pattern off local parts entirely."""
+        res = self._scan("Account owner john.smith@example.org was notified.")
+        counts = res["counts_by_type"]
+        assert counts.get("EMAIL_ADDRESS", 0) == 1
+        assert counts.get("ONLINE_HANDLE", 0) == 0
+        assert "john.smith" not in res["redacted_text"]
+        assert "[PII:EMAIL_ADDRESS]" in res["redacted_text"]
 
     def test_email_swallows_the_handle_fragment(self):
         """The @-handle regex matches inside an email address; the email's

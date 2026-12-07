@@ -112,7 +112,4 @@ def test_defaults_registry_shape_is_untouched():
     # context-gating itself lives in test_placeholder_precision.py.)
     for patterns in app_module.NATIONAL_ID_PATTERNS.values():
         for p in patterns:
-            effective = p["score"] + (
-                app_module.CONTEXT_SIMILARITY_FACTOR if p.get("context") else 0.0
-            )
-            assert effective >= app_module.DEFAULT_SCORE_THRESHOLD
+            assert app_module.effective_recognizer_score(p) >= app_module.DEFAULT_SCORE_THRESHOLD

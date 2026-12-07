@@ -26,7 +26,7 @@
 
 const { DateTime } = require('luxon');
 const { servingRepos, SERVING_TTL_MS } = require('./retrieval-config-service');
-const { deriveScopeAuthz, deriveReadAuthz } = require('./scope-authz-service');
+const { deriveScopeAuthz, deriveReadAuthz, baseWithinMode } = require('./scope-authz-service');
 const { filterServingByAcl } = require('./access-control-service');
 const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
@@ -61,12 +61,10 @@ async function resolveGraphSet(caller) {
     // side never sees these rules — repository-controller callerAuthz keeps
     // the closed list.
     const privileged = isSuperAdmin;
-    // authorizedRepoIds === null (read wildcard or superadmin) is the
-    // unrestricted READ base in both modes — never a null-deref here.
-    const base =
-      scopeMode === 'open' || authorizedRepoIds === null
-        ? serving
-        : serving.filter((r) => authorizedRepoIds.has(r.repo_id));
+    // The shared base-set selector (scope-authz-service): open mode bases
+    // everyone on all serving rows; the null set is the unrestricted READ
+    // base in both modes; the restricted fence applies below.
+    const base = baseWithinMode(authorizedRepoIds, scopeMode, serving);
     const allowed = filterServingByAcl(base, caller.okfScopes, privileged);
     const graph_names = allowed.map((r) => r.graph_name);
     const per_graph_labels = {};

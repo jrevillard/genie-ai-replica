@@ -111,16 +111,10 @@ def test_national_id_effective_score_crosses_threshold():
     A context-less entry must still sit at/above the threshold."""
     for entity, patterns in app_module.NATIONAL_ID_PATTERNS.items():
         for p in patterns:
-            if p.get("context"):
-                assert p["score"] + app_module.CONTEXT_SIMILARITY_FACTOR >= app_module.DEFAULT_SCORE_THRESHOLD, (
-                    f"{entity} {p['name']} effective score below threshold — "
-                    "silent false-negative even with context"
-                )
-            else:
-                assert p["score"] >= app_module.DEFAULT_SCORE_THRESHOLD, (
-                    f"{entity} {p['name']} score {p['score']} below threshold "
-                    "without context — silent false-negative"
-                )
+            assert app_module.effective_recognizer_score(p) >= app_module.DEFAULT_SCORE_THRESHOLD, (
+                f"{entity} {p['name']} effective score below threshold — "
+                "silent false-negative on the authoritative gate"
+            )
 
 
 @pytest.mark.skipif(

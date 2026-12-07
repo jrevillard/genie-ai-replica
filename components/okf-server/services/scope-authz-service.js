@@ -117,6 +117,28 @@ function deriveScopeAuthz(okfScopes, isSuperAdmin) {
 }
 
 /**
+ * The BASE-SET selector shared by the three read views (resolver,
+ * retrieval-config, evaluation-context): which universe does this caller's
+ * base come from? Open mode bases EVERY caller on all rows (grants add on
+ * top, they never remove); closed mode keeps the Story-6.1 exact list; the
+ * null set (superadmin OR a read wildcard — unrestricted READ) sees all rows
+ * in both modes, with the restricted fence applied by the caller afterwards.
+ * ONE copy — the 2026-10-16 review collapsed the read-side rule into this
+ * module for exactly this reason; the wildcard era hand-mirrored its base
+ * predicate again (code review of !1308) and this selector re-collapses it.
+ * NOT the same question as deriveReadAuthz's `unrestricted` (which folds in
+ * open-mode scopelessness) — do not substitute that flag here.
+ * @param {Set<string>|null} authorizedRepoIds
+ * @param {'open'|'closed'} scopeMode
+ * @param {Array<{repo_id: string}>} rows
+ */
+function baseWithinMode(authorizedRepoIds, scopeMode, rows) {
+  return scopeMode === 'open' || authorizedRepoIds === null
+    ? rows
+    : rows.filter((r) => authorizedRepoIds.has(r.repo_id));
+}
+
+/**
  * The DEFAULT-OPEN test for the read side: does this caller hold ANY okf
  * scope entry in its token? Tested against the RAW claim list, never the
  * derived set — a caller scoped to a repo that is not currently serving has
@@ -157,6 +179,7 @@ module.exports = {
   LEVEL_SATISFIES,
   deriveScopeAuthz,
   deriveReadAuthz,
+  baseWithinMode,
   currentScopeMode,
   hasAnyScopeEntry
 };

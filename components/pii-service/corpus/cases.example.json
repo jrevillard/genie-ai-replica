@@ -61,6 +61,13 @@
       "note": "#2253's precision ruling: a bare @mention in prose is NOT personal data we flag — the FP flood desensitises curators (corpus README, finding 2). The residual risk (a pseudonymous handle with no identity context) is a documented steward-review duty."
     },
     {
+      "id": "example-email-under-identity-context",
+      "text": "Account owner john.smith@example.org was notified about the data request.",
+      "expect": [{ "entity": "EMAIL_ADDRESS", "value": "john.smith@example.org" }],
+      "must_not_flag": ["ONLINE_HANDLE"],
+      "note": "The altitude-review leak case: identity context ('account') sits directly before an address. The handle pattern must not fragment the address — the email is the finding, and redaction masks the WHOLE address."
+    },
+    {
       "id": "example-structured-identifier",
       "text": "Pago mediante IBAN ES91 2100 0418 4502 0005 1332, titular Sr. Juan Perez.",
       "expect": [

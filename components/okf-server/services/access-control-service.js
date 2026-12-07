@@ -37,7 +37,7 @@ function scopeSatisfies(holder, required) {
   // Exact-repo holders keep the documented level-blind path (read level is
   // enough to read THAT repo); an admin wildcard satisfies any required
   // level (admin implies read).
-  if (holder.repo === '*') return holder.level === 'admin' && LEVEL_SATISFIES[required.level || 'read'](holder.level);
+  if (holder.repo === '*') return holder.level === 'admin';
   return holder.repo === required.repo && LEVEL_SATISFIES[required.level || 'read'](holder.level);
 }
 

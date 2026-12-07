@@ -143,17 +143,27 @@ _DEFAULT_NATIONAL_ID_PATTERNS: dict[str, list[dict]] = {
 # (credits, citations) stays silent; a handle under an identity label fires.
 # The residual — a handle with NO identity context around it — is a
 # documented steward-review duty (the activation checklist).
-_DEFAULT_HANDLE_PATTERNS: dict[str, list[dict]] = {
+HANDLE_PATTERNS: dict[str, list[dict]] = {
     "ONLINE_HANDLE": [
         {
+            # The lookbehind keeps the pattern OFF email local parts: the
+            # char before "@" inside an address is always a local-part char,
+            # before a bare handle it never is. Without it, identity context
+            # before an address ("account owner john.smith@example.org")
+            # boosted the "@example" fragment over the email's own score and
+            # redaction masked only the fragment, leaking the local part on
+            # the authoritative gate (altitude review of !1308).
             "name": "handle-at",
-            "regex": r"@[A-Za-z0-9_]{3,}",
+            "regex": r"(?<![A-Za-z0-9._%+-])@[A-Za-z0-9_]{3,}",
             "score": 0.3,
             "context": ["user", "username", "handle", "member", "account", "profile", "login"],
         },
         {
+            # No '@' in the value class: an address after "user:" is the
+            # email recognizer's catch (handle-at no longer fragments it);
+            # '@' here would swallow the whole address into the handle span.
             "name": "handle-colon",
-            "regex": r"\b(?:user|username|login|handle)\s*[:=]\s*[A-Za-z0-9_.@-]{3,}",
+            "regex": r"\b(?:user|username|login|handle)\s*[:=]\s*[A-Za-z0-9_.-]{3,}",
             "score": 0.3,
             "context": ["user", "username", "handle", "account", "login", "member"],
         },
@@ -287,9 +297,6 @@ NATIONAL_ID_PATTERNS: dict[str, list[dict]] = {
     **_load_national_id_overrides(),
 }
 
-HANDLE_PATTERNS: dict[str, list[dict]] = {**_DEFAULT_HANDLE_PATTERNS}
-
-
 def effective_recognizer_score(pattern: dict) -> float:
     """The score a pattern can reach: its base, plus the context bonus when
     context words are configured (presidio's LemmaContextAwareEnhancer lifts
@@ -331,6 +338,12 @@ def resolve_default_entities() -> list[str]:
     return list(dict.fromkeys(resolved))
 
 
+# Frozen at import (every input is an import-time constant — the env override
+# is read once above), so the scan path pays nothing per request. Recomputed
+# on importlib.reload, which is how the tests re-read it.
+_RESOLVED_DEFAULT_ENTITIES: list[str] = resolve_default_entities()
+
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 logger = logging.getLogger("okf-pii-service")
 
@@ -358,7 +371,15 @@ def create_analyzer() -> AnalyzerEngine:
     analyzer = AnalyzerEngine(
         nlp_engine=provider.create_engine(),
         supported_languages=["en"],
-        context_aware_enhancer=LemmaContextAwareEnhancer(context_matching_mode="whole_word"),
+        # The factor is PINNED to the module constant, not left at presidio's
+        # default: effective_recognizer_score, the registration alarm and the
+        # pytest invariants all compute with CONTEXT_SIMILARITY_FACTOR — if
+        # presidio ever changes its enhancer default, this construction keeps
+        # the engine producing exactly the scores those certify.
+        context_aware_enhancer=LemmaContextAwareEnhancer(
+            context_similarity_factor=CONTEXT_SIMILARITY_FACTOR,
+            context_matching_mode="whole_word",
+        ),
     )
     for registry in (NATIONAL_ID_PATTERNS, HANDLE_PATTERNS):
         for entity, patterns in registry.items():
@@ -589,7 +610,7 @@ def scan(req: ScanRequest):
     positions, so the response contract is identical to a single-pass scan.
     """
     engine = get_analyzer()
-    entities = req.entities if req.entities is not None else resolve_default_entities()
+    entities = req.entities if req.entities is not None else _RESOLVED_DEFAULT_ENTITIES
     out: list[ScanResult] = []
     for item in req.texts:
         regions = split_regions(item.text)

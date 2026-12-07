@@ -2367,6 +2367,10 @@ export default {
         removeTip: 'Remove "{tag}" — it vetoed {n} positive test(s)',
         tripwire: 'This cycle broke {n} positive tests — the added tags over-suppress. Revert?',
         tripwireRevert: 'View revert options',
+        generationShortfall:
+          'Generated {got} of {want} positives — the generator came up short. Regenerate if the coverage matters.',
+        generationShortfallStalled:
+          'Generated {got} of {want} positives — the generator stalled mid-generation. Regenerate if the coverage matters.',
         staleSnapshot: 'Tags changed since this suite was generated — regenerate for fresh forbidden rows.',
         ledger: {
           title: 'Applied-edit ledger',

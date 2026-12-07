@@ -4929,3 +4929,66 @@ describe('#2333 WI-2 — the rival removal + scope legs', () => {
     expect(row.queries).toEqual(['s1']);
   });
 });
+
+describe('#2173 — the generation tally', () => {
+  it('a stalled generation carries requested/kept/stalled/calls in the suite record', async () => {
+    const randSpy = jest.spyOn(nodeCrypto, 'randomInt').mockReturnValue(0);
+    try {
+      // Call 1: 2 of the requested 3 positives (progress). Call 2+: THE SAME
+      // rows — dedupe kills them, no progress, the loop stops. The suite
+      // record must say 2-of-3, stalled, 2 calls — the silent-shortfall bug
+      // (live 2026-11-25: 24 of 25, no signal).
+      const two = llmResponse({
+        positive: [
+          { query: 'breast cancer screening age recommendations', reason: 'a' },
+          { query: 'cervical cancer screening interval guidance', reason: 'b' }
+        ]
+      });
+      frontmatterService.vllmChatCompletions.mockResolvedValueOnce(two).mockResolvedValue(two);
+      __mockDb.query.mockImplementation(async () => ({ all: async () => [] }));
+      const suite = await svc.generateSuite(
+        'me',
+        { n_positive: 3, n_negative: 0, n_negative_random: 0, n_meta: 0, n_near_miss: 0 },
+        { actor: actorFrom({ sub: 'u1' }) }
+      );
+      const g = suite.payload.generation;
+      expect(g).toBeTruthy();
+      expect(g.requested).toMatchObject({ positive: 3, negative: 0 });
+      expect(g.kept.positive).toBe(2);
+      expect(g.stalled).toBe(true);
+      expect(g.calls).toBe(2);
+    } finally {
+      randSpy.mockRestore();
+    }
+  });
+
+  it('a satisfied generation carries stalled false, one call, and kept == requested', async () => {
+    const randSpy = jest.spyOn(nodeCrypto, 'randomInt').mockReturnValue(0);
+    try {
+      frontmatterService.vllmChatCompletions.mockResolvedValueOnce(
+        llmResponse({
+          positive: [
+            { query: 'breast cancer screening age recommendations', reason: 'a' },
+            { query: 'cervical cancer screening interval guidance', reason: 'b' },
+            { query: 'prostate cancer referral pathway criteria', reason: 'c' }
+          ],
+          off_domain: [{ topic: 'cooking', query: 'How do I make sourdough bread at home?' }]
+        })
+      );
+      __mockDb.query.mockImplementation(async () => ({ all: async () => [] }));
+      const suite = await svc.generateSuite(
+        'me',
+        { n_positive: 3, n_negative: 0, n_negative_random: 1, n_meta: 0, n_near_miss: 0 },
+        { actor: actorFrom({ sub: 'u1' }) }
+      );
+      const g = suite.payload.generation;
+      expect(g).toBeTruthy();
+      expect(g.requested).toMatchObject({ positive: 3, off_domain: 1 });
+      expect(g.kept.positive).toBe(3);
+      expect(g.stalled).toBe(false);
+      expect(g.calls).toBe(1);
+    } finally {
+      randSpy.mockRestore();
+    }
+  });
+});

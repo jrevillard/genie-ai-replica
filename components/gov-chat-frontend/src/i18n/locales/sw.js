@@ -3894,6 +3894,10 @@ export default {
         removeTip: 'Ondoa "{tag}" — imevetoa jaribio(zo) {n} chanya',
         tripwire: 'Mzunguko huu umevunja majaribio {n} chanya — lebo zilizoongezwa zinazuia kupita kiasi. Rejesha?',
         tripwireRevert: 'Chaguo za kurejesha',
+        generationShortfall:
+          'Zimetengenezwa {got} kati ya {want} chanya — kizazi kimepungwa. Tengeneza tena ikiwa utambulisho ni muhimu.',
+        generationShortfallStalled:
+          'Zimetengenezwa {got} kati ya {want} chanya — kizazi kimesimama katikati. Tengeneza tena ikiwa utambulisho ni muhimu.',
         staleSnapshot: 'Lebo zimebadilika tangu suite hii itengenezwe — tengeneza upya kwa safu mpya za zuio.',
         ledger: {
           title: 'Rekodi ya marekebisho',

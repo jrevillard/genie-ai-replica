@@ -1,12 +1,38 @@
 require('dotenv').config();
 const { aql } = require('arangojs');
-const { logger, dbService } = require('../shared-lib');
+const { logger, dbService, parsePositiveInt } = require('../shared-lib');
 const { Worker } = require('worker_threads');
 const path = require('path');
 const { NotFoundError } = require('../middleware/errors');
 const { normalizeRequestedLanguage } = require('./translation/language-request');
 const api = require('@opentelemetry/api');
-const { parsePositiveInt } = require('../shared-lib');
+
+// #2081 F5a — hard ceiling on the fan-out carrier (authorized_graph_names /
+// sticky_graph_names) handed to chatqna. Generous by default so a
+// crawl-scale deployment keeps working; an operator pins a smaller number
+// via OKF_CARRIER_MAX_GRAPHS. chatqna and the retriever clamp their own
+// copies (defense in depth) — this is the source-side bound.
+const CARRIER_MAX_GRAPHS_DEFAULT = 4096;
+// Parsed once per carrier attach; the pin is logged ONCE per process — a
+// per-query INFO would be steady-state noise that trains operators to
+// ignore the carrier signals.
+let carrierPinLogged = false;
+const carrierLimit = () => {
+  // Strict digits-only pre-check: a typo like "100abc" must fall back to the
+  // default, not prefix-parse as 100 — the Python siblings (int()) take the
+  // default on the same value, and the three layers must not silently run
+  // different caps on one deployment.
+  const raw = process.env.OKF_CARRIER_MAX_GRAPHS;
+  const limit =
+    raw && /^\d+$/.test(raw.trim())
+      ? parsePositiveInt(raw, CARRIER_MAX_GRAPHS_DEFAULT, { min: 1 })
+      : CARRIER_MAX_GRAPHS_DEFAULT;
+  if (limit !== CARRIER_MAX_GRAPHS_DEFAULT && !carrierPinLogged) {
+    carrierPinLogged = true;
+    logger.info('QueryService.carrier_limit_pinned', { limit });
+  }
+  return limit;
+};
 const retrievalConfigClient = require('./retrieval-config-client');
 
 // Pick the user-visible question to store in queries.text for the Query Inspector.
@@ -641,7 +667,7 @@ class QueryService {
     // Fail-closed: any resolver problem (except a 401, which propagates — the
     // request itself is invalid) degrades to the legacy carrier, i.e. the
     // payload stays byte-identical to pre-1.1.
-    await this._attachFanoutCarrier(opeaPayload, authHeaders, queryId, queryData.sessionId);
+    await this._attachFanoutCarrier(opeaPayload, authHeaders, queryId, queryData);
 
     return { queryId, opeaUrl, opeaPayload, authHeaders, queryData };
   }
@@ -672,7 +698,14 @@ class QueryService {
    * @param {string} queryId - For log correlation.
    * @returns {Promise<Object>} The same payload (mutated in place).
    */
-  async _attachFanoutCarrier(opeaPayload, authHeaders, queryId, sessionId = null) {
+  async _attachFanoutCarrier(opeaPayload, authHeaders, queryId, queryData = {}) {
+    // #2082 review round — the caller's whole queryData rides in, so a new
+    // carrier-relevant field can never be half-threaded: the sessionId/userId
+    // the sticky lookup binds are read HERE, from the same validated object
+    // both entry points hold (the loose-optional signature let createQuery
+    // miss the userId and silently kill non-stream sticky).
+    const sessionId = queryData?.sessionId || null;
+    const userId = queryData?.userId || null;
     const context = opeaPayload && opeaPayload.context;
     // single-message mode has no context object — nothing to carry.
     if (!context) {
@@ -736,7 +769,7 @@ class QueryService {
       let stickyGraphs = [];
       const stickyPromise =
         engaged && sessionId
-          ? this._loadStickyGraphs(sessionId, queryId).catch((stickyErr) => {
+          ? this._loadStickyGraphs(sessionId, userId, queryId).catch((stickyErr) => {
               // Sticky is an optimization — a lookup problem must never break the query.
               logger.warn('QueryService.sticky_load_failed', { queryId, correlationId, error: stickyErr?.message });
               return [];
@@ -763,31 +796,60 @@ class QueryService {
         stickyGraphs = await stickyPromise;
       }
 
-      if (mode === 'hybrid') {
+      if (mode === 'hybrid' || mode === 'okf_only') {
         context.mode = mode;
-        context.authorized_graph_names = engaged ? [...new Set([legacyGraph, ...authorizedGraphs])] : [];
-        const stickyClean = stickyGraphs.filter((g) => authorizedGraphs.includes(g) && g !== legacyGraph);
+        // #2081 F5a — the carrier is capped (env OKF_CARRIER_MAX_GRAPHS,
+        // default 4096): a crawl-scale deployment can be authorized for
+        // thousands of graphs and the payload handed to chatqna must stay
+        // bounded. Head-clamp keeps the legacy graph (it rides FIRST in
+        // hybrid). ONE assembly for both OKF modes: F6 shipped precisely
+        // because the okf_only copy of this block drifted from the hybrid
+        // one — a second copy is how the next drift ships.
+        const limit = carrierLimit();
+        const composed = engaged
+          ? [...new Set(mode === 'hybrid' ? [legacyGraph, ...authorizedGraphs] : authorizedGraphs)]
+          : [];
+        const authorizedCapped = composed.slice(0, limit);
+        context.authorized_graph_names = authorizedCapped;
+        if (mode === 'okf_only') {
+          // okf_only LITERALLY means OKF only — the legacy free-form corpus
+          // is NEVER queried, regardless of engaged (resolved Open Question,
+          // 2026-10-06). The exclude_legacy signal enforces it retriever-side.
+          context.exclude_legacy = true;
+        }
+        // Story 1.3 / #2081 F6 — the sticky set: intersected with the CAPPED
+        // carrier (a sticky graph past the cap window is not in the carrier
+        // the retriever will honor — attaching it would make the routing
+        // diagnostics overstate the continuity set), the legacy graph is
+        // never sticky (the retriever searches sticky graphs UNCONDITIONALLY,
+        // so a sticky legacy name would defeat okf_only's own exclude_legacy;
+        // in hybrid the legacy leg is always searched anyway and never
+        // sticks).
+        const stickyCleared = stickyGraphs.filter((g) => authorizedGraphs.includes(g) && g !== legacyGraph);
+        const stickyClean = stickyCleared.filter((g) => authorizedCapped.includes(g));
         if (engaged && stickyClean.length) {
           context.sticky_graph_names = stickyClean;
           logger.info('QueryService.sticky_carrier_attached', { queryId, correlationId, sticky: stickyClean });
+        }
+        if (authorizedCapped.length < composed.length || stickyClean.length < stickyCleared.length) {
+          // ONE emission per query when the CAP bit (authorization drops are
+          // not clamping): the original/final counts tell the operator how
+          // much was dropped and how to size OKF_CARRIER_MAX_GRAPHS.
+          logger.warn('QueryService.carrier_clamped', {
+            queryId,
+            correlationId,
+            limit,
+            authorized_original: composed.length,
+            authorized_final: authorizedCapped.length,
+            sticky_original: stickyCleared.length,
+            sticky_final: stickyClean.length
+          });
         }
         // A REAL hybrid zero-serving response needs no warning (normal
         // free-form-only operation, per the okf-server's own engagement
         // comment); a degraded hybrid posture is covered by the single
         // posture_unknown emission above.
-      } else if (mode === 'okf_only') {
-        // okf_only LITERALLY means OKF only — the legacy free-form corpus is
-        // NEVER queried, regardless of engaged (resolved Open Question,
-        // 2026-10-06). The exclude_legacy signal enforces it retriever-side.
-        context.mode = mode;
-        context.authorized_graph_names = engaged ? [...new Set(authorizedGraphs)] : [];
-        context.exclude_legacy = true;
-        const stickyClean = stickyGraphs.filter((g) => authorizedGraphs.includes(g));
-        if (engaged && stickyClean.length) {
-          context.sticky_graph_names = stickyClean;
-          logger.info('QueryService.sticky_carrier_attached', { queryId, correlationId, sticky: stickyClean });
-        }
-        if (!engaged && !postureUnknown) {
+        if (mode === 'okf_only' && !engaged && !postureUnknown) {
           // Structured telemetry for the admin dashboard (NOT surfaced to the
           // user chat): a REAL okf_only zero-serving response (the upstream
           // answered: the deployment genuinely serves zero graphs). A locally
@@ -831,7 +893,7 @@ class QueryService {
    * @param {string} queryId - Correlation for logs
    * @returns {Promise<string[]>} Sticky graph names (possibly empty)
    */
-  async _loadStickyGraphs(sessionId, queryId) {
+  async _loadStickyGraphs(sessionId, userId, queryId) {
     // The most recent query that has PERSISTED a routed set — an EMPTY set
     // counts. Sticky sets must reset when routing moves on: loading "most
     // recent NON-empty" glued a session to a graph that had stopped serving
@@ -840,11 +902,11 @@ class QueryService {
     // still authorized — review 2026-10-29).
     const cursor = await this.db.query(
       `FOR q IN queries
-         FILTER q.sessionId == @sessionId AND q.okfRoutedGraphs != null
+         FILTER q.sessionId == @sessionId AND q.userId == @userId AND q.okfRoutedGraphs != null
          SORT q.timestamp DESC
          LIMIT 1
          RETURN q.okfRoutedGraphs`,
-      { sessionId }
+      { sessionId, userId: userId || null }
     );
     const rows = await cursor.all();
     const sticky = Array.isArray(rows[0]) ? rows[0] : [];
@@ -1075,7 +1137,7 @@ class QueryService {
         // does (initStreamQuery): okf_only must not leak into the legacy
         // corpus and hybrid must fan out on this route too. Same 401
         // propagation / no-bearer-skip / fail-closed semantics.
-        await this._attachFanoutCarrier(opeaPayload, headers, queryId, queryData.sessionId);
+        await this._attachFanoutCarrier(opeaPayload, headers, queryId, queryData);
 
         logger.info('[DEBUG] Sending request to OPEA via Worker Thread...');
         logger.info(`[DEBUG] OPEA Payload: ${JSON.stringify(opeaPayload, null, 2)}`);

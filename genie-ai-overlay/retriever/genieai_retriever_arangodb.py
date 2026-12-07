@@ -167,6 +167,19 @@ class GenieEmbedDoc(EmbedDoc):
 
 
 logger = CustomLogger("genieai_retriever_arangodb")
+
+
+def _clamp_carrier(graphs, limit, what):
+    "#2081 F5c — labeled clamp; the PARSE lives in core.label_contract beside the carrier codec."
+    if len(graphs) > limit:
+        logger.warning(
+            f"{what} clamped from {len(graphs)} to {limit} graphs — "
+            "raise OKF_CARRIER_MAX_GRAPHS if the deployment is larger by design"
+        )
+        return graphs[:limit]
+    return graphs
+
+
 setup_trace_logging("genieai_retriever_arangodb")
 setup_json_logging("genieai_retriever_arangodb")
 install_uvicorn_access_logging()
@@ -1596,8 +1609,12 @@ class GenieaiArangoRetriever(OpeaComponent):
             #################
 
             if not self.db.has_graph(graph_name):
-                graph_names_for_debug = [g["name"] for g in self.db.graphs()]
-                logger.error(f"Graph '{graph_name}' does not exist in ArangoDB. Graphs: {graph_names_for_debug}")
+                # #2081 F5c — name the COUNT, never the inventory: the full
+                # graph list is a deployment fingerprint an error log must not
+                # carry. (The count still walks the graph list — the win here
+                # is the echo, not the traversal.)
+                graphs_on_server = len(self.db.graphs())
+                logger.error(f"Graph '{graph_name}' does not exist in ArangoDB. Graphs on server: {graphs_on_server}")
                 return []
 
             v_col_exists = self.db.graph(graph_name).has_vertex_collection(collection_name)
@@ -2790,6 +2807,13 @@ async def invoke_fanout(self, input, input_dict, encoded_graph_names):
     for _graph in encoded_graph_names:
         _validate_graph_name(_graph, "request carrier")
 
+    from core.label_contract import carrier_max_graphs, decode_sticky
+
+    # #2081 F5c — clamp the carrier (env OKF_CARRIER_MAX_GRAPHS, default
+    # 4096): an oversized carrier never multiplies into oversized legs.
+    _carrier_limit = carrier_max_graphs()
+    encoded_graph_names = _clamp_carrier(encoded_graph_names, _carrier_limit, "Carrier")
+
     tracer = get_tracer("retriever.fanout")
     span = tracer.start_span("retriever.fanout")
     span.set_attribute("okf.fanout.engaged", True)
@@ -2805,15 +2829,20 @@ async def invoke_fanout(self, input, input_dict, encoded_graph_names):
     # degrade towards MORE recall, never less: no embedding, routing disabled,
     # single-OKF-graph carriers, or degraded probes all fall back to the full
     # carrier.
-    from core.label_contract import decode_sticky
-
     search_set = list(encoded_graph_names)
     query_embedding = input.embedding if isinstance(input.embedding, list) and input.embedding else None
     # The sticky segment lives on the RAW carrier — invoke() stashes it as
     # _search_start_raw before restoring search_start to the base mode; direct
     # callers (tests, the framework path) may still carry it on search_start.
     _sticky = decode_sticky(str(input_dict.get("_search_start_raw") or input_dict.get("search_start") or ""))
-    span.set_attribute("rag.route.sticky", ",".join(_sticky))
+    # #2081 F5c — the sticky clamp is a ROUTING clamp, not just diagnostics:
+    # _sticky feeds sticky_valid → sticky_set → search_set, so a set past the
+    # cap changes which legs are searched. The BFF caps sticky first, so this
+    # firing means non-BFF-shaped input reached the retriever. The span echo
+    # is bounded to a count + head — a crawl-scale sticky set must not ride a
+    # span attribute as a deployment fingerprint.
+    _sticky = _clamp_carrier(_sticky, _carrier_limit, "Sticky set")
+    span.set_attribute("rag.route.sticky", f"n={len(_sticky)};head={','.join(_sticky[:25])}")
     if not ROUTE_ENABLED:
         logger.info("Graph routing disabled (RETRIEVER_ROUTE_ENABLED=false) — full carrier fan-out")
     elif not query_embedding:

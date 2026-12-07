@@ -1,4 +1,3 @@
-const axios = require('axios');
 const fs = require('fs');
 // kdbush v4 ships ESM with a CJS-compatible default export. The
 // `require('kdbush').default` form is the documented Node.js usage.
@@ -14,6 +13,8 @@ const CITY_LOOKUP_RADIUS_KM = 25;
 class WeatherService {
   constructor() {
     this.dbService = dbService;
+    // The weather-provider port's connector (src/adapters/open-meteo).
+    this.weatherProvider = require('../src/adapters/open-meteo/weather-provider');
     this.db = null;
     this.weatherRequests = null;
     this.initialized = false;
@@ -192,18 +193,16 @@ class WeatherService {
 
       logger.debug('WeatherService.location_selected', { latitude, longitude, city });
 
-      // Open-Meteo API request
-      const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,weather_code&timezone=auto&forecast_days=4`;
-      logger.debug('WeatherService.api_request', { weatherUrl });
+      // Open-Meteo request, through the weather-provider connector.
 
       // Fetch weather data — wrap in try/catch. A flaky upstream (timeouts,
       // ECONNREFUSED, 5xx) must NOT surface as a generic 500 to the
       // dashboard; instead we throw a typed error the route layer maps to
       // 503, so the UI keeps rendering. Open-Meteo is the only external call.
-      let response;
+      let upstreamData;
       try {
-        logger.debug('WeatherService.fetching_weather');
-        response = await axios.get(weatherUrl, { timeout: 4000 });
+        logger.debug('WeatherService.fetching_weather', { latitude, longitude });
+        upstreamData = await this.weatherProvider.fetchForecast(latitude, longitude);
       } catch (upstreamError) {
         // External upstream failures surface as a typed 503 (logged here,
         // mapped to a 503 response in the route layer) instead of a generic
@@ -220,10 +219,7 @@ class WeatherService {
         typedError.code = 'WEATHER_UPSTREAM_UNAVAILABLE';
         throw typedError;
       }
-      logger.debug('WeatherService.weather_response', {
-        status: response.status,
-        data: response.data
-      });
+      logger.debug('WeatherService.weather_response', { data: upstreamData });
 
       // Parse weather data
       const weatherCodeToCondition = (code) => {
@@ -240,16 +236,16 @@ class WeatherService {
       const weatherData = {
         location: city,
         current: {
-          temperature: Math.round(response.data.current.temperature_2m),
-          condition: weatherCodeToCondition(response.data.current.weather_code),
-          humidity: response.data.current.relative_humidity_2m,
-          windSpeed: Math.round(response.data.current.wind_speed_10m)
+          temperature: Math.round(upstreamData.current.temperature_2m),
+          condition: weatherCodeToCondition(upstreamData.current.weather_code),
+          humidity: upstreamData.current.relative_humidity_2m,
+          windSpeed: Math.round(upstreamData.current.wind_speed_10m)
         },
-        forecast: response.data.daily.time.slice(1, 4).map((date, index) => ({
+        forecast: upstreamData.daily.time.slice(1, 4).map((date, index) => ({
           date: new Date(date).toISOString(),
-          condition: weatherCodeToCondition(response.data.daily.weather_code[index + 1]),
-          highTemp: Math.round(response.data.daily.temperature_2m_max[index + 1]),
-          lowTemp: Math.round(response.data.daily.temperature_2m_min[index + 1])
+          condition: weatherCodeToCondition(upstreamData.daily.weather_code[index + 1]),
+          highTemp: Math.round(upstreamData.daily.temperature_2m_max[index + 1]),
+          lowTemp: Math.round(upstreamData.daily.temperature_2m_min[index + 1])
         }))
       };
 

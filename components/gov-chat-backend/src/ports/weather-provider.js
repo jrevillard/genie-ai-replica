@@ -1,0 +1,9 @@
+// The weather capability: current conditions and a short forecast for a point.
+//
+// @typedef {Object} WeatherProvider
+// @property {(latitude: number, longitude: number) => Promise<Object>} fetchForecast
+//   Resolves the upstream payload (current + daily fields for the point).
+//   Rejects on any upstream failure; the caller classifies the outage.
+//
+// Implemented by the open-meteo connector; injected by the host.
+module.exports = {};

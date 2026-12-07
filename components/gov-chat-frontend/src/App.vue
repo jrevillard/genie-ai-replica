@@ -77,7 +77,8 @@ import {
   persistOpen,
   readStoredWidth,
   readStoredOpen,
-  openForViewport
+  openForViewport,
+  resizeForcesClose
 } from './composables/sidebarLayout.js';
 
 export default {
@@ -409,6 +410,7 @@ export default {
       if (this.resizeRaf) return;
       this.resizeRaf = requestAnimationFrame(() => {
         this.resizeRaf = 0;
+        const previousWidth = this.viewportWidth;
         this.viewportWidth = window.innerWidth;
         this.refreshRightWidth(this.rightWidthSnapshot);
         // Re-clamp against the new viewport. This is the viewport half
@@ -424,7 +426,13 @@ export default {
         // user-driven change (a drag, a keyboard step, a double-click
         // reset) writes storage.
         if (this.isSidebarOpen) this.rebindLeftWidth();
-        this.checkScreenSize();
+        // The forced close is the WIDE→NARROW crossing (#2379): a
+        // resize at an unchanged narrow width (a soft keyboard, an
+        // orientation change, a zoom step) must not close a drawer the
+        // user deliberately opened — nothing widened, so nothing would
+        // bring it back. The mount-time call below keeps the #2233
+        // first-view default.
+        if (resizeForcesClose(previousWidth, this.viewportWidth)) this.checkScreenSize();
       });
     },
 

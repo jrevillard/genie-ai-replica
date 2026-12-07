@@ -321,6 +321,17 @@ function resetQuickHelpButtons() {
   });
 }
 
+// jsdom ships no requestAnimationFrame; the resize handler coalesces onto
+// one. The stub captures the frame so a test can run exactly one
+// coalesced pass (#2379 resize tests).
+let pendingRightDrawerFrames = [];
+
+function runRightDrawerFrames() {
+  const frames = pendingRightDrawerFrames;
+  pendingRightDrawerFrames = [];
+  frames.forEach((cb) => cb());
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -7323,5 +7334,87 @@ describe('W9 browse affordance (answer cards)', () => {
       expect(wrapper.vm.$store.state.conversation.agentPauseDeciding).toBe(true);
       wrapper.unmount();
     });
+  });
+});
+
+// #2379 — the right drawer's resize close is the CROSSING, not the width.
+// The mount-time default (#2233) settles the first view; the coalesced
+// resize handler once re-applied `closedForViewport` on EVERY resize
+// event, so a drawer the user deliberately opened snapped shut when a
+// soft keyboard, an orientation change or a zoom step fired resize at an
+// unchanged narrow width. The handler now forces the close only on the
+// WIDE→NARROW crossing; the narrow band keeps the user's own choice.
+describe('ChatBotComponent handleResize — the right drawer close is the crossing (#2379)', () => {
+  let originalRaf;
+  let originalCancelRaf;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    localStorage.clear();
+    originalRaf = window.requestAnimationFrame;
+    originalCancelRaf = window.cancelAnimationFrame;
+    window.requestAnimationFrame = (cb) => {
+      pendingRightDrawerFrames.push(cb);
+      return pendingRightDrawerFrames.length;
+    };
+    window.cancelAnimationFrame = () => {};
+  });
+
+  afterEach(() => {
+    window.requestAnimationFrame = originalRaf;
+    window.cancelAnimationFrame = originalCancelRaf;
+    pendingRightDrawerFrames = [];
+  });
+
+  it('collapses the open right panel when the viewport crosses into the narrow range', async () => {
+    window.innerWidth = 1600;
+    const wrapper = createChatBotWrapper();
+    await flushPromises();
+    // In flow the stored choice stands: the panel starts open.
+    expect(wrapper.vm.rightSidebarCollapsed).toBe(false);
+
+    window.innerWidth = 1399;
+    wrapper.vm.handleResize();
+    runRightDrawerFrames();
+
+    expect(wrapper.vm.rightSidebarCollapsed).toBe(true);
+    wrapper.unmount();
+  });
+
+  it('keeps a right drawer the user opened when a resize stays inside the narrow range', async () => {
+    window.innerWidth = 900;
+    const wrapper = createChatBotWrapper();
+    await flushPromises();
+    // The first view at a narrow width mounts the drawer closed (#2233);
+    // the user then opens it through the handle.
+    expect(wrapper.vm.rightSidebarCollapsed).toBe(true);
+    wrapper.vm.onRightCollapsedChange(false);
+    expect(wrapper.vm.rightSidebarCollapsed).toBe(false);
+
+    // The soft keyboard / orientation change / zoom step: resize at an
+    // unchanged narrow width.
+    wrapper.vm.handleResize();
+    runRightDrawerFrames();
+
+    expect(wrapper.vm.rightSidebarCollapsed).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('does not re-open the right drawer on the narrow→wide crossing (the one-directional rule stands)', async () => {
+    window.innerWidth = 900;
+    const wrapper = createChatBotWrapper();
+    await flushPromises();
+    expect(wrapper.vm.rightSidebarCollapsed).toBe(true);
+
+    // A resize that stays narrow, then one that widens past the
+    // breakpoint: neither may force the drawer's state.
+    wrapper.vm.handleResize();
+    runRightDrawerFrames();
+    window.innerWidth = 1600;
+    wrapper.vm.handleResize();
+    runRightDrawerFrames();
+
+    expect(wrapper.vm.rightSidebarCollapsed).toBe(true);
+    wrapper.unmount();
   });
 });

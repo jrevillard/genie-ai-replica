@@ -790,6 +790,7 @@ import {
   SIDEBAR_DEFAULTS,
   SIDEBAR_MIN_WIDTHS,
   closedForViewport,
+  resizeForcesClose,
   SIDEBAR_INFLOW_MIN_WIDTH,
   KEY_WIDTH_LEFT,
   computeMaxFor,
@@ -1078,6 +1079,10 @@ export default {
       // The left sidebar's width, mirrored here so the max computed
       // has a reactive dependency. App.vue is the single writer.
       leftWidthSnapshot: SIDEBAR_DEFAULTS.left,
+      // The width the last resize pass painted — the "previous" side of
+      // the WIDE→NARROW crossing test (#2379). Not reactive on purpose:
+      // nothing renders from it, only the crossing read does.
+      lastViewportWidth: typeof window !== 'undefined' ? window.innerWidth : 1920,
       // rAF handle for the resize coalescing; 0 = no pending frame.
       resizeRaf: 0
     };
@@ -1644,6 +1649,8 @@ export default {
       if (this.resizeRaf) return;
       this.resizeRaf = requestAnimationFrame(() => {
         this.resizeRaf = 0;
+        const forcesClose = resizeForcesClose(this.lastViewportWidth, window.innerWidth);
+        this.lastViewportWidth = window.innerWidth;
         this.refreshLeftWidth(this.leftWidthSnapshot);
         // `refreshLeftWidth` already rebinds, but the viewport itself
         // also moved — and that is the viewport half of "the clamp
@@ -1651,13 +1658,18 @@ export default {
         // deliberately NOT rewritten: a width the user chose at a wide
         // viewport comes back when they widen the window again.
         //
-        // The right drawer closes below the in-flow breakpoint on the
-        // same coalesced pass, exactly as the mount-time default does:
-        // a panel opened at a wide viewport must not ride the resize
-        // down as a fixed sheet docked over the chat. View default,
-        // never persisted — the same rule the left panel's resize
-        // close follows.
-        this.rightSidebarCollapsed = closedForViewport(this.rightSidebarCollapsed, window.innerWidth);
+        // The right drawer closes only on the WIDE→NARROW crossing
+        // (#2379), the same gate the mount-time default settles the
+        // first view with: a panel opened at a wide viewport must not
+        // ride the resize down as a fixed sheet docked over the chat,
+        // but a resize at an UNCHANGED narrow width — a soft keyboard,
+        // an orientation change, a zoom step — must not close a drawer
+        // the user deliberately opened, because nothing widened and
+        // nothing will bring it back. View default, never persisted —
+        // the same rule the left panel's resize close follows.
+        if (forcesClose) {
+          this.rightSidebarCollapsed = closedForViewport(this.rightSidebarCollapsed, window.innerWidth);
+        }
       });
     },
     handleStorage(e) {

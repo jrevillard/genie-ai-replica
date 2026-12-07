@@ -8,6 +8,7 @@ import {
   clampWidth,
   openForViewport,
   closedForViewport,
+  resizeForcesClose,
   persistOpen,
   readStoredOpen,
   KEY_OPEN_LEFT,
@@ -263,5 +264,52 @@ describe('closedForViewport — the drawer mode starts closed, collapsed polarit
   it('treats the in-flow breakpoint itself as in flow', () => {
     expect(closedForViewport(false, SIDEBAR_INFLOW_MIN_WIDTH)).toBe(false);
     expect(closedForViewport(false, SIDEBAR_INFLOW_MIN_WIDTH - 1)).toBe(true);
+  });
+});
+
+// #2379 — the forced close belongs to the WIDE→NARROW crossing, not to
+// the width. The mount-time helpers above settle the FIRST VIEW; the
+// resize handler once re-applied them on every resize event, so a
+// drawer the user deliberately opened snapped shut when a mobile soft
+// keyboard, an orientation change or a browser-zoom step fired resize
+// at an UNCHANGED narrow width — and no widen/return cycle ever
+// brought the state back. The crossing test reads the width the last
+// pass painted (the caller keeps it) and the new one.
+describe('resizeForcesClose — the crossing, not the width', () => {
+  it.each([
+    [1600, 1399],
+    [1400, 1399],
+    [1920, 900]
+  ])('forces close on the wide→narrow crossing %i → %i', (previous, width) => {
+    expect(resizeForcesClose(previous, width)).toBe(true);
+  });
+
+  it.each([
+    [900, 900],
+    [900, 1000],
+    [900, 1399],
+    [1399, 1399]
+  ])('leaves a resize inside the narrow range alone (%i → %i)', (previous, width) => {
+    expect(resizeForcesClose(previous, width)).toBe(false);
+  });
+
+  it.each([
+    [1399, 1400],
+    [1024, 1920]
+  ])('forces nothing on the narrow→wide crossing %i → %i (the one-directional rule stands)', (previous, width) => {
+    expect(resizeForcesClose(previous, width)).toBe(false);
+  });
+
+  it.each([
+    [1920, 1600],
+    [2400, 1400]
+  ])('forces nothing on a resize that stays in flow (%i → %i)', (previous, width) => {
+    expect(resizeForcesClose(previous, width)).toBe(false);
+  });
+
+  it('treats the in-flow breakpoint itself as the wide side of the crossing', () => {
+    expect(resizeForcesClose(SIDEBAR_INFLOW_MIN_WIDTH, SIDEBAR_INFLOW_MIN_WIDTH - 1)).toBe(true);
+    expect(resizeForcesClose(SIDEBAR_INFLOW_MIN_WIDTH - 1, SIDEBAR_INFLOW_MIN_WIDTH - 1)).toBe(false);
+    expect(resizeForcesClose(SIDEBAR_INFLOW_MIN_WIDTH, SIDEBAR_INFLOW_MIN_WIDTH)).toBe(false);
   });
 });

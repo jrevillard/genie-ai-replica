@@ -4536,8 +4536,8 @@ class GenieArangoDataprep(OpeaArangoDataprep):
     def _create_bm25_view(self, graph_name: str) -> None:
         """Create the <graph>_BM25_VIEW ArangoSearch view over the graph's
         _SOURCE collection. This method is the view's ONLY creator (see
-        ADR-017, D13): the retriever and the agent only read it — the
-        retriever degrades dense-only, observably, while the view is missing.
+        ADR-017, D13): the retriever never writes schema — it degrades
+        dense-only, observably, while the view is missing.
 
         Runs on every ingest of the graph and is idempotent: the registration
         path covers new graphs; the healthy-graph path covers graphs that

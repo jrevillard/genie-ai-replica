@@ -75,6 +75,12 @@ class EventKind(StrEnum):
     # the guard below enforces that mechanically.
     PAUSE_REQUESTED = "pause_requested"
     RUN_PAUSED = "run_paused"
+    # (ADR-017 D3b) the resumed run's refusal MARKER, emitted before the
+    # ``run_error`` terminal it precedes (it is NOT a terminal): a resume
+    # the core refused announces the marker so the BFF can un-consume the
+    # pause decision it recorded — even though the SSE 200 already opened.
+    # The BFF that does not know the kind ignores it (additive envelope).
+    RESUME_REFUSED = "resume_refused"
     TEXT_MESSAGE_STARTED = "text_message_started"
     TEXT_MESSAGE_CONTENT = "text_message_content"
     TEXT_MESSAGE_FINISHED = "text_message_finished"

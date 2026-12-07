@@ -743,8 +743,14 @@ module.exports = (queryService) => {
    *         description: The pause's minted lifetime has passed.
    *       422:
    *         description: |
-   *           The pause carries more pending calls than the one decision
-   *           this endpoint records (the core mints one call per pause).
+   *           Two shapes. `PAUSE_ARITY_UNSUPPORTED`: the pause carries more
+   *           pending calls than the one decision this endpoint records
+   *           (the core mints one call per pause). `resume_refused`: the
+   *           agent service refused the resumed run BEFORE its stream
+   *           opened (ADR-017 D3b — an unusable, unsigned, expired or
+   *           foreign continuation, a pipeline mismatch, a decision-coverage
+   *           gap, or an option outside the set); the recorded decision was
+   *           reverted, so a repaired retry can succeed.
    *       502:
    *         description: |
    *           Agent service unavailable. A start failure this early means
@@ -775,6 +781,10 @@ module.exports = (queryService) => {
     // revert failure is logged and swallowed, never thrown over the
     // original error.
     let decisionRecorded = false;
+    // The revert call itself — ONE literal, two consumers: the
+    // start-failure helper below and the writer's in-stream refusal hook
+    // (ADR-017 D3b). Both best-effort; each keeps its own error contract.
+    const revertDecision = () => queryService.revertAgentPauseDecision(queryId, pauseId);
     const revertDecisionIfStartFailed = async () => {
       // Nothing was consumed yet (a refusal at resolution/arity/validation
       // time): there is nothing to un-consume. The SSE stream opened
@@ -785,7 +795,7 @@ module.exports = (queryService) => {
         return;
       }
       try {
-        await queryService.revertAgentPauseDecision(queryId, pauseId);
+        await revertDecision();
       } catch (revertError) {
         logger.error(`Error reverting agent pause decision for query ${queryId}: ${revertError.message}`, {
           stack: revertError.stack
@@ -798,8 +808,10 @@ module.exports = (queryService) => {
       // service: ownership (a foreign query and a missing one share one
       // 404), the pause's existence and its id match (one 404). The decision
       // body's semantic pairing (approve vs chosen_option per pause kind)
-      // is the core's resume validation — the resumed run reports it
-      // honestly through the stream.
+      // is the core's resume validation: the agent validates the resume
+      // BEFORE its stream opens (ADR-017 D3b), so a refusal arrives as a
+      // pre-stream 4xx JSON answer this route's start-failure revert
+      // consumes — never as a failure stranded behind an opened 200.
       const pauseContext = await queryService.resolveAgentPause(queryId, userId, pauseId);
 
       // The arity honesty: this endpoint records ONE decision, and the core
@@ -876,7 +888,13 @@ module.exports = (queryService) => {
         translator: null,
         streamStartTime,
         handleStreamDone,
-        resume: { continuation: pauseContext.pause.continuation, decisions: [decision] }
+        resume: { continuation: pauseContext.pause.continuation, decisions: [decision] },
+        // The in-stream refusal revert (ADR-017 D3b): a resume the agent
+        // refuses after the SSE 200 opened fires this hook through the
+        // `resume_refused` marker event — the start-failure revert below
+        // cannot (its predicate reads a 200-with-headers as a started run).
+        // Best-effort by the same contract as the revert helper.
+        onResumeRefused: revertDecision
       });
       // The start-failure revert. The single-use decision was consumed
       // BEFORE the resumed run existed; a start that never opened its SSE

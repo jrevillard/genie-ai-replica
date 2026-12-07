@@ -52,13 +52,17 @@ pytestmark = pytest.mark.skipif(
 # hole — the streaming answer is the one that shows the activity. The step
 # progress belongs to the stream for the same reason. The pause pair is
 # projected since plan-3 Task 1 (the JSON consumer renders a paused turn),
-# so it no longer omits.
+# so it no longer omits. The resume refusal (ADR-017 D3b) belongs to the
+# STREAM too: a resume only enters through the decision endpoint's SSE
+# relay, and the refusal's BFF consumer is the streaming side's revert
+# hook — the JSON answer never carries one.
 JSON_RESULT_OMITS = frozenset(
     {
         "tool_call_started",
         "tool_call_finished",
         "step_started",
         "step_finished",
+        "resume_refused",
     }
 )
 

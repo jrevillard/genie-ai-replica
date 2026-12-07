@@ -28,6 +28,7 @@ EXPECTED_KINDS = {
     "run_error",
     "pause_requested",
     "run_paused",
+    "resume_refused",
     "text_message_started",
     "text_message_content",
     "text_message_finished",

@@ -1383,7 +1383,13 @@ async function resolveConceptIdentity(req, { concept_id, graph_name = null }, sp
   const candidateRepoIds = await conceptMetaService.listReposForConcept(concept_id);
   if (span) span.setAttribute('okf.resolve.candidates', candidateRepoIds.length);
   for (const repo_id of candidateRepoIds) {
-    const repoDoc = await repoService.getById(repo_id, { authz: readAuthzForService(req) });
+    let repoDoc;
+    try {
+      repoDoc = await repoService.getById(repo_id, { authz: readAuthzForService(req) });
+    } catch (err) {
+      if (!(err instanceof RepoError)) throw err; // infra failure: the request fails, not the row
+      continue; // authz-aware getById drops out-of-scope/vanished candidates by throwing — skip, never leak
+    }
     if (!repoDoc) continue;
     try {
       await assertRepoReadableByCaller(req, repoDoc);
@@ -1394,7 +1400,7 @@ async function resolveConceptIdentity(req, { concept_id, graph_name = null }, sp
     if (!steward && !isServingRepo(repoDoc)) continue; // draft/retracted: not serving
     const concept = await conceptMetaService.getConceptMeta(repo_id, concept_id);
     if (!concept) continue; // stale meta row — the concept is not really here
-    if (graph_name && concept.graph_name && concept.graph_name !== graph_name) continue;
+    if (graph_name && concept.graph_name !== graph_name) continue; // a bare row never resolves a graph-named pair
     return {
       repo_id,
       bundle_version: concept.bundle_version ?? null,
@@ -1447,12 +1453,10 @@ async function resolveConceptReposBatch(req, res, next) {
       pairs.length > 0 &&
       pairs.every((p) => p && typeof p === 'object' && String((p && p.concept_id) || '').trim());
     if (!wellFormed) {
-      return res
-        .status(400)
-        .json({
-          error: 'CONCEPT_PAIRS_REQUIRED',
-          message: 'pairs must be a non-empty array of {graph_name, concept_id}'
-        });
+      return res.status(400).json({
+        error: 'CONCEPT_PAIRS_REQUIRED',
+        message: 'pairs must be a non-empty array of {graph_name, concept_id}'
+      });
     }
     if (pairs.length > IDENTITY_BATCH_MAX_PAIRS) {
       return res.status(400).json({
@@ -1467,7 +1471,7 @@ async function resolveConceptReposBatch(req, res, next) {
       for (const p of pairs) {
         const graph_name = String((p && p.graph_name) || '').trim();
         const concept_id = String((p && p.concept_id) || '').trim();
-        const key = graph_name + '\u0000' + concept_id;
+        const key = JSON.stringify([graph_name, concept_id]);
         if (!cache.has(key)) {
           cache.set(key, await resolveConceptIdentity(req, { concept_id, graph_name: graph_name || null }, span));
         }

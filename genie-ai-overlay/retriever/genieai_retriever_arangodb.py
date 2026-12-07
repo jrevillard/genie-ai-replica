@@ -196,7 +196,7 @@ def _identity_join_config():
 def _post_oauth_token(token_url, form):
     import httpx
 
-    resp = httpx.post(token_url, data=form, timeout=10.0)
+    resp = httpx.post(token_url, data=form, timeout=2.0)
     resp.raise_for_status()
     return resp.json()
 
@@ -232,7 +232,7 @@ def _identity_join_post(url, token, payload):
         url,
         json=payload,
         headers={"Authorization": f"Bearer {token}"},
-        timeout=10.0,
+        timeout=2.0,  # both legs stay well inside the retriever leg budget (8s)
     )
     resp.raise_for_status()
     return resp.json()

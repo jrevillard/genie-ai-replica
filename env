@@ -1193,7 +1193,7 @@ KC_OKF_SERVER_CLIENT_SECRET=
 # (okf:*:*:read, or an explicit repo list); the endpoint's per-row gate stack
 # is the real fence — the credential never widens the row set, and it must
 # never be issued to a user.
-# OKF_IDENTITY_JOIN_URL=http://okf-server:3000/api/okf/concepts/resolve-repos
+# OKF_IDENTITY_JOIN_URL=http://okf-server:3002/api/okf/concepts/resolve-repos
 # OKF_IDENTITY_CLIENT_ID=okf-identity-join
 # OKF_IDENTITY_CLIENT_SECRET=
 # OKF_KEYCLOAK_TOKEN_URL=http://keycloak:8080/realms/genie/protocol/openid-connect/token

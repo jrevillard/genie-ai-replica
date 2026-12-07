@@ -2361,3 +2361,134 @@ describe('repository-controller — #2412 resolveConceptReposBatch', () => {
     expect(conceptMetaService.listReposForConcept).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('repository-controller — #2412 security round (N-1 closed-mode candidates, N-2 dedupe keys)', () => {
+  const conceptMetaService = require('../services/concept-meta-service');
+  const { RepoError } = require('../services/repository-service');
+
+  beforeEach(() => {
+    conceptMetaService.listReposForConcept.mockReset().mockResolvedValue([]);
+    conceptMetaService.getConceptMeta.mockReset();
+    repoService.getById.mockReset().mockResolvedValue(null);
+  });
+
+  // N-1 — CLOSED mode, a candidate repo OUTSIDE the caller's authorized set.
+  // getById THROWS RepoError('REPO_NOT_FOUND') naming the foreign repo (the
+  // loop's 'if (!repoDoc) continue' is dead — getById never returns null in
+  // closed mode). The resolver must SKIP such a candidate (the #1817
+  // docblock's own stated intent: "a restricted twin is SKIPPED, not
+  // returned"), not abort the resolution naming a repo the caller cannot
+  // see — in the batch that would poison every other pair in the request.
+  it('CLOSED MODE: a foreign candidate is skipped, the visible holder resolves (batch)', async () => {
+    const prev = process.env.OKF_SCOPE_MODE;
+    process.env.OKF_SCOPE_MODE = 'closed';
+    try {
+      conceptMetaService.listReposForConcept.mockResolvedValueOnce(['r-foreign', 'r-open']);
+      repoService.getById.mockImplementation(async (repo_id, opts) => {
+        // Closed mode: getById drops repos outside the caller's authorized
+        // set by THROWING (repository-service's contract) — authz arrives as
+        // opts.authz, the Set of authorized repo_ids itself (or null when
+        // unrestricted; repository-service.js assertAuthzSet).
+        const ids = opts && opts.authz;
+        if (ids instanceof Set && !ids.has(repo_id)) {
+          throw new RepoError('REPO_NOT_FOUND', `Repository ${repo_id} not found`, 404);
+        }
+        if (repo_id === 'r-open') {
+          return { repo_id: 'r-open', name: 'R', lifecycle_state: 'publish', ingested_at: '2026-11-04T00:00:00Z' };
+        }
+        return null;
+      });
+      conceptMetaService.getConceptMeta.mockResolvedValueOnce({
+        concept_id: 'c1',
+        repo_id: 'r-open',
+        graph_name: 'OKF_r-open_v1',
+        bundle_version: 5,
+        title: 'T'
+      });
+
+      const { res, next } = await drive(controller.resolveConceptReposBatch, {
+        okfIsSuperAdmin: false,
+        okfScopes: ['okf:t:r-open:read'],
+        body: {
+          pairs: [
+            { graph_name: 'OKF_r-open_v1', concept_id: 'c1' },
+            { graph_name: 'OKF_x_v1', concept_id: 'zz' }
+          ]
+        }
+      });
+
+      expect(next).not.toHaveBeenCalled();
+      expect(res.statusCode).toBe(200);
+      expect(res.body.results[0]).toMatchObject({ resolved: true, repo_id: 'r-open', bundle_version: 5 });
+      expect(res.body.results[1]).toEqual({ graph_name: 'OKF_x_v1', concept_id: 'zz', resolved: false });
+    } finally {
+      if (prev === undefined) delete process.env.OKF_SCOPE_MODE;
+      else process.env.OKF_SCOPE_MODE = prev;
+    }
+  });
+
+  it('CLOSED MODE: foreign-only candidate resolves to CONCEPT_NOT_FOUND, not REPO_NOT_FOUND (unitary parity)', async () => {
+    const prev = process.env.OKF_SCOPE_MODE;
+    process.env.OKF_SCOPE_MODE = 'closed';
+    try {
+      conceptMetaService.listReposForConcept.mockResolvedValueOnce(['r-foreign']);
+      repoService.getById.mockImplementation(async (repo_id, opts) => {
+        const ids = opts && opts.authz;
+        if (ids instanceof Set && !ids.has(repo_id)) {
+          throw new RepoError('REPO_NOT_FOUND', `Repository ${repo_id} not found`, 404);
+        }
+        return null;
+      });
+
+      const { res, next } = await drive(controller.resolveConceptRepo, {
+        okfIsSuperAdmin: false,
+        okfScopes: ['okf:t:other:read'],
+        query: { concept_id: 'c1' }
+      });
+
+      // The resolver must NOT name the foreign repo it discovered
+      // server-side — the caller named only a concept.
+      expect(next).toHaveBeenCalled();
+      expect(next.mock.calls[0][0].code).toBe('CONCEPT_NOT_FOUND');
+      expect(next.mock.calls[0][0].status).toBe(404);
+    } finally {
+      if (prev === undefined) delete process.env.OKF_SCOPE_MODE;
+      else process.env.OKF_SCOPE_MODE = prev;
+    }
+  });
+
+  // N-2 — the dedupe key must not collide: ("a\0b","c") vs ("a","b\0c").
+  it('dedupe keys do not collide across values containing NUL', async () => {
+    conceptMetaService.listReposForConcept.mockImplementation(async (cid) => (cid === 'c' ? ['r-open'] : []));
+    repoService.getById.mockImplementation(async (repo_id) =>
+      repo_id === 'r-open'
+        ? { repo_id: 'r-open', name: 'R', lifecycle_state: 'publish', ingested_at: '2026-11-04T00:00:00Z' }
+        : null
+    );
+    conceptMetaService.getConceptMeta.mockImplementation(async (repo_id, cid) => ({
+      concept_id: cid,
+      repo_id,
+      graph_name: 'a\u0000b', // names the graph pair 1 requests — pair 2's graph mismatch is what keeps it false
+      bundle_version: 1,
+      title: 'T'
+    }));
+
+    const { res, next } = await drive(controller.resolveConceptReposBatch, {
+      okfIsSuperAdmin: false,
+      okfScopes: [],
+      body: {
+        pairs: [
+          { graph_name: 'a\u0000b', concept_id: 'c' },
+          { graph_name: 'a', concept_id: 'b\u0000c' }
+        ]
+      }
+    });
+
+    expect(next).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(200);
+    // First pair resolves (c exists); the second must NOT inherit that
+    // verdict through a key collision.
+    expect(res.body.results[0].resolved).toBe(true);
+    expect(res.body.results[1]).toEqual({ graph_name: 'a', concept_id: 'b\u0000c', resolved: false });
+  });
+});

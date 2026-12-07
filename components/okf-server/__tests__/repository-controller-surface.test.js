@@ -2440,7 +2440,7 @@ describe('repository-controller — #2412 security round (N-1 closed-mode candid
         return null;
       });
 
-      const { res, next } = await drive(controller.resolveConceptRepo, {
+      const { next } = await drive(controller.resolveConceptRepo, {
         okfIsSuperAdmin: false,
         okfScopes: ['okf:t:other:read'],
         query: { concept_id: 'c1' }
@@ -2503,7 +2503,7 @@ describe('repository-controller — #2412 security round (N-1 closed-mode candid
       throw new RepoError('AUTHZ_TYPE_ERROR', 'authz must be a Set of repo_ids or null', 500);
     });
 
-    const { res, next } = await drive(controller.resolveConceptReposBatch, {
+    const { next } = await drive(controller.resolveConceptReposBatch, {
       okfIsSuperAdmin: false,
       okfScopes: ['okf:t:r-open:read'],
       body: { pairs: [{ graph_name: 'OKF_r-open_v1', concept_id: 'c1' }] }

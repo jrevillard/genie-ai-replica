@@ -117,7 +117,7 @@ describe('architecture: import boundaries', () => {
   test('R1: domain imports no I/O library', () => {
     const IO = ['express', 'arangojs', 'axios', 'ioredis', 'redis', 'pg',
       'keycloak-connect', 'nodemailer', 'fs', 'child_process', 'http', 'https', 'net',
-      'shared-lib'];
+      'shared-lib', 'shared/lib'];
     const violations = [];
     for (const file of walk(path.join(SRC, 'domain'))) {
       const code = fs.readFileSync(file, 'utf8');
@@ -233,11 +233,12 @@ a count guessed in this document.
 ```bash
 cd components/gov-chat-backend && npx eslint __tests__/architecture.test.js && npx prettier --check __tests__/architecture.test.js
 ```
-Expected: PASS (fix any ESLint/Prettier finding before committing; the flat
-config may complain about the `module.exports` of the constants or an unused
-export — adjust the file, not the config). Target the FILE: `npm run
-format:check` globs the whole tree and fails on a stale `coverage/` report
-(measured: 3 coverage files), which is not this MR's concern.
+Expected: PASS. The file exists since Step 1 (this step cannot run on a missing
+path: ESLint exits 2 with a JSON parse failure). The `module.exports` of
+`ZONES`, `LEGACY_ALLOWLIST` and `importsOf` is intentional (later slices reuse
+them), so fix a finding in the file, never by silencing the config. Target the
+FILE: `npm run format:check` globs the whole tree and fails on a stale
+`coverage/` report (measured: 3 coverage files), which is not this MR's concern.
 
 - [ ] **Step 7: Cross-check the allowlist against the real legacy tree**
 

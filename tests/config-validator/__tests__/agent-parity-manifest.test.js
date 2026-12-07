@@ -53,7 +53,10 @@ function rewriteAgentBlockRow(compose, row, replacement) {
   const block = parseComposeServiceBlock(compose, 'agent-service');
   if (block === null) throw new Error('the agent-service compose block was not found');
   if (!block.includes(row)) throw new Error(`the row "${row}" is not in the agent-service compose block`);
-  return compose.replace(block, block.replace(row, replacement));
+  // The replacer is a FUNCTION so `$`-prefixed sequences in the block
+  // text (every row carries `${VAR:-default}`) are never read as
+  // replacement patterns.
+  return compose.replace(block, () => block.replace(row, replacement));
 }
 
 describe('D18 — the parity manifest and the two deployment surfaces agree', () => {

@@ -395,11 +395,12 @@ def test_empty_internal_url_env_behaves_like_unset(monkeypatch):
 
 
 def _seed_fresh_cache(v, keys):
-    """A cache filled moments ago (the rotation happened AFTER the fetch)."""
+    """A cache inside its 300 s TTL window but older than the forced-refetch
+    cooldown, so a kid miss is allowed to force the refetch."""
     from datetime import UTC, datetime
 
     v._jwks_keys = list(keys)
-    v._jwks_fetched_at = datetime.now(UTC).timestamp()
+    v._jwks_fetched_at = datetime.now(UTC).timestamp() - 30.0
     v._jwks_forced_at = 0.0
 
 
@@ -482,8 +483,9 @@ async def test_random_kids_cannot_storm_the_idp():
 async def test_forced_refetch_failure_fails_closed():
     """The IdP failing during the FORCED refetch must not mint an
     acceptance: the cached keys answer, the kid still misses, the token is
-    refused. (When there are no cached keys at all the typed
-    JwksUnavailableError still propagates — pinned by
+    refused — and the FAILED attempt consumes the cooldown window, so the
+    dead IdP is not retried per request. (When there are no cached keys at
+    all the typed JwksUnavailableError still propagates — pinned by
     test_validate_token_jwks_unavailable_raises.)"""
     import httpx
 
@@ -492,7 +494,11 @@ async def test_forced_refetch_failure_fails_closed():
     keys = [{"kid": "abc", "kty": "RSA"}]
     _seed_fresh_cache(v, keys)
 
+    attempts = 0
+
     async def dead_get(self, url):
+        nonlocal attempts
+        attempts += 1
         raise httpx.ConnectError("keycloak unreachable")
 
     with (
@@ -502,5 +508,39 @@ async def test_forced_refetch_failure_fails_closed():
         ),
         patch("httpx.AsyncClient.get", new=dead_get),
     ):
-        assert await v.validate_token("any-token") is None
+        for _ in range(3):
+            assert await v.validate_token("any-token") is None
+    assert attempts == 1, "one failed forced refetch per cooldown window — later misses must not retry"
     assert v._jwks_keys == keys, "the cached set survived the failed forced refetch"
+
+
+@pytest.mark.asyncio
+async def test_a_just_refreshed_set_skips_the_forced_refetch():
+    """A set the normal path fetched moments ago cannot be stale-by-rotation:
+    the kid miss refuses the token WITHOUT a second back-to-back GET — the
+    forced refetch would return the identical set (review round 1, !1302)."""
+    from datetime import UTC, datetime
+
+    from chatqna import keycloak_token_validator as v
+
+    keys = [{"kid": "abc", "kty": "RSA"}]
+    v._jwks_keys = list(keys)
+    v._jwks_fetched_at = datetime.now(UTC).timestamp()  # fetched moments ago
+    v._jwks_forced_at = 0.0
+
+    fetches = 0
+
+    async def fake_get(self, url):
+        nonlocal fetches
+        fetches += 1
+        return _FakeJwksResp(keys)
+
+    with (
+        patch(
+            "chatqna.keycloak_token_validator.jwt.get_unverified_header",
+            return_value={"kid": "forged", "alg": "RS256"},
+        ),
+        patch("httpx.AsyncClient.get", new=fake_get),
+    ):
+        assert await v.validate_token("forged-token") is None
+    assert fetches == 0, "no GET at all — the just-refreshed set answers and the miss stands"

@@ -104,7 +104,9 @@ async def _fetch_jwks(force: bool = False):
     and it is BOUNDED to one forced refetch per
     ``_JWKS_FORCE_REFETCH_COOLDOWN`` — when one already ran inside the
     window, the cached set answers (the caller's kid miss stands) and no
-    further GET reaches Keycloak.
+    further GET reaches Keycloak. A set the normal path fetched inside the
+    same window answers too: a forced GET seconds after a refresh would
+    return the identical set.
     """
     global _jwks_keys, _jwks_fetched_at, _jwks_forced_at
 
@@ -123,6 +125,15 @@ async def _fetch_jwks(force: bool = False):
             if (now - _jwks_forced_at) < _JWKS_FORCE_REFETCH_COOLDOWN:
                 # A forced refetch already ran inside the cooldown window:
                 # the cached set answers, no further GET reaches Keycloak.
+                # A FAILED attempt consumes the window too — a dead
+                # identity provider is not retried per request; the next
+                # attempt (and the rotation self-heal) is bounded by the
+                # window.
+                return _jwks_keys
+            if (now - _jwks_fetched_at) < _JWKS_FORCE_REFETCH_COOLDOWN:
+                # The set was fetched moments ago by the normal path: a
+                # forced GET right now would return the identical set, and
+                # the kid miss stands — one GET per miss is pure waste.
                 return _jwks_keys
             _jwks_forced_at = now
 

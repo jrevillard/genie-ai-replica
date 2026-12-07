@@ -3,8 +3,8 @@ const nodeCrypto = require('crypto'); // For generating cache key
 const { createRedisCacheClient } = require('./redis-cache-client');
 
 // Import backend modules
-const CpuTranslateBackend = require('./translation/cpu-translate-backend');
-const GpuTranslateBackend = require('./translation/gpu-translate-backend');
+const CpuTranslateBackend = require('../src/adapters/cpu-translation/translation');
+const GpuTranslateBackend = require('../src/adapters/vllm/translation');
 const { splitEdges } = require('./translation/text-edges');
 const { normalizeInlineSpacing } = require('./translation/markdown-normalize');
 const { translationCacheKey } = require('./translation/translation-cache-key');

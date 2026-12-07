@@ -1,8 +1,12 @@
-const { logger, parsePositiveInt } = require('../../shared-lib');
+const { logger, parsePositiveInt } = require('../../../shared-lib');
 const http = require('http');
 const https = require('https');
-const { languageForLog } = require('./language-log');
-const { ownLanguageCode, hasOwnLanguage, supportedLanguages } = require('./language-map-lookup');
+const { languageForLog } = require('../../../services/translation/language-log');
+const {
+  ownLanguageCode,
+  hasOwnLanguage,
+  supportedLanguages
+} = require('../../../services/translation/language-map-lookup');
 
 // API key for remote GPU node authentication (standard OpenAI Bearer token)
 const VLLM_API_KEY = process.env.VLLM_API_KEY || '';
@@ -78,20 +82,20 @@ class GpuTranslateBackend {
   loadLanguageMap(modelId) {
     try {
       // Map model IDs to language map files
+      // Static map (the paths are literals, so the import-boundary gate sees
+      // them).
       const modelToMap = {
-        'google/translategemma-4b-it': './language-maps/translategemma-map.js',
-        'google/gemma-3-4b-it': './language-maps/gemma-3-map.js',
-        'google/gemma-3-1b-it': './language-maps/gemma-3-map.js'
+        'google/translategemma-4b-it': require('../../../services/translation/language-maps/translategemma-map.js'),
+        'google/gemma-3-4b-it': require('../../../services/translation/language-maps/gemma-3-map.js'),
+        'google/gemma-3-1b-it': require('../../../services/translation/language-maps/gemma-3-map.js')
       };
 
-      const mapPath = modelToMap[modelId];
+      this.languageMap = modelToMap[modelId];
 
-      if (!mapPath) {
+      if (!this.languageMap) {
         logger.warn(`[GPU-BACKEND] No language map found for model: ${modelId}`);
         throw new Error(`No language map found for model: ${modelId}. Add a language map file to ./language-maps/`);
       }
-
-      this.languageMap = require(mapPath);
 
       logger.info(`[GPU-BACKEND] Loaded language map: ${this.languageMap.modelName}`);
       logger.info(`[GPU-BACKEND] Code format: ${this.languageMap.codeFormat}`);

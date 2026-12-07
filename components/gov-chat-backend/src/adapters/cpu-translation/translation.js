@@ -1,8 +1,12 @@
-const { logger } = require('../../shared-lib');
+const { logger } = require('../../../shared-lib');
 const { Worker } = require('worker_threads');
 const path = require('path');
-const { languageForLog } = require('./language-log');
-const { ownLanguageCode, hasOwnLanguage, supportedLanguages } = require('./language-map-lookup');
+const { languageForLog } = require('../../../services/translation/language-log');
+const {
+  ownLanguageCode,
+  hasOwnLanguage,
+  supportedLanguages
+} = require('../../../services/translation/language-map-lookup');
 
 /**
  * CPU Translation Backend
@@ -152,19 +156,18 @@ class CpuTranslateBackend {
   loadLanguageMap(modelId) {
     try {
       // Map model IDs to language map files
+      // Static map (the paths are literals, so the import-boundary gate sees
+      // them): both model ids map to the NLLB-200 map today.
       const modelToMap = {
-        'Xenova/nllb-200-distilled-600M': './language-maps/nllb-200-map.js',
-        'facebook/nllb-200-distilled-600M': './language-maps/nllb-200-map.js'
+        'Xenova/nllb-200-distilled-600M': require('../../../services/translation/language-maps/nllb-200-map.js'),
+        'facebook/nllb-200-distilled-600M': require('../../../services/translation/language-maps/nllb-200-map.js')
       };
 
-      const mapPath = modelToMap[modelId];
-
-      if (!mapPath) {
+      this.languageMap = modelToMap[modelId];
+      if (!this.languageMap) {
         logger.warn(`[CPU-BACKEND] No language map found for model: ${modelId}, using default NLLB-200 map`);
-        // Default to NLLB-200 map
-        this.languageMap = require('./language-maps/nllb-200-map.js');
+        this.languageMap = require('../../../services/translation/language-maps/nllb-200-map.js');
       } else {
-        this.languageMap = require(mapPath);
         logger.info(`[CPU-BACKEND] Loaded language map: ${this.languageMap.modelName}`);
       }
     } catch (error) {

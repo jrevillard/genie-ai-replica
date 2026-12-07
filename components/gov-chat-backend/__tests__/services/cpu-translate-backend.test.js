@@ -44,7 +44,7 @@ jest.mock('worker_threads', () => {
   };
 });
 
-const CpuTranslateBackend = require('../../services/translation/cpu-translate-backend');
+const CpuTranslateBackend = require('../../src/adapters/cpu-translation/translation');
 
 describe('CpuTranslateBackend', () => {
   let backend;

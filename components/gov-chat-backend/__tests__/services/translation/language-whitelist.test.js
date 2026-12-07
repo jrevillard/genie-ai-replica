@@ -47,7 +47,7 @@ const cacheFlagBeforeSuite = process.env.TRANSLATION_CACHE;
 process.env.TRANSLATION_CACHE = 'on';
 
 const TranslationService = require('../../../services/translation-service');
-const GpuTranslateBackend = require('../../../services/translation/gpu-translate-backend');
+const GpuTranslateBackend = require('../../../src/adapters/vllm/translation');
 
 afterAll(() => {
   if (cacheFlagBeforeSuite === undefined) {

@@ -45,7 +45,7 @@ jest.mock(
 const mockCpuTranslate = jest.fn().mockResolvedValue(['translated text']);
 const mockGpuTranslate = jest.fn().mockResolvedValue(['gpu translated text']);
 
-jest.mock('../../services/translation/cpu-translate-backend', () =>
+jest.mock('../../src/adapters/cpu-translation/translation', () =>
   jest.fn().mockImplementation(() => ({
     translate: mockCpuTranslate,
     getSupportedLanguages: jest.fn().mockReturnValue({ en: 'English', fr: 'French', es: 'Spanish' }),
@@ -54,7 +54,7 @@ jest.mock('../../services/translation/cpu-translate-backend', () =>
   }))
 );
 
-jest.mock('../../services/translation/gpu-translate-backend', () =>
+jest.mock('../../src/adapters/vllm/translation', () =>
   jest.fn().mockImplementation(() => ({
     // Stands for "the deployment named no endpoint of its own". The service
     // reads this to tell a configured GPU API from the in-cluster worker, so a
@@ -78,8 +78,8 @@ jest.mock('unist-util-visit', () => ({ visit: jest.fn() }), { virtual: true });
 // 1. Run integration tests in a Docker container with real ESM support, or
 // 2. Refactor the service to accept a markdown processor via dependency injection.
 
-const CpuTranslateBackend = require('../../services/translation/cpu-translate-backend');
-const GpuTranslateBackend = require('../../services/translation/gpu-translate-backend');
+const CpuTranslateBackend = require('../../src/adapters/cpu-translation/translation');
+const GpuTranslateBackend = require('../../src/adapters/vllm/translation');
 
 let translationService;
 let savedEnvVars;

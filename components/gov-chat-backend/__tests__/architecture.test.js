@@ -20,6 +20,7 @@ const LEGACY_ALLOWLIST = [
   'routes',
   'scripts',
   'services',
+  'shared-lib', // logical spec: the Docker image's copy of shared/lib
   'test-fixtures',
   'tests',
   'tracing.js',
@@ -35,7 +36,15 @@ const LEGACY_ALLOWLIST = [
 // new edge nor keep a stale one. Empty is the goal. (Inspired by agent-service
 // test_architecture.py, whose ratchet pins a module-level importer set by
 // equality; here it is the legacy targets a connector reaches.)
-const KNOWN_ADAPTER_IMPORTERS = [];
+const KNOWN_ADAPTER_IMPORTERS = [
+  'src/adapters/cpu-translation/translation.js -> services/translation/language-log',
+  'src/adapters/cpu-translation/translation.js -> services/translation/language-map-lookup',
+  'src/adapters/cpu-translation/translation.js -> services/translation/language-maps/nllb-200-map.js',
+  'src/adapters/vllm/translation.js -> services/translation/language-log',
+  'src/adapters/vllm/translation.js -> services/translation/language-map-lookup',
+  'src/adapters/vllm/translation.js -> services/translation/language-maps/gemma-3-map.js',
+  'src/adapters/vllm/translation.js -> services/translation/language-maps/translategemma-map.js'
+];
 
 const SKIP = new Set(['node_modules', 'coverage', 'coverage-json', 'logs', 'reports']);
 
@@ -89,11 +98,17 @@ function makeGate(root) {
     let m;
     while ((m = re.exec(code))) {
       const spec = m[1];
-      const target = spec.startsWith('.')
-        ? path.resolve(path.dirname(file), spec)
-        : path.isAbsolute(spec)
-          ? spec
-          : null; // null: a bare package spec
+      // shared-lib is a LOGICAL spec (jest moduleNameMapper; the Dockerfile
+      // copies shared/lib there), never a filesystem path, whatever the
+      // relative prefix resolves to: treat it as a library target.
+      const logical = /(^|\/)shared(-lib|\/lib)(\/|$)/.test(spec);
+      const target = logical
+        ? null
+        : spec.startsWith('.')
+          ? path.resolve(path.dirname(file), spec)
+          : path.isAbsolute(spec)
+            ? spec
+            : null; // null: a bare package spec
       imports.push({ spec, target });
     }
     return { code, imports };

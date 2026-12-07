@@ -11,13 +11,13 @@ again.
 `translation:<md5(content)>:<sourceLangCode>:<targetLangCode>:<modelId>:<logicVersion>`
 (see `translation-cache-key.js`)
 
-| Dimension | What invalidates | Action needed |
-|-----------|------------------|---------------|
-| `md5(content)` | Source text changes (different chatqna output, prompt change that changes the EN answer) | **Automatic** — new hash → new key |
-| `sourceLangCode` | Different source language for the same content | **Automatic** |
-| `targetLangCode` | Different UI language | **Automatic** |
-| `modelId` | Switching `VLLM_TRANSLATION_MODEL_ID` (GPU) or the CPU NLLB model | **Automatic** — model id is in the key |
-| `logicVersion` (`TRANSLATION_LOGIC_VERSION`) | Translation **logic** change in source code | **Manual — bump the constant** |
+| Dimension                                    | What invalidates                                                                         | Action needed                          |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------- | -------------------------------------- |
+| `md5(content)`                               | Source text changes (different chatqna output, prompt change that changes the EN answer) | **Automatic** — new hash → new key     |
+| `sourceLangCode`                             | Different source language for the same content                                           | **Automatic**                          |
+| `targetLangCode`                             | Different UI language                                                                    | **Automatic**                          |
+| `modelId`                                    | Switching `VLLM_TRANSLATION_MODEL_ID` (GPU) or the CPU NLLB model                        | **Automatic** — model id is in the key |
+| `logicVersion` (`TRANSLATION_LOGIC_VERSION`) | Translation **logic** change in source code                                              | **Manual — bump the constant**         |
 
 The two language dimensions carry the **model-specific** code (`eng_Latn`), not
 the canonical one (`en`). Two languages the model is asked for with the same
@@ -97,12 +97,12 @@ one-off operator script must not race the connection handshake.
 
 ## Files in this directory
 
-| File | Purpose |
-|------|---------|
-| `translation-service.js` | Orchestrates: parse → normalize → splitEdges → translate cores → reapply → stringify. Owns the cache. |
-| `text-edges.js` | `splitEdges` (lead/core/trail) + `startsWithWordSpacedScript` (CJK/Thai script gate). |
-| `markdown-normalize.js` | `normalizeInlineSpacing` — inject space for run-in `**bold**Text`. |
-| `translation-cache-key.js` | `translationCacheKey` + `TRANSLATION_LOGIC_VERSION`. |
-| `stream-boundary.js` | Streaming unit boundary detection (used by `routes/query-routes.js`). |
-| `gpu-translate-backend.js` / `cpu-translate-backend.js` | Translation backends (vLLM / NLLB). |
-| `language-maps/` | Per-model language code maps, derived from `language-registry.json` — the single source of the supported languages (canonical code, name, script, per-model codes), shared with the chatqna service. |
+| File                                                    | Purpose                                                                                                                                                                                              |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `translation-service.js`                                | Orchestrates: parse → normalize → splitEdges → translate cores → reapply → stringify. Owns the cache.                                                                                                |
+| `text-edges.js`                                         | `splitEdges` (lead/core/trail) + `startsWithWordSpacedScript` (CJK/Thai script gate).                                                                                                                |
+| `markdown-normalize.js`                                 | `normalizeInlineSpacing` — inject space for run-in `**bold**Text`.                                                                                                                                   |
+| `translation-cache-key.js`                              | `translationCacheKey` + `TRANSLATION_LOGIC_VERSION`.                                                                                                                                                 |
+| `stream-boundary.js`                                    | Streaming unit boundary detection (used by `routes/query-routes.js`).                                                                                                                                |
+| `gpu-translate-backend.js` / `cpu-translate-backend.js` | Translation backends (vLLM / NLLB).                                                                                                                                                                  |
+| `language-maps/`                                        | Per-model language code maps, derived from `language-registry.json` — the single source of the supported languages (canonical code, name, script, per-model codes), shared with the chatqna service. |

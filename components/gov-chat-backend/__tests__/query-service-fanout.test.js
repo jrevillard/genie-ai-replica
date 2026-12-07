@@ -833,22 +833,24 @@ describe('QueryService carrier hardening — #2082 review round', () => {
   });
 
   it('R3 CARRIER_CAP_STRICT_PARSE: a malformed pin falls back to the default (parity with the Python int() parse)', async () => {
-    // "100abc" must NOT parse as 100 (JS parseInt prefix) — the Python
-    // siblings take the default on the same typo, and the three layers must
-    // not silently run different caps on one deployment.
+    // "100abc" must NOT prefix-parse as 100 — the Python siblings take the
+    // default on the same typo, and the three layers must not silently run
+    // different caps on one deployment. The fixture discriminates: 150
+    // graphs is UNDER a strict default (4096) but OVER the prefix-parsed
+    // 100, so only the prefix-parse clamps.
     process.env.OKF_CARRIER_MAX_GRAPHS = '100abc';
     process.env.ARANGO_GRAPH_NAME = 'GRAPH';
     stickyDb([[]]);
     retrievalConfigClient.getRetrievalConfig.mockResolvedValue(
-      okfConfig({ config: { mode: 'hybrid' }, engaged: true, serving_graph_count: 2 })
+      okfConfig({ config: { mode: 'hybrid' }, engaged: true, serving_graph_count: 150 })
     );
-    const four = ['OKF_a_v1', 'OKF_b_v1', 'OKF_c_v1', 'OKF_d_v1'];
-    retrievalConfigClient.getAuthorizedGraphs.mockResolvedValue({ graph_names: four });
+    const many = Array.from({ length: 150 }, (_, i) => 'OKF_bulk_' + i + '_v1');
+    retrievalConfigClient.getAuthorizedGraphs.mockResolvedValue({ graph_names: many });
 
     const { opeaPayload } = await queryService.initStreamQuery(makeQueryData(), BEARER);
 
-    // The default cap is 4096 — nothing is dropped on a 4-graph carrier.
-    expect(opeaPayload.context.authorized_graph_names).toEqual(['GRAPH', ...four]);
+    // Strict parse → the default cap (4096) applies: nothing clamped.
+    expect(opeaPayload.context.authorized_graph_names).toEqual(['GRAPH', ...many]);
     expect(logger.warn).not.toHaveBeenCalledWith('QueryService.carrier_clamped', expect.anything());
   });
 });

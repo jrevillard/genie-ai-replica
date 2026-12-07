@@ -18,7 +18,15 @@ const CARRIER_MAX_GRAPHS_DEFAULT = 4096;
 // ignore the carrier signals.
 let carrierPinLogged = false;
 const carrierLimit = () => {
-  const limit = parsePositiveInt(process.env.OKF_CARRIER_MAX_GRAPHS, CARRIER_MAX_GRAPHS_DEFAULT, { min: 1 });
+  // Strict digits-only pre-check: a typo like "100abc" must fall back to the
+  // default, not prefix-parse as 100 — the Python siblings (int()) take the
+  // default on the same value, and the three layers must not silently run
+  // different caps on one deployment.
+  const raw = process.env.OKF_CARRIER_MAX_GRAPHS;
+  const limit =
+    raw && /^\d+$/.test(raw.trim())
+      ? parsePositiveInt(raw, CARRIER_MAX_GRAPHS_DEFAULT, { min: 1 })
+      : CARRIER_MAX_GRAPHS_DEFAULT;
   if (limit !== CARRIER_MAX_GRAPHS_DEFAULT && !carrierPinLogged) {
     carrierPinLogged = true;
     logger.info('QueryService.carrier_limit_pinned', { limit });

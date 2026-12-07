@@ -673,14 +673,27 @@ def test_legacy_graph_leg_is_never_fenced():
         assert "okf_repositories" not in aql
 
 
-def test_no_fence_on_a_deployment_without_the_okf_pillar():
+def test_no_fence_on_a_deployment_without_the_okf_pillar(caplog):
     """The fence reads the OKF control plane's collection: on a deployment
     that does not run the pillar it would fail every query. The deployment's
-    own OKF_ENABLED gates it, exactly as it gates the CAP-1 join."""
+    own OKF_ENABLED gates it, exactly as it gates the CAP-1 join.
+
+    The skip is LOUD (once per graph per process): a content control that
+    silently stops applying is the misconfiguration this warning exists
+    for. Two legs, one warning."""
+    import capabilities.adapters.arango_retrieval as module
+
+    module._FENCE_SKIPPED_REPORTED.clear()
     adapter = make_adapter({"COSINE_SIMILARITY": []}, graph_name="OKF_gov_v1")
-    run(adapter.dense_search([0.1], [], "OR"))
-    aql = _fence_clause(adapter, "COSINE_SIMILARITY")
-    assert "okf_repositories" not in aql
+    with caplog.at_level("WARNING"):
+        run(adapter.dense_search([0.1], [], "OR"))
+        run(adapter.dense_search([0.1], [], "OR"))
+    dense_queries = [aql for aql, _ in adapter.executed if "COSINE_SIMILARITY" in aql]
+    assert len(dense_queries) == 2
+    for aql in dense_queries:
+        assert "okf_repositories" not in aql
+    warnings = [record for record in caplog.records if "fence is NOT applied" in record.message]
+    assert len(warnings) == 1, "one warning per graph per process, not one per leg per request"
 
 
 # ---------------------------------------------------------------------

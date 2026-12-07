@@ -57,6 +57,11 @@ ARANGO_TEXT_FIELD = "text"
 ARANGO_EMBEDDING_FIELD = "embedding"
 ARANGO_FILE_ID_FIELD = "file_id"
 OKF_CONCEPTS_META_COLLECTION = "okf_concepts_meta"
+# Graphs whose "OKF_ENABLED off, interim fence not applied" warning was
+# already logged: once per graph per process (the retriever's own discipline
+# for its degraded channels). The fence runs per leg per request, so an
+# undeduped warning would be log noise rather than signal.
+_FENCE_SKIPPED_REPORTED: set[str] = set()
 # ArangoDB's "collection or view not found" (ERROR_ARANGO_DATA_SOURCE_NOT_FOUND).
 ARANGO_ERROR_DATA_SOURCE_NOT_FOUND = 1203
 
@@ -294,9 +299,14 @@ class ArangoRetrievalAdapter:
             # flag off it would silently serve restricted content. The flag
             # stays the gate (the same one the CAP-1 join reads), but the
             # misconfiguration is made loud instead of fail-open-and-quiet.
-            logger.warning(
-                f"OKF graph '{graph_name}' queried with OKF_ENABLED off: the interim content fence is NOT applied"
-            )
+            # Reported ONCE per graph per process (the retriever's discipline
+            # for its own degraded channels): the fence runs per leg per
+            # request, and unbounded repetition is log noise, not signal.
+            if graph_name not in _FENCE_SKIPPED_REPORTED:
+                _FENCE_SKIPPED_REPORTED.add(graph_name)
+                logger.warning(
+                    f"OKF graph '{graph_name}' queried with OKF_ENABLED off: the interim content fence is NOT applied"
+                )
             return "", {}
         return build_aql_repo_fence_clause(), {"fence_graph": graph_name}
 

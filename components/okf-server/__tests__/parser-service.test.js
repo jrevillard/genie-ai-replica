@@ -212,3 +212,45 @@ describe('LINK RESOLUTION (David 2026-09-05): self-loops dropped, wiki-links + r
     expect(parsed.links).toEqual([]);
   });
 });
+
+describe('extractConceptLinks (#1856) — the ONE three-source composition, shared with the split', () => {
+  it('composes body hyperlinks + wiki links + frontmatter links/relations exactly like parseConcept', async () => {
+    const { extractConceptLinks } = require('../services/parser-service');
+    const body = 'See [Funding](funding.md) and [[peers.md|Peers]].';
+    const fm = { links: [{ target: './direct.md', label: 'Direct' }], relations: { related: '[[rel.md|Rel]]' } };
+    const links = extractConceptLinks(body, fm, 'own');
+    const ids = links.map((l) => l.to_concept_id);
+    expect(ids).toContain('funding');
+    expect(ids).toContain('peers');
+    expect(ids).toContain('direct');
+    expect(ids).toContain('rel');
+    expect(ids.every((i) => i !== 'own')).toBe(true); // self-filtered
+  });
+
+  it('tolerates an absent frontmatter and an empty body (the split per-part calls)', () => {
+    const { extractConceptLinks } = require('../services/parser-service');
+    expect(extractConceptLinks('', null, 'own')).toEqual([]);
+    expect(extractConceptLinks('plain text', {}, 'own')).toEqual([]);
+  });
+});
+
+describe('extractConceptLinks (#1856) — the ONE three-source composition, shared with the split', () => {
+  it('composes body hyperlinks + wiki links + frontmatter links/relations exactly like parseConcept', async () => {
+    const { extractConceptLinks } = require('../services/parser-service');
+    const body = 'See [Funding](funding.md) and [[peers.md|Peers]].';
+    const fm = { links: [{ target: './direct.md', label: 'Direct' }], relations: { related: '[[rel.md|Rel]]' } };
+    const links = extractConceptLinks(body, fm, 'own');
+    const ids = links.map((l) => l.to_concept_id);
+    expect(ids).toContain('funding');
+    expect(ids).toContain('peers');
+    expect(ids).toContain('direct');
+    expect(ids).toContain('rel');
+    expect(ids.every((i) => i !== 'own')).toBe(true); // self-filtered
+  });
+
+  it('tolerates an absent frontmatter and an empty body (the split per-part calls)', () => {
+    const { extractConceptLinks } = require('../services/parser-service');
+    expect(extractConceptLinks('', null, 'own')).toEqual([]);
+    expect(extractConceptLinks('plain text', {}, 'own')).toEqual([]);
+  });
+});

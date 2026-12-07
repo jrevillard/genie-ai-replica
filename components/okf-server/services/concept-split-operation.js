@@ -1,3 +1,5 @@
+// Copyright (C) 2026 International Telecommunication Union (ITU)
+// SPDX-License-Identifier: Apache-2.0
 // concept-split-operation.js — #1577 story 1: the CURATOR-INITIATED,
 // PER-CONCEPT, LOSSLESS split (the ceiling initiative's deferred half).
 //
@@ -39,7 +41,25 @@ const { runPool } = require('./run-pool');
 // The PII re-scan pool width (the scans are independent per part): the import
 // path runs concepts across lanes, so a split at the part cap must not hold
 // one request for 200 sequential sidecar roundtrips.
-const SCAN_POOL = 4;
+//
+// #1860 — the width is the PAIRED capacity setting, not a hardcoded 4: the
+// own env wins (a deployment may size the split separately), else the import
+// lanes' OKF_IMPORT_CONCURRENCY — the same capacity unit the import path
+// pairs with the sidecar's PII_WEB_CONCURRENCY (CAPACITY-SIZING: one pair,
+// one clamp 1..16). The defensive fallback stays 4 (the proven value): the
+// import path's own fallback is deliberately 1 for a DIFFERENT reason (its
+// test contract), and inheriting that would turn a non-compose split at the
+// part cap into 200 sequential sidecar roundtrips. Both envs read with the
+// same clamp the import path applies.
+function scanConcurrency() {
+  const clamp = (v) => Math.min(Math.max(Number.isFinite(v) && v > 0 ? v : 0, 1), 16);
+  const own = parseInt(process.env.OKF_SPLIT_SCAN_CONCURRENCY || '', 10);
+  if (Number.isFinite(own) && own > 0) return { pool: clamp(own), source: 'OKF_SPLIT_SCAN_CONCURRENCY' };
+  const importLanes = parseInt(process.env.OKF_IMPORT_CONCURRENCY || '', 10);
+  if (Number.isFinite(importLanes) && importLanes > 0)
+    return { pool: clamp(importLanes), source: 'OKF_IMPORT_CONCURRENCY' };
+  return { pool: 4, source: 'default' };
+}
 
 // The concept_id analog of partPath, SAME ZERO-BASED convention: index 0 →
 // the original id (part 1 keeps it — inbound links keep resolving to a live
@@ -47,15 +67,36 @@ const SCAN_POOL = 4;
 // loop index, so ids, paths and titles can never disagree (the live smoke
 // caught exactly that disagreement when the conventions were mixed).
 function partConceptId(concept_id, index) {
-  return index === 0 ? concept_id : `${concept_id}-part-${index + 1}`;
+  // #1863 — compose from the BASE id: an existing -part-N suffix is stripped
+  // (re-splitting must never compound: foo-part-2 re-splits to
+  // foo-part-3.., not foo-part-2-part-3) and the sibling numbering continues
+  // AFTER the re-split row's own part number. Part 1 (index 0) always keeps
+  // the INPUT id — the row being overwritten — so inbound links keep
+  // resolving to it. An id with no suffix is part 1 of a fresh family — its
+  // own number is 1, so the first sibling is -part-2 (the historical
+  // convention, unchanged).
+  if (index === 0) return concept_id;
+  const m = String(concept_id || '').match(/^(.*)-part-(\d+)$/);
+  const base = m ? m[1] : String(concept_id || '');
+  const own = m ? Number(m[2]) : 1;
+  return `${base}-part-${index + own}`;
 }
 
 /** The human-legible title for parts 2..N: an explicit suffix beats the
  * path-derived fallback the upsert would otherwise use. Same zero-based loop
  * index as the other helpers; the RENDERED suffix is 1-based ("— part 2"),
  * matching the -part-2 identity convention inbound links rely on. */
-function partTitle(title, index) {
-  return `${title || ''} — part ${index + 1}`.trim();
+function partTitle(title, index, concept_id) {
+  // #1863 — the title composes from the BASE title (an existing " — part N"
+  // suffix is stripped, never compounded) and the sibling number continues
+  // AFTER the re-split row's own part number — the same rule partConceptId
+  // applies to the ids, so ids and titles can never disagree. A title with
+  // no suffix belongs to part 1 of a fresh family: the first sibling is
+  // " — part 2".
+  const m = String(concept_id || '').match(/-part-(\d+)$/);
+  const own = m ? Number(m[1]) : 1;
+  const baseTitle = String(title || '').replace(/ — part \d+$/, '');
+  return `${baseTitle} — part ${index + own}`.trim();
 }
 
 /** The typed refusal the preview returns and the write throws — ONE
@@ -154,10 +195,26 @@ async function previewConceptSplit(repoDoc, concept_id) {
   // before the curator commits to anything.
   const partIds = result.parts.map((_, i) => partConceptId(concept_id, i)).slice(1);
   const collisions = (await metaService.conceptIdsExist(repo_id, partIds)).sort();
-  if (collisions.length) {
+  // #1858 — the crash-orphan recovery: rows a crashed attempt of THIS split
+  // left behind carry split_provenance naming this source concept. They are
+  // absorbable (the retry removes them and rewrites the parts); FOREIGN
+  // collisions still refuse, naming only the foreign rows. The absorb
+  // itself happens in splitConcept (the preview writes NOTHING — it only
+  // annotates the plan).
+  const absorbed = [];
+  const foreign = [];
+  for (const cid of collisions) {
+    const row = await metaService.getConceptMeta(repo_id, cid);
+    if (row && row.split_provenance && row.split_provenance.source_concept_id === concept_id) {
+      absorbed.push(cid);
+    } else {
+      foreign.push(cid);
+    }
+  }
+  if (foreign.length) {
     return refusal(
       'PART_ID_CONFLICT',
-      `splitting concept ${concept_id} would overwrite existing concept(s) ${collisions.join(', ')} — ` +
+      `splitting concept ${concept_id} would overwrite existing concept(s) ${foreign.join(', ')} — ` +
         `rename or delete them first, then split again`,
       409
     );
@@ -172,11 +229,15 @@ async function previewConceptSplit(repoDoc, concept_id) {
     parts: result.parts.map((partBody, i) => ({
       concept_id: partConceptId(concept_id, i),
       path: i === 0 ? meta.path || '' : partPath(meta.path || `${concept_id}.md`, i),
-      title: i === 0 ? title : partTitle(title, i),
+      title: i === 0 ? title : partTitle(title, i, concept_id),
       chars: partBody.length
     })),
     ceiling,
     body_chars: body.length,
+    // #1858 — the own-provenance orphans this split will remove before
+    // rewriting (empty in the normal path). Legible in the preview payload:
+    // the curator sees what a retry will absorb.
+    absorbed,
     // WRITE-PAYLOAD ONLY — never serialized by the preview endpoint (see
     // the doc comment above).
     bodies: result.parts,
@@ -216,6 +277,13 @@ async function splitConcept(repoDoc, concept_id, opts = {}) {
   // Claim-stamp reset on a content change is owned by the ONE update path
   // (concept-meta-service applyUpdate, the #1020 contract) — every
   // hash-changing update inherits it; this caller carries no patch.
+  // #1856 — each part's outgoing links derive from the part's OWN body plus
+  // the carried frontmatter, through the parser's ONE three-source
+  // composition. The inherited links[] (the ORIGINAL concept's full list on
+  // every part) minted N−1 spurious _LINKS_TO author edges from parts whose
+  // bodies never reference the target. sources[] stays carried UNCHANGED —
+  // provenance is not partitioned (David, 2026-11-14).
+  const { extractConceptLinks } = require('./parser-service');
   const parsedParts = plan.parts.map((part, i) => ({
     concept_id: part.concept_id,
     path: part.path,
@@ -225,7 +293,7 @@ async function splitConcept(repoDoc, concept_id, opts = {}) {
     // plan the preflight computed — ONE computation, never re-derived here.
     frontmatter: i === 0 ? meta.frontmatter || {} : { ...(meta.frontmatter || {}), title: part.title },
     body: plan.bodies[i],
-    links: meta.links,
+    links: extractConceptLinks(plan.bodies[i], meta.frontmatter, part.concept_id),
     sources: meta.sources,
     status: meta.lifecycle_status, // never downgrade a row's lifecycle below what it held
     trust_tier: meta.trust_tier
@@ -235,6 +303,26 @@ async function splitConcept(repoDoc, concept_id, opts = {}) {
     bundle_version: meta.bundle_version,
     ingest_labels: meta.ingest_labels
   };
+  // #1857 + #1858 — the CREATED rows (parts 2..N) write CREATE-ONLY (a
+  // concurrent create of a -part-N id between the pre-check and the writes
+  // refuses loudly instead of silently overwriting) and carry the split
+  // PROVENANCE (a crashed attempt's rows are identifiable and absorbable by
+  // the next retry of THIS split). Part 1 — the overwrite of the original —
+  // keeps the clean opts: it MUST take the update path.
+  const createOpts = {
+    ...upsertOpts,
+    createOnly: true,
+    patch: { split_provenance: { source_concept_id: concept_id, at: new Date().toISOString() } }
+  };
+
+  // #1858 — absorb the own-provenance orphans the preflight identified,
+  // BEFORE the writes: the retry of a crashed attempt removes the stale part
+  // rows it left behind and rewrites them fresh. Warn-logged — the removal
+  // of rows is always on the record.
+  for (const cid of plan.absorbed || []) {
+    await metaService.deleteConceptMeta(repo_id, cid);
+    logger.warn('concept.split absorbed orphan rows', { repo_id, concept_id, absorbed: plan.absorbed });
+  }
 
   const parts = [];
   const createdIds = [];
@@ -244,7 +332,7 @@ async function splitConcept(repoDoc, concept_id, opts = {}) {
     // part-1 overwrite LAST — see the zero-partial-state note at the top.
     // parsedParts is forward-ordered; the WRITE order below is not.
     for (let i = parsedParts.length - 1; i >= 1; i -= 1) {
-      await metaService.upsertConceptMeta(repo_id, parsedParts[i], upsertOpts);
+      await metaService.upsertConceptMeta(repo_id, parsedParts[i], createOpts);
       createdIds.push(parsedParts[i].concept_id);
     }
     await metaService.upsertConceptMeta(repo_id, parsedParts[0], upsertOpts);
@@ -293,8 +381,23 @@ async function splitConcept(repoDoc, concept_id, opts = {}) {
   // scan WRITES the rows' pii_state from the part's content; fail-closed
   // 'error' blocks publish later, an unexpected throw is isolated exactly
   // like the import's [4d]). The scans are independent — THE shared pool.
+  // #1860 — the width derives from the PAIRED capacity settings and the
+  // capacity actually used is logged (the import lane-capacity precedent:
+  // a mispairing is visible in the logs, not paid silently in latency).
   const piiService = require('./pii-service');
-  await runPool(parsedParts, SCAN_POOL, async (parsed) => {
+  const { pool: scanPool, source } = scanConcurrency();
+  const sidecar = process.env.PII_WEB_CONCURRENCY;
+  const paired = sidecar ? scanPool <= parseInt(sidecar, 10) : null;
+  logger.info('OKF split scan capacity', {
+    repo_id,
+    concept_id,
+    parts: parsedParts.length,
+    scan_pool: scanPool,
+    source,
+    pii_web_concurrency: sidecar || 'unset (set it on the pii-service too)',
+    paired
+  });
+  await runPool(parsedParts, scanPool, async (parsed) => {
     try {
       await piiService.scanConcept(repo_id, parsed.concept_id, parsed.frontmatter, parsed.body);
     } catch (err) {

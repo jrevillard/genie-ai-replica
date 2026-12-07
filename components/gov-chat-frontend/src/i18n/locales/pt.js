@@ -3920,6 +3920,10 @@ export default {
         removeTip: 'Remover "{tag}" — vetou {n} teste(s) positivo(s)',
         tripwire: 'Este ciclo quebrou {n} testes positivos — as tags adicionadas suprimem demais. Reverter?',
         tripwireRevert: 'Ver opções de reversão',
+        generationShortfall:
+          'Foram geradas {got} de {want} positivas — o gerador ficou aquém. Gere novamente se a cobertura importar.',
+        generationShortfallStalled:
+          'Foram geradas {got} de {want} positivas — o gerador parou no meio da geração. Gere novamente se a cobertura importar.',
         staleSnapshot:
           'As tags mudaram desde que esta suíte foi gerada — gere novamente para obter linhas proibidas atualizadas.',
         ledger: {

@@ -143,3 +143,120 @@ def _call(transport: HttpxTransport, verb: str):
     if verb == "get":
         return transport.get_json("https://example.invalid/thing", {"authorization": "Bearer t"}, 1.0)
     return transport.post_json("https://example.invalid/thing", {"authorization": "Bearer t"}, {"q": "x"}, 1.0)
+
+
+# ---------------------------------------------------------------------
+# The streaming verb: SSE event framing (issue #2380)
+# ---------------------------------------------------------------------
+
+
+class _StreamedResponse:
+    """The httpx response double: the SSE stream is a recorded line list,
+    yielded the way ``aiter_lines`` delivers it (a blank line arrives as
+    ``""``)."""
+
+    def __init__(self, lines, status_code=200):
+        self._lines = lines
+        self.status_code = status_code
+
+    async def aiter_lines(self):
+        for line in self._lines:
+            yield line
+
+    async def aread(self):
+        return b""
+
+
+class _StreamedCall:
+    """The async context manager ``client.stream(...)`` returns."""
+
+    def __init__(self, response) -> None:
+        self._response = response
+
+    async def __aenter__(self):
+        return self._response
+
+    async def __aexit__(self, *exc_info) -> bool:
+        return False
+
+
+class _StreamingClient:
+    """The httpx client double for the streaming verb."""
+
+    def __init__(self, response, **kwargs) -> None:
+        self._response = response
+
+    async def __aenter__(self) -> "_StreamingClient":
+        return self
+
+    async def __aexit__(self, *exc_info) -> bool:
+        return False
+
+    def stream(self, method, url, headers=None, json=None):
+        return _StreamedCall(self._response)
+
+
+def _client_streaming(monkeypatch, lines) -> None:
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: _StreamingClient(_StreamedResponse(lines)))
+
+
+async def _collect_stream(transport: HttpxTransport):
+    payloads = []
+    async for payload in transport.post_stream("https://example.invalid/v1/chat/completions", {}, {}, 1.0):
+        payloads.append(payload)
+    return payloads
+
+
+def test_one_event_split_across_data_lines_is_one_payload(monkeypatch):
+    """One SSE event split across two ``data:`` lines arrives as ONE
+    payload: the framing rules join an event's data lines with ``\\n`` and
+    the blank line dispatches the event (issue #2380). The transport that
+    yielded one string per ``data:`` line made both fragments unparseable
+    for the vLLM client, which silently dropped the whole event — the call
+    then failed with the misleading "ended without a finish reason"."""
+    _client_streaming(
+        monkeypatch,
+        [
+            'data: {"choices":',
+            'data: [{"delta": {"content": "hi"}, "finish_reason": "stop"}]}',
+            "",
+            "data: [DONE]",
+            "",
+        ],
+    )
+    transport = HttpxTransport(verify=True)
+
+    payloads = asyncio.run(_collect_stream(transport))
+
+    assert payloads == [
+        '{"choices":\n[{"delta": {"content": "hi"}, "finish_reason": "stop"}]}',
+        "[DONE]",
+    ]
+
+
+def test_a_trailing_event_without_its_blank_line_still_dispatches(monkeypatch):
+    """The event is dispatched at end-of-stream too: a proxy that trims the
+    stream's tail must not drop the last chunk or the ``[DONE]`` sentinel —
+    a dropped ``[DONE]`` would end the streamed call as a truncation
+    instead of a clean stop."""
+    _client_streaming(monkeypatch, ['data: {"choices": [{"delta": {"content": "end"}}]}', "", "data: [DONE]"])
+    transport = HttpxTransport(verify=True)
+
+    payloads = asyncio.run(_collect_stream(transport))
+
+    assert payloads == ['{"choices": [{"delta": {"content": "end"}}]}', "[DONE]"]
+
+
+def test_comment_and_field_lines_do_not_dispatch_an_event(monkeypatch):
+    """SSE comment (``:``) and field (``event:``/``id:``) lines carry no
+    data: they must neither yield nor terminate the buffered event — only
+    a blank line does."""
+    _client_streaming(
+        monkeypatch,
+        [": keepalive", "event: completion", 'data: {"choices": [{"delta": {"content": "a"}}]}', "", ""],
+    )
+    transport = HttpxTransport(verify=True)
+
+    payloads = asyncio.run(_collect_stream(transport))
+
+    assert payloads == ['{"choices": [{"delta": {"content": "a"}}]}']

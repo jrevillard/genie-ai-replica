@@ -23,6 +23,7 @@ pipeline it models and asserts the gate's own exit code and its own
 words.
 """
 
+import itertools
 import os
 import subprocess
 import sys
@@ -137,11 +138,13 @@ def _run(repo, pipeline="branch", diff_base=None):
 
 @pytest.fixture
 def gate(tmp_path):
-    """Drive the gate over a history built to order."""
+    """Drive the gate over a history built to order. Each call gets its
+    own directory, so one test may drive several shapes side by side."""
+    made = itertools.count()
 
     def _drive(steps, main_count, pipeline="branch", origin_main=True,
                origin_at_head=False):
-        repo = tmp_path / "history"
+        repo = tmp_path / f"history-{next(made)}"
         repo.mkdir()
         diff_base = _history(repo, steps, main_count, origin_main, origin_at_head)
         return _run(repo, pipeline, diff_base)

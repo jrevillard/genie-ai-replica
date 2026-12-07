@@ -7056,10 +7056,12 @@ verify:chart-version-check:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes:
         paths: *chart_version_check_changes
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes:
-        paths: *chart_version_check_changes
-    - if: $CI_COMMIT_BRANCH =~ /^release\//
+    # EVERY branch push whose diff touches the gate runs the lane — not
+    # only the default and release branches: the gate itself runs in
+    # chart:lint on the same pushes, and branches pushed directly
+    # (dev/el-salvador, the PRD campaign branch) take the branch path
+    # this lane pins, so their verdicts must not go unchallenged.
+    - if: $CI_COMMIT_BRANCH
       changes:
         paths: *chart_version_check_changes
 

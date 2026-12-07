@@ -384,3 +384,123 @@ def test_empty_internal_url_env_behaves_like_unset(monkeypatch):
         monkeypatch.undo()
         importlib.reload(v)
         assert saved == v.KEYCLOAK_INTERNAL_URL
+
+
+# ── #2389: refetch-on-unknown-kid (the key-rotation window) ─────────────────
+# After a realm key rotation, the cached JWKS predates the new kid and every
+# token 401s for up to the 300 s TTL per pod. On a kid miss the validator now
+# forces ONE cache-invalidated refetch before refusing — bounded to one
+# forced refetch per cooldown window, so a caller sending random kids cannot
+# turn the validator into a fetch storm against the identity provider.
+
+
+def _seed_fresh_cache(v, keys):
+    """A cache filled moments ago (the rotation happened AFTER the fetch)."""
+    from datetime import UTC, datetime
+
+    v._jwks_keys = list(keys)
+    v._jwks_fetched_at = datetime.now(UTC).timestamp()
+    v._jwks_forced_at = 0.0
+
+
+class _FakeJwksResp:
+    def __init__(self, keys):
+        self._keys = keys
+
+    def raise_for_status(self):
+        return None
+
+    def json(self):
+        return {"keys": self._keys}
+
+
+@pytest.mark.asyncio
+async def test_unknown_kid_triggers_one_cache_invalidated_refetch():
+    """THE #2389 rotation-window regression: a token signed by a key the
+    cached JWKS predates must trigger exactly ONE forced refetch and then
+    validate against the REFRESHED keys — not 401 for up to the 300 s TTL
+    per pod."""
+    from chatqna import keycloak_token_validator as v
+
+    new_keys = [{"kid": "rotated", "kty": "RSA"}]
+    _seed_fresh_cache(v, [{"kid": "old", "kty": "RSA"}])
+
+    fetches = 0
+
+    async def fake_get(self, url):
+        nonlocal fetches
+        fetches += 1
+        return _FakeJwksResp(new_keys)
+
+    with (
+        patch(
+            "chatqna.keycloak_token_validator.jwt.get_unverified_header",
+            return_value={"kid": "rotated", "alg": "RS256"},
+        ),
+        patch("httpx.AsyncClient.get", new=fake_get),
+        patch("jose.jwk.construct", return_value="fake-public-key"),
+        patch("chatqna.keycloak_token_validator.jwt.decode", return_value={"sub": "user"}),
+    ):
+        payload = await v.validate_token("any-token")
+
+    assert payload == {"sub": "user"}
+    assert fetches == 1, "one forced refetch — the first lookup was served from the fresh cache"
+    assert v._jwks_keys == new_keys, "the cache now carries the rotated key"
+
+
+@pytest.mark.asyncio
+async def test_random_kids_cannot_storm_the_idp():
+    """The forced refetch is bounded: within the cooldown window further kid
+    misses reuse the cached set — a caller sending random kids causes at
+    most ONE Keycloak GET, and every token still fails closed (None)."""
+    import chatqna.keycloak_token_validator as v
+
+    keys = [{"kid": "abc", "kty": "RSA"}]
+    _seed_fresh_cache(v, keys)
+
+    fetches = 0
+
+    async def fake_get(self, url):
+        nonlocal fetches
+        fetches += 1
+        return _FakeJwksResp(keys)
+
+    with (
+        patch(
+            "chatqna.keycloak_token_validator.jwt.get_unverified_header",
+            return_value={"kid": "forged", "alg": "RS256"},
+        ),
+        patch("httpx.AsyncClient.get", new=fake_get),
+    ):
+        for _ in range(5):
+            assert await v.validate_token("forged-token") is None
+
+    assert fetches == 1, "one forced refetch per cooldown window — later misses must not fetch again"
+
+
+@pytest.mark.asyncio
+async def test_forced_refetch_failure_fails_closed():
+    """The IdP failing during the FORCED refetch must not mint an
+    acceptance: the cached keys answer, the kid still misses, the token is
+    refused. (When there are no cached keys at all the typed
+    JwksUnavailableError still propagates — pinned by
+    test_validate_token_jwks_unavailable_raises.)"""
+    import httpx
+
+    from chatqna import keycloak_token_validator as v
+
+    keys = [{"kid": "abc", "kty": "RSA"}]
+    _seed_fresh_cache(v, keys)
+
+    async def dead_get(self, url):
+        raise httpx.ConnectError("keycloak unreachable")
+
+    with (
+        patch(
+            "chatqna.keycloak_token_validator.jwt.get_unverified_header",
+            return_value={"kid": "rotated", "alg": "RS256"},
+        ),
+        patch("httpx.AsyncClient.get", new=dead_get),
+    ):
+        assert await v.validate_token("any-token") is None
+    assert v._jwks_keys == keys, "the cached set survived the failed forced refetch"

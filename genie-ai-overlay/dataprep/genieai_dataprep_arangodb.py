@@ -364,6 +364,11 @@ LABELING_STRATEGY = os.getenv("LABELING_STRATEGY", "llm")
 EMBEDDING_LABEL_THRESHOLD = float(os.getenv("EMBEDDING_LABEL_THRESHOLD", "0.75"))
 BM25_LABEL_THRESHOLD = float(os.getenv("BM25_LABEL_THRESHOLD", "2.00"))
 CONTENT_EXTRACTION_METHOD = os.getenv("CONTENT_EXTRACTION_METHOD", "opea")
+# D13 (ADR-017 slice 4): the analyzer the <GRAPH>_BM25_VIEW is linked with at
+# ingest. Same variable + default the retriever's BM25 queries use
+# (retriever/config.py) — a view linked with a different analyzer than the
+# queries tokenize with answers zero rows to every BM25 query.
+HYBRID_BM25_ANALYZER = os.getenv("RETRIEVER_HYBRID_BM25_ANALYZER", "text_en")
 LOCK_FILE_PATH = "/tmp/genie_dataprep.lock"
 # PARALLEL INGEST (David, 2026-09-03: "repositories are independent units of
 # work ... MUST run in parallel and utilize the machine resources"). Number of
@@ -4528,6 +4533,49 @@ class GenieArangoDataprep(OpeaArangoDataprep):
                     inserted, last_err = await _retry_round("r2")
                 return {"inserted": inserted, "failed": True, "last_error": last_err or str(ve)[:300]}
 
+    def _ensure_bm25_view(self, graph_name: str):
+        """Create the <graph>_BM25_VIEW ArangoSearch view over the graph's
+        _SOURCE collection (D13, ADR-017 slice 4: the view has ONE creator —
+        dataprep, the schema owner, at ingest).
+
+        Runs on every ingest of the graph and is idempotent: the registration
+        path covers new graphs; the healthy-graph path covers graphs that
+        pre-date the slice, so an existing repo is never dense-only forever.
+        A view that already exists (pre-slice lazy creates by the retriever or
+        the agent) is skipped, never recreated. Best-effort: never raises —
+        on failure the retriever degrades dense-only, observably, until the
+        next ingest of the graph retries. Links the chunk ``text`` field plus
+        ``chunk_labels`` (the shape the retriever's BM25 leg queries); the
+        analyzer comes from the shared RETRIEVER_HYBRID_BM25_ANALYZER knob.
+        """
+        view_name = f"{graph_name}_BM25_VIEW"
+        collection = f"{graph_name}_SOURCE"
+        try:
+            # python-arango StandardDatabase has no has_view(); use views().
+            _existing_views = {v.get("name") for v in (self.db.views() or [])}
+            if view_name in _existing_views:
+                return
+            properties = {
+                "links": {
+                    collection: {
+                        "analyzers": [HYBRID_BM25_ANALYZER],
+                        "fields": {
+                            "text": {},
+                            "chunk_labels": {},
+                        },
+                        "includeAllFields": False,
+                        "storeValues": "none",
+                    }
+                }
+            }
+            self.db.create_arangosearch_view(view_name, properties)
+            logger.info(f"[ ensure-graph ] Created ArangoSearch BM25 view '{view_name}' on collection '{collection}'.")
+        except Exception as e:  # pragma: no cover - already-exists / transient
+            logger.warning(
+                f"[ ensure-graph ] Could not create BM25 view '{view_name}': {e} — "
+                "the BM25 channel stays dense-only until the next ingest of this graph."
+            )
+
     def _ensure_graph_collections(self, graph_name: str):
         """Register the per-repo NAMED graph (gharial) — its creation
         auto-creates the four member collections (David, 2026-09-09: manual
@@ -4538,13 +4586,19 @@ class GenieArangoDataprep(OpeaArangoDataprep):
         member collection is missing (a partial teardown), drop the
         DEFINITION (collections untouched) and re-register — auto-creation
         fills exactly the gaps. A healthy graph is a no-op return.
+
+        D13 (ADR-017 slice 4): also ensures the graph's <GRAPH>_BM25_VIEW —
+        on EVERY ingest of the graph (healthy graphs included), so graphs
+        that pre-date the view-at-ingest ownership get it on their next
+        re-ingest. See _ensure_bm25_view.
         """
         suffixes = ("_SOURCE", "_ENTITY", "_HAS_SOURCE", "_LINKS_TO")
         try:
             missing = [s for s in suffixes if not self.db.has_collection(f"{graph_name}{s}")]
             if self.db.has_graph(graph_name):
                 if not missing:
-                    return  # healthy — nothing to do
+                    self._ensure_bm25_view(graph_name)  # D13: healthy graphs get the view too (transition)
+                    return  # healthy — nothing else to do
                 logger.warning(
                     f"[ ensure-graph ] Graph {graph_name} exists but {len(missing)} member collection(s) "
                     f"missing {missing} — re-registering the definition (auto-creation fills the gaps)."
@@ -4566,6 +4620,7 @@ class GenieArangoDataprep(OpeaArangoDataprep):
                 ],
             )
             logger.info(f"[ ensure-graph ] Registered named graph {graph_name}")
+            self._ensure_bm25_view(graph_name)  # D13: the view is born with the graph
         except Exception as e:  # pragma: no cover - already-exists / transient
             logger.warning(f"[ ensure-graph ] Could not register named graph {graph_name}: {e}")
 

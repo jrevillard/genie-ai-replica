@@ -2860,12 +2860,20 @@ class TestTheDegradedPathIsActuallyGuarded:
         `[]` here is the exact shape of the bug this MR exists to prevent: a
         chunk indexed with no labels, indistinguishable downstream from a chunk
         the model genuinely labelled with nothing.
+
+        Scoped to chunk-METADATA dicts: a chunk write carries file_id /
+        chunk_index alongside chunk_labels. Dicts that merely NAME the field —
+        the <GRAPH>_BM25_VIEW link spec's ``"fields": {"chunk_labels": {}}``
+        options map (D13, ADR-017 slice 4) — are not chunk writes.
         """
         tree, _ = self._module_tree()
         offenders = []
         seen = 0
         for node in ast.walk(tree):
             if not (isinstance(node, ast.Dict) and node.keys):
+                continue
+            sibling_keys = {k.value for k in node.keys if isinstance(k, ast.Constant) and isinstance(k.value, str)}
+            if not ({"file_id", "chunk_index"} & sibling_keys):
                 continue
             for key, value in zip(node.keys, node.values, strict=True):
                 if not (isinstance(key, ast.Constant) and key.value == "chunk_labels"):

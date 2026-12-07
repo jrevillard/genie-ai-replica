@@ -220,6 +220,7 @@ class TestEnsureGraphCollections:
         db = MagicMock()
         db.has_graph.return_value = has_graph
         db.has_collection.side_effect = lambda name: member_exists
+        db.views.return_value = []  # no views yet (fresh graph)
         instance.db = db
         return instance, db
 
@@ -235,10 +236,60 @@ class TestEnsureGraphCollections:
         }
 
     def test_healthy_graph_is_a_noop(self):
+        # No GRAPH mutation on a healthy graph. (The BM25 view ensure that
+        # also runs here is tested separately — it is not a graph mutation.)
         instance, db = self._bare(has_graph=True, member_exists=True)
         instance._ensure_graph_collections("OKF_repo1")
         db.create_graph.assert_not_called()
         db.delete_graph.assert_not_called()
+
+    def test_fresh_graph_registration_creates_the_bm25_view(self):
+        # D13 (ADR-017 slice 4): dataprep — the schema owner — creates the
+        # BM25 ArangoSearch view when it creates the graph's collections.
+        instance, db = self._bare(has_graph=False, member_exists=False)
+        instance._ensure_graph_collections("OKF_repo1")
+        db.create_arangosearch_view.assert_called_once()
+        view_name, properties = db.create_arangosearch_view.call_args.args
+        assert view_name == "OKF_repo1_BM25_VIEW"
+        link = properties["links"]["OKF_repo1_SOURCE"]
+        assert link["fields"] == {"text": {}, "chunk_labels": {}}
+        assert link["analyzers"] == ["text_en"]
+
+    def test_view_analyzer_follows_the_shared_env_knob(self):
+        # The analyzer is the SAME variable the retriever's BM25 queries read
+        # (RETRIEVER_HYBRID_BM25_ANALYZER): a view linked with a different
+        # analyzer than the queries use answers zero rows to every BM25 query.
+        instance, db = self._bare(has_graph=True, member_exists=True)
+        with patch("dataprep.genieai_dataprep_arangodb.HYBRID_BM25_ANALYZER", "fr_analyzer"):
+            instance._ensure_graph_collections("OKF_repo1")
+        _, properties = db.create_arangosearch_view.call_args.args
+        assert properties["links"]["OKF_repo1_SOURCE"]["analyzers"] == ["fr_analyzer"]
+
+    def test_healthy_graph_still_ensures_the_view(self):
+        # Transition: graphs that pre-date D13 have no view yet — the next
+        # ingest of ANY graph (healthy included) must create it, or every
+        # pre-existing repo stays dense-only forever.
+        instance, db = self._bare(has_graph=True, member_exists=True)
+        instance._ensure_graph_collections("OKF_repo1")
+        db.create_graph.assert_not_called()
+        db.create_arangosearch_view.assert_called_once()
+
+    def test_pre_existing_view_is_not_recreated(self):
+        # The view may already exist (the retriever/agent lazy-created it
+        # before this slice). Creating over an existing name fails — the
+        # ensure must skip it (single creator, idempotent per ingest).
+        instance, db = self._bare(has_graph=True, member_exists=True)
+        db.views.return_value = [{"name": "OKF_repo1_BM25_VIEW"}]
+        instance._ensure_graph_collections("OKF_repo1")
+        db.create_arangosearch_view.assert_not_called()
+
+    def test_view_create_failure_never_breaks_ingestion(self):
+        # Ingestion's schema-ensure contract is best-effort: a failed view
+        # create leaves the BM25 channel dense-only (retriever-side,
+        # observably) until the next ingest retries — never fails the ingest.
+        instance, db = self._bare(has_graph=True, member_exists=True)
+        db.create_arangosearch_view.side_effect = Exception("409 conflict")
+        instance._ensure_graph_collections("OKF_repo1")  # must not raise
 
     def test_missing_member_reregisters_the_definition(self):
         # Crash debris: graph exists, a member collection is missing. The

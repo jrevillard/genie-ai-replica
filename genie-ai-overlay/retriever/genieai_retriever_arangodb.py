@@ -680,10 +680,14 @@ class GenieaiArangoRetriever(OpeaComponent):
     def __init__(self, name: str, description: str, config: dict = None):
         super().__init__(name, ServiceType.RETRIEVER.name.lower(), description, config)
 
-        # Cache of graph_names for which the BM25 ArangoSearch view has been
-        # ensured (Contextual Retrieval Part B). graph_name is per-request, so
-        # view creation is lazy; this set avoids repeated ArangoDB round-trips.
+        # Cache of graph_names whose BM25 ArangoSearch view is confirmed
+        # present (Contextual Retrieval Part B). graph_name is per-request, so
+        # the availability check is per-graph; this set avoids repeated
+        # ArangoDB round-trips for known-good graphs.
         self._bm25_views_ensured: set[str] = set()
+        # graph_names whose missing view was already WARNED about (D13): the
+        # degradation stays observable without spamming one line per request.
+        self._bm25_views_warned: set[str] = set()
 
         self._initialize_client()
 
@@ -834,28 +838,34 @@ class GenieaiArangoRetriever(OpeaComponent):
             if logflag:
                 logger.debug(f"Connected to ArangoDB {self.db.version()}.")
 
-            # Ensure the BM25 ArangoSearch view for the default graph (Contextual
-            # Retrieval Part B). Mirrors the has_database/create_database idiom;
-            # other graph_names are ensured lazily in _bm25_search on first use.
+            # Verify the BM25 ArangoSearch view for the default graph (Contextual
+            # Retrieval Part B). D13 (ADR-017 slice 4): the view's single
+            # creator is dataprep, at ingest — this is an availability CHECK;
+            # a missing view degrades dense-only, warned by the check itself.
+            # Other graph_names are checked lazily in _bm25_search on first use.
             if HYBRID_RETRIEVAL_ENABLED:
-                try:
-                    self._ensure_bm25_view(ARANGO_GRAPH_NAME)
-                except Exception as e:
-                    logger.error(f"Could not ensure default BM25 view for graph '{ARANGO_GRAPH_NAME}': {e}")
+                self._ensure_bm25_view(ARANGO_GRAPH_NAME)
 
-    def _ensure_bm25_view(self, graph_name: str) -> None:
-        """Idempotently create the ArangoSearch BM25 view over <graph_name>_SOURCE.text.
+    def _ensure_bm25_view(self, graph_name: str) -> bool:
+        """Verify the ArangoSearch BM25 view over <graph_name>_SOURCE exists.
 
-        Best-effort: never raises. Cached in ``self._bm25_views_ensured`` on
-        **success only**, so a transient failure (e.g. ArangoDB unreachable,
-        view API mismatch) is retried on the next request rather than silently
-        disabling the BM25 channel forever. The view indexes the chunk ``text``
-        field (the same field Part A populates with contextual prefixes) plus
-        ``chunk_labels`` so BM25 candidates can be label-filtered; the file id is
-        resolved downstream by the existing per-chunk enrichment AQL.
+        D13 (ADR-017 slice 4): the view has ONE creator — dataprep, at ingest
+        (the schema owner). The retriever NEVER creates schema (P1: no write
+        by a non-owner); when the view is missing the BM25 channel degrades
+        fail-soft to dense-only, observably — one WARNING per graph per
+        process. Missing views are re-checked on every request (no negative
+        caching), so a view dataprep creates at its next ingest is picked up
+        without a restart. Returns True when the view is available.
+
+        (Pre-slice this method lazily CREATED the view; that write is gone.)
+
+        Best-effort: never raises. The view indexes the chunk ``text`` field
+        (the same field Part A populates with contextual prefixes) plus
+        ``chunk_labels`` so BM25 candidates can be label-filtered; the file id
+        is resolved downstream by the existing per-chunk enrichment AQL.
         """
         if graph_name in self._bm25_views_ensured:
-            return
+            return True
 
         view_name = f"{graph_name}_BM25_VIEW"
         collection = f"{graph_name}_SOURCE"
@@ -863,26 +873,20 @@ class GenieaiArangoRetriever(OpeaComponent):
             # python-arango StandardDatabase has no has_view(); use views().
             _existing_views = {v.get("name") for v in (self.db.views() or [])}
             if view_name not in _existing_views:
-                properties = {
-                    "links": {
-                        collection: {
-                            "analyzers": [HYBRID_BM25_ANALYZER],
-                            "fields": {
-                                ARANGO_TEXT_FIELD: {},
-                                "chunk_labels": {},
-                            },
-                            "includeAllFields": False,
-                            "storeValues": "none",
-                        }
-                    }
-                }
-                self.db.create_arangosearch_view(view_name, properties)
-                logger.info(f"Created ArangoSearch BM25 view '{view_name}' on collection '{collection}'.")
-            # Cache on success only (exists or created). A failure leaves the
-            # graph uncached so the next request retries instead of dying silently.
+                if graph_name not in self._bm25_views_warned:
+                    self._bm25_views_warned.add(graph_name)
+                    logger.warning(
+                        f"BM25 view '{view_name}' does not exist yet (dataprep creates it at ingest) — "
+                        f"degrading to dense-only for '{collection}'."
+                    )
+                return False
+            # Cache on success only. A failure leaves the graph uncached so
+            # the next request retries instead of dying silently.
             self._bm25_views_ensured.add(graph_name)
+            return True
         except Exception as e:
-            logger.error(f"Failed to ensure BM25 view '{view_name}': {e}")
+            logger.error(f"Failed to check BM25 view '{view_name}': {e}")
+            return False
 
     def _bm25_search(
         self,
@@ -902,7 +906,12 @@ class GenieaiArangoRetriever(OpeaComponent):
         safety net on the already-filtered rows. ``doc.id`` is the chunk ``_key`` so RRF can
         match identities across channels. Never raises — logs and returns [].
         """
-        self._ensure_bm25_view(graph_name)
+        if not self._ensure_bm25_view(graph_name):
+            # D13 transition: the view does not exist (dataprep has not
+            # ingested this graph since the slice landed). Dense-only,
+            # without querying a non-existent view — the degradation was
+            # warned once by the availability check itself.
+            return []
         view_name = f"{graph_name}_BM25_VIEW"
 
         aql = f"""

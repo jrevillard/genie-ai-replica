@@ -2860,6 +2860,12 @@ class TestTheDegradedPathIsActuallyGuarded:
         `[]` here is the exact shape of the bug this MR exists to prevent: a
         chunk indexed with no labels, indistinguishable downstream from a chunk
         the model genuinely labelled with nothing.
+
+        The scan is GLOBAL over every ``chunk_labels`` dict entry; the only
+        carve-out is by VALUE shape: a dict value is an options map (the
+        <GRAPH>_BM25_VIEW link spec's ``"fields": {"chunk_labels": {}}``),
+        never a label assignment, and a chunk write site renamed or added
+        anywhere keeps its list-valued entry guarded.
         """
         tree, _ = self._module_tree()
         offenders = []
@@ -2871,6 +2877,8 @@ class TestTheDegradedPathIsActuallyGuarded:
                 if not (isinstance(key, ast.Constant) and key.value == "chunk_labels"):
                     continue
                 seen += 1
+                if isinstance(value, ast.Dict):
+                    continue
                 if isinstance(value, ast.List) and not value.elts:
                     offenders.append(f"line {node.lineno}: chunk_labels is a literal []")
                 elif not (

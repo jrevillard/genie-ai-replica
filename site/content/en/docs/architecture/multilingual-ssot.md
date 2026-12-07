@@ -151,14 +151,21 @@ before trusting it.
 Two operational facts make analyzer changes risky:
 
 - **Changing the env var does not update an existing view — but it does
-  change the query side.** `_ensure_bm25_view` creates the view only when it
-  does not exist, so an already-created view keeps the analyzer it was
-  created with; the same env var, however, is also the analyzer the query is
-  tokenized with at search time. Flipping it on an existing deployment
-  therefore mismatches query analyzer against indexed field — the BM25 leg
-  fails at runtime and retrieval silently degrades to dense-only. Analyzer
-  and view must move together: delete the view, change the env var, let the
-  service recreate it.
+  change the query side.** dataprep creates the view at ingest only when it
+  does not exist (it is the view's single creator; the retriever's
+  `_check_bm25_view` only verifies availability), so an already-created view
+  keeps the analyzer it was created with; the same env var, however, is also
+  the analyzer the query is tokenized with at search time. Flipping it on an
+  existing deployment therefore mismatches query analyzer against indexed
+  field — the BM25 leg fails at runtime and retrieval silently degrades to
+  dense-only. Analyzer and view must move together: delete the view, change
+  the env var, and re-ingest the graph. Both services read the variable
+  once at container start, so on Compose the dataprep and retriever
+  containers must be recreated with the new value BEFORE the re-ingest —
+  a re-ingest on a container still holding the old value recreates the
+  view with the old analyzer, silently (Kubernetes rolls the pods on the
+  chart value, so there the redeploy covers it). dataprep then recreates
+  the view with the new analyzer at that ingest.
 - **A non-English analyzer against the English corpus breaks the BM25 leg.**
   Stemming/stop-word rules for the wrong language do not match English
   morphology, and the lexical channel degrades to noise. This is the
@@ -169,7 +176,8 @@ Two operational facts make analyzer changes risky:
 If a deployment genuinely serves a non-English corpus (i.e. the ingest gate
 was deliberately reconfigured via `DOCUMENT_INGESTION_LANGUAGE`), the
 analyzer may be changed **together with** the corpus language — both sides
-must move, and the view must be recreated. Absent that explicit, verified
+must move, the services must be recreated with the new value, and the view
+must be re-ingested back into existence. Absent that explicit, verified
 decision: leave `text_en` alone.
 
 ## Translation model and services

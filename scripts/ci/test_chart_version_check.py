@@ -64,7 +64,9 @@ def _history(repo, steps, main_count, origin_main=True, origin_at_head=False):
     checkout that has no default branch at all. `origin_at_head=True`
     models a push to the default branch itself — the runner fetches the
     pushed tip, so `origin/main` IS `HEAD` and the merge-base range is
-    empty by construction.
+    empty by construction. `origin_at_head` takes precedence: when it is
+    set, `main_count` and `origin_main` are ignored and every step sits
+    on the default branch.
 
     Returns the SHA the default branch points at — the merge base the
     branch pipelines compare from, and the diff base a merge-request
@@ -249,3 +251,45 @@ def test_a_push_to_the_default_branch_with_a_bump_passes(gate):
                        origin_at_head=True)
     assert code == 0
     assert first == "the chart's version moved 0.2.2 -> 0.2.3 with its content"
+
+
+def test_a_fully_merged_branch_being_repushed_is_judged_on_its_last_chart_pair(
+    tmp_path,
+):
+    """A branch FULLY merged into the default branch and then re-pushed
+    stands at `merge-base HEAD origin/main` == HEAD: the merge-base
+    range is empty by construction and is NOT the #2381 answer, so the
+    gate falls through to the last two chart commits of HEAD. This
+    verdict MOVED in the #2381 fix — the first cut answered "no chart
+    commits in this change" — so this pin keeps the fall-through
+    visible."""
+    repo = tmp_path / "merged-repush"
+    repo.mkdir()
+    _history(repo, [CHART_NOBUMP, CHART_NOBUMP, OTHER], main_count=2)
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "merge result", "feature")
+    _git(repo, "branch", "-f", "origin/main", "HEAD")
+    _git(repo, "checkout", "-q", "feature")
+    code, first = _run(repo)
+    assert code == 1
+    assert first.startswith("FAIL: the chart's content changed without a version bump.")
+
+
+def test_a_merge_tip_whose_branch_has_no_chart_commit_is_not_judged_on_older_history(
+    tmp_path,
+):
+    """A merged-result tip whose branch commit touches no chart reaches
+    the merge-base path with merge-base != HEAD and an empty range (the
+    merge commit itself is excluded by --no-merges): the empty range is
+    the #2381 answer, not a reason to compare the older history's chart
+    pair."""
+    repo = tmp_path / "merge-tip"
+    repo.mkdir()
+    _history(repo, [CHART_NOBUMP, CHART_NOBUMP, OTHER], main_count=2)
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "merge result", "feature")
+    # origin/main stays at the pre-merge default-branch tip: merge-base
+    # (HEAD, origin/main) is that tip, not the merge commit.
+    code, first = _run(repo)
+    assert code == 0
+    assert first == "no chart commits in this change — nothing to check"

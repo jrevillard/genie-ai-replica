@@ -118,16 +118,19 @@ def chart_commits():
     # change here read as bumped). The merge-base with the default
     # branch is the same boundary the MR path uses.
     rc, out = git("merge-base", "HEAD", "origin/main")
-    _, head_sha = git("rev-parse", "HEAD")
-    if rc == 0 and out and out != head_sha:
-        rc, log = git("log", "--no-merges", "--format=%H", f"{out}..HEAD", "--", *WATCHED)
-        if rc == 0:
-            # Zero chart commits in the merge-base range IS the answer
-            # (#2381), the same shape as the diff-base range above: the
-            # branch's older chart commits are already in the default
-            # branch, so comparing them would judge a pair this change
-            # never touched.
-            return log.split("\n") if log else None
+    if rc == 0 and out:
+        _, head_sha = git("rev-parse", "HEAD")
+        if out != head_sha:
+            rc, log = git(
+                "log", "--no-merges", "--format=%H", f"{out}..HEAD", "--", *WATCHED
+            )
+            if rc == 0:
+                # Zero chart commits in the merge-base range IS the answer
+                # (#2381), the same shape as the diff-base range above: the
+                # branch's older chart commits are already in the default
+                # branch, so comparing them would judge a pair this change
+                # never touched.
+                return log.split("\n") if log else None
     # No merge-base either (a shallow checkout without the default
     # branch) — or HEAD is already inside the default branch (the push
     # to it, or a fully-merged branch being re-pushed): there the

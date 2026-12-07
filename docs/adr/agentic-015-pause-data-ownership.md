@@ -1,10 +1,15 @@
 # ADR agentic-015: The pause-data ownership — one client-facing identity owned by the BFF, the core run private
 
-- **Status**: Accepted (2026-12-06 — the operator accepted this record as it stands,
-  relayed by the orchestrator. The service identity on `POST /v1/runs` that Decision 2
-  creates is the enforcement follow-up **#2369**, not yet implemented: Accepted is not
-  enforced)
-- **Date**: 2026-12-06
+- **Status**: Revised (2026-12-07 — the operator revisited Decision 2 before any of it was
+  implemented: the `/v1/runs` ingress authenticates with the CALLER'S OWN USER bearer —
+  the chatqna delegation pattern — not a service credential. Decision 2 below states the
+  revised decision; the original service-identity wording is preserved in the
+  Alternatives table as the rejected option. Decisions 1, 3 and 4 are untouched. The
+  enforcement follow-up **#2369** is re-scoped accordingly and remains unimplemented:
+  Accepted is not enforced)
+- **Original status**: Accepted (2026-12-06 — the operator accepted this record as it
+  stands, relayed by the orchestrator)
+- **Date**: 2026-12-06 (revised 2026-12-07)
 - **Decision owners**: GENIE.AI engineering (the operator's delegation of 2026-12-06, raised
   live during the agentic walkthrough; this record states it and reads the shipped trust path
   it decides on)
@@ -133,15 +138,27 @@ client door to a pause.
    authentication, doc-ownership refusal, single-use, minted-lifetime. No new client
    credential exists; nothing about the external contract changes.
 
-2. **Agent runs are private — addressed by run id, authenticated service-to-service.**
-   The BFF speaks to the agent service with ITS OWN identity, carrying the run id — the
-   service-token pattern okf-server and dataprep already use (the client_credentials
-   bearer for a dedicated service client: `components/okf-server/services/service-token.js:3-4`,
-   `genie-ai-overlay/dataprep/keycloak_service_account.py`). The `/v1/runs` leg gains that
-   identity; a caller presenting it is the BFF, and what it asserts (the caller context's
-   `user_id`) is the BFF's vouching. **This is the one NEW capability the decision
-   creates** — the shipped leg is unauthenticated (§Context, leg 2) — and it is the
-   follow-up the decision files (§Consequences).
+2. **Agent runs are private — addressed by run id, authenticated as the USER who owns
+   them (revised 2026-12-07).** The `/v1/runs` leg carries the CALLER'S OWN Keycloak
+   bearer — the chatqna delegation pattern (`genie-ai-overlay/chatqna/genieai_chatqna.py`
+   takes the user token propagated by the backend and validates it), not a service
+   credential. The agent service validates the bearer the way the Python fleet already
+   does (issuer + audience, `genie-ai-overlay/tests/test_keycloak_token_validator.py`)
+   and refuses a run whose asserted `context.user_id` does not equal the token's `sub` —
+   the user binding stops being the caller's own assertion and becomes a
+   token-grounded check. The user IS present at both ends of the leg (submitting a run
+   and resuming a pause are decisions a live session makes), so a fresh bearer is always
+   the thing being relayed; no credential outlives the interaction. Service credentials
+   stay reserved — by the operator's taxonomy — for the long, non-interactive processes
+   (dataprep ingest, okf-server import) and the one genuinely autonomous leg this tier
+   already has (the `AGENT_PROBE_BEARER` probe). **This is the one NEW capability the
+   decision creates** — the shipped leg is unauthenticated (§Context, leg 2) — and it is
+   the follow-up the decision files (§Consequences). What the ingress does NOT do:
+   distinguish the BFF from any other bearer-holding caller. That narrowing is the
+   network's job (the agent tier's NetworkPolicy admits the backend; the compose venue's
+   flat network accepts the same class of direct-call risk chatqna has always had), and
+   the direct caller gains nothing — a run outside the BFF has no frame relay, no
+   persistence, and its resumes still answer to the signature chain below.
 
 3. **The decision endpoint is the ONLY client door.** No client ever addresses the agent
    service, and no pause artifact is ever client-visible: the `agent_pause` frame carries
@@ -156,15 +173,17 @@ client door to a pause.
    service's own env (`orchestrator.py:253`). The user binding inside the continuation
    keeps its place in the resume chain — re-scoped honestly as what it is: the
    tamper-evidence between the BFF's paused doc and the resumed request (§Context, leg 3),
-   not the client boundary. The boundary is the session on the client leg and the service
-   token on the service leg.
+   now cross-checked against the bearer's `sub` at resume, so the binding is
+   token-grounded on both ends. The boundary is the session on the client leg and the
+   caller's own user bearer on the service leg.
 
 ### What this record does NOT settle
 
-The service token's exact deployment shape (a dedicated Keycloak client vs a static shared
-secret), the migration of an existing paused turn across the change, and whether any
-non-BFF consumer will ever need a direct agent-service door. Those are the follow-up's
-business; the ownership, the door and the token's audience are settled here.
+The validator's exact deployment shape (the shared JWKS validation the Python fleet
+already runs vs an introspection round-trip), the migration of an existing paused turn
+across the change, and whether any non-BFF consumer will ever need a direct agent-service
+door. Those are the follow-up's business; the ownership, the door and the credential's
+shape — the caller's own user bearer — are settled here.
 
 ## Alternatives considered
 
@@ -172,7 +191,8 @@ business; the ownership, the door and the token's audience are settled here.
 |---|---|---|
 | Browser→agent direct — the client holds the signed continuation and resumes the run itself | Rejected | the client would hold a REPLAYABLE credential: the resume's only state is the signed blob (AD-12 — no persistence, no server-side single-use at the agent), so one decision could replay until the TTL passes, and every replay dispatches the approved tool's write. The agent service would face the network, its user binding would degrade to client-asserted, and the BFF's single-use gate would guard nothing |
 | Pause data fully in the BFF — the BFF mints and holds the continuation | Rejected | the mint must sit with the run that owns the pending call: the arguments, the idempotency keys' nonce material, the step outputs and the pipeline position are run-local state the BFF never sees. Moving the mint across the seam ships that state on every event — a checkpoint by another name, the shape ADR agentic-006 already rejected |
-| The split as shipped, recorded without the service leg's auth | Rejected | trust-by-network is the fault line the operator raised: the strip and the binding stay disciplines of an unauthenticated leg. With the service token, every trust claim in this record is enforced by an authenticated identity instead of assumed from network position |
+| The split as shipped, recorded without the service leg's auth | Rejected | trust-by-network is the fault line the operator raised: the strip and the binding stay disciplines of an unauthenticated leg. With the bearer, every trust claim in this record is enforced by an authenticated identity instead of assumed from network position |
+| **A service credential on `/v1/runs`** (the 2026-12-06 wording of Decision 2: a dedicated client_credentials client, the dataprep/okf-server pattern — follow-up #2369 as originally filed) | **Rejected 2026-12-07** | the operator's revision, before any implementation: a service credential on an INTERACTIVE leg buys nothing the delegation does not and costs a client, a secret and its rotation. The user is present at both ends of the leg (submit and resume are live-session decisions), so the fresh bearer is always available; the token's `sub` grounds the user binding cryptographically instead of trusting the BFF's body assertion; and the credential would be the only thing distinguishing "the BFF" from "a user" — a distinction the NetworkPolicy already enforces and a direct caller cannot exploit (no frame relay, no persistence, resumes still signature-gated). Service credentials stay where the operator's taxonomy puts them: the long, non-interactive processes (dataprep ingest, okf-server import) and the autonomous probe leg (`AGENT_PROBE_BEARER`) |
 
 ## Consequences
 
@@ -180,26 +200,32 @@ business; the ownership, the door and the token's audience are settled here.
   The pause frame's token scoping — nothing at runtime; the strip becomes contract. The
   mobile twin — nothing: it consumes the same BFF decision endpoint
   (`agent_pause_card.dart`) and never learns of the agent service. The `/v1/runs` leg —
-  it gains the service identity: **follow-up issue #2369** (the service-token client, the
-  agent-service's auth dependency, the compose/k8s wiring of the credential — code, so it
-  is filed, not folded into this record).
+  it gains the caller-bearer requirement: **follow-up issue #2369, re-scoped
+  2026-12-07** (the agent-service's bearer-validation dependency — the fleet's existing
+  JWKS pattern, no new Keycloak client and no secret — plus the `sub` == `context.user_id`
+  refusal and the compose/k8s wiring of the issuer config; code, so it is filed, not
+  folded into this record). The BFF already forwards the user bearer on the run body for
+  the tool adapters' egress — the ingress reads the SAME header/body value, so nothing
+  new travels the wire.
 - **What breaks**: nothing user-visible, provided the BFF keeps its external contract —
   the web and mobile clients see the same frames, the same endpoint, the same refusals.
   The agent service's request surface narrows (an unauthenticated caller is now refused
   before validation), which is a break only for a caller that never should have existed.
-- **What gets simpler**: one trust boundary instead of a discipline. The questions the
-  operator raised get code answers — who may read a pause: the BFF, because it
-  authenticated the human; who may resume: the BFF, because it presents the service
-  identity; a BFF/agent disagreement on the caller: impossible to manufacture from a
-  client, because the caller context arrives over the authenticated leg. The agent
-  service's namespace egress shrinks to the BFF + its adapters; it is no longer a service
-  whose validity depends on being unreachable.
+- **What gets simpler**: one trust boundary instead of a discipline — and one FEWER
+  credential than the 2026-12-06 wording. The questions the operator raised get code
+  answers — who may read a pause: the BFF, because it authenticated the human; who may
+  resume: the caller presenting the owner's own valid bearer, which only the BFF relays
+  in practice; a BFF/agent disagreement on the caller: no longer manufacturable at all —
+  the agent checks the asserted `user_id` against the token's `sub` and refuses the
+  mismatch by name. The agent service's namespace egress shrinks to the BFF + its
+  adapters; it is no longer a service whose validity depends on being unreachable.
 - **Neutral**: revisit triggers — (a) if a second legitimate caller of `/v1/runs` ever
-  appears (a batch worker, an eval harness), the service-identity model extends to it or
-  the record is reopened; (b) if the continuation ever needs to outlive the BFF that
-  stored it (a cross-restart pause), AD-12 reopens with it; (c) if the client ever needs
-  richer pause state than the display frame carries, the frame gains fields — the
-  continuation never becomes the channel.
+  appears that is NOT a user session (a batch worker, an eval harness), THAT caller gets
+  a service credential — the operator's taxonomy puts one there, and the record reopens
+  to name it; (b) if the continuation ever needs to outlive the BFF that stored it (a
+  cross-restart pause), AD-12 reopens with it; (c) if the client ever needs richer pause
+  state than the display frame carries, the frame gains fields — the continuation never
+  becomes the channel.
 
 ## References
 
@@ -214,5 +240,9 @@ business; the ownership, the door and the token's audience are settled here.
 - The BFF surface: `components/gov-chat-backend/routes/query-routes.js` (the decision
   route), `services/query-service.js` (resolve/record/revert), `services/agent-frame-writer.js`
   (the frame projection), `services/agent-run-contract.js` (`clientFacingPause`)
-- The service-token pattern: `components/okf-server/services/service-token.js`,
+- The delegation pattern this record lands on (revised 2026-12-07): the user bearer
+  propagated backend→service, `genie-ai-overlay/chatqna/genieai_chatqna.py` (§2167: the
+  bearer rides the request; the validator: `genie-ai-overlay/tests/test_keycloak_token_validator.py`)
+- The service-credential pattern, kept for the long non-interactive processes only:
+  `components/okf-server/services/service-token.js`,
   `genie-ai-overlay/dataprep/keycloak_service_account.py`

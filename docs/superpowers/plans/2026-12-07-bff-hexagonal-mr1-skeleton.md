@@ -107,7 +107,7 @@ describe('architecture: import boundaries', () => {
     for (const file of walk(path.join(SRC, 'domain'))) {
       for (const target of importsOf(file)) {
         const r = rel(target);
-        if (ZONES.domain(target) || ZONES.ports(target)) continue;
+        if (ZONES.domain(rel(target)) || ZONES.ports(rel(target))) continue;
         violations.push(`${rel(file)} -> ${r}`);
       }
     }
@@ -135,7 +135,7 @@ describe('architecture: import boundaries', () => {
     const violations = [];
     for (const file of walk(path.join(SRC, 'ports'))) {
       for (const target of importsOf(file)) {
-        if (!ZONES.ports(target)) violations.push(`${rel(file)} -> ${rel(target)}`);
+        if (!ZONES.ports(rel(target))) violations.push(`${rel(file)} -> ${rel(target)}`);
       }
     }
     expect(violations).toEqual([]);
@@ -146,7 +146,7 @@ describe('architecture: import boundaries', () => {
     for (const file of walk(path.join(SRC, 'adapters'))) {
       const ownTool = rel(file).split('/').slice(0, 3).join('/'); // src/adapters/<tool>
       for (const target of importsOf(file)) {
-        if (ZONES.ports(target)) continue;
+        if (ZONES.ports(rel(target))) continue;
         if (rel(target).startsWith(ownTool + '/')) continue;
         violations.push(`${rel(file)} -> ${rel(target)}`);
       }
@@ -233,8 +233,8 @@ a count guessed in this document.
 ```bash
 cd components/gov-chat-backend && npx eslint __tests__/architecture.test.js && npx prettier --check __tests__/architecture.test.js
 ```
-Expected: PASS. The file exists since Step 1 (this step cannot run on a missing
-path: ESLint exits 2 with a JSON parse failure). The `module.exports` of
+Expected: PASS. The file exists since Step 1 (on a missing path ESLint exits 2
+with `No files matching the pattern ... were found.`). The `module.exports` of
 `ZONES`, `LEGACY_ALLOWLIST` and `importsOf` is intentional (later slices reuse
 them), so fix a finding in the file, never by silencing the config. Target the
 FILE: `npm run format:check` globs the whole tree and fails on a stale

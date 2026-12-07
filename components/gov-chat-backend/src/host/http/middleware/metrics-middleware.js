@@ -2,7 +2,7 @@
 // Instruments: http_requests_total (counter), http_request_duration_seconds (histogram)
 // Uses route template patterns to prevent cardinality explosion.
 
-const { getMeter } = require('../metrics');
+const { getMeter } = require('../../metrics');
 
 // PII keys that must never appear in metric attributes
 const PII_KEYS = new Set(['user_id', 'email', 'query_text', 'document_text', 'password', 'token']);

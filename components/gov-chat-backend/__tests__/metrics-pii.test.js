@@ -44,7 +44,7 @@ describe('PII Verification', () => {
     });
 
     jest.isolateModules(() => {
-      const factory = require('../middleware/metrics-middleware');
+      const factory = require('../src/host/http/middleware/metrics-middleware');
       middleware = factory();
     });
   });

@@ -302,11 +302,23 @@
 {{- $wsSearxngRow = "http://searxng:8080" -}}
 {{- $wsPiiRow = "http://pii-service:8000" -}}
 {{- end -}}
+{{- /* Three rows carry the run ingress's authentication config (#2369):
+the REALM the caller's own token was minted against (the PUBLIC issuer —
+the issuer the browser's session carries) and the container-reachable
+JWKS host (the in-cluster Keycloak Service; the ingress fetches the
+realm's keys there on a cold cache). No credential, no secret: the caller
+presents its OWN user token and the ingress refuses a run whose asserted
+caller is not that token's subject. The rows live inside the list literal
+below, so their comment lives HERE — a comment inside list(...) is a parse
+error. */ -}}
 {{- $tuningEnv := list
     (dict "name" "LOG_LEVEL" "value" "INFO")
     (dict "name" "OTEL_SERVICE_NAME" "value" "agent-service")
     (dict "name" "AGENT_ENABLED" "value" "1")
     (dict "name" "AGENT_TOOL_CATALOG_PATH" "value" "/app/config/tool-catalog.json")
+    (dict "name" "KEYCLOAK_URL" "value" (include "genieai-umbrella.keycloakPublicIssuer" .))
+    (dict "name" "KEYCLOAK_INTERNAL_URL" "value" (include "genieai-umbrella.keycloakInternalURL" .))
+    (dict "name" "KC_REALM" "value" (index ($data.keycloak | default dict) "realm" | default "genie" | toString))
     (dict "name" "AGENT_PAUSE_TTL" "value" "86400")
     (dict "name" "AGENT_WEB_SEARCH_ENABLED" "value" $wsEnabledRow)
     (dict "name" "AGENT_SEARXNG_URL" "value" $wsSearxngRow)
@@ -502,6 +514,18 @@ spec:
         - protocol: TCP
           port: 8080
     {{- end }}
+    # Keycloak (8080): the realm's JWKS fetch the run ingress's
+    # validation makes on a cold cache. Port-scoped any-destination, the
+    # same convention as the backend's Keycloak row — the realm's pods
+    # are the operator's, their labels are not this chart's to assert.
+    # The peer half lives in the keycloak policy (the agent-service
+    # consumer row): one half without the other drops the fetch.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: 8080
     # Data tier: ArangoDB (8529) — pending verified peer labels.
     # Same port-scoped pattern as the backend's data-tier egress.
     - to:

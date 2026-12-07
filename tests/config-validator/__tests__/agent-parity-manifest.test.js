@@ -18,6 +18,7 @@
 const fs = require('fs');
 const path = require('path');
 const { withTree } = require('../validators/temp-tree');
+const { parseComposeServiceBlock } = require('../validators/parse-compose');
 const {
   validateAgentParityManifest,
   MANIFEST_FILE,
@@ -49,20 +50,10 @@ function repoFiles() {
  * @returns {string} The compose content with that one row rewritten
  */
 function rewriteAgentBlockRow(compose, row, replacement) {
-  const start = compose.indexOf('  agent-service:');
-  if (start < 0) throw new Error('the agent-service compose block was not found');
-  const rest = compose.slice(start + '  agent-service:'.length);
-  const nextService = rest.match(/\n {2}[A-Za-z0-9_-]+:/);
-  const end = nextService ? start + '  agent-service:'.length + nextService.index + 1 : compose.length;
-  const head = compose.slice(0, start);
-  const block = compose.slice(start, end);
-  const tail = compose.slice(end);
+  const block = parseComposeServiceBlock(compose, 'agent-service');
+  if (block === null) throw new Error('the agent-service compose block was not found');
   if (!block.includes(row)) throw new Error(`the row "${row}" is not in the agent-service compose block`);
-  return head + block.replace(row, replacement) + tail;
-}
-
-function validateTree(root) {
-  return validateAgentParityManifest(root);
+  return compose.replace(block, block.replace(row, replacement));
 }
 
 describe('D18 — the parity manifest and the two deployment surfaces agree', () => {
@@ -79,16 +70,10 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
   test('the manifest actually covers the family (a vacuous pass would be a lie)', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, MANIFEST_FILE), 'utf8'));
     const names = manifest.variables.filter((r) => !r.class).map((r) => r.name);
-    // The knobs the two divergent defaults named by the slice turn on.
-    expect(names).toContain('RETRIEVER_ARANGO_K');
-    expect(names).toContain('RETRIEVER_ARANGO_SCORE_THRESHOLD');
-    // A sample of each sub-family, and every waived name the ADR lists.
-    expect(names).toContain('RETRIEVER_ARANGO_SEARCH_MODE');
-    expect(names).toContain('RETRIEVER_HYBRID_RRF_K');
-    expect(names).toContain('RERANKING_STRATEGY');
-    expect(names).toContain('NOVELTY_SIGMOID_A');
-    expect(names).toContain('MODEL_HUB_EMBED_TIMEOUT_SECONDS');
-    expect(names).toContain('TEI_EMBED_MODEL');
+    // Every waived name the ADR lists — nothing else holds a waived row
+    // in the manifest (the non-waived agent-read rows are held by gate
+    // (b)'s reverse direction: deleting one leaves a code read with no
+    // row, which fails the clean-repository test above).
     for (const waived of [
       'RETRIEVER_ARANGO_USE_APPROX_SEARCH',
       'RETRIEVER_ARANGO_NUM_CENTROIDS',
@@ -104,6 +89,8 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
     // The two class-closing rows.
     expect(manifest.variables.some((r) => r.class === 'secrets')).toBe(true);
     expect(manifest.variables.some((r) => r.class === 'client-surface')).toBe(true);
+    // And the manifest is not empty: at least one shared row exists.
+    expect(names.length).toBeGreaterThan(20);
   });
 
   describe('the check on a fixture (each drift it claims to catch)', () => {
@@ -115,7 +102,7 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
         ''
       );
       withTree('agent-parity-a1-', files, (root) => {
-        const { errors } = validateTree(root);
+        const { errors } = validateAgentParityManifest(root);
         expect(errors.some((e) => e.includes('gate(a)') && e.includes('RERANKER_TOP_N'))).toBe(true);
       });
     });
@@ -128,7 +115,7 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
         '      - RETRIEVER_ARANGO_K=${RETRIEVER_ARANGO_K:-5}\n'
       );
       withTree('agent-parity-a2-', files, (root) => {
-        const { errors } = validateTree(root);
+        const { errors } = validateAgentParityManifest(root);
         expect(errors.some((e) => e.includes('gate(a)') && e.includes('RETRIEVER_ARANGO_K') && e.includes('5'))).toBe(
           true
         );
@@ -144,7 +131,7 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
           '      - RETRIEVER_ARANGO_USE_APPROX_SEARCH=${RETRIEVER_ARANGO_USE_APPROX_SEARCH:-false}\n'
       );
       withTree('agent-parity-a3-', files, (root) => {
-        const { errors } = validateTree(root);
+        const { errors } = validateAgentParityManifest(root);
         expect(errors.some((e) => e.includes('gate(a)') && e.includes('RETRIEVER_ARANGO_USE_APPROX_SEARCH'))).toBe(
           true
         );
@@ -159,7 +146,7 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
         'int(source.get("RETRIEVER_ARANGO_K", 4))'
       );
       withTree('agent-parity-b1-', files, (root) => {
-        const { errors } = validateTree(root);
+        const { errors } = validateAgentParityManifest(root);
         expect(errors.some((e) => e.includes('gate(b)') && e.includes('RETRIEVER_ARANGO_K'))).toBe(true);
       });
     });
@@ -170,7 +157,7 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
       manifest.variables = manifest.variables.filter((r) => r.name !== 'MODEL_HUB_EMBED_TIMEOUT_SECONDS');
       files[MANIFEST_FILE] = JSON.stringify(manifest, null, 2) + '\n';
       withTree('agent-parity-b2-', files, (root) => {
-        const { errors } = validateTree(root);
+        const { errors } = validateAgentParityManifest(root);
         expect(
           errors.some(
             (e) => e.includes('gate(b)') && e.includes('MODEL_HUB_EMBED_TIMEOUT_SECONDS') && e.includes('no row')
@@ -186,7 +173,7 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
         'return DEFAULT_EMBED_MODEL'
       );
       withTree('agent-parity-b3-', files, (root) => {
-        const { errors } = validateTree(root);
+        const { errors } = validateAgentParityManifest(root);
         expect(errors.some((e) => e.includes('gate(b)') && e.includes('TEI_EMBED_MODEL'))).toBe(true);
       });
     });
@@ -198,7 +185,7 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
       delete row.waiver;
       files[MANIFEST_FILE] = JSON.stringify(manifest, null, 2) + '\n';
       withTree('agent-parity-w1-', files, (root) => {
-        const { errors } = validateTree(root);
+        const { errors } = validateAgentParityManifest(root);
         expect(errors.some((e) => e.includes('manifest') && e.includes('RETRIEVER_ARANGO_USE_APPROX_SEARCH'))).toBe(
           true
         );

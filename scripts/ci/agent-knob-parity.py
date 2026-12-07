@@ -45,8 +45,8 @@ def default_matches(rendered: str, manifest_default: str) -> bool:
         return rendered == manifest_default
 
 
-def agent_workloads(docs) -> list:
-    """(name, env) for every rendered agent-service workload.
+def agent_workload(docs) -> tuple:
+    """(name, env) of THE rendered agent-service workload.
 
     The agent tier is one Deployment with one container today; a second
     workload carrying the component label (a canary, a future Job) makes
@@ -81,7 +81,7 @@ def agent_workloads(docs) -> list:
             f"label ({names}) — the knob contract names one workload; teach this gate which one "
             "before the render grows a second"
         )
-    return matches
+    return matches[0]
 
 
 def main() -> int:
@@ -93,10 +93,11 @@ def main() -> int:
     manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8"))
     with open(args.rendered) as handle:
         docs = [d for d in yaml.safe_load_all(handle) if d]
-    workload_name, env = agent_workloads(docs)[0]
+    workload_name, env = agent_workload(docs)
 
     drifts = []
     judged = 0
+    waived_absent = 0
     for row in manifest.get("variables", []):
         name = row.get("name")
         if not name or row.get("class"):
@@ -108,6 +109,8 @@ def main() -> int:
                     f"{name}: waived ({str(row.get('waiver', ''))[:70]}...) but the agent render "
                     "carries it — a waived knob must not ride the agent surface"
                 )
+            else:
+                waived_absent += 1
             continue
         if "agent" not in consumers:
             continue
@@ -130,11 +133,6 @@ def main() -> int:
         for drift in drifts:
             print(f"  DRIFT {drift}")
         return 1
-    waived_absent = sum(
-        1
-        for r in manifest.get("variables", [])
-        if r.get("waived") and not r.get("class")
-    )
     print(
         f"agent knob parity: {workload_name} judged, {judged} agent-read knobs rendered from "
         f"the manifest's defaults, {waived_absent} waived rows absent, clean"

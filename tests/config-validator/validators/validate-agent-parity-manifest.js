@@ -32,6 +32,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { parseComposeServiceBlock } = require('./parse-compose');
 
 const MANIFEST_FILE = 'tests/config-validator/parity-manifest.json';
 const ENV_CONFIG_FILE = 'components/agent-service/capabilities/adapters/env_config.py';
@@ -81,8 +82,7 @@ function pyLiteral(text, constants) {
   if (Object.prototype.hasOwnProperty.call(constants, t)) return constants[t];
   if (!t) return undefined;
   if (/^["'].*["']$/.test(t)) return stripQuotes(t);
-  if (/^-?\d+$/.test(t)) return t;
-  if (/^-?\d+\.\d+$/.test(t)) return t;
+  if (/^-?\d+(\.\d+)?$/.test(t)) return t;
   return undefined;
 }
 
@@ -127,40 +127,18 @@ function parseReads(source, constants) {
   return reads;
 }
 
-/** The agent-service service block from the compose file text (the
- * rows between this service's key and the next top-level service
- * key). A per-service slice keeps a row added to a sibling service
- * from satisfying the agent's parity. */
-function composeAgentBlock(composeText) {
-  const lines = composeText.split('\n');
-  const start = lines.findIndex((l) => l === `  ${AGENT_COMPOSE_SERVICE}:`);
-  if (start === -1) return null;
-  let end = lines.length;
-  for (let i = start + 1; i < lines.length; i++) {
-    if (/^ {2}[A-Za-z0-9_-]+:$/.test(lines[i])) {
-      end = i;
-      break;
-    }
-  }
-  return lines.slice(start, end).join('\n');
-}
-
 /** The repository root, as seen from this file. */
 const REPO_ROOT = path.resolve(__dirname, '../../..');
 
 /**
  * Validate the manifest against the repository files.
  * @param {string} root repository root (a temp tree in the tests)
- * @param {object} inputs file texts overriding the tree's files
  * @returns {{errors: string[]}} every drift found (empty = clean)
  */
-function validateAgentParityManifest(root = REPO_ROOT, inputs = {}) {
-  const read = (rel, key) => {
-    if (inputs[key] !== undefined) return inputs[key];
-    return fs.readFileSync(path.resolve(root, rel), 'utf8');
-  };
-  const manifest = JSON.parse(read(MANIFEST_FILE, 'manifestText'));
-  const composeText = read(COMPOSE_FILE, 'composeText');
+function validateAgentParityManifest(root = REPO_ROOT) {
+  const read = (rel) => fs.readFileSync(path.resolve(root, rel), 'utf8');
+  const manifest = JSON.parse(read(MANIFEST_FILE));
+  const composeText = read(COMPOSE_FILE);
 
   const errors = [];
   const variables = Array.isArray(manifest.variables) ? manifest.variables : [];
@@ -200,11 +178,8 @@ function validateAgentParityManifest(root = REPO_ROOT, inputs = {}) {
 
   // Gate (b) — both directions, per source file.
   const codeReads = {};
-  for (const [rel, textKey] of [
-    [ENV_CONFIG_FILE, 'envConfigText'],
-    [QUERY_INSTRUCTION_FILE, 'queryInstructionText']
-  ]) {
-    const source = read(rel, textKey);
+  for (const rel of [ENV_CONFIG_FILE, QUERY_INSTRUCTION_FILE]) {
+    const source = read(rel);
     codeReads[rel] = parseReads(source, parseConstants(source));
   }
   const allCodeReads = Object.assign({}, ...Object.values(codeReads));
@@ -243,7 +218,7 @@ function validateAgentParityManifest(root = REPO_ROOT, inputs = {}) {
   }
 
   // Gate (a) — compose forward parity + the no-green-wash refusal.
-  const agentBlock = composeAgentBlock(composeText);
+  const agentBlock = parseComposeServiceBlock(composeText, AGENT_COMPOSE_SERVICE);
   if (agentBlock === null) {
     errors.push(`gate(a): the compose file has no ${AGENT_COMPOSE_SERVICE} service block`);
   } else {
@@ -283,6 +258,5 @@ module.exports = {
   ENV_CONFIG_FILE,
   QUERY_INSTRUCTION_FILE,
   COMPOSE_FILE,
-  AGENT_COMPOSE_SERVICE,
   REPO_ROOT
 };

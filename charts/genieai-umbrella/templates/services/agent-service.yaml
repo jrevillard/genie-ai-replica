@@ -334,18 +334,27 @@
     (dict "name" "MODEL_DETECT_TTL" "value" "60")
     (dict "name" "MODEL_PROBE_TIMEOUT_SECONDS" "value" "10")
 -}}
-{{- /* The search mode the agent serves: the agent's recorded retrieval
-  surface is VECTOR ONLY — its adapter refuses every other value at load
-  (an unsupported configuration is a boot error naming the knob, never a
-  request-time fallback), and a crash-looping agent pod beside a legacy
-  lane running hybrid happily is the worst place to learn that. The
-  hybrid mode stays the legacy retriever's own capability; this tier's
-  render refuses the combination by name at install instead. The guard
-  lives INSIDE the agent gate, so a deployment that runs the retriever
-  hybrid with the agent off renders untouched. */ -}}
+{{- /* The knobs the agent's adapter refuses at load: the recorded
+  retrieval surface accepts ONE value for three of the shared keys
+  (search mode vector, search start chunk, distance strategy COSINE —
+  env_config.py refuses every other value with a boot error naming the
+  knob), while the legacy retriever's keys legally carry more. The
+  render refuses the combination BY NAME at install — a crash-looping
+  agent pod beside a legacy lane running the unsupported value happily
+  is the worst place to learn that. Each guard lives INSIDE the agent
+  gate, so a deployment that runs the retriever with one of these
+  values and the agent off renders untouched. */ -}}
 {{- $agentSearchMode := ($opeaRetriever.retrieverArangoSearchMode | default "vector" | toString) -}}
 {{- if ne $agentSearchMode "vector" -}}
 {{- fail (printf "agent.enabled is true but opea.retriever.retrieverArangoSearchMode is %q: the agent's recorded retrieval surface serves vector only (the adapter refuses every other mode at load) - the hybrid mode is the legacy retriever's own. Run the retrieval tier on vector, or switch the agent tier off." $agentSearchMode) -}}
+{{- end -}}
+{{- $agentSearchStart := ($opeaRetriever.retrieverArangoSearchStart | default "chunk" | toString) -}}
+{{- if ne $agentSearchStart "chunk" -}}
+{{- fail (printf "agent.enabled is true but opea.retriever.retrieverArangoSearchStart is %q: the agent's recorded retrieval surface starts every search at chunk (the adapter refuses every other start at load). Run the retrieval tier on chunk, or switch the agent tier off." $agentSearchStart) -}}
+{{- end -}}
+{{- $agentDistanceStrategy := ($opeaRetriever.retrieverArangoDistanceStrategy | default "COSINE" | toString) -}}
+{{- if ne $agentDistanceStrategy "COSINE" -}}
+{{- fail (printf "agent.enabled is true but opea.retriever.retrieverArangoDistanceStrategy is %q: the agent's recorded retrieval surface measures distance by COSINE (the adapter refuses every other strategy at load). Run the retrieval tier on COSINE, or switch the agent tier off." $agentDistanceStrategy) -}}
 {{- end -}}
 {{- /* The retrieval/rerank knob family — the SAME names the legacy
   query path reads, rendered from the SAME values keys the sibling
@@ -370,8 +379,8 @@
   own operator rows (agent.server.env), which merge LAST and win. */ -}}
 {{- $knobEnv := list
     (dict "name" "RETRIEVER_ARANGO_SEARCH_MODE" "value" $agentSearchMode)
-    (dict "name" "RETRIEVER_ARANGO_SEARCH_START" "value" ($opeaRetriever.retrieverArangoSearchStart | default "chunk" | toString))
-    (dict "name" "RETRIEVER_ARANGO_DISTANCE_STRATEGY" "value" ($opeaRetriever.retrieverArangoDistanceStrategy | default "COSINE" | toString))
+    (dict "name" "RETRIEVER_ARANGO_SEARCH_START" "value" $agentSearchStart)
+    (dict "name" "RETRIEVER_ARANGO_DISTANCE_STRATEGY" "value" $agentDistanceStrategy)
     (dict "name" "RETRIEVER_ARANGO_FILTER_STRATEGY" "value" ($opeaRetriever.retrieverArangoFilterStrategy | default "OR" | toString))
     (dict "name" "RETRIEVER_ARANGO_K" "value" ($opeaRetriever.retrieverArangoK | default "20" | toString))
     (dict "name" "RETRIEVER_ARANGO_SCORE_THRESHOLD" "value" ($opeaRetriever.retrieverArangoScoreThreshold | default "0.2" | toString))

@@ -130,8 +130,8 @@ const ADVISOR_MAX_ADDS = Math.max(1, intEnv(process.env.OKF_ADVISOR_MAX_ADDS, 3)
 // docs), OURS-but-not-in-flight (the post-restart ghost — the #2358 map
 // consult keeps same-process precision), or STALE (holder dead). SKIP iff a
 // FRESH FOREIGN lease — another replica holds the generation.
-const LEASE_INSTANCE = os.hostname();
-const LEASE_HEARTBEAT_MS = intEnv(process.env.OKF_HEAD_TEST_HEARTBEAT_MS, 10000);
+const LEASE_INSTANCE = os.hostname() + ':' + process.pid;
+const LEASE_HEARTBEAT_MS = Math.max(1, intEnv(process.env.OKF_HEAD_TEST_HEARTBEAT_MS, 10000));
 // The fresh window floors at two beats: a lease that expires BETWEEN two
 // refreshes makes the cross-process protection silently a no-op (the
 // topic-links invariant, verbatim).
@@ -153,14 +153,16 @@ function isLeaseFresh(doc) {
 // stalled generation must not stamp a foreign holder.
 const LEASE_REFRESH_AQL =
   'FOR d IN ' +
-  'okf_head_test_runs' +
+  HEAD_TEST_RUNS_COLLECTION +
   ' FILTER d._key == @key && d.liveness != null && d.liveness.instance == @instance ' +
-  'UPDATE d WITH { liveness: { instance: @instance, at: @at } } IN okf_head_test_runs';
+  'UPDATE d WITH { liveness: { instance: @instance, at: @at } } IN ' +
+  HEAD_TEST_RUNS_COLLECTION;
 const LEASE_RELEASE_AQL =
   'FOR d IN ' +
-  'okf_head_test_runs' +
+  HEAD_TEST_RUNS_COLLECTION +
   ' FILTER d._key == @key && d.liveness != null && d.liveness.instance == @instance ' +
-  'UPDATE d WITH { liveness: null } IN okf_head_test_runs';
+  'UPDATE d WITH { liveness: null } IN ' +
+  HEAD_TEST_RUNS_COLLECTION;
 
 // One unref-ed interval per in-flight generation. Unreachable DB: the
 // refresh is fire-and-forget — the staleness window, not the transport,
@@ -2812,7 +2814,13 @@ async function getRunSuite(repoId, suiteKey, runKey, opts = {}) {
     // another replica holds the generation. Skip (the poll keeps waiting);
     // only an ABSENT, OWN-but-not-in-flight, or STALE lease reaps.
     if (isLeaseFresh(doc)) {
-      return { run_key: runKey, suite_key: suiteKey, status: 'running', progress: doc.progress || null };
+      return {
+        run_key: runKey,
+        kind: doc.kind,
+        suite_key: suiteKey,
+        status: 'running',
+        progress: doc.progress || null
+      };
     }
     const failDoc = {
       ...doc,
@@ -2859,55 +2867,59 @@ async function getRunSuite(repoId, suiteKey, runKey, opts = {}) {
 async function sweepInterruptedRuns() {
   const db = await dbService.getConnection();
   await ensureCollection(db);
-  const cursor = await db.query(
-    `FOR d IN ${HEAD_TEST_RUNS_COLLECTION} FILTER d.kind == 'run' && d.status == 'running' UPDATE d WITH ` +
-      `{ status: 'failed', error: { code: 'RUN_INTERRUPTED', message: 'the server restarted while this run was executing — start a new run' } } ` +
-      `IN ${HEAD_TEST_RUNS_COLLECTION} RETURN OLD`
-  );
-  const reaped = await cursor.all();
-  if (reaped.length) {
-    logger.warn('head-suite.run.sweep_interrupted', {
-      reaped: reaped.length,
-      run_keys: reaped.map((d) => d._key)
-    });
-  }
-  // #2373 — the SAME repair for explain placeholders: a 'running' explain
-  // doc this process does not hold in flight has no writer left (the
-  // process that would terminalize it is gone). Repaired ONCE here, at
-  // boot — the lazy reap covers only the window until the next restart.
-  // The lease decides (absent/ours-not-in-flight/stale reaps; fresh
-  // foreign skips), and each replace RE-READS the doc first — the
-  // completion race must not widen (a doc that terminalized between the
-  // query and here keeps its terminal state).
-  const explainRows = await (
-    await db.query(`FOR d IN ${HEAD_TEST_RUNS_COLLECTION} FILTER d.kind == 'explain' && d.status == 'running' RETURN d`)
-  ).all();
-  let sweptExplain = 0;
-  for (const d of explainRows) {
-    if (explainInFlight.get(suiteKeyOf(d)) === d._key) continue;
-    if (isLeaseFresh(d)) continue;
-    const fresh = await db
-      .collection(HEAD_TEST_RUNS_COLLECTION)
-      .document(d._key)
-      .catch(() => null);
-    if (!fresh || fresh.status !== 'running' || isLeaseFresh(fresh)) continue;
-    await db
-      .collection(HEAD_TEST_RUNS_COLLECTION)
-      .replace(d._key, {
-        ...fresh,
-        status: 'failed',
-        error: {
-          code: 'RUN_INTERRUPTED',
-          message: 'the run was interrupted (worker died or the server restarted) — start a new run'
-        }
-      })
-      .catch(() => {});
-    sweptExplain += 1;
-  }
-  if (sweptExplain) {
-    logger.warn('head-suite.explain.sweep_interrupted', { reaped: sweptExplain });
-  }
-  return reaped.length + sweptExplain;
+  // #2373 — BOTH kinds sweep through the SAME lease-aware loop: query the
+  // candidates, then per doc skip (this process holds it in flight | a
+  // FRESH FOREIGN lease — another replica holds the generation), re-read
+  // (the completion race must not widen), and reap with the honest
+  // terminal failure. The replace pins ignoreRevs:false on the re-read
+  // snapshot — a doc that terminalizes inside the re-read window KEEPS its
+  // terminal state (the conflict is swallowed; the completer wins). The
+  // swept doc releases its lease stamp (liveness: null).
+  const sweepKind = async (kind, inFlight) => {
+    const rows = await (
+      await db.query(
+        `FOR d IN ${HEAD_TEST_RUNS_COLLECTION} FILTER d.kind == '${kind}' && d.status == 'running' RETURN d`
+      )
+    ).all();
+    const runKeys = [];
+    for (const d of rows) {
+      if (inFlight.get(suiteKeyOf(d)) === d._key) continue;
+      if (isLeaseFresh(d)) continue;
+      const fresh = await db
+        .collection(HEAD_TEST_RUNS_COLLECTION)
+        .document(d._key)
+        .catch(() => null);
+      if (!fresh || fresh.status !== 'running' || isLeaseFresh(fresh)) continue;
+      await db
+        .collection(HEAD_TEST_RUNS_COLLECTION)
+        .replace(
+          d._key,
+          {
+            ...fresh,
+            liveness: null,
+            status: 'failed',
+            error: {
+              code: 'RUN_INTERRUPTED',
+              message: 'the run was interrupted (worker died or the server restarted) — start a new run'
+            }
+          },
+          { ignoreRevs: false }
+        )
+        .catch(() => {});
+      runKeys.push(d._key);
+    }
+    if (runKeys.length) {
+      logger.warn('head-suite.' + (kind === 'run' ? 'run' : 'explain') + '.sweep_interrupted', {
+        reaped: runKeys.length,
+        kind,
+        run_keys: runKeys
+      });
+    }
+    return runKeys;
+  };
+  const runKeys = await sweepKind('run', suiteRunInFlight);
+  const explainKeys = await sweepKind('explain', explainInFlight);
+  return runKeys.length + explainKeys.length;
 }
 
 function suiteKeyOf(doc) {

@@ -142,6 +142,18 @@ export function closedForViewport(storedClosed, viewportWidth) {
   return storedClosed;
 }
 
+// Whether a resize may force the drawers closed: only when the viewport
+// CROSSES into the narrow range (#2379). The two helpers above settle
+// the view at the crossing and at first mount; a resize that never
+// crosses the boundary — a mobile soft keyboard, an orientation change,
+// a browser-zoom step at an unchanged narrow width — must leave a
+// drawer the user deliberately opened alone, because nothing widened
+// and nothing will restore it. The resize handlers keep the width their
+// last pass painted and hand it in as `previousWidth`.
+export function resizeForcesClose(previousWidth, width) {
+  return previousWidth >= SIDEBAR_INFLOW_MIN_WIDTH && width < SIDEBAR_INFLOW_MIN_WIDTH;
+}
+
 export function persistWidth(side, value) {
   write(side === 'left' ? KEY_WIDTH_LEFT : KEY_WIDTH_RIGHT, Math.round(value));
 }

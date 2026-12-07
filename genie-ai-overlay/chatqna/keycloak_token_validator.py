@@ -146,9 +146,9 @@ async def _fetch_jwks(force: bool = False):
                     # An empty answer is NOT a refresh: it must not replace
                     # the cached set. An empty cache never satisfies the
                     # freshness fast path (it is falsy), so caching it would
-                    # turn every request into a Keycloak GET — the fetch
-                    # storm the forced-refetch cooldown exists to prevent.
-                    # The cached set keeps serving; a kid miss still stands.
+                    # turn every request into a Keycloak GET — a fetch storm
+                    # the freshness fast path exists to prevent. The cached
+                    # set keeps serving; a kid miss still stands.
                     logger.warning(f"JWKS refresh from {jwks_uri} carried no key; keeping the cached set")
                     return _jwks_keys
                 _jwks_keys = keys

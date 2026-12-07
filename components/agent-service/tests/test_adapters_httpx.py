@@ -260,6 +260,19 @@ def test_an_empty_data_line_contributes_an_empty_line_to_the_event(monkeypatch):
     assert payloads == ["a\n\nb"]
 
 
+def test_an_event_whose_only_data_line_is_empty_dispatches_an_empty_payload(monkeypatch):
+    """An event whose only data line is empty IS dispatched — as an empty
+    payload (the framing rules dispatch the event with empty data). The
+    consumer skips an empty payload exactly as it skips any unparseable
+    one, so this stays harmless end to end."""
+    _client_streaming(monkeypatch, ["data:", ""])
+    transport = HttpxTransport(verify=True)
+
+    payloads = asyncio.run(_collect_stream(transport))
+
+    assert payloads == [""]
+
+
 def test_comment_and_field_lines_do_not_dispatch_an_event(monkeypatch):
     """SSE comment (``:``) and field (``event:``/``id:``) lines carry no
     data: they must neither yield nor terminate the buffered event — only

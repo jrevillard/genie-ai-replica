@@ -92,9 +92,10 @@ class HttpxTransport:
         field lines (``event:``, ``id:``, ``retry:``) are ignored, and an
         event still buffered at end-of-stream dispatches there (a proxy
         that trims the tail must not drop the last chunk or the
-        ``[DONE]`` sentinel). A single-line event's body arrives verbatim;
-        a multi-line event's payload is the RECONSTRUCTION its ``data:``
-        lines join to, not the endpoint's bytes. The status is checked
+        ``[DONE]`` sentinel). A single-line event's body arrives unmodified
+        apart from the stripped whitespace; a multi-line event's payload is
+        the RECONSTRUCTION its ``data:`` lines join to, not the endpoint's
+        bytes. The status is checked
         BEFORE the first event (a ``>= 400`` answer raises
         :class:`TransportStreamStatusError` with the read body — no event
         ever yields past a failed status), and a timeout raises

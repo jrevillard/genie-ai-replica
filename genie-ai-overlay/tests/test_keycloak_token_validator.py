@@ -520,7 +520,7 @@ async def test_an_empty_jwks_answer_keeps_the_cached_set():
     """An empty key set is NOT a refresh: it must not replace the cached
     set. An empty cache never satisfies the freshness fast path (it is
     falsy), so caching it would turn every request into a Keycloak GET —
-    the fetch storm the forced-refetch cooldown exists to prevent."""
+    the fetch storm the freshness fast path exists to prevent."""
     from chatqna import keycloak_token_validator as v
 
     keys = [{"kid": "abc", "kty": "RSA"}]

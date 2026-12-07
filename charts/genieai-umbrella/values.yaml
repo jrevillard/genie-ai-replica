@@ -260,6 +260,30 @@ pluggable:
 envoyGateway:
   enabled: true
 
+# The gateway-helm subchart's own values (the dependency NAME is the values
+# key; `envoyGateway.enabled` above is only the parent's condition flag).
+gateway-helm:
+  # Probe timeouts (the subchart's deployment.envoyGateway.* surface): the
+  # upstream default of 1 s kills the controller on a busy node. Measured on
+  # the shared venue (2026-12-07): whenever the node saturates, the kubelet
+  # probe exceeds 1 s three times (liveness failureThreshold defaults to 3 —
+  # not declared upstream) and the graceful restart drops gateway leadership
+  # — 73 restarts in 2.7 days, a kill every ~33-55 min, and the same bursts
+  # restarted the data-plane proxies mid-E2E-run. 3 s absorbs the bursts; a
+  # genuinely hung controller still restarts within three liveness periods
+  # (~60 s). The partial overrides merge over the subchart's defaults (helm
+  # deep-merges maps): paths, periods and thresholds stay upstream's — side
+  # effect: the startup probe's period is 1 s, so its effective period
+  # becomes 3 s and the startup allowance grows accordingly (benign).
+  deployment:
+    envoyGateway:
+      startupProbe:
+        timeoutSeconds: 3
+      livenessProbe:
+        timeoutSeconds: 3
+      readinessProbe:
+        timeoutSeconds: 3
+
 ingress:
   # Create the cluster-scoped GatewayClass. Cluster-scoped singleton:
   # Envoy Gateway documents creating it once per cluster out of band, so

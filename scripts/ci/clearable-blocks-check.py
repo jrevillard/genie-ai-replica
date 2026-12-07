@@ -89,7 +89,21 @@ GARBAGE = re.compile(r"<nil>|%!")
 # Blocks whose clearing is NOT a configuration — the sweep cannot assert
 # on them, and the chart does not promise anything for them. EMPTY: every
 # block of the values tree is swept.
-EXEMPT = {}
+EXEMPT = {
+    # The first subchart-values blocks in the tree (0.2.218: the
+    # envoy-gateway probe-timeout overrides). Clearing an INTERMEDIATE
+    # node of the vendored gateway-helm chart crashes UPSTREAM's own
+    # templates — it dereferences `.Values.deployment.ports` (the Service)
+    # and `.Values.deployment.envoyGateway.strategy` (the Deployment)
+    # unguarded, so a nil parent is a template crash, not a degradation
+    # this chart can promise. The probe LEAVES sweep clean (clearing one
+    # probe removes just that probe), and `gateway-helm` itself (the whole
+    # subchart off) sweeps clean too. The contract here covers what the
+    # umbrella renders and owns; the vendored chart's nil-robustness is
+    # upstream's.
+    "gateway-helm.deployment": "the vendored gateway-helm templates dereference deployment.ports / deployment.envoyGateway.strategy unguarded — a cleared intermediate node crashes upstream's template (probe LEAVES and the gateway-helm root still sweep clean)",
+    "gateway-helm.deployment.envoyGateway": "same vendored unguarded deref (deployment.envoyGateway.strategy) — see gateway-helm.deployment",
+}
 
 # The GPU node host is required by the external GPU mode and has no chart
 # default; the render must reach it or every orchestrator endpoint is

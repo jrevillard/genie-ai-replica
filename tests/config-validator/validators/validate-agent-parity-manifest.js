@@ -53,12 +53,14 @@ const KNOB_NAME =
  * literal, or a module constant name). */
 const PY_READ = /(?:source\.get|os\.getenv|os\.environ\.get)\(\s*["']([A-Za-z0-9_]+)["']\s*,\s*([^()]+?)\s*\)/g;
 
-/** ANY env read the surface files spell, whatever its argument shape:
- * every name this matches must be resolved by PY_READ or be reported —
- * a read that slips past both (a nested-paren default, a keyword-arg
- * form) would join the family without a manifest row, which is exactly
- * the drift gate (b)'s completeness direction exists to refuse. */
+/** ANY env read the surface files spell, whatever its argument shape
+ * (call forms, and the `os.environ["NAME"]` subscript spelling): every
+ * name this matches must be resolved by PY_READ or be reported — a read
+ * that slips past both (a nested-paren default, a keyword-arg form)
+ * would join the family without a manifest row, which is exactly the
+ * drift gate (b)'s completeness direction exists to refuse. */
 const PY_ANY_READ = /(?:source\.get|os\.getenv|os\.environ\.get)\(\s*["']([A-Za-z0-9_]+)["']/g;
+const PY_ANY_SUBSCRIPT = /os\.environ\[\s*["']([A-Za-z0-9_]+)["']\s*\]/g;
 
 /** A module constant assignment: `NAME = "value"` / `NAME = 4`. */
 const PY_CONST = /^([A-Z][A-Z0-9_]+)\s*=\s*(.+?)\s*$/gm;
@@ -125,6 +127,10 @@ function parseReads(source, constants) {
   const seen = new Map();
   PY_ANY_READ.lastIndex = 0;
   while ((m = PY_ANY_READ.exec(source)) !== null) {
+    if (KNOB_NAME.test(m[1])) seen.set(m[1], true);
+  }
+  PY_ANY_SUBSCRIPT.lastIndex = 0;
+  while ((m = PY_ANY_SUBSCRIPT.exec(source)) !== null) {
     if (KNOB_NAME.test(m[1])) seen.set(m[1], true);
   }
   PY_READ.lastIndex = 0;
@@ -263,10 +269,11 @@ function validateAgentParityManifest(root = REPO_ROOT) {
         }
         continue;
       }
-      // EVERY non-waived agent-read row must reach the agent block — the
-      // family is shared by definition, so an agent-only consumer list
-      // is not an exemption (a row that rides the chart alone while the
-      // compose agent never receives it is the one-surface drift).
+      // EVERY non-waived row must reach the agent block — the family is
+      // shared by definition, so no consumer list exempts a row (an
+      // agent-only list is not an exemption: a row that rides the chart
+      // alone while the compose agent never receives it is the
+      // one-surface drift).
       if (!match) {
         const others = (row.consumers || []).filter((c) => c !== 'agent');
         errors.push(

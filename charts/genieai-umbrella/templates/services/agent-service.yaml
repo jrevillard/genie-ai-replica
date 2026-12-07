@@ -410,6 +410,12 @@
   tier running these values with the agent off renders untouched. */ -}}
 {{- range $row := $finalEnv -}}
 {{- $name := index $row "name" -}}
+{{- if not (hasKey $row "value") -}}
+{{- if has $name (list "RETRIEVER_ARANGO_SEARCH_MODE" "RETRIEVER_ARANGO_SEARCH_START" "RETRIEVER_ARANGO_DISTANCE_STRATEGY") -}}
+{{- fail (printf "%s is carried by a Secret reference, but the agent's adapter reads it as a literal and refuses every value but its one recorded one - these three knobs must ride a literal row." $name) -}}
+{{- end -}}
+{{- continue -}}
+{{- end -}}
 {{- $value := toString (index $row "value") -}}
 {{- if and (eq $name "RETRIEVER_ARANGO_SEARCH_MODE") (ne $value "vector") -}}
 {{- fail (printf "the agent pod would receive RETRIEVER_ARANGO_SEARCH_MODE=%q, but the agent's recorded retrieval surface serves vector only (the adapter refuses every other mode at load) - fix the winning row (an agent.server.env override, or the opea.retriever.retrieverArangoSearchMode values key), or switch the agent tier off." $value) -}}

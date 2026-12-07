@@ -35,5 +35,5 @@ export const DISPLAY_PREF_KEYS = Object.freeze([
 // — not preferences, but wiping them mid-renewal lets two tabs rotate the
 // same refresh token and trips Keycloak reuse detection. The server-side
 // mirror of this contract is RESET_PRESERVED_FIELDS in the backend's
-// constants/jit-fields.js.
+// src/domain/user/jit-fields.js.
 export const RESET_PRESERVED_KEYS = Object.freeze([...DISPLAY_PREF_KEYS, RENEW_LEASE_KEY, RENEW_USER_KEY]);

@@ -307,7 +307,7 @@ in practice the frontend sends:
 
 - `firstName`, `lastName`, `email`, `username` → forwarded to Keycloak
   Account API (JIT fields; see `JIT_FORWARD_FIELDS` in
-  `constants/jit-fields.js`)
+  `src/domain/user/jit-fields.js`)
 - `locale`, `theme`, `avatarUrl`, and any custom fields → written to
   ArangoDB
 - `avatar` (image file, recommended) → max **10 MB** (multer limit at

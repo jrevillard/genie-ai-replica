@@ -12,7 +12,6 @@ const ROOT = path.resolve(__dirname, '..');
 // removed by the MR that migrates it (final state: empty).
 const LEGACY_ALLOWLIST = [
   'config.js',
-  'constants',
   'controllers',
   'index.js',
   'metrics.js',

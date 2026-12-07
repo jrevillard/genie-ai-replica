@@ -345,7 +345,7 @@ the current source of truth.
 | Data | `data.postgres`, `data.arangodb`, `data.keycloak` | Data-layer CRs + Keycloak convergence |
 | Services | `services.<backend\|frontend\|documentRepository\|clamav\|redisCache>` | Stateless-tier per-service config |
 | OPEA | `opea.enabled`, `opea.gpu`, `opea.<orchestrator>`, `opea.models.<llm\|reranker>.modelId`, `opea.models.cache` | AI/ML tier |
-| Agent | `agent.enabled`, `agent.server.<image\|replicas\|securityContext\|resources\|env>` | The agentic tier - the governed document-QA agent (the agent-service). Dark by default; ONE switch (`agent.enabled`) decides both the workload and the backend's routing row |
+| Agent | `agent.enabled`, `agent.laneSlots`, `agent.server.<image\|replicas\|securityContext\|resources\|env>` | The agentic tier - the governed document-QA agent (the agent-service). Dark by default; ONE switch (`agent.enabled`) decides both the workload and the backend's routing row. `laneSlots` sizes the admission lane (default 1) |
 | Dependency graph | `dependencyGraph.services`, `dependencyGraph.data` | Read by the dep-check hook |
 
 Top-level `namespace` must equal the release namespace (`-n`) — the chart

@@ -257,9 +257,11 @@
     (dict "name" "AGENT_AUTHORIZED_REPOS" "value" "")
     (dict "name" "AGENT_PROBE_BEARER" "value" "")
 -}}
-{{- /* The tuning constants — Compose's own defaults, carried as literals:
-  they are constants of the deployment shape, not facts about this
-  cluster. Three of them deserve their own note.
+{{- /* The tuning constants — Compose's own defaults, carried as literals
+  (except the admission lane's slot count, which is the value
+  agent.laneSlots, default 1): they are constants of the deployment
+  shape, not facts about this cluster. Three of them deserve their own
+  note.
 
   The memory store (ADR agentic-011): DARK until the deployment declares
   AGENT_MEMORY_ENABLED=1 (the presence signal is the declared intent —
@@ -272,11 +274,13 @@
   The admission lane — the flock slot pool that bounds how many runs may
   be in flight at once, shared by every request mode (one replica = the
   pool is the global bound; a saturated lane answers 429 with
-  Retry-After). The slot count and the lock base path are RENDERED, not
-  left to the code's own default: the pool is a deployment fact (a chart
-  that rendered a second replica against a one-slot pool would double the
-  concurrency the pool exists to bound), and the operator's own row still
-  wins over these (the rows are deduped, last one wins).
+  Retry-After). The lock base path is a literal; the slot count is the
+  value agent.laneSlots (default 1 — Compose's own AGENT_LANE_SLOTS:-1).
+  Both are RENDERED, not left to the code's own default: the pool is a
+  deployment fact (a chart that rendered a second replica against a
+  one-slot pool would double the concurrency the pool exists to bound),
+  and the operator's own row still wins over these (the rows are deduped,
+  last one wins).
 
   The translation host/port pair — the LEGACY compose-shaped fallback.
   The chart's translation model is the OPEA tier's own in-cluster Service
@@ -317,7 +321,7 @@
     (dict "name" "AGENT_MEMORY_BLOCK_MAX_BYTES" "value" "4096")
     (dict "name" "AGENT_MEMORY_ITEM_MAX_BYTES" "value" "1024")
     (dict "name" "AGENT_MEMORY_TIMEOUT_MS" "value" "2000")
-    (dict "name" "AGENT_LANE_SLOTS" "value" "1")
+    (dict "name" "AGENT_LANE_SLOTS" "value" ($agent.laneSlots | default 1 | toString))
     (dict "name" "AGENT_LANE_LOCK_PATH" "value" "/tmp/agent-service-lane.lock")
     (dict "name" "TRANSLATION_SERVICE_HOST_IP" "value" "vllm-translation")
     (dict "name" "TRANSLATION_SERVICE_PORT" "value" "9031")

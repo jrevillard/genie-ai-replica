@@ -53,7 +53,7 @@ numeric default exists anywhere in the enforcement path.
 | `AGENT_TOOL_MAX_RESULTS` | per-operation result count (the port's `OperationBudget.max_results`) |
 | `AGENT_TOOL_MAX_RESULT_BYTES` | per-operation result size, truncate-and-flag (the port's `OperationBudget.max_result_bytes`) |
 | `AGENT_RUN_SYSTEM_PROMPT` | optional two-tier prompt override; empty = the governed default |
-| `AGENT_LANE_SLOTS`, `AGENT_LANE_LOCK_PATH` | the admission lane: the slot count, and the base path the slot files live under (declared by the deployment — compose, the `env` template, ansible; shared by every request mode) |
+| `AGENT_LANE_SLOTS`, `AGENT_LANE_LOCK_PATH` | the admission lane: the slot count, and the base path the slot files live under (declared by the deployment — compose, the `env` template, ansible; on Kubernetes the chart value `agent.laneSlots`; shared by every request mode) |
 
 Everything counts on the enforcing side: retries, tool calls and
 auxiliary model calls all claim the same monitor, and a refused dispatch

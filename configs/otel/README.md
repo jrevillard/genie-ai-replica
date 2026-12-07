@@ -237,8 +237,8 @@ The `metrics.js` module provides a `getMeter()` wrapper that returns a meter fro
 - **`http_request_duration_seconds`** (histogram): Request duration, same attributes
 
 ```js
-const { getMeter } = require('./metrics');
-const metricsMiddleware = require('./middleware/metrics-middleware');
+const { getMeter } = require('./src/host/metrics');
+const metricsMiddleware = require('./src/host/http/middleware/metrics-middleware');
 app.use(metricsMiddlewareFactory());
 ```
 

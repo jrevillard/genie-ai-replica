@@ -744,6 +744,12 @@ class QueryService {
     if (queryData.plan !== undefined) {
       basicQueryDoc.plan = queryData.plan;
     }
+    // The resume link (ADR-017 D16): the resumed segment is its own turn and
+    // its own doc, so the doc names the paused turn it continues. Additive —
+    // an ordinary question writes no key.
+    if (queryData.resumedFrom !== undefined) {
+      basicQueryDoc.resumed_from = queryData.resumedFrom;
+    }
 
     const query = await this.queries.save(basicQueryDoc);
     const queryId = query._key;
@@ -1645,6 +1651,10 @@ class QueryService {
       // key is not written, the doc stays the simple-run shape.
       if (queryData.plan !== undefined) {
         basicQueryDoc.plan = queryData.plan;
+      }
+      // The resume link, exactly like initStreamQuery (ADR-017 D16).
+      if (queryData.resumedFrom !== undefined) {
+        basicQueryDoc.resumed_from = queryData.resumedFrom;
       }
 
       logger.debug('QueryService.saving_query_document', { basicQueryDoc });

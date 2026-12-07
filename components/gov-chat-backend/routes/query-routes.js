@@ -871,7 +871,11 @@ module.exports = (queryService) => {
         messages: resumeMessages,
         userQuestion: pauseContext.question,
         context: {},
-        ...(pauseContext.plan !== undefined ? { plan: pauseContext.plan } : {})
+        ...(pauseContext.plan !== undefined ? { plan: pauseContext.plan } : {}),
+        // The resume link (ADR-017 D16): the fresh doc names the paused
+        // turn it continues, so analytics stop counting two unlinked
+        // documents for one answer.
+        resumedFrom: queryId
       };
       const { queryId: resumedQueryId, authHeaders } = await queryService.initStreamQuery(
         resumeQueryData,

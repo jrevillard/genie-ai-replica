@@ -2992,6 +2992,8 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
       plan: 'errand',
       messages: [{ role: 'user', content: 'Book me a slot Tuesday' }]
     });
+    // ADR-017 D16: the fresh doc links back to the paused turn it resumes.
+    expect(resumeData.resumedFrom).toBe('q1');
 
     // The upstream run call carries the resume body VERBATIM: the stored
     // continuation exactly as persisted (never parsed or re-serialized) and

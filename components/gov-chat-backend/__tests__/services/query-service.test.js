@@ -930,6 +930,32 @@ describe('QueryService', () => {
       expect('plan' in savedDoc).toBe(false);
     });
 
+    it('persists resumed_from linking a resumed segment to its origin query', async () => {
+      // ADR-017 D16: the resumed turn is a NEW queries doc (a new answer is
+      // a new turn), and without the link analytics count the paused doc and
+      // the resumed one as two independent queries. The origin's key rides
+      // the fresh doc additively.
+      const data = createMockQueryData({ resumedFrom: 'q-origin' });
+      mockQueriesCollection.save.mockResolvedValueOnce({ _key: 'stream-2' });
+
+      await queryService.initStreamQuery(data, {});
+
+      const savedDoc = mockQueriesCollection.save.mock.calls[0][0];
+      expect(savedDoc.resumed_from).toBe('q-origin');
+    });
+
+    it('saves no resumed_from key on an ordinary question', async () => {
+      // Additive means additive: a turn that resumes nothing carries no
+      // link, so an ordinary doc keeps exactly its old shape.
+      const data = createMockQueryData();
+      mockQueriesCollection.save.mockResolvedValueOnce({ _key: 'stream-1' });
+
+      await queryService.initStreamQuery(data, {});
+
+      const savedDoc = mockQueriesCollection.save.mock.calls[0][0];
+      expect('resumed_from' in savedDoc).toBe(false);
+    });
+
     it('should throw when messages and text are both missing', async () => {
       const data = { userId: 'u1', sessionId: 's1' };
       await expect(queryService.initStreamQuery(data, {})).rejects.toThrow('Missing required query data');

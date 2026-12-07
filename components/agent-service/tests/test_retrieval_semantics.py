@@ -44,11 +44,12 @@ def recorded_knobs():
     return fixtures()["measured"]["deployed_env"]["retriever"]
 
 
-def make_adapter(rows_per_query=None, views=(), config_env=None):
+def make_adapter(rows_per_query=None, views=(), config_env=None, graph_name=None):
     """An adapter over a fake python-arango database handle.
 
     ``rows_per_query`` maps a marker (a distinctive substring of the AQL) to
     the rows that query returns. Every executed query is captured.
+    ``graph_name`` selects the leg's graph (default: the env's legacy graph).
     """
     executed: list[tuple[str, dict]] = []
     row_map = rows_per_query or {}
@@ -88,7 +89,7 @@ def make_adapter(rows_per_query=None, views=(), config_env=None):
     env = config_env if config_env is not None else {}
     arango_config = ArangoConfig.load({**recorded_knobs_env(), **env})
     hybrid = HybridConfig.load({**recorded_knobs_env(), **env})
-    adapter = ArangoRetrievalAdapter(db, arango_config, hybrid)
+    adapter = ArangoRetrievalAdapter(db, arango_config, hybrid, graph_name=graph_name)
     adapter.executed = executed
     adapter.created = created
     adapter.iterated_on = iterated_on
@@ -584,6 +585,95 @@ def test_cap1_join_is_the_recorded_graph_scoped_concept_join():
     assert "LET meta = FIRST(" in identity_aql
     _, bind_vars = next((a, b) for a, b in adapter.executed if "okf_concepts_meta" in a)
     assert bind_vars["graph_name"] == "GRAPH"
+
+
+# ---------------------------------------------------------------------
+# The interim per-repo content fence (ADR-017 D10)
+# ---------------------------------------------------------------------
+#
+# Until slice 11 moves corpus reads behind the retriever, the agent's chunk
+# query itself honours the rule the metadata card path enforces through
+# okf-server: a restricted or unpublished repository contributes nothing.
+# The fence is a query-side predicate on both legs (dense and BM25) of an
+# OKF leg; the legacy graph is not a repository and is never fenced.
+# These tests pin the predicate's PRESENCE and its SHAPE on each leg, and
+# its absence on the legacy leg and on a deployment without the OKF pillar.
+# It is deleted by slice 11, not kept.
+
+OKF_FENCE_MARKER = "okf_repositories"
+
+
+def _fence_clause(adapter, marker):
+    """The AQL of the one executed query containing ``marker``."""
+    matches = [aql for aql, _ in adapter.executed if marker in aql]
+    assert len(matches) == 1, f"expected one {marker} query, got {len(matches)}"
+    return matches[0]
+
+
+def test_dense_leg_carries_the_owner_fence_on_an_okf_graph():
+    adapter = make_adapter({"COSINE_SIMILARITY": []}, config_env={"OKF_ENABLED": "1"}, graph_name="OKF_gov_v1")
+    run(adapter.dense_search([0.1], [], "OR"))
+    aql = _fence_clause(adapter, "COSINE_SIMILARITY")
+    # The predicate: the chunk's repository (the meta row naming this graph
+    # and this concept) has a live, published repository doc, and that doc
+    # is not restricted. All three gates in ONE subquery.
+    assert "FOR fence IN okf_repositories" in aql
+    assert 'fence.lifecycle_state == "publish"' in aql or "fence.lifecycle_state == 'publish'" in aql
+    assert "fence.ingested_at != null" in aql
+    assert "fence.deleted_at == null" in aql
+    assert "fence.acl.restricted != true" in aql
+    assert "m.graph_name == @fence_graph" in aql
+    assert "m.concept_id == doc.file_id" in aql
+    assert "fence.repo_id == m.repo_id" in aql
+    # It runs BEFORE the LIMIT: a fenced row must not consume a top-k slot.
+    assert aql.index("okf_repositories") < aql.index("LIMIT")
+
+
+def test_dense_leg_fence_is_bound_to_its_own_graph():
+    adapter = make_adapter({"COSINE_SIMILARITY": []}, config_env={"OKF_ENABLED": "1"}, graph_name="OKF_gov_v1")
+    run(adapter.dense_search([0.1], [], "OR"))
+    _, bind_vars = next((a, b) for a, b in adapter.executed if "COSINE_SIMILARITY" in a)
+    assert bind_vars["fence_graph"] == "OKF_gov_v1"
+
+
+def test_bm25_leg_carries_the_same_owner_fence():
+    adapter = make_adapter(
+        {"BM25_VIEW": []},
+        views=("OKF_gov_v1_BM25_VIEW",),
+        config_env={"OKF_ENABLED": "1"},
+        graph_name="OKF_gov_v1",
+    )
+    run(adapter.bm25_search("q", "OKF_gov_v1", [], "OR"))
+    aql = _fence_clause(adapter, "BM25(")
+    assert "FOR fence IN okf_repositories" in aql
+    assert "m.graph_name == @fence_graph" in aql
+    assert aql.index("okf_repositories") < aql.index("LIMIT")
+
+
+def test_legacy_graph_leg_is_never_fenced():
+    """The legacy free-form corpus is not a repository: no repository doc
+    names its graph, so a fence there would empty it. The fence applies to
+    the OKF legs only (the pillar runs here, so the absence is the GRAPH
+    rule, not the flag)."""
+    adapter = make_adapter(
+        {"COSINE_SIMILARITY": [], "BM25_VIEW": []},
+        views=("GRAPH_BM25_VIEW",),
+        config_env={"OKF_ENABLED": "1"},
+    )
+    run(adapter.dense_search([0.1], [], "OR"))
+    run(adapter.bm25_search("q", "GRAPH", [], "OR"))
+    for aql, _ in adapter.executed:
+        assert "okf_repositories" not in aql
+
+
+def test_no_fence_on_a_deployment_without_the_okf_pillar():
+    """The fence reads the OKF control plane's collection: on a deployment
+    that does not run the pillar it would fail every query. The deployment's
+    own OKF_ENABLED gates it, exactly as it gates the CAP-1 join."""
+    adapter = make_adapter({"COSINE_SIMILARITY": []}, graph_name="OKF_gov_v1")
+    run(adapter.dense_search([0.1], [], "OR"))
+    aql = _fence_clause(adapter, "COSINE_SIMILARITY")
+    assert "okf_repositories" not in aql
 
 
 # ---------------------------------------------------------------------

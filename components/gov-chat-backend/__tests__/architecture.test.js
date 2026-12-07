@@ -31,11 +31,14 @@ const LEGACY_ALLOWLIST = [
 
 const SKIP = new Set(['node_modules', 'coverage', 'coverage-json', 'logs', 'reports']);
 
-function walk(dir, seen = new Set()) {
+// ancestors: the realpath chain of the directories being descended, so a
+// symlink loop (revisiting an ancestor) stops while a diamond (two links to
+// the same directory) still walks the second branch.
+function walk(dir, ancestors = new Set()) {
   if (!fs.existsSync(dir)) return [];
   const real = fs.realpathSync(dir);
-  if (seen.has(real)) return []; // a symlink loop revisits an ancestor
-  seen.add(real);
+  if (ancestors.has(real)) return [];
+  const chain = new Set(ancestors).add(real);
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
     const full = path.join(dir, e.name);
     let st;
@@ -44,7 +47,7 @@ function walk(dir, seen = new Set()) {
     } catch {
       return [];
     }
-    if (st.isDirectory()) return SKIP.has(e.name) ? [] : walk(full, seen);
+    if (st.isDirectory()) return SKIP.has(e.name) ? [] : walk(full, chain);
     return st.isFile() && e.name.endsWith('.js') ? [full] : [];
   });
 }
@@ -137,11 +140,12 @@ function makeGate(root) {
   // C3: an adapter imports only ports/ and its own tool directory.
   function c3() {
     const v = [];
-    for (const file of walk(path.join(src, 'adapters'))) {
-      const parts = relSrc(file).split('/');
+    const adapters = path.join(src, 'adapters');
+    for (const file of walk(adapters)) {
+      const parts = path.relative(adapters, file).split(path.sep);
       // A file directly under adapters/ has no tool directory of its own:
       // only ports/ is legal for it.
-      const tool = parts.length > 1 ? parts[0] : null;
+      const tool = parts.length > 1 ? `adapters/${parts[0]}` : null;
       for (const { target } of scan(file).imports) {
         if (target === null) continue; // its tool libraries are the adapter's job
         const r = relSrc(target);

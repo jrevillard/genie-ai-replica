@@ -20,6 +20,9 @@
 
 const migration = require('../../scripts/run-store/000-provision-agent-store.js');
 
+const fs = require('fs');
+const path = require('path');
+
 const MANIFEST = require('../../scripts/run-store/manifest.json');
 
 class FakeCollection {
@@ -139,13 +142,19 @@ class FakeSystemDb extends FakeDatabase {
 const ENV = { ARANGO_DB: 'genie-ai', AGENT_ARANGO_PASSWORD: 's3cret' };
 
 function withEnv(env, fn) {
+  // Every key of the union is isolated: a key the caller OMITS must be
+  // ABSENT for the run (a developer shell exporting AGENT_ARANGO_PASSWORD
+  // would otherwise leak into the missing-password case), and a key it
+  // sets is restored afterwards.
+  const keys = new Set([...Object.keys(env), 'AGENT_ARANGO_PASSWORD', 'ARANGO_DB']);
   const saved = {};
-  for (const key of Object.keys(env)) {
+  for (const key of keys) {
     saved[key] = process.env[key];
-    process.env[key] = env[key];
+    if (key in env) process.env[key] = env[key];
+    else delete process.env[key];
   }
   return Promise.resolve(fn()).finally(() => {
-    for (const key of Object.keys(env)) {
+    for (const key of keys) {
       if (saved[key] === undefined) delete process.env[key];
       else process.env[key] = saved[key];
     }
@@ -183,18 +192,16 @@ describe('run-store migration (ADR-017 D2)', () => {
     expect(db.calls).toContain('clear:_system:*');
     expect(db.calls).toContain('clear:some-old-db:*');
     expect(db.calls).toContain('clear:some-old-db:legacy');
+    const grantsAfterFirst = JSON.parse(JSON.stringify(db.grants));
 
-    const second = new FakeSystemDb();
-    await withEnv(ENV, () => migration.up(second));
-    const afterFirst = [...db.calls];
-    const writesFirstRun = afterFirst.filter((call) => call.startsWith('grant:') || call.startsWith('clear:'));
-    const writesSecondRun = second.calls.filter((call) => call.startsWith('grant:') || call.startsWith('clear:'));
-    // The second run re-grants the same set (idempotent: same writes, no
-    // new clears once the sweep ran).
-    expect(writesSecondRun.filter((call) => call.startsWith('clear:'))).toEqual([]);
-    expect(writesSecondRun.filter((call) => call.startsWith('grant:'))).toEqual(
-      writesFirstRun.filter((call) => call.startsWith('grant:'))
-    );
+    // Idempotency is proven on the STATE the first run left behind (not a
+    // fresh fake): a sweep that cleared and re-created the wanted grants
+    // every run, or lost one on the second pass, is visible here.
+    const callsBefore = db.calls.length;
+    await withEnv(ENV, () => migration.up(db));
+    const secondRun = db.calls.slice(callsBefore);
+    expect(secondRun.filter((call) => call.startsWith('clear:'))).toEqual([]);
+    expect(db.grants).toEqual(grantsAfterFirst);
   });
 
   test('refreshes an existing user and never creates it twice', async () => {
@@ -231,5 +238,19 @@ describe('run-store migration (ADR-017 D2)', () => {
     const newCalls = db.calls.slice(callsBefore);
     expect(newCalls.filter((call) => call.startsWith('createCollection:'))).toEqual([]);
     expect(newCalls.filter((call) => call.startsWith('ensureIndex:'))).toEqual([]);
+  });
+
+  test('the module is a CLI entrypoint, not only a library', () => {
+    // Both deployment surfaces invoke the FILE with `node` (the compose
+    // one-shot's entrypoint, the chart Job's command): a module that only
+    // exports up() exits 0 doing nothing, the store is never created, and
+    // the hook looks green. The guard is `require.main === module`, so the
+    // suite's require() stays inert while the executed file provisions.
+    const source = fs.readFileSync(
+      path.join(__dirname, '../../scripts/run-store/000-provision-agent-store.js'),
+      'utf8'
+    );
+    expect(source).toMatch(/require\.main === module/);
+    expect(source).toMatch(/module\.exports\.up\(/);
   });
 });

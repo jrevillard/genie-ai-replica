@@ -176,6 +176,26 @@ def test_an_unreachable_store_is_refused_by_name_never_the_driver_error():
     assert isinstance(raised.value.__cause__, RuntimeError)
 
 
+def test_an_unreachable_store_mid_read_is_refused_too():
+    # The connection can die BETWEEN the collection probe and the index
+    # read: the second read converts the same way - a driver exception
+    # escaping here reaches the run surface as an unmapped 500 instead of
+    # the named 503.
+
+    class DyingCollection:
+        def indexes(self):
+            raise ConnectionError("connection lost")
+
+    class DyingDb(FakeDb):
+        def collection(self, name):
+            return DyingCollection()
+
+    store = ArangoMemoryStore(DyingDb(), ttl_s=604800, max_per_scope=100, now=lambda: 1000.0)
+    with pytest.raises(ValueError, match="not usable.*migrate tier") as raised:
+        store.require_provisioned()
+    assert isinstance(raised.value.__cause__, ConnectionError)
+
+
 def test_the_query_path_never_touches_the_schema():
     # The demand is the ASSEMBLY's (once, at build); the per-call path is
     # pure AQL - a recall or a write that probed the schema would pay a

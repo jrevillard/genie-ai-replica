@@ -87,7 +87,18 @@ class ArangoMemoryStore:
                 "the deployment's migrate tier provisions it (ADR-017 D2) - "
                 "run the migrations for this deployment before starting the agent"
             )
-        indexes = self._db.collection(self._collection).indexes()
+        try:
+            indexes = self._db.collection(self._collection).indexes()
+        except Exception as failure:  # noqa: BLE001 - same rule as the read above
+            # A connection loss or an auth refusal between the two reads is
+            # the same "store not usable" the collection read converts; a
+            # driver exception escaping here would reach the run surface as
+            # an unmapped 500 instead of the named 503.
+            raise ValueError(
+                f"the agent run store is not usable ({type(failure).__name__}: {failure}): "
+                "the deployment's migrate tier provisions the store (ADR-017 D2) - "
+                "run the migrations for this deployment before starting the agent"
+            ) from failure
         missing = [
             name
             for name, wanted in (

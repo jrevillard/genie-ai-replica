@@ -58,6 +58,8 @@ derived defaults. */ -}}
 {{- $backend := $services.backend | default dict -}}
 {{- $translation := $backend.translation | default dict -}}
 {{- $redisCache := $services.redisCache | default dict -}}
+{{- $agentTier := .Values.agent | default dict -}}
+{{- $agentStore := $agentTier.store | default dict -}}
 {{- $ingress := .Values.ingress | default dict -}}
 {{- $ingressTls := $ingress.tls | default dict -}}
 {{- /* The OPEA tier's vllm-api-key consumers, each under its OWN
@@ -90,7 +92,8 @@ derived defaults. */ -}}
 {{- end -}}
 {{- $dataprepOn := eq (include "genieai-umbrella.opeaGate" (dict "name" "dataprep" "Values" .Values)) "true" -}}
 {{- $vllmApiKeyRequired := or $gpuSecretOn (and $backend.enabled $translation.endpoint) -}}
-{{- if or $arangodb.enabled $keycloak.enabled $postgres.enabled $redisCache.enabled $vllmApiKeyRequired (and $ingress.enabled $ingressTls.enabled $ingressTls.secretName) }}
+{{- $agentSecretRequired := eq true $agentTier.enabled }}
+{{- if or $arangodb.enabled $keycloak.enabled $postgres.enabled $redisCache.enabled $vllmApiKeyRequired $agentSecretRequired (and $ingress.enabled $ingressTls.enabled $ingressTls.secretName) }}
 ---
 apiVersion: v1
 kind: Pod
@@ -190,6 +193,15 @@ metadata:
           # consumes the Secret, and asserting it would be a false
           # positive.
           required_secrets="$required_secrets vllm-api-key"
+          {{- end }}
+          {{- if $agentSecretRequired }}
+          # The agent's own ArangoDB credential (ADR-017 D2): the
+          # agent-service mounts it through a NON-optional secretKeyRef,
+          # and the run-store hook Job reads the same Secret - a missing
+          # one is a CreateContainerConfigError on the agent pod (and a
+          # failing hook) that 'helm install --wait' reports as a generic
+          # timeout far from the cause.
+          required_secrets="$required_secrets {{ include "genieai-umbrella.validatedSecretName" (dict "name" ($agentStore.secretName | default "agent-arango-secret") "key" "agent.store.secretName") }}"
           {{- end }}
           {{- if $dataprepOn }}
           # The KC_DATAPREP row on dataprep mounts the

@@ -339,7 +339,7 @@
   the pause continuation's HMAC key (an operator-owned Secret - the pause
   path stays DARK while it is unset, which is the fail-closed default
   Compose ships too). */ -}}
-{{- $secretEnv := list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "ARANGO_PASSWORD" "secret" ($agent.store.secretName | default "agent-arango-secret" | toString) "key" "AGENT_ARANGO_PASSWORD" "optional" true) | fromJson) -}}
+{{- $secretEnv := list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "ARANGO_PASSWORD" "secret" ($agent.store.secretName | default "agent-arango-secret" | toString) "key" "AGENT_ARANGO_PASSWORD") | fromJson) -}}
 {{- $secretEnv = concat $secretEnv (include "genieai-umbrella.gpuApiKeyEnv" (dict "keys" (list "VLLM_API_KEY" "OPENAI_API_KEY")) | fromJsonArray) -}}
 {{- $secretEnv = concat $secretEnv (list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "AGENT_PAUSE_SECRET" "secret" "agent-pause-secret" "key" "AGENT_PAUSE_SECRET" "optional" true) | fromJson)) -}}
 {{- /* The operator's rows come LAST and envRowsDedupe keeps ONE row per

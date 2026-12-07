@@ -37,7 +37,11 @@ metadata:
     {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "backend") | nindent 4 }}
   annotations:
     "helm.sh/hook": post-install,post-upgrade,post-rollback
-    "helm.sh/hook-weight": "4"
+    {{- /* AFTER db-migrations (weight 5): the interim corpus read grant
+    targets the corpus database, which that Job creates when a
+    deployment names a dedicated one - a grant on a database that does
+    not exist yet is a 404 and fails the whole install. */}}
+    "helm.sh/hook-weight": "6"
     "helm.sh/hook-delete-policy": hook-succeeded,before-hook-creation
 spec:
   backoffLimit: 3

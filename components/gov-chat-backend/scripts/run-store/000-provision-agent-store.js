@@ -33,6 +33,14 @@
  * wildcard, the current database's level and the _system database's level
  * (User::collectionAuthLevel) - a single _system grant would hand the user
  * the whole server.
+ *
+ * Known and accepted for this slice: on a deployment whose corpus database
+ * IS _system (the chart's data.arangodb.database default), the interim
+ * corpus read above lands on _system and therefore reaches every
+ * database - the same corpus-wide interim read the ADR names, at its
+ * widest. Slice 11 (#2411) revokes it and tightens D19's check; until
+ * then the credential is still far narrower than root (no writes outside
+ * the agent's collections, no schema rights anywhere).
  */
 
 const fs = require('fs');
@@ -175,3 +183,34 @@ module.exports = {
     }
   }
 };
+
+// The CLI entrypoint: the compose one-shot and the chart hook Job run THIS
+// file with `node`, so the module must provision when executed and stay
+// inert when required by the suite. Same connection shape as
+// run-migrations.js (the migrations credential, _system database).
+if (require.main === module) {
+  require('dotenv').config({ path: path.join(__dirname, '../../../.env') });
+  const { Database } = require('arangojs');
+
+  async function main() {
+    const dbUrl = process.env.ARANGO_URL || 'http://127.0.0.1:8529';
+    const user = process.env.ARANGO_USER || 'root';
+    const password = process.env.ARANGO_PASSWORD;
+    if (!password) {
+      console.error('[run-store] ERROR: ARANGO_PASSWORD is required');
+      process.exit(1);
+    }
+    const systemDb = new Database({ url: dbUrl, auth: { username: user, password } });
+    await systemDb.get();
+    console.log(`[run-store] Connected to ArangoDB at ${dbUrl}`);
+    await module.exports.up(systemDb);
+    console.log('[run-store] Done');
+  }
+
+  main()
+    .then(() => process.exit(0))
+    .catch((err) => {
+      console.error('[run-store] Fatal error:', err.message);
+      process.exit(1);
+    });
+}

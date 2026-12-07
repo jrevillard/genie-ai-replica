@@ -247,6 +247,19 @@ def test_a_trailing_event_without_its_blank_line_still_dispatches(monkeypatch):
     assert payloads == ['{"choices": [{"delta": {"content": "end"}}]}', "[DONE]"]
 
 
+def test_an_empty_data_line_contributes_an_empty_line_to_the_event(monkeypatch):
+    """Per the SSE framing rules an event's data is its data lines joined
+    with ``\\n`` — an EMPTY data line counts as an empty line. The
+    transport keeps the spec's join exact; the consumer skips an empty
+    payload exactly as it skips any unparseable one."""
+    _client_streaming(monkeypatch, ["data: a", "data:", "data: b", ""])
+    transport = HttpxTransport(verify=True)
+
+    payloads = asyncio.run(_collect_stream(transport))
+
+    assert payloads == ["a\n\nb"]
+
+
 def test_comment_and_field_lines_do_not_dispatch_an_event(monkeypatch):
     """SSE comment (``:``) and field (``event:``/``id:``) lines carry no
     data: they must neither yield nor terminate the buffered event — only

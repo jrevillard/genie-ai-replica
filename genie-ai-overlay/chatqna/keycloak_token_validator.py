@@ -141,7 +141,17 @@ async def _fetch_jwks(force: bool = False):
             async with httpx.AsyncClient(timeout=10.0) as client:
                 response = await client.get(jwks_uri)
                 response.raise_for_status()
-                _jwks_keys = response.json().get("keys", [])
+                keys = response.json().get("keys", [])
+                if not keys:
+                    # An empty answer is NOT a refresh: it must not replace
+                    # the cached set. An empty cache never satisfies the
+                    # freshness fast path (it is falsy), so caching it would
+                    # turn every request into a Keycloak GET — the fetch
+                    # storm the forced-refetch cooldown exists to prevent.
+                    # The cached set keeps serving; a kid miss still stands.
+                    logger.warning(f"JWKS refresh from {jwks_uri} carried no key; keeping the cached set")
+                    return _jwks_keys
+                _jwks_keys = keys
                 _jwks_fetched_at = now
                 logger.info(f"JWKS refreshed from {jwks_uri} ({len(_jwks_keys)} keys)")
                 return _jwks_keys

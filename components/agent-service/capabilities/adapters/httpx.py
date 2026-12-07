@@ -92,9 +92,10 @@ class HttpxTransport:
         field lines (``event:``, ``id:``, ``retry:``) are ignored, and an
         event still buffered at end-of-stream dispatches there (a proxy
         that trims the tail must not drop the last chunk or the
-        ``[DONE]`` sentinel). The JSON chunk bodies and the terminal
-        ``[DONE]`` sentinel arrive verbatim. The status is checked BEFORE
-        the first event (a ``>= 400`` answer raises
+        ``[DONE]`` sentinel). A single-line event's body arrives verbatim;
+        a multi-line event's payload is the RECONSTRUCTION its ``data:``
+        lines join to, not the endpoint's bytes. The status is checked
+        BEFORE the first event (a ``>= 400`` answer raises
         :class:`TransportStreamStatusError` with the read body — no event
         ever yields past a failed status), and a timeout raises
         :class:`TransportTimeoutError` like the JSON verbs.
@@ -115,17 +116,18 @@ class HttpxTransport:
                 buffered: list[str] = []
                 async for line in response.aiter_lines():
                     if line.startswith("data:"):
-                        data = line[len("data:") :].strip()
-                        if data:
-                            buffered.append(data)
-                    elif line == "":
+                        # The field's value, whitespace stripped. An EMPTY
+                        # value counts (the framing rules append it as an
+                        # empty line) — the consumer skips an empty payload
+                        # exactly as it skips any unparseable one.
+                        buffered.append(line[len("data:") :].strip())
+                    elif line == "" and buffered:
                         # An EMPTY line ends the event: dispatch what its
                         # data lines joined hold. (A whitespace-only line
                         # is a field line per the framing rules — ignored,
                         # not a dispatch.)
-                        if buffered:
-                            yield "\n".join(buffered)
-                            buffered.clear()
+                        yield "\n".join(buffered)
+                        buffered.clear()
                 if buffered:
                     yield "\n".join(buffered)
         except httpx.TimeoutException as failure:

@@ -516,6 +516,31 @@ async def test_forced_refetch_failure_fails_closed():
 
 
 @pytest.mark.asyncio
+async def test_an_empty_jwks_answer_keeps_the_cached_set():
+    """An empty key set is NOT a refresh: it must not replace the cached
+    set. An empty cache never satisfies the freshness fast path (it is
+    falsy), so caching it would turn every request into a Keycloak GET —
+    the fetch storm the forced-refetch cooldown exists to prevent."""
+    from chatqna import keycloak_token_validator as v
+
+    keys = [{"kid": "abc", "kty": "RSA"}]
+    _seed_fresh_cache(v, keys)
+
+    async def empty_get(self, url):
+        return _FakeJwksResp([])
+
+    with (
+        patch(
+            "chatqna.keycloak_token_validator.jwt.get_unverified_header",
+            return_value={"kid": "rotated", "alg": "RS256"},
+        ),
+        patch("httpx.AsyncClient.get", new=empty_get),
+    ):
+        assert await v.validate_token("any-token") is None
+    assert v._jwks_keys == keys, "the cached set survived the empty refresh"
+
+
+@pytest.mark.asyncio
 async def test_a_just_refreshed_set_skips_the_forced_refetch():
     """A set the normal path fetched moments ago cannot be stale-by-rotation:
     the kid miss refuses the token WITHOUT a second back-to-back GET — the

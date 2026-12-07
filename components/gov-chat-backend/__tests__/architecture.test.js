@@ -267,7 +267,7 @@ describe('architecture: import boundaries', () => {
   test('each rule detects a planted violation', () => {
     const dir = fixture({
       'src/domain/a.js': "require('../adapters/arangodb/x');\nrequire('express');\nrequire('node:fs');\n",
-      'src/adapters/arangodb/x.js': "require('../../vllm/y');\n",
+      'src/adapters/arangodb/x.js': "require('../../vllm/y');\nrequire('../../config');\n",
       'src/adapters/vllm/y.js': '',
       'src/ports/p.js': "require('../host/h');\nrequire('arangojs');\n",
       'src/host/h.js': "require('../../services/query-service');\nrequire('../../index');\nrequire('../ports/p');\n"
@@ -278,6 +278,9 @@ describe('architecture: import boundaries', () => {
       expect(g.r1().length).toBeGreaterThan(0);
       expect(g.c2().length).toBeGreaterThan(0);
       expect(g.c3().length).toBeGreaterThan(0);
+      // A legacy target is classified legacy even when it is a root *.js file
+      // required extensionlessly (config.js -> '../../config').
+      expect(g.adapterLegacyEdges().has('src/adapters/arangodb/x.js -> config')).toBe(true);
       // services/ is allowlisted, index (extensionless for index.js) must be too.
       expect(g.c4().length).toBe(2);
     } finally {

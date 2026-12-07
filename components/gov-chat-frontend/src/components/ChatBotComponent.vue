@@ -790,6 +790,7 @@ import {
   SIDEBAR_DEFAULTS,
   SIDEBAR_MIN_WIDTHS,
   closedForViewport,
+  resizeForcesClose,
   SIDEBAR_INFLOW_MIN_WIDTH,
   KEY_WIDTH_LEFT,
   computeMaxFor,
@@ -1404,6 +1405,16 @@ export default {
     // default, never persisted): the stored wide-viewport preference
     // must not mount the off-canvas sheet over the chat.
     this.rightSidebarCollapsed = closedForViewport(!readStoredOpen('right', true), window.innerWidth);
+    // The crossing tracker (#2379) is a PLAIN instance property, not a
+    // data() field: Vue 3 makes every data() field reactive, nothing
+    // renders from this one, and one future template read would turn
+    // every width write during a drag into a render dependency. This
+    // assignment is the seed — the only reader is handleResize, which
+    // is reachable only through the listener attached right below, so
+    // no earlier value is ever observed. The seed here also means a
+    // resize that landed between data() and mount cannot leave a stale
+    // value behind and fake a wide-to-narrow crossing.
+    this.lastViewportWidth = window.innerWidth;
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('storage', this.handleStorage);
     // Bound, because the eventBus invokes handlers as bare functions —
@@ -1644,6 +1655,9 @@ export default {
       if (this.resizeRaf) return;
       this.resizeRaf = requestAnimationFrame(() => {
         this.resizeRaf = 0;
+        const width = window.innerWidth;
+        const forcesClose = resizeForcesClose(this.lastViewportWidth, width);
+        this.lastViewportWidth = width;
         this.refreshLeftWidth(this.leftWidthSnapshot);
         // `refreshLeftWidth` already rebinds, but the viewport itself
         // also moved — and that is the viewport half of "the clamp
@@ -1651,13 +1665,23 @@ export default {
         // deliberately NOT rewritten: a width the user chose at a wide
         // viewport comes back when they widen the window again.
         //
-        // The right drawer closes below the in-flow breakpoint on the
-        // same coalesced pass, exactly as the mount-time default does:
-        // a panel opened at a wide viewport must not ride the resize
-        // down as a fixed sheet docked over the chat. View default,
-        // never persisted — the same rule the left panel's resize
-        // close follows.
-        this.rightSidebarCollapsed = closedForViewport(this.rightSidebarCollapsed, window.innerWidth);
+        // The right drawer closes only on the WIDE→NARROW crossing
+        // (#2379), the same gate the mount-time default settles the
+        // first view with: a panel opened at a wide viewport must not
+        // ride the resize down as a fixed sheet docked over the chat,
+        // but a resize at an UNCHANGED narrow width — a soft keyboard,
+        // an orientation change, a zoom step — must not close a drawer
+        // the user deliberately opened, because nothing widened and
+        // nothing will bring it back. View default, never persisted —
+        // the same rule the left panel's resize close follows.
+        if (forcesClose) {
+          // At a crossing the width is already narrow, so
+          // closedForViewport answers `true` whatever the stored state
+          // says — the arguments are carried for contract symmetry with
+          // the left panel's openForViewport pass, not to re-derive
+          // anything from the stored preference.
+          this.rightSidebarCollapsed = closedForViewport(this.rightSidebarCollapsed, width);
+        }
       });
     },
     handleStorage(e) {

@@ -3106,6 +3106,45 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
     expect(queryService.revertAgentPauseDecision).toHaveBeenCalledWith('q1', 'pause-123');
   });
 
+  it('the agent’s pre-stream resume_refused 422 reaches the client and reverts the recorded decision', async () => {
+    // ADR-017 D3b's headline path, end to end at the BFF: the agent refuses
+    // the resume BEFORE its stream opens (a 422 JSON body), the writer's
+    // refusal ladder answers it before any SSE header, and the route's
+    // start-failure revert un-consumes the decision — the pause is
+    // decidable again, and a repaired retry can succeed.
+    setupPauseResolution();
+    queryService.initStreamQuery.mockResolvedValue({
+      queryId: 'q-resumed',
+      opeaUrl: 'http://chatqna:8888/v1/chatqna',
+      opeaPayload: { messages: [] },
+      authHeaders: { authorization: `Bearer ${validToken}` },
+      queryData: { userId: 'user-123', sessionId: 's1', messages: [] }
+    });
+    queryService.revertAgentPauseDecision.mockResolvedValue({ status: 'reverted' });
+    const refusalStream = new Readable({ read() {} });
+    refusalStream.push(
+      JSON.stringify({
+        error: 'resume_refused',
+        message: 'the resume decisions cover call indices [] but the pending calls are [0]'
+      })
+    );
+    refusalStream.push(null);
+    axios.post.mockResolvedValue({ status: 422, headers: {}, data: refusalStream });
+
+    const response = await authDecide('q1', 'pause-123', { decision: DECISION });
+
+    // The refusal reaches the client verbatim (the passthrough), as JSON —
+    // no SSE 200 ever opened.
+    expect(response.status).toBe(422);
+    expect(response.headers['content-type']).toContain('application/json');
+    expect(response.body.error).toBe('resume_refused');
+    expect(response.body.message).toContain('[0]');
+    // The consumed decision was un-consumed through the start-failure
+    // revert: the strand #2402 kills is impossible on this path.
+    expect(queryService.revertAgentPauseDecision).toHaveBeenCalledTimes(1);
+    expect(queryService.revertAgentPauseDecision).toHaveBeenCalledWith('q1', 'pause-123');
+  });
+
   it('a mid-stream failure does NOT revert — the relay owns the stream once the SSE headers went out', async () => {
     setupPauseResolution();
     queryService.initStreamQuery.mockResolvedValue({

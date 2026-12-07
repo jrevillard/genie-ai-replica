@@ -30,7 +30,11 @@ const LEGACY_ALLOWLIST = [
 ];
 
 // C3 ratchet: adapter -> legacy helper edges that exist today, one per line,
-// each removed by the MR that migrates the helper. Empty is the goal.
+// each removed by the MR that migrates the helper. The test asserts SET
+// EQUALITY with what the tree actually imports, so the list can neither miss a
+// new edge nor keep a stale one. Empty is the goal. (Inspired by agent-service
+// test_architecture.py, whose ratchet pins a module-level importer set by
+// equality; here it is the legacy targets a connector reaches.)
 const KNOWN_ADAPTER_IMPORTERS = [];
 
 const SKIP = new Set(['node_modules', 'coverage', 'coverage-json', 'logs', 'reports']);
@@ -155,13 +159,24 @@ function makeGate(root) {
         const r = relSrc(target);
         if (inZone(r, 'ports')) continue;
         if (tool && inZone(r, tool)) continue;
-        // Ratchet (agent-service KNOWN_ADAPTER_IMPORTERS): a legacy helper a
-        // connector still needs is listed here, and the list only shrinks.
-        if (KNOWN_ADAPTER_IMPORTERS.some((k) => `${relRoot(file)} -> ${relRoot(target)}` === k)) continue;
         v.push(`${relRoot(file)} -> ${relRoot(target)}`);
       }
     }
     return v;
+  }
+
+  // The legacy edges a connector still needs today. c3() reports every
+  // non-ports/non-own-tool edge; this set separates the legacy ones (the
+  // ratchet) from the rest (real violations, always fatal).
+  function adapterLegacyEdges() {
+    const out = new Set();
+    for (const edge of c3()) {
+      const target = edge.split(' -> ')[1];
+      if (LEGACY_ALLOWLIST.some((a) => target === a || target.startsWith(a + '/'))) {
+        out.add(edge);
+      }
+    }
+    return out;
   }
 
   // C4: host imports nothing legacy (the allowlist shrinks only).
@@ -188,7 +203,7 @@ function makeGate(root) {
     return v;
   }
 
-  return { c1, r1, c2, c3, c4, dynamicRequires };
+  return { c1, r1, c2, c3, c4, dynamicRequires, adapterLegacyEdges };
 }
 
 const gate = makeGate(ROOT);
@@ -231,7 +246,13 @@ describe('architecture: import boundaries', () => {
   });
 
   test('C3: an adapter imports only ports and its own tool directory', () => {
-    expect(gate.c3()).toEqual([]);
+    // Equality, both ways: a new legacy edge goes red (not in the list) and a
+    // stale entry goes red too (listed, no longer imported) - that is what
+    // makes the ratchet shrink-only. Non-legacy edges are fatal regardless.
+    const edges = gate.adapterLegacyEdges();
+    const nonLegacy = gate.c3().filter((e) => !edges.has(e));
+    expect(nonLegacy).toEqual([]);
+    expect([...edges].sort()).toEqual([...KNOWN_ADAPTER_IMPORTERS].sort());
   });
 
   test('C4: host imports nothing legacy (allowlist shrinks only)', () => {

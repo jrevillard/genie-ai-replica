@@ -832,22 +832,21 @@ async function attachConceptCounts(rows) {
 /**
  * Read one repository by repo_id. Domain-scoped callers get 404 for foreign repos
  * (avoid leakage; ADR-okf-006 philosophy). Transient DB errors are NOT masked as 404.
- * @param {string} repo_id
- * @param {object} opts {domain?}
- */
-/**
- * Read one repository by repo_id. Domain-scoped callers get 404 for foreign repos
- * (avoid leakage; ADR-okf-006 philosophy). Transient DB errors are NOT masked as 404.
  * `authz` (Story 6.1): Set of authorized repo_ids — a repo outside the set 404s
  * identically to a missing one (anti-enumeration). null/absent ⇒ unrestricted;
  * any other type THROWS (never fail open — review fix).
+ * `lean` (#2340): skip the response enrichment (attachIndexingPending, the
+ * conformance metrics, the pii document-references) — the pre-flight/poll
+ * callers whose contract is only the throw/exists+authz verdict. The
+ * authority above is identical in both modes; toResponse still runs.
  * @param {string} repo_id
- * @param {object} opts {domain?, authz?: Set<string>|null}
+ * @param {object} opts {domain?, authz?: Set<string>|null, lean?: boolean}
  */
 async function getById(repo_id, { domain, authz, lean = false } = {}) {
   return withSpan('okf.repo.getById', async (span) => {
     span.setAttribute('okf.operation', 'get');
     span.setAttribute('okf.repo_id', repo_id);
+    span.setAttribute('okf.lean', lean);
     assertAuthzSet(authz);
     const db = await getDb();
     let doc;

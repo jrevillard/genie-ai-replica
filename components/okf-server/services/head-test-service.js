@@ -434,9 +434,10 @@ async function routingTest(repoId, payload = {}, opts = {}) {
     // 1. The repo under test (authz pre-gate like every admin action).
     // Review !622 round 9, #78665: batch callers (head-suite runSuite)
     // prefetch this static context ONCE and pass it via opts.prefetched —
-    // getById also computes repo metrics + doc-repo refs per call and
-    // loadSiblings re-scans okf_repositories per row. A prefetcher has
-    // already run the same authz-gated getById this branch would have.
+    // each getById pays the doc read (plus the enrichment in full mode;
+    // #2340 made the pre-flights lean) and loadSiblings re-scans
+    // okf_repositories per row. A prefetcher has already run the same
+    // authz-gated getById this branch would have.
     const prefetched = opts.prefetched || {};
     const underTest =
       prefetched.underTest || (await repositoryService.getById(repoId, { authz: opts.authz, lean: true }));

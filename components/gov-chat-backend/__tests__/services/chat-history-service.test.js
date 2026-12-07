@@ -609,7 +609,26 @@ describe('ChatHistoryService', () => {
     describe('findOriginatingQuery', () => {
       it('should return null when no originating query found', async () => {
         mockDb.query.mockResolvedValue(createMockCursor([]));
-        const result = await chatHistoryService.findOriginatingQuery('msg-1');
+        const result = await chatHistoryService.findOriginatingQuery('msg-1', 'user-1');
+        expect(result).toBeNull();
+      });
+
+      it('should return the originating query when caller owns it', async () => {
+        mockDb.query
+          .mockResolvedValueOnce(createMockCursor(['user-1'])) // ownership lookup
+          .mockResolvedValueOnce(
+            createMockCursor([{ query: { _key: 'q-1', userId: 'user-1' }, relationship: { responseType: 'primary' } }])
+          );
+        const result = await chatHistoryService.findOriginatingQuery('msg-1', 'user-1');
+        expect(result).toEqual({
+          query: { _key: 'q-1', userId: 'user-1' },
+          relationship: { responseType: 'primary' }
+        });
+      });
+
+      it('should return null when caller does not own the query — a foreign query reads as none', async () => {
+        mockDb.query.mockResolvedValueOnce(createMockCursor(['other-user'])); // different owner
+        const result = await chatHistoryService.findOriginatingQuery('msg-1', 'user-1');
         expect(result).toBeNull();
       });
     });

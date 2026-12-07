@@ -687,18 +687,17 @@ module.exports = (chatHistoryService) => {
 
       logger.info(`Finding originating query for message ${messageId}`);
 
-      const query = await chatHistoryService.findOriginatingQuery(messageId);
+      // The service enforces ownership: a foreign query and a missing one
+      // both arrive as null — one 404, existence never revealed.
+      const query = await chatHistoryService.findOriginatingQuery(messageId, userId);
 
-      // The ownership gate (the idiom the pause decision endpoint applies
-      // to this collection): a foreign query and a missing one share one
-      // 404 — existence is never revealed. The strip keeps the pause
-      // block's server-side pair (the signed continuation and the decided
-      // single-use fact) off the wire; only the doc's owner ever sees the
-      // display-safe remainder.
-      if (!query || !query.query || query.query.userId !== userId) {
+      if (!query) {
         return res.status(404).json({ message: 'No originating query found for this message' });
       }
 
+      // The client-facing strip: the pause block's server-side pair (the
+      // signed continuation and the decided single-use fact) never leaves
+      // the server — see clientFacingMetadata in agent-run-contract.js.
       res.json({ ...query, query: { ...query.query, metadata: clientFacingMetadata(query.query.metadata) } });
     } catch (error) {
       logger.error(`Error finding originating query for message ${req.params.messageId}: ${error.message}`, {

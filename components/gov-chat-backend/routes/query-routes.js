@@ -1319,15 +1319,14 @@ module.exports = (queryService) => {
       }
       logger.info(`Fetching query with ID: ${req.params.queryId}`);
       const query = await queryService.getQuery(req.params.queryId);
-      // The client door's ownership gate (the idiom the pause decision
-      // endpoint applies to this collection): a foreign query and a missing
-      // one share one 404 — existence is never revealed. The strip below
-      // keeps the pause block's server-side pair (the signed continuation
-      // and the decided single-use fact) off the wire; only the doc's owner
-      // ever sees the display-safe remainder.
-      if (!query || query.userId !== userId) {
+      // The client door's ownership gate: a foreign query and a missing
+      // one share one 404 — existence is never revealed.
+      if (query?.userId !== userId) {
         throw new NotFoundError('Query not found');
       }
+      // The client-facing strip: the pause block's server-side pair (the
+      // signed continuation and the decided single-use fact) never leaves
+      // the server — see clientFacingMetadata in agent-run-contract.js.
       res.json({ ...query, metadata: clientFacingMetadata(query.metadata) });
     } catch (error) {
       // A typed error (the service's own NotFoundError for a genuine

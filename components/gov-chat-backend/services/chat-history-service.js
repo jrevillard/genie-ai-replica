@@ -1037,21 +1037,46 @@ class ChatHistoryService {
   }
 
   /**
-   * Find the originating query for a message
+   * Find the originating query for a message, enforcing ownership.
    * @param {String} messageId - Message ID
-   * @returns {Promise<Object|null>} Query information or null if not found
+   * @param {String} userId - Caller userId (iss_sub) for ownership validation
+   * @returns {Promise<Object|null>} Query information, or null when the
+   *   message has no originating query OR the query belongs to another
+   *   user (a foreign query reads as none — existence never revealed).
    */
-  async findOriginatingQuery(messageId) {
+  async findOriginatingQuery(messageId, userId) {
     try {
-      logger.info(`Finding originating query for message ${messageId}`);
+      logger.info(`Finding originating query for message ${messageId} for user ${userId}`);
+
+      // Ownership + existence check: read only the candidate's owner
+      // before the full document. A foreign query and a missing one both
+      // arrive as null — the caller answers one 404 for both.
+      const ownerCursor = await this.db.query(aql`
+        FOR edge IN queryMessages
+          FILTER edge._to == ${'messages/' + messageId}
+
+          FOR q IN queries
+            FILTER q._id == edge._from
+
+            RETURN q.userId
+      `);
+      const ownerIds = await ownerCursor.all();
+      if (ownerIds.length === 0) {
+        logger.info(`No originating query found for message ${messageId}`);
+        return null;
+      }
+      if (ownerIds[0] !== userId) {
+        logger.warn(`User ${userId} attempted to access query of message ${messageId} owned by ${ownerIds[0]}`);
+        return null;
+      }
 
       const cursor = await this.db.query(aql`
         FOR edge IN queryMessages
           FILTER edge._to == ${'messages/' + messageId}
-          
+
           FOR q IN queries
             FILTER q._id == edge._from
-            
+
             RETURN {
               query: q,
               relationship: {

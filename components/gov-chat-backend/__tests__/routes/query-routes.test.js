@@ -1446,24 +1446,13 @@ describe('POST /', () => {
 // ============================================================
 describe('GET /:queryId', () => {
   it('should return 200 with the client-facing projection of the own query', async () => {
+    // STORED_PAUSE (below, with the pause decision endpoint's tests) is the
+    // canonical persisted block this file pins against.
     const query = {
       _key: 'q1',
       userId: 'http://localhost:8080/realms/genie#user-123',
       text: 'test',
-      metadata: {
-        agent_run: {
-          run_id: 'run-1',
-          pause: {
-            pause_id: 'pause-1',
-            kind: 'tool_approval',
-            minted_at: '2026-12-07T00:00:00.000Z',
-            lifetime_s: 900,
-            items: [{ label: 'write_file', summary: 'path.txt' }],
-            continuation: 'signed-continuation-blob',
-            decided: false
-          }
-        }
-      }
+      metadata: { agent_run: { run_id: 'run-1', pause: { ...STORED_PAUSE } } }
     };
     queryService.getQuery.mockResolvedValue(query);
 
@@ -1474,8 +1463,8 @@ describe('GET /:queryId', () => {
     expect(response.body._key).toBe('q1');
     expect(response.body.text).toBe('test');
     expect(response.body.metadata.agent_run.run_id).toBe('run-1');
-    expect(response.body.metadata.agent_run.pause.pause_id).toBe('pause-1');
-    expect(response.body.metadata.agent_run.pause.items).toEqual([{ label: 'write_file', summary: 'path.txt' }]);
+    expect(response.body.metadata.agent_run.pause.pause_id).toBe(STORED_PAUSE.pause_id);
+    expect(response.body.metadata.agent_run.pause.items).toEqual(STORED_PAUSE.items);
     // …the persisted pause block's server-side pair never does.
     expect(response.body.metadata.agent_run.pause.continuation).toBeUndefined();
     expect(response.body.metadata.agent_run.pause.decided).toBeUndefined();

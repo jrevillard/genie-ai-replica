@@ -118,8 +118,11 @@ describe('App.vue handleResize — the drawer close is the crossing (#2379)', ()
     // The stored choice applies in flow: the sidebar starts open at 1600.
     expect(wrapper.vm.isSidebarOpen).toBe(true);
 
+    // The REAL event path: the dispatch reaches the handler through the
+    // window listener mounted() attached, not through a direct call —
+    // a regression that breaks the attachment cannot stay green.
     window.innerWidth = 1399;
-    wrapper.vm.handleResize();
+    window.dispatchEvent(new Event('resize'));
     runFrame();
 
     expect(wrapper.vm.isSidebarOpen).toBe(false);

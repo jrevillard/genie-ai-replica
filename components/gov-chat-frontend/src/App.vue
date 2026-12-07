@@ -430,8 +430,8 @@ export default {
         // resize at an unchanged narrow width (a soft keyboard, an
         // orientation change, a zoom step) must not close a drawer the
         // user deliberately opened — nothing widened, so nothing would
-        // bring it back. The mount-time call below keeps the #2233
-        // first-view default.
+        // bring it back. The mount-time call in mounted() keeps the
+        // #2233 first-view default.
         if (resizeForcesClose(previousWidth, this.viewportWidth)) this.checkScreenSize();
       });
     },

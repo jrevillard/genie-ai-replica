@@ -1409,6 +1409,11 @@ export default {
     // default, never persisted): the stored wide-viewport preference
     // must not mount the off-canvas sheet over the chat.
     this.rightSidebarCollapsed = closedForViewport(!readStoredOpen('right', true), window.innerWidth);
+    // The crossing tracker is seeded at data() creation; the listener is
+    // attached here. Re-sync so a resize that landed in a gap between the
+    // two (a lazy chunk, a transition) cannot leave a stale seed and fake
+    // a wide-to-narrow crossing (#2379).
+    this.lastViewportWidth = window.innerWidth;
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('storage', this.handleStorage);
     // Bound, because the eventBus invokes handlers as bare functions —
@@ -1668,6 +1673,11 @@ export default {
         // nothing will bring it back. View default, never persisted —
         // the same rule the left panel's resize close follows.
         if (forcesClose) {
+          // At a crossing the width is already narrow, so
+          // closedForViewport answers `true` whatever the stored state
+          // says — the arguments are carried for contract symmetry with
+          // the left panel's openForViewport pass, not to re-derive
+          // anything from the stored preference.
           this.rightSidebarCollapsed = closedForViewport(this.rightSidebarCollapsed, window.innerWidth);
         }
       });

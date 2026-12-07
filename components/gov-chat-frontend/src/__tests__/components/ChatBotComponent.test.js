@@ -7347,12 +7347,14 @@ describe('W9 browse affordance (answer cards)', () => {
 describe('ChatBotComponent handleResize — the right drawer close is the crossing (#2379)', () => {
   let originalRaf;
   let originalCancelRaf;
+  let originalInnerWidth;
 
   beforeEach(() => {
     jest.clearAllMocks();
     localStorage.clear();
     originalRaf = window.requestAnimationFrame;
     originalCancelRaf = window.cancelAnimationFrame;
+    originalInnerWidth = window.innerWidth;
     window.requestAnimationFrame = (cb) => {
       pendingRightDrawerFrames.push(cb);
       return pendingRightDrawerFrames.length;
@@ -7363,6 +7365,7 @@ describe('ChatBotComponent handleResize — the right drawer close is the crossi
   afterEach(() => {
     window.requestAnimationFrame = originalRaf;
     window.cancelAnimationFrame = originalCancelRaf;
+    window.innerWidth = originalInnerWidth;
     pendingRightDrawerFrames = [];
   });
 
@@ -7373,8 +7376,11 @@ describe('ChatBotComponent handleResize — the right drawer close is the crossi
     // In flow the stored choice stands: the panel starts open.
     expect(wrapper.vm.rightSidebarCollapsed).toBe(false);
 
+    // The REAL event path: the dispatch reaches the handler through the
+    // window listener mounted() attached, not through a direct call —
+    // a regression that breaks the attachment cannot stay green.
     window.innerWidth = 1399;
-    wrapper.vm.handleResize();
+    window.dispatchEvent(new Event('resize'));
     runRightDrawerFrames();
 
     expect(wrapper.vm.rightSidebarCollapsed).toBe(true);

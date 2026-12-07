@@ -2363,6 +2363,71 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
     expect(stored.error.message).toContain('final save failed');
   });
 
+  it('#2358 — an in-flight explain is NOT reaped by the run poll: the flight map is the liveness the run reader was missing', async () => {
+    const suite = await seedSuite({ positive: 1 });
+    const handle = runHandle();
+    // beginExplainFailures refuses without a prior run — seed one
+    await handle.save({
+      _key: 'rPrior',
+      repo_id: 'me',
+      kind: 'run',
+      status: 'done',
+      suite_key: suite._key,
+      created_at: '2026-10-11T00:00:00.000Z',
+      payload: { results: [] }
+    });
+    // PEND the explain WORK at its first query (the aql ends "RETURN r"
+    // without _key — begin's own runs query ends "RETURN r._key" and
+    // resolves normally). The flight map stays SET while the work parks.
+    const prevImpl = __mockDb.query.getMockImplementation();
+    // BRANCH ORDER IS LOAD-BEARING: begin's aql ("LIMIT 1 RETURN r._key")
+    // is a SUPERSTRING of the work's ("LIMIT 1 RETURN r") — the _key test
+    // must come first, or begin's own query pends and the test hangs.
+    __mockDb.query.mockImplementation(async (aql, vars) => {
+      if (aql.includes('RETURN r._key')) {
+        return { all: async () => [{ _key: 'rPrior' }] };
+      }
+      if (aql.includes('LIMIT 1 RETURN r')) {
+        return new Promise(() => {}); // the generation is minutes of GPU work
+      }
+      return prevImpl ? prevImpl(aql, vars) : { all: async () => [] };
+    });
+    try {
+      const { run_key } = await svc.beginExplainFailures('me', suite._key, {});
+      // the curator polls the RUN endpoint while the explain generates
+      const out = await svc.getRunSuite('me', suite._key, run_key);
+      expect(out.status).toBe('running');
+      // the envelope is the flight-map shape (getExplainFailures' own):
+      // NO doc payload rides the keep-waiting answer
+      expect(out.kind).toBe('explain');
+      expect(out.payload).toEqual({});
+      const stored = __mockDb._stores.okf_head_test_runs[run_key];
+      expect(stored.status).toBe('running');
+      expect(stored.error).toBeUndefined();
+    } finally {
+      __mockDb.query.mockImplementation(prevImpl || (() => Promise.resolve({ all: async () => [] })));
+    }
+  });
+
+  it('#2358 — a genuinely orphaned explain doc (empty flight map: the server restarted) STILL reaps', async () => {
+    const suite = await seedSuite({ positive: 1 });
+    const handle = runHandle();
+    await handle.save({
+      _key: 'xGhost',
+      repo_id: 'me',
+      kind: 'explain',
+      status: 'running',
+      suite_key: suite._key,
+      created_at: '2026-10-11T00:00:00.000Z',
+      payload: {}
+    });
+    const out = await svc.getRunSuite('me', suite._key, 'xGhost');
+    expect(out.status).toBe('failed');
+    expect(out.error.code).toBe('RUN_INTERRUPTED');
+    const stored = __mockDb._stores.okf_head_test_runs.xGhost;
+    expect(stored.status).toBe('failed');
+  });
+
   it('an orphaned running doc (no live lock) is reaped lazily on read — the poll terminates', async () => {
     const suite = await seedSuite({ positive: 1 });
     const handle = runHandle();

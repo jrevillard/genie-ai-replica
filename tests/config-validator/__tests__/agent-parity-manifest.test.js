@@ -181,6 +181,57 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
       });
     });
 
+    test('gate(b): a knob read through os.environ.get joins the family (the same-name contract)', () => {
+      const files = repoFiles();
+      files[ENV_CONFIG_FILE] = files[ENV_CONFIG_FILE].replace(
+        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),',
+        'k=int(os.environ.get("RETRIEVER_ARANGO_K", 20)),'
+      );
+      withTree('agent-parity-b4-', files, (root) => {
+        // Same read, different spelling: the row must still satisfy
+        // gate (b) — clean repo proves the spelling is seen, not skipped.
+        const { errors } = validateAgentParityManifest(root);
+        expect(errors.filter((e) => e.includes('gate(b)'))).toEqual([]);
+      });
+    });
+
+    test('gate(b): a read the parser cannot resolve is refused, never skipped', () => {
+      const files = repoFiles();
+      files[ENV_CONFIG_FILE] = files[ENV_CONFIG_FILE].replace(
+        'num_centroids=int(source.get("RETRIEVER_ARANGO_NUM_CENTROIDS", 1)),',
+        'num_centroids=int(source.get("RETRIEVER_ARANGO_NUM_CENTROIDS", int(1))),'
+      );
+      withTree('agent-parity-b5-', files, (root) => {
+        const { errors } = validateAgentParityManifest(root);
+        expect(
+          errors.some(
+            (e) => e.includes('gate(b)') && e.includes('RETRIEVER_ARANGO_NUM_CENTROIDS') && e.includes('cannot resolve')
+          )
+        ).toBe(true);
+      });
+    });
+
+    test('gate(a): an agent-read row that rides one surface only is caught', () => {
+      const files = repoFiles();
+      const manifest = JSON.parse(files[MANIFEST_FILE]);
+      const row = manifest.variables.find((r) => r.name === 'RERANKER_SCORE_CALIBRATION');
+      row.consumers = ['agent'];
+      files[MANIFEST_FILE] = JSON.stringify(manifest, null, 2) + '\n';
+      files[COMPOSE_FILE] = rewriteAgentBlockRow(
+        files[COMPOSE_FILE],
+        '      - RERANKER_SCORE_CALIBRATION=${RERANKER_SCORE_CALIBRATION:-none}\n',
+        ''
+      );
+      withTree('agent-parity-a4-', files, (root) => {
+        const { errors } = validateAgentParityManifest(root);
+        expect(
+          errors.some(
+            (e) => e.includes('gate(a)') && e.includes('RERANKER_SCORE_CALIBRATION') && e.includes('does not forward')
+          )
+        ).toBe(true);
+      });
+    });
+
     test('a waived row without its written reason is caught', () => {
       const files = repoFiles();
       const manifest = JSON.parse(files[MANIFEST_FILE]);

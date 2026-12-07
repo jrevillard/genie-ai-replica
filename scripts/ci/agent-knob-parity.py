@@ -87,10 +87,9 @@ def agent_workload(docs) -> tuple:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("rendered", help="the rendered chart manifest to judge")
-    parser.add_argument("--manifest", default=str(DEFAULT_MANIFEST))
     args = parser.parse_args()
 
-    manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8"))
+    manifest = json.loads(Path(DEFAULT_MANIFEST).read_text(encoding="utf-8"))
     with open(args.rendered) as handle:
         docs = [d for d in yaml.safe_load_all(handle) if d]
     workload_name, env = agent_workload(docs)

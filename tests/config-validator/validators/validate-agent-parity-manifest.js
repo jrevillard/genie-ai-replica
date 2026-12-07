@@ -47,11 +47,18 @@ const AGENT_COMPOSE_SERVICE = 'agent-service';
 const KNOB_NAME =
   /^(RETRIEVER_|RERANKING_|RERANKER_|MODEL_RERANK_|MODEL_CONNECT_TIMEOUT_SECONDS|MODEL_HUB_EMBED_TIMEOUT_SECONDS|NOVELTY_|CONTEXT_DECAY_FACTOR|MIN_VALUE_THRESHOLD|TEI_EMBED_MODEL|EMBEDDING_QUERY_INSTRUCTIONS)/;
 
-/** `source.get("NAME", default)` and `os.getenv("NAME", default)` —
- * the two read shapes the agent's env surface uses. The default
- * capture is the raw Python expression (a literal, or a module
- * constant name). */
-const PY_READ = /(?:source\.get|os\.getenv)\(\s*["']([A-Za-z0-9_]+)["']\s*,\s*([^()]+?)\s*\)/g;
+/** `source.get("NAME", default)`, `os.getenv("NAME", default)` and
+ * `os.environ.get("NAME", default)` — the read shapes the agent's env
+ * surface uses. The default capture is the raw Python expression (a
+ * literal, or a module constant name). */
+const PY_READ = /(?:source\.get|os\.getenv|os\.environ\.get)\(\s*["']([A-Za-z0-9_]+)["']\s*,\s*([^()]+?)\s*\)/g;
+
+/** ANY env read the surface files spell, whatever its argument shape:
+ * every name this matches must be resolved by PY_READ or be reported —
+ * a read that slips past both (a nested-paren default, a keyword-arg
+ * form) would join the family without a manifest row, which is exactly
+ * the drift gate (b)'s completeness direction exists to refuse. */
+const PY_ANY_READ = /(?:source\.get|os\.getenv|os\.environ\.get)\(\s*["']([A-Za-z0-9_]+)["']/g;
 
 /** A module constant assignment: `NAME = "value"` / `NAME = 4`. */
 const PY_CONST = /^([A-Z][A-Z0-9_]+)\s*=\s*(.+?)\s*$/gm;
@@ -108,10 +115,18 @@ function parseConstants(source) {
   return constants;
 }
 
-/** Every knob-name read in the file: {name: resolvedDefault}. */
+/** Every knob-name read in the file: {name: resolvedDefault}, plus the
+ * list of knob names the file spells in a shape PY_READ cannot resolve
+ * (never silently skipped: the caller reports them). */
 function parseReads(source, constants) {
   const reads = {};
+  const unresolved = [];
   let m;
+  const seen = new Map();
+  PY_ANY_READ.lastIndex = 0;
+  while ((m = PY_ANY_READ.exec(source)) !== null) {
+    if (KNOB_NAME.test(m[1])) seen.set(m[1], true);
+  }
   PY_READ.lastIndex = 0;
   while ((m = PY_READ.exec(source)) !== null) {
     if (!KNOB_NAME.test(m[1])) continue;
@@ -122,9 +137,11 @@ function parseReads(source, constants) {
           `(${m[2].trim()}) — extend the parser, never weaken it`
       );
     }
+    seen.delete(m[1]);
     reads[m[1]] = value;
   }
-  return reads;
+  for (const name of seen.keys()) unresolved.push(name);
+  return { reads, unresolved };
 }
 
 /** The repository root, as seen from this file. */
@@ -178,14 +195,26 @@ function validateAgentParityManifest(root = REPO_ROOT) {
 
   // Gate (b) — both directions, per source file.
   const codeReads = {};
+  const unresolvedReads = {};
   for (const rel of [ENV_CONFIG_FILE, QUERY_INSTRUCTION_FILE]) {
     const source = read(rel);
-    codeReads[rel] = parseReads(source, parseConstants(source));
+    const parsed = parseReads(source, parseConstants(source));
+    codeReads[rel] = parsed.reads;
+    unresolvedReads[rel] = parsed.unresolved;
   }
   const allCodeReads = Object.assign({}, ...Object.values(codeReads));
   const manifestAgentReadNames = new Set(
     variables.filter((r) => r && Array.isArray(r.consumers) && r.consumers.includes('agent')).map((r) => r.name)
   );
+  for (const [rel, names] of Object.entries(unresolvedReads)) {
+    for (const name of names) {
+      errors.push(
+        `gate(b): ${rel} spells a ${name} read in a shape this parser cannot resolve — ` +
+          'a knob must never join the family past the parser; rewrite the read ' +
+          '(a plain `source.get("NAME", <literal>)`) or extend the parser, never weaken it'
+      );
+    }
+  }
   for (const [rel, reads] of Object.entries(codeReads)) {
     for (const [name, value] of Object.entries(reads)) {
       const row = byName.get(name);
@@ -224,7 +253,6 @@ function validateAgentParityManifest(root = REPO_ROOT) {
   } else {
     for (const row of variables) {
       if (!row || row.class || typeof row.name !== 'string') continue;
-      const hasLegacyConsumer = Array.isArray(row.consumers) && row.consumers.some((c) => c !== 'agent');
       const match = agentBlock.match(composeAgentRow(row.name));
       if (row.waived) {
         if (match) {
@@ -235,10 +263,14 @@ function validateAgentParityManifest(root = REPO_ROOT) {
         }
         continue;
       }
-      if (!hasLegacyConsumer) continue;
+      // EVERY non-waived agent-read row must reach the agent block — the
+      // family is shared by definition, so an agent-only consumer list
+      // is not an exemption (a row that rides the chart alone while the
+      // compose agent never receives it is the one-surface drift).
       if (!match) {
+        const others = (row.consumers || []).filter((c) => c !== 'agent');
         errors.push(
-          `gate(a): ${row.name} has legacy consumers (${row.consumers.filter((c) => c !== 'agent').join(', ')}) ` +
+          `gate(a): ${row.name} (the agent reads it${others.length ? `, alongside ${others.join(', ')}` : ''}) ` +
             `but the compose agent-service block does not forward it as - ${row.name}=\${${row.name}:-<default>}`
         );
       } else if (!sameDefault(String(row.default), stripQuotes(match[1]))) {

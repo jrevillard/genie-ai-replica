@@ -1,0 +1,16 @@
+// The conversation-history capability the query domain needs: a finished
+// query becomes a conversation. The domain states WHAT must happen; the
+// chat-history connector decides HOW (ArangoDB today).
+//
+// @typedef {Object} ConversationFromQueryResult
+// @property {Object} conversation - the created conversation document
+// @property {Object} userMessage - the user's first message
+// @property {Object} [assistantMessage] - present when a response text was given
+//
+// @typedef {Object} ChatHistory
+// @property {(queryId: string, options?: Object) => Promise<ConversationFromQueryResult>} createConversationFromQuery
+// @property {(queryId: string, conversationId: string, messageId: string, options?: Object) => Promise<Object>} linkQueryToConversation
+//
+// The implementation is injected by the host (index.js composition);
+// the domain never requires one.
+module.exports = {};

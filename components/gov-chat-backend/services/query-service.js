@@ -288,6 +288,12 @@ class QueryService {
    * @param {Object} chatHistoryService - Chat history service instance
    */
   async setChatHistoryService(chatHistoryService) {
+    // The injected connector must satisfy the chat-history port.
+    for (const method of ['createConversationFromQuery', 'linkQueryToConversation']) {
+      if (typeof chatHistoryService?.[method] !== 'function') {
+        throw new TypeError(`chatHistoryService does not implement the chat-history port (${method})`);
+      }
+    }
     this.chatHistoryService = chatHistoryService;
     logger.info('QueryService.chat_history_service_set');
   }

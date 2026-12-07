@@ -216,9 +216,15 @@ describe('QueryService', () => {
     });
 
     it('should set chat history service via setter', async () => {
-      const mockSvc = { getConversation: jest.fn() };
+      const mockSvc = { createConversationFromQuery: jest.fn(), linkQueryToConversation: jest.fn() };
       await queryService.setChatHistoryService(mockSvc);
       expect(queryService.chatHistoryService).toBe(mockSvc);
+    });
+
+    it('should refuse a chat history service that does not implement the port', async () => {
+      await expect(queryService.setChatHistoryService({ getConversation: jest.fn() })).rejects.toThrow(
+        /does not implement the chat-history port/
+      );
     });
   });
 

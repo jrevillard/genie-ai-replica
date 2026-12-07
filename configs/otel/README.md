@@ -231,7 +231,7 @@ In addition to the auto-instrumented metrics above, services expose **custom bus
 
 ### Backend (Node.js)
 
-The `metrics.js` module provides a `getMeter()` wrapper that returns a meter from the global `MeterProvider` (configured in `tracing.js`). The `metrics-middleware.js` Express middleware records:
+The `src/host/metrics.js` module provides a `getMeter()` wrapper that returns a meter from the global `MeterProvider` (configured in `tracing.js`). The `metrics-middleware.js` Express middleware records:
 
 - **`http_requests_total`** (counter): Total HTTP requests, attributes: `http.method`, `http.status_code`, `http.route`
 - **`http_request_duration_seconds`** (histogram): Request duration, same attributes

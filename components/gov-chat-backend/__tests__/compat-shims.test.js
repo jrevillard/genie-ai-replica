@@ -1,6 +1,8 @@
 // The historical require paths kept for out-of-tree consumers (docs, older
 // tests) must resolve to the SAME module instance as their src/ owner: a
 // dead-code sweep that deletes a shim breaks those consumers silently.
+jest.mock('jose', () => require('./mocks/jose'));
+
 describe('compatibility shims', () => {
   it('metrics.js is the src/host/metrics module', () => {
     expect(require('../metrics')).toBe(require('../src/host/metrics'));
@@ -12,5 +14,9 @@ describe('compatibility shims', () => {
 
   it('middleware/errors.js is the src/domain error hierarchy', () => {
     expect(require('../middleware/errors')).toBe(require('../src/domain/errors'));
+  });
+
+  it('services/keycloak-auth-service.js is the shared OIDC verifier', () => {
+    expect(require('../services/keycloak-auth-service')).toBe(require('../shared-lib/keycloak-auth-service'));
   });
 });

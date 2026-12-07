@@ -1445,14 +1445,54 @@ describe('POST /', () => {
 // AC1.5: GET /:queryId
 // ============================================================
 describe('GET /:queryId', () => {
-  it('should return 200 with query', async () => {
-    const query = { _key: 'q1', text: 'test' };
+  it('should return 200 with the client-facing projection of the own query', async () => {
+    // STORED_PAUSE (below, with the pause decision endpoint's tests) is the
+    // canonical persisted block this file pins against.
+    const query = {
+      _key: 'q1',
+      userId: 'http://localhost:8080/realms/genie#user-123',
+      text: 'test',
+      metadata: { agent_run: { run_id: 'run-1', pause: { ...STORED_PAUSE } } }
+    };
     queryService.getQuery.mockResolvedValue(query);
 
     const response = await authGet('/api/queries/q1');
 
     expect(response.status).toBe(200);
-    expect(response.body).toEqual(query);
+    // The doc's display-safe fields ride through…
+    expect(response.body._key).toBe('q1');
+    expect(response.body.text).toBe('test');
+    expect(response.body.metadata.agent_run.run_id).toBe('run-1');
+    expect(response.body.metadata.agent_run.pause.pause_id).toBe(STORED_PAUSE.pause_id);
+    expect(response.body.metadata.agent_run.pause.items).toEqual(STORED_PAUSE.items);
+    // …the persisted pause block's server-side pair never does.
+    expect(response.body.metadata.agent_run.pause.continuation).toBeUndefined();
+    expect(response.body.metadata.agent_run.pause.decided).toBeUndefined();
+  });
+
+  it("should return 404 for another user's query — existence never revealed", async () => {
+    queryService.getQuery.mockResolvedValue({
+      _key: 'q1',
+      userId: 'http://localhost:8080/realms/genie#someone-else',
+      text: "another user's question"
+    });
+
+    const response = await authGet('/api/queries/q1');
+
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({ message: 'Query not found' });
+  });
+
+  it('should return 401 when req.user.iss_sub is missing', async () => {
+    keycloakAuthMiddleware.authenticate.mockImplementation((req, res, next) => {
+      req.user = { _key: 'user-123' }; // missing iss_sub
+      next();
+    });
+
+    const response = await authGet('/api/queries/q1');
+
+    expect(response.status).toBe(401);
+    expect(response.body.error).toBe('UNAUTHENTICATED');
   });
 
   it('should return 500 on service error', async () => {

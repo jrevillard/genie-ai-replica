@@ -85,6 +85,13 @@ const { createWholeAnswerTranslator } = require('./translation/agentic-translati
  *   endpoint's resumed segment. Forwarded VERBATIM into the run body: the
  *   continuation is the opaque signed string the BFF stored and never
  *   opens (AD-12); absent on an ordinary run.
+ * @param {Function|null} [params.onResumeRefused] - The revert hook for a
+ *   resumed run the agent refused IN-STREAM (ADR-017 D3b): the
+ *   `resume_refused` seam event fires it once, so the decision the route
+ *   recorded before the run is un-consumed even though the SSE 200
+ *   already opened. Absent on an ordinary run; a refusal that answers
+ *   BEFORE the stream (the pre-stream 422) needs no hook — the route's
+ *   start-failure revert covers it.
  */
 async function proxyAgentRun({
   res,
@@ -96,7 +103,8 @@ async function proxyAgentRun({
   translator,
   streamStartTime,
   handleStreamDone,
-  resume = null
+  resume = null,
+  onResumeRefused = null
 }) {
   // The EFFECTIVE timeout — resolved once here, so the deadline derivation
   // and the wire-level timeout (and the stream wall-clock bound below) all
@@ -148,6 +156,9 @@ async function proxyAgentRun({
   // anything that arrives after the stream is finished.
   let capturedPause = null;
   let usageRecord = null;
+  // The in-stream resume refusal's revert (ADR-017 D3b): latched — the
+  // marker event fires the hook once per stream, never once per marker.
+  let resumeRevertFired = false;
   // The attribution state. `runStart` is what the
   // `run_started` payload carried (persisted AT START, so a run whose final
   // frame never arrives keeps its versions); the writer pair below owns the
@@ -807,6 +818,24 @@ async function proxyAgentRun({
         // end-of-stream terminal (doAgentTerminal), which reads the captured
         // pause payload.
         break;
+      case 'resume_refused': {
+        // ADR-017 D3b: the agent refused THIS resumed run mid-stream (the
+        // pre-stream gate missed it — the expiry race). The decision the
+        // route recorded is consumed behind an OPENED 200, where the
+        // route's start-failure revert cannot fire — the marker event is
+        // what un-consumes it, so the pause is decidable again. One fire
+        // per stream (a second marker would be a duplicate); best-effort,
+        // logged — the run_error that follows still ends the stream with
+        // the legacy error contract, and a revert failure must not mask
+        // it. No client frame, no terminal change of its own.
+        if (typeof onResumeRefused === 'function' && !resumeRevertFired) {
+          resumeRevertFired = true;
+          Promise.resolve(onResumeRefused()).catch((revertError) => {
+            logger.error('AgentFrameWriter.resume_refused_revert_failed', { queryId, error: revertError?.message });
+          });
+        }
+        break;
+      }
       case 'run_error': {
         // The legacy error contract: error frame then end — no metadata, no
         // done, nothing fabricated. The outcome is the agent's own verdict:

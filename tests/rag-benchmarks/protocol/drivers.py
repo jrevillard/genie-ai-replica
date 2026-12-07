@@ -1019,8 +1019,90 @@ class UrllibCTransport:
         return UrllibRunStream(url, payload, timeout)
 
 
-def c_payload_for_case(case: dict, deadline_ms: int) -> dict:
+def _jwt_claims(token: str) -> dict:
+    """The token's claims, decoded WITHOUT verification.
+
+    The driver only READS the identity it must assert (``sub``/``iss``);
+    the seam verifies the token cryptographically and refuses a mismatch
+    — an unverified decode here never decides anything on its own.
+    """
+    parts = token.split(".")
+    if len(parts) != 3:
+        return {}
+    padded = parts[1] + "=" * (-len(parts[1]) % 4)
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+    except Exception:
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+_IDENTITY_WARNING_SHOWN = False
+
+
+def eval_caller_identity() -> dict | None:
+    """The eval's OWN user identity — the realm bearer the toolchain
+    already holds (``E2E_BEARER_TOKEN``, refreshed in-run from the
+    ``EVAL_KC_*`` ROPC credentials).
+
+    The #2369 ingress authenticates the CALLER as the user: the run body
+    carries the bearer AND the asserted caller must be that bearer's
+    subject. The driver therefore stamps the token's OWN subject
+    (``${iss}#${sub}`` — the form the BFF stamps, ``iss_sub``) rather
+    than the case's synthetic label: the protocol's verdict layer
+    already reads ``user_id`` as inert ("the two cross-user cases must
+    answer identically"), so the label's only remaining job was to BE an
+    identity, and the token's subject is the real one.
+
+    ``None`` when the toolchain holds no realm bearer (an eval run
+    without ``EVAL_KC_*``): the rows then record the seam's honest
+    refusal, and the warning below names the env that would fix it.
+    """
+    global _IDENTITY_WARNING_SHOWN
+    try:
+        import run_eval
+    except ImportError:
+        # The protocol toolchain runs WITHOUT the eval package (the
+        # suite's own environment): no realm bearer is reachable here.
+        return None
+    try:
+        run_eval._maybe_refresh_token()
+    except Exception:
+        pass
+    token = os.getenv("E2E_BEARER_TOKEN", "").strip()
+    if not token:
+        if not _IDENTITY_WARNING_SHOWN:
+            _IDENTITY_WARNING_SHOWN = True
+            print(
+                "config C: no realm bearer (E2E_BEARER_TOKEN / EVAL_KC_URL + EVAL_KC_PASSWORD) — "
+                "the run ingress refuses every row (401). Set the eval's ROPC credentials to drive "
+                "the seam as a real user.",
+                file=sys.stderr,
+            )
+        return None
+    claims = _jwt_claims(token)
+    subject = claims.get("sub")
+    issuer = claims.get("iss")
+    if not subject or not issuer:
+        if not _IDENTITY_WARNING_SHOWN:
+            _IDENTITY_WARNING_SHOWN = True
+            print(
+                "config C: the realm bearer carries no sub/iss — the run ingress refuses every row (401).",
+                file=sys.stderr,
+            )
+        return None
+    return {"bearer": f"Bearer {token}", "user_id": f"{issuer}#{subject}"}
+
+
+def c_payload_for_case(case: dict, deadline_ms: int, identity: dict | None = None) -> dict:
     """The ``RunRequestBody`` shape: question, deadline, trusted caller context.
+
+    ``identity`` is the eval's caller identity (the realm bearer and the
+    subject it asserts) — the #2369 ingress authenticates the CALLER as
+    the user, so the body carries the bearer and the asserted caller IS
+    its subject. Without an identity the body carries no bearer and the
+    case's own label rides as the asserted caller: the seam refuses such
+    a run (401) and the row records the honest refusal.
 
     The context fields come from the case's ``context`` block (the same shape
     config B's driver reads); the defaults give a public-access eval caller
@@ -1030,15 +1112,16 @@ def c_payload_for_case(case: dict, deadline_ms: int) -> dict:
     is that public-access caller, never an empty (refused) set.
     """
     raw = case.get("context") or {}
+    identity = identity or {}
     # ONE home for the fallback: the shipped driver's default_graph() (the
     # driver's copy is forced by its standalone in-container contract; the
     # orchestrator side reuses it so the two legs cannot drift).
     graphs = list(raw.get("authorized_graph_names") or []) or [config_b_default_graph()]
-    return {
+    payload = {
         "question": case["query"],
         "deadline_ms": deadline_ms,
         "context": {
-            "user_id": str(raw.get("user_id") or "eval-config-c"),
+            "user_id": str(identity.get("user_id") or raw.get("user_id") or "eval-config-c"),
             "authorized_graph_names": graphs,
             # The repo→graph mapping the CallerContext contract carries — the
             # OKF read scope. A malformed entry is dropped (the context block
@@ -1054,6 +1137,10 @@ def c_payload_for_case(case: dict, deadline_ms: int) -> dict:
             "requested_labels": as_label_list(raw.get("requested_labels")),
         },
     }
+    bearer = identity.get("bearer")
+    if bearer:
+        payload["bearer"] = bearer
+    return payload
 
 
 def _outcome_for_http(status: int, body: dict) -> str:
@@ -1077,6 +1164,7 @@ def run_one_case_c(
     base_url: str,
     transport=None,
     deadline_ms: int = 600_000,
+    identity: dict | None = None,
 ) -> dict:
     """One case through the ``/v1/runs`` seam; the row records the honest terminal state.
 
@@ -1090,6 +1178,11 @@ def run_one_case_c(
     """
     transport = transport or UrllibCTransport()
     is_cancellation = case.get("case_class") == "cancellation"
+    # The caller's identity (the #2369 ingress authenticates the CALLER):
+    # resolved per case, the anchor leg's per-entry refresh for the same
+    # reason — a realm bearer's TTL is minutes, an eval run is longer.
+    if identity is None:
+        identity = eval_caller_identity()
 
     url = f"{base_url.rstrip('/')}/v1/runs"
     timeout_s = deadline_ms / 1000.0 + 60  # the margin over the run's own deadline
@@ -1108,7 +1201,7 @@ def run_one_case_c(
         # The open is INSIDE the try: a venue-down transport failure (URLError,
         # socket timeout) is a typed stream_error row for THIS case — the run
         # continues, it never dies untyped.
-        stream = transport.open_run(url, c_payload_for_case(case, deadline_ms), timeout_s)
+        stream = transport.open_run(url, c_payload_for_case(case, deadline_ms, identity), timeout_s)
         if stream.status >= 400:
             body = stream.error_body or {}
             outcome = _outcome_for_http(stream.status, body)

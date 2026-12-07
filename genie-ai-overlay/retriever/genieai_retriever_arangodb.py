@@ -232,7 +232,9 @@ def _identity_join_post(url, token, payload):
         url,
         json=payload,
         headers={"Authorization": f"Bearer {token}"},
-        timeout=2.0,  # both legs stay well inside the retriever leg budget (8s)
+        timeout=2.0,  # 2s each leg; <=4s worst case incl. a cold token mint —
+        # inside the DEFAULT 8s leg budget (RETRIEVER_FANOUT_PER_GRAPH_TIMEOUT_MS is
+        # operator-tunable; below ~4.5s the join alone can blow the deadline)
     )
     resp.raise_for_status()
     return resp.json()

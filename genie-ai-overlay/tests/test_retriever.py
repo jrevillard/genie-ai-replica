@@ -835,9 +835,10 @@ class TestInvoke:
 
         with (
             patch.object(rmod, "_service_token", return_value="svc-token"),
-            patch.object(rmod, "_identity_join_post", side_effect=RuntimeError("connection refused")),
+            patch.object(rmod, "_identity_join_post", side_effect=RuntimeError("connection refused")) as post,
         ):
             result = await invoke_env["retriever"].invoke(create_mock_input(search_start="chunk"))
+        post.assert_called_once()  # the graceful path ran the join and survived its failure
         md = result[0]["doc"].metadata
         assert md["file_ids"] == ["file_abc"]
         assert "repo_id" not in md

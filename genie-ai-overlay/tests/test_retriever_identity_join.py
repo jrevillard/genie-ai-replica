@@ -45,12 +45,12 @@ class TestIdentityJoinConfig:
     def test_configuration_constants_read_the_env(self, monkeypatch):
         import retriever.genieai_retriever_arangodb as mod
 
-        monkeypatch.setenv("OKF_IDENTITY_JOIN_URL", "http://okf-server:3000/api/okf/concepts/resolve-repos")
+        monkeypatch.setenv("OKF_IDENTITY_JOIN_URL", "http://okf-server:3002/api/okf/concepts/resolve-repos")
         monkeypatch.setenv("OKF_IDENTITY_CLIENT_ID", "okf-identity-join")
         monkeypatch.setenv("OKF_IDENTITY_CLIENT_SECRET", "s3cret")
         monkeypatch.setenv("OKF_KEYCLOAK_TOKEN_URL", "https://kc/realms/genie/protocol/openid-connect/token")
         assert mod._identity_join_config() == (
-            "http://okf-server:3000/api/okf/concepts/resolve-repos",
+            "http://okf-server:3002/api/okf/concepts/resolve-repos",
             "okf-identity-join",
             "s3cret",
             "https://kc/realms/genie/protocol/openid-connect/token",
@@ -61,7 +61,7 @@ class TestIdentityJoinRequest:
     def test_posts_deduped_pairs_and_maps_rows_back_to_chunk_keys(self, monkeypatch):
         import retriever.genieai_retriever_arangodb as mod
 
-        monkeypatch.setenv("OKF_IDENTITY_JOIN_URL", "http://okf-server:3000/api/okf/concepts/resolve-repos")
+        monkeypatch.setenv("OKF_IDENTITY_JOIN_URL", "http://okf-server:3002/api/okf/concepts/resolve-repos")
         monkeypatch.setenv("OKF_IDENTITY_CLIENT_ID", "okf-identity-join")
         monkeypatch.setenv("OKF_IDENTITY_CLIENT_SECRET", "s3cret")
         monkeypatch.setenv("OKF_KEYCLOAK_TOKEN_URL", "https://kc/token")
@@ -86,7 +86,7 @@ class TestIdentityJoinRequest:
         # ONE POST, TWO unique pairs (c1 deduped across k1/k2; k4 has no fid).
         post.assert_called_once()
         args, kwargs = post.call_args
-        assert args[0] == "http://okf-server:3000/api/okf/concepts/resolve-repos"
+        assert args[0] == "http://okf-server:3002/api/okf/concepts/resolve-repos"
         assert args[1] == "svc-token"
         assert args[2]["pairs"] == [
             {"graph_name": "OKF_r_v1", "concept_id": "c1"},
@@ -103,7 +103,7 @@ class TestIdentityJoinRequest:
     def test_slices_at_the_endpoint_cap_500(self, monkeypatch):
         import retriever.genieai_retriever_arangodb as mod
 
-        monkeypatch.setenv("OKF_IDENTITY_JOIN_URL", "http://okf-server:3000/api/okf/concepts/resolve-repos")
+        monkeypatch.setenv("OKF_IDENTITY_JOIN_URL", "http://okf-server:3002/api/okf/concepts/resolve-repos")
         monkeypatch.setenv("OKF_IDENTITY_CLIENT_ID", "c")
         monkeypatch.setenv("OKF_IDENTITY_CLIENT_SECRET", "s")
         monkeypatch.setenv("OKF_KEYCLOAK_TOKEN_URL", "https://kc/token")
@@ -124,7 +124,7 @@ class TestIdentityJoinRequest:
         one the raw AQL read sat behind) degrades to untouched metadata."""
         import retriever.genieai_retriever_arangodb as mod
 
-        monkeypatch.setenv("OKF_IDENTITY_JOIN_URL", "http://okf-server:3000/api/okf/concepts/resolve-repos")
+        monkeypatch.setenv("OKF_IDENTITY_JOIN_URL", "http://okf-server:3002/api/okf/concepts/resolve-repos")
         monkeypatch.setenv("OKF_IDENTITY_CLIENT_ID", "c")
         monkeypatch.setenv("OKF_IDENTITY_CLIENT_SECRET", "s")
         monkeypatch.setenv("OKF_KEYCLOAK_TOKEN_URL", "https://kc/token")
@@ -162,7 +162,7 @@ class TestIdentityWriteBack:
     def test_service_token_uses_client_credentials_and_caches(self, monkeypatch):
         import retriever.genieai_retriever_arangodb as mod
 
-        monkeypatch.setenv("OKF_IDENTITY_JOIN_URL", "http://okf-server:3000/api/okf/concepts/resolve-repos")
+        monkeypatch.setenv("OKF_IDENTITY_JOIN_URL", "http://okf-server:3002/api/okf/concepts/resolve-repos")
         monkeypatch.setenv("OKF_IDENTITY_CLIENT_ID", "okf-identity-join")
         monkeypatch.setenv("OKF_IDENTITY_CLIENT_SECRET", "s3cret")
         monkeypatch.setenv("OKF_KEYCLOAK_TOKEN_URL", "https://kc/token")

@@ -127,8 +127,11 @@ class RunRequestBody(BaseModel):
     every bad plan, no 422 side door (the wire contract states no bounds;
     none is invented here). ``resume`` is the pause-resume body (§6.1,
     verbatim shape — the opaque continuation and one decision per pending
-    call), present only on a resumed segment: the core validates it (the
-    ordered refusals land as ``run_error``, never a 422), and the models
+    call), present only on a resumed segment: the core validates it — the
+    ordered refusals answer a PRE-STREAM 422 (ADR-017 D3b: a refusal must
+    never strand the caller's recorded decision behind an opened SSE 200;
+    an in-stream slip rides the ``resume_refused`` marker beside the
+    ``run_error`` terminal) — and the models
     of its shape live in ``agent.continuation`` — the core owns them, the
     surface only carries them. ``turn_id`` is the run's turn identity
     (optional, the BFF's queryId): it reaches the pause mint's idempotency
@@ -783,6 +786,20 @@ async def runs(body: RunRequestBody):
             resume=body.resume,
             turn_id=body.turn_id,
         )
+        # The pre-stream resume gate (ADR-017 D3b): a resumed run's
+        # validation runs BEFORE the stream opens, so a refusal is a 4xx
+        # JSON answer — never a 200 whose SSE body refuses. The BFF maps
+        # the 4xx to its pause-decision revert (the decision it recorded
+        # before this call is decidable again); a refusal that slips past
+        # this gate (the expiry race) announces the distinguishable
+        # `resume_refused` seam event from inside the run instead. The
+        # claim releases here — the refused request held it only for the
+        # validation, and a leaked slot would strand the lane.
+        refusal = runtime.resume_refusal(request)
+        if refusal is not None:
+            logger.info("run refused at the pre-stream resume gate: %s", refusal)
+            await admit_ctx.__aexit__(None, None, None)
+            return JSONResponse({"error": "resume_refused", "message": refusal}, status_code=422)
         return StreamingResponse(
             _run_stream(runtime, request, admit_ctx),
             media_type="text/event-stream",

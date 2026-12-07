@@ -58,9 +58,18 @@ only the deadline the caller communicated.
 | 429 | `{"error": "admission_refused", "message": …}` + `Retry-After: 1` | every admission-lane slot is held |
 | 503 | `{"error": "budget_configuration_missing", "message": …, "missing_knobs": [...]}` | a required budget knob is missing or unusable — the refusal names EVERY knob |
 | 503 | `{"error": "run_surface_unconfigured", "message": …}` | the port assembly's own fail-closed read refused (a missing doc-repo / TEI URL, or the okf-server URL on a deployment that RUNS the OKF pillar) |
+| 422 | `{"error": "resume_refused", "message": …}` | the request carries a `resume` whose validation refused (ADR-017 D3b: the ordered refusals — an unusable or unsigned continuation, an expired one, a foreign user, a pipeline mismatch, a decision-coverage gap, an option outside the set). The stream never opens on a refused resume: the caller's recorded decision stays revertable |
 
 The admission claim is taken BEFORE the response starts: a saturated lane
-answers 429 with no stream byte written (`app.py`, `runs`).
+answers 429 with no stream byte written (`app.py`, `runs`). The same holds
+for the resume refusal: the claim is released by the refusal, and a caller
+that repairs the request is admitted again.
+
+A resumed-run refusal that slips past the pre-stream gate (the expiry race
+between the gate and the run's own re-validation) rides the stream as the
+distinguishable `resume_refused` marker event (below), NOT as a 422 — the
+stream is already open, and the BFF's consumer un-consumes its recorded
+decision through it.
 
 ## 2. The stream — the seam envelope
 
@@ -109,6 +118,7 @@ collides with one (`agent/events.py`, `BFF_FRAME_NAMES`).
 | `verdict` | the verification payload | the citation verdict, after the last text event and before the terminal. |
 | `run_finished` | `{"outcome": "answered"}` | the terminal: an answer was delivered. |
 | `run_error` | `{"code": …, "message": …}` | the terminal: the run failed honestly. `code` is the outcome (`error`, `budget_exhausted`). |
+| `resume_refused` | `{"message": …}` | ADR-017 D3b: a resumed run the core refused IN-STREAM (the pre-stream gate's expiry race) announces this marker BEFORE its `run_error` terminal — it is NOT a terminal. The BFF's consumer un-consumes the pause decision it recorded through it; a BFF that does not know the kind ignores it (additive envelope), and the non-streaming JSON answer never carries a resume, so it omits the kind. |
 
 **The wire order is pinned:** `run_started` → the tool events →
 `text_message_started`, `text_message_content`, `text_message_finished` →

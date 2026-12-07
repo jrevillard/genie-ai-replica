@@ -116,12 +116,14 @@ describe('architecture: import boundaries', () => {
 
   test('R1: domain imports no I/O library', () => {
     const IO = ['express', 'arangojs', 'axios', 'ioredis', 'redis', 'pg',
-      'keycloak-connect', 'nodemailer', 'fs', 'child_process', 'http', 'https', 'net'];
+      'keycloak-connect', 'nodemailer', 'fs', 'child_process', 'http', 'https', 'net',
+      'shared-lib'];
     const violations = [];
     for (const file of walk(path.join(SRC, 'domain'))) {
       const code = fs.readFileSync(file, 'utf8');
       for (const lib of IO) {
-        if (new RegExp(`require\\(\\s*['"]${lib}(/[^'"]*)?['"]\\s*\\)`).test(code)) {
+        // node:fs and node:child_process are the same libraries under the prefix.
+        if (new RegExp(`require\\(\\s*['"](node:)?${lib}(/[^'"]*)?['"]\\s*\\)`).test(code)) {
           violations.push(`${rel(file)} -> ${lib}`);
         }
       }
@@ -229,11 +231,13 @@ a count guessed in this document.
 - [ ] **Step 6: Lint and format the new file**
 
 ```bash
-cd components/gov-chat-backend && npm run lint -- __tests__/architecture.test.js && npm run format:check -- __tests__/architecture.test.js
+cd components/gov-chat-backend && npx eslint __tests__/architecture.test.js && npx prettier --check __tests__/architecture.test.js
 ```
 Expected: PASS (fix any ESLint/Prettier finding before committing; the flat
 config may complain about the `module.exports` of the constants or an unused
-export — adjust the file, not the config).
+export — adjust the file, not the config). Target the FILE: `npm run
+format:check` globs the whole tree and fails on a stale `coverage/` report
+(measured: 3 coverage files), which is not this MR's concern.
 
 - [ ] **Step 7: Cross-check the allowlist against the real legacy tree**
 
@@ -242,7 +246,8 @@ cd components/gov-chat-backend
 node -e "
 const fs=require('fs'),path=require('path');
 const A=['config.js','constants','controllers','index.js','metrics.js','middleware','routes','scripts','services','tests','tracing.js','tracing-db.js','swagger-definition.js','swagger-oauth2-base.js','swagger-schemas.js'];
-const top=fs.readdirSync('.').filter(n=>!['node_modules','coverage','coverage-json','logs','reports','__tests__','src','.git'].includes(n));
+// eslint.config.js is tooling that never migrates into src/; it is not a legacy area.
+const top=fs.readdirSync('.').filter(n=>!['node_modules','coverage','coverage-json','logs','reports','__tests__','src','.git','eslint.config.js'].includes(n));
 const covered=top.filter(n=>A.includes(n));
 const missing=top.filter(n=>!A.includes(n)&&fs.statSync(n).isFile()&&n.endsWith('.js'));
 console.log('covered:', covered.length);

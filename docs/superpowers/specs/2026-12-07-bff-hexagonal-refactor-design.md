@@ -15,7 +15,7 @@ architectural boundary: 11 routers, 19 top-level services (34 files under
 `services/` recursively, the translation subdirectory included), 3
 middlewares, 46 `shared-lib` imports outside tests and scripts. I/O is
 concentrated in the services (measured over
-services+routes+controllers+middleware+root: arangojs ×9, axios ×5, fs ×8,
+services+routes+controllers+middleware+root: arangojs ×9, axios ×5, fs ×10,
 ioredis ×1). The agent service, built alongside it, is hexagonal with
 enforced dependency rules; the BFF should speak the same language.
 
@@ -33,7 +33,7 @@ bus in v1. The chosen model is hexagonal with an onion/DDD interior.
 | Delivery | Long branch `refactor/bff-hexagonal`, stacked MRs per domain |
 | Layout | Global hexagon: `src/{domain,ports,adapters,host}` |
 | Interior | Onion/DDD: use cases, domain model, domain services, domain events |
-| Architecture test | ArchUnitTS inside the existing Jest run, with a ratchet |
+| Architecture test | a custom import-boundary gate inside the existing Jest run, with a ratchet (ArchUnitTS was probed and dropped: it cannot follow CommonJS `require()` edges) |
 | Ports | One port per capability the domain names; owned by the consuming domain |
 | CQRS bus | Not in v1 |
 
@@ -72,6 +72,7 @@ components/gov-chat-backend/
       redis/
       clamav/
       smtp/
+      cpu-translation/
     host/
       http/            # express app, routers (driving adapters), middleware
       composition.js   # wiring root: instantiate adapters, inject into use cases
@@ -165,9 +166,9 @@ First ports, by number of today's consumers:
 | Port | Business need | Adapters | Today's consumers |
 |---|---|---|---|
 | `conversation-store` | read/write conversations & messages | `arangodb/conversation-store` | chat-history, query |
-| `token-verifier` | who is speaking, from a token | `keycloak/token-verifier` | auth middleware → 12 routers |
+| `token-verifier` | who is speaking, from a token | `keycloak/token-verifier` | auth middleware → 11 routers |
 | `llm-chat` | ask the model, stream | `opea/chatqna`, `vllm/direct` | query-service |
-| `translation` | translate question/answer | `vllm/translation` | translation-service |
+| `translation` | translate question/answer | `vllm/translation`, `cpu-translation/translation` (in-process) | translation-service |
 | `retrieval` | search the corpus | `opea/retriever`, `okf/retrieval` | query, retrieval-config-client |
 | `log-reader` | read a service's logs | `victorialogs/log-reader` | logs-service, admin-dashboard-service |
 | `cache` | TTL cache | `redis/cache` | redis-cache-client |

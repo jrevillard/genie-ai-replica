@@ -16,6 +16,10 @@ checklist pointer, not a second protocol.
   /tmp), reused, never edited to refill counters; its path is reported to the orchestrator.
 - C=5 global / F=3 fix reviews (this run's budgets.json defaults unless overridden).
 - Findings: smallest fix / already handled / extracted issue (`status::backlog` once).
+- Every review dispatch names its skill explicitly: global = `/code-review`;
+  fix review = `superpowers:requesting-code-review` on BASE_SHA..HEAD_SHA;
+  quality = `/simplify` then `/test-audit`. A dispatch without its named skill is
+  not a valid review.
 - Review roles are labelled in the description: `Global code-review`, `FIX-REVIEW`,
   `Simplify: <angle>`, `Test-audit: <angle>`.
 - Quality pass always: `/simplify` then `/test-audit`; broad impact resets c=0.

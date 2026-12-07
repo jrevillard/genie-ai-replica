@@ -609,8 +609,51 @@ describe('ChatHistoryService', () => {
     describe('findOriginatingQuery', () => {
       it('should return null when no originating query found', async () => {
         mockDb.query.mockResolvedValue(createMockCursor([]));
-        const result = await chatHistoryService.findOriginatingQuery('msg-1');
+        const result = await chatHistoryService.findOriginatingQuery('msg-1', 'user-1');
         expect(result).toBeNull();
+        // The miss answers from the owner lookup alone — the document is
+        // never fetched.
+        expect(mockDb.query).toHaveBeenCalledTimes(1);
+      });
+
+      it('should return the originating query when caller owns it', async () => {
+        mockDb.query
+          .mockResolvedValueOnce(createMockCursor(['user-1'])) // ownership lookup
+          .mockResolvedValueOnce(
+            createMockCursor([{ query: { _key: 'q-1', userId: 'user-1' }, relationship: { responseType: 'primary' } }])
+          );
+        const result = await chatHistoryService.findOriginatingQuery('msg-1', 'user-1');
+        expect(result).toEqual({
+          query: { _key: 'q-1', userId: 'user-1' },
+          relationship: { responseType: 'primary' }
+        });
+        expect(mockDb.query).toHaveBeenCalledTimes(2);
+      });
+
+      it('should return null when caller does not own the query — the gate answers before any fetch', async () => {
+        mockDb.query.mockResolvedValueOnce(createMockCursor(['other-user'])); // different owner
+        const result = await chatHistoryService.findOriginatingQuery('msg-1', 'user-1');
+        expect(result).toBeNull();
+        // ONE query: the ownership gate fired and the document was never
+        // fetched — this count is what separates the refusal from a fetch
+        // that crashed into the catch's null.
+        expect(mockDb.query).toHaveBeenCalledTimes(1);
+      });
+
+      it('should return the caller-owned document when several queries link one message', async () => {
+        // The engine's row order is not ours to assume: the first owner in
+        // the owner list may be another user's, and the caller must still
+        // get their own document — never a foreign one, never a 404.
+        mockDb.query
+          .mockResolvedValueOnce(createMockCursor(['attacker-user', 'user-1'])) // ownership lookup, foreign row first
+          .mockResolvedValueOnce(
+            createMockCursor([{ query: { _key: 'q-1', userId: 'user-1' }, relationship: { responseType: 'primary' } }])
+          );
+        const result = await chatHistoryService.findOriginatingQuery('msg-1', 'user-1');
+        expect(result).toEqual({
+          query: { _key: 'q-1', userId: 'user-1' },
+          relationship: { responseType: 'primary' }
+        });
       });
     });
   });

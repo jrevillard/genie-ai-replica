@@ -1037,21 +1037,55 @@ class ChatHistoryService {
   }
 
   /**
-   * Find the originating query for a message
+   * Find the originating query for a message, enforcing ownership.
    * @param {String} messageId - Message ID
-   * @returns {Promise<Object|null>} Query information or null if not found
+   * @param {String} userId - Caller userId (iss_sub) for ownership validation
+   * @returns {Promise<Object|null>} Query information, or null when the
+   *   message has no originating query OR the query belongs to another
+   *   user (a foreign query reads as none — existence never revealed).
    */
-  async findOriginatingQuery(messageId) {
+  async findOriginatingQuery(messageId, userId) {
     try {
-      logger.info(`Finding originating query for message ${messageId}`);
+      logger.info(`Finding originating query for message ${messageId} for user ${userId}`);
+
+      // Ownership + existence check: read only the candidate's owner
+      // before the full document. A foreign query and a missing one both
+      // arrive as null — the caller answers one 404 for both.
+      const ownerCursor = await this.db.query(aql`
+        FOR edge IN queryMessages
+          FILTER edge._to == ${'messages/' + messageId}
+
+          FOR q IN queries
+            FILTER q._id == edge._from
+
+            RETURN q.userId
+      `);
+      const ownerIds = await ownerCursor.all();
+      if (ownerIds.length === 0) {
+        logger.info(`No originating query found for message ${messageId}`);
+        return null;
+      }
+      // A message can carry edges from more than one query, and the
+      // engine's row order is not ours to assume — the gate asks whether
+      // ANY candidate belongs to the caller, never whether the first one
+      // does. The fetch below re-filters by owner, so the returned
+      // document is caller-owned by construction whichever row order the
+      // engine picks. The refusal logs the caller, never the owner: the
+      // owner's identity is the same fact the shared 404 refuses to
+      // reveal over the wire.
+      if (!ownerIds.includes(userId)) {
+        logger.warn(`User ${userId} attempted to access a query of message ${messageId} they do not own`);
+        return null;
+      }
 
       const cursor = await this.db.query(aql`
         FOR edge IN queryMessages
           FILTER edge._to == ${'messages/' + messageId}
-          
+
           FOR q IN queries
             FILTER q._id == edge._from
-            
+            FILTER q.userId == ${userId}
+
             RETURN {
               query: q,
               relationship: {

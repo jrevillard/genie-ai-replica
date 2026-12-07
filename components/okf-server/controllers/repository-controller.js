@@ -1387,8 +1387,12 @@ async function resolveConceptIdentity(req, { concept_id, graph_name = null }, sp
     try {
       repoDoc = await repoService.getById(repo_id, { authz: readAuthzForService(req) });
     } catch (err) {
-      if (!(err instanceof RepoError)) throw err; // infra failure: the request fails, not the row
-      continue; // authz-aware getById drops out-of-scope/vanished candidates by throwing — skip, never leak
+      if (!(err instanceof RepoError) || err.code !== 'REPO_NOT_FOUND') throw err;
+      // REPO_NOT_FOUND only: the authz-aware getById drops out-of-scope and
+      // vanished candidates by throwing it — skip the candidate, never leak
+      // it. Any OTHER RepoError (AUTHZ_TYPE_ERROR, the fail-closed guard)
+      // and every raw infra error rethrows: the request fails loudly.
+      continue;
     }
     if (!repoDoc) continue;
     try {

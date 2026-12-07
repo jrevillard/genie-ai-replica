@@ -2491,4 +2491,26 @@ describe('repository-controller — #2412 security round (N-1 closed-mode candid
     expect(res.body.results[0].resolved).toBe(true);
     expect(res.body.results[1]).toEqual({ graph_name: 'a', concept_id: 'b\u0000c', resolved: false });
   });
+
+  // R3 (round-2 security review LOW-1) — the skip is for REPO_NOT_FOUND
+  // only. getById's OTHER RepoError, AUTHZ_TYPE_ERROR, is the deliberate
+  // fail-closed guard ("a wrong-typed authz must never fail open"); if it
+  // ever fired here it must stay a loud 500, not silently resolve the whole
+  // batch false.
+  it('CLOSED MODE: a non-NOT_FOUND RepoError (AUTHZ_TYPE_ERROR) still fails the request loudly', async () => {
+    conceptMetaService.listReposForConcept.mockResolvedValueOnce(['r-any']);
+    repoService.getById.mockImplementation(async () => {
+      throw new RepoError('AUTHZ_TYPE_ERROR', 'authz must be a Set of repo_ids or null', 500);
+    });
+
+    const { res, next } = await drive(controller.resolveConceptReposBatch, {
+      okfIsSuperAdmin: false,
+      okfScopes: ['okf:t:r-open:read'],
+      body: { pairs: [{ graph_name: 'OKF_r-open_v1', concept_id: 'c1' }] }
+    });
+
+    expect(next).toHaveBeenCalled();
+    expect(next.mock.calls[0][0].code).toBe('AUTHZ_TYPE_ERROR');
+    expect(next.mock.calls[0][0].status).toBe(500);
+  });
 });

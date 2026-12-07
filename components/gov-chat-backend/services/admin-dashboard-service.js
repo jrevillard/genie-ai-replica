@@ -624,20 +624,8 @@ class AdminDashboardService {
   }
 
   /**
-   * Lazy MELT seam accessor for the shared VictoriaLogsClient.
-   * Mirrors `LogsService._getVlClient()` so both services build clients
-   * identically from `../shared-lib/melt`.
-   *
-   * Single-flight: concurrent first-callers construct exactly one
-   * client. Without this guard, three parallel callers build three
-   * clients, each runs the 3-attempt health probe for a total of 9
-   * outbound probes during a VL outage (3 callers × 3 attempts), and
-   * the axios pool fragments across three independent adapters.
-   *
-   * The promise is cleared on rejection so the NEXT caller retries
-   * the construction (the original copy of this helper silently kept
-   * the rejected promise cached forever, so every caller after a
-   * failed probe observed the same rejection until pod restart).
+   * Delegates to the log-reader adapter, which owns the MELT client and its
+   * single-flight construction (src/adapters/victorialogs/log-reader.js).
    */
   _getVlClient() {
     // The log-reader adapter owns the MELT client and its single-flight

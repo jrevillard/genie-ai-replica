@@ -765,6 +765,11 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
     // A suite spans many calls: a TTL expiry (or a model change) mid-suite
     // means two models produced it, and the label must say so.
     const genModels = new Set();
+    // #2173 — hoisted so the tally below the try reads them: the
+    // invalid-row discards, the stall flag, the LLM call count.
+    const discarded = [];
+    let genStalled = false;
+    let genCalls = 0;
     try {
       // temperature 0.7 (not the extraction default 0.0) — adversarial
       // negatives must VARY generation to generation. Story 1-8f: the ask
@@ -809,7 +814,6 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
       //
       // Without a binding there is no context to apply: the suite is the
       // deployment's, and the behaviour is unchanged.
-      const discarded = [];
       const carrierNames = new Set(
         siblings.map((s) =>
           String((s && s.name) || '')
@@ -883,6 +887,9 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
         const callTopics = takeTopics(sampleTopics(Math.max(needR, 0)));
         const rowsInCall = cP + cN + cNm + cM + cA + callTopics.length;
         if (!rowsInCall) break;
+        // #2173 — count only the calls that actually reach the LLM (a
+        // satisfied iteration breaks above this line and counts zero).
+        genCalls += 1;
         const callPrompt = suitePrompt(repo, fm, siblings, cP, cN, callTopics, cNm, cM, cA, {
           outSiblings,
           carrierMapText
@@ -924,6 +931,7 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
           llm.off_domain.length +
           llm.abstention.length;
         if (after === before) {
+          genStalled = true;
           // No progress this call (LLM repeated/exhausted) — stop; the
           // per-class deterministic fallbacks fill the remainder honestly.
           logger.warn('head-suite.generate.no_progress', {
@@ -1134,6 +1142,30 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
       seenNeg.add(k);
       return true;
     });
+    // #2173 — the GENERATION TALLY (the RAGAS grounding-tally mirror,
+    // !1078): a 24-of-25 generation must be visible in the record —
+    // requested vs kept per class, the invalid-row discards, whether the
+    // loop stalled and how many LLM calls it made. Positives have NO
+    // deterministic fallback, so a silent shortfall overstates the suite's
+    // own coverage; the panel reads this field and says so.
+    const generation = {
+      requested: {
+        positive: nPositive,
+        negative: siblings.length ? nNegative : 0,
+        near_miss: nNearMiss,
+        meta: nMeta,
+        off_domain: nRandom,
+        ...(nAbstention ? { abstention: nAbstention } : {})
+      },
+      kept: {
+        positive: dedupedPositives.length,
+        negative: dedupedNegatives.length,
+        boundary_migrated: boundaryRows.length
+      },
+      discarded_invalid: discarded.length,
+      stalled: genStalled,
+      calls: genCalls
+    };
     const suiteDoc = {
       _key: suiteKey,
       repo_id: repoId,
@@ -1154,6 +1186,8 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
         // stamp: the suite then holds the deterministic fallback rows, and
         // naming any model there would be a lie.
         generator: genModels.size ? [...genModels].map((m) => `llm:${m}`).join(',') : 'none',
+        // #2173 — the requested-vs-kept tally (see above).
+        generation,
         sibling_names: siblings.map((s) => s.name),
         off_domain_topics: randomTopics,
         // Story 1-8d — the forbidden list this suite was generated against.

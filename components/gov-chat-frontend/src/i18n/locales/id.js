@@ -3897,6 +3897,8 @@ export default {
         removeTip: 'Hapus "{tag}" — tag ini memveto {n} tes positif',
         tripwire: 'Siklus ini merusak {n} tes positif — tag yang ditambahkan terlalu menekan. Kembalikan?',
         tripwireRevert: 'Lihat opsi pengembalian',
+        generationShortfall:
+          'Menghasilkan {got} dari {want} positif — generator berhenti sebelum target{stall}. Buat ulang jika cakupan penting.',
         staleSnapshot: 'Tag berubah sejak suite ini dibuat — buat ulang untuk baris terlarang yang terbaru.',
         ledger: {
           title: 'Buku besar suntingan',

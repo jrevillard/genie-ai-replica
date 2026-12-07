@@ -761,6 +761,20 @@
                 )
               }}
             </span>
+            <!-- #2173: the suite record says the generator came up SHORT of
+                 the requested positives (that class has no deterministic
+                 fallback) — say it, don't overstate the coverage. -->
+            <span v-if="suiteShortfall" class="okf-headtest__stale-suite">
+              {{
+                translate(
+                  'okf.testingLab.suites.generationShortfall',
+                  'Generated {got} of {want} positives — the generator came up short{stall}. Regenerate if the coverage matters.'
+                )
+                  .replace('{got}', String(suiteShortfall.got))
+                  .replace('{want}', String(suiteShortfall.want))
+                  .replace('{stall}', suiteShortfall.stalled ? ' mid-generation' : '')
+              }}
+            </span>
             <!-- 2026-10-10 (live 409): say WHY the corpus column cannot fill
                  on a repo that was never ingested. -->
             <span v-if="!corpusAvailable" class="okf-headtest__stale-suite">
@@ -3048,6 +3062,18 @@ export default {
       const a = norm(snap);
       const b = norm(fm);
       return a.length !== b.length || a.some((x, i) => x !== b[i]);
+    },
+    /** #2173: the generation tally's shortfall — the suite record says
+     * requested vs kept; a silent shortfall overstated coverage (live
+     * 2026-11-25: 24 of 25, no signal). Null when satisfied or absent
+     * (legacy suites carry no tally). */
+    suiteShortfall() {
+      const g = this.suite && this.suite.payload && this.suite.payload.generation;
+      if (!g || !g.requested || !g.kept) return null;
+      const want = g.requested.positive || 0;
+      const got = g.kept.positive || 0;
+      if (!(want > 0) || got >= want) return null;
+      return { want, got, stalled: !!g.stalled };
     },
     /** 1-8d: the Revert panel's entries, display-capped at 10 (the server
      * already bounds its history at 10 — the slice is belt and braces). */

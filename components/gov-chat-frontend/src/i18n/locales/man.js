@@ -3829,6 +3829,8 @@ export default {
         removeTip: '«{tag}» fiti — a bɛ positive testu {n} veto',
         tripwire: 'Nying cycle bɛ positive testu {n} jaŋ — tag kafuta bɛ o-suppress ke. A fitindi?',
         tripwireRevert: 'View revert options',
+        generationShortfall:
+          'An samu {got} daga {want} masu tabbatarwa — mai tsarawa ya ragu{stall}. Sake tsarawa idan yaduwa ta da muhimmanci.',
         staleSnapshot: 'Tagolu yailamata suite generate koto — forbidden row kura lafiya a regenerate.',
         ledger: {
           title: 'Deftere baydi',

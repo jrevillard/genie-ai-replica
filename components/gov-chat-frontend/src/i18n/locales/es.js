@@ -3933,6 +3933,8 @@ export default {
         removeTip: 'Eliminar «{tag}» — vetó {n} prueba(s) positiva(s)',
         tripwire: 'Este ciclo rompió {n} pruebas positivas — las etiquetas añadidas sobre-suprimen. ¿Revertir?',
         tripwireRevert: 'Ver opciones de reversión',
+        generationShortfall:
+          'Se generaron {got} de {want} positivas — el generador se quedó corto{stall}. Regenere si la cobertura importa.',
         staleSnapshot:
           'Las etiquetas cambiaron desde que se generó esta suite — regenere para obtener filas prohibidas actualizadas.',
         ledger: {

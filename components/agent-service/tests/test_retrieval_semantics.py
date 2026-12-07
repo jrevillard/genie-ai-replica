@@ -634,11 +634,7 @@ def test_dense_leg_carries_the_owner_fence_on_an_okf_graph():
     assert build_aql_repo_fence_clause() in aql
     # It runs BEFORE the LIMIT: a fenced row must not consume a top-k slot.
     assert aql.index("okf_repositories") < aql.index("LIMIT")
-
-
-def test_dense_leg_fence_is_bound_to_its_own_graph():
-    adapter = make_adapter({"COSINE_SIMILARITY": []}, config_env={"OKF_ENABLED": "1"}, graph_name="OKF_gov_v1")
-    run(adapter.dense_search([0.1], [], "OR"))
+    # And it reads THIS leg's graph, not the env default.
     _, bind_vars = next((a, b) for a, b in adapter.executed if "COSINE_SIMILARITY" in a)
     assert bind_vars["fence_graph"] == "OKF_gov_v1"
 

@@ -225,6 +225,20 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
       });
     });
 
+    test('gate(b): a second unresolvable read site is not laundered by a resolvable twin', () => {
+      const files = repoFiles();
+      files[ENV_CONFIG_FILE] = files[ENV_CONFIG_FILE].replace(
+        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),',
+        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),\n            k2=int(source.get("RETRIEVER_ARANGO_K", derive(4))),'
+      );
+      withTree('agent-parity-b7-', files, (root) => {
+        const { errors } = validateAgentParityManifest(root);
+        expect(
+          errors.some((e) => e.includes('gate(b)') && e.includes('RETRIEVER_ARANGO_K') && e.includes('cannot resolve'))
+        ).toBe(true);
+      });
+    });
+
     test('gate(a): an agent-read row that rides one surface only is caught', () => {
       const files = repoFiles();
       const manifest = JSON.parse(files[MANIFEST_FILE]);

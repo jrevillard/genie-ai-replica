@@ -124,14 +124,17 @@ function parseReads(source, constants) {
   const reads = {};
   const unresolved = [];
   let m;
-  const seen = new Map();
+  // Per read SITE, not per name: one resolvable site must not launder a
+  // second unresolvable site of the same knob (the sweep's promise is
+  // that no read slips past unjudged, not that each name appears once).
+  const sites = new Map();
   PY_ANY_READ.lastIndex = 0;
   while ((m = PY_ANY_READ.exec(source)) !== null) {
-    if (KNOB_NAME.test(m[1])) seen.set(m[1], true);
+    if (KNOB_NAME.test(m[1])) sites.set(m[1], (sites.get(m[1]) || 0) + 1);
   }
   PY_ANY_SUBSCRIPT.lastIndex = 0;
   while ((m = PY_ANY_SUBSCRIPT.exec(source)) !== null) {
-    if (KNOB_NAME.test(m[1])) seen.set(m[1], true);
+    if (KNOB_NAME.test(m[1])) sites.set(m[1], (sites.get(m[1]) || 0) + 1);
   }
   PY_READ.lastIndex = 0;
   while ((m = PY_READ.exec(source)) !== null) {
@@ -143,10 +146,12 @@ function parseReads(source, constants) {
           `(${m[2].trim()}) — extend the parser, never weaken it`
       );
     }
-    seen.delete(m[1]);
+    sites.set(m[1], (sites.get(m[1]) || 1) - 1);
     reads[m[1]] = value;
   }
-  for (const name of seen.keys()) unresolved.push(name);
+  for (const [name, unjudged] of sites) {
+    if (unjudged > 0) unresolved.push(name);
+  }
   return { reads, unresolved };
 }
 

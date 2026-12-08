@@ -343,11 +343,12 @@
   query path reads, rendered from the SAME values keys the sibling
   templates render them from (opea.retriever.* for the retrieval knobs,
   opea.reranker.* for the adaptive-selection math, opea.embedding.modelId
-  for the embedding model the TEI tier serves). One values override moves
-  both lanes. One split is deliberate: RERANKING_STRATEGY follows the
-  RETRIEVAL tier's key (opea.retriever.rerankingStrategy — the same key
-  the retriever template reads), so an operator tuning retrieval moves
-  the agent with it; RERANKING_THRESHOLD, RERANKER_TOP_N and the
+  for the embedding model the TEI tier serves). RERANKING_STRATEGY
+  follows the RETRIEVAL tier's key (opea.retriever.rerankingStrategy) on
+  every lane that reads it — the retriever, the agent, and chatqna
+  (whose legacy opea.chatqna.rerankingStrategy key still wins for
+  chatqna during its one-release deprecation window); RERANKING_THRESHOLD,
+  RERANKER_TOP_N and the
   RERANKER_SCORE_* pair follow opea.chatqna.* because those keys exist
   nowhere else in the chart — the chatqna block is their only home. The
   family, its defaults and its written waivers are pinned by the parity

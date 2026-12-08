@@ -27,6 +27,7 @@ class AnalyticsService {
     this.dbService = dbService;
     this.db = null;
     this.analytics = null;
+    this.analyticsStore = null;
     this.events = null;
     this.queriesCollection = null;
     this.usersCollection = null;

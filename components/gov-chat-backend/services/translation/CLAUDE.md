@@ -80,7 +80,7 @@ the chatqna backend:
 
 ```bash
 C=$(docker ps --format '{{.Names}}' | grep -E 'genieai.*_backend\.' | head -1)
-docker exec "$C" node -e "const {createRedisCacheClient}=require('/app/services/redis-cache-client');const r=createRedisCacheClient({enableOfflineQueue:true,maxRetriesPerRequest:null});(async()=>{const k=await r.keys('translation:*');console.log('deleting',k.length);if(k.length)await r.del(k);r.disconnect();})().catch(e=>{console.error(e.message);process.exit(1);});"
+docker exec "$C" node -e "const {createRedisCacheClient}=require('/app/src/adapters/redis/cache-client');const r=createRedisCacheClient({enableOfflineQueue:true,maxRetriesPerRequest:null});(async()=>{const k=await r.keys('translation:*');console.log('deleting',k.length);if(k.length)await r.del(k);r.disconnect();})().catch(e=>{console.error(e.message);process.exit(1);});"
 ```
 
 This deletes only `translation:*` keys (not other Redis data). `TRANSLATION_CACHE=on`

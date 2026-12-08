@@ -56,7 +56,7 @@
       "^\\.\\./shared-lib$": "<rootDir>/../shared/lib/index.js",
       "^\\.\\./\\.\\./shared-lib$": "<rootDir>/../shared/lib/index.js",
       "^\\.\\./shared-lib/validation-utils$": "<rootDir>/../shared/lib/validation-utils.js",
-      "^\\.\\./\\.\\./\\.\\./\\.\\./shared-lib/validation-utils$": "<rootDir>/../shared/lib/validation-utils.js",
+      "^\\.\\./\\.\\./\\.\\./shared-lib/validation-utils$": "<rootDir>/../shared/lib/validation-utils.js",
       "^\\.\\./shared-lib/keycloak-auth-service$": "<rootDir>/../shared/lib/keycloak-auth-service.js"
     },
     "collectCoverageFrom": [

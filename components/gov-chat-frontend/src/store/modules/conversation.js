@@ -305,7 +305,9 @@ const mutations = {
       }
     }
     if (target) {
-      st.resumePause = { message: target, pause: target.agentPause };
+      // The partial answer is set aside WITH the pause: a refusal must
+      // give back what the user had already read, not just the card.
+      st.resumePause = { message: target, pause: target.agentPause, content: target.content };
       delete target.agentPause;
       target.isStreaming = true;
       target.isError = false;
@@ -318,15 +320,16 @@ const mutations = {
   // The resumed run refused in-stream (the BFF terminal's
   // AGENT_RESUME_REFUSED): the server already reverted the decision, so the
   // pause is decidable again — but the card was dismissed at acceptance.
-  // Restore it with the refusal reason on it. The onError guard checks
-  // `resumePause` before committing: the ordinary failure path handles a
-  // turn with no resume set aside.
+  // Restore it with the refusal reason on it, plus the partial answer the
+  // acceptance wiped. A refusal with no resume set aside (a late frame
+  // after a Stop) restores nothing: the interrupted-turn handling owns it.
   reopenAgentPause(st, message) {
     const pending = st.resumePause;
     if (!pending) return;
     st.resumePause = null;
     const target = pending.message;
     target.agentPause = { ...pending.pause, refusal: message || null };
+    target.content = pending.content || '';
     target.isStreaming = false;
     st.conversations[st.openId].isStreaming = false;
     st.agentActivity = freshAgentActivity();
@@ -606,8 +609,11 @@ function streamHandlers({ commit, state, dispatch }) {
       // The in-stream resume refusal (#2419): the decision the user tapped
       // was consumed, the resumed run refused it, and the server reverted
       // it. The card the acceptance dismissed comes back, carrying the
-      // reason, so the pause is re-decidable from the UI.
-      if (error?.code === 'AGENT_RESUME_REFUSED' && state.resumePause) {
+      // reason, so the pause is re-decidable from the UI. This is a
+      // server-sent refusal whatever the local state: even a late frame
+      // (the set-aside pause already abandoned by a Stop) must not mark
+      // the deployment offline.
+      if (error?.code === 'AGENT_RESUME_REFUSED') {
         commit('reopenAgentPause', error.message);
         commit('status/setOnline', null, { root: true });
         return;

@@ -165,11 +165,14 @@ async function proxyAgentRun({
   // terminal, with no refusal marker seen, leaves the decision consumed with
   // nobody to un-consume it (issue #2419 half a).
   let resumeInFlight = Boolean(resume);
-  // The refusal marker's reason, captured when the `resume_refused` seam
-  // event arrives: the run_error right behind it is the refusal's terminal,
-  // and the clients need it distinguishable from an ordinary run failure
-  // (#2419 half b). Null until a marker arrives.
+  // The refusal marker, captured when the `resume_refused` seam event
+  // arrives: the run_error right behind it is the refusal's terminal, and
+  // the clients need it distinguishable from an ordinary run failure
+  // (#2419 half b). The marker is tracked separately from its text: a
+  // marker with no message still marks the terminal (the code is what the
+  // clients map on). Null until a marker arrives.
   let resumeRefusalReason = null;
+  let resumeRefusedSeen = false;
   // The one revert dispatcher: fire-and-forget, logged, never thrown over
   // the terminal that follows (the route's documented best-effort contract).
   const fireResumeRevert = (reason) => {
@@ -277,7 +280,10 @@ async function proxyAgentRun({
     // a resumed run dying now never announces its refusal marker to the
     // switch below. The decision the route recorded is consumed, and the
     // pause must stay decidable: revert it exactly as the marker would have.
-    if (resumeInFlight) {
+    // Scoped to an OPENED SSE 200 (headers sent) like the route's own
+    // start-failure predicate: before that, the route reverts, and a second
+    // revert would only log an absent-pause warning.
+    if (resumeInFlight && res.headersSent) {
       fireResumeRevert('client_disconnect');
     }
     if (!controller.signal.aborted) {
@@ -861,6 +867,7 @@ async function proxyAgentRun({
         // the legacy error contract, and a revert failure must not mask
         // it. The reason is captured for the error frame below: the
         // clients map that code to "pause re-opened" (#2419 half b).
+        resumeRefusedSeen = true;
         resumeRefusalReason =
           typeof event.payload?.message === 'string' && event.payload.message ? event.payload.message : null;
         fireResumeRevert('resume_refused');
@@ -880,8 +887,14 @@ async function proxyAgentRun({
         // clients need to tell it from an ordinary failure to re-open the
         // pause card (#2419 half b) — the code names it, the message is the
         // marker's reason (never the generic run failure text).
-        if (resumeRefusalReason !== null) {
-          finishWithErrorFrame(resumeRefusalReason, 'AGENT_RESUME_REFUSED', seamRunOutcome(event, usageRecord));
+        if (resumeRefusedSeen) {
+          // A marker without text still names the refusal: the code carries
+          // the re-decide signal, the message only the reason.
+          finishWithErrorFrame(
+            resumeRefusalReason ?? 'the resume was refused',
+            'AGENT_RESUME_REFUSED',
+            seamRunOutcome(event, usageRecord)
+          );
         } else {
           finishWithErrorFrame(
             typeof event.payload?.message === 'string' && event.payload.message

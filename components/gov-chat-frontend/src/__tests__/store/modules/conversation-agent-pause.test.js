@@ -433,6 +433,55 @@ describe('conversation store — agent pause', () => {
       expect(store.state.conversation.resumePause).toBeNull();
     });
 
+    it('a refusal restores the partial answer the acceptance wiped', async () => {
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      lastMessage(store).content = 'Let me check the calendar…';
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+      const callbacks = mockSubmitDecisionStream.mock.calls.at(-1)[3];
+      callbacks.onAccepted();
+      // The acceptance reset the turn for the resumed answer.
+      expect(lastMessage(store).content).toBe('');
+
+      callbacks.onError(
+        Object.assign(new Error('the pause path is not served'), { fromServer: true, code: 'AGENT_RESUME_REFUSED' })
+      );
+
+      // What the user had already read is back, beside the card.
+      expect(lastMessage(store).content).toBe('Let me check the calendar…');
+      expect(lastMessage(store).agentPause).toBeDefined();
+    });
+
+    it('a late AGENT_RESUME_REFUSED after a Stop stays online and restores nothing', async () => {
+      // Stop abandoned the set-aside pause; the refusal frame is delivered
+      // anyway. It is still a server-sent refusal: the deployment answered,
+      // so it must never be marked offline.
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+      const callbacks = mockSubmitDecisionStream.mock.calls.at(-1)[3];
+      callbacks.onAccepted();
+      store.dispatch('conversation/abortStream');
+      expect(store.state.conversation.resumePause).toBeNull();
+
+      callbacks.onError(
+        Object.assign(new Error('the pause path is not served'), { fromServer: true, code: 'AGENT_RESUME_REFUSED' })
+      );
+
+      expect(store.state.status.online).toBe(true);
+      for (const msg of store.state.conversation.conversations[store.state.conversation.openId].messages) {
+        expect(msg.agentPause).toBeUndefined();
+      }
+    });
+
     it('an ordinary failure after the acceptance spends the set-aside pause', async () => {
       const store = createStoreWithConversation();
       await startPausedTurn(store);

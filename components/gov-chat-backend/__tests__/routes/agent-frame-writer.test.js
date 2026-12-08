@@ -1924,6 +1924,26 @@ describe('proxyAgentRun — client disconnect mid-run (res.on close)', () => {
   const RESUME_BODY = { continuation: 'signed-continuation', decisions: [{ call_index: 0, approve: true }] };
 
   it('a disconnect on a resumed run with no terminal reverts the decision once (the close-path safety net)', async () => {
+    // The SSE 200 is open (the upstream answered, the writer wrote the
+    // headers) and the stream then dies with the client: no terminal ever
+    // runs, and the marker never arrives.
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
+    const onResumeRefused = jest.fn();
+
+    const res = fakeRes();
+    const runPromise = directRun(res, { resume: RESUME_BODY, onResumeRefused });
+    await flush();
+    expect(res.headersSent).toBe(true);
+
+    res.emit('close');
+    await runPromise;
+    await flush();
+
+    expect(onResumeRefused).toHaveBeenCalledTimes(1);
+  });
+
+  it('a disconnect before the SSE opened never fires the net: the route’s start-failure revert owns it', async () => {
     const onResumeRefused = jest.fn();
     axios.post.mockImplementation((_url, _body, options) => {
       // The upstream never answers; the abort rejects, as the real adapter does.
@@ -1943,7 +1963,8 @@ describe('proxyAgentRun — client disconnect mid-run (res.on close)', () => {
     await runPromise;
     await flush();
 
-    expect(onResumeRefused).toHaveBeenCalledTimes(1);
+    expect(res.headersSent).toBe(false);
+    expect(onResumeRefused).not.toHaveBeenCalled();
   });
 
   it('a resumed run that completes normally never fires the revert', async () => {
@@ -1988,6 +2009,25 @@ describe('proxyAgentRun — client disconnect mid-run (res.on close)', () => {
     expect(error.code).toBe('AGENT_RESUME_REFUSED');
     expect(error.message).toBe('the continuation expired');
     expect(onResumeRefused).toHaveBeenCalledTimes(1);
+  });
+
+  it('a resume_refused marker without a message still names the terminal: the code is the re-decide signal', async () => {
+    axios.post.mockResolvedValue({
+      status: 200,
+      headers: {},
+      data: seamStream([
+        envelope('resume_refused', {}, { seq: 0 }),
+        envelope('run_error', { code: 'error', message: 'upstream died' }, { seq: 1 })
+      ])
+    });
+
+    const res = fakeRes();
+    await directRun(res, { resume: RESUME_BODY, onResumeRefused: jest.fn() });
+    await flush();
+
+    const events = parseSSEEvents(res.writes.join(''));
+    const error = events.find((e) => e.type === 'error');
+    expect(error.code).toBe('AGENT_RESUME_REFUSED');
   });
 
   it('an ordinary run_error keeps the legacy AGENT_RUN_ERROR contract', async () => {

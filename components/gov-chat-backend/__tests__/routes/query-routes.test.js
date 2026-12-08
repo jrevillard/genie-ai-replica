@@ -146,6 +146,8 @@ const { keycloakAuthMiddleware } = require('../../middleware/keycloak-auth-middl
 const { context, propagation, trace } = require('@opentelemetry/api');
 
 const validToken = createValidToken();
+// The caller the auth mock attaches (the `iss#sub` composite the BFF stores).
+const CALLER_ID = 'http://localhost:8080/realms/genie#user-123';
 
 let app;
 beforeAll(() => {
@@ -155,7 +157,7 @@ beforeAll(() => {
 beforeEach(() => {
   jest.clearAllMocks();
   keycloakAuthMiddleware.authenticate.mockImplementation((req, res, next) => {
-    req.user = { iss_sub: 'http://localhost:8080/realms/genie#user-123', _key: 'user-123' };
+    req.user = { iss_sub: CALLER_ID, _key: 'user-123' };
     next();
   });
   // The translator a resolved pair hands back. It delegates to the mocked
@@ -278,7 +280,12 @@ describe('Auth guard', () => {
 // AC1.2: PATCH /:queryId/responsetime
 // ============================================================
 describe('PATCH /:queryId/responsetime', () => {
+  afterEach(() => {
+    queryService.getQuery.mockReset();
+  });
+
   it('should return 200 on success', async () => {
+    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
     const updated = { _key: 'q1', responseTime: 250 };
     queryService.updateQueryResponseTime.mockResolvedValue(updated);
 
@@ -289,6 +296,26 @@ describe('PATCH /:queryId/responsetime', () => {
     expect(queryService.updateQueryResponseTime).toHaveBeenCalledWith('q1', 250);
   });
 
+  it('should refuse a foreign query with the shared 404 and never write it', async () => {
+    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: 'http://localhost:8080/realms/genie#other' });
+
+    const response = await authPatch('/api/queries/q1/responsetime', { responseTime: 250 });
+
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({ message: 'Query not found' });
+    expect(queryService.updateQueryResponseTime).not.toHaveBeenCalled();
+  });
+
+  it('should answer a missing query with the same 404 as a foreign one', async () => {
+    queryService.getQuery.mockRejectedValue(new NotFoundError('Query not found'));
+
+    const response = await authPatch('/api/queries/q1/responsetime', { responseTime: 250 });
+
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({ message: 'Query not found' });
+    expect(queryService.updateQueryResponseTime).not.toHaveBeenCalled();
+  });
+
   it('should return 400 when responseTime is missing', async () => {
     const response = await authPatch('/api/queries/q1/responsetime', {});
 
@@ -297,6 +324,7 @@ describe('PATCH /:queryId/responsetime', () => {
   });
 
   it('should accept responseTime of 0', async () => {
+    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
     const updated = { _key: 'q1', responseTime: 0 };
     queryService.updateQueryResponseTime.mockResolvedValue(updated);
 
@@ -308,6 +336,7 @@ describe('PATCH /:queryId/responsetime', () => {
   });
 
   it('should return 500 via next(error) on service failure', async () => {
+    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
     queryService.updateQueryResponseTime.mockRejectedValue(new Error('DB error'));
 
     const response = await authPatch('/api/queries/q1/responsetime', { responseTime: 250 });
@@ -2192,7 +2221,12 @@ describe('query id correlation on the server span', () => {
 // AC1.6: POST /:queryId/feedback
 // ============================================================
 describe('POST /:queryId/feedback', () => {
+  afterEach(() => {
+    queryService.getQuery.mockReset();
+  });
+
   it('should return 200 on success', async () => {
+    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
     const updated = { _key: 'q1', feedback: { rating: 5 } };
     queryService.addFeedback.mockResolvedValue(updated);
 
@@ -2202,7 +2236,42 @@ describe('POST /:queryId/feedback', () => {
     expect(response.body).toEqual(updated);
   });
 
+  it('should strip the pause block from the returned document', async () => {
+    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
+    const pause = { pause_id: 'p1', continuation: 'signed-blob', decided: true, prompt: 'Approve?' };
+    queryService.addFeedback.mockResolvedValue({
+      _key: 'q1',
+      metadata: { agent_run: { pause } }
+    });
+
+    const response = await authPost('/api/queries/q1/feedback', { rating: 5 });
+
+    expect(response.status).toBe(200);
+    expect(response.body.metadata.agent_run.pause).toEqual({ pause_id: 'p1', prompt: 'Approve?' });
+  });
+
+  it('should refuse a foreign query with the shared 404 and never write it', async () => {
+    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: 'http://localhost:8080/realms/genie#other' });
+
+    const response = await authPost('/api/queries/q1/feedback', { rating: 5 });
+
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({ message: 'Query not found' });
+    expect(queryService.addFeedback).not.toHaveBeenCalled();
+  });
+
+  it('should answer a missing query with the same 404 as a foreign one', async () => {
+    queryService.getQuery.mockRejectedValue(new NotFoundError('Query not found'));
+
+    const response = await authPost('/api/queries/q1/feedback', { rating: 5 });
+
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({ message: 'Query not found' });
+    expect(queryService.addFeedback).not.toHaveBeenCalled();
+  });
+
   it('should return 500 via next(error) on service failure', async () => {
+    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
     queryService.addFeedback.mockRejectedValue(new Error('Feedback failed'));
 
     const response = await authPost('/api/queries/q1/feedback', { rating: 5 });
@@ -2215,7 +2284,12 @@ describe('POST /:queryId/feedback', () => {
 // AC1.7: PATCH /:queryId/answered
 // ============================================================
 describe('PATCH /:queryId/answered', () => {
+  afterEach(() => {
+    queryService.getQuery.mockReset();
+  });
+
   it('should return 200 on success', async () => {
+    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
     const updated = { _key: 'q1', isAnswered: true, responseTime: 500 };
     queryService.markQueryAsAnswered.mockResolvedValue(updated);
 
@@ -2223,6 +2297,26 @@ describe('PATCH /:queryId/answered', () => {
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual(updated);
+  });
+
+  it('should refuse a foreign query with the shared 404 and never write it', async () => {
+    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: 'http://localhost:8080/realms/genie#other' });
+
+    const response = await authPatch('/api/queries/q1/answered', { responseTime: 500 });
+
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({ message: 'Query not found' });
+    expect(queryService.markQueryAsAnswered).not.toHaveBeenCalled();
+  });
+
+  it('should answer a missing query with the same 404 as a foreign one', async () => {
+    queryService.getQuery.mockRejectedValue(new NotFoundError('Query not found'));
+
+    const response = await authPatch('/api/queries/q1/answered', { responseTime: 500 });
+
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({ message: 'Query not found' });
+    expect(queryService.markQueryAsAnswered).not.toHaveBeenCalled();
   });
 
   it('should return 400 when responseTime is missing', async () => {
@@ -2245,6 +2339,26 @@ describe('GET /', () => {
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual(results);
+  });
+
+  it('should strip the pause block from every listed query', async () => {
+    const pause = { pause_id: 'p1', continuation: 'signed-blob', decided: false, prompt: 'Approve?' };
+    queryService.searchQueries.mockResolvedValue({
+      queries: [
+        { _key: 'q1', metadata: { agent_run: { pause } } },
+        { _key: 'q2', metadata: { agent_run: { run_id: 'r1' } } },
+        { _key: 'q3' }
+      ],
+      pagination: { total: 3, limit: 20, offset: 0 }
+    });
+
+    const response = await authGet('/api/queries');
+
+    expect(response.status).toBe(200);
+    expect(response.body.queries[0].metadata.agent_run.pause).toEqual({ pause_id: 'p1', prompt: 'Approve?' });
+    expect(response.body.queries[1].metadata.agent_run).toEqual({ run_id: 'r1' });
+    expect(response.body.queries[2]).toEqual({ _key: 'q3' });
+    expect(response.body.pagination).toEqual({ total: 3, limit: 20, offset: 0 });
   });
 
   it('should pass query params: limit, offset, sessionId, text', async () => {

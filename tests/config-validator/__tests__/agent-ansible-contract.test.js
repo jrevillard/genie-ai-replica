@@ -59,18 +59,44 @@ describe('the Ansible agent-tier contract', () => {
     expect(block).toMatch(/agent_enabled\s*\|\s*default\('0'\)\s*==\s*'1'/);
   });
 
+  it('passes the profile list to BOTH compose invocations', () => {
+    // The list is only worth building if the commands use it: a refactor
+    // that computes the fact and stops interpolating it would leave the
+    // agent tier dropped, with the contract above still green.
+    const uses = [...code.matchAll(/\{\{ _compose_profiles \}\}/g)].length;
+    expect(uses).toBeGreaterThanOrEqual(2);
+  });
+
   it('exempts the agent run-store one-shot from the post-deploy replica gate', () => {
     // The one-shot completes and sits at 0/1 forever. The gate reads a
     // 0/N replica count as unhealthy and would never converge.
     expect(code).toContain("reject('search', 'agent-run-store-migrations')");
   });
 
-  it('refuses a search mode the agent lane cannot serve, naming the knob', () => {
+  it('checks the one-shot COMPLETED, so a failed provisioning cannot pass the deploy', () => {
+    // The name-based exemption above cannot tell a completed one-shot
+    // from a failed one (both read 0/1). The completion is checked on the
+    // task's own state, so a failed provisioning stops the deploy instead
+    // of leaving an unprovisioned store behind a green deployment.
+    const tasks = code.split(/^ {4}- name:/m).slice(1);
+    const completion = tasks.find((task) => task.includes('agent-run-store-migrations') && task.includes('service ps'));
+    expect(completion).toBeDefined();
+    expect(completion).toMatch(/Completed/);
+  });
+
+  it('refuses the retrieval knobs the agent lane cannot serve, naming each knob', () => {
     const assertTasks = code.split(/^ {4}- name:/m).slice(1);
     const refusal = assertTasks.find((task) => task.includes('retriever_arango_search_mode'));
     expect(refusal).toBeDefined();
     expect(refusal).toMatch(/agent_enabled/);
-    expect(refusal).toMatch(/vector/);
+    for (const knob of [
+      'retriever_arango_search_mode',
+      'retriever_arango_search_start',
+      'retriever_arango_distance_strategy',
+      'retriever_arango_filter_strategy'
+    ]) {
+      expect(refusal).toContain(knob);
+    }
     expect(refusal).toContain('RETRIEVER_ARANGO_SEARCH_MODE');
   });
 });

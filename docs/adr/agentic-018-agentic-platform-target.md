@@ -6,8 +6,8 @@
   given during the study are held as constraints; the operator ratified the nine rulings the
   study left open on 2026-12-08 (*Rulings*) and ruled R6 and R11 the same day. Not enforced
   until the implementation slices land. Revised the same day, before any slice built on it: R2
-  states why the trace leaves the store, T10 gives every per-run collection a retention, and the
-  build order names its goal line.
+  states why the trace leaves the store, T10 gives every per-run collection a retention, the
+  build order names its goal line, and T12 derives the identity from the authentication alone.
 - **Date**: 2026-12-08
 - **Decision owners**: GENIE.AI engineering (unchanged from ADR agentic-017)
 - **Binds**: ADR agentic-004 (the runtime port), agentic-005 (tool sources and the catalog),
@@ -21,6 +21,9 @@
   - ADR agentic-017 **D2** and **D6**: the run-event trace leaves the store (T10, R2).
   - ADR agentic-017 **D4**: the audit row stores a keyed digest of the arguments, and an
     approval-gated write keeps its arguments encrypted for its row's retention (T9, R9).
+  - ADR agentic-017 **D1**, and ADR agentic-015's revised Decision 2: the run body carries no
+    identity, so the refusal that compared the asserted `context.user_id` with the token's is
+    replaced by the absence of the field (T12 — the operator's ruling of 2026-12-08).
   - ADR agentic-017 **D11** and **D12**: the service corpus reads move behind is the new in-house
     retrieval-service, which also settles D11's deferred embedding question (T5 — the operator's
     ruling of 2026-12-08).
@@ -70,7 +73,7 @@ is a migration, and R3 says what has to be true first.
 
 P1–P5 of ADR agentic-017 carry over unchanged (one owner per datum; authorization at the point
 of use on an unforgeable credential; one configuration surface per behaviour; scaling
-first-class; the bimodal corpus authorization). Three are added:
+first-class; the bimodal corpus authorization). Four are added:
 
 - **P6 — A capability is a pack, never a kernel edit.** The kernel owns the run; a capability
   owns a tool family. A new capability plugs in through declared seams and changes no kernel
@@ -80,6 +83,9 @@ first-class; the bimodal corpus authorization). Three are added:
   class its source did not declare.
 - **P8 — A rule lands with the gate that proves it.** A stated rule with no test behind it is
   not a rule of the platform.
+- **P9 — Identity is derived from the authentication, never carried in a body.** No request
+  body asserts who the caller is. A body that tries is refused, not compared (T12 — the
+  operator's ruling of 2026-12-08).
 
 ## Rulings
 
@@ -364,8 +370,18 @@ exposes `/health`, `/ready` and `/v1/runs` only), a `serviceScrapeSelector` on V
 scrape-ingress `NetworkPolicy` row.
 
 **T12 — Identity at ingress is the caller's own bearer (ruling R8).** JWKS validation of
-signature, issuer, expiry and audience; `iss#sub` is the identity. The body's authorization
-fields become `requested_*`, a ceiling the derived scope intersects (ADR agentic-017 D9). The
+signature, issuer, expiry and audience; `iss#sub` is the identity.
+
+**The run body carries no identity (the operator's ruling of 2026-12-08).** A `user_id` in a
+body is never read. The identity is derived once, at ingress, from the validated bearer, and
+everything downstream takes it there: the memory's scope, the pause's user binding, the run
+record, the audit. This replaces D1's refusal and ADR agentic-015 Decision 2's comparison —
+there is nothing left to compare — and a body that still carries `context.user_id` is refused
+as an unknown field (`extra="forbid"`, `capabilities/contract.py:236`). Today the body carries
+it, and four sites read it: `agent/memory.py:70`, `agent/orchestrator.py:434`, `:1098`, `:1151`.
+
+The body's authorization fields become `requested_*`, a ceiling the derived scope intersects
+(ADR agentic-017 D9). The
 scope is derived once per run by D9's bimodal rule: OKF mode through okf-server's resolver with
 the caller's bearer, fail-closed; legacy mode from the deployment-declared graph set. The tenant
 follows R8: it is read here, on the validated bearer, never from the gateway or the body; it is
@@ -478,7 +494,9 @@ decision kernels. They are listed once, by slice, so none is lost.
   shipped settings instead of inheriting the image's (`configs/agent/searxng-settings.yml:10`).
 - **#2407 — identity.** The audience mapper, one per client that reaches the agent, web and
   mobile, in both realm copies; the partition gate, when a partition is first built: two realms,
-  same `sub`, disjoint partitions.
+  same `sub`, disjoint partitions; the body's `context.user_id` removed — the BFF stops sending
+  it, the agent's four reads take the identity derived at ingress, and the contract refuses the
+  field.
 - **The first `external` pack.** The locale check at the loader; the source-to-egress table and
   its sync gate, through the loader and the render; the NetworkPolicy row derived from a named
   CIDR, with the backend's twin row (`templates/services/backend.yaml:345-348`).
@@ -555,6 +573,9 @@ passes.
   no peer.
 - **Startup.** `/ready` fails until the runtime is resolved (planted violation: the
   `-deep-agents` image without the row).
+- **Identity.** The run body's contract carries no identity field, and `extra="forbid"` refuses
+  a body that carries one (planted violation). A text rule over the BFF's routes keeps no
+  handler reading an identity from a request body.
 - **Scope default.** Under `open`, a scopeless caller sees the public base — the chat specs in
   `testuser`.
 - **Retrieval.** retrieval-service carries its own architecture test; the agent's
@@ -578,6 +599,7 @@ passes.
 | Hash and size for every audited call | Replaced (R9): a bare hash is an enumeration oracle on a low-entropy argument. |
 | `azp` as the tenant claim | It names the calling application, not the tenant (R8). |
 | The bounded run-event log in the store, as ADR agentic-017 D6 files it | Amended by R2: the trace is emitted once per text chunk, so the store would need a cap rule to stay small, and a reader. The log sink is bounded by retention alone, and the admin logs page already searches it in free text (`components/gov-chat-backend/services/logs-service.js:419-423`). What is lost is named in R2: best-effort delivery, and the sink's retention. |
+| A `user_id` in the run body, compared with the token's subject (ADR agentic-017 D1 as filed, ADR agentic-015 Decision 2) | Ruled out by the operator (2026-12-08): an identity is derived from the authentication, never carried in a body. The field is removed, and a body that carries it is refused. |
 | A repository born `acl.restricted` (R11) | Ruled against by the operator (2026-12-08): a repository is born open, as today. |
 | An acknowledgement knob for the inbound-PII risk | The dated activation of the switch is the acknowledgement; a knob family guards only the `helm --set` path (R7). |
 | A dedicated log instance for the trace, or a chained row MAC anchored in it | Both withdrawn in the lean pass: with the audit's integrity carried by its own rows, the trace is a diagnostic whose retention is the sink's one value (R2). |

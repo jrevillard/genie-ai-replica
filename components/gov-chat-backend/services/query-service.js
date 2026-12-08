@@ -2593,6 +2593,12 @@ class QueryService {
     try {
       logger.info('QueryService.create_conversation_from_query_start', { queryId });
 
+      if (!userId) {
+        // Loud refusal instead of the silent owner-vs-undefined 404 the
+        // downstream gate would produce for a two-arg caller.
+        throw new Error('caller userId is required');
+      }
+
       if (!this.chatHistoryService) {
         logger.error('QueryService.chat_history_service_not_set');
         throw new Error('Chat history service is not set');
@@ -2648,7 +2654,7 @@ class QueryService {
       // Ownership gate: a foreign query and a missing one share ONE typed 404
       // (the #2401/#2416 idiom) — a 403 for the foreign one would confirm the
       // id exists and belongs to someone else.
-      if (relatedMessages === null || relatedMessages.forbidden) {
+      if (relatedMessages == null || relatedMessages.forbidden) {
         throw new NotFoundError('Query not found');
       }
 
@@ -2813,6 +2819,10 @@ class QueryService {
         throw new NotFoundError('Message not found');
       }
 
+      // Pass the RAW stored conversationId: linkQueryToConversation re-reads
+      // the message and compares against the stored value, so a full
+      // 'conversations/<key>' id must not arrive normalized (convKey above is
+      // only for the ownership edge).
       const link = await this.chatHistoryService.linkQueryToConversation(queryId, message.conversationId, messageId, {
         responseType: options.responseType || 'primary',
         confidenceScore: options.confidenceScore || 1.0

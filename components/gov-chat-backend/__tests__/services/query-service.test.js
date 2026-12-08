@@ -1585,14 +1585,25 @@ describe('QueryService', () => {
 
     it('should throw when chatHistoryService is not set', async () => {
       queryService.chatHistoryService = null;
-      await expect(queryService.createConversationFromQuery('query-1')).rejects.toThrow(
+      await expect(queryService.createConversationFromQuery('query-1', {}, 'caller-1')).rejects.toThrow(
         'Chat history service is not set'
+      );
+    });
+
+    it('should refuse loudly when the caller id is missing', async () => {
+      // A two-arg caller would otherwise hit the downstream gate as
+      // owner-vs-undefined and 404 even the legitimate owner, silently.
+      mockQueriesCollection.document.mockResolvedValueOnce({ _key: 'query-1', text: 't', userId: 'user-1' });
+      await expect(queryService.createConversationFromQuery('query-1', {})).rejects.toThrow(
+        'caller userId is required'
       );
     });
 
     it('should throw NotFoundError when query does not exist', async () => {
       mockQueriesCollection.document.mockResolvedValueOnce(null);
-      await expect(queryService.createConversationFromQuery('invalid')).rejects.toThrow('Query not found');
+      await expect(queryService.createConversationFromQuery('invalid', {}, 'caller-1')).rejects.toThrow(
+        'Query not found'
+      );
     });
   });
 

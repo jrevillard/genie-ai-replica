@@ -285,6 +285,7 @@ class ArangoRetrievalAdapter:
         hybrid_config: HybridConfig,
         graph_name: str | None = None,
         ensured_bm25_views: set[str] | None = None,
+        warned_bm25_views: set[str] | None = None,
     ):
         self._db = db
         self._config = arango_config
@@ -293,6 +294,11 @@ class ArangoRetrievalAdapter:
         # Shared across the legs of a capability so the ensured-view cache
         # spans requests (the per-leg adapter instance is rebuilt per leg).
         self._bm25_views_ensured = ensured_bm25_views if ensured_bm25_views is not None else set()
+        # The once-per-graph report cache for the missing-view WARNING and
+        # the availability-check ERROR (the retriever's discipline) - shared
+        # like the ensured set, so a multi-graph deployment reports each
+        # graph once, not once per leg.
+        self._bm25_views_warned = warned_bm25_views if warned_bm25_views is not None else set()
         # The recorded degradations, tracked for the caller's outcome mapping:
         # the BM25 channel failing degrades the leg to dense-only; the CAP-1
         # join failing leaves chunks unattributed. Neither breaks the leg
@@ -419,38 +425,41 @@ class ArangoRetrievalAdapter:
     # BM25 leg
     # ------------------------------------------------------------------
 
-    async def _ensure_bm25_view(self, graph_name: str) -> None:
-        """Idempotently create the ArangoSearch BM25 view over ``<graph>_SOURCE.text``.
+    async def _check_bm25_view(self, graph_name: str) -> bool:
+        """Verify the ArangoSearch BM25 view over ``<graph>_SOURCE.text`` exists.
 
-        Best-effort: never raises. Cached on SUCCESS only, so a transient
-        failure is retried on the next request rather than silently disabling
-        the BM25 channel forever.
+        The view has ONE creator - dataprep, at ingest (ADR-017 D13): the
+        agent's least-privilege credential holds no schema rights, so it
+        never creates a view. A missing view degrades the BM25 channel
+        fail-soft to dense-only, reported ONCE per graph per process (the
+        warned set is shared across the legs, like the ensured one);
+        missing views are re-checked on every request (no negative
+        caching), so a view dataprep creates at its next ingest is picked
+        up without a restart. Returns True when the view is available.
+        Never raises.
         """
         if graph_name in self._bm25_views_ensured:
-            return
+            return True
         view_name = f"{graph_name}_BM25_VIEW"
-        collection = f"{graph_name}_SOURCE"
         try:
             existing_views = {v.get("name") for v in (await asyncio.to_thread(self._db.views) or [])}
             if view_name not in existing_views:
-                properties = {
-                    "links": {
-                        collection: {
-                            "analyzers": [self._hybrid.bm25_analyzer],
-                            "fields": {
-                                ARANGO_TEXT_FIELD: {},
-                                "chunk_labels": {},
-                            },
-                            "includeAllFields": False,
-                            "storeValues": "none",
-                        }
-                    }
-                }
-                await asyncio.to_thread(self._db.create_arangosearch_view, view_name, properties)
-                logger.info(f"Created ArangoSearch BM25 view '{view_name}' on collection '{collection}'.")
+                if graph_name not in self._bm25_views_warned:
+                    self._bm25_views_warned.add(graph_name)
+                    logger.warning(
+                        f"BM25 view '{view_name}' does not exist yet (dataprep creates it at ingest) - "
+                        "degrading to dense-only for this graph."
+                    )
+                return False
             self._bm25_views_ensured.add(graph_name)
+            return True
         except Exception as e:
-            logger.error(f"Failed to ensure BM25 view '{view_name}': {e}")
+            # Once per graph: an ArangoDB outage must not log one ERROR per
+            # hybrid request. The check keeps re-running (not cached).
+            if graph_name not in self._bm25_views_warned:
+                self._bm25_views_warned.add(graph_name)
+                logger.error(f"Failed to check BM25 view '{view_name}': {e}")
+            return False
 
     async def bm25_search(self, query: str, graph_name: str, labels_to_filter: list, filter_strategy: str) -> list:
         """Run a BM25 lexical search over the chunk view, as the record measures it.
@@ -460,7 +469,10 @@ class ArangoRetrievalAdapter:
         injected pre-``LIMIT``, and every returned row is re-checked in
         Python. Never raises — logs and returns ``[]``.
         """
-        await self._ensure_bm25_view(graph_name)
+        if not await self._check_bm25_view(graph_name):
+            # View absent — dense-only, without querying a non-existent
+            # view; the availability check reported the degradation once.
+            return []
         view_name = f"{graph_name}_BM25_VIEW"
         n = max(self._config.k, self._hybrid.bm25_candidates)
         filter_clause = build_aql_filter_clause(labels_to_filter, filter_strategy)

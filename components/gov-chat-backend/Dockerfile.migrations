@@ -2,6 +2,10 @@ FROM node:22-alpine
 WORKDIR /app
 COPY components/gov-chat-backend/scripts/migrations ./scripts/migrations
 COPY components/gov-chat-backend/scripts/migrations/run-migrations.js .
+# The agent run store's provisioning (ADR-017 D2): a one-shot entry of its
+# own (scripts/run-store/000-provision-agent-store.js + manifest.json),
+# run by the same image from a second container/Job.
+COPY components/gov-chat-backend/scripts/run-store ./scripts/run-store
 RUN npm install arangojs dotenv
 
 # Non-root (#1227): the runner only reads its own files and talks to

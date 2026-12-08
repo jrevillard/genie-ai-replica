@@ -642,6 +642,28 @@
           "type": "boolean",
           "description": "THE activation switch of the tier: it decides both whether the agent workload renders and whether the backend routes the agentic branch to it (one flag, AD-9)."
         },
+        "store": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The agent's OWN run store (ADR-017 D2): the database, the least-privilege user and the Secret carrying its password. The migrate-tier hook Job provisions them; the agent fails fast when the store is missing and never creates schema itself.",
+          "properties": {
+            "database": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The agent's run-store database (ARANGO_DB of the agent service)."
+            },
+            "user": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The least-privilege ArangoDB user the migrate tier creates (ARANGO_USERNAME of the agent service) - never root."
+            },
+            "secretName": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Operator-provided Secret carrying AGENT_ARANGO_PASSWORD, read by both the provisioning Job and the agent workload."
+            }
+          }
+        },
         "laneSlots": {
           "type": "integer",
           "minimum": 1,

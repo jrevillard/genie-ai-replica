@@ -164,6 +164,13 @@ def make_adapter(rows_per_query=None, env_overrides=None):
     executed: list[tuple[str, dict]] = []
     row_map = rows_per_query or {}
     created: list = []
+    env = {**recorded_env(), **(env_overrides or {})}
+    # The recorded venue ATTEMPTED the CAP-1 identity join and tolerated its
+    # absence (V02 §4.7 and §7: the venue runs no okf-server, the join fails
+    # as a whole and the chunks are served unattributed). The suite replays
+    # that recorded AQL, so the identity join is declared ON here.
+    env.setdefault("OKF_ENABLED", "1")
+    arango_config = ArangoConfig.load(env)
 
     class FakeAql:
         def execute(self, query, count=False, batch_size=None, ttl=None, bind_vars=None, **_):
@@ -179,18 +186,14 @@ def make_adapter(rows_per_query=None, env_overrides=None):
         aql = FakeAql()
 
         def views(self):
-            return []
+            # The venue's view set: the BM25 view exists (dataprep creates it
+            # at ingest, ADR-017 D13), so the lexical leg runs the recorded AQL.
+            return [{"name": f"{arango_config.graph_name}_BM25_VIEW"}]
 
         def create_arangosearch_view(self, name, properties):
             created.append(name)
 
-    env = {**recorded_env(), **(env_overrides or {})}
-    # The recorded venue ATTEMPTED the CAP-1 identity join and tolerated its
-    # absence (V02 §4.7 and §7: the venue runs no okf-server, the join fails
-    # as a whole and the chunks are served unattributed). The suite replays
-    # that recorded AQL, so the identity join is declared ON here.
-    env.setdefault("OKF_ENABLED", "1")
-    adapter = ArangoRetrievalAdapter(FakeDb(), ArangoConfig.load(env), HybridConfig.load(env))
+    adapter = ArangoRetrievalAdapter(FakeDb(), arango_config, HybridConfig.load(env))
     adapter.executed = executed
     return adapter
 

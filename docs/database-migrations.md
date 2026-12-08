@@ -87,6 +87,31 @@ The migration system is the **single source of truth** for all schema definition
 
 Services now assume collections and indexes already exist (created by migrations at deploy time).
 
+## The agent run store (ADR-017 D2)
+
+The agent service owns its run store: a dedicated `genie-agent` database,
+an `agent-service` ArangoDB user with a least-privilege credential, and
+the agent's collections and indexes. It is provisioned by a SECOND
+one-shot entry of the same migrations image -
+`components/gov-chat-backend/scripts/run-store/000-provision-agent-store.js`
+(read by `manifest.json` beside it):
+
+- **Compose**: the `agent-run-store-migrations` service (profile
+  `agent`); the agent service waits for it (`depends_on ...
+  service_completed_successfully`).
+- **Chart**: the `agent-run-store-migrations` hook Job
+  (`charts/genieai-umbrella/templates/migrate/run-store-migrations-job.yaml`),
+  rendered when the agent tier is on.
+- **Password**: `AGENT_ARANGO_PASSWORD` (Compose `.env`), or the
+  `agent-arango-secret` Secret's `AGENT_ARANGO_PASSWORD` key (chart).
+
+The agent service **never creates schema itself**: it demands the store
+at assembly and refuses with an error naming the missing piece. The
+credential is granted read on the store database (no schema rights),
+read/write on the agent's collections, and - until slice 11 of the same
+ADR - read on the shared corpus database (the interim grant for the
+direct `<GRAPH>_SOURCE` / `okf_concepts_meta` reads).
+
 ## Docker Infrastructure
 
 The `db-migrations` service is defined in `docker-compose.yaml`:

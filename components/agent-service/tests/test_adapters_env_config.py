@@ -8,7 +8,7 @@ dies on httpx's verifying default — the venue's own knobs
 convention every other client of that gateway reads (the
 search capability's first live run exposed both)."""
 
-from capabilities.adapters.env_config import ModelEndpointConfig
+from capabilities.adapters.env_config import ArangoConfig, ModelEndpointConfig
 
 
 def test_tls_verify_defaults_on_and_reads_the_venue_skip_knob():
@@ -23,3 +23,28 @@ def test_bearer_prefers_openai_key_then_vllm_key_then_empty():
     vllm_only = ModelEndpointConfig.load({"VLLM_API_KEY": "b"})
     assert vllm_only.bearer == "b"
     assert ModelEndpointConfig.load({}).bearer == ""
+
+
+# ---------------------------------------------------------------------
+# The two databases (ADR-017 D2)
+# ---------------------------------------------------------------------
+
+
+def test_the_corpus_database_defaults_to_the_credential_database():
+    # One database named = the single-database posture: the corpus reads
+    # and the store writes the same handle.
+    config = ArangoConfig.load({"ARANGO_DB": "genie-ai"})
+    assert config.database == "genie-ai"
+    assert config.corpus_database == "genie-ai"
+
+
+def test_the_corpus_database_is_named_on_its_own():
+    # The separated posture: the credential's home (the run store) and the
+    # corpus are different databases on the same server.
+    config = ArangoConfig.load(
+        {"ARANGO_URL": "http://arango.invalid:8529", "ARANGO_DB": "genie-agent", "CORPUS_ARANGO_DB": "genie-ai"}
+    )
+    assert config.database == "genie-agent"
+    assert config.corpus_database == "genie-ai"
+    # One server, two databases: the URL is one knob, never per database.
+    assert config.url == "http://arango.invalid:8529"

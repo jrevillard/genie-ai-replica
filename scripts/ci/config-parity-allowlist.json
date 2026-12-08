@@ -196,7 +196,11 @@
       "composeOnly": {
         "EMBEDDING_BACKEND": "the ROCm GPU-tier backend switch (dataprep + retriever move together — a split would mix vector spaces in one collection): it only points somewhere on a deployment that runs the compose profile-pooled vLLM embedding instance (docker-compose.yaml `rocm-models`, vllm-embedding); on the chart the TEI service is the serving backend. The ROCm k8s profile is deferred by docs/helm-k8s-rocm-handoff.md (§Task-14 addendum)",
         "EMBEDDING_VLLM_ENDPOINT": "the address of the compose-overlay vLLM embedding instance; no in-cluster Service of that name exists until the deferred ROCm chart profile lands (docs/helm-k8s-rocm-handoff.md §Task-14 addendum)",
-        "VLLM_EMBEDDING_MODEL_ID": "the model name the compose-overlay embedding instance serves (paired with its --served-model-name); meaningless until that instance exists in-cluster — deferred with the ROCm chart profile (docs/helm-k8s-rocm-handoff.md §Task-14 addendum)"
+        "VLLM_EMBEDDING_MODEL_ID": "the model name the compose-overlay embedding instance serves (paired with its --served-model-name); meaningless until that instance exists in-cluster — deferred with the ROCm chart profile (docs/helm-k8s-rocm-handoff.md §Task-14 addendum)",
+        "OKF_IDENTITY_JOIN_URL": "the okf-server identity-join endpoint address (ADR-017 D12, #2412): opt-in — unset leaves the CAP-1 enrichment off and the retriever byte-identical to pre-CAP-1; Compose names the knob with an unset default. The chart wiring rides #2435 (the K8s value path), the same shape as EMBEDDING_VLLM_ENDPOINT above",
+        "OKF_IDENTITY_CLIENT_ID": "the dedicated Keycloak client-credentials principal the endpoint read mints against (#2412); the chart carries it through the K8s Secret path with #2435",
+        "OKF_IDENTITY_CLIENT_SECRET": "the client secret for that principal, carried by an operator-provided Secret on the chart (#2435) — the compose knob stays unset by default for the same opt-in reason",
+        "OKF_KEYCLOAK_TOKEN_URL": "the token endpoint the client-credentials grant mints against (#2412); chart wiring rides #2435 like the rest of the identity-join quartet"
       }
     },
     "reranker": {

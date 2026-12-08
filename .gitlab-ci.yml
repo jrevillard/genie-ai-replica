@@ -6415,14 +6415,24 @@ chart:parity:
     # twenty-six retrieval/rerank knobs the legacy lane shares with the
     # agent, the chart renders the same rows from the same values keys,
     # and all twenty-six compare equal and count.
-    # The retriever's query-instruction rows (#2429) moved it
-    # 415 → 422: the compose retriever block and the chart retriever
-    # template now carry TEI_EMBED_MODEL and EMBEDDING_QUERY_INSTRUCTIONS
-    # and both compare equal (+2 of this change). The other five are
-    # drift of the recorded floor: the #2403 measure was taken at 415,
-    # and the pre-change tree of this branch re-measures 420 (the
-    # compose and chart surfaces moved under the recorded floor since),
-    # so the floor tracks the re-measured tip count.
+    # The retriever's query-instruction rows (#2429) moved the floor
+    # 415 → 422, re-measured with an instrumented dump of the compared
+    # set at every tree in between. Two of the movers are this change's:
+    # the compose retriever block and the chart retriever template now
+    # carry TEI_EMBED_MODEL and EMBEDDING_QUERY_INSTRUCTIONS, both
+    # compare equal, and both count. The drift since the recorded 415
+    # closes exactly: the tree that recorded 415 (#2403) itself measures
+    # 416 — the record landed one below its own count — then five rows
+    # entered the compared set (agent-run-store-migrations.ARANGO_USER,
+    # agent-run-store-migrations.ARANGO_PASSWORD,
+    # retriever.OKF_IDENTITY_JOIN_URL, retriever.OKF_IDENTITY_CLIENT_ID,
+    # retriever.OKF_KEYCLOAK_TOKEN_URL — the run-store provisioning
+    # service and the identity-join client rows, rendered on both
+    # surfaces) and one row left it for mayDiffer
+    # (agent-service.ARANGO_USERNAME — the agent's own store credential
+    # moved the row to a per-deployment variable chain; both surfaces
+    # still default it to `agent-service`): 416 + 5 − 1 = 420, the
+    # pre-change tree's measured count. +2 of this change = 422.
     - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=422
     # Gate (c) of the parity manifest (the chart-CI half — the
     # config-validator suite is static and renders nothing): the agent

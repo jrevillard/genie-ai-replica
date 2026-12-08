@@ -425,5 +425,79 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
         expect(errors.some((e) => e.includes('manifest') && e.includes('class row'))).toBe(true);
       });
     });
+
+    test('gate(b): a read spelled with a space before the paren is still judged', () => {
+      const files = repoFiles();
+      files[ENV_CONFIG_FILE] = files[ENV_CONFIG_FILE].replace(
+        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),',
+        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),\n            probe=str(source.get ("PROBE_SPACED_KNOB", "x")),'
+      );
+      withTree('agent-parity-i8-', files, (root) => {
+        const { errors } = validateAgentParityManifest(root);
+        expect(errors.some((e) => e.includes('gate(b)') && e.includes('PROBE_SPACED_KNOB'))).toBe(true);
+      });
+    });
+
+    test('gate(b): a non-literal env name is refused, never skipped', () => {
+      const files = repoFiles();
+      files[ENV_CONFIG_FILE] = files[ENV_CONFIG_FILE].replace(
+        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),',
+        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),\n            probe=str(source.get(f"PROBE_FSTRING_KNOB", "x")),'
+      );
+      withTree('agent-parity-i9-', files, (root) => {
+        const { errors } = validateAgentParityManifest(root);
+        expect(errors.some((e) => e.includes('gate(b)') && e.includes('non-literal'))).toBe(true);
+      });
+    });
+
+    test('gate(b): a variable first argument is refused, never skipped', () => {
+      const files = repoFiles();
+      files[ENV_CONFIG_FILE] = files[ENV_CONFIG_FILE].replace(
+        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),',
+        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),\n            probe=str(source.get(KNOB_NAME_VARIABLE, "x")),'
+      );
+      withTree('agent-parity-i10-', files, (root) => {
+        const { errors } = validateAgentParityManifest(root);
+        expect(errors.some((e) => e.includes('gate(b)') && e.includes('non-literal'))).toBe(true);
+      });
+    });
+
+    test('gate(b): a renamed receiver is refused, never skipped', () => {
+      const files = repoFiles();
+      files[ENV_CONFIG_FILE] = files[ENV_CONFIG_FILE].replace(
+        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),',
+        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),\n            probe=str(env_source.get("PROBE_RENAMED_KNOB", "x")),'
+      );
+      withTree('agent-parity-i11-', files, (root) => {
+        const { errors } = validateAgentParityManifest(root);
+        expect(errors.some((e) => e.includes('gate(b)') && e.includes('PROBE_RENAMED_KNOB'))).toBe(true);
+      });
+    });
+
+    test('gate(b): two reads of one name with different defaults are refused', () => {
+      const files = repoFiles();
+      files[ENV_CONFIG_FILE] = files[ENV_CONFIG_FILE].replace(
+        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),',
+        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),\n            k2=int(source.get("RETRIEVER_ARANGO_K", 7)),'
+      );
+      withTree('agent-parity-i12-', files, (root) => {
+        expect(() => validateAgentParityManifest(root)).toThrow(/TWO different defaults/);
+      });
+    });
+
+    test('gate(a): a retriever-consumer row dropped from the compose retriever block is caught', () => {
+      const files = repoFiles();
+      expect(files[COMPOSE_FILE]).toContain('      TEI_EMBED_MODEL: ${EMBEDDING_MODEL_ID:-BAAI/bge-large-en-v1.5}\n');
+      files[COMPOSE_FILE] = files[COMPOSE_FILE].replace(
+        '      TEI_EMBED_MODEL: ${EMBEDDING_MODEL_ID:-BAAI/bge-large-en-v1.5}\n',
+        ''
+      );
+      withTree('agent-parity-a5-', files, (root) => {
+        const { errors } = validateAgentParityManifest(root);
+        expect(
+          errors.some((e) => e.includes('gate(a)') && e.includes('TEI_EMBED_MODEL') && e.includes('retriever'))
+        ).toBe(true);
+      });
+    });
   });
 });

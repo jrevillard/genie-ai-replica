@@ -13,7 +13,11 @@
 //       the SAME name, with the manifest's default as the row's
 //       compose default; and no waived row is forwarded (forwarding a
 //       waived knob would green-wash it — the waiver exists precisely
-//       because the agent must not appear to honor it).
+//       because the agent must not appear to honor it). The retriever
+//       lane is ratcheted too: every non-waived row whose consumers
+//       include "retriever" must also reach the compose
+//       retriever-arango-service block (#2429), so the forwarding
+//       cannot be dropped from both surfaces silently.
 //   (b) agent-code defaults — every default the agent's env surface
 //       parses (capabilities/adapters/env_config.py and
 //       capabilities/adapters/query_instruction.py) equals the
@@ -49,15 +53,21 @@ const AGENT_COMPOSE_SERVICE = 'agent-service';
 /** `source.get("NAME", default)`, `os.getenv("NAME", default)` and
  * `os.environ.get("NAME", default)` — the read shapes the agent's env
  * surface uses. The default capture is the raw Python expression (a
- * literal, or a module constant name). */
-const PY_READ = /(?:source\.get|os\.getenv|os\.environ\.get)\(\s*["']([A-Za-z0-9_]+)["']\s*,\s*([^()]+?)\s*\)/g;
+ * literal, or a module constant name). The receiver is anchored
+ * (`(?<![\w.])`) so `env_source.get` is NOT silently judged as
+ * `source.get` mid-string; a renamed receiver is its own refusal below.
+ * Whitespace between the receiver's parts is tolerated (formatting
+ * drift must never make a read invisible). */
+const PY_READ =
+  /(?<![\w.])(?:source\s*\.\s*get|os\.getenv|os\.environ\s*\.\s*get)\s*\(\s*["']([A-Za-z0-9_]+)["']\s*,\s*([^()]+?)\s*\)/g;
 
 /** `source.get("NAME")` / `os.getenv("NAME")` — the single-argument
  * read: the knob is spelled with NO default. The inverted sweep judges
  * it like any other read — a declared class may claim it (a connection
  * fact carries no default to share), but a manifest ROW pins a
  * default, and the code must read it: a row knob read bare is drift. */
-const PY_READ_NO_DEFAULT = /(?:source\.get|os\.getenv|os\.environ\.get)\(\s*["']([A-Za-z0-9_]+)["']\s*\)/g;
+const PY_READ_NO_DEFAULT =
+  /(?<![\w.])(?:source\s*\.\s*get|os\.getenv|os\.environ\s*\.\s*get)\s*\(\s*["']([A-Za-z0-9_]+)["']\s*\)/g;
 
 /** ANY env read the surface files spell, whatever its argument shape
  * (call forms, and the `os.environ["NAME"]` subscript spelling): every
@@ -66,8 +76,17 @@ const PY_READ_NO_DEFAULT = /(?:source\.get|os\.getenv|os\.environ\.get)\(\s*["']
  * default, a keyword-arg form) would escape the sweep unjudged, which
  * is exactly the drift gate (b)'s completeness direction exists to
  * refuse. */
-const PY_ANY_READ = /(?:source\.get|os\.getenv|os\.environ\.get)\(\s*["']([A-Za-z0-9_]+)["']/g;
-const PY_ANY_SUBSCRIPT = /os\.environ\[\s*["']([A-Za-z0-9_]+)["']\s*\]/g;
+const PY_ANY_READ = /(?<![\w.])(?:source\s*\.\s*get|os\.getenv|os\.environ\s*\.\s*get)\s*\(\s*["']([A-Za-z0-9_]+)["']/g;
+const PY_ANY_SUBSCRIPT = /(?<![\w.])os\.environ\[\s*["']([A-Za-z0-9_]+)["']\s*\]/g;
+
+/** The two shapes no read parser can judge, refused on sight: a call
+ * whose FIRST ARGUMENT is not a string literal (an f-string, a
+ * variable — the knob's name itself is dynamic), and a `.get(` call on
+ * a RECEIVER the sweep does not know (the `source` alias,
+ * `os.environ`). Either would let a knob escape the sweep silently,
+ * which is exactly what the inverted sweep exists to refuse. */
+const PY_NON_LITERAL_ARG = /(?<![\w.])(?:source\s*\.\s*get|os\.getenv|os\.environ\s*\.\s*get)\s*\(\s*(?!["'])/g;
+const PY_UNKNOWN_GET = /(?<![\w.])([A-Za-z_][\w.]*)\s*\.\s*get\s*\(\s*(?:["']([A-Za-z0-9_]+)["'])?\s*[,)]/g;
 
 /** A module constant assignment: `NAME = "value"` / `NAME = 4`. */
 const PY_CONST = /^([A-Z][A-Z0-9_]+)\s*=\s*(.+?)\s*$/gm;
@@ -79,6 +98,12 @@ const PY_CONST = /^([A-Z][A-Z0-9_]+)\s*=\s*(.+?)\s*$/gm;
  * name for the same fact (TEI_EMBED_MODEL rides EMBEDDING_MODEL_ID),
  * so the interpolation target is not pinned — the resolved default is. */
 const composeAgentRow = (name) => new RegExp(`^[ \\t]*- ${name}=\\$\\{[A-Za-z0-9_]+:-([^}\\n]*)\\}[ \\t]*$`, 'm');
+
+const RETRIEVER_COMPOSE_SERVICE = 'retriever-arango-service';
+
+/** The compose retriever block's MAP-form row (`NAME: ${...:-default}`
+ * — the form that block uses, unlike the agent block's list form). */
+const composeRetrieverRow = (name) => new RegExp(`^[ \\t]*${name}: \\$\\{[A-Za-z0-9_]+:-([^}\\n]*)\\}[ \\t]*$`, 'm');
 
 function stripQuotes(text) {
   const t = text.trim();
@@ -133,6 +158,7 @@ function parseReads(source, constants) {
   const reads = {};
   const noDefault = new Set();
   const unresolved = [];
+  const unjudgeable = [];
   let m;
   // Per read SITE, not per name: one resolvable site must not launder a
   // second unresolvable site of the same knob (the sweep's promise is
@@ -155,6 +181,12 @@ function parseReads(source, constants) {
           `(${m[2].trim()}) — extend the parser, never weaken it`
       );
     }
+    if (m[1] in reads && reads[m[1]] !== value) {
+      throw new Error(
+        `${m[1]}: the agent env surface reads TWO different defaults (${reads[m[1]]} and ${value}) — ` +
+          'the manifest pins one default; reconcile the reads'
+      );
+    }
     sites.set(m[1], (sites.get(m[1]) || 1) - 1);
     reads[m[1]] = value;
   }
@@ -163,10 +195,27 @@ function parseReads(source, constants) {
     sites.set(m[1], (sites.get(m[1]) || 1) - 1);
     noDefault.add(m[1]);
   }
+  // The two shapes no read parser can judge — refused, never skipped.
+  PY_NON_LITERAL_ARG.lastIndex = 0;
+  while (PY_NON_LITERAL_ARG.exec(source) !== null) {
+    unjudgeable.push(
+      'a `<env read>` with a non-literal NAME argument — the sweep cannot judge a ' +
+        'dynamic knob name, so it is refused (spell the knob name literally)'
+    );
+  }
+  PY_UNKNOWN_GET.lastIndex = 0;
+  while ((m = PY_UNKNOWN_GET.exec(source)) !== null) {
+    if (m[1] === 'source' || m[1] === 'os.environ') continue;
+    unjudgeable.push(
+      `a \`${m[1]}.get(${m[2] ? `"${m[2]}"` : '…'})\` call — the sweep reads the env surface through ` +
+        'source/os.environ/os.getenv only; a renamed receiver escapes it, so it is refused ' +
+        '(spell it as `source.get(...)`)'
+    );
+  }
   for (const [name, unjudged] of sites) {
     if (unjudged > 0) unresolved.push(name);
   }
-  return { reads, noDefault, unresolved };
+  return { reads, noDefault, unresolved, unjudgeable };
 }
 
 /** The class row that claims `name`, or undefined. An exact pattern
@@ -256,12 +305,14 @@ function validateAgentParityManifest(root = REPO_ROOT) {
   const codeReads = {};
   const bareReads = {};
   const unresolvedReads = {};
+  const unjudgeableReads = {};
   for (const rel of [ENV_CONFIG_FILE, QUERY_INSTRUCTION_FILE]) {
     const source = read(rel);
     const parsed = parseReads(source, parseConstants(source));
     codeReads[rel] = parsed.reads;
     bareReads[rel] = Array.from(parsed.noDefault);
     unresolvedReads[rel] = parsed.unresolved;
+    unjudgeableReads[rel] = parsed.unjudgeable;
   }
   const allCodeReads = Object.assign({}, ...Object.values(codeReads));
   const classRows = variables.filter((r) => r && r.class);
@@ -275,6 +326,11 @@ function validateAgentParityManifest(root = REPO_ROOT) {
           'a knob must never join the family past the parser; rewrite the read ' +
           '(a plain `source.get("NAME", <literal>)`) or extend the parser, never weaken it'
       );
+    }
+  }
+  for (const [rel, msgs] of Object.entries(unjudgeableReads)) {
+    for (const msg of msgs) {
+      errors.push(`gate(b): ${rel} spells ${msg}`);
     }
   }
   for (const [rel, reads] of Object.entries(codeReads)) {
@@ -358,6 +414,36 @@ function validateAgentParityManifest(root = REPO_ROOT) {
       } else if (!sameDefault(String(row.default), stripQuotes(match[1]))) {
         errors.push(
           `gate(a): ${row.name} — the compose agent default ${match[1]} != the manifest default ${row.default}`
+        );
+      }
+    }
+  }
+
+  // Gate (a), retriever half — a non-waived row whose consumers include
+  // "retriever" must reach the compose retriever block too (#2429's
+  // forwarding is ratcheted: deleting the row from BOTH surfaces would
+  // otherwise stay green everywhere, the config-parity-check floor only
+  // noticing single-surface loss). One-directional by design: the
+  // waived retriever-consumer rows (FETCH_K, the traversal family…) are
+  // the legacy lane's OWN knobs and legitimately ride its block — the
+  // no-green-wash prohibition is about the AGENT surface a waiver
+  // protects, not this one.
+  const retrieverBlock = parseComposeServiceBlock(composeText, RETRIEVER_COMPOSE_SERVICE);
+  if (retrieverBlock === null) {
+    errors.push(`gate(a): the compose file has no ${RETRIEVER_COMPOSE_SERVICE} service block`);
+  } else {
+    for (const row of variables) {
+      if (!row || row.class || typeof row.name !== 'string' || row.waived) continue;
+      if (!Array.isArray(row.consumers) || !row.consumers.includes('retriever')) continue;
+      const match = retrieverBlock.match(composeRetrieverRow(row.name));
+      if (!match) {
+        errors.push(
+          `gate(a): ${row.name} (the retriever reads it) but the compose ${RETRIEVER_COMPOSE_SERVICE} ` +
+            `block does not forward it as ${row.name}: \${${row.name}:-<default>}`
+        );
+      } else if (!sameDefault(String(row.default), stripQuotes(match[1]))) {
+        errors.push(
+          `gate(a): ${row.name} — the compose retriever default ${match[1]} != the manifest default ${row.default}`
         );
       }
     }

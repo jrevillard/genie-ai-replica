@@ -318,8 +318,8 @@ class UserProfileService {
       else if (file.path) content = await this.fileStore.read(file.path);
       else throw new Error('Unsupported file object format');
 
-      const { key, createdDir } = await this.fileStore.write(userKey, fileName, content);
-      if (createdDir) logger.info('UserProfileService.created_user_directory', { userKey });
+      const { key, createdDir, dir } = await this.fileStore.write(userKey, fileName, content);
+      if (createdDir) logger.info('UserProfileService.created_user_directory', { userKey, path: dir });
       const fileUrl = `/Uploads/${key}`;
       logger.info('UserProfileService.file_stored_success', {
         userKey,

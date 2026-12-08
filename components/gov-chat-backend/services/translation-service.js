@@ -33,6 +33,19 @@ const translationBackend = process.env.TRANSLATION_BACKEND || 'auto';
 // yes on every deployment and make the rule unsatisfiable.
 const gpuNodeHost = process.env.GPU_NODE_HOST || '';
 
+// The members the service calls on a backend (src/ports/translation.js is the
+// contract). `init` is not listed: selectBackend awaits it on the concrete
+// instance before assigning this.backend.
+const BACKEND_PORT_MEMBERS = ['translate', 'getLanguageCode', 'getSupportedLanguages', 'getBackendInfo'];
+
+function assertBackendPort(backend) {
+  for (const method of BACKEND_PORT_MEMBERS) {
+    if (typeof backend[method] !== 'function') {
+      throw new TypeError(`translation backend does not implement the translation port (${method})`);
+    }
+  }
+}
+
 /**
  * @class TranslationService
  * @description A proxy service for on-the-fly text translation using pluggable backends (CPU or GPU).
@@ -187,11 +200,7 @@ class TranslationService {
 
       // The chosen connector implements the translation-backend port; a
       // missing method surfaces at startup, not at the first request.
-      for (const method of ['translate', 'getLanguageCode', 'getSupportedLanguages', 'getBackendInfo']) {
-        if (typeof this.backend[method] !== 'function') {
-          throw new TypeError(`translation backend does not implement the translation port (${method})`);
-        }
-      }
+      assertBackendPort(this.backend);
 
       // Load markdown processing libraries
       const { unified } = await import('unified');

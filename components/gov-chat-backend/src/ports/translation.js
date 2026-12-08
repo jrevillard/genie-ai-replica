@@ -1,9 +1,10 @@
 // The translation capability the chat and translation domains need: turn
 // text into another language through whichever backend the deployment runs.
 //
-// Every member is a METHOD (the service's startup shape check reads
-// `typeof ... === 'function'`); a member exposed as a getter property does
-// not satisfy this port.
+// Every member must be a function when read: the service's startup shape
+// check reads `typeof backend[method] === 'function'`, which a plain method
+// satisfies and a getter returning a function also satisfies (the getter is
+// invoked). A getter that returns a non-function is rejected.
 //
 // @typedef {Object} TranslationBackend
 // @property {() => Promise<void>} init
@@ -19,9 +20,9 @@
 //   code: those are server-side defects, never "unknown language".
 // @property {() => Object} getSupportedLanguages
 //   The languages this backend can serve.
-// @property {() => Object} getBackendInfo
-//   Type, model id and readiness of the connector (the cache key reads its
-//   model id).
+// @property {() => {model?: string}} getBackendInfo
+//   The cache-relevant identity of the connector: its model id. The cache
+//   key is the only production consumer.
 //
 // Two connectors exist (adapters/vllm and adapters/cpu-translation); the
 // translation service selects one at startup. Host injection is the

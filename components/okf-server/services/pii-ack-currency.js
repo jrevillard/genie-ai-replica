@@ -13,7 +13,6 @@
 // blocking even though the repo doc carries one.
 
 const dbService = require('../shared-lib/db-connection-service');
-const { logger } = require('../shared-lib/logger');
 
 async function getDb() {
   let db;

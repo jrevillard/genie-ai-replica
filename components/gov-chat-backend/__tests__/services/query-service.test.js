@@ -1598,6 +1598,17 @@ describe('QueryService', () => {
       );
     });
 
+    it('should diagnose the wiring fault before the missing caller id', async () => {
+      // Precedence pin: an unwired chatHistoryService must be reported as
+      // the wiring fault even when the caller id is also absent — swapping
+      // the two guards would mask deployment defects behind the caller-id
+      // message.
+      queryService.chatHistoryService = null;
+      await expect(queryService.createConversationFromQuery('query-1', {})).rejects.toThrow(
+        'Chat history service is not set'
+      );
+    });
+
     it('should throw NotFoundError when query does not exist', async () => {
       mockQueriesCollection.document.mockResolvedValueOnce(null);
       await expect(queryService.createConversationFromQuery('invalid', {}, 'caller-1')).rejects.toThrow(

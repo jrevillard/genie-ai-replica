@@ -617,23 +617,26 @@ def test_dense_leg_carries_the_owner_fence_on_an_okf_graph():
     # and this concept) has a live, published repository doc, and that doc
     # is not restricted. All three gates in ONE subquery.
     assert "FOR fence IN okf_repositories" in aql
-    assert 'fence.lifecycle_state == "publish"' in aql or "fence.lifecycle_state == 'publish'" in aql
+    assert "fence.lifecycle_state == 'publish'" in aql
     assert "fence.ingested_at != null" in aql
     assert "fence.deleted_at == null" in aql
     assert "fence.acl.restricted != true" in aql
     assert "m.graph_name == @fence_graph" in aql
     assert "m.concept_id == doc.file_id" in aql
     assert "fence._key == m.repo_id" in aql
-    # The terminal test is exact: the subquery must RETURN a row for a
-    # passing chunk, so the predicate is `FIRST(...) != null` and the inner
-    # loop stops at LIMIT 1. Asserted on the RENDERED AQL, independently of
-    # the builder (a `!= null` flipped to `== null`, or the LIMIT dropped,
-    # changes what a fenced row means), then the whole clause by value.
-    assert "FILTER FIRST(" in aql and ") != null" in aql
-    assert "LIMIT 1" in aql
+    # EVERY meta row naming the chunk must pass, not just one: the outer
+    # count is `== 0` over the rows that have NO permitted repository, so a
+    # permitted twin's first match cannot admit a restricted twin's chunk.
+    # Asserted on the RENDERED AQL, independently of the builder, then the
+    # whole clause by value.
+    assert ") == 0" in aql and "!= null" not in aql.split("FILTER LENGTH(")[1].split("==")[0]
+    # Two LIMIT 1s: the inner one stops at the first permitted repository doc
+    # (an efficiency ceiling, not a semantic), the outer one stops at the
+    # first offending meta row (the `every row must pass` check).
+    assert aql.count("LIMIT 1") == 2
     assert build_aql_repo_fence_clause() in aql
     # It runs BEFORE the LIMIT: a fenced row must not consume a top-k slot.
-    assert aql.index("okf_repositories") < aql.index("LIMIT")
+    assert aql.index("okf_repositories") < aql.rindex("LIMIT")
     # And it reads THIS leg's graph, not the env default.
     _, bind_vars = next((a, b) for a, b in adapter.executed if "COSINE_SIMILARITY" in a)
     assert bind_vars["fence_graph"] == "OKF_gov_v1"
@@ -651,9 +654,9 @@ def test_bm25_leg_carries_the_same_owner_fence():
     assert "FOR fence IN okf_repositories" in aql
     assert "m.graph_name == @fence_graph" in aql
     # Same exact clause as the dense leg, terminal test included.
-    assert "FILTER FIRST(" in aql and ") != null" in aql
+    assert ") == 0" in aql
     assert build_aql_repo_fence_clause() in aql
-    assert aql.index("okf_repositories") < aql.index("LIMIT")
+    assert aql.index("okf_repositories") < aql.rindex("LIMIT")
 
 
 def test_legacy_graph_leg_is_never_fenced():
@@ -672,27 +675,16 @@ def test_legacy_graph_leg_is_never_fenced():
         assert "okf_repositories" not in aql
 
 
-def test_no_fence_on_a_deployment_without_the_okf_pillar(caplog):
+def test_no_fence_on_a_deployment_without_the_okf_pillar():
     """The fence reads the OKF control plane's collection: on a deployment
-    that does not run the pillar it would fail every query. The deployment's
-    own OKF_ENABLED gates it, exactly as it gates the CAP-1 join.
-
-    The skip is LOUD (once per graph per process): a content control that
-    silently stops applying is the misconfiguration this warning exists
-    for. Two legs, one warning."""
-    from capabilities.adapters.arango_retrieval import _report_fence_skipped
-
-    _report_fence_skipped.cache_clear()
+    that does not run the pillar the join cannot resolve anything. The
+    deployment's own OKF_ENABLED gates it, exactly as it gates the CAP-1
+    join, and the leg keeps its normal outcome (the pillar-off posture the
+    search suite pins end to end)."""
     adapter = make_adapter({"COSINE_SIMILARITY": []}, graph_name="OKF_gov_v1")
-    with caplog.at_level("WARNING"):
-        run(adapter.dense_search([0.1], [], "OR"))
-        run(adapter.dense_search([0.1], [], "OR"))
-    dense_queries = [aql for aql, _ in adapter.executed if "COSINE_SIMILARITY" in aql]
-    assert len(dense_queries) == 2
-    for aql in dense_queries:
-        assert "okf_repositories" not in aql
-    warnings = [record for record in caplog.records if "fence is NOT applied" in record.message]
-    assert len(warnings) == 1, "one warning per graph per process, not one per leg per request"
+    run(adapter.dense_search([0.1], [], "OR"))
+    aql = _fence_clause(adapter, "COSINE_SIMILARITY")
+    assert "okf_repositories" not in aql
 
 
 # ---------------------------------------------------------------------

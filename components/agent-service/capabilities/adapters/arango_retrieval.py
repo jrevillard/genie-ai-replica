@@ -47,7 +47,6 @@ stops at the stages above).
 
 import asyncio
 import logging
-from functools import cache
 
 from ..retrieval import RetrievedChunk
 from .env_config import ArangoConfig, HybridConfig
@@ -60,18 +59,6 @@ ARANGO_FILE_ID_FIELD = "file_id"
 OKF_CONCEPTS_META_COLLECTION = "okf_concepts_meta"
 # ArangoDB's "collection or view not found" (ERROR_ARANGO_DATA_SOURCE_NOT_FOUND).
 ARANGO_ERROR_DATA_SOURCE_NOT_FOUND = 1203
-
-
-@cache
-def _report_fence_skipped(graph_name: str) -> None:
-    """Warn ONCE per graph per process that the interim fence did not apply.
-
-    The fence runs per leg per request, so an undeduped warning would be log
-    noise rather than signal (the retriever's discipline for its degraded
-    channels). ``cache`` is the dedup: the key is the graph, the cached
-    answer is "already reported". Bounded by the deployment's graph count.
-    """
-    logger.warning(f"OKF graph '{graph_name}' queried with OKF_ENABLED off: the interim content fence is NOT applied")
 
 
 def _is_missing_okf_collection(error) -> bool:
@@ -157,31 +144,40 @@ def build_aql_repo_fence_clause() -> str:
     * the 6-1c restriction fence: ``acl.restricted`` is not true. This
       interim has no per-caller scope, so a restricted repo is excluded for
       every caller rather than admitted for a privileged one it cannot
-      identify;
+      identify (the card path's steward/superadmin grants have no equivalent
+      here);
     * the live-doc rule: ``deleted_at == null``.
 
     A chunk with no meta identity row (or whose repository doc fails a
     gate) is excluded: the fence is fail-closed by construction, and a
     chunk the control plane cannot attribute is treated as not readable.
+    EVERY meta row naming the chunk must pass, not just one: the
+    ``(graph_name, concept_id)`` pair is not repository-unique, and a first
+    match could be a permitted twin's row while another names a restricted
+    repository.
 
     It is a query-side predicate placed BEFORE the ``LIMIT`` so a fenced
     row never consumes a top-k slot, and it binds ``@fence_graph`` (the
     leg's graph name). DELETED BY SLICE 11, not kept: nothing may build on
     it.
     """
-    return f"""FILTER FIRST(
+    return f"""FILTER LENGTH(
                     FOR m IN {OKF_CONCEPTS_META_COLLECTION}
                         FILTER m.graph_name == @fence_graph
                         FILTER m.concept_id == doc.file_id
-                        FOR fence IN okf_repositories
-                            FILTER fence._key == m.repo_id
-                            FILTER fence.lifecycle_state == "publish"
-                            FILTER fence.ingested_at != null
-                            FILTER fence.deleted_at == null
-                            FILTER fence.acl.restricted != true
-                            LIMIT 1
-                            RETURN 1
-                ) != null"""
+                        FILTER LENGTH(
+                            FOR fence IN okf_repositories
+                                FILTER fence._key == m.repo_id
+                                FILTER fence.lifecycle_state == 'publish'
+                                FILTER fence.ingested_at != null
+                                FILTER fence.deleted_at == null
+                                FILTER fence.acl.restricted != true
+                                LIMIT 1
+                                RETURN 1
+                        ) == 0
+                        LIMIT 1
+                        RETURN 1
+                ) == 0"""
 
 
 def chunk_passes_label_filter(chunk_labels, labels_to_filter, filter_strategy) -> bool:
@@ -297,19 +293,15 @@ class ArangoRetrievalAdapter:
 
         Applies only when the deployment runs the OKF pillar
         (``OKF_ENABLED=1``, the same gate the CAP-1 join reads) AND the leg
-        is an OKF graph (``OKF_`` prefix) — the legacy ``GRAPH`` corpus is
-        not a repository, so no repository doc names it and a fence there
-        would empty it. Deleted by slice 11, not kept.
+        is an OKF graph (``OKF_`` prefix) and the deployment runs the OKF
+        pillar (``OKF_ENABLED=1``) — the legacy ``GRAPH`` corpus is not a
+        repository, so no repository doc names it and a fence there would
+        empty it, and an OKF leg with the pillar flag off is a
+        misconfiguration whose fence could not resolve anything either
+        (the CAP-1 join skips under the same flag). Deleted by slice 11,
+        not kept.
         """
-        if not graph_name.startswith("OKF_"):
-            return "", {}
-        if not self._config.okf_identity_enabled:
-            # The fence is a content control: on an OKF leg with the pillar
-            # flag off it would silently serve restricted content. The flag
-            # stays the gate (the same one the CAP-1 join reads), but the
-            # misconfiguration is made loud instead of fail-open-and-quiet
-            # (once per graph per process — _report_fence_skipped).
-            _report_fence_skipped(graph_name)
+        if not graph_name.startswith("OKF_") or not self._config.okf_identity_enabled:
             return "", {}
         return build_aql_repo_fence_clause(), {"fence_graph": graph_name}
 

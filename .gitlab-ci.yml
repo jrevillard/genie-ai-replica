@@ -6415,7 +6415,15 @@ chart:parity:
     # twenty-six retrieval/rerank knobs the legacy lane shares with the
     # agent, the chart renders the same rows from the same values keys,
     # and all twenty-six compare equal and count.
-    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=415
+    # The retriever's query-instruction rows (#2429) moved it
+    # 415 → 422: the compose retriever block and the chart retriever
+    # template now carry TEI_EMBED_MODEL and EMBEDDING_QUERY_INSTRUCTIONS
+    # and both compare equal (+2 of this change). The other five are
+    # drift of the recorded floor: the #2403 measure was taken at 415,
+    # and the pre-change tree of this branch re-measures 420 (the
+    # compose and chart surfaces moved under the recorded floor since),
+    # so the floor tracks the re-measured tip count.
+    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=422
     # Gate (c) of the parity manifest (the chart-CI half — the
     # config-validator suite is static and renders nothing): the agent
     # render above carries every non-waived agent-read knob under the

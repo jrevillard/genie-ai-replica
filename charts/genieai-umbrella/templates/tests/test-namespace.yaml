@@ -235,5 +235,17 @@ metadata:
             echo "FAIL: required K8s Secrets did not materialize in 60s"
             exit 1
           fi
+          {{- if $agentSecretRequired }}
+          # The NAME alone is not the contract: the agent mounts one KEY of
+          # this Secret through a non-optional secretKeyRef, so a Secret
+          # that exists without AGENT_ARANGO_PASSWORD still leaves the pod
+          # in CreateContainerConfigError.
+          agent_secret="{{ include "genieai-umbrella.validatedSecretName" (dict "name" ($agentStore.secretName | default "agent-arango-secret") "key" "agent.store.secretName") }}"
+          if [ -z "$(kubectl get secret "$agent_secret" -n "$ns" -o jsonpath='{.data.AGENT_ARANGO_PASSWORD}' 2>/dev/null)" ]; then
+            echo "FAIL: K8s Secret $agent_secret carries no AGENT_ARANGO_PASSWORD key (the agent's non-optional credential row reads it)"
+            exit 1
+          fi
+          echo "OK: $agent_secret carries AGENT_ARANGO_PASSWORD"
+          {{- end }}
           echo "PASS"
 {{- end }}

@@ -253,4 +253,21 @@ describe('run-store migration (ADR-017 D2)', () => {
     expect(source).toMatch(/require\.main === module/);
     expect(source).toMatch(/module\.exports\.up\(/);
   });
+
+  test('executed without the migrations password, the entrypoint refuses by name', () => {
+    // The behavioral pin: the file RUN as a program (the way both
+    // deployment surfaces invoke it) fails fast, naming the variable -
+    // not the library-only exit 0 the global review found.
+    const { spawnSync } = require('child_process');
+    const env = { ...process.env };
+    delete env.ARANGO_PASSWORD;
+    delete env.AGENT_ARANGO_PASSWORD;
+    const result = spawnSync('node', [path.join(__dirname, '../../scripts/run-store/000-provision-agent-store.js')], {
+      env,
+      timeout: 60000,
+      encoding: 'utf8'
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/ARANGO_PASSWORD is required/);
+  });
 });

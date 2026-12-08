@@ -116,7 +116,10 @@ async function ensureUser(systemDb, user, password) {
  * Idempotent - a collection/index that exists is left alone. The handle
  * is the migrations connection's own view of the agent database
  * (Database.database(name) reuses the connection and its credential), so
- * no second client or credential is spelled here. */
+ * no second client or credential is spelled here. Deliberate: the handle
+ * inherits the MIGRATIONS credential's rights (root on this tier), which is
+ * exactly the split the slice establishes - the migrations credential owns
+ * schema, the agent user owns data and holds no schema rights. */
 async function ensureStoreSchema(systemDb, database, collections) {
   const storeDb = systemDb.database(database);
   for (const name of collections) {
@@ -189,7 +192,7 @@ module.exports = {
 // inert when required by the suite. Same connection shape as
 // run-migrations.js (the migrations credential, _system database).
 if (require.main === module) {
-  require('dotenv').config({ path: path.join(__dirname, '../../../.env') });
+  require('dotenv').config({ path: path.join(__dirname, '../../../../.env') });
   const { Database } = require('arangojs');
 
   async function main() {

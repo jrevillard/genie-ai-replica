@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Added** the identity-join credential wiring to the Kubernetes surface (#2435): the
+  genieai-umbrella chart's retriever now carries OKF_IDENTITY_JOIN_URL / OKF_IDENTITY_CLIENT_ID /
+  OKF_KEYCLOAK_TOKEN_URL (values, unset by default) and OKF_IDENTITY_CLIENT_SECRET through the
+  optional `okf-identity-secret` Secret — the fail-soft opt-in compose had since !1314. A K8s
+  deployment without the values runs exactly as before (enrichment skipped, one warn). Overlays
+  that enable the enrichment set the three values and materialize the Secret as a SealedSecret.
+  Chart 0.2.191; every overlay's version label re-pointed to it (the old 0.2.205 labels named
+  versions that never existed on the chart's main — the label is informational for a
+  GitRepository source, the branch tip is what installs).
+
 - **Pseudonymous handles are screened for personal data** (#2253). The PII scanner gained an
   `ONLINE_HANDLE` recognizer: `@name` mentions and the `user:` / `username:` / `login:` colon
   forms are flagged as online identifiers — but only under identity context. A bare @mention in

@@ -2048,7 +2048,6 @@ describe('proxyAgentRun — client disconnect mid-run (res.on close)', () => {
     const error = events.find((e) => e.type === 'error');
     expect(error.code).toBe('AGENT_RESUME_REFUSED');
   });
-
 });
 
 describe('proxyAgentRun — posture failures (401 propagates, others fail closed)', () => {

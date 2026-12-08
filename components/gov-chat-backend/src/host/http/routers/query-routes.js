@@ -442,7 +442,7 @@ module.exports = (queryService) => {
       let streamingTranslationFailed = useStreamingTranslation && !translator;
       let loggedStreamTranslateActive = false;
 
-      // Translate one COMPLETE unit (see services/translation/stream-boundary.js)
+      // Translate one COMPLETE unit (see src/domain/translation/stream-boundary.js)
       // using the AST-based markdown translator the request resolved. The
       // translator parses the unit as markdown, translates ONLY the text leaf
       // nodes, and reassembles the AST — so structure WITHIN the unit (bold,

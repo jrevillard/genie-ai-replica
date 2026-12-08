@@ -74,7 +74,7 @@ would have arrived.
 ## How unit boundaries are detected
 
 The boundary detector lives in
-[`components/gov-chat-backend/services/translation/stream-boundary.js`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/services/translation/stream-boundary.js).
+[`components/gov-chat-backend/src/domain/translation/stream-boundary.js`](https://gitlab.com/international-telecommunications-union/genie-ai/-/blob/main/components/gov-chat-backend/src/domain/translation/stream-boundary.js).
 It picks the **latest** of these boundaries in the current buffer:
 
 1. **Paragraph break** (`\n\n`) — Markdown blank line; commits at the
@@ -186,7 +186,7 @@ operator accidentally turns the flag on, English responses are not
 double-processed.
 
 The requested language is normalized in one place
-(`services/translation/language-request.js`) and then checked against
+(`src/domain/translation/language-request.js`) and then checked against
 the language map the translation backend ships. A language the map does
 not know is **not** translated: it is refused, not guessed.
 

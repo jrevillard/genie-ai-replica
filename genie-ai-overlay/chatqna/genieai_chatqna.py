@@ -665,7 +665,7 @@ def _build_user_content(user_context_string: str, history_string: str, rag_augme
 # Latin ~4) — and a wrong estimate either overflows the window (the server
 # rejects the request) or truncates the translation.
 # The constants mirror the backend translation path's rule
-# (components/gov-chat-backend/services/translation/gpu-translate-backend.js):
+# (components/gov-chat-backend/src/adapters/vllm/translation.js):
 # the same safety margin, the same refusal floor, the same need bound.
 TRANSLATION_COMPLETION_SAFETY_TOKENS = 128
 # A prompt that leaves less room than this cannot produce a translation:
@@ -1171,7 +1171,7 @@ _LANGUAGE_CODE_PATTERN = re.compile(r"^[a-z]{2,3}(-[a-z0-9]{2,8})?$")
 # carries is a few characters long, so a longer value is not a language: the
 # bound keeps the lookup short whatever the caller sent. The backend applies
 # the same bound, in the same order, to the value it forwards
-# (components/gov-chat-backend/services/translation/language-request.js).
+# (components/gov-chat-backend/src/domain/translation/language-request.js).
 MAX_LANGUAGE_LENGTH = 32
 
 
@@ -1191,7 +1191,7 @@ def _canonical_language_code(raw_language, language_codes: dict) -> str | None:
     # a language cut before it is trimmed is a language that disappears, and
     # the answer is then delivered in English without ever being refused.
     # The backend applies the same order to the value it forwards
-    # (components/gov-chat-backend/services/translation/language-request.js).
+    # (components/gov-chat-backend/src/domain/translation/language-request.js).
     candidate = raw_language.strip()[:MAX_LANGUAGE_LENGTH].lower()
     if not candidate or candidate == "auto":
         return None

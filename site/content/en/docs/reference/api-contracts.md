@@ -893,7 +893,7 @@ they arrive instead of buffering the full English response and flipping at
 the end. When enabled:
 
 - The backend buffers English chunks unit-by-unit (sentence / paragraph
-  boundaries — see `services/translation/stream-boundary.js`).
+  boundaries — see `src/domain/translation/stream-boundary.js`).
 - Each complete unit is translated via
   `translationService.translateMarkdown` (AST-preserving: only text leaf
   nodes reach the model).

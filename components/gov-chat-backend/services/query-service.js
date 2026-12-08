@@ -62,7 +62,7 @@ function opeaChatQnaUrl() {
 // string is forwarded: anything else is dropped rather than handed to the
 // request model as something it has to reject.
 //
-// The normalization is the shared one (services/translation/language-request):
+// The normalization is the shared one (src/domain/translation/language-request):
 // the query routes normalize the same field for the translation path, and two
 // spellings of one language is how a request ends up refused by one path and
 // accepted by the other.

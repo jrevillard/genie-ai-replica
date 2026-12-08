@@ -121,7 +121,7 @@ spec and forbids it inside `domain/`.
 | `services/service-category-service.js`; the logic of `routes/service-category-routes.js` | `domain/catalog/` (the route file itself stays a driving adapter in `host/http/routers/`, like every other route: only its business logic moves) |
 | `services/{session,user-profile,user-provisioning,keycloak-proxy}-service.js` | `domain/identity/` behind `ports/token-verifier.js` / `identity-provider.js` |
 | `services/{admin-dashboard,analytics,logs,database-operations}-service.js` | `domain/admin/` behind `ports/log-reader.js` |
-| `services/translation-service.js`, `services/translation/` | `domain/chat/translation/` + `ports/translation.js` (the in-process CPU backend is an adapter of the same port, under `adapters/cpu-translation/`, next to `adapters/vllm/`) |
+| `services/translation-service.js`, `services/translation/` | `domain/translation/` + `ports/translation.js` (the in-process CPU backend is an adapter of the same port, under `adapters/cpu-translation/`, next to `adapters/vllm/`) |
 | `services/{retrieval-config-client,opea-worker,security-scan-service,redis-cache-client}.js` | ports `retrieval`, `security-scan`, `cache` |
 | `routes/*.js` | `host/http/routers/` (thin driving adapters) |
 | `controllers/*.js` | `host/http/controllers/` or use cases, per content |

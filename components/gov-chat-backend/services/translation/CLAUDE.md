@@ -9,7 +9,7 @@ again.
 ## Cache key — five invalidation dimensions
 
 `translation:<md5(content)>:<sourceLangCode>:<targetLangCode>:<modelId>:<logicVersion>`
-(see `translation-cache-key.js`)
+(see `src/domain/translation/translation-cache-key.js`)
 
 | Dimension                                    | What invalidates                                                                         | Action needed                          |
 | -------------------------------------------- | ---------------------------------------------------------------------------------------- | -------------------------------------- |
@@ -32,14 +32,14 @@ past the highest released version, never back onto it.
 
 ## When to bump `TRANSLATION_LOGIC_VERSION`
 
-Bump it (in `translation-cache-key.js`) whenever the translation OUTPUT for the
+Bump it (in `src/domain/translation/translation-cache-key.js`) whenever the translation OUTPUT for the
 same `(content, lang, model)` could change. Examples:
 
-- Changes to `text-edges.js` (`splitEdges` — lead/core/trail handling).
-- Changes to `markdown-normalize.js` (`normalizeInlineSpacing` — run-in bold fix, script gate).
+- Changes to `src/domain/translation/text-edges.js` (`splitEdges` — lead/core/trail handling).
+- Changes to `src/domain/translation/markdown-normalize.js` (`normalizeInlineSpacing` — run-in bold fix, script gate).
 - Changes to the LLM prompt (`src/adapters/vllm/translation.js` `formatRequest`, or `CHATQNA_*` prompt env vars that affect translation).
 - Changes to how text nodes are extracted/replaced in `translation-service.js`.
-- Changes to the `stream-boundary.js` separator logic that affects what units reach the translator.
+- Changes to the `src/domain/translation/stream-boundary.js` separator logic that affects what units reach the translator.
 
 Source-content changes do **not** need a bump (md5 handles those). Only
 logic/algorithm changes do.
@@ -100,9 +100,9 @@ one-off operator script must not race the connection handshake.
 | File                                                    | Purpose                                                                                                                                                                                              |
 | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `translation-service.js`                                | Orchestrates: parse → normalize → splitEdges → translate cores → reapply → stringify. Owns the cache.                                                                                                |
-| `text-edges.js`                                         | `splitEdges` (lead/core/trail) + `startsWithWordSpacedScript` (CJK/Thai script gate).                                                                                                                |
-| `markdown-normalize.js`                                 | `normalizeInlineSpacing` — inject space for run-in `**bold**Text`.                                                                                                                                   |
-| `translation-cache-key.js`                              | `translationCacheKey` + `TRANSLATION_LOGIC_VERSION`.                                                                                                                                                 |
-| `stream-boundary.js`                                    | Streaming unit boundary detection (used by `routes/query-routes.js`).                                                                                                                                |
+| `src/domain/translation/text-edges.js`                                         | `splitEdges` (lead/core/trail) + `startsWithWordSpacedScript` (CJK/Thai script gate).                                                                                                                |
+| `src/domain/translation/markdown-normalize.js`                                 | `normalizeInlineSpacing` — inject space for run-in `**bold**Text`.                                                                                                                                   |
+| `src/domain/translation/translation-cache-key.js`                              | `translationCacheKey` + `TRANSLATION_LOGIC_VERSION`.                                                                                                                                                 |
+| `src/domain/translation/stream-boundary.js`                                    | Streaming unit boundary detection (used by `routes/query-routes.js`).                                                                                                                                |
 | `src/adapters/vllm/translation.js` / `src/adapters/cpu-translation/translation.js` | Translation backends (vLLM / NLLB).                                                                                                                                                                  |
 | `language-maps/`                                        | Per-model language code maps, derived from `language-registry.json` — the single source of the supported languages (canonical code, name, script, per-model codes), shared with the chatqna service. |

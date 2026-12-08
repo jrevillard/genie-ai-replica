@@ -922,6 +922,11 @@ async function fileActionPii(repo_id, concept_id, payload, actor) {
             `PII WHOLE-FILE accept on concept "${concept_id}" — ` + `${accepted.length} occurrence(s) reviewed and kept`
         })
         .catch(() => {});
+      // CONVERGENCE (#2431): the whole-file accept may have resolved the
+      // repo's last flagged row — stamp the repo-level ack (additive-safe).
+      await maybeStampRepoPiiAck(repo_id, actor, 'the whole-file accept').catch((e) =>
+        logger.warn('PII repo ack convergence failed (non-fatal)', { repo_id, error: e.message })
+      );
       return {
         ok: true,
         pii_state: piiState,
@@ -1071,6 +1076,15 @@ async function repoBulkAction(repo_id, payload, actor, opts = {}) {
     if (affected > 0) {
       // The review decision doubles as the completed scan for the gate.
       await markRepoPiiScanned(repo_id);
+      if (action === 'accept') {
+        // CONVERGENCE (#2431): the repo-wide bulk accept IS the steward's
+        // reviewed decision for every flagged concept — stamp the repo-level
+        // ack AFTER the scan marker so ack.at >= pii_scanned_at (the currency
+        // rule reads that ordering). Additive-safe like every stamp.
+        await maybeStampRepoPiiAck(repo_id, actor, 'the repo-wide bulk accept').catch((e) =>
+          logger.warn('PII repo ack convergence failed (non-fatal)', { repo_id, error: e.message })
+        );
+      }
     }
     recordOp('repoBulk', action);
     await auditService

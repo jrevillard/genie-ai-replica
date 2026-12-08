@@ -68,6 +68,7 @@ class ArangoMemoryStore:
         of the run surface), never per request: the schema is static for
         the process life.
         """
+
         def unusable(failure: Exception) -> ValueError:
             # The database itself missing, an auth refusal, an unreachable
             # server: all are "the store this credential names is not

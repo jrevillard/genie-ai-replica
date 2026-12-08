@@ -45,13 +45,16 @@ function createFileStore({ uploadDir, logger = null }) {
     },
 
     async removeUserFiles(userKey) {
+      // rm is issued only for an existing directory, as before: rm on a
+      // missing path is a no-op under force and must not be reported as a
+      // deletion (the caller logs it).
       const dir = userDir(userKey);
-      const existed = fs.existsSync(dir);
+      if (!fs.existsSync(dir)) return { removed: false };
       await fs.promises.rm(dir, { recursive: true, force: true });
-      // force:true succeeds on a path that vanished meanwhile: this reports
-      // that the directory is GONE, not that this call is the one that
-      // removed it (the port says so).
-      return { removed: existed };
+      // A concurrent deletion after the check still succeeds under force:
+      // this reports that the directory is GONE, not that this call is the
+      // one that removed it (the port says so).
+      return { removed: true };
     }
   };
 }

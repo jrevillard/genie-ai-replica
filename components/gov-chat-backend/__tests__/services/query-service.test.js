@@ -3,6 +3,7 @@
 require('../setup-env');
 
 const axios = require('axios');
+const { ValidationError } = require('../../middleware/errors');
 const { legacyPosture, envelope, seamStream, USAGE_RECORD } = require('../fixtures/agent-seam');
 
 jest.mock('axios', () => ({ post: jest.fn(), get: jest.fn() }));
@@ -279,7 +280,12 @@ describe('QueryService', () => {
       expect(mockAnalyticsService.recordFeedback).toHaveBeenCalled();
     });
 
-    it('should throw if rating is missing', async () => {
+    it('should throw a typed ValidationError if rating is missing', async () => {
+      // The TYPE is the contract: the route grades client errors through
+      // isClientError, so a plain Error here answers 500 instead of 400.
+      await expect(queryService.addFeedback('query-1', { comment: 'no rating' })).rejects.toThrow(
+        ValidationError
+      );
       await expect(queryService.addFeedback('query-1', { comment: 'no rating' })).rejects.toThrow(
         'Feedback rating is required'
       );

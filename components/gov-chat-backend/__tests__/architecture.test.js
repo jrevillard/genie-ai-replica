@@ -21,9 +21,7 @@ const LEGACY_ALLOWLIST = [
   'test-fixtures',
   'tests',
   'tracing.js',
-  'tracing-db.js',
-  'swagger-definition.js',
-  'swagger-schemas.js'
+  'tracing-db.js'
 ];
 
 // C3 ratchet: adapter -> legacy helper edges that exist today, one per line,

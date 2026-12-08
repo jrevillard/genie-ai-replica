@@ -4,7 +4,7 @@
 // generation spec). Reads process.env at require time; no other side effects.
 
 // Base URL for the Swagger UI OAuth2 flow URLs below. The resolution lives
-// in ./swagger-oauth2-base.js — ONE implementation, shared with the
+// in ./oauth2-base.js — ONE implementation, shared with the
 // client-generation pin guard (scripts/build-openapi-spec.js), which must
 // judge the served URLs against the same rules.
 const { resolveOAuth2BaseUrl, isAbsoluteHttpUrl } = require('./oauth2-base');
@@ -42,7 +42,7 @@ module.exports = {
       url: (() => {
         const raw = (process.env.API_URL || '').trim();
         const base = raw.replace(/\/+$/, '');
-        // The base-usability check lives in ./swagger-oauth2-base.js
+        // The base-usability check lives in ./oauth2-base.js
         // (isAbsoluteHttpUrl): WHATWG parsing REWRITES the characters it
         // refuses (it strips the C0 controls and percent-encodes the
         // others), and the value is served verbatim — so a value carrying

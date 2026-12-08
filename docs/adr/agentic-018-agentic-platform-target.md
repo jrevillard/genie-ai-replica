@@ -2,9 +2,9 @@
 
 - **Status**: Proposed (2026-12-08). Record of an operator-commissioned target-architecture
   study, then reviewed through four independent lenses; code-anchored on the prd tip
-  `f1170eea2`. The operator's rulings given during the study are held as constraints. Ten
-  decisions stay the operator's (*Operator rulings needed*). Nothing here is enforced until its
-  slices land.
+  `f1170eea2`. The operator's rulings given during the study are held as constraints. Nine
+  decisions stay the operator's (*Operator rulings needed*); a tenth, R6, is ruled under that
+  table. Nothing here is enforced until its slices land.
 - **Date**: 2026-12-08
 - **Decision owners**: GENIE.AI engineering (unchanged from ADR agentic-017)
 - **Binds**: ADR agentic-004 (the runtime port), agentic-005 (tool sources and the catalog),
@@ -84,11 +84,13 @@ first-class; the bimodal corpus authorization). Three are added:
 | R3 | **Legacy retirement timing (T6).** When does the `legacy-query` family go? | T6 | After the Testing Lab answers through the agent run API (step 12) and the A/B/C benchmark verdict is recorded. Retiring removes the `AGENT_ENABLED=0` rollback path — that is the decision. |
 | R4 | **Government scope default.** Does a government profile ship `OKF_SCOPE_MODE=closed`? | T18 | Yes. It reverses a recorded product decision (default open, 2026-10-16), so it must be a ruling, not a default flip. |
 | R5 | **Runtime selection.** Make `AGENT_RUNTIME_ID` required, or rely on the code default? | T14 | Required: an unset value refuses at assembly, the same fail-closed shape as the budget knobs. |
-| R6 | **pydantic-ai image.** Keep promoting it? | T14 | Keep the driver in-tree; stop promoting the image until a deployment selects it. It is a CI change. |
 | R7 | **Inbound PII.** Accepted risk, or a fail-soft scan on web results? | T9 | Accepted risk now, recorded; revisit with the first pack that stores third-party content. |
 | R8 | **Tenant claim.** `azp`, a custom attribute, or the realm name — resolved at the gateway or at the BFF? | T12 | Undecided; must be settled before per-tenant slot partitioning. |
 | R9 | **Audit content.** Does the tool-call audit store the arguments, or their hash and size? | T9, D4 | Hash and size for every call. An approval-gated write references its encrypted pause record. Trade-off: once that record has expired, a disputed write is provable but no longer readable. With R2 accepted, the audit's retention is its own figure — D4's "retention follows D6" no longer names one. |
 | R10 | **Egress contract.** Does `egress` become required with a third class, `external`? | T7, ADR agentic-005 | Yes. An undeclared external egress must be unservable, not silently unredacted. |
+
+**Ruled during the review — R6: the pydantic-ai image keeps being published** (operator,
+2026-12-08). CI continues to promote all three variants; no lane changes.
 
 ## Decisions
 
@@ -245,12 +247,12 @@ that a scopeless caller sees nothing. This reverses that decision and is the ope
 
 ### Runtime, privilege, and what not to build
 
-**T14 — The deployment serves `deep-agents` (rulings R5, R6).** The deploy repository's overlay
+**T14 — The deployment serves `deep-agents` (ruling R5).** The deploy repository's overlay
 sets `AGENT_RUNTIME_ID=deep-agents` (`overlays/jrevillard-forge/dev/values.yaml:338`) and the
 deep-agents image suffix; the venue runs it. That evidence is outside this repository. Inside
 it: neither compose nor the chart carries an `AGENT_RUNTIME_ID` row, `agent.imageTagSuffix`
 defaults to the base image (`values.yaml:1297`), CI promotes three variants (base, pydantic-ai,
-deep-agents), and an unset value serves the base loop on any image
+deep-agents) and keeps doing so (R6, ruled), and an unset value serves the base loop on any image
 (`agent/runtimes/__init__.py:165-167`). Serving deep-agents therefore takes two knobs together:
 the base image asked for it refuses at the factory (`:80-87`), and its image without the row
 serves the base loop. The code default `custom-minimal-loop` (`:67`) is the stale artefact: the
@@ -353,6 +355,7 @@ Each gate is proven red on the exact broken variant it guards before it is trust
 | One microservice per capability | A service exists when it owns data or scales differently. |
 | Runtime plugin loading | Composition is deployment-time and fail-closed. |
 | An HPA on the agent today | Deferred behind T11's four prerequisites. |
+| Stopping the pydantic-ai image's publication | Ruled against by the operator (2026-12-08, R6): the three variants keep being published. |
 
 ## NOT settled
 

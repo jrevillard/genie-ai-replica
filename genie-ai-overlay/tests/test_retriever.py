@@ -1077,12 +1077,21 @@ class TestCheckBm25View:
         # analyzer override, or by a non-owner's defaults) matches the name
         # but answers every query with zero rows: the check must not read it
         # as available.
-        db = self._existing_view_db(_linked_properties(analyzer="text_fr"))
+        db = self._existing_view_db(_linked_properties(analyzers=["text_fr"]))
         retriever = create_retriever(db_mock=db)
         with patch("retriever.genieai_retriever_arangodb.logger") as mock_logger:
             assert retriever._check_bm25_view("GRAPH") is False
         mock_logger.warning.assert_called_once()  # observable once per graph
         assert "analyzer" in mock_logger.warning.call_args[0][0]
+
+    def test_extra_analyzers_are_not_drift(self):
+        # !1344 review — a link carrying the required analyzer PLUS others
+        # (or in another order) still answers every BM25 query with the
+        # required analyzer: extra analyzers are harmless, like extra
+        # fields. Only the ABSENCE of the required analyzer is drift.
+        db = self._existing_view_db(_linked_properties(analyzers=["identity", HYBRID_BM25_ANALYZER]))
+        retriever = create_retriever(db_mock=db)
+        assert retriever._check_bm25_view("GRAPH") is True
 
     def test_linkless_view_is_drift_reports_unavailable_and_warns(self):
         # #2420 — a dropped <graph>_SOURCE leaves the view standing WITHOUT
@@ -1107,15 +1116,16 @@ class TestCheckBm25View:
 
     def test_drifted_view_is_not_cached_and_recovers_without_restart(self):
         # #2420 — a drifted view is never cached as good: re-checked per
-        # request (same no-negative-caching discipline as a missing view),
-        # and a view dataprep re-links correctly (the single writer, D13)
-        # is picked up without a restart.
-        db = self._existing_view_db(_linked_properties(analyzer="text_fr"))
+        # request (same no-negative-caching discipline as a missing view).
+        # Recovery (dropping/re-linking the view to the expected spec — an
+        # operator move: dataprep skips an existing view) is picked up
+        # without a restart.
+        db = self._existing_view_db(_linked_properties(analyzers=["text_fr"]))
         retriever = create_retriever(db_mock=db)
         assert retriever._check_bm25_view("GRAPH") is False
         assert retriever._check_bm25_view("GRAPH") is False  # re-checked: not cached
         assert db.view.call_count == 2
-        db.view.return_value = _linked_properties()  # dataprep re-linked it
+        db.view.return_value = _linked_properties()  # view dropped and re-linked correctly
         assert retriever._check_bm25_view("GRAPH") is True
         assert retriever._check_bm25_view("GRAPH") is True  # good spec caches again
 
@@ -1175,7 +1185,7 @@ def _make_bm25_cursor(rows):
     return cursor
 
 
-def _linked_properties(analyzer=None, fields=("text", "chunk_labels"), link_collection="GRAPH_SOURCE"):
+def _linked_properties(analyzers=None, fields=("text", "chunk_labels"), link_collection="GRAPH_SOURCE"):
     """The view properties dataprep links (the expected spec, #2420): the
     graph's _SOURCE collection, [HYBRID_BM25_ANALYZER], the text +
     chunk_labels fields the BM25 leg queries."""
@@ -1184,7 +1194,7 @@ def _linked_properties(analyzer=None, fields=("text", "chunk_labels"), link_coll
     return {
         "links": {
             link_collection: {
-                "analyzers": [analyzer if analyzer is not None else HYBRID_BM25_ANALYZER],
+                "analyzers": analyzers if analyzers is not None else [HYBRID_BM25_ANALYZER],
                 "fields": {f: {} for f in fields},
                 "includeAllFields": False,
                 "storeValues": "none",

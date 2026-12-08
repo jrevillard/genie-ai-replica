@@ -1002,18 +1002,21 @@ class GenieaiArangoRetriever(OpeaComponent):
         restart. Returns True when the view is available. Never raises.
 
         Availability is the LINK SPEC, not just the name (#2420): a view
-        linked with a wrong analyzer, missing fields, or standing WITHOUT
-        its link (the debris a dropped <graph>_SOURCE leaves behind) answers
-        _bm25_search with zero rows — indistinguishable from "no lexical
-        hits" when only the name is checked. The spec verified here is the
-        one dataprep links: the <graph_name>_SOURCE collection, the shared
-        RETRIEVER_HYBRID_BM25_ANALYZER analyzer, and the ``text`` +
-        ``chunk_labels`` fields the BM25 leg queries (extra fields or
-        includeAllFields/storeValues variations are harmless, not drift). A
-        drifted view degrades dense-only with the same once-per-graph
-        warning discipline and is never cached as good — a view dataprep
-        re-links correctly is picked up without a restart. Drift is
-        observability, not repair: dataprep stays the single writer (D13).
+        linked without the configured analyzer, missing fields, or standing
+        WITHOUT its link (the debris a dropped <graph>_SOURCE leaves behind)
+        answers _bm25_search with zero rows — indistinguishable from "no
+        lexical hits" when only the name is checked. The spec verified here
+        is the one dataprep links: the <graph_name>_SOURCE collection, the
+        shared RETRIEVER_HYBRID_BM25_ANALYZER analyzer (extra analyzers or
+        extra fields, includeAllFields/storeValues variations are harmless —
+        the queries only need THEIR analyzer and fields present), and the
+        ``text`` + ``chunk_labels`` fields. A drifted view degrades
+        dense-only with the same once-per-graph warning discipline and is
+        never cached as good — once the view is dropped or re-linked to the
+        expected spec it is picked up without a restart. Drift is
+        observability, not repair: dataprep is the single writer and SKIPS
+        an existing view, so it never repairs drift on its own (D13) —
+        dropping the view is the operator's move.
         """
         if graph_name in self._bm25_views_ensured:
             return True
@@ -1038,8 +1041,11 @@ class GenieaiArangoRetriever(OpeaComponent):
             drift = None
             if not link:
                 drift = f"no link on '{collection}'"
-            elif (link.get("analyzers") or []) != [HYBRID_BM25_ANALYZER]:
-                drift = f"analyzers {link.get('analyzers')} != ['{HYBRID_BM25_ANALYZER}']"
+            elif HYBRID_BM25_ANALYZER not in (link.get("analyzers") or []):
+                # Membership, not list equality: extra analyzers (or another
+                # order) still answer every query with the required one —
+                # drift is the analyzer's ABSENCE, like the fields below.
+                drift = f"required analyzer '{HYBRID_BM25_ANALYZER}' not in analyzers {link.get('analyzers')}"
             else:
                 _missing_fields = [
                     f for f in (ARANGO_TEXT_FIELD, "chunk_labels") if f not in (link.get("fields") or {})
@@ -1051,8 +1057,9 @@ class GenieaiArangoRetriever(OpeaComponent):
                     self._bm25_views_warned.add(graph_name)
                     logger.warning(
                         f"BM25 view '{view_name}' is linked with a drifted spec ({drift}) — "
-                        f"degrading to dense-only for '{collection}' (the view's single writer is "
-                        f"dataprep, ADR-017 D13)."
+                        f"degrading to dense-only for '{collection}'. Dataprep skips an existing "
+                        f"view (the single writer, ADR-017 D13): drop or re-link the view to "
+                        f"restore the channel — the retriever never writes schema."
                     )
                 return False
             # Cache on success only. A failure leaves the graph uncached so

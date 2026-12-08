@@ -164,6 +164,23 @@ module.exports = (queryService) => {
    * @param {string} userId - The authenticated caller (`req.user.iss_sub`).
    * @returns {Promise<Object>} The caller's own query doc.
    */
+  /**
+   * The caller id, or null after answering 401. One shape for every write
+   * route's preamble (the body stays identical to the GET route's).
+   *
+   * @param {Object} req - The request.
+   * @param {Object} res - The response.
+   * @returns {string|null} `req.user.iss_sub`, or null when unauthenticated.
+   */
+  function callerIdOr401(req, res) {
+    const userId = req.user?.iss_sub;
+    if (!userId) {
+      res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
+      return null;
+    }
+    return userId;
+  }
+
   async function ownedQueryOr404(queryId, userId) {
     const query = await queryService.getQuery(queryId);
     if (query?.userId !== userId) {
@@ -263,9 +280,9 @@ module.exports = (queryService) => {
    */
   router.patch('/:queryId/responsetime', async (req, res, next) => {
     try {
-      const userId = req.user?.iss_sub;
-      if (!userId) {
-        return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
+      const userId = callerIdOr401(req, res);
+      if (userId === null) {
+        return;
       }
       const { queryId } = req.params;
       const { responseTime } = req.body;
@@ -1495,9 +1512,9 @@ module.exports = (queryService) => {
    */
   router.post('/:queryId/feedback', async (req, res, next) => {
     try {
-      const userId = req.user?.iss_sub;
-      if (!userId) {
-        return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
+      const userId = callerIdOr401(req, res);
+      if (userId === null) {
+        return;
       }
       logger.info(`Adding feedback to query ${req.params.queryId}`);
       // The ownership gate before the write: a foreign query is refused with
@@ -1567,9 +1584,9 @@ module.exports = (queryService) => {
    */
   router.patch('/:queryId/answered', async (req, res, next) => {
     try {
-      const userId = req.user?.iss_sub;
-      if (!userId) {
-        return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
+      const userId = callerIdOr401(req, res);
+      if (userId === null) {
+        return;
       }
       const { queryId } = req.params;
       const { responseTime } = req.body;

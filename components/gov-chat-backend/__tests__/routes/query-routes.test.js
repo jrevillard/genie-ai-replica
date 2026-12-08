@@ -232,6 +232,37 @@ function authPatch(path, body) {
   return request(app).patch(path).set('Authorization', `Bearer ${validToken}`).send(body);
 }
 
+// The ownership contract, once: a foreign query answers EXACTLY as a missing
+// one (the shared 404) and the addressed write never runs. Every gate-bearing
+// route pins it through this helper, so a route cannot drift to a different
+// refusal shape unnoticed.
+async function expectOwnershipRefusal(request, writeMock) {
+  queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: FOREIGN_ID });
+  const foreign = await request();
+
+  queryService.getQuery.mockRejectedValue(new NotFoundError('Query not found'));
+  const missing = await request();
+
+  expect(foreign.status).toBe(404);
+  expect(foreign.body).toEqual({ message: 'Query not found' });
+  // The equality IS the contract: no existence oracle.
+  expect(missing.status).toBe(foreign.status);
+  expect(missing.body).toEqual(foreign.body);
+  expect(writeMock).not.toHaveBeenCalled();
+}
+
+// The strip contract, once: the projected pause block carries everything the
+// stored block carried EXCEPT the server-side pair. toEqual treats an
+// undefined-valued key as absent, so the equality asserts the removal of
+// exactly `continuation` and `decided` — no more, no less.
+function expectPauseStripped(pause) {
+  expect(pause).toEqual({
+    ...STORED_PAUSE,
+    continuation: undefined,
+    decided: undefined
+  });
+}
+
 // ============================================================
 // AC1.1: Auth guard — all endpoints require authentication
 // ============================================================
@@ -308,28 +339,14 @@ describe('PATCH /:queryId/responsetime', () => {
     const response = await authPatch('/api/queries/q1/responsetime', { responseTime: 250 });
 
     expect(response.status).toBe(200);
-    // toEqual treats an undefined-valued key as absent: the strip removed
-    // exactly the server-side pair.
-    expect(response.body.metadata.agent_run.pause).toEqual({
-      ...STORED_PAUSE,
-      continuation: undefined,
-      decided: undefined
-    });
+    expectPauseStripped(response.body.metadata.agent_run.pause);
   });
 
   it('should answer a foreign query exactly as a missing one (404) and never write either', async () => {
-    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: FOREIGN_ID });
-    const foreign = await authPatch('/api/queries/q1/responsetime', { responseTime: 250 });
-
-    queryService.getQuery.mockRejectedValue(new NotFoundError('Query not found'));
-    const missing = await authPatch('/api/queries/q1/responsetime', { responseTime: 250 });
-
-    expect(foreign.status).toBe(404);
-    expect(foreign.body).toEqual({ message: 'Query not found' });
-    // The equality IS the contract: no existence oracle.
-    expect(missing.status).toBe(foreign.status);
-    expect(missing.body).toEqual(foreign.body);
-    expect(queryService.updateQueryResponseTime).not.toHaveBeenCalled();
+    await expectOwnershipRefusal(
+      () => authPatch('/api/queries/q1/responsetime', { responseTime: 250 }),
+      queryService.updateQueryResponseTime
+    );
   });
 
   it('should return 400 when responseTime is missing', async () => {
@@ -2258,28 +2275,11 @@ describe('POST /:queryId/feedback', () => {
     const response = await authPost('/api/queries/q1/feedback', { rating: 5 });
 
     expect(response.status).toBe(200);
-    // toEqual treats an undefined-valued key as absent: the strip removed
-    // exactly the server-side pair.
-    expect(response.body.metadata.agent_run.pause).toEqual({
-      ...STORED_PAUSE,
-      continuation: undefined,
-      decided: undefined
-    });
+    expectPauseStripped(response.body.metadata.agent_run.pause);
   });
 
   it('should answer a foreign query exactly as a missing one (404) and never write either', async () => {
-    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: FOREIGN_ID });
-    const foreign = await authPost('/api/queries/q1/feedback', { rating: 5 });
-
-    queryService.getQuery.mockRejectedValue(new NotFoundError('Query not found'));
-    const missing = await authPost('/api/queries/q1/feedback', { rating: 5 });
-
-    expect(foreign.status).toBe(404);
-    expect(foreign.body).toEqual({ message: 'Query not found' });
-    // The equality IS the contract: no existence oracle.
-    expect(missing.status).toBe(foreign.status);
-    expect(missing.body).toEqual(foreign.body);
-    expect(queryService.addFeedback).not.toHaveBeenCalled();
+    await expectOwnershipRefusal(() => authPost('/api/queries/q1/feedback', { rating: 5 }), queryService.addFeedback);
   });
 
   it('should return 500 via next(error) on service failure', async () => {
@@ -2308,18 +2308,10 @@ describe('PATCH /:queryId/answered', () => {
   });
 
   it('should answer a foreign query exactly as a missing one (404) and never write either', async () => {
-    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: FOREIGN_ID });
-    const foreign = await authPatch('/api/queries/q1/answered', { responseTime: 500 });
-
-    queryService.getQuery.mockRejectedValue(new NotFoundError('Query not found'));
-    const missing = await authPatch('/api/queries/q1/answered', { responseTime: 500 });
-
-    expect(foreign.status).toBe(404);
-    expect(foreign.body).toEqual({ message: 'Query not found' });
-    // The equality IS the contract: no existence oracle.
-    expect(missing.status).toBe(foreign.status);
-    expect(missing.body).toEqual(foreign.body);
-    expect(queryService.markQueryAsAnswered).not.toHaveBeenCalled();
+    await expectOwnershipRefusal(
+      () => authPatch('/api/queries/q1/answered', { responseTime: 500 }),
+      queryService.markQueryAsAnswered
+    );
   });
 
   it('should return 400 when responseTime is missing', async () => {
@@ -2357,11 +2349,7 @@ describe('GET /', () => {
     const response = await authGet('/api/queries');
 
     expect(response.status).toBe(200);
-    expect(response.body.queries[0].metadata.agent_run.pause).toEqual({
-      ...STORED_PAUSE,
-      continuation: undefined,
-      decided: undefined
-    });
+    expectPauseStripped(response.body.queries[0].metadata.agent_run.pause);
     expect(response.body.queries[1].metadata.agent_run).toEqual({ run_id: 'r1' });
     expect(response.body.queries[2]).toEqual({ _key: 'q3' });
     expect(response.body.pagination).toEqual({ total: 3, limit: 20, offset: 0 });

@@ -94,12 +94,9 @@ describe('path-sanitizer', () => {
       expect(result).toBe(path.resolve(baseDir));
     });
 
-    it('should log warning when traversal is blocked', () => {
-      try {
-        sanitizePath(baseDir, '../etc/passwd', sharedLib.logger);
-      } catch {
-        // Expected to throw
-      }
+    it('should log warning when traversal is blocked, and still throw', () => {
+      sharedLib.logger.warn.mockClear();
+      expect(() => sanitizePath(baseDir, '../etc/passwd', sharedLib.logger)).toThrow('Path traversal detected');
       expect(sharedLib.logger.warn).toHaveBeenCalledWith(
         'path-sanitizer.traversal_blocked',
         expect.objectContaining({
@@ -107,6 +104,12 @@ describe('path-sanitizer', () => {
           userInput: '../etc/passwd'
         })
       );
+    });
+
+    it('should not log (the domain has no logger) when none is passed', () => {
+      sharedLib.logger.warn.mockClear();
+      expect(() => sanitizePath(baseDir, '../etc/passwd')).toThrow('Path traversal detected');
+      expect(sharedLib.logger.warn).not.toHaveBeenCalled();
     });
 
     it('should block mixed traversal attempts', () => {

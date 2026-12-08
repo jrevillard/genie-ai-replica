@@ -108,7 +108,7 @@ afterAll(() => {
 const { swaggerOptions, swaggerUiSetupOptions } = require('../index');
 // File-scope binding: survives jest.resetModules() re-evaluations, so the
 // identity assert below holds regardless of test order.
-const sharedDefinition = require('../swagger-definition');
+const sharedDefinition = require('../src/host/http/swagger/definition');
 
 // Build the merged spec the way the runtime does. This suite mocks fs and
 // path (index.js's uploads-dir probe); the spec build needs the real ones.

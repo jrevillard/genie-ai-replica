@@ -7,7 +7,7 @@
 // in ./swagger-oauth2-base.js — ONE implementation, shared with the
 // client-generation pin guard (scripts/build-openapi-spec.js), which must
 // judge the served URLs against the same rules.
-const { resolveOAuth2BaseUrl, isAbsoluteHttpUrl } = require('./swagger-oauth2-base');
+const { resolveOAuth2BaseUrl, isAbsoluteHttpUrl } = require('./oauth2-base');
 const oauth2BaseUrl = resolveOAuth2BaseUrl(process.env);
 
 module.exports = {
@@ -55,7 +55,7 @@ module.exports = {
     }
   ],
   components: {
-    schemas: require('./swagger-schemas'),
+    schemas: require('./schemas'),
     securitySchemes: {
       KeycloakOAuth2: {
         type: 'oauth2',

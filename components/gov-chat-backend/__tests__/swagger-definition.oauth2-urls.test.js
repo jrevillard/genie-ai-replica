@@ -41,7 +41,7 @@ const flowUrlsFor = ({ KEYCLOAK_URL, KEYCLOAK_PUBLIC_URL }) => {
     }
   }
   jest.resetModules();
-  const definition = require('../swagger-definition');
+  const definition = require('../src/host/http/swagger/definition');
   const flow = definition.components.securitySchemes.KeycloakOAuth2.flows.authorizationCode;
   return { authorizationUrl: flow.authorizationUrl, tokenUrl: flow.tokenUrl };
 };

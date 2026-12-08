@@ -35,7 +35,7 @@ function buildSpec() {
   const backendRequire = createRequire(path.join(BACKEND_DIR, 'package.json'));
   const swaggerJsdoc = backendRequire('swagger-jsdoc');
   const spec = swaggerJsdoc({
-    definition: backendRequire('./swagger-definition'),
+    definition: backendRequire('./src/host/http/swagger/definition'),
     apis: [path.join(BACKEND_DIR, 'src', 'host', 'http', 'routers', '*.js'), OKF_ROUTES_FILE]
   });
   // Sanity checks: a broken apis glob yields a spec with zero paths, and a
@@ -64,12 +64,12 @@ function buildSpec() {
   //     resolver that serves a same-origin RELATIVE URL;
   //   - it derives from the resolved base, so the artifacts stay pinned.
   // The expected base comes from the SAME resolver the runtime spec uses
-  // (components/gov-chat-backend/swagger-oauth2-base.js): a duplicated
+  // (components/gov-chat-backend/src/host/http/swagger/oauth2-base.js): a duplicated
   // predicate here drifted from it and aborted the generation on URLs the
   // runtime had legitimately produced. The absolute-URL test is that
   // module's too — the runtime accepts on WHATWG grounds (scheme case
   // insensitive), and a regex here disagreed on it.
-  const { resolveOAuth2BaseUrl, isAbsoluteHttpUrl } = backendRequire('./swagger-oauth2-base');
+  const { resolveOAuth2BaseUrl, isAbsoluteHttpUrl } = backendRequire('./src/host/http/swagger/oauth2-base');
   const expectedBase = resolveOAuth2BaseUrl(process.env);
   // Two distinct causes, two distinct messages: no usable base (the env -i
   // envelope lost an assignment, or the pin is empty / not an absolute

@@ -23,7 +23,6 @@ const LEGACY_ALLOWLIST = [
   'tracing.js',
   'tracing-db.js',
   'swagger-definition.js',
-  'swagger-oauth2-base.js',
   'swagger-schemas.js'
 ];
 
@@ -55,7 +54,6 @@ const KNOWN_HOST_LEGACY_IMPORTS = [
   'src/host/main.js -> services/user-profile-service',
   'src/host/main.js -> services/user-provisioning-service',
   'src/host/main.js -> services/weather-service',
-  'src/host/main.js -> swagger-definition',
   'src/host/http/controllers/adminController.js -> services/admin-dashboard-service',
   'src/host/http/controllers/adminController.js -> services/database-operations-service',
   'src/host/http/controllers/adminController.js -> services/logs-service',

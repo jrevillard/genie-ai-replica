@@ -1157,19 +1157,29 @@ expect_fail "the legacy-query gate on with an empty components list" \
 #     rejects a good deployment is a defect too.
 expect_ok "the documented values render" $(valid_flags)
 
-# expect_env_value <label> <deployment-name> <env-name> <expected-value> [flags...]
-#   The render must SUCCEED and the named Deployment (or Job — the
-#   convergence job's rows) must carry the env
-#   row <env-name> with <expected-value>. Per-deployment env assertions
-#   are the contract the env-row helpers serve: a knob routed to the
-#   wrong lane renders a correct-looking value in the WRONG document,
-#   which a render-global needle cannot see. The awk reads the WHOLE
-#   render (the result prints at END) — an early exit under pipefail
-#   SIGPIPEs the 700 KB render's writer, the same trap expect_fail
-#   documents for grep -q.
-expect_env_value() {
-  local label="$1" deploy="$2" env_name="$3" expected="$4"
-  shift 4
+# expect_env_values <label> <deployment> <env> <expected>
+#                    [<deployment> <env> <expected>...] -- [flags...]
+#   The render must SUCCEED and every named workload must carry its env
+#   row with the expected value. ONE render, every lane assertion — the
+#   flags are shared, only the deployment/env/value triples differ (the
+#   expect_render_contains_all precedent): a knob routed to the wrong
+#   lane renders a correct-looking value in the WRONG document, which a
+#   render-global needle cannot see, and re-rendering per assertion
+#   spends a full chart render per lane. Workloads scanned: Deployments
+#   and Jobs (the convergence job's rows live in a Job). The awk reads
+#   the WHOLE render (each result prints at END) — an early exit under
+#   pipefail SIGPIPEs the 700 KB render's writer, the same trap
+#   expect_fail documents for grep -q. The row value reaches bash raw
+#   and the compare happens there — no in-awk sentinel a value could
+#   collide with.
+expect_env_values() {
+  local label="$1"; shift
+  local triples=()
+  while [ "${1:-}" != "--" ]; do
+    triples+=("$1")
+    shift
+  done
+  shift
   render_capture "$@"
   if [ "${GUARD_RC}" -ne 0 ]; then
     echo "FAIL: ${label} — the render FAILED:"
@@ -1177,30 +1187,35 @@ expect_env_value() {
     fails=$((fails + 1))
     return
   fi
-  local found
-  found="$(printf '%s\n' "${GUARD_OUTPUT}" | awk -v want="${deploy}" -v env="${env_name}" -v expected_val="${expected}" '
-    /^kind: /           { kind = $2; name = "" }
-    (kind == "Deployment" || kind == "Job") && name == "" && /^  name: / { name = $2 }
-    name == want && !done && (i = index($0, "- name: ")) > 0 {
-      # Literal string compare on the remainder, not a regex built from
-      # the env name: a name carrying a regex metachar would match the
-      # wrong rows or none, silently.
-      if (substr($0, i + 8) == env) {
-        getline v
-        sub(/^[[:space:]]*value: ?/, "", v)
-        gsub(/"/, "", v)
-        result = (v == expected_val) ? "" : v
-        done = 1
+  local i=0
+  while [ "${i}" -lt "${#triples[@]}" ]; do
+    local deploy="${triples[$i]}" env_name="${triples[$((i + 1))]}" expected="${triples[$((i + 2))]}"
+    i=$((i + 3))
+    local found
+    found="$(printf '%s\n' "${GUARD_OUTPUT}" | awk -v want="${deploy}" -v env="${env_name}" '
+      /^kind: /           { kind = $2; name = "" }
+      (kind == "Deployment" || kind == "Job") && name == "" && /^  name: / { name = $2 }
+      name == want && !done && (i = index($0, "- name: ")) > 0 {
+        # Literal string compare on the remainder, not a regex built from
+        # the env name: a name carrying a regex metachar would match the
+        # wrong rows or none, silently.
+        if (substr($0, i + 8) == env) {
+          getline v
+          sub(/^[[:space:]]*value: ?/, "", v)
+          gsub(/"/, "", v)
+          result = v
+          done = 1
+        }
       }
-    }
-    END { print (done && result == "") ? "OK" : (done ? result : "<absent>") }
-  ')"
-  if [ "${found}" != "OK" ]; then
-    echo "FAIL: ${label} — ${deploy} carries ${env_name}=${found}, expected ${expected}"
-    fails=$((fails + 1))
-    return
-  fi
-  echo "PASS: ${label} — ${deploy} renders ${env_name}=${expected}"
+      END { print done ? result : "<absent>" }
+    ')"
+    if [ "${found}" != "${expected}" ]; then
+      echo "FAIL: ${label} — ${deploy} carries ${env_name}=${found}, expected ${expected}"
+      fails=$((fails + 1))
+    else
+      echo "PASS: ${label} — ${deploy} renders ${env_name}=${expected}"
+    fi
+  done
 }
 
 # 38. The knob-contract renders (#2427, #2433): ONE values key routes
@@ -1222,35 +1237,29 @@ tier_flags() {
 }
 #     a) the retrieval tier's key is the single home: one override moves
 #        chatqna, the retriever and the agent together (compose parity —
-#        one .env line tunes every lane);
-expect_env_value "the RERANKING_STRATEGY override reaches chatqna" \
+#        one .env line tunes those lanes);
+expect_env_values "the RERANKING_STRATEGY override reaches every lane that reads it" \
   test-genieai-umbrella-chatqna RERANKING_STRATEGY threshold \
-  $(tier_flags) --set opea.retriever.rerankingStrategy=threshold
-expect_env_value "the RERANKING_STRATEGY override reaches the retriever" \
   test-genieai-umbrella-retriever RERANKING_STRATEGY threshold \
-  $(tier_flags) --set opea.retriever.rerankingStrategy=threshold
-expect_env_value "the RERANKING_STRATEGY override reaches the agent" \
   test-genieai-umbrella-agentservice RERANKING_STRATEGY threshold \
-  $(tier_flags) --set opea.retriever.rerankingStrategy=threshold
+  -- $(tier_flags) --set opea.retriever.rerankingStrategy=threshold
 #     b) the legacy chatqna key stays effective for its deprecation
 #        window: an existing overlay must keep tuning its lane;
-expect_env_value "the deprecated chatqna key still routes chatqna" \
+expect_env_values "the deprecated chatqna key still routes chatqna" \
   test-genieai-umbrella-chatqna RERANKING_STRATEGY adaptive \
-  $(tier_flags) --set opea.chatqna.rerankingStrategy=adaptive
+  -- $(tier_flags) --set opea.chatqna.rerankingStrategy=adaptive
 #     c) the boolean spellings: quoted "True" is ON on both lanes that
 #        render the knob;
-expect_env_value "a quoted capitalized boolean renders ON (retriever)" \
+expect_env_values "a quoted capitalized boolean renders ON" \
   test-genieai-umbrella-retriever RETRIEVER_HYBRID_RETRIEVAL_ENABLED "true" \
-  $(tier_flags) --set-string opea.retriever.retrieverHybridRetrievalEnabled=True
-expect_env_value "a quoted capitalized boolean renders ON (agent)" \
   test-genieai-umbrella-agentservice RETRIEVER_HYBRID_RETRIEVAL_ENABLED "true" \
-  $(tier_flags) --set-string opea.retriever.retrieverHybridRetrievalEnabled=True
+  -- $(tier_flags) --set-string opea.retriever.retrieverHybridRetrievalEnabled=True
 #     d) "1" is OFF — accepting it would CREATE a divergence: compose
 #        reads `=1` as OFF (`.lower() == "true"` never matches), and the
 #        schema must keep refusing numbers outright;
-expect_env_value "the \"1\" spelling stays OFF" \
+expect_env_values "the \"1\" spelling stays OFF" \
   test-genieai-umbrella-retriever RETRIEVER_HYBRID_RETRIEVAL_ENABLED "false" \
-  $(tier_flags) --set-string opea.retriever.retrieverHybridRetrievalEnabled=1
+  -- $(tier_flags) --set-string opea.retriever.retrieverHybridRetrievalEnabled=1
 expect_fail "a numeric boolean knob is still refused" \
   "want boolean" \
   $(tier_flags) --set opea.retriever.retrieverHybridRetrievalEnabled=1
@@ -1258,13 +1267,13 @@ expect_fail "a numeric boolean knob is still refused" \
 #        capitalized spelling renders ON — the realm's smtpServer
 #        fields parse Boolean.parseBoolean (case-insensitive "true"
 #        only), exactly the helper's predicate. The row lives in the
-#        convergence JOB, which expect_env_value scans beside the
+#        convergence JOB, which this helper scans beside the
 #        Deployments. The base fixture already carries the smtp block
 #        (from/host/port/starttls); the --set-string appends after it
 #        and overrides the spelling.
-expect_env_value "a quoted capitalized smtp flag renders ON" \
+expect_env_values "a quoted capitalized smtp flag renders ON" \
   test-genieai-umbrella-keycloak-convergence EMAIL_SMTP_STARTTLS "true" \
-  $(valid_flags) --set-string data.keycloak.smtp.starttls=True
+  -- $(valid_flags) --set-string data.keycloak.smtp.starttls=True
 
 if [ "${fails}" -ne 0 ]; then
   echo

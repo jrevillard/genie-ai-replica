@@ -47,7 +47,7 @@ if (process.env.NODE_ENV === 'test' || process.env.ENABLE_OBSERVABILITY !== '1')
   // Background-task tracing helpers — used by the SIGTERM/SIGINT handlers
   // below so the emitted shutdown logs inherit a real trace_id instead of
   // being orphaned. Deep import matches the existing shared-lib/X pattern.
-  const { withBackgroundSpan } = require('./shared-lib/tracing-background');
+  const { withBackgroundSpan } = require('../../shared-lib/tracing-background');
   // Propagator factory — deep import matches the shared-lib/X pattern above.
   // The BARREL is deliberately not used here: it pulls db-connection-service
   // (arangojs) and security-middleware (express-rate-limit) into the
@@ -59,8 +59,8 @@ if (process.env.NODE_ENV === 'test' || process.env.ENABLE_OBSERVABILITY !== '1')
   // on the deep path binds `undefined`, and the call below then throws at every
   // boot. `trace-propagation.test.js` boots this branch out-of-process so the
   // wiring is checked by running it, not by reading it.
-  const { createGeniePropagator } = require('./shared-lib/tracing-baggage');
-  const { PIIRedactionProcessor } = require('./shared-lib/pii-span-processor');
+  const { createGeniePropagator } = require('../../shared-lib/tracing-baggage');
+  const { PIIRedactionProcessor } = require('../../shared-lib/pii-span-processor');
 
   // Resource attributes — service.version reads package.json (npm does NOT
   // propagate npm_package_version into Docker runtime; the previous
@@ -73,10 +73,10 @@ if (process.env.NODE_ENV === 'test' || process.env.ENABLE_OBSERVABILITY !== '1')
     // Read THIS component's package.json (not the shared
     // `components/package.json`) — otherwise backend + doc-repo would
     // report the same version, defeating the per-component claim.
-    // `__dirname` for backend's tracing.js is `components/gov-chat-backend/`,
-    // so the file lives at `components/gov-chat-backend/package.json`.
+    // This module lives at `components/gov-chat-backend/src/host/`, so the
+    // component's package.json is two levels up.
     try {
-      const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
+      const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'package.json'), 'utf8'));
       return pkg.version || '0.0.0';
     } catch {
       return '0.0.0';

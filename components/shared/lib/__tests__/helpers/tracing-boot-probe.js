@@ -36,12 +36,22 @@ const Module = require('module');
 const path = require('path');
 
 const originalResolve = Module._resolveFilename;
-Module._resolveFilename = function (request, ...rest) {
-  if (/^(\.{1,2}\/)*shared-lib(\/|$)/.test(request)) {
-    const sub = request.replace(/^(\.{1,2}\/)*shared-lib\/?/, '');
-    return originalResolve.call(this, path.join(process.env.SHARED_LIB, sub), ...rest);
+// In the image, shared-lib sits at the APP ROOT: a require of shared-lib is
+// valid only when it resolves there from the requiring file's directory
+// (e.g. /app/src/host/tracing.js -> ../../shared-lib). A spec that resolves
+// elsewhere (./shared-lib from a nested dir) is a deployment bug the probe
+// must reproduce, not paper over.
+const APP_ROOT = process.env.COMPONENT_DIR;
+Module._resolveFilename = function (request, parent, ...rest) {
+  if (/^(\.{1,2}\/)*shared-lib(\/|$)/.test(request) && parent && parent.filename) {
+    const resolved = path.resolve(path.dirname(parent.filename), request);
+    const sharedRoot = path.join(APP_ROOT, 'shared-lib');
+    if (resolved === sharedRoot || resolved.startsWith(sharedRoot + path.sep)) {
+      const sub = request.replace(/^(\.{1,2}\/)*shared-lib\/?/, '');
+      return originalResolve.call(this, path.join(process.env.SHARED_LIB, sub), parent, ...rest);
+    }
   }
-  return originalResolve.call(this, request, ...rest);
+  return originalResolve.call(this, request, parent, ...rest);
 };
 
 const SENTINEL = '__TRACING_BOOT_RESULT__';

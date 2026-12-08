@@ -16,6 +16,14 @@ describe('compatibility shims', () => {
     expect(require('../middleware/errors')).toBe(require('../src/domain/errors'));
   });
 
+  it('tracing.js is the src/host SDK init', () => {
+    expect(require('../tracing')).toBe(require('../src/host/tracing'));
+  });
+
+  it('tracing-db.js is the src/adapters/arangodb span helper', () => {
+    expect(require('../tracing-db')).toBe(require('../src/adapters/arangodb/tracing'));
+  });
+
   it('services/keycloak-auth-service.js is the shared OIDC verifier', () => {
     expect(require('../services/keycloak-auth-service')).toBe(require('../shared-lib/keycloak-auth-service'));
   });

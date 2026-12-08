@@ -197,10 +197,15 @@ describe('#2431 r3 — fileActionPii + repoBulkAction converge on repo.pii_ack',
 
   test('a whole-file accept that resolves the LAST flagged concept stamps the repo ack', async () => {
     await seedRepoWithHits(1);
-    const out = await piiService.fileActionPii('repoA', 'c1', {
-      action: 'accept',
-      occurrences: [{ where: 'body', type: 'EMAIL_ADDRESS', hit: 'alice@itu.int' }]
-    }, ACTOR);
+    const out = await piiService.fileActionPii(
+      'repoA',
+      'c1',
+      {
+        action: 'accept',
+        occurrences: [{ where: 'body', type: 'EMAIL_ADDRESS', hit: 'alice@itu.int' }]
+      },
+      ACTOR
+    );
     expect(out.pii_state).toBe('clean');
     expect(ackDoc().pii_ack).toMatchObject({ by: 'steward-1', flagged_concepts: 0 });
   });

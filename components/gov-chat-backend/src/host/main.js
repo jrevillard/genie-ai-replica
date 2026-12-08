@@ -558,66 +558,30 @@ function registerRoutes(app, services) {
     }))
   });
 
+  // Literal specs in one map, built once: the import-boundary gate sees every
+  // edge. A route file that fails to load throws here, before the loop - a
+  // boot failure, not a silently skipped route.
+  const routeModules = {
+    'user-routes': require('../../routes/user-routes'),
+    'query-routes': require('../../routes/query-routes'),
+    'service-routes': require('../../routes/service-routes'),
+    'chat-history-routes': require('../../routes/chat-history-routes'),
+    'analytics-routes': require('../../routes/analytics-routes'),
+    'service-category-routes': require('../../routes/service-category-routes'),
+    'auth-routes': require('../../routes/auth-routes'),
+    'database-operations-routes': require('../../routes/database-operations-routes'),
+    'admin-routes': require('../../routes/admin-routes'),
+    'translation-routes': require('../../routes/translation-routes'),
+    'weather-routes': require('../../routes/weather-routes')
+  };
+
   // Load and mount routes
   for (const config of ROUTE_CONFIGS) {
-    const routeFilePath = path.join(__dirname, '..', '..', 'routes', `${config.file}.js`);
-    // Literal specs in one map: the import-boundary gate sees every edge.
-    const routeModulePath = {
-      'user-routes': require('../../routes/user-routes'),
-      'query-routes': require('../../routes/query-routes'),
-      'service-routes': require('../../routes/service-routes'),
-      'chat-history-routes': require('../../routes/chat-history-routes'),
-      'analytics-routes': require('../../routes/analytics-routes'),
-      'service-category-routes': require('../../routes/service-category-routes'),
-      'auth-routes': require('../../routes/auth-routes'),
-      'database-operations-routes': require('../../routes/database-operations-routes'),
-      'admin-routes': require('../../routes/admin-routes'),
-      'translation-routes': require('../../routes/translation-routes'),
-      'weather-routes': require('../../routes/weather-routes')
-    }[config.file];
     logger.info(`Processing route file: ${config.file}`);
 
-    // Check if route file exists
-    try {
-      if (!fs.existsSync(routeFilePath)) {
-        logger.warn(`Route file ${routeFilePath} does not exist, skipping`);
-        continue;
-      }
-      logger.debug(`Route file ${routeFilePath} found`);
-    } catch (error) {
-      logger.error(`Error checking existence of route file ${routeFilePath}:`, {
-        error: error.message,
-        stack: error.stack,
-        rawError: JSON.stringify(error, Object.getOwnPropertyNames(error)),
-        errorType: error?.constructor?.name || 'Unknown'
-      });
-      continue;
-    }
-
-    // Load route module
-    let routeModule;
-    try {
-      logger.debug(`Attempting to require route file: ${routeFilePath}`);
-      console.log(`[DEBUG] Attempting to require route file: ${routeFilePath}`);
-      routeModule = routeModulePath;
-      logger.info(`Route module ${config.file} loaded successfully`);
-      console.log(`[INFO] Route module ${config.file} loaded successfully`);
-    } catch (error) {
-      logger.error(`Failed to load route module ${config.file}:`, {
-        error: error.message,
-        stack: error.stack,
-        rawError: JSON.stringify(error, Object.getOwnPropertyNames(error)),
-        errorType: error?.constructor?.name || 'Unknown'
-      });
-      console.error(`[ERROR] Failed to load route module ${config.file}:`, {
-        message: error.message || 'No message',
-        stack: error.stack || 'No stack',
-        rawError: JSON.stringify(error, Object.getOwnPropertyNames(error)),
-        type: error?.constructor?.name || 'Unknown'
-      });
-      logger.warn(`Skipping ${config.file}: route module not loaded`);
-      continue;
-    }
+    // Loaded by the hoisted literal map above; a load failure is a boot error.
+    const routeModule = routeModules[config.file];
+    logger.debug(`Route module ${config.file} loaded`);
 
     // Instantiate route
     const service = config.serviceName ? services[config.serviceName] : null;

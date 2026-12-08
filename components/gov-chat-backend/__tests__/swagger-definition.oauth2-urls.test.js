@@ -2,7 +2,7 @@
 
 /**
  * The Swagger UI OAuth2 round-trip runs IN THE BROWSER: the authorizationUrl
- * and tokenUrl swagger-definition.js serves in /api-docs.json must be
+ * and tokenUrl definition.js serves in /api-docs.json must be
  * reachable from the user's browser, not from the container network (#1889).
  *
  * Split-URL deployments (the k8s venue) carry the cluster-internal issuer in
@@ -16,7 +16,7 @@
  * there KEYCLOAK_URL is already browser-reachable; see the env template's
  * Split-URL OIDC section).
  *
- * swagger-definition.js reads process.env at require time, so each case
+ * definition.js reads process.env at require time, so each case
  * arranges the env, resets the module registry and re-requires the module.
  * The realm comes from setup-env.js (KEYCLOAK_REALM='genie').
  */

@@ -5,7 +5,7 @@
  * tokenUrl, served in /api-docs.json) and for the spec's server base.
  *
  * ONE implementation, several consumers: the runtime spec
- * (swagger-definition.js — the flow-URL base and the servers[0].url base)
+ * (definition.js — the flow-URL base and the servers[0].url base)
  * and the client-generation pin guard (scripts/build-openapi-spec.js, which
  * runs the extraction under `env -i` and must judge the served URLs against
  * the same rules) — a duplicated predicate drifted between them once
@@ -37,7 +37,7 @@
  *     misconfiguration.
  *
  * The servers[0].url base (API_URL) uses the same acceptance test but is
- * TRIMMED by its caller (swagger-definition.js) and falls back to '/'; a
+ * TRIMMED by its caller (definition.js) and falls back to '/'; a
  * padded API_URL is therefore accepted there, while a padded flow-URL base
  * is refused. The difference is deliberate: API_URL is a deployment
  * operator's own value with a relative fallback, the flow-URL base must

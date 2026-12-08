@@ -22,7 +22,7 @@ const {
 } = require('../services/translation/language-request');
 const { writeSSEFrame } = require('../services/sse-frame');
 const { parsePositiveInt } = require('../shared-lib');
-const { AppError, NotFoundError } = require('../middleware/errors');
+const { NotFoundError, isClientError } = require('../middleware/errors');
 
 /**
  * @description The language the caller asked for, normalized.
@@ -154,6 +154,76 @@ module.exports = (queryService) => {
   router.use(keycloakAuthMiddleware.authenticate);
 
   /**
+   * The caller id, or null after answering 401. One shape for every write
+   * route's preamble (the body stays identical to the GET route's).
+   *
+   * @param {Object} req - The request.
+   * @param {Object} res - The response.
+   * @returns {string|null} `req.user.iss_sub`, or null when unauthenticated.
+   */
+  function callerIdOr401(req, res) {
+    const userId = req.user?.iss_sub;
+    if (!userId) {
+      res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
+      return null;
+    }
+    return userId;
+  }
+
+  /**
+   * The ownership gate of a `queries` route, before any read or write: the
+   * addressed doc must exist AND belong to the caller. A foreign doc and a
+   * missing one share ONE answer (the typed 404) — existence is never
+   * revealed. The doc read back is the caller's own, so a route may answer
+   * from it without a second fetch.
+   *
+   * @param {string} queryId - The `queries` doc key the caller addresses.
+   * @param {string} userId - The authenticated caller (`req.user.iss_sub`).
+   * @returns {Promise<Object>} The caller's own query doc.
+   */
+  async function ownedQueryOr404(queryId, userId) {
+    const query = await queryService.getQuery(queryId);
+    if (query?.userId !== userId) {
+      throw new NotFoundError('Query not found');
+    }
+    return query;
+  }
+
+  /**
+   * The client-facing projection of a `queries` doc: every carrier of one
+   * goes through here, so no route can forget the pause-block strip (the
+   * signed continuation and the decided single-use fact never leave the
+   * server — see clientFacingMetadata in agent-run-contract.js). Rows with
+   * nothing to strip ride back as the same reference.
+   *
+   * @param {Object} doc - A `queries` document.
+   * @returns {Object} The client-facing doc.
+   */
+  function clientFacingQuery(doc) {
+    const metadata = clientFacingMetadata(doc.metadata);
+    return metadata === doc.metadata ? doc : { ...doc, metadata };
+  }
+
+  /**
+   * Renders a typed error (an AppError) with its own status, or hands it to
+   * the global middleware when it is not a client outcome.
+   *
+   * @param {Object} res - The response.
+   * @param {Error} error - The caught error.
+   * @param {string} tag - The warn-line event name.
+   * @param {string} queryId - The addressed query, for the log.
+   * @returns {Boolean} True when the error was rendered here.
+   */
+  function respondTypedError(res, error, tag, queryId) {
+    if (!isClientError(error)) {
+      return false;
+    }
+    logger.warn(`${tag} ${error.statusCode}`, { queryId });
+    res.status(error.statusCode).json({ message: error.message });
+    return true;
+  }
+
+  /**
    * @swagger
    * "/api/queries/{queryId}/responsetime":
    *   patch:
@@ -210,6 +280,10 @@ module.exports = (queryService) => {
    */
   router.patch('/:queryId/responsetime', async (req, res, next) => {
     try {
+      const userId = callerIdOr401(req, res);
+      if (userId === null) {
+        return;
+      }
       const { queryId } = req.params;
       const { responseTime } = req.body;
 
@@ -217,10 +291,16 @@ module.exports = (queryService) => {
         return res.status(400).json({ message: 'Response time is required' });
       }
 
+      // The ownership gate before the write: a foreign query is refused with
+      // the shared 404, never mutated.
+      await ownedQueryOr404(queryId, userId);
       const updatedQuery = await queryService.updateQueryResponseTime(queryId, responseTime);
 
-      res.json(updatedQuery);
+      res.json(clientFacingQuery(updatedQuery));
     } catch (error) {
+      if (respondTypedError(res, error, 'QueryService.query_update_typed_error', req.params.queryId)) {
+        return;
+      }
       logger.error(`Error updating response time for query ${req.params.queryId}: ${error.message}`, {
         stack: error.stack
       });
@@ -1339,24 +1419,14 @@ module.exports = (queryService) => {
         return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
       }
       logger.info(`Fetching query with ID: ${req.params.queryId}`);
-      const query = await queryService.getQuery(req.params.queryId);
-      // The client door's ownership gate: a foreign query and a missing
-      // one share one 404 — existence is never revealed.
-      if (query?.userId !== userId) {
-        throw new NotFoundError('Query not found');
-      }
-      // The client-facing strip: the pause block's server-side pair (the
-      // signed continuation and the decided single-use fact) never leaves
-      // the server — see clientFacingMetadata in agent-run-contract.js.
-      res.json({ ...query, metadata: clientFacingMetadata(query.metadata) });
+      const query = await ownedQueryOr404(req.params.queryId, userId);
+      res.json(clientFacingQuery(query));
     } catch (error) {
-      // A typed error (the service's own NotFoundError for a genuine
-      // miss) renders its own statusCode and message — the same mapping
-      // the POST route applies; anything else stays the 500
-      // unexpected-fault class.
-      if (error instanceof AppError) {
-        logger.warn(`QueryService.query_get_typed_error ${error.statusCode}`, { queryId: req.params.queryId });
-        return res.status(error.statusCode).json({ message: error.message });
+      // A typed client outcome (the service's own NotFoundError for a
+      // genuine miss) renders its own statusCode and message; anything
+      // else stays the 500 unexpected-fault class.
+      if (respondTypedError(res, error, 'QueryService.query_get_typed_error', req.params.queryId)) {
+        return;
       }
       logger.error(`Error getting query ${req.params.queryId}: ${error.message}`, { stack: error.stack });
       res.status(500).json({ message: error.message });
@@ -1442,10 +1512,20 @@ module.exports = (queryService) => {
    */
   router.post('/:queryId/feedback', async (req, res, next) => {
     try {
+      const userId = callerIdOr401(req, res);
+      if (userId === null) {
+        return;
+      }
       logger.info(`Adding feedback to query ${req.params.queryId}`);
+      // The ownership gate before the write: a foreign query is refused with
+      // the shared 404, never mutated.
+      await ownedQueryOr404(req.params.queryId, userId);
       const query = await queryService.addFeedback(req.params.queryId, req.body);
-      res.json(query);
+      res.json(clientFacingQuery(query));
     } catch (error) {
+      if (respondTypedError(res, error, 'QueryService.feedback_typed_error', req.params.queryId)) {
+        return;
+      }
       logger.error(`Error adding feedback to query ${req.params.queryId}: ${error.message}`, { stack: error.stack });
       next(error);
     }
@@ -1504,6 +1584,10 @@ module.exports = (queryService) => {
    */
   router.patch('/:queryId/answered', async (req, res, next) => {
     try {
+      const userId = callerIdOr401(req, res);
+      if (userId === null) {
+        return;
+      }
       const { queryId } = req.params;
       const { responseTime } = req.body;
 
@@ -1511,10 +1595,19 @@ module.exports = (queryService) => {
         return res.status(400).json({ message: 'Response time is required' });
       }
 
+      // The ownership gate before the write: a foreign query is refused with
+      // the shared 404, never mutated.
+      await ownedQueryOr404(queryId, userId);
       const updatedQuery = await queryService.markQueryAsAnswered(queryId, responseTime);
 
-      res.json(updatedQuery);
+      // markQueryAsAnswered answers the write's DocumentMetadata (header
+      // fields, no document body) today; the projection keeps the strip
+      // contract if it ever returns the doc.
+      res.json(clientFacingQuery(updatedQuery));
     } catch (error) {
+      if (respondTypedError(res, error, 'QueryService.answered_typed_error', req.params.queryId)) {
+        return;
+      }
       logger.error(`Error marking query ${req.params.queryId} as answered: ${error.message}`, { stack: error.stack });
       next(error);
     }
@@ -1642,7 +1735,9 @@ module.exports = (queryService) => {
       const parsedOffset = parsePositiveInt(offset, 0, { min: 0 });
       logger.info(`Searching queries for user ${userId}, limit: ${parsedLimit}, offset: ${parsedOffset}`);
       const results = await queryService.searchQueries(criteria, parsedLimit, parsedOffset);
-      res.json(results);
+      // The strip on every listed row: the pause block's server-side pair
+      // never leaves the server, ownership or not (ADR-015 D3).
+      res.json({ ...results, queries: (results.queries || []).map(clientFacingQuery) });
     } catch (error) {
       logger.error(`Error searching queries: ${error.message}`, { stack: error.stack });
       res.status(500).json({ message: error.message });

@@ -693,15 +693,15 @@ describe('GET /api/chat/query/:queryId/messages', () => {
     expect(chatHistoryService.findMessagesForQuery).toHaveBeenCalledWith('q-1', mockUser.iss_sub);
   });
 
-  it('should return 403 when caller does not own the query', async () => {
+  it('should answer a foreign query with the same 404 a missing one gets (no existence oracle)', async () => {
     chatHistoryService.findMessagesForQuery.mockResolvedValue({ forbidden: true });
 
     const response = await authGet('/api/chat/query/q-other/messages');
 
-    expect(response.status).toBe(403);
+    expect(response.status).toBe(404);
     expect(response.body).toEqual({
       success: false,
-      message: 'Access denied'
+      message: 'Query not found'
     });
   });
 

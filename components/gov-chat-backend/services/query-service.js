@@ -3,7 +3,7 @@ const { aql } = require('arangojs');
 const { logger, dbService } = require('../shared-lib');
 const { Worker } = require('worker_threads');
 const path = require('path');
-const { NotFoundError } = require('../middleware/errors');
+const { NotFoundError, ValidationError } = require('../middleware/errors');
 const { normalizeRequestedLanguage } = require('./translation/language-request');
 const { isAgentPathEnabled, agentRunUrl } = require('./agent-routing');
 const { runAgentJsonTurn } = require('./agent-json-result');
@@ -1877,7 +1877,7 @@ class QueryService {
       // Ensure feedback has required fields
       if (feedback.rating === undefined) {
         logger.warn('QueryService.feedback_rating_required', { queryId });
-        throw new Error('Feedback rating is required');
+        throw new ValidationError('Feedback rating is required');
       }
 
       // Prepare feedback object

@@ -31,7 +31,7 @@ Two findings after its merge opened the question:
    its cure.
 2. **The kernel is corpus-shaped.** The tool `kind` vocabulary (`retrieval` / `fact`), the
    corpus-shaped error type, the default prompt's search-first mandate, the citation-keyed
-   judge and the taint map keyed to three tool names all assume RAG. The operator's direction:
+   judge and the taint map keyed to two tool names (`agent/taint.py`) all assume RAG. The operator's direction:
    agentic RAG is ONE use case of a platform that will offer many more capabilities.
 
 The operator's rulings during the study, held as constraints:
@@ -262,7 +262,7 @@ capability-neutral scope grammar (`okf:{tenant}:{repo}:{read|admin}` is OKF voca
 TTL and re-arm for multi-day workflow packs; packs in one image versus one image per pack; a
 structured run input and file attachments; who computes the query embedding after the split;
 translation for small or offline deployments; a service credential for `pii-service` and
-searxng (NetworkPolicy-only, review 2027-03-01).
+searxng, which are protected by `NetworkPolicy` only today.
 
 ## Consequences
 

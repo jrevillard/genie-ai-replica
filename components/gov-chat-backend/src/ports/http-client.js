@@ -1,17 +1,17 @@
-// The generic HTTP capability: reach a URL and get the answer back.
-// Used by services that probe or inspect the deployment's own endpoints
-// (security scanning, header checks); a service that talks to ONE known
-// counterparty deserves its own port instead (llm-chat, retrieval-config…).
+// The capability the security scans need: probe one of the deployment's own
+// URLs and read what it answers.
 //
-// @typedef {Object} HttpResponse
+// @typedef {Object} ProbeResult
 // @property {number} status
 // @property {Object} headers
 // @property {*} data
 //
-// @typedef {Object} HttpClient
-// @property {(url: string, options?: Object) => Promise<HttpResponse>} get
-// @property {(url: string, body?: *, options?: Object) => Promise<HttpResponse>} post
-// @property {(options: Object) => Promise<HttpResponse>} request
+// @typedef {Object} HttpProbe
+// @property {(url: string, options?: {method?: string, headers?: Object, tolerateStatus?: boolean}) => Promise<ProbeResult>} probe
+//   GETs (or the given method) the URL. Rejects on transport errors and, unless
+//   tolerateStatus, on non-2xx statuses (the caller classifies them); with
+//   tolerateStatus any answered status resolves.
 //
-// Implemented by the axios connector; injected by the host.
+// Implemented by the axios connector; injected by the caller (today the
+// security-scan service's constructor, later the host composition root).
 module.exports = {};

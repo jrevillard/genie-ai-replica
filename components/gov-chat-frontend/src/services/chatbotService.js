@@ -165,6 +165,10 @@ function consumeSseStream(response, callbacks, idle) {
             // status line.
             const error = new Error(data.message || '');
             error.fromServer = true;
+            // The frame's own code rides the error: the terminal's
+            // vocabulary (`AGENT_RESUME_REFUSED` marks a pause the client
+            // may re-decide, #2419) is what the store maps on.
+            error.code = data.code;
             callbacks.onError?.(error);
             return;
           }

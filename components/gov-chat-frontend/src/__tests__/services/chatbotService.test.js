@@ -642,6 +642,37 @@ describe('chatbotService', () => {
       expect(error.fromServer).toBe(true);
     });
 
+    it('an error frame carries its code: the terminal vocabulary the store maps on', async () => {
+      const mockFetch = jest.fn();
+      global.fetch = mockFetch;
+
+      const mockReader = {
+        read: jest
+          .fn()
+          .mockResolvedValueOnce({
+            done: false,
+            value: new TextEncoder().encode(
+              'data: {"type":"error","code":"AGENT_RESUME_REFUSED","message":"the pause path is not served"}\n\n'
+            )
+          })
+          .mockResolvedValueOnce({ done: true })
+      };
+
+      mockFetch.mockResolvedValue({ ok: true, body: { getReader: () => mockReader } });
+
+      const onError = jest.fn();
+      chatbotService.submitQueryStream({ query: 'test' }, { onError });
+
+      await new Promise((resolve) => setTimeout(resolve, 100));
+
+      // Without the code the store cannot tell a re-decidable pause from an
+      // ordinary failure (#2419).
+      const error = onError.mock.calls[0][0];
+      expect(error.code).toBe('AGENT_RESUME_REFUSED');
+      expect(error.message).toBe('the pause path is not served');
+      expect(error.fromServer).toBe(true);
+    });
+
     it('carries the status and the backend reason on a server error', async () => {
       const mockFetch = jest.fn();
       global.fetch = mockFetch;

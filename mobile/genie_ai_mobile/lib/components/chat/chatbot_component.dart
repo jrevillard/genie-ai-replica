@@ -100,6 +100,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   // still false, so this flag is what closes the double-decision window
   // (the web `agentPauseDeciding` getter's twin).
   bool _agentPauseDeciding = false;
+  // The paused turn a resumed run set aside when its decision was accepted
+  // (the web store's `resumePause` twin): an in-stream refusal (#2419)
+  // puts it back on screen, re-decidable. Null when no resume is in
+  // flight; never persisted.
+  Map<String, dynamic>? _resumePauseMsg;
 
   // The agent activity line's per-turn state. `active` flips on the first
   // agent_activity frame of the turn — which is the ONLY turn phase the
@@ -1104,6 +1109,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   void _resetChat({bool keepLoading = false}) {
     _streamSubscription?.cancel();
     _streamSubscription = null;
+    // A set-aside pause dies with the stream it belonged to: a later
+    // refusal must not resurrect a card into a new chat.
+    _resumePauseMsg = null;
     setState(() {
       _resetAgentActivityLine();
       _currentConversationId = null;
@@ -1313,6 +1321,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     // Cancel any previous stream before starting new one
     _streamSubscription?.cancel();
     _streamSubscription = null;
+    // The superseded stream's set-aside pause is spent: a refusal arriving
+    // late must not reopen a card over this new turn.
+    _resumePauseMsg = null;
 
     final uri = Uri.parse('$streamBaseUrl/api/queries/stream');
     final facts = _wireScopeFacts;
@@ -1466,6 +1477,10 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     // turn's message at the terminal, where the card renders from. Live
     // SSE state only — nothing of it persists onto a conversation.
     Map<String, dynamic>? turnPause;
+    // The resumed run's in-stream refusal (#2419): the set-aside pause was
+    // put back on screen with the reason, so the terminal below must not
+    // treat this turn as an ordinary answer.
+    bool refusedResume = false;
 
     // The millisecond alone suffices (no send counter needed): only one
     // streaming placeholder exists at a time and it mutates in place.
@@ -1591,8 +1606,10 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     if (queryTranslationStatus != null) {
                       streamAnswerTranslationStatus = queryTranslationStatus;
                     }
-                  case SseErrorEvent(:final message):
+                  case SseErrorEvent(:final message, :final code):
                     debugPrint('[SSE] Error event: $message');
+                    refusedResume =
+                        refusedResume || _reopenedPause(message, code);
                 }
               }
             },
@@ -1636,8 +1653,10 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     // whole-answer translation frame IS the delivery, and the
                     // save reads this variable to know it.
                     translationMode = 'post-stream';
-                  case SseErrorEvent(:final message):
+                  case SseErrorEvent(:final message, :final code):
                     debugPrint('[SSE] Error event (flush): $message');
+                    refusedResume =
+                        refusedResume || _reopenedPause(message, code);
                   case SseAgentActivityEvent():
                     // Buffered activity/verdict frames surface at the
                     // turn's end, where the line is already gone: accepted
@@ -1670,6 +1689,22 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                         translationMode == 'streaming-units')
                   ? 'ok'
                   : null;
+
+              if (refusedResume) {
+                // The pause was re-opened with its reason (#2419): this turn
+                // produced no answer to finalize, and the re-opened card is
+                // the surface. Drop the empty placeholder, end the turn.
+                final msg = findStreamingMessage();
+                if (msg != null) {
+                  setState(() {
+                    _messages.remove(msg);
+                    _isStreaming = false;
+                    _isLoading = false;
+                    _resetAgentActivityLine();
+                  });
+                }
+                return;
+              }
 
               final msg = findStreamingMessage();
               if (msg != null) {
@@ -1833,6 +1868,29 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         queryId.isNotEmpty;
   }
 
+  /// The resumed run refused in-stream (the BFF terminal's
+  /// AGENT_RESUME_REFUSED, #2419): the server already reverted the decision,
+  /// so the pause is decidable again. Put the set-aside turn back on screen
+  /// with the reason, and say whether it was re-opened (the terminal then
+  /// drops the empty resumed bubble). The web store's `reopenAgentPause`
+  /// twin.
+  bool _reopenedPause(String message, String? code) {
+    if (code != 'AGENT_RESUME_REFUSED') return false;
+    final pending = _resumePauseMsg;
+    if (pending == null) return false;
+    _resumePauseMsg = null;
+    final pause = pending['agentPause'];
+    setState(() {
+      pending['agentPause'] = {
+        if (pause is Map<String, dynamic>) ...pause,
+        'refusal': message,
+      };
+      // Inserted back at the end: the resumed bubble it replaces sat there.
+      _messages.add(pending);
+    });
+    return true;
+  }
+
   void _sendPauseDecision(
     Map<String, dynamic> message,
     Map<String, dynamic> decision,
@@ -1877,7 +1935,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       setState(() {
         // The decided pause leaves the transcript: a paused turn never
         // joins the conversation, and the resumed run arrives as its own
-        // turn below.
+        // turn below. It is set aside first: the resumed run may still
+        // refuse in-stream (#2419), and the refusal re-opens the card.
+        _resumePauseMsg = message;
         _messages.remove(message);
         _resetAgentActivityLine();
       });

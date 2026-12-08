@@ -139,6 +139,7 @@ afterAll(() => {
 const { createApp } = require('../../index');
 const request = require('supertest');
 const { createValidToken } = require('../fixtures/tokens');
+const { defaultUser } = require('../fixtures/users');
 
 const queryService = require('../../services/query-service');
 const axios = require('axios');
@@ -147,7 +148,9 @@ const { context, propagation, trace } = require('@opentelemetry/api');
 
 const validToken = createValidToken();
 // The caller the auth mock attaches (the `iss#sub` composite the BFF stores).
-const CALLER_ID = 'http://localhost:8080/realms/genie#user-123';
+const CALLER_ID = defaultUser.iss_sub;
+// Another user's id, for the ownership refusals.
+const FOREIGN_ID = 'http://localhost:8080/realms/genie#other';
 
 let app;
 beforeAll(() => {
@@ -156,6 +159,9 @@ beforeAll(() => {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  // clearAllMocks keeps implementations; the ownership gate's read resets so
+  // no test inherits a previous stub.
+  queryService.getQuery.mockReset();
   keycloakAuthMiddleware.authenticate.mockImplementation((req, res, next) => {
     req.user = { iss_sub: CALLER_ID, _key: 'user-123' };
     next();
@@ -280,10 +286,6 @@ describe('Auth guard', () => {
 // AC1.2: PATCH /:queryId/responsetime
 // ============================================================
 describe('PATCH /:queryId/responsetime', () => {
-  afterEach(() => {
-    queryService.getQuery.mockReset();
-  });
-
   it('should return 200 on success', async () => {
     queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
     const updated = { _key: 'q1', responseTime: 250 };
@@ -297,7 +299,7 @@ describe('PATCH /:queryId/responsetime', () => {
   });
 
   it('should refuse a foreign query with the shared 404 and never write it', async () => {
-    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: 'http://localhost:8080/realms/genie#other' });
+    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: FOREIGN_ID });
 
     const response = await authPatch('/api/queries/q1/responsetime', { responseTime: 250 });
 
@@ -2221,10 +2223,6 @@ describe('query id correlation on the server span', () => {
 // AC1.6: POST /:queryId/feedback
 // ============================================================
 describe('POST /:queryId/feedback', () => {
-  afterEach(() => {
-    queryService.getQuery.mockReset();
-  });
-
   it('should return 200 on success', async () => {
     queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
     const updated = { _key: 'q1', feedback: { rating: 5 } };
@@ -2238,20 +2236,25 @@ describe('POST /:queryId/feedback', () => {
 
   it('should strip the pause block from the returned document', async () => {
     queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
-    const pause = { pause_id: 'p1', continuation: 'signed-blob', decided: true, prompt: 'Approve?' };
     queryService.addFeedback.mockResolvedValue({
       _key: 'q1',
-      metadata: { agent_run: { pause } }
+      metadata: { agent_run: { pause: { ...STORED_PAUSE, decided: true } } }
     });
 
     const response = await authPost('/api/queries/q1/feedback', { rating: 5 });
 
     expect(response.status).toBe(200);
-    expect(response.body.metadata.agent_run.pause).toEqual({ pause_id: 'p1', prompt: 'Approve?' });
+    // toEqual treats an undefined-valued key as absent: the strip removed
+    // exactly the server-side pair.
+    expect(response.body.metadata.agent_run.pause).toEqual({
+      ...STORED_PAUSE,
+      continuation: undefined,
+      decided: undefined
+    });
   });
 
   it('should refuse a foreign query with the shared 404 and never write it', async () => {
-    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: 'http://localhost:8080/realms/genie#other' });
+    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: FOREIGN_ID });
 
     const response = await authPost('/api/queries/q1/feedback', { rating: 5 });
 
@@ -2284,10 +2287,6 @@ describe('POST /:queryId/feedback', () => {
 // AC1.7: PATCH /:queryId/answered
 // ============================================================
 describe('PATCH /:queryId/answered', () => {
-  afterEach(() => {
-    queryService.getQuery.mockReset();
-  });
-
   it('should return 200 on success', async () => {
     queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
     const updated = { _key: 'q1', isAnswered: true, responseTime: 500 };
@@ -2300,7 +2299,7 @@ describe('PATCH /:queryId/answered', () => {
   });
 
   it('should refuse a foreign query with the shared 404 and never write it', async () => {
-    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: 'http://localhost:8080/realms/genie#other' });
+    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: FOREIGN_ID });
 
     const response = await authPatch('/api/queries/q1/answered', { responseTime: 500 });
 
@@ -2342,10 +2341,9 @@ describe('GET /', () => {
   });
 
   it('should strip the pause block from every listed query', async () => {
-    const pause = { pause_id: 'p1', continuation: 'signed-blob', decided: false, prompt: 'Approve?' };
     queryService.searchQueries.mockResolvedValue({
       queries: [
-        { _key: 'q1', metadata: { agent_run: { pause } } },
+        { _key: 'q1', metadata: { agent_run: { pause: STORED_PAUSE } } },
         { _key: 'q2', metadata: { agent_run: { run_id: 'r1' } } },
         { _key: 'q3' }
       ],
@@ -2355,7 +2353,11 @@ describe('GET /', () => {
     const response = await authGet('/api/queries');
 
     expect(response.status).toBe(200);
-    expect(response.body.queries[0].metadata.agent_run.pause).toEqual({ pause_id: 'p1', prompt: 'Approve?' });
+    expect(response.body.queries[0].metadata.agent_run.pause).toEqual({
+      ...STORED_PAUSE,
+      continuation: undefined,
+      decided: undefined
+    });
     expect(response.body.queries[1].metadata.agent_run).toEqual({ run_id: 'r1' });
     expect(response.body.queries[2]).toEqual({ _key: 'q3' });
     expect(response.body.pagination).toEqual({ total: 3, limit: 20, offset: 0 });

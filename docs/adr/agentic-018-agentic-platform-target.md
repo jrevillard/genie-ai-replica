@@ -388,7 +388,8 @@ follows R8: it is read here, on the validated bearer, never from the gateway or 
 the realm that signed; an attribute only by its own decision, minted for all or none; no tenant
 field before the first partition consumer. The audience D1 requires is not minted for the agent
 today — the realm's only audience mapper is okf-server's
-(`configs/keycloak/genie-realm.yaml:253-258`) — so it is #2407's first deliverable.
+(`configs/keycloak/genie-realm.yaml:253-258`) — so it is the identity slice's first deliverable
+(#2369).
 
 **T13 — okf-server stays the single authorization authority.** It becomes highly available
 before it joins the admission critical path (ingest worker split behind a lease, replicas ≥ 2,
@@ -492,11 +493,13 @@ decision kernels. They are listed once, by slice, so none is lost.
 - **The web-search and memory switches (R7).** The risk's text test; the tested inventory of
   caller-text writes (T9's table) with its planted violation; searxng naming its engines in the
   shipped settings instead of inheriting the image's (`configs/agent/searxng-settings.yml:10`).
-- **#2407 — identity.** The audience mapper, one per client that reaches the agent, web and
-  mobile, in both realm copies; the partition gate, when a partition is first built: two realms,
-  same `sub`, disjoint partitions; the body's `context.user_id` removed — the BFF stops sending
-  it, the agent's four reads take the identity derived at ingress, and the contract refuses the
-  field.
+- **#2369 — the identity half, first (the operator's split of 2026-12-08).** The audience
+  mapper, one per client that reaches the agent, web and mobile, in both realm copies; the
+  body's `context.user_id` removed — the BFF stops sending it, the agent's four reads take the
+  identity derived at ingress, and the contract refuses the field; the benchmark's config-C leg
+  presents a real user bearer.
+- **#2407 — the scope and the posture, on that identity.** The partition gate, when a partition
+  is first built: two realms, same `sub`, disjoint partitions.
 - **The first `external` pack.** The locale check at the loader; the source-to-egress table and
   its sync gate, through the loader and the render; the NetworkPolicy row derived from a named
   CIDR, with the backend's twin row (`templates/services/backend.yaml:345-348`).
@@ -506,8 +509,8 @@ decision kernels. They are listed once, by slice, so none is lost.
 
 ## Build order
 
-The filed issues keep their numbers (#2405–#2412, #2453–#2461); this record's step numbers are
-its own.
+The filed issues keep their numbers (#2369, #2405–#2412, #2453–#2461); this record's step
+numbers are its own.
 ADR agentic-017's slices 1, 1b, 3, 4 and 12 are merged (#2401, #2402, #2403, #2404,
 #2378/#2380/#2389) and are not in this table. Each step lands alone except where a dependency
 is named.
@@ -529,7 +532,7 @@ retirement R3 conditions on it, are step 13 and come after.
 | 3 | BM25 view creation in dataprep — merged (017 slice 4) | #2404, done |
 | 4 | Store-backed admission lane, then the 2-replica posture with its PodDisruptionBudget, which lifts the chart refusal (017 slice 6) | #2406 |
 | 5 | okf-server availability (017 slice 11's dependency). The batched identity endpoint is on this branch: #2412 merged on `main`, and the prd branch has absorbed it | #2412 done; #2456 |
-| 6 | Identity at ingress and bimodal scope (017 slice 7) | #2407 |
+| 6 | Identity at ingress (#2369), then the bimodal scope and the posture (017 slice 7) | #2369, #2407 |
 | 7 | Pause in the store (#2408); audit, single-writer usage and the run-event trace per R2 and R9 (#2409); `resumed_from` and the interim per-repo fence (#2410) — 017 slices 8, 9, 10 | #2408, #2409; #2410 done |
 | 8 | retrieval-service skeleton, then the corpus split (017 slice 11). Needs 5 and 6. Deletes the agent's corpus adapters, its lazy view creation and the interim fence. | #2411, **re-targeted** |
 | 9 | Least privilege for every service | #2457 |

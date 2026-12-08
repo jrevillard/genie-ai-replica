@@ -959,14 +959,18 @@
       # the agent's store unprovisioned, and a green deployment must not
       # hide that. The check reads the NEWEST task only (head -n 1):
       # `docker service ps` keeps task history, so a previously-completed
-      # attempt must not vouch for a newer running or failed one. The wait
-      # is bounded by the deployment's own stabilization timeout.
+      # attempt must not vouch for a newer running or failed one. The
+      # expected string is the one Docker actually prints: the swarm task
+      # state is `complete` (api/types/swarm/task.go) and the CLI renders
+      # it capitalize-first — "Complete 30 seconds ago"; no task state is
+      # spelled "Completed", so matching that would never terminate. The
+      # wait is bounded by the deployment's own stabilization timeout.
       ansible.builtin.shell: >
         docker service ps {{ stack_name }}_agent-run-store-migrations
         --format '{{ "{{" }}.CurrentState{{ "}}" }}' | head -n 1
       register: agent_run_store_tasks
       changed_when: false
-      until: agent_run_store_tasks.stdout | default('') is search('Completed')
+      until: agent_run_store_tasks.stdout | default('') is search('Complete')
       retries: "{{ (deploy_stabilization_timeout | int) // 30 }}"
       delay: 30
       when: agent_enabled | default('0') == '1'

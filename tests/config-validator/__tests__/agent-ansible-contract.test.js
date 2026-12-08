@@ -80,11 +80,16 @@ describe('the Ansible agent-tier contract', () => {
     // of leaving an unprovisioned store behind a green deployment. The
     // check anchors to the NEWEST task (head -n 1): `docker service ps`
     // keeps task history, so a previously-completed attempt must not
-    // vouch for a newer running or failed one.
+    // vouch for a newer running or failed one. The expected string is the
+    // one Docker actually prints: the swarm task state is `complete`
+    // (moby api/types/swarm/task.go) and the CLI's CurrentState renders
+    // it capitalize-first — "Complete 30 seconds ago". There is no
+    // "Completed" spelling in any task state; matching one would never
+    // terminate and fail every agent-enabled deploy.
     const tasks = code.split(/^ {4}- name:/m).slice(1);
     const completion = tasks.find((task) => task.includes('agent-run-store-migrations') && task.includes('service ps'));
     expect(completion).toBeDefined();
-    expect(completion).toMatch(/Completed/);
+    expect(completion).toMatch(/is search\('Complete'\)/);
     expect(completion).toMatch(/head -n 1/);
   });
 

@@ -90,10 +90,16 @@ function validateAgentRetrievalKnobs({ envTemplateFile, composeFile }) {
     envRows.set(name, value);
   }
 
-  // compose `${VAR:-default}` semantics: an EMPTY value is an unset one —
-  // `:-` treats empty the same as absent, so an active-but-empty env row
-  // resolves to the default exactly as the deployment resolves it.
-  const resolveValue = (v) => (v !== undefined && v.trim() !== '' ? v.trim() : undefined);
+  // compose `${VAR:-default}` semantics: a QUOTED row is read the way
+  // compose reads it (matching surrounding quotes stripped first), and an
+  // EMPTY value is an unset one — `:-` treats empty the same as absent, so
+  // an active-but-empty env row resolves to the default exactly as the
+  // deployment resolves it.
+  const resolveValue = (v) => {
+    if (v === undefined) return undefined;
+    const stripped = v.replace(/^["']/, '').replace(/["']$/, '').trim();
+    return stripped === '' ? undefined : stripped;
+  };
   const agentEnabled = (resolveValue(envRows.get('AGENT_ENABLED')) ?? '0') === '1';
   if (!agentEnabled) {
     return { errors };

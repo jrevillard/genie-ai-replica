@@ -84,6 +84,17 @@ describe('#2425 — the compose surface refuses the combinations the agent lane 
     expect(result.errors).toEqual([]);
   });
 
+  test('a QUOTED row is read the way compose reads it — quotes stripped, then the emptiness test', () => {
+    // compose's dotenv parser strips matching surrounding quotes before
+    // interpolation: `RETRIEVER_ARANGO_SEARCH_MODE=""` is an empty value
+    // (→ the default), `'vector'` is the served value. The gate must not
+    // refuse either spelling.
+    const result = check(['AGENT_ENABLED=1', 'RETRIEVER_ARANGO_SEARCH_MODE="vector"']);
+    expect(result.errors).toEqual([]);
+    const empty = check(['AGENT_ENABLED=1', 'RETRIEVER_ARANGO_SEARCH_MODE=""']);
+    expect(empty.errors).toEqual([]);
+  });
+
   test('commented-out rows are documentation, not config — they never trigger', () => {
     const result = check(['# AGENT_ENABLED=1', '# RETRIEVER_ARANGO_SEARCH_MODE=hybrid']);
     expect(result.errors).toEqual([]);

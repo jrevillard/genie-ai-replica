@@ -32,7 +32,6 @@ jest.mock('../../services/query-service', () => ({
   finalizeStreamQuery: jest.fn(),
   parseChatQnASSELine: jest.fn(),
   createQuery: jest.fn(),
-  getQuery: jest.fn(),
   getOwnedQuery: jest.fn(),
   addFeedback: jest.fn(),
   markQueryAsAnswered: jest.fn(),
@@ -233,9 +232,11 @@ function authPatch(path, body) {
 
 // The ownership contract, once: the gate asks for the CALLER'S OWN doc, so
 // the ownership comparison happens inside the read (a foreign doc never
-// reaches the route) and the addressed write never runs. Every gate-bearing
-// route pins it through this helper, so a route cannot drift to a different
-// refusal shape unnoticed.
+// reaches the route) and the addressed write never runs. The three routes
+// that share the ownedQueryOr404 gate — responsetime, feedback, answered —
+// pin it through this helper, so none can drift to a different refusal
+// shape unnoticed; GET /:queryId and the link route pin the same contract
+// inline, and the conversation/agent-pause gates pin it at service level.
 async function expectOwnershipRefusal(request, writeMock) {
   // A missing doc and a foreign doc are the same empty result, so the route
   // sees one refusal shape and the two 404 paths cost the same (#2423).

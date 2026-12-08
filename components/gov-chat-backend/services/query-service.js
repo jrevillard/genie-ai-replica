@@ -2024,43 +2024,6 @@ class QueryService {
   }
 
   /**
-   * Get a query by ID
-   * @param {String} queryId - Query ID
-   * @returns {Promise<Object>} The query
-   */
-  async getQuery(queryId) {
-    const startTime = Date.now();
-    try {
-      logger.info('QueryService.get_query_start', { queryId });
-      const query = await this.queries.document(queryId);
-      logger.info('QueryService.query_retrieved', {
-        queryId,
-        durationMs: Date.now() - startTime
-      });
-      return query;
-    } catch (error) {
-      // The driver's own not-found (ARANGO_DOCUMENT_NOT_FOUND, errorNum
-      // 1202) is the ONLY read failure that is a genuine miss: it becomes
-      // the typed 404 this service already throws for the same collection
-      // (markQueryAsAnswered) — ONE rule home, not a per-route copy.
-      // Anything else is a transport-class failure (an ArangoDB outage):
-      // it propagates unchanged, never disguised as a query that does not
-      // exist — an outage is not a not-found.
-      if (error.name === 'ArangoError' && error.errorNum === 1202) {
-        logger.warn('QueryService.query_get_not_found', { queryId });
-        throw new NotFoundError('Query not found');
-      }
-      logger.error('QueryService.get_query_failed', {
-        queryId,
-        error: error.message,
-        stack: error.stack,
-        durationMs: Date.now() - startTime
-      });
-      throw error;
-    }
-  }
-
-  /**
    * The caller's OWN `queries` doc, or null.
    *
    * ONE ownership-filtered read: the comparison runs INSIDE the database, so
@@ -2069,9 +2032,6 @@ class QueryService {
    * shape (#2423) fetched the whole document before the ownership
    * comparison: the answers were byte-identical, the work was not, and the
    * difference was observable in the response time.
-   *
-   * `getQuery` stays the plain read — it has callers that need the document
-   * whatever its owner — so this is a dedicated slice, not an inline edit.
    *
    * @param {String} queryId - The `queries` doc key the caller addresses.
    * @param {String} userId - The authenticated caller (`req.user.iss_sub`).

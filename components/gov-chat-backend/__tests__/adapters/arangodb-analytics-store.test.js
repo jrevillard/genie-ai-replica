@@ -28,6 +28,7 @@ describe('adapters/arangodb analytics-store', () => {
     expect(query).toContain('a.timestamp >= @startDate AND a.timestamp <= @endDate');
     // The port promises anonymous queries are excluded from the count.
     expect(query).toContain('a.userId != null AND a.userId != ""');
+    expect(query).toContain("a.type == 'query'");
     expect(query).toContain('RETURN DISTINCT a.userId');
   });
 

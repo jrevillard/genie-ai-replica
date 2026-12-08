@@ -604,9 +604,9 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   // partial text a run may have streamed before the pause never renders as
   // one (and is never translated — no leg spend on a discarded text). The
   // render block rides FULL — the persisted block verbatim, the metadata's
-  // own copy — because the projection is the CONSUMER's egress: the ONE
-  // client-facing strip per carrier lives at query-service's tail
-  // (`clientFacingPause` beside `clientFacingMetadata`), the same
+  // own copy — because the projection is the CONSUMER's egress: the
+  // client-facing strip lives at query-service's tail (`clientFacingMetadata`,
+  // whose projection the pause render re-reads), the same
   // producer-full/consumer-projected split the metadata field already
   // follows. Nothing of the signed `continuation` or the `decided`
   // single-use fact may reach a client byte — the tail's strip is what

@@ -681,6 +681,19 @@ describe('GET /api/chat/messages/:messageId/query', () => {
     expect(response.status).toBe(404);
     expect(response.body).toEqual({ message: 'No originating query found for this message' });
   });
+
+  it('should answer 500, not 404, when the lookup rejects (a read failure is not a miss)', async () => {
+    // #2424: the service rethrows transport-class failures; the route's
+    // error path must keep them a server error so clients retry.
+    chatHistoryService.findOriginatingQuery.mockRejectedValueOnce(new Error('connect ECONNREFUSED 127.0.0.1:8529'));
+
+    const response = await authGet('/api/chat/messages/msg-1/query');
+
+    expect(response.status).toBe(500);
+    // The global error handler's generic body: the outage is NOT rendered as
+    // the shared 404 message, and the shape is the 500 one, positively.
+    expect(response.body.message).toBe('An unexpected error occurred');
+  });
 });
 
 describe('POST /api/chat/query/:queryId/conversation', () => {

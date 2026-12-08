@@ -14,6 +14,9 @@ function createFileStore({ uploadDir, logger = null }) {
   // normalize to the root, and a recursive rm there would erase every user's
   // uploads.
   const userDir = (userKey) => {
+    if (typeof userKey !== 'string' || userKey.trim() === '') {
+      throw new Error('file-store: userKey must name a user directory');
+    }
     const dir = sanitizePath(root, userKey, logger);
     if (dir === root) throw new Error('file-store: userKey must name a user directory');
     return dir;
@@ -49,7 +52,13 @@ function createFileStore({ uploadDir, logger = null }) {
       // missing path is a no-op under force and must not be reported as a
       // deletion (the caller logs it).
       const dir = userDir(userKey);
-      if (!fs.existsSync(dir)) return { removed: false };
+      let existed = true;
+      try {
+        await fs.promises.access(dir);
+      } catch {
+        existed = false;
+      }
+      if (!existed) return { removed: false };
       await fs.promises.rm(dir, { recursive: true, force: true });
       // A concurrent deletion after the check still succeeds under force:
       // this reports that the directory is GONE, not that this call is the

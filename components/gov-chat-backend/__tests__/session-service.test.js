@@ -653,7 +653,7 @@ describe('SessionService', () => {
 
       // getSession logs the failed re-read; endSession does not log it twice.
       expect(error).toHaveBeenCalledTimes(1);
-      expect(error).toHaveBeenCalledWith(expect.stringContaining('Error getting session'), expect.anything());
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('Error reading session'), expect.anything());
     });
 
     it('should throw error when session update fails (lines 217-218)', async () => {

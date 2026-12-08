@@ -186,7 +186,7 @@ class SessionService {
       // reports as successful but that left the session active (lost write,
       // concurrent reactivation) must not pass silently.
       try {
-        const verified = await this.getSession(sessionId);
+        const verified = await this.sessionStore.findSession(sessionId);
         if (verified && verified.active) logger.warn(`Session ${sessionId} is still active after update`);
         else logger.info(`Session ended successfully: ${sessionId}`);
       } catch {

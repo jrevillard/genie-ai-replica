@@ -25,6 +25,15 @@ function createSessionStore({ getDb, logger = null }) {
       return cursor.all();
     },
 
+    async findSession(sessionId) {
+      try {
+        return await sessions().document(sessionId);
+      } catch (readError) {
+        if (logger) logger.error(`Error reading session: ${readError.message}`, { stack: readError.stack });
+        throw readError;
+      }
+    },
+
     /**
      * @returns {Promise<{session: Object, changed: boolean}>} the document
      *   after the attempt, and whether this call actually ended it

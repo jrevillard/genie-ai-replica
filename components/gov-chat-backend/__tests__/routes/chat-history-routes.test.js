@@ -717,16 +717,13 @@ describe('GET /api/chat/query/:queryId/messages', () => {
     });
   });
 
-  it('should return 400 when userId is missing', async () => {
+  it('should return 401 when userId is missing', async () => {
     userProvisioningService.provisionUser.mockResolvedValue({ ...mockUser, iss_sub: undefined });
 
     const response = await authGet('/api/chat/query/q-1/messages');
 
-    expect(response.status).toBe(400);
-    expect(response.body).toEqual({
-      success: false,
-      message: 'User ID is required'
-    });
+    expect(response.status).toBe(401);
+    expect(response.body).toEqual({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
     expect(chatHistoryService.findMessagesForQuery).not.toHaveBeenCalled();
   });
 });

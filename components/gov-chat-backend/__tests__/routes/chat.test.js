@@ -706,7 +706,7 @@ describe('POST /api/chat/query/:queryId/conversation', () => {
     );
   });
 
-  it('should return 400 when userId is missing', async () => {
+  it('should return 401 when userId is missing', async () => {
     userProvisioningService.provisionUser.mockResolvedValue({
       ...mockUser,
       iss_sub: null
@@ -714,10 +714,7 @@ describe('POST /api/chat/query/:queryId/conversation', () => {
 
     const response = await authPost('/api/chat/query/q-1/conversation', {});
 
-    expect(response.status).toBe(400);
-    expect(response.body).toEqual({
-      success: false,
-      message: 'User ID is required but not found in request'
-    });
+    expect(response.status).toBe(401);
+    expect(response.body).toEqual({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
   });
 });

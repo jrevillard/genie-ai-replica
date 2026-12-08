@@ -2593,15 +2593,16 @@ class QueryService {
     try {
       logger.info('QueryService.create_conversation_from_query_start', { queryId });
 
-      if (!userId) {
-        // Loud refusal instead of the silent owner-vs-undefined 404 the
-        // downstream gate would produce for a two-arg caller.
-        throw new Error('caller userId is required');
-      }
-
       if (!this.chatHistoryService) {
         logger.error('QueryService.chat_history_service_not_set');
         throw new Error('Chat history service is not set');
+      }
+
+      if (!userId) {
+        // Loud refusal instead of the silent owner-vs-undefined 404 the
+        // downstream gate would produce for a two-arg caller. Checked after
+        // the wiring fault so an unwired service is still diagnosed as one.
+        throw new Error('caller userId is required');
       }
 
       const query = await this.getQuery(queryId);

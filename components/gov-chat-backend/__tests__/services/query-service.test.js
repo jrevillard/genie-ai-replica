@@ -1593,7 +1593,6 @@ describe('QueryService', () => {
     it('should refuse loudly when the caller id is missing', async () => {
       // A two-arg caller would otherwise hit the downstream gate as
       // owner-vs-undefined and 404 even the legitimate owner, silently.
-      mockQueriesCollection.document.mockResolvedValueOnce({ _key: 'query-1', text: 't', userId: 'user-1' });
       await expect(queryService.createConversationFromQuery('query-1', {})).rejects.toThrow(
         'caller userId is required'
       );

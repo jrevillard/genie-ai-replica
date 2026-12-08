@@ -635,10 +635,21 @@ def _assert_owner_fence(aql):
     assert "fence.ingested_at != null" in aql
     assert "fence.deleted_at == null" in aql
     assert "fence.acl.restricted != true" in aql
-    # The join: this leg's graph, this chunk's file_id, the row's repo_id.
-    assert "m.graph_name == @fence_graph" in aql
-    assert "m.concept_id == doc.file_id" in aql
-    assert "fence._key == m.repo_id" in aql
+    # The join, PER CLAUSE: the existence clause and the every-row clause
+    # each bind this leg's graph and this chunk's file_id, then the row's
+    # repo_id. A whole-string check would hide a filter deleted from ONE
+    # clause (the token still matches the other): an existence clause
+    # without the concept filter admits every chunk as soon as the graph
+    # has any meta row, and without the graph filter it admits a chunk
+    # attributed in ANOTHER graph.
+    existence, every_row = clause.split(") > 0 AND LENGTH(")
+    assert ") > 0 AND LENGTH(" in clause
+    for name, part in (("existence", existence), ("every-row", every_row)):
+        assert "m.graph_name == @fence_graph" in part, f"{name} clause lost the graph binding"
+        assert "m.concept_id == doc.file_id" in part, f"{name} clause lost the concept binding"
+    # The repository resolution lives in the every-row clause only.
+    assert "fence._key == m.repo_id" in every_row
+    assert "fence.acl.restricted != true" in every_row
     # Fail-closed polarity, by value.
     assert ") > 0 AND LENGTH(" in clause
     assert clause.rstrip().endswith(") == 0")
@@ -702,13 +713,20 @@ def test_no_fence_on_a_deployment_without_the_okf_pillar(caplog):
     from capabilities.adapters.arango_retrieval import _report_fence_skipped
 
     _report_fence_skipped.cache_clear()
-    adapter = make_adapter({"COSINE_SIMILARITY": []}, graph_name="OKF_gov_v1")
+    adapter = make_adapter(
+        {"COSINE_SIMILARITY": [], "BM25_VIEW": []},
+        views=("OKF_gov_v1_BM25_VIEW",),
+        graph_name="OKF_gov_v1",
+    )
     with caplog.at_level("WARNING"):
         run(adapter.dense_search([0.1], [], "OR"))
         run(adapter.dense_search([0.1], [], "OR"))
+        run(adapter.bm25_search("q", "OKF_gov_v1", [], "OR"))
     dense_queries = [aql for aql, _ in adapter.executed if "COSINE_SIMILARITY" in aql]
     assert len(dense_queries) == 2
-    for aql in dense_queries:
+    bm25_queries = [aql for aql, _ in adapter.executed if "BM25(" in aql]
+    assert len(bm25_queries) == 1
+    for aql in dense_queries + bm25_queries:
         assert "okf_repositories" not in aql
     warnings = [record for record in caplog.records if "fence is NOT applied" in record.message]
     assert len(warnings) == 1, "one warning per graph per process, not one per leg per request"

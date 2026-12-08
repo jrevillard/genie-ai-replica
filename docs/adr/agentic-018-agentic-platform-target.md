@@ -546,7 +546,7 @@ retirement R3 conditions on it, are step 13 and come after.
 | 5 | okf-server availability (017 slice 11's dependency). The batched identity endpoint is on this branch: #2412 merged on `main`, and the prd branch has absorbed it | #2412 done; #2456 |
 | 6 | Identity at ingress (#2369), then the bimodal scope and the posture (017 slice 7) | #2369, #2407 |
 | 7 | Pause in the store (#2408); audit, single-writer usage and the run-event trace per R2 and R9 (#2409); `resumed_from` and the interim per-repo fence (#2410) — 017 slices 8, 9, 10 | #2408, #2409; #2410 done |
-| 8 | retrieval-service skeleton, then the corpus split (017 slice 11). Needs 5 and 6. Deletes the agent's corpus adapters, its lazy view creation and the interim fence. | #2411, **re-targeted** |
+| 8 | retrieval-service skeleton, then the corpus split (017 slice 11). The skeleton has no dependency. The split needs 5 and 6, and deletes the agent's corpus adapters, its lazy view creation and the interim fence. | #2411 (the skeleton), #2464 (the split) |
 | 9 | Least privilege for every service | #2457 |
 | 10 | `kernel_contracts`, the pipeline registry, the non-RAG pilot pack. The kernel/pack ratchet lands here. | #2458 |
 | 11 | ANN recall measurement, then the flip | #2459 |

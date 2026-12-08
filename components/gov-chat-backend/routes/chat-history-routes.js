@@ -633,16 +633,14 @@ module.exports = (chatHistoryService) => {
 
       const result = await chatHistoryService.findMessagesForQuery(queryId, userId);
 
-      if (result === null) {
+      // The client door's ownership gate: a foreign query and a missing one
+      // share ONE 404 — existence is never revealed (the sibling read
+      // routes' idiom; the service still distinguishes the two for its log
+      // line).
+      if (!result || result.forbidden) {
         return res.status(404).json({
           success: false,
           message: 'Query not found'
-        });
-      }
-      if (result && result.forbidden) {
-        return res.status(403).json({
-          success: false,
-          message: 'Access denied'
         });
       }
 

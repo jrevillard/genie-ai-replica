@@ -161,3 +161,62 @@ describe('repoBulkAction accept — pins accepted_sig at acceptance (#2245)', ()
     expect(entry.accepted_sig).toBe(sig('c1', 'Contact data for c1'));
   });
 });
+
+// ─── #2431 r3 — the whole-file + repo-wide bulk accepts converge too ─────────
+describe('#2431 r3 — fileActionPii + repoBulkAction converge on repo.pii_ack', () => {
+  const ackDoc = () => mockDb._stores.okf_repositories && mockDb._stores.okf_repositories.repoA;
+  beforeEach(() => {
+    mockDb._reset();
+    jest.clearAllMocks();
+  });
+  async function seedRepoWithHits(n) {
+    await mockDb.collection('okf_repositories').save({ _key: 'repoA', repo_id: 'repoA', pii_scan_status: 'complete' });
+    for (let i = 1; i <= n; i++) {
+      await mockDb.collection('okf_concepts_meta').save({
+        _key: 'repoA-c' + i,
+        repo_id: 'repoA',
+        concept_id: 'c' + i,
+        frontmatter: {},
+        body: 'reach alice@itu.int here ' + i,
+        pii_state: 'hit',
+        pii_hits_summary: { EMAIL_ADDRESS: 1 },
+        pii_scanned_at: '2026-12-08T00:00:00Z'
+      });
+    }
+    mockDb.query.mockImplementation(async (q) => {
+      const text = String(typeof q === 'string' ? q : (q && q.query) || '');
+      if (text.includes('pii_state == "hit"')) {
+        const rows = Object.values(mockDb._stores.okf_concepts_meta).filter(
+          (d) => d.repo_id === 'repoA' && d.pii_state === 'hit'
+        );
+        return { all: async () => rows };
+      }
+      return { all: async () => [] };
+    });
+  }
+
+  test('a whole-file accept that resolves the LAST flagged concept stamps the repo ack', async () => {
+    await seedRepoWithHits(1);
+    const out = await piiService.fileActionPii(
+      'repoA',
+      'c1',
+      {
+        action: 'accept',
+        occurrences: [{ where: 'body', type: 'EMAIL_ADDRESS', hit: 'alice@itu.int' }]
+      },
+      ACTOR
+    );
+    expect(out.pii_state).toBe('clean');
+    expect(ackDoc().pii_ack).toMatchObject({ by: 'steward-1', flagged_concepts: 0 });
+  });
+
+  test('a repo-wide bulk accept stamps the repo ack AFTER the scan marker', async () => {
+    await seedRepoWithHits(2);
+    const out = await piiService.repoBulkAction('repoA', { action: 'accept' }, ACTOR);
+    expect(out.concepts_affected).toBe(2);
+    const repo = ackDoc();
+    expect(repo.pii_ack).toMatchObject({ by: 'steward-1', flagged_concepts: 0 });
+    // currency ordering: the stamp postdates the scan marker the bulk just wrote
+    expect(new Date(repo.pii_ack.at).getTime()).toBeGreaterThanOrEqual(new Date(repo.pii_scanned_at).getTime());
+  });
+});

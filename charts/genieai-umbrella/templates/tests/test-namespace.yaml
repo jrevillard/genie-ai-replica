@@ -58,6 +58,8 @@ derived defaults. */ -}}
 {{- $backend := $services.backend | default dict -}}
 {{- $translation := $backend.translation | default dict -}}
 {{- $redisCache := $services.redisCache | default dict -}}
+{{- $agentTier := .Values.agent | default dict -}}
+{{- $agentStore := $agentTier.store | default dict -}}
 {{- $ingress := .Values.ingress | default dict -}}
 {{- $ingressTls := $ingress.tls | default dict -}}
 {{- /* The OPEA tier's vllm-api-key consumers, each under its OWN
@@ -90,7 +92,9 @@ derived defaults. */ -}}
 {{- end -}}
 {{- $dataprepOn := eq (include "genieai-umbrella.opeaGate" (dict "name" "dataprep" "Values" .Values)) "true" -}}
 {{- $vllmApiKeyRequired := or $gpuSecretOn (and $backend.enabled $translation.endpoint) -}}
-{{- if or $arangodb.enabled $keycloak.enabled $postgres.enabled $redisCache.enabled $vllmApiKeyRequired (and $ingress.enabled $ingressTls.enabled $ingressTls.secretName) }}
+{{- $agentSecretRequired := eq true $agentTier.enabled }}
+{{- $agentSecretName := include "genieai-umbrella.validatedSecretName" (dict "name" ($agentStore.secretName | default "agent-arango-secret") "key" "agent.store.secretName") }}
+{{- if or $arangodb.enabled $keycloak.enabled $postgres.enabled $redisCache.enabled $vllmApiKeyRequired $agentSecretRequired (and $ingress.enabled $ingressTls.enabled $ingressTls.secretName) }}
 ---
 apiVersion: v1
 kind: Pod
@@ -191,6 +195,15 @@ metadata:
           # positive.
           required_secrets="$required_secrets vllm-api-key"
           {{- end }}
+          {{- if $agentSecretRequired }}
+          # The agent's own ArangoDB credential (ADR-017 D2): the
+          # agent-service mounts it through a NON-optional secretKeyRef,
+          # and the run-store hook Job reads the same Secret - a missing
+          # one is a CreateContainerConfigError on the agent pod (and a
+          # failing hook) that 'helm install --wait' reports as a generic
+          # timeout far from the cause.
+          required_secrets="$required_secrets {{ $agentSecretName }}"
+          {{- end }}
           {{- if $dataprepOn }}
           # The KC_DATAPREP row on dataprep mounts the
           # kc-dataprep-client-secret Secret through a NON-optional
@@ -223,5 +236,17 @@ metadata:
             echo "FAIL: required K8s Secrets did not materialize in 60s"
             exit 1
           fi
+          {{- if $agentSecretRequired }}
+          # The NAME alone is not the contract: the agent mounts one KEY of
+          # this Secret through a non-optional secretKeyRef, so a Secret
+          # that exists without AGENT_ARANGO_PASSWORD still leaves the pod
+          # in CreateContainerConfigError.
+          agent_secret="{{ $agentSecretName }}"
+          if [ -z "$(kubectl get secret "$agent_secret" -n "$ns" -o jsonpath='{.data.AGENT_ARANGO_PASSWORD}' 2>/dev/null)" ]; then
+            echo "FAIL: K8s Secret $agent_secret carries no AGENT_ARANGO_PASSWORD key (the agent's non-optional credential row reads it)"
+            exit 1
+          fi
+          echo "OK: $agent_secret carries AGENT_ARANGO_PASSWORD"
+          {{- end }}
           echo "PASS"
 {{- end }}

@@ -156,7 +156,9 @@
           <!-- Rendered from the CAP-2 body through MarkdownIt + DOMPurify
                (the OkfMarkdownEditor recipe) — sanitized below before it
                lands here. -->
-          <!-- eslint-disable-next-line vue/no-v-html -->
+          <!-- eslint-disable vue/no-v-html -- #2229: the DOMPurify-pipeline
+               output (a block pair: the attribute sits five lines below the
+               opening tag, where disable-next-line cannot reach). -->
           <div
             v-else
             ref="markdownEl"
@@ -164,6 +166,7 @@
             data-testid="okf-browser-markdown"
             v-html="renderedHtml"
           ></div>
+          <!-- eslint-enable vue/no-v-html -->
           <div v-if="selectedConceptId && relatedConcepts.length" class="okf-browser__related">
             <h4 class="okf-browser__related-title">
               {{ translate('chatbot.okfBrowser.relatedConcepts', 'Related concepts') }}

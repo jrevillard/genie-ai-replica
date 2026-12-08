@@ -193,8 +193,17 @@ function splitConceptBody(body, ceiling = DEFAULT_CEILING) {
  * re-exports it for its existing consumers.) */
 function partPath(path, index) {
   if (index === 0) return path;
-  const base = String(path || 'concept').replace(/\.md$/, '');
-  return `${base}-part-${index + 1}.md`;
+  // #1863 — compose from the BASE path: an existing -part-N suffix is
+  // stripped (re-splitting a part must never compound the suffix), and the
+  // new sibling number continues AFTER the re-split row's own part number
+  // (re-splitting foo-part-2.md yields foo-part-3.md.., never
+  // foo-part-2-part-3.md). A fresh path carries no suffix — its own number
+  // is 1, so the first sibling is -part-2 (the historical convention).
+  const raw = String(path || 'concept');
+  const m = raw.match(/^(.*)-part-(\d+)\.md$/i);
+  const base = m ? m[1] : raw.replace(/\.md$/i, '');
+  const ownPart = m ? Number(m[2]) : 1;
+  return `${base}-part-${index + ownPart}.md`;
 }
 
 // THE per-document part cap — ONE definition for every splitter consumer

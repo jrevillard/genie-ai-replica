@@ -3774,6 +3774,7 @@ export default {
           when: 'When',
           passRate: 'Pass rate',
           universe: 'Universe',
+          status: 'Status',
           headVersion: 'Head',
           tags: 'Tags',
           actions: 'Edit',
@@ -3819,7 +3820,39 @@ export default {
         positiveFailuresTitle: 'Mun na positivelu pasa ke kura',
         classification:
           'Positive a si: {steal} nya wɔ sani, {veto} wo hyeɛ no too, {margin} margin kun, {nowin} obi nkyea.',
+        classes: {
+          rivalLexicalEcho: 'Nsɛmmisa {n} a repo a ɛbɛn hɔ no di nkonim wɔ mu, ɛfiri sɛ ne nsɛmfua de sɛ biara',
+          rivalLexicalEchoAction: 'Kyɛ rival a odii nkonim no kwan — ka nsɛmfua a ɛkyekyɛ mu to ne baraa nwoma no ho.',
+          outOfFamilyAdvertising: 'Nsɛmmisa {n} a repo yi gyee no mu ɛnwɔ a ɛwɔ nea ɛsɛ sɛ ɛnie no akyire',
+          outOfFamilyAdvertisingAction:
+            'Yi nsɛmfua a ɛtrɛw dodo no mu anaɣa kyerɛw no bio — deɛ ɛma repo no gyee nea ɛnsɛ sɛ ɛgye no mu.',
+          victimForbiddenSelfSabotage:
+            'Nsɛmmisa {n} a ɛwɔ repo no ara mu na wɔabarawa no, ɛfiri sɛ ɛyɛ ne nsɛmfua a wɔbaraa no',
+          victimForbiddenSelfSabotageAction:
+            'Kyerɛw nsɛmfua a wɔbaraa no a ɛgye mu no bio — nsɛm a ɛwɔ soro no kyerɛ ne din.',
+          aspirationalFrontmatter: 'Nsɛmmisa {n} a ɛfa nneɛma ho a bia wɔn a wɔrehwehwɛ mu no, bia mma onyaa',
+          aspirationalFrontmatterAction:
+            'Sa nsɛmfua a wɔakyɛ no mu bio anaasɛ pa corpus no mu — nsɛmmisa yi kɔɔ suite no ahyɛn so no.',
+          carrierAccessLeak: 'Nsɛmmisa {n} a wɔde maa no mu ɛnwɔ a ɛfiri akyire',
+          carrierAccessLeakAction:
+            'Sa kwan a wɔfa so nya nsɛm no — Access panel no mu na ɛwɔ hɔ. Nsɛmfua ntɛm nkyɛ nnyɛ hɔ.',
+          marginNoise: 'Nsɛmmisa {n} a wɔdii no nkonim wɔ kakra bi mu — nneɛma biara nnyɛ ne nkyɛn',
+          marginNoiseAction: 'Sɛ wɔka bom wɔ nneɛma biako ho a, hwɛ sɛ wobɛtew repo no nkyɛ mu.',
+          evidenceStolen: '{name} dii nkonim',
+          evidenceMargin: 'nkyɛ {m}',
+          evidenceBelongsTo: 'ɛwɔ {repo}',
+          evidenceVeto: 'nsɛmfua "{tag}" na ɔbaraa no',
+          evidenceCosine: 'nsɛmfua a ɛbɛn {c}',
+          evidenceOutOfScope: 'ɛwɔ akyire'
+        },
         pairAdviceTitle: 'Positive a wɔnya — wɔ hyehyɛ sɛ wobetu',
+        impactRecovers: 'a bora {n}',
+        impactSilences: 'a fari {m}',
+        silenceConfirmTitle: 'Ka tag dɔgɔ kumala di?',
+        silenceConfirmBody:
+          'Nin ŋima ni ina fari kumala suguya kɔnɔ kuma a bora wɔkorɔbaliw. A kelen ye sigilen ye, admin ye a sigi.',
+        silenceCancel: 'Gεlen',
+        silenceApply: 'Ka a kelen hali bi',
         pairRecovers: 'Sɛ wobesa pillar yi a, {n} firi {m} positive a asa bɛba',
         sharpeningTitle: 'Sharp bio — claim tags ne nsɛmfua a ɛfa repo yi ho',
         sharpeningRejected: 'Wotuu mu — asɛmfua no nnyae positive a ɛwɔ repo yi mu, na ɛnsoro sani.',
@@ -3831,6 +3864,10 @@ export default {
         removeTip: '«{tag}» fiti — a bɛ positive testu {n} veto',
         tripwire: 'Nying cycle bɛ positive testu {n} jaŋ — tag kafuta bɛ o-suppress ke. A fitindi?',
         tripwireRevert: 'View revert options',
+        generationShortfall:
+          'An samu {got} daga {want} masu tabbatarwa — mai tsarawa ya ragu. Sake tsarawa idan yaduwa ta da muhimmanci.',
+        generationShortfallStalled:
+          'An samu {got} daga {want} masu tabbatarwa — mai tsarawa ya tsaya tsakanin aiki. Sake tsarawa idan yaduwa ta da muhimmanci.',
         staleSnapshot: 'Tagolu yailamata suite generate koto — forbidden row kura lafiya a regenerate.',
         ledger: {
           title: 'Deftere baydi',

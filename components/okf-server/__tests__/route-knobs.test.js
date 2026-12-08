@@ -26,6 +26,26 @@ jest.mock('../shared-lib/logger', () => ({
 const { logger } = require('../shared-lib/logger');
 const { routeKnobs, routeParity, ROUTE_KNOB_DEFAULTS, ROUTE_KNOB_ENV } = require('../services/route-knobs');
 
+describe('#2343 — floatEnv/intEnv degrade garbage to the default (never NaN)', () => {
+  test('intEnv is exported and parses ints with the fallback on garbage', () => {
+    const { intEnv } = require('../services/route-knobs');
+    expect(typeof intEnv).toBe('function');
+    expect(intEnv('15', 20)).toBe(15);
+    expect(intEnv('15.7', 20)).toBe(15); // parseInt semantics, verbatim
+    expect(intEnv('garbage', 20)).toBe(20);
+    expect(intEnv(undefined, 20)).toBe(20);
+    expect(intEnv('   ', 20)).toBe(20);
+  });
+
+  test('floatEnv parses floats with the fallback on garbage', () => {
+    const { floatEnv } = require('../services/route-knobs');
+    expect(floatEnv('0.61', 0.55)).toBe(0.61);
+    expect(floatEnv('garbage', 0.55)).toBe(0.55);
+    expect(floatEnv('', 0.55)).toBe(0.55);
+    expect(floatEnv(undefined, 0.9)).toBe(0.9);
+  });
+});
+
 describe('#2061: the route knob loader', () => {
   const ENV_KEYS = [
     'RETRIEVER_ROUTE_ENABLED',

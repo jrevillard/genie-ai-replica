@@ -452,7 +452,11 @@ describe('publish — mint + bundle export + serving cleared', () => {
     mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate
     const res = await lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' });
 
-    expect(mintVersion).toHaveBeenCalledWith(REPO, { trigger: 'publish', acknowledgePii: false }, { sub: 'steward-1' });
+    expect(mintVersion).toHaveBeenCalledWith(
+      REPO,
+      { trigger: 'publish', acknowledgePii: false, piiAck: null },
+      { sub: 'steward-1' }
+    );
     expect(exportBundle).toHaveBeenCalledTimes(1);
     expect(res).toMatchObject({ ok: true, action: 'publish', lifecycle_state: 'publish', bundle_version: 1 });
 
@@ -595,6 +599,9 @@ describe('publish — mint + bundle export + serving cleared', () => {
     currentFingerprint.mockResolvedValueOnce('same-fp');
     fingerprintOfCurrentVersion.mockResolvedValueOnce('same-fp');
     mockDb.query.mockResolvedValueOnce({ all: async () => [3] });
+    // #2431: the completion bypass's hit-count query — the repo is CLEAN
+    // here (the scenario is zip reuse, not PII), so the bypass completes.
+    mockDb.query.mockResolvedValueOnce({ all: async () => [0] });
     // The bundles read (post-export) returns the v17 listing.
     mockDb.query.mockResolvedValueOnce({
       all: async () => [[{ bundle_version: 17, file_id: 'file-v17' }]]
@@ -660,9 +667,43 @@ describe('publish — mint + bundle export + serving cleared', () => {
       lifecycle_state: 'approve',
       pii_ack: { by: 'steward-1', at: '2026-08-30T00:00:00Z', flagged_concepts: 5 }
     });
-    mockDb.query.mockResolvedValueOnce({ all: async () => [3] });
+    // 1st query: the concept-count gate. 2nd: the #2431 seam's live hit count
+    // (5 === the ack's flagged_concepts, no pii_scanned_at → no time check →
+    // the ack is CURRENT and waives the gate).
+    mockDb.query.mockResolvedValueOnce({ all: async () => [3] }).mockResolvedValueOnce({ all: async () => [5] });
     await lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' });
-    expect(mintVersion).toHaveBeenCalledWith(REPO, { trigger: 'publish', acknowledgePii: true }, { sub: 'steward-1' });
+    expect(mintVersion).toHaveBeenCalledWith(
+      REPO,
+      {
+        trigger: 'publish',
+        acknowledgePii: true,
+        piiAck: { by: 'steward-1', at: '2026-08-30T00:00:00Z', flagged_concepts: 5 }
+      },
+      { sub: 'steward-1' }
+    );
+  });
+
+  test('#2431: an interrupted publish completes only when the ack is STILL current', async () => {
+    // Mint N (ack current), export fails (interrupted). A re-scan moves
+    // pii_scanned_at past the ack — the fingerprint cannot see that, so the
+    // retry takes the completion bypass. The bypass must STILL honour the
+    // currency rule: hits remaining + stale ack = refused, never serving
+    // flagged rows under a screen that says PII_UNREVIEWED.
+    seedRepo({
+      lifecycle_state: 'approve',
+      pii_ack: { by: 'steward-1', at: '2026-08-30T00:00:00Z', flagged_concepts: 5 },
+      version: 3,
+      manifest: { version: 3, fingerprint: 'same-fp' },
+      bundles: []
+    });
+    mockDb.query.mockResolvedValueOnce({ all: async () => [3] }).mockResolvedValueOnce({ all: async () => [5] });
+    currentFingerprint.mockResolvedValueOnce('same-fp');
+    fingerprintOfCurrentVersion.mockResolvedValueOnce('same-fp');
+    // the bypass skips the mint block; the seam must still run and refuse
+    await expect(lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' })).rejects.toMatchObject({
+      code: 'PII_GATE_BLOCKED'
+    });
+    expect(exportBundle).not.toHaveBeenCalled();
   });
 
   test('publish from review is REFUSED — approve first', async () => {

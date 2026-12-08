@@ -693,7 +693,7 @@ describe('GET /api/chat/query/:queryId/messages', () => {
     expect(chatHistoryService.findMessagesForQuery).toHaveBeenCalledWith('q-1', mockUser.iss_sub);
   });
 
-  it('should answer a foreign query with the same 404 as a missing one', async () => {
+  it('should answer a foreign query with the same 404 a missing one gets (no existence oracle)', async () => {
     chatHistoryService.findMessagesForQuery.mockResolvedValue({ forbidden: true });
 
     const response = await authGet('/api/chat/query/q-other/messages');

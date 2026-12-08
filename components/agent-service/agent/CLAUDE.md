@@ -1,0 +1,46 @@
+# `agent/` — the agentic core
+
+> Audience: anyone working under `components/agent-service/agent/`. Parent
+> guide: `../CLAUDE.md`. Project rules: `.claude/rules/*` (Hexa rules in
+> `tests/test_architecture.py`).
+
+## Why this directory exists
+
+It is the CORE layer: it DECIDES. No I/O library is imported here (rule R1
+of `tests/test_architecture.py`), no adapter is imported here (R2) except
+through the host's injection. Everything in this directory is pure
+decision logic over ports.
+
+## The modules, grouped by concern
+
+| Concern | Modules |
+|---|---|
+| The run envelope | `governance.py` (the one place a runtime is driven: handshake, runtime call, delivered text, verdict, terminal), `orchestrator.py` (one instance answers one HTTP run end to end), `runtime.py` (the runtime port: `runtime_id` + `run(inputs)`) |
+| The loop | `loop.py` (the provisional minimal loop: model call → dispatch → drafted text), `dispatcher.py` (tool dispatch) |
+| Tool authorization | `registry.py` (the server-side tool registry: the one place a tool becomes callable) |
+| Delegation | `delegation.py` (a declared sub-agent = a scoped CHILD RUN under the parent's machinery) |
+| The SEAM surface | `events.py` (the envelope `{run_id, call_id, seq, kind, payload}`), `stream_sink.py` (text deltas → wire events; the insufficiency gate's reach) |
+| Lifecycle | `pause.py` (mint/emit the pause, `new_pause_id`), `resume.py`, `continuation.py` (the pause→resume handoff carried by a paused segment), `cancellation.py`, `budget.py` |
+| Context | `memory.py` (the memory disciplines as the core enforces them), `sources.py` (a source = a set of tools the deployment DECLARES), `prompt.py` (the orchestrator's default prompt), `skills.py`, `run_filesystem.py` (no disk, no traversal), `version_record.py` (the five versions one run is attributable to) |
+| Trust | `taint.py` (tool output is data, never instructions), `verification.py` (grounding, one tri-state verdict) |
+| Harness selection | `runtimes/` (the drivers + `RUNTIME_REGISTRY` in `runtimes/__init__.py`; note `registry.py` is the TOOL registry, not the harness one) |
+
+## `runtimes/` — the harness registry
+
+`AGENT_RUNTIME_ID` names the driver; `RUNTIME_REGISTRY` resolves it at
+assembly and an unknown name REFUSES (fail-closed). Drivers:
+`deep_agents.py` (the deepagents harness), `pydantic_ai.py` (the second
+in-tree driver). The harness reaches the model only through the core's
+bounded client; its tool calls come back as deferred requests the
+dispatcher measures. A new harness is a new file here, registered in
+`__init__.py` — nothing else in the core changes.
+
+## Conventions specific to this directory
+
+- The loop is a PROBE candidate, not a production commitment: the selected
+  runtime plugs onto the same seam (envelope, vocabulary, registry, budget
+  and cancellation hooks).
+- The loop emits NO event itself; the handshake and the events are the
+  envelope's.
+- Runtime-agnostic by construction (ADR agentic-006): code here must work
+  whichever driver is selected.

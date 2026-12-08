@@ -1,0 +1,108 @@
+{{- $global := .Values.global | default dict -}}
+{{- $agent := .Values.agent | default dict -}}
+{{- $agentStore := $agent.store | default dict -}}
+{{- $servicesBackend := (.Values.services | default dict).backend | default dict -}}
+{{- $dataArangodb := (.Values.data | default dict).arangodb | default dict -}}
+{{- if and (eq true $agent.enabled) ($dataArangodb.enabled | default false) -}}
+{{- /*
+The agent run store's provisioning (ADR-017 D2): the database, the
+least-privilege user, the agent's collections and indexes, and the
+two-step credential (store write + the interim corpus read slice 11
+revokes). The agent service DEMANDS the store at assembly and never
+creates schema itself - this Job is the only writer of that schema.
+
+Runs AFTER the db-migrations Job (weight 6 vs its 5): the interim corpus
+read grant targets the corpus database, which db-migrations creates when
+a deployment names a dedicated one - a grant on a database that does not
+exist yet is a 404 and fails the whole install. The agent's pods re-read
+the store at first run (the runtime is built lazily, so a pod that
+started mid-migration refuses with the honest 503 naming the store and
+recovers on the next request).
+
+The corpus database is the one the other services read (the ArangoDB
+database knob): the interim read grant lands on it, named honestly in
+the ADR as corpus-wide (ArangoDB grants collection access only inside a
+database the user can already read).
+
+The Job itself authenticates as the migrations credential (root on this
+tier, from arango-root-secret) - the normal migrate-tier model, same as
+db-migrations: the LEAST-PRIVILEGE identity is the agent's RUNTIME one,
+not the provisioner's. The agent pod needs only agent-arango-secret; this
+Job needs the root Secret too.
+*/ -}}
+{{- $ns := .Values.namespace -}}
+{{- $registry := $global.imageRegistry | default .Values.imageRegistry -}}
+{{- $img := $servicesBackend.migrationsImage | default dict -}}
+{{- $imgTag := include "genieai-umbrella.imageTag" (dict "root" . "serviceTag" ($img.tag | default "")) }}
+{{- $opeaVals := .Values.opea | default dict }}
+{{- $baseTag := include "genieai-umbrella.imageTagBase" (dict "tag" $imgTag "suffix" ($opeaVals.imageTagSuffix | default "")) }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "genieai-common.fullname" . }}-agent-run-store-migrations
+  namespace: {{ $ns }}
+  labels:
+    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "backend") | nindent 4 }}
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade,post-rollback
+    {{- /* weight 6: AFTER db-migrations (5) - why, in the header above. */}}
+    "helm.sh/hook-weight": "6"
+    "helm.sh/hook-delete-policy": hook-succeeded,before-hook-creation
+spec:
+  backoffLimit: 3
+  template:
+    metadata:
+      labels:
+        # component "migrate-agent-store", NOT "backend" and not the
+        # agent's own: a pod labeled like a Service's selector joins its
+        # EndpointSlice (the db-migrations lesson).
+        {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "migrate-agent-store") | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      {{- with $global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+        runAsUser: 65534
+      {{- /* Helm's --wait tracks BUILT-IN kinds only (the ArangoDeployment
+      is a custom resource): the hook can start while ArangoDB is still
+      bootstrapping. Same wait-for-arango initContainer as the sibling
+      db-migrations Job (one _lib partial). */}}
+      initContainers:
+        {{- include "genieai-umbrella.waitForArangoInitContainer" . | nindent 8 }}
+      containers:
+        - name: agent-run-store-migrations
+          image: {{ if $registry }}{{ $registry }}/{{ end }}{{ $img.repository | default "genie-ai-db-migrations" }}:{{ $imgTag }}
+          imagePullPolicy: {{ include "genieai-umbrella.imagePullPolicy" (dict "tag" $baseTag "pullPolicy" $global.imagePullPolicy) }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          command: ["node", "scripts/run-store/000-provision-agent-store.js"]
+          env:
+            - name: ARANGO_URL
+              value: {{ include "genieai-umbrella.arangoURL" . | quote }}
+            # The corpus database the interim read grant TARGETS (the
+            # script itself runs in _system - grants are a _system API).
+            - name: ARANGO_DB
+              value: {{ $dataArangodb.database | default "_system" | quote }}
+            - name: ARANGO_USER
+              value: "root"
+            - name: ARANGO_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: arango-root-secret
+                  key: password
+            # The agent user's password: the operator-owned Secret the
+            # agent workload reads too (one Secret, one value - a drift
+            # between the two would lock the agent out of its own store).
+            - name: AGENT_ARANGO_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $agentStore.secretName | default "agent-arango-secret" }}
+                  key: AGENT_ARANGO_PASSWORD
+{{- end -}}

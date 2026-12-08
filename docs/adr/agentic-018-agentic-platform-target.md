@@ -1,0 +1,595 @@
+# ADR agentic-018: The agentic platform target — a general kernel, capability packs, and a retrieval service
+
+- **Status**: Proposed (2026-12-08; accepted at merge). Record of an operator-commissioned
+  target-architecture study, reviewed through four independent lenses, then deliberated by seven
+  reviewers in five rounds; code-anchored on the prd tip `f1170eea2`. The operator's rulings
+  given during the study are held as constraints; the operator ratified the nine rulings the
+  study left open on 2026-12-08 (*Rulings*) and ruled R6 and R11 the same day. Not enforced
+  until the implementation slices land.
+- **Date**: 2026-12-08
+- **Decision owners**: GENIE.AI engineering (unchanged from ADR agentic-017)
+- **Binds**: ADR agentic-004 (the runtime port), agentic-005 (tool sources and the catalog),
+  agentic-006 (pipelines and pause as a run outcome), agentic-009 (the core knows nothing of the
+  outside), agentic-012 (the skill layer), agentic-015 (pause data ownership), agentic-017 (data
+  ownership and scaling).
+- **Amends** — each by an operator ruling of 2026-12-08, named beside it:
+  - ADR agentic-005 — the catalog entry's two-value `egress` (T7, R10) and its field set, which
+    gains `text_fields` (T4). T4 also records a value the code already carries and 005's text
+    does not name: the third `kind`, `scratch` (#2316).
+  - ADR agentic-017 **D2** and **D6**: the run-event trace leaves the store (T10, R2).
+  - ADR agentic-017 **D4**: the audit row stores a keyed digest of the arguments, and an
+    approval-gated write keeps its arguments encrypted for its row's retention (T9, R9).
+  - ADR agentic-017 **D11** and **D12**: the service corpus reads move behind is the new in-house
+    retrieval-service, which also settles D11's deferred embedding question (T5 — the operator's
+    ruling of 2026-12-08).
+  - **Not amended**: ADR agentic-017 **D7** and **D8**. T11 sits inside what D8 supports and is
+    blocked on D7's slice (#2406).
+
+*Paths: `agent/`, `capabilities/`, `tests/` and the bare host modules (`app.py`, `assembly.py`,
+`lane.py`, `tool_catalog.py`) are relative to `components/agent-service/`; `values.yaml`,
+`templates/` and `agent-service.yaml` (`templates/services/`) to `charts/genieai-umbrella/`;
+`query-service.js` is the BFF's
+`components/gov-chat-backend/services/query-service.js`.*
+
+## Context
+
+ADR agentic-017 repaired the ownership of the agentic tier. It did not answer what the tier IS.
+Two findings after its merge opened the question:
+
+1. **agent-service carries a second copy of the retrieval stack.** Its adapters run the dense
+   and BM25 legs, the fusion, the TEI rerank call and the selection policy, and read the corpus
+   credential themselves (`capabilities/adapters/{arango_retrieval,tei_reranking,
+   tei_embedding,query_instruction,chunks}.py`). The same behaviour exists in
+   `genie-ai-overlay/retriever`. Two owners for one behaviour is the violation ADR agentic-017
+   was written against, and the parity manifest (#2403) is a ratchet over the duplication, not
+   its cure.
+2. **The kernel is corpus-shaped.** The extraction both the ledger and the taint scan share
+   (`retrieved_texts`, `agent/verification.py:360-386`) is keyed to three tool names. The
+   corpus-shaped error type (`capabilities/retrieval.py:23`), the default prompt's search-first
+   mandate (`agent/prompt.py:38`) and the citation-keyed judge all assume RAG. The operator's
+   direction: agentic RAG is ONE use case of a platform that will offer many more capabilities.
+
+The operator's rulings during the study, held as constraints:
+
+- **No legacy revival.** The target depends on none of the `genie-ai-overlay` OPEA wrappers
+  (retriever, reranker, embedding, chatqna, the `legacy-query` tier #2359 turned off). TEI and
+  vLLM are vendor model servers, not legacy.
+- **Tools stay in agent-service.** `search_knowledge` is the model-facing tool surface plus
+  authorization. A retrieval SERVICE is a dependency behind a tool and is never itself a tool.
+- **Retrieval moves to a NEW in-house hexagonal service.**
+- **`pii-service` is one shared pillar** (OKF ingestion and the agent's web search today).
+
+The agent tier has no deployment of record. The legacy family has one: `release/el-salvador`
+(tip `3277ae396`, 2026-11-26) carries no `components/agent-service`, no `AGENT_ENABLED` row and
+no `legacy-query` profile, so `chatqna` is its only answering leg. For that line the build order
+is a migration, and R3 says what has to be true first.
+
+## Principles
+
+P1–P5 of ADR agentic-017 carry over unchanged (one owner per datum; authorization at the point
+of use on an unforgeable credential; one configuration surface per behaviour; scaling
+first-class; the bimodal corpus authorization). Three are added:
+
+- **P6 — A capability is a pack, never a kernel edit.** The kernel owns the run; a capability
+  owns a tool family. A new capability plugs in through declared seams and changes no kernel
+  module.
+- **P7 — Egress is declared, never assumed.** A tool that sends data outside the cluster states
+  which class of egress it performs and how it is redacted. The loader refuses an entry whose
+  class its source did not declare.
+- **P8 — A rule lands with the gate that proves it.** A stated rule with no test behind it is
+  not a rule of the platform.
+
+## Rulings
+
+The study left nine rulings open. A room of seven reviewers deliberated them on 2026-12-08, in
+five rounds and against the tree; each ruling came out with a position every reviewer of it
+signed (the security reviewer deliberated R7–R10). Three of the study's own recommendations were
+overturned from the code: R4, R8 and R9. The operator ratified the nine on 2026-12-08: the
+consensus below is the record's decision. A condition that is an acceptance criterion of a slice
+rather than a decision kernel is listed once under *Carried by the slices*.
+
+**R1 — Scale posture** (T11). *Replicas fixed at 2 with a PodDisruptionBudget, HPA deferred — or
+build the HPA prerequisites now?*
+**Fixed at 2, HPA deferred.** A pod adds no slot behind a fixed GPU ceiling. Two conditions: a
+rollout lets the current turn finish, and the PDB gate reads the arithmetic —
+`minAvailable == replicas − 1`, not presence.
+
+**R2 — Run-event trace** (T10; ADR agentic-017 D2, D6). *Keep the store-backed collection D6
+specifies, or carry the trace as `run_id`-tagged structured logs?*
+**Logs.** The agent emits no run event to the log sink today, so this is new emission, not a
+saving. Four conditions:
+
+1. The logged event is a closed model — `run_id`, `seq`, `kind`, `call_id`, tool name — and
+   never `payload`. The stream frames already carry the tool arguments
+   (`agent/dispatcher.py:121-125`), the raw tool result (`:152`) and the question
+   (`agent/events.py:168-177`).
+2. "Tagged" means an attribute at the sink: the collector keeps only `message` today
+   (`configs/otel/otel-collector-config.yaml:435`).
+3. A deployment that serves runs without a log sink is refused at render.
+4. The trace is a diagnostic, not evidence: its retention is the log sink's figure, written
+   (`observability.logs.retentionPeriod`, 30 days by default). The audit's figure is its own
+   (R9).
+
+**R3 — Legacy retirement timing** (T6). *When does the `legacy-query` family go?*
+**When the line that answers through it has its own answering leg.** The study's answer missed
+two facts: the A/B/C verdict has been recorded since 2026-12-02
+(`docs/baselines/s4-exit-checklist.md:47`), and `release/el-salvador` answers through `chatqna`
+alone (see *Context*). The family leaves `main` only after step 12 names what answers there,
+judged through the UI in that line's languages — the run API's prompt says "Answer in English"
+(`agent/prompt.py:38`) and the BFF translates — and each "roll back per §4" trigger of
+`docs/rollouts/v08-rollout.md:76-79` has a written answer. The retirement slice lands the render
+refusal "agent off, legacy retired": today an agent off with no legacy renders green with no chat
+path (`templates/services/backend.yaml:181`). The verdict is re-rendered on the code that stays.
+
+**R4 — Government scope default** (T18). *Does a government profile ship `OKF_SCOPE_MODE=closed`?*
+**No — the study's recommendation is overturned.** The default stays `open`. A deployment that
+talks to citizens keeps `open` with `acl.restricted`: self-registration is on by default
+(`values.yaml:518`), a self-registering user has no scope, and under `closed` such a user reads
+no OKF repository — while the grant mechanism's secret is empty by default
+(`docker-compose.yaml:1110`). `closed` is an explicit, named choice for an internal deployment
+whose users are assigned; its chart key comes with the first such deployment (T17). Never
+through the wildcard `okf:*:*:read`, which makes the caller super-admin
+(`components/okf-server/services/scope-authz-service.js:99`). The gate that proves the default:
+under `open`, a scopeless caller sees the public base.
+
+**R5 — Runtime selection** (T14). *Make `AGENT_RUNTIME_ID` required, or rely on the code
+default?*
+**Required**, on three conditions. One chart value, without a default when the agent is served,
+carries the image suffix and the runtime id; the render refuses its absence and a dissonant
+pair. The refusal also lands at startup — `/ready` fails until the runtime is resolved — because
+the assembly is lazy today (`app.py:571-577`) and the chart's three probes all call `/ready`
+(`agent-service.yaml:448-451`). And R5 names no runtime: which runtime the platform serves is not
+decided here.
+
+**R6 — The pydantic-ai image.** *Ruled by the operator (2026-12-08): the image keeps being
+published.* CI continues to promote all three variants; no lane changes.
+
+**R7 — Inbound PII** (T9). *Accepted risk, or a fail-soft scan on web results?*
+**Accepted risk, with its review trigger replaced.** The review is due at the first activation
+of `AGENT_WEB_SEARCH_ENABLED` or `AGENT_MEMORY_ENABLED` — memory already stores the question
+verbatim (`agent/memory.py:155-158`) — not at "the first pack that stores third-party content".
+The risk is written on the switches that cause it: incoming results are not scanned, the
+outbound scan is English-only (`components/pii-service/app.py:333`), and `url` and `title` stay
+in the conversation. No inbound scan runs on the answer's hot path while the sidecar is
+English-only.
+
+**R8 — Tenant claim** (T12). *`azp`, a custom attribute, or the realm name — resolved at the
+gateway or at the BFF?*
+**Decided; the study's "undecided" is withdrawn.** `azp` is out: it names the calling
+application. The tenant is read at the agent's ingress, on the bearer the agent validates itself
+— never from the gateway or the body, which the caller controls. It is the realm that signed,
+the JWKS that validated the token; several issuer aliases of one realm are one partition
+(`components/shared/lib/keycloak-auth-service.js:553-591`). An attribute comes only by its own
+decision, for several tenants of one realm, minted for every user of the realm or for none.
+Where a source is declared, a token without tenant is refused, never bucketed. No tenant field
+is written before the first partition consumer.
+
+**R9 — Audit content** (T9; ADR agentic-017 D4). *Does the tool-call audit store the arguments,
+or their hash and size?*
+**Neither — the study's recommendation is replaced.** A bare hash is an enumeration oracle on a
+low-entropy argument. The digest is an HMAC under a dedicated key the run store does not hold,
+distinct from `AGENT_PAUSE_SECRET`, which whoever holds can forge an approval
+(`agent/continuation.py:205-213`). An approval-gated write keeps its arguments encrypted under
+an audit key, for its row's retention, with who approved and when. The audit's retention is 90
+days, with a named reader. The gate: one row per dispatched call, insert-only, proven red on the
+reader's side.
+
+**R10 — Egress contract** (T7; ADR agentic-005). *Does `egress` become required with a third
+class, `external`?*
+**Yes**, on four conditions:
+
+1. "Fail-closed" holds on availability, never on coverage: the scan the redaction path names is
+   English-only.
+2. An `external` entry names its destination and stays refused until its redaction path covers
+   every active locale of the deployment. The locale check lands with the first `external` pack.
+3. An MCP server outside the cluster is `external` — its URL is "validated no further" today
+   (`assembly.py:238-240`).
+4. The agent has no default `0.0.0.0/0` egress: a named peer or a render refusal.
+
+**R11 — Repository birth posture** (born in the room). *Is a repository born `acl.restricted`?*
+**Ruled against by the operator (2026-12-08): a repository is born open, as today.** The room
+had proposed the reverse — born restricted, opened by a gesture — because under `open` nothing
+proves that a repository born after launch exposes nothing sensitive. That would have reversed
+a shipped behaviour (`components/okf-server/validators/repository-validator.js:13-17`); the
+behaviour stands, and `acl.restricted` stays a decision taken per repository
+(`components/okf-server/controllers/access-controller.js:256-257`).
+
+## Decisions
+
+### The kernel and the extension contract
+
+**T1 — agent-service stays one microservice and becomes the general kernel.** It owns the
+governed run end to end — the surface the *Keeps* column below lists. There is no "platform
+service" beside it. The composition root is host, not kernel: `app`, `assembly`,
+`tool_catalog`, `lane`, `tracing`, `repo_layout` and `skills_catalog` are declared `host` by the
+architecture test (`tests/test_architecture.py:80`), and that is the only part a new capability
+may edit.
+
+**T2 — One door for every tool.** A static, deployment-owned catalog
+(`configs/agent/tool-catalog.json`), a `ToolRegistry`, and a `ToolDispatcher` as the single
+audited execution path (budget checks, started/finished events, the taint scan, the ledger, the
+approval interception). A `ToolSource` binds definitions and executors per capability.
+Composition is deployment-time and fail-closed: there is no runtime plugin loading. The catalog
+ships twice, in the file above and in the chart's assets copy
+(`charts/genieai-assets/files/agent-tool-catalog.json`), held byte-identical by a CI gate
+(`.gitlab-ci.yml:5593`). A pack ships its entries in that file. The one exception is the
+opt-in web-search sub-tier, whose entry the chart template adds when the sub-tier is on
+(`agent-service.yaml:142-146`).
+
+**T3 — The extension contract.** A new non-RAG capability ships as a pack: (a) a port for each
+new external system, (b) the pack's adapters, (c) a `ToolSource`, (d) catalog entries declaring
+egress and, optionally, a pipeline row in a host-declared registry and `SKILL.md` directories.
+The pack imports the kernel only through `kernel_contracts` — the types a tool source exchanges
+with the kernel (`ToolDefinition`, `ToolExecutor`, `ToolSource`, the refusal types), moved into
+one module. The single edit outside the pack is a `DeclaredSource` row in `app.py`. Two of the
+three host sets the loader receives are hardcoded today (`server_scoped_sources`,
+`approval_capable_sources`; the third is already derived from a row flag — `app.py:308-324`).
+All three become declarations each source carries. They are read from the source class, not
+only from the row: the MCP row is built after the loader's verdict (`app.py:333-339`), so its
+flags cannot reach the loader through the row. The rule is enforced by extending the existing
+`pytestarch` ratchet (`tests/test_architecture.py`): a kernel module imports no pack; a pack
+imports kernel ports only. The acceptance gate is a non-RAG pilot pack with zero kernel-module
+diffs.
+
+**T4 — The tool contract changes only where a reader exists.** `kind` keeps its three values
+(`retrieval`, `fact`, `scratch`, `agent/registry.py:88`), its one reader (the settled-fact
+classifier) and its single declaration site: a static tool's kind is its `ToolDefinition`'s, a
+discovered tool's is the catalog entry's (`tool_catalog.py:367-371`, chart
+`agent-service.yaml:157-165`). What changes: `text_fields` on a definition — on the catalog
+entry for a discovered tool — names where a result's scannable text lives. It replaces the
+name-keyed `retrieved_texts`, and both of its readers move together: the ledger's citation
+candidates and the taint scan. A tool that declares text and yields none is a recorded finding,
+never a silent pass. Traits replace `kind` only when a pack needs a combination the three
+values cannot express. *(This reverses the study's traits axis: three of its four traits had no
+reader.)*
+
+### The retrieval service and the legacy lane
+
+**T5 — Retrieval is a new in-house service.** `components/retrieval-service/` (FastAPI `:7010`),
+a hexagon of its own: host (routes and adapter assembly), core (a pure `RetrievalPolicy`),
+ports (`CorpusReader`, `IdentityResolver`, `EmbeddingSource`, `RerankingSource`), adapters
+(Arango corpus reader, okf-server batched identity client, TEI embedding and reranker). It owns
+the dense and BM25 legs, the fusion, the query embedding, the TEI rerank call, the selection
+policy, the `RETRIEVER_*` / `RERANKING_*` knob family and the vector-index decision. It carries
+**no `comps`, no `OpeaComponent`, no OPEA protocol**. The retrieval logic is PORTED out of
+`genie-ai-overlay/retriever/genieai_retriever_arangodb.py`; it cannot move as a file because it
+imports `comps` at module level (`:21-22`). Both existing copies are then deleted. The contract
+is a versioned `POST /v1/retrieve` and `POST /v1/read`. The agent keeps a thin HTTP client
+behind the unchanged `DocumentCapabilityPort`. Its identity adapter calls the batched endpoint
+ADR agentic-017 D12 asked for, delivered on `main` by #2412
+(`POST /api/okf/concepts/resolve-repos`).
+
+Authorization keeps ADR agentic-017's two credential classes (D9, D12). The agent derives the
+caller's scope once per run, applies the per-row fence, and passes the allowed repositories as a
+filter. retrieval-service holds a deployment service credential, never a caller token, and
+treats the filter as a ceiling: it may narrow, never widen. There is no per-retrieve
+re-derivation. It computes the query embedding, which settles the question D11 left to the
+slice. The parity manifest becomes retrieval-service's manifest once the agent stops reading
+that knob family.
+
+**T6 — No legacy revival (ruling R3).** The `legacy-query` family is retired as a whole: the
+compose profile (nine services, three of them parked at `replicas: 0`, behind two switches — the
+profile and `DEPLOY_LEGACY_QUERY=1`) and, in the chart, the whole `opea.legacyQuery` gate with
+its split-posture scan and standalone render. Its component list is a gate derivation
+(`values.yaml:1412-1424`): a node removed from it follows `opea.enabled` and renders in the
+default posture, so entries are never deleted one by one. The same step removes the okf-server
+and `NetworkPolicy` rows that name chatqna, the ansible row, the config-parity allowlist row and
+the config-validator pin of the chatqna default. Live consumers today: okf-server's RAGAS suite
+in serve mode (`OKF_RAGAS_SERVE_URL`, an okf-server env row), the BFF's legacy relay when the
+agent tier is off — the only answering leg of `release/el-salvador` — the rag-benchmarks harness
+with the CI legacy-posture renders (its config A runs the legacy fixed RAG on chatqna,
+`tests/rag-benchmarks/protocol/drivers.py:5-9`), and the rollback triggers of
+`docs/rollouts/v08-rollout.md:76-79`. The legacy retriever's migration onto the identity
+endpoint — the other half of #2412, on `main` — serves that lane until the retirement and is not
+carried into retrieval-service.
+
+### Egress and PII
+
+**T7 — Egress is a required, three-class declaration (ruling R10).** `egress` on a catalog
+entry takes `internal`, `open_web` or `external` (a third-party API) and has no default. A
+source declares the classes it implements; the loader refuses every entry whose class its source
+did not declare. For `external` the entry also names its redaction path and its destination,
+and the chart refuses the class outright until the first pack declares it — no source does
+today and none is built for one (T17). R10's three limits, stated once:
+
+- "Fail-closed" holds on availability, never on coverage: `pii-service` loads an English model
+  only and refuses another language (`components/pii-service/app.py:333`, `:342-343`), so a
+  redaction path that names it holds a deployment to one language.
+- An MCP server outside the cluster is `external`. Its URL is not validated
+  (`assembly.py:238-240`) and its source declares no redaction path: today a third-party MCP
+  server is an undeclared external exit labelled `internal`.
+- The agent's NetworkPolicy carries no default `0.0.0.0/0`: a peer inside the cluster is a pod
+  selector, a peer outside is a named CIDR (`agent-service.yaml:594-607` is the row to replace;
+  `templates/_lib/_opea.tpl:207-221` is the named-destination helper), and a row without a
+  named peer refuses the render.
+
+The catalog document version moves from 1 to 2 with this change.
+
+**T8 — `pii-service` is a transversal pillar.** It is owned by itself and enabled by the OR of
+its consumers — OKF ingestion and the agent's open-web egress today; a source that declares
+`external` egress joins them. `PII_SERVICE_ENABLED` is the deployment flag. The OR is derived in
+two places, the ansible render (`deploy/ansible/templates/env.j2:644`) and the chart gate
+(`templates/opea/pii-service.yaml:8`); both already carry the two live consumers, so no wiring
+changes until a source declares `external`. A raw compose deployment sets the flag itself: the
+compose line (`docker-compose.yaml:1417`) is a default chain whose fallback is `OKF_ENABLED`,
+not an OR, and it stays as it is.
+
+**T9 — Every PII sink is named, and each one has a rule.**
+
+| Sink | Today | Rule |
+|---|---|---|
+| Tool-call audit (ADR agentic-017 D4; ruling R9) | Not built as a stored record. D4 as filed stores the arguments in canonical dispatch form. | One row per dispatched call, insert-only. The arguments' digest is an HMAC under a dedicated key the run store does not hold. An approval-gated write keeps its arguments encrypted under an audit key, for its row's retention, with who approved and when. Retention is 90 days, with a named reader. No scan runs on this path. |
+| Pause state | The pending call's arguments ride the signed continuation — plain JSON with an HMAC (`agent/continuation.py:31-32`) — which the BFF relays and persists (`query-service.js:1365`). Signed, not encrypted. The display summary is the raw arguments cut at 200 characters (`agent/pause.py:35-39`). The pause TTL is a day (`agent-service.yaml:313`). | The agent store keeps them because it must execute them: the display summary redacted where feasible, the continuation encrypted at rest, a TTL of the pause lifetime plus a bounded grace, erasure with the run record. The audit row is the copy that outlives it (above). |
+| Run-event trace (ADR agentic-017 D2, D6; ruling R2) | Not emitted to the log sink. The stream frames carry the tool arguments (`agent/dispatcher.py:121-125`), the raw tool result (`:152`) and the question (`agent/events.py:168-177`). | The logged event is a closed model — `run_id`, `seq`, `kind`, `call_id`, tool name — and never `payload`. |
+| `queries.metadata.source_documents` (BFF) | On the agent lane, id, name, url, labels and score — no passage text (`capabilities/citations.py:317-374`). The passage `text` is the legacy lane's, behind chatqna's benchmark opt-in. | BFF-owned; its retention and erasure follow the conversation's. Not an agent sink. |
+| `analytics` (BFF) | The question, verbatim, with the `userId` (`components/gov-chat-backend/services/analytics-service.js:77-90`). | BFF-owned, named so the inventory of caller text is complete. |
+| Memory | The item's `text` is stored verbatim (`capabilities/adapters/memory.py:117`), the question included (`agent/memory.py:155-158`). No erasure operation exists. | Stored verbatim, with no scan. Its first activation is a review trigger (ruling R7). The erasure operations land with the memory's own database (ADR agentic-017 D14). |
+| Span attributes | Ids, names, counts and outcomes only (`agent/dispatcher.py:126-132`, `agent/loop.py:121-127`). No gate. | Stays so, as a kernel rule: never tool arguments, tool results, query text or answer text. |
+| Inbound tool results | No inbound scan. Third-party PII in a web result may reach the model and the answer. | Recorded as an accepted risk, written on the switches that cause it (ruling R7). |
+
+### Run store, capacity, identity and authority
+
+**T10 — The run store follows ADR agentic-017.** Dedicated Arango database and least-privilege
+user, provisioned by a migrate hook Job in the `templates/migrate/` tier; run record, usage
+ledger, pause state with atomic single-use, insert-only tool audit, lane leases. The agent fails
+fast on a missing store. The run-event log is **not** in the store (ruling R2): the agent emits
+no run event to the log sink today, so this is new emission with a gate, not a saving.
+
+**T11 — Capacity is a slot count, and the slots are sized from the model pool (ruling R1).**
+The lane is the global bound (ADR agentic-017 D7). `agent.laneSlots ≈ model capacity ÷ per-run
+model-call rate`, measured on the venue in the deployment's languages: the default is one slot
+(`values.yaml:1285`), which refused two of a three-request burst in acceptance, and a French
+turn holds its slot about three times as long as an English one. Replicas are fixed at 2 with a
+PodDisruptionBudget, each replica able to carry the whole bound alone, so a pod loss or a
+rolling update costs no capacity — and a rollout lets the current turn finish. That last clause
+is not true today: the lifespan drains memory persists only (`app.py:596-606`), the chart sets
+no stop grace, and a French turn holds its slot 47 s against Kubernetes's 30 s default. It is
+blocked on D7's slice (#2406): the chart still refuses any other value
+(`agent-service.yaml:73-74`) while the lane is a flock pool in the container. The PDB is new
+chart work — the existing generator covers only `.Values.services.*`
+(`templates/services/pdb-bundler.yaml:23`) — with a render gate reading the arithmetic. HPA is
+deferred behind four prerequisites, none of which exists: a `/metrics` endpoint (the agent
+exposes `/health`, `/ready` and `/v1/runs` only), a `serviceScrapeSelector` on VMSingle
+(`templates/observability/vmsingle.yaml:40-48`), a `VMServiceScrape` for the agent, and the
+scrape-ingress `NetworkPolicy` row.
+
+**T12 — Identity at ingress is the caller's own bearer (ruling R8).** JWKS validation of
+signature, issuer, expiry and audience; `iss#sub` is the identity. The body's authorization
+fields become `requested_*`, a ceiling the derived scope intersects (ADR agentic-017 D9). The
+scope is derived once per run by D9's bimodal rule: OKF mode through okf-server's resolver with
+the caller's bearer, fail-closed; legacy mode from the deployment-declared graph set. The tenant
+follows R8: it is read here, on the validated bearer, never from the gateway or the body; it is
+the realm that signed; an attribute only by its own decision, minted for all or none; no tenant
+field before the first partition consumer. The audience D1 requires is not minted for the agent
+today — the realm's only audience mapper is okf-server's
+(`configs/keycloak/genie-realm.yaml:253-258`) — so it is #2407's first deliverable.
+
+**T13 — okf-server stays the single authorization authority.** It becomes highly available
+before it joins the admission critical path (ingest worker split behind a lease, replicas ≥ 2,
+a PodDisruptionBudget, a measured authorization-QPS SLO). The scope is derived once per run,
+so it is not a per-tool-call dependency.
+
+**T18 — The scope default stays `open` (ruling R4).** `OKF_SCOPE_MODE` defaults to `open` — a
+recorded product decision (`components/okf-server/services/scope-authz-service.js:19`) — and
+stays there: self-registration is on by default (`values.yaml:518`), a self-registering user
+has no scope, and under `closed` reads no OKF repository
+(`site/content/en/docs/knowledge-base/access-control.md:49`, `:86`). A deployment that talks to
+citizens keeps `open` with `acl.restricted`. `closed` is an explicit, named choice for an
+internal deployment whose users are assigned; it is built when the first such deployment asks
+(T17), never through the wildcard `okf:*:*:read`. The gate that proves the default costs
+nothing: under `open`, a scopeless caller sees the public base — the chat E2E specs already run
+as a scopeless `testuser` (`tests/e2e/helpers/e2e-fixtures.js:10-21`).
+
+### Runtime, privilege, and what not to build
+
+**T14 — The runtime the deployment serves is a fact, not a decision of this record (ruling
+R5).** The deploy repository's overlay sets `AGENT_RUNTIME_ID=deep-agents` and the
+`-deep-agents` image suffix (`overlays/jrevillard-forge/dev/values.yaml:332`, `:338`), and the
+venue runs it; that evidence is outside this repository. Inside it: neither compose nor the
+chart carries an `AGENT_RUNTIME_ID` row, `agent.imageTagSuffix` defaults to the base image
+(`values.yaml:1297`), CI promotes three variants and keeps doing so (R6, ruled), and an unset
+value serves the base loop on any image (`agent/runtimes/__init__.py:165-167`). Serving a
+runtime therefore takes two knobs that agree: the base image asked for `deep-agents` refuses
+before the factory (`_require_dependency`, `:133-157`, called at `:176`), and the
+`-deep-agents` image without the row serves the base loop in silence. Which runtime the platform
+should serve is not settled here: the only written verdict on `deep-agents` is the spike's — "4
+réservations, not recommended in prod"
+(`_bmad-output/implementation-artifacts/agentic-completion-plan.md:103`) — and the loop's own
+docstring calls the base loop "a PROBE candidate, not a production commitment" (`agent/loop.py:6`).
+
+**T15 — Least privilege reaches every service, and no service creates schema at runtime.**
+Per-service Arango users (dataprep read-write on the corpus database, retrieval-service
+read-only, okf-server, the agent, the BFF and document-repository their own). Each family's DDL
+moves to its owner's migration tier, okf-server's `ensureCollections`
+(`components/okf-server/db/collections.js:141`) included. dataprep remains the vector index's
+creator. The agent's corpus grant is revoked at the corpus split, after its lazy
+`<GRAPH>_BM25_VIEW` creation (`capabilities/adapters/arango_retrieval.py:326`) is deleted — D13's ordering, carried.
+
+**T16 — The approximate-search flip is gated on a measurement.** The dense leg's recall delta
+against the exact scan is measured on the eval harness; dataprep creates the index;
+`USE_APPROX_SEARCH` and `NUM_CENTROIDS` are un-waived in the manifest only when the delta is
+accepted.
+
+**T17 — Nothing is built for a consumer that does not exist.** No artifact channel, no pack
+SDK, no tenant fields on ACL labels until the pilot pack needs them. Memory keeps its own
+database at the first deployment that enables it (ADR agentic-017 D14). The `noagent` pipeline
+has no serving caller and moves to `measurement/` — after what the kernel imports from it today
+moves first: the configuration helpers and the lane port (`Lane`, `LaneBusyError`) at
+`app.py:66-67`, `lane.py:40-41`, `assembly.py:35` and `agent/orchestrator.py:54-55`. `noagent`
+is a declared core package (`tests/test_architecture.py:87`), so the layout changes with the move,
+and the benchmark's config-B arm — the one that drives `noagent.pipeline`
+(`tests/rag-benchmarks/protocol/config_b_driver.py`) — keeps running from `measurement/`.
+
+## What agent-service keeps, loses, gains
+
+| Keeps (kernel) | Loses | Gains |
+|---|---|---|
+| orchestrator, runtime port and driver, pipelines framework, budget, cancellation, SEAM vocabulary, registry, dispatcher, verification framework | every corpus read (behind the retrieval client) | the run store and its migrate Job |
+| the `ToolSource` port, catalog consumption, `DeclaredSource` composition | the raw `okf_concepts_meta` join and the corpus credential (`ARANGO_USERNAME=root`) | the store-backed admission lane, 2 replicas and a PDB |
+| skills, delegation, run filesystem, memory port, preparation | the `RETRIEVER_*` / `RERANKING_*` family and its TEI clients | bearer-validated ingress with audience; the tenant read at ingress (R8) |
+| model port and its adapters, the MCP adapter, `env_config` | the flock pool and the single-replica contract | the retrieval-service client, the batched OKF identity client |
+| the measurement surfaces | the name-keyed text extraction, the corpus-shaped error type and default prompt | `kernel_contracts` (the stable pack seam), the pipeline registry, the egress contract |
+
+## Carried by the slices
+
+The room attached conditions that are acceptance criteria of the slice that builds them, not
+decision kernels. They are listed once, by slice, so none is lost.
+
+- **#2406 — the lane and the 2-replica posture.** Leases released on `SIGTERM`; a stop grace
+  covering one turn on the chart, compose and the Ansible path; the sizing protocol (a stated
+  demand, a hold time measured per language) and its measured row: a pod killed under load, no
+  refusal beyond the bound.
+- **The frontend.** A full lane shows a waiting message in the user's language, read from
+  `Retry-After`, not `chatbot.processingError`
+  (`components/gov-chat-frontend/src/store/modules/conversation.js:573-585`). The defect exists
+  today with one replica; the fix waits for neither R1 nor #2406.
+- **#2409 — run events and the audit.** `run_id` and `seq` as attributes in both copies of the
+  collector transform; the run record's last `seq`, so a lost trace does not read as an empty
+  one; the audit's reader; the audit's integrity against whoever holds the store credential — a
+  row MAC, a per-run rank and a MAC'd call count under the audit key.
+- **Step 12 — the retirement.** Render defaults that keep the chart installable without the
+  legacy family; what answers on `release/el-salvador`, through the path the citizen reads; a
+  written answer to each "roll back per §4" trigger; the verdict's measurement — the eight
+  security lines skipped on arm A
+  (`_bmad-output/implementation-artifacts/e01-rerun-2026-12-01/config-a.captured.json`) sent to
+  chatqna before the freeze, since nothing can measure them after the deletion; the
+  `ragas-suite-service.js:555` default repointed.
+- **The runtime slice (R5).** `tests/test_runtimes.py:64` flipped; the row in compose, the
+  chart and `scripts/acceptance/rotate_pass.sh:49`; the remedy sites — the `env` template,
+  `deploy/ansible/templates/env.j2`, `site/content/en/docs/operate/agent-runtime.md:17` — and
+  the CHANGELOG and UPGRADE entries.
+- **The web-search and memory switches (R7).** The risk's text test; the tested inventory of
+  caller-text writes (T9's table) with its planted violation; searxng naming its engines in the
+  shipped settings instead of inheriting the image's (`configs/agent/searxng-settings.yml:10`).
+- **#2407 — identity.** The audience mapper, one per client that reaches the agent, web and
+  mobile, in both realm copies; the partition gate, when a partition is first built: two realms,
+  same `sub`, disjoint partitions.
+- **The first `external` pack.** The locale check at the loader; the source-to-egress table and
+  its sync gate, through the loader and the render; the NetworkPolicy row derived from a named
+  CIDR, with the backend's twin row (`templates/services/backend.yaml:345-348`).
+- **The first `closed` deployment.** The chart key and its schema row; the render refusal on an
+  empty grant secret; the exact-role grant model, the grant preceding publication; the three
+  launch faces under `closed`, on a web and a mobile token.
+
+## Build order
+
+The filed issues keep their numbers (#2405–#2412); this record's step numbers are its own.
+ADR agentic-017's slices 1, 1b, 3, 4 and 12 are merged (#2401, #2402, #2403, #2404,
+#2378/#2380/#2389) and are not in this table. Each step lands alone except where a dependency
+is named.
+
+| Step | Content | Slice |
+|---|---|---|
+| 0 | This ADR, validated | — |
+| 1a | Refactor, no behaviour change: the noagent configuration helpers and the lane port into the kernel; the noagent pipeline to `measurement/` | new |
+| 1b | Contract change: `egress` required and three-class, `text_fields`, catalog version 2; the loader and chart refusals. No shipped entry omits `egress`, so the new refusal bites only a future entry. | new |
+| 1c | Runtime selection made explicit (R5): one chart value, the refusal at render and at startup | new |
+| 2 | Run-store provisioning — merged (017 slice 5) | #2405, done |
+| 3 | BM25 view creation in dataprep — merged (017 slice 4) | #2404, done |
+| 4 | Store-backed admission lane, then the 2-replica posture with its PodDisruptionBudget, which lifts the chart refusal (017 slice 6) | #2406 |
+| 5 | okf-server availability (017 slice 11's dependency). The batched identity endpoint is on this branch: #2412 merged on `main`, and the prd branch has absorbed it | #2412, done |
+| 6 | Identity at ingress and bimodal scope (017 slice 7) | #2407 |
+| 7 | Pause in the store (#2408); audit, single-writer usage and the run-event trace per R2 and R9 (#2409); `resumed_from` and the interim per-repo fence (#2410) — 017 slices 8, 9, 10 | #2408, #2409; #2410 done |
+| 8 | retrieval-service skeleton, then the corpus split (017 slice 11). Needs 5 and 6. Deletes the agent's corpus adapters, its lazy view creation and the interim fence. | #2411, **re-targeted** |
+| 9 | Least privilege for every service | new |
+| 10 | `kernel_contracts`, the pipeline registry, the non-RAG pilot pack. The kernel/pack ratchet lands here. | new |
+| 11 | ANN recall measurement, then the flip | new |
+| 12 | Testing Lab answers through the agent run API; `release/el-salvador` has its own answering leg; then the legacy retirement per R3. Needs 10. | new |
+
+## Ratchets
+
+Each gate is proven red on the exact broken variant it guards before it is trusted green. A
+refusal that lives only in the chart holds only where the chart deploys: a rule that must also
+hold on the compose and Ansible paths — the paths `release/el-salvador` deploys through — gets
+a second site at the agent's assembly (`assembly.py`), which every path that serves the agent
+passes.
+
+- **Architecture test.** The kernel/pack rule lands with the pilot pack: `tests/test_architecture.py`
+  has no pack layer today (`leaf_adapters` and `capability` are scalars), so its layout type
+  changes shape, with a planted violation.
+- **Catalog.** The loader refuses an entry whose egress class its source did not declare
+  (planted violation); the chart refuses `external` until a pack declares it.
+- **Text extraction.** A tool that declares scannable text and yields none is a recorded
+  finding (planted violation).
+- **Span attributes.** A kernel text rule over `agent/dispatcher.py`, `agent/loop.py` and
+  `tracing.py`, the shape of the architecture test's existing text rules, with a planted
+  violation.
+- **Run events.** A run event emitted with a `payload` fails the test that drives it; a run
+  event arriving at the sink without its `run_id` attribute fails the collector smoke
+  (`tests/otel-collector/run-pii-smoke.sh` is the shape of the consumer-side check).
+- **Audit.** A dispatched call without a row, a modified row, a row whose MAC does not verify:
+  each red on the reader's side.
+- **Switches.** The web-search and memory switches carry the risk text of R7 (planted
+  violation: the risk removed).
+- **Parity gates.** Gates (a), (b) and (c) are re-pointed at retrieval-service — its env
+  surface, its compose block, its rendered Deployment — and the manifest's consumer vocabulary
+  gains the service. A gate that reads nothing is removed, never kept vacuous.
+- **Render.** The agent and okf-server PodDisruptionBudgets carry
+  `minAvailable == replicas − 1`; "agent off, legacy retired" is refused; an agent served with
+  its runtime unset or dissonant is refused, without a log sink, or with an egress row that names
+  no peer.
+- **Startup.** `/ready` fails until the runtime is resolved (planted violation: the
+  `-deep-agents` image without the row).
+- **Scope default.** Under `open`, a scopeless caller sees the public base — the chat specs in
+  `testuser`.
+- **Retrieval.** retrieval-service carries its own architecture test; the agent's
+  `capabilities.adapters` loses its corpus modules (`assembly` and `app` stay listed as its
+  importers, `tests/test_architecture.py:217`).
+
+## Alternatives rejected
+
+| Alternative | Why rejected |
+|---|---|
+| Extending the OPEA retriever (`comps`, `OpeaComponent`, the OPEA protocol) | Contradicts the no-legacy-revival ruling. The study's intermediate design took this path; its final audit reversed it. |
+| A traits axis replacing `kind` now | Three of four traits had no reader (T4). |
+| Scanning audit arguments through `pii-service` | Puts a sidecar with no service credential and unmeasured QPS on the write path, for a record that needs integrity, not content (T9). |
+| A retrieval service as a model-facing tool | A service is a dependency behind a tool. |
+| MCP for the internal data plane | Serialisation and a hop for no benefit on the hot path. MCP stays the door for external systems that own a process or a domain. |
+| One microservice per capability | A service exists when it owns data or scales differently. |
+| Runtime plugin loading | Composition is deployment-time and fail-closed. |
+| An HPA on the agent today | Deferred behind T11's four prerequisites (R1). |
+| Stopping the pydantic-ai image's publication | Ruled against by the operator (2026-12-08, R6): the three variants keep being published. |
+| `closed` as a government profile's default | Overturned from the code by the room (R4): a self-registering citizen would read no repository. |
+| Hash and size for every audited call | Replaced (R9): a bare hash is an enumeration oracle on a low-entropy argument. |
+| `azp` as the tenant claim | It names the calling application, not the tenant (R8). |
+| A repository born `acl.restricted` (R11) | Ruled against by the operator (2026-12-08): a repository is born open, as today. |
+| An acknowledgement knob for the inbound-PII risk | The dated activation of the switch is the acknowledgement; a knob family guards only the `helm --set` path (R7). |
+| A dedicated log instance for the trace, or a chained row MAC anchored in it | Both withdrawn in the lean pass: with the audit's integrity carried by its own rows, the trace is a diagnostic whose retention is the sink's one value (R2). |
+
+## NOT settled
+
+- Which runtime the platform serves (T14), with its measured cost.
+- Tamper-evidence of a run against whoever holds the store credential: a whole run can be
+  erased, since the audit's rows and the run record share the store. Named, accepted until a
+  regulation asks otherwise.
+- The grant model of a `closed` deployment, decided with its first slice.
+- The ANN recall delta and its SLO owner.
+- The okf-server authorization-QPS ceiling under fleet scale.
+- The ArangoDB single-to-cluster cutover, and the contention threshold for a separate run-store
+  instance.
+- Whether the audit needs a regulation-grade export.
+- Whether `pii-service` needs consumer priority classes once OKF imports and web egress contend
+  for its worker pool.
+- A capability-neutral scope grammar: `okf:{tenant}:{repo}:{read|admin}` is OKF vocabulary.
+- Pause TTL and re-arm for multi-day workflow packs.
+- Packs in one image versus one image per pack.
+- A structured run input and file attachments for the agent lane.
+- Translation for small or offline deployments.
+- Caller authentication on the internal data plane — retrieval-service, `pii-service`, searxng
+  — which `NetworkPolicy` protects only today.
+
+## Consequences
+
+- A new capability costs a pack and one host row; the kernel stops learning domains.
+- One retrieval implementation, one knob surface, one credential holder.
+- agent-service shrinks by its corpus adapters and grows by its run store.
+- One more service to operate (retrieval-service) and one more migrate Job.
+- Three of the study's recommendations were overturned from the code (R4, R8, R9); the record
+  carries the room's position, not its author's.
+- Retiring the legacy family is a migration for `release/el-salvador`, not a reorder.
+- The scope default does not move; a government's case is answered by `acl.restricted`,
+  repository by repository.
+- R5 makes `AGENT_RUNTIME_ID` a required, documented setting — a breaking change for every
+  deployment that serves the agent.
+- ADR agentic-017's slice #2411 changes target; #2409's event-log half follows R2 and its audit
+  half follows R9.

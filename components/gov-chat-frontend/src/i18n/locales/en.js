@@ -2312,6 +2312,7 @@ export default {
           when: 'When',
           passRate: 'Pass rate',
           universe: 'Universe',
+          status: 'Status',
           headVersion: 'Head',
           tags: 'Tags',
           actions: 'Edit',
@@ -2358,7 +2359,39 @@ export default {
         positiveFailuresTitle: 'Why positives stopped passing',
         classification:
           'Lost positives: {steal} stolen by a rival, {veto} vetoed by own tags, {margin} margin-killed, {nowin} unclaimed.',
+        classes: {
+          rivalLexicalEcho: '{n} question(s) a neighbouring repository wins because its words look alike',
+          rivalLexicalEchoAction:
+            'Teach the winning rival to step aside — add distinguishing tags to its forbidden list.',
+          outOfFamilyAdvertising:
+            '{n} question(s) this repository claimed although they sit outside what it should answer',
+          outOfFamilyAdvertisingAction:
+            'Remove or reword the over-broad tags that make this repository claim what it should not.',
+          victimForbiddenSelfSabotage: '{n} of the repository’s own questions blocked by its own forbidden tags',
+          victimForbiddenSelfSabotageAction: 'Reword the colliding forbidden tag — the evidence above names it.',
+          aspirationalFrontmatter: '{n} question(s) about a subject no repository in the evaluated scope covers',
+          aspirationalFrontmatterAction:
+            'Fix the declared topics or split the corpus — these questions moved to the suite’s boundary set.',
+          carrierAccessLeak: '{n} question(s) answered although they belong outside the evaluated scope',
+          carrierAccessLeakAction:
+            'Fix access — grant or scope the evaluated set in the Access panel. No tag tuning applies here.',
+          marginNoise: '{n} question(s) lost by a hair — no systematic cause',
+          marginNoiseAction: 'If these cluster around one subject, consider splitting the repository’s scope.',
+          evidenceStolen: 'won by {name}',
+          evidenceMargin: 'margin {m}',
+          evidenceBelongsTo: 'belongs to {repo}',
+          evidenceVeto: 'blocked by the tag "{tag}"',
+          evidenceCosine: 'tag closeness {c}',
+          evidenceOutOfScope: 'outside the evaluated scope'
+        },
         pairAdviceTitle: 'Stolen positives — ranked by recoverable failures',
+        impactRecovers: 'recovers {n}',
+        impactSilences: 'silences {m}',
+        silenceConfirmTitle: 'Apply a tag that silences positives?',
+        silenceConfirmBody:
+          'This proposal suppresses measured positives on the target repository while recovering the stolen ones. Applying it is a deliberate trade-off the admin owns.',
+        silenceCancel: 'Cancel',
+        silenceApply: 'Apply anyway',
         pairRecovers: 'Fixing this pair recovers {n} of {m} lost positives',
         sharpeningTitle: 'Additive sharpening — claim tags and head terms for this repository',
         sharpeningRejected:
@@ -2371,6 +2404,10 @@ export default {
         removeTip: 'Remove "{tag}" — it vetoed {n} positive test(s)',
         tripwire: 'This cycle broke {n} positive tests — the added tags over-suppress. Revert?',
         tripwireRevert: 'View revert options',
+        generationShortfall:
+          'Generated {got} of {want} positives — the generator came up short. Regenerate if the coverage matters.',
+        generationShortfallStalled:
+          'Generated {got} of {want} positives — the generator stalled mid-generation. Regenerate if the coverage matters.',
         staleSnapshot: 'Tags changed since this suite was generated — regenerate for fresh forbidden rows.',
         ledger: {
           title: 'Applied-edit ledger',

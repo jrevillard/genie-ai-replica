@@ -30,6 +30,10 @@ jest.mock('../services/repository-service', () => ({
 jest.mock('../services/head-test-service', () => ({
   routingTest: jest.fn(),
   guardSuggestions: jest.fn(),
+  // #2337 WI-6 /simplify — the rival-positives loader's canonical home is
+  // the sibling; the pair leg delegates, so the mock carries it (default:
+  // no runs -> the veto degrades exactly as the loader's [] contract).
+  latestRunPositives: jest.fn(async () => []),
   // #2333 WI-2 — the removal guardrail, mocked like its sibling
   guardRemovals: jest.fn(),
   // #78665: runSuite prefetches the static per-row context through this
@@ -269,6 +273,197 @@ describe('generateSuite', () => {
   it('409s without stored frontmatter', async () => {
     frontmatterService.readFrontmatterFromRepoDoc.mockResolvedValue(null);
     await expect(svc.generateSuite('me', {}, {})).rejects.toMatchObject({ status: 409, code: 'NO_FRONTMATTER' });
+  });
+});
+
+// ---------- #2336 WI-5: the unanswerability gate (carrier-aware boundary) ----------
+describe('#2336 WI-5 — the unanswerability gate (carrier-aware boundary)', () => {
+  // The aspirational-claim fixture: the repository under test ADVERTISES a
+  // subject class ('commentary') its content does not carry, and the
+  // carrier holds NO repository of that class. Rows minted for that class
+  // are unanswerable by construction — they pollute the pass bar. The
+  // generation LLM labels each positive's subject_class and reports the
+  // classes the under-test's own content actually covers (carried_classes)
+  // — the claim/carry distinction the gate needs. The gate fires ONLY on a
+  // bound context (context-aware generation); migration is code, never
+  // discarded rows. Synthetic fixtures throughout (the family rule).
+  const BINDING = {
+    context: { id: 'ctx-1', name: 'Ctx', version: 1, hash: 'h' },
+    repos: [{ repo_id: 'me' }, { repo_id: 'sib-x' }],
+    out_set: []
+  };
+  function mockSiblings(rows) {
+    __mockDb.query.mockImplementation(async (aql) => {
+      if (aql.includes('r.head != null')) return { all: async () => rows };
+      return { all: async () => [] };
+    });
+  }
+  // the generation fixture every gate test rides: carried_classes +
+  // labeled positives, nothing else minted
+  function mockGeneration(positive, carried = ['primary-texts']) {
+    frontmatterService.vllmChatCompletions.mockResolvedValue(
+      llmResponse({ carried_classes: carried, positive, negative: [], keywords: [] })
+    );
+  }
+
+  it('moves aspirational-class positives to payload.boundary on a bare carrier', async () => {
+    // the carrier's only sibling carries 'kenya-services' — NOT commentary
+    mockSiblings([
+      { repo_id: 'sib-x', name: 'Kenya Services', text: 'Kenya gov services', topics: ['kenya-services'] }
+    ]);
+    mockGeneration(
+      [
+        { query: 'a primary text analysis query', subject_class: 'primary-texts', reason: 'carried' },
+        { query: 'a commentary query on the primary corpus', subject_class: 'commentary', reason: 'claimed' },
+        { query: 'second commentary angle', subject_class: 'commentary', reason: 'claimed' }
+      ],
+      ['primary-texts']
+    );
+    const suite = await svc.generateSuite('me', { n_positive: 3 }, { binding: BINDING });
+    expect(suite.payload.positive).toHaveLength(1);
+    expect(suite.payload.positive[0].query).toBe('a primary text analysis query');
+    expect(suite.payload.boundary).toHaveLength(2);
+    expect(suite.payload.boundary[0]).toMatchObject({
+      query: 'a commentary query on the primary corpus',
+      kind: 'negative',
+      cls: 'boundary',
+      subject_class: 'commentary',
+      source: 'llm',
+      intended_carrier: 'in'
+    });
+    // the boundary rows never join the SCORED negatives — the run does not
+    // score them (the pass bar stays honest; the boundary runtime owns them)
+    expect(suite.payload.negative.some((q) => q.cls === 'boundary')).toBe(false);
+  });
+
+  it('control: a carrier repo carrying X keeps X-candidates as positives', async () => {
+    mockSiblings([{ repo_id: 'sib-x', name: 'Commentary House', text: 'commentary corpus', topics: ['commentary'] }]);
+    mockGeneration(
+      [
+        { query: 'a primary text analysis query', subject_class: 'primary-texts', reason: 'carried' },
+        {
+          query: 'a commentary query on the primary corpus',
+          subject_class: 'commentary',
+          reason: 'sibling carries it'
+        }
+      ],
+      ['primary-texts']
+    );
+    const suite = await svc.generateSuite('me', { n_positive: 2 }, { binding: BINDING });
+    expect(suite.payload.positive).toHaveLength(2);
+    expect(suite.payload.boundary).toHaveLength(0);
+  });
+
+  it('unlabeled positives stay positives — the gate moves only rows it can classify', async () => {
+    mockSiblings([]);
+    mockGeneration(
+      [
+        { query: 'an unlabeled query', reason: 'no subject_class label' },
+        { query: 'another unlabeled query', reason: 'no label' }
+      ],
+      ['primary-texts']
+    );
+    const suite = await svc.generateSuite('me', { n_positive: 2 }, { binding: BINDING });
+    expect(suite.payload.positive).toHaveLength(2);
+    expect(suite.payload.boundary).toHaveLength(0);
+  });
+
+  it('without a binding the gate never fires (deployment suites unchanged)', async () => {
+    mockSiblings([]);
+    mockGeneration(
+      [{ query: 'an aspirational query', subject_class: 'commentary', reason: 'claimed' }],
+      ['primary-texts']
+    );
+    const suite = await svc.generateSuite('me', { n_positive: 1 }, {});
+    expect(suite.payload.positive).toHaveLength(1);
+    expect(suite.payload.boundary).toBeUndefined();
+    // and the prompt carried NO carrier map (the gate's vocabulary absent)
+    const prompt = frontmatterService.vllmChatCompletions.mock.calls[0][0][0].content;
+    expect(prompt).not.toContain('CARRIER TOPIC MAP');
+  });
+
+  it('the prompt presents the carrier topic map + the claim/carry vocabulary (binding)', async () => {
+    mockSiblings([
+      { repo_id: 'sib-x', name: 'Kenya Services', text: 'Kenya gov services', topics: ['kenya-services'] }
+    ]);
+    frontmatterService.vllmChatCompletions.mockResolvedValue(llmResponse({ positive: [], negative: [], keywords: [] }));
+    await svc.generateSuite('me', { n_positive: 1 }, { binding: BINDING });
+    const prompt = frontmatterService.vllmChatCompletions.mock.calls[0][0][0].content;
+    expect(prompt).toContain('CARRIER TOPIC MAP');
+    expect(prompt).toContain('kenya-services');
+    expect(prompt).toContain('subject_class');
+    expect(prompt).toContain('carried_classes');
+  });
+
+  it('the gate engages on a sibling-less bound carrier (carried_classes alone carries the map)', async () => {
+    mockSiblings([]);
+    mockGeneration(
+      [
+        { query: 'a primary text analysis query', subject_class: 'primary-texts', reason: 'carried' },
+        { query: 'an aspirational commentary query', subject_class: 'commentary', reason: 'claimed' }
+      ],
+      ['primary-texts']
+    );
+    const suite = await svc.generateSuite('me', { n_positive: 2 }, { binding: BINDING });
+    expect(suite.payload.positive).toHaveLength(1);
+    expect(suite.payload.boundary).toHaveLength(1);
+    expect(suite.payload.boundary[0].subject_class).toBe('commentary');
+  });
+
+  it('class-tag variants canonicalize — a carried class spelled with spaces stays', async () => {
+    mockSiblings([]);
+    mockGeneration(
+      [{ query: 'a primary text analysis query', subject_class: 'primary-texts', reason: 'carried' }],
+      ['primary texts']
+    );
+    const suite = await svc.generateSuite('me', { n_positive: 1 }, { binding: BINDING });
+    expect(suite.payload.positive).toHaveLength(1);
+    expect(suite.payload.boundary).toHaveLength(0);
+  });
+
+  it('a __proto__ subject_class is counted in the migration log (null-prototype map)', async () => {
+    mockSiblings([]);
+    mockGeneration(
+      [{ query: 'a weird labeled query', subject_class: '__proto__', reason: 'odd label' }],
+      ['primary-texts']
+    );
+    const suite = await svc.generateSuite('me', { n_positive: 1 }, { binding: BINDING });
+    expect(suite.payload.boundary).toHaveLength(1);
+    const { logger } = require('../../shared-lib/logger');
+    const call = logger.info.mock.calls.find((c) => c[0] === 'head-suite.generate.boundary');
+    expect(call).toBeTruthy();
+    const arg = call[1];
+    expect(arg.migrated).toBe(1);
+    expect(Object.getPrototypeOf(arg.classes)).toBeNull();
+    expect(arg.classes['__proto__']).toBe(1);
+  });
+
+  it('the gate classifies only the scored ask — overshoot rows never promised', async () => {
+    mockSiblings([]);
+    mockGeneration(
+      [
+        { query: 'carried one', subject_class: 'primary-texts', reason: 'carried' },
+        { query: 'carried two', subject_class: 'primary-texts', reason: 'carried' },
+        { query: 'overshoot aspirational', subject_class: 'commentary', reason: 'over the ask' }
+      ],
+      ['primary-texts']
+    );
+    const suite = await svc.generateSuite('me', { n_positive: 2 }, { binding: BINDING });
+    expect(suite.payload.positive).toHaveLength(2);
+    expect(suite.payload.boundary).toHaveLength(0);
+  });
+
+  it('the persisted subject_class caps the label length', async () => {
+    mockSiblings([]);
+    const longLabel = 'x'.repeat(120);
+    mockGeneration(
+      [{ query: 'a long-labeled query', subject_class: longLabel, reason: 'runaway label' }],
+      ['primary-texts']
+    );
+    const suite = await svc.generateSuite('me', { n_positive: 1 }, { binding: BINDING });
+    expect(suite.payload.boundary).toHaveLength(1);
+    expect(suite.payload.boundary[0].subject_class.length).toBeLessThanOrEqual(80);
+    expect(suite.payload.boundary[0].subject_class).not.toBe(longLabel);
   });
 });
 
@@ -843,6 +1038,118 @@ describe('listRuns', () => {
   });
 });
 
+// ---------- #2338 WI-7: explain carries the six-class failure grouping ----------
+
+describe('#2338 WI-7 — explainSuiteFailures carries the six-class grouping', () => {
+  // the mixed fixture: one row per per-row class + a passing row; the
+  // boundary population rides the suite doc in its own test
+  const { lostSteal, lostVeto, lostMargin, claimedNeg, claimedAbstention } = require('./fixtures/head-failure-rows');
+  // the SAME builders the unit suite rides (the /simplify round — the
+  // hand-rolled copies had already drifted thinner)
+  const SIX_ROWS = [
+    lostSteal({ query: 'q-steal' }),
+    lostVeto({ query: 'q-veto' }),
+    lostMargin({ query: 'q-margin' }),
+    claimedAbstention({ query: 'q-leak' }),
+    claimedNeg({ query: 'q-adv' }),
+    { query: 'q-pass', kind: 'negative', cls: 'confusable', head_claimed: false }
+  ];
+  function mockExplainRun(results, key = 'r1') {
+    __mockDb.query.mockImplementation(async (aql) => {
+      if (aql.includes('r.kind == "run"'))
+        return {
+          all: async () => [
+            {
+              _key: key,
+              repo_id: 'me',
+              kind: 'run',
+              suite_key: 's1',
+              created_at: '2026-12-05T00:00:00.000Z',
+              payload: { results, summary: { pass_rate: 0.5 } }
+            }
+          ]
+        };
+      return { all: async () => [] };
+    });
+    frontmatterService.vllmChatCompletions.mockResolvedValue(llmResponse({ tags: ['Tag One'], notes: 'n' }));
+    headTestService.guardSuggestions.mockResolvedValue({ accepted: ['tag-one'], rejected: [] });
+  }
+
+  it('the explain payload carries failure_classes + failure_rows; the four-way accounting stays', async () => {
+    mockExplainRun(SIX_ROWS);
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    expect(out.failure_classes.rival_lexical_echo.count).toBe(1);
+    expect(out.failure_classes.victim_forbidden_self_sabotage.count).toBe(1);
+    expect(out.failure_classes.margin_noise.count).toBe(1);
+    expect(out.failure_classes.carrier_access_leak.count).toBe(1);
+    expect(out.failure_classes.out_of_family_advertising.count).toBe(1);
+    // no suite doc seeded — class 4 is honestly absent
+    expect(out.failure_classes.aspirational_frontmatter.count).toBe(0);
+    expect(out.failure_rows).toHaveLength(5);
+    expect(out.failure_rows.every((r) => r.failure_class)).toBe(true);
+    // the four-way accounting is UNTOUCHED (incremental over the existing machinery)
+    expect(out.failure_classification).toEqual({ steal: 1, veto_kill: 1, margin_kill: 1, no_winner: 0 });
+  });
+
+  it("the suite's boundary population feeds class 4 (histogram by subject_class)", async () => {
+    mockExplainRun([{ query: 'q-margin', kind: 'positive', under_test_wins_head: false, head_claimed: false }]);
+    if (!__mockDb._stores.okf_head_test_runs) __mockDb._stores.okf_head_test_runs = {};
+    __mockDb._stores.okf_head_test_runs['s1'] = {
+      _key: 's1',
+      repo_id: 'me',
+      kind: 'suite',
+      suite_key: 's1',
+      payload: {
+        boundary: [
+          { query: 'b1', cls: 'boundary', subject_class: 'commentary' },
+          { query: 'b2', cls: 'boundary', subject_class: 'commentary' },
+          { query: 'b3', cls: 'boundary', subject_class: 'legal-aid' }
+        ]
+      }
+    };
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    expect(out.failure_classes.aspirational_frontmatter.count).toBe(3);
+    expect(out.failure_classes.aspirational_frontmatter.by_subject_class).toEqual({ commentary: 2, 'legal-aid': 1 });
+    expect(out.failure_rows).toHaveLength(1); // boundary rows never enter the per-row partition
+  });
+
+  it('a vanished suite degrades to class 4 = 0 — the explain never breaks on it', async () => {
+    mockExplainRun([]);
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    expect(out.failure_classes.aspirational_frontmatter.count).toBe(0);
+    const { logger } = require('../../shared-lib/logger');
+    expect(logger.warn.mock.calls.some((c) => c[0] === 'head-suite.explain.boundary_load_failed')).toBe(true);
+  });
+
+  it('a WI-5-era suite (payload.out_set, the pre-rename key) still feeds class 4', async () => {
+    mockExplainRun([{ query: 'q-margin', kind: 'positive', under_test_wins_head: false, head_claimed: false }]);
+    if (!__mockDb._stores.okf_head_test_runs) __mockDb._stores.okf_head_test_runs = {};
+    __mockDb._stores.okf_head_test_runs['s1'] = {
+      _key: 's1',
+      repo_id: 'me',
+      kind: 'suite',
+      suite_key: 's1',
+      payload: {
+        out_set: [
+          { query: 'o1', cls: 'out_set', subject_class: 'commentary' },
+          { query: 'o2', cls: 'out_set', subject_class: 'commentary' }
+        ]
+      }
+    };
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    expect(out.failure_classes.aspirational_frontmatter.count).toBe(2);
+    expect(out.failure_classes.aspirational_frontmatter.by_subject_class).toEqual({ commentary: 2 });
+  });
+
+  it('the persisted explain doc carries the grouping', async () => {
+    mockExplainRun(SIX_ROWS);
+    await svc.explainSuiteFailures('me', 's1', {});
+    const explain = Object.values(__mockDb._stores.okf_head_test_runs).find((d) => d.kind === 'explain');
+    expect(explain.payload.failure_classes.rival_lexical_echo.count).toBe(1);
+    expect(explain.payload.failure_rows).toHaveLength(5);
+  });
+});
+
 // ---------- Story 1-8c: explainSuiteFailures (batch advice, ONE LLM call) ----------
 
 describe('explainSuiteFailures (Story 1-8c — batch advice for the latest run)', () => {
@@ -923,11 +1230,13 @@ describe('explainSuiteFailures (Story 1-8c — batch advice for the latest run)'
     expect(out.rejected).toEqual(GUARD.rejected);
     expect(out.source).toBe('llm');
     expect(out.note).toBe('covers the failing subjects');
-    // the guardrail sees the FULL normalized proposal set AND this run's
-    // positive queries (the veto-impact simulation input)
+    // the guardrail sees the FULL normalized proposal set, this run's
+    // positive queries (the veto-impact simulation input), AND the failing
+    // queries as the measured recovery (#2337 WI-6)
     expect(headTestService.guardSuggestions).toHaveBeenCalledTimes(1);
     expect(headTestService.guardSuggestions).toHaveBeenCalledWith('me', expect.any(Array), {
-      positiveQueries: ['breast cancer screening age']
+      positiveQueries: ['breast cancer screening age'],
+      recoverQueries: ['hiv prevalence surveillance data', 'exercise guidelines for seniors']
     });
     expect(headTestService.guardSuggestions.mock.calls[0][1]).toEqual([
       'communicable-disease',
@@ -2287,14 +2596,48 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
     expect(finalReplace[1].payload.summary).toBeTruthy();
     // created_at is the MINT time (== the placeholder's), not completion time
     expect(finalReplace[1].created_at).toBe(placeholderCall.created_at);
-    // stored doc is terminal-complete: no status field (legacy completed shape)
+    // #2345 — the stored doc is terminal-complete WITH an explicit status:
+    // the poll contract is literal (a poller waiting for the literal 'done'
+    // must terminate on success too, not only on the envelope-vs-doc shape)
     const stored = __mockDb._stores.okf_head_test_runs[run_key];
-    expect(stored.status).toBeUndefined();
+    expect(stored.status).toBe('done');
     // the mint is visible in the logs (1-8g-w run-start observability)
     expect(logger.info).toHaveBeenCalledWith(
       'head-suite.run_started',
       expect.objectContaining({ run_key, positives: 2, negatives: 1 })
     );
+  });
+
+  it('#2345 — a legacy completed run (absent status) READS as done through the poll (the reader tolerance)', async () => {
+    const suite = await seedSuite({ positive: 1 });
+    const handle = runHandle();
+    await handle.save({
+      _key: 'rLegacy',
+      repo_id: 'me',
+      kind: 'run',
+      suite_key: suite._key,
+      created_at: '2026-12-01T10:00:00.000Z',
+      created_by: 'u1',
+      payload: { summary: { pass_rate: 1 }, results: [] }
+      // NO status field — the pre-#2345 completed shape minted by the old runDoc
+    });
+    const doc = await svc.getRunSuite('me', suite._key, 'rLegacy', {});
+    expect(doc.status).toBe('done'); // the implicit contract made literal
+  });
+
+  it('#2345 — the runs list derives done for legacy absent-status runs (the AQL contract)', async () => {
+    const suite = await seedSuite({ positive: 1 });
+    headTestService.routingTest.mockResolvedValue(fakeResult(true, 0.5, 0));
+    const { done } = await svc.beginRunSuite('me', suite._key, {});
+    await done;
+    await svc.listRuns('me', { kind: 'run' });
+    // the derivation lives in the AQL (the mock has no engine — the
+    // expression itself is the contract, the same source-pin the listRuns
+    // describe already uses for its filter clauses; the live smoke proves
+    // the real database honours it): a run doc with no stamped status but
+    // a landed summary reads done, everything else keeps its own status
+    const aql = __mockDb.query.mock.calls.find((c) => String(c[0]).includes('MERGE(KEEP'))[0];
+    expect(aql).toContain('d.kind == "run" && HAS(d.payload, "summary")');
   });
 
   it('RUN_IN_FLIGHT 409 carries details.run_key — the client can adopt the in-flight run', async () => {
@@ -2448,22 +2791,162 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
     expect(stored.error.message).toContain('interrupted');
   });
 
+  // #2373 — the liveness lease: the boot sweep and the lazy reap consult a
+  // doc-borne lease (liveness: {instance, at}) instead of the per-process
+  // maps alone, so a second replica cannot reap the first replica live
+  // generation. Lease states under test: ABSENT (legacy), FRESH FOREIGN
+  // (skip — another replica holds it), STALE FOREIGN (reap — holder dead).
+  const LEASE_AT_NOW = () => new Date().toISOString();
+  const LEASE_AT_STALE = () => new Date(Date.now() - 10 * 60 * 1000).toISOString();
+
+  async function seed2373Doc(key, liveness) {
+    const handle = runHandle();
+    const doc = {
+      _key: key,
+      repo_id: 'me',
+      kind: 'explain',
+      status: 'running',
+      suite_key: 's1',
+      created_at: liveness ? LEASE_AT_STALE() : '2026-10-11T00:00:00.000Z',
+      payload: {}
+    };
+    if (liveness) doc.liveness = liveness;
+    await handle.save(doc);
+    return doc;
+  }
+
+  function sweep2373Query(keys) {
+    // the run-kind query resolves empty; the explain-kind query (added by
+    // #2373) returns the seeded candidates
+    const prev = __mockDb.query.getMockImplementation();
+    __mockDb.query.mockImplementation(async (aql) => {
+      if (aql.includes("d.kind == 'run'")) return { all: async () => [] };
+      if (aql.includes("d.kind == 'explain'")) return { all: async () => keys.map((k) => ({ _key: k })) };
+      return prev ? prev(aql) : { all: async () => [] };
+    });
+  }
+
+  it('#2373 — the boot sweep SKIPS a running RUN whose lease is FRESH and FOREIGN (the same cross-replica fix, run kind)', async () => {
+    const handle = runHandle();
+    await handle.save({
+      _key: 'rForeignLive',
+      repo_id: 'me',
+      kind: 'run',
+      status: 'running',
+      suite_key: 's1',
+      created_at: new Date().toISOString(),
+      liveness: { instance: 'other-replica-host', at: new Date().toISOString() },
+      payload: {}
+    });
+    // the run-kind query fires first in the sweep; the mock returns the
+    // candidate row and the JS loop + lease test decide
+    const prev = __mockDb.query.getMockImplementation();
+    __mockDb.query.mockImplementation(async (aql) => {
+      if (aql.includes("d.kind == 'run'")) return { all: async () => [{ _key: 'rForeignLive' }] };
+      if (aql.includes("d.kind == 'explain'")) return { all: async () => [] };
+      return prev ? prev(aql) : { all: async () => [] };
+    });
+    try {
+      await svc.sweepInterruptedRuns();
+      const stored = __mockDb._stores.okf_head_test_runs.rForeignLive;
+      expect(stored.status).toBe('running');
+    } finally {
+      __mockDb.query.mockImplementation(prev || (() => Promise.resolve({ all: async () => [] })));
+    }
+  });
+
+  it('#2373 — the boot sweep repairs an orphaned running EXPLAIN (no lease: the holder is gone)', async () => {
+    await seed2373Doc('xOrphan', null);
+    sweep2373Query(['xOrphan']);
+    await svc.sweepInterruptedRuns();
+    const stored = __mockDb._stores.okf_head_test_runs.xOrphan;
+    expect(stored.status).toBe('failed');
+    expect(stored.error.code).toBe('RUN_INTERRUPTED');
+  });
+
+  it('#2373 — the boot sweep SKIPS a running explain whose lease is FRESH and FOREIGN (another replica holds it)', async () => {
+    await seed2373Doc('xForeignLive', { instance: 'other-replica-host', at: LEASE_AT_NOW() });
+    sweep2373Query(['xForeignLive']);
+    await svc.sweepInterruptedRuns();
+    const stored = __mockDb._stores.okf_head_test_runs.xForeignLive;
+    expect(stored.status).toBe('running');
+  });
+
+  it('#2373 — the boot sweep reaps a running explain whose foreign lease is STALE (holder died)', async () => {
+    await seed2373Doc('xStaleBoot', { instance: 'dead-replica-host', at: LEASE_AT_STALE() });
+    sweep2373Query(['xStaleBoot']);
+    await svc.sweepInterruptedRuns();
+    const stored = __mockDb._stores.okf_head_test_runs.xStaleBoot;
+    expect(stored.status).toBe('failed');
+    expect(stored.error.code).toBe('RUN_INTERRUPTED');
+  });
+
+  it('#2373 — the run-poll lazy reap SKIPS a fresh-foreign-lease explain (the cross-replica fix on the read path)', async () => {
+    const suite = await seedSuite({ positive: 1 });
+    await seed2373Doc('xFreshForeign', { instance: 'other-replica-host', at: LEASE_AT_NOW() });
+    __mockDb._stores.okf_head_test_runs.xFreshForeign.suite_key = suite._key;
+    const out = await svc.getRunSuite('me', suite._key, 'xFreshForeign');
+    expect(out.status).toBe('running');
+    const stored = __mockDb._stores.okf_head_test_runs.xFreshForeign;
+    expect(stored.status).toBe('running');
+  });
+
+  it('#2373 — the run-poll lazy reap still reaps a STALE-lease explain (baseline: absent-lease docs reap too)', async () => {
+    const suite = await seedSuite({ positive: 1 });
+    await seed2373Doc('xStalePoll', { instance: 'dead-replica-host', at: LEASE_AT_STALE() });
+    __mockDb._stores.okf_head_test_runs.xStalePoll.suite_key = suite._key;
+    const out = await svc.getRunSuite('me', suite._key, 'xStalePoll');
+    expect(out.status).toBe('failed');
+  });
+
+  it('#2373 — the run path takes the lease at begin and releases it at completion', async () => {
+    const suite = await seedSuite({ positive: 1 });
+    headTestService.routingTest.mockResolvedValue(fakeResult(true, 0.5, 0));
+    const { run_key, done } = await svc.beginRunSuite('me', suite._key, {});
+    const inFlight = __mockDb._stores.okf_head_test_runs[run_key];
+    expect(inFlight.liveness).toBeDefined();
+    expect(inFlight.liveness.instance).toContain(require('os').hostname());
+    await done;
+    const landed = __mockDb._stores.okf_head_test_runs[run_key];
+    expect(landed.liveness).toBeFalsy();
+  });
+
   it('the boot sweep marks every running doc failed (sweepInterruptedRuns)', async () => {
-    await seedSuite({ positive: 1 });
-    __mockDb.query.mockResolvedValueOnce({ all: async () => [{ _key: 'rGhost1' }, { _key: 'rGhost2' }] });
-    const n = await svc.sweepInterruptedRuns();
-    expect(n).toBe(2);
-    const sweepCall = __mockDb.query.mock.calls.find((c) => c[0] && c[0].includes('RUN_INTERRUPTED'));
-    expect(sweepCall).toBeTruthy();
-    const [aql] = sweepCall;
-    expect(aql).toContain("d.kind == 'run'");
-    expect(aql).toContain("d.status == 'running'");
-    expect(aql).toContain('UPDATE d WITH');
-    expect(aql).toContain('RUN_INTERRUPTED');
-    expect(logger.warn).toHaveBeenCalledWith(
-      'head-suite.run.sweep_interrupted',
-      expect.objectContaining({ reaped: 2, run_keys: ['rGhost1', 'rGhost2'] })
-    );
+    const suite = await seedSuite({ positive: 1 });
+    const handle = runHandle();
+    for (const k of ['rGhost1', 'rGhost2']) {
+      await handle.save({
+        _key: k,
+        repo_id: 'me',
+        kind: 'run',
+        status: 'running',
+        suite_key: suite._key,
+        created_at: '2026-10-11T00:00:00.000Z',
+        payload: {}
+      });
+    }
+    const prev = __mockDb.query.getMockImplementation();
+    __mockDb.query.mockImplementation(async (aql) => {
+      if (aql.includes("d.kind == 'run'")) return { all: async () => [{ _key: 'rGhost1' }, { _key: 'rGhost2' }] };
+      if (aql.includes("d.kind == 'explain'")) return { all: async () => [] };
+      return prev ? prev(aql) : { all: async () => [] };
+    });
+    try {
+      // the sweep loop replaces through the mock store — the reaped verdict
+      // is store-verified, not just counted
+      const n = await svc.sweepInterruptedRuns();
+      expect(n).toBe(2);
+      expect(__mockDb._stores.okf_head_test_runs.rGhost1.status).toBe('failed');
+      expect(__mockDb._stores.okf_head_test_runs.rGhost2.status).toBe('failed');
+      expect(__mockDb._stores.okf_head_test_runs.rGhost1.error.code).toBe('RUN_INTERRUPTED');
+      expect(__mockDb._stores.okf_head_test_runs.rGhost1.liveness).toBeNull();
+      expect(logger.warn).toHaveBeenCalledWith(
+        'head-suite.run.sweep_interrupted',
+        expect.objectContaining({ reaped: 2, run_keys: ['rGhost1', 'rGhost2'] })
+      );
+    } finally {
+      __mockDb.query.mockImplementation(prev || (() => Promise.resolve({ all: async () => [] })));
+    }
   });
 
   it('deleteSuite refuses while a run is executing, and succeeds once it lands', async () => {
@@ -2847,6 +3330,10 @@ describe('#2303 — steal attribution, rival advice, sharpening, matrix ranking'
       .mockResolvedValueOnce(
         llmResponse({ claim_tags: ['claims-processing'], head_terms: ['settlement workflow'], notes: '' })
       );
+    // #2337 WI-6 /simplify: the positives loader lives on the mocked
+    // sibling now — this test's rival run doc above carries rp1/rp2, so
+    // the mock resolves the SAME positives the db read used to produce.
+    headTestService.latestRunPositives.mockResolvedValueOnce(['rp1', 'rp2']);
     headTestService.guardSuggestions.mockImplementation((repoId) =>
       repoId === 'rival'
         ? {
@@ -2863,9 +3350,12 @@ describe('#2303 — steal attribution, rival advice, sharpening, matrix ranking'
     expect(rivalMessages[0].content).toContain('Rival');
     expect(rivalMessages[0].content).toContain('s1');
     expect(rivalMessages[0].content).toContain('s3');
-    // the rival's guardrail sim ran against the RIVAL's own positive tests
+    // #2337 WI-6: the rival's guardrail now MEASURES the rival's own
+    // positives (silences) beside the recovery (the stolen queries) — the
+    // hard positiveQueries veto is the SELF-side guard only
     expect(headTestService.guardSuggestions).toHaveBeenCalledWith('rival', ['vat-forms', 'claims-processing'], {
-      positiveQueries: ['rp1', 'rp2']
+      recoverQueries: ['s1', 's2', 's3'],
+      silenceQueries: ['rp1', 'rp2']
     });
     expect(out.pair_advice[0]).toMatchObject({
       by_repo: 'rival',
@@ -2946,6 +3436,7 @@ describe('#2303 — steal attribution, rival advice, sharpening, matrix ranking'
       .mockResolvedValue(llmResponse({ removals: [], notes: '' }))
       .mockResolvedValue(llmResponse({ scope: '', notes: '' }))
       .mockResolvedValue(llmResponse({ claim_tags: ['near-rival-term', 'distinct-term'], head_terms: [], notes: '' }));
+    headTestService.latestRunPositives.mockResolvedValueOnce(['rp1', 'rp2']);
     headTestService.guardSuggestions.mockResolvedValue({
       accepted: ['near-rival-term', 'distinct-term'],
       rejected: []
@@ -3554,7 +4045,7 @@ describe('forbiddenCollisionCards (#2334 fix round — the repo pre-flight)', ()
     __mockDb.query.mockImplementation(async () => ({ all: async () => [] }));
     const authz = { scopes: ['okf:t:r:read'], isSuperAdmin: false };
     await svc.forbiddenCollisionCards('me', { authz });
-    expect(repositoryService.getById).toHaveBeenCalledWith('me', { authz });
+    expect(repositoryService.getById).toHaveBeenCalledWith('me', { authz, lean: true });
   });
 });
 
@@ -3738,7 +4229,7 @@ describe('stealMatrix (#2332 WI-1 — who stole what, carrier-wide)', () => {
     );
     const authz = { scopes: ['okf:t:me:read'], isSuperAdmin: false };
     await expect(svc.stealMatrix('ghost', { authz })).rejects.toMatchObject({ code: 'REPO_NOT_FOUND' });
-    expect(repositoryService.getById).toHaveBeenCalledWith('ghost', { authz });
+    expect(repositoryService.getById).toHaveBeenCalledWith('ghost', { authz, lean: true });
   });
 });
 
@@ -3753,7 +4244,7 @@ describe('#2332 baseline round — pre-flights + read-time rival redaction', () 
     await expect(svc.getExplainFailures('me', 's1', 'x1', {})).rejects.toMatchObject({ code: 'REPO_NOT_FOUND' });
     await expect(svc.listRuns('me', {}, {})).rejects.toMatchObject({ code: 'REPO_NOT_FOUND' });
     await expect(svc.getRecommendJob('me', 'jk', {})).rejects.toMatchObject({ code: 'REPO_NOT_FOUND' });
-    expect(repositoryService.getById).toHaveBeenCalledWith('me', { authz: undefined });
+    expect(repositoryService.getById).toHaveBeenCalledWith('me', { authz: undefined, lean: true });
   });
 
   const PAIRS = [
@@ -3924,7 +4415,7 @@ describe('#2332 fix round — run-poll redaction, drift producer, begin pre-flig
     );
     await expect(svc.beginRunSuite('me', 's1', {})).rejects.toMatchObject({ code: 'REPO_NOT_FOUND' });
     await expect(svc.beginExplainFailures('me', 's1', {})).rejects.toMatchObject({ code: 'REPO_NOT_FOUND' });
-    expect(repositoryService.getById).toHaveBeenCalledWith('me', { authz: undefined });
+    expect(repositoryService.getById).toHaveBeenCalledWith('me', { authz: undefined, lean: true });
   });
 
   it('the redaction logs its redactions (verbose logging law) — a locked rival leaves a warn line naming it', async () => {
@@ -3938,6 +4429,186 @@ describe('#2332 fix round — run-poll redaction, drift producer, begin pre-flig
     const warnCalls = logger.warn.mock.calls.filter(([evt]) => evt === 'head-suite.explain.redaction_failed');
     expect(warnCalls.length).toBeGreaterThanOrEqual(1);
     expect(warnCalls[0][1]).toMatchObject({ by_repo: 'rival-locked' });
+  });
+});
+
+// ---------- #2343 — the ADVISOR_* knobs parse hardened (never NaN) ----------
+
+describe('#2343 — the ADVISOR_* knobs parse via intEnv (the source contract)', () => {
+  // Math.max(1, parseInt('garbage')) = NaN: the damping and add caps were
+  // NaN fail-open (unbounded adds, bypassed damping); the rival-pair cap
+  // failed OFF (slice(0, NaN) = [] — zero rival legs). The knobs are module-load consts in
+  // a service whose behavioral harness needs the full db+LLM world — the
+  // parse expression itself is the contract here (the shared parser's own
+  // behavior is pinned at route-knobs level; the guard thresholds prove the
+  // wiring end-to-end in head-test-service).
+  const src = require('fs').readFileSync(require('path').join(__dirname, '../services/head-suite-service.js'), 'utf8');
+  test('each ADVISOR knob reads intEnv with the verbatim default inside the Math.max clamp', () => {
+    expect(src).toContain(
+      'const ADVISOR_MIN_NEGATIVE_GAIN = Math.max(1, intEnv(process.env.OKF_ADVISOR_MIN_NEGATIVE_GAIN, 2))'
+    );
+    expect(src).toContain(
+      'const ADVISOR_MAX_RIVAL_PAIRS = Math.max(1, intEnv(process.env.OKF_ADVISOR_MAX_RIVAL_PAIRS, 2))'
+    );
+    expect(src).toContain('const ADVISOR_MAX_ADDS = Math.max(1, intEnv(process.env.OKF_ADVISOR_MAX_ADDS, 3))');
+  });
+});
+
+// ---------- #2344 — the sharpening block is rival-authored: it rides the redaction ----------
+
+describe('#2344 — the sharpening block rides the caller-facing redaction', () => {
+  const SHARPENING = {
+    claim_tags: ['settlement-workflow'],
+    head_terms: ['claims-portal'],
+    rejected: [
+      {
+        term: 'near-rival-term',
+        channel: 'claim_tag',
+        reason: 'would poach the rival’s positives (similarity 0.61 >= 0.55)'
+      }
+    ],
+    note: 'rival-derived rationale'
+  };
+  const PAIRS = [
+    {
+      by_repo: 'rival-locked',
+      by_name: 'Locked Rival',
+      count: 2,
+      recoverable: 2,
+      in_carrier: true,
+      queries: ['Victim q']
+    }
+  ];
+  function lockRival() {
+    repositoryService.getById.mockImplementation(async (id) => {
+      if (id === 'rival-locked') throw LOCK_ERR();
+      return { _key: id };
+    });
+  }
+  function seedSharp(key) {
+    if (!__mockDb._stores.okf_head_test_runs) __mockDb._stores.okf_head_test_runs = {};
+    __mockDb._stores.okf_head_test_runs[key] = {
+      _key: key,
+      repo_id: 'me',
+      kind: 'explain',
+      suite_key: 's1',
+      status: 'done',
+      created_at: '2026-12-06T10:00:00.000Z',
+      updated_at: '2026-12-06T10:05:00.000Z',
+      payload: { pair_advice: JSON.parse(JSON.stringify(PAIRS)), sharpening: JSON.parse(JSON.stringify(SHARPENING)) }
+    };
+  }
+
+  it('IMPORTANT — the sharpening block is rival-authored: a locked dominant rival withholds it (arrays emptied, counts kept)', async () => {
+    lockRival();
+    seedSharp('x11');
+    const authz = { scopes: ['okf:t:me:read'], isSuperAdmin: false };
+    const out = await svc.getRunSuite('me', 's1', 'x11', { authz });
+    const s = out.payload.sharpening;
+    expect(s.withheld).toBe(true);
+    expect(s.claim_tags).toEqual([]);
+    expect(s.head_terms).toEqual([]);
+    expect(s.rejected).toEqual([]);
+    expect(s.counts).toEqual({ claim_tags: 1, head_terms: 1, rejected: 1 });
+    expect(s.note).toContain('outside your access');
+    // no rival-authored text survives anywhere in the served payload
+    const raw = JSON.stringify(out.payload);
+    expect(raw).not.toContain('settlement-workflow');
+    expect(raw).not.toContain('poach');
+    expect(raw).not.toContain('rival-derived');
+  });
+
+  it('a traversable dominant rival keeps the sharpening intact', async () => {
+    repositoryService.getById.mockResolvedValue({ _key: 'rival-locked' });
+    seedSharp('x12');
+    const authz = { scopes: ['okf:t:me:read', 'okf:r:rival-locked:read'], isSuperAdmin: false };
+    const out = await svc.getRunSuite('me', 's1', 'x12', { authz });
+    expect(out.payload.sharpening).toMatchObject({
+      claim_tags: ['settlement-workflow'],
+      head_terms: ['claims-portal']
+    });
+    expect(out.payload.sharpening.note).toBe('rival-derived rationale');
+    expect(out.payload.sharpening.withheld).toBeUndefined();
+  });
+
+  it('the fence uses the CALLER’s authz (null authz keeps the full view — the superadmin posture)', async () => {
+    repositoryService.getById.mockResolvedValue({ _key: 'rival-locked' });
+    seedSharp('x13');
+    const out = await svc.getRunSuite('me', 's1', 'x13', {});
+    expect(repositoryService.getById).toHaveBeenCalledWith('rival-locked', { authz: undefined, lean: true });
+    expect(out.payload.sharpening.claim_tags).toEqual(['settlement-workflow']);
+  });
+
+  it('sharpening WITHOUT an identifiable dominant pair is withheld fail-closed', async () => {
+    lockRival();
+    if (!__mockDb._stores.okf_head_test_runs) __mockDb._stores.okf_head_test_runs = {};
+    __mockDb._stores.okf_head_test_runs['x14'] = {
+      _key: 'x14',
+      repo_id: 'me',
+      kind: 'explain',
+      suite_key: 's1',
+      status: 'done',
+      created_at: '2026-12-06T10:00:00.000Z',
+      updated_at: '2026-12-06T10:05:00.000Z',
+      payload: { sharpening: JSON.parse(JSON.stringify(SHARPENING)) }
+    };
+    const out = await svc.getRunSuite('me', 's1', 'x14', { authz: { scopes: [], isSuperAdmin: false } });
+    expect(out.payload.sharpening.withheld).toBe(true);
+    expect(out.payload.sharpening.claim_tags).toEqual([]);
+  });
+
+  it('the getExplainFailures read path withholds too (one redaction seam, both readers)', async () => {
+    lockRival();
+    seedSharp('x15');
+    const out = await svc.getExplainFailures('me', 's1', 'x15', { authz: { scopes: [], isSuperAdmin: false } });
+    expect(out.payload.sharpening.withheld).toBe(true);
+  });
+
+  it('IMPORTANT — ONE verdict per rival: a transient failure on a SECOND read cannot contradict the first', async () => {
+    let rivalReads = 0;
+    repositoryService.getById.mockImplementation(async (id) => {
+      if (id === 'rival-locked') {
+        rivalReads += 1;
+        if (rivalReads === 1) return { _key: id }; // the pair leg's read succeeds
+        throw LOCK_ERR(); // a repeat read for the same rival transiently fails
+      }
+      return { _key: id };
+    });
+    seedSharp('x17');
+    const authz = { scopes: ['okf:t:me:read'], isSuperAdmin: false };
+    const out = await svc.getRunSuite('me', 's1', 'x17', { authz });
+    // the single verdict governs BOTH legs: the rival proved traversable,
+    // so the pair AND the sharpening are served in full — one response
+    // cannot assert two opposite access verdicts for the same rival
+    expect(out.payload.pair_advice[0].by_repo).toBe('rival-locked');
+    expect(out.payload.sharpening.claim_tags).toEqual(['settlement-workflow']);
+    expect(out.payload.sharpening.withheld).toBeUndefined();
+    expect(rivalReads).toBe(1); // one authz read for the dominant rival, not two
+  });
+
+  it('the no-dominant branch does not misstate the reason — its note names what actually happened', async () => {
+    lockRival();
+    if (!__mockDb._stores.okf_head_test_runs) __mockDb._stores.okf_head_test_runs = {};
+    __mockDb._stores.okf_head_test_runs['x18'] = {
+      _key: 'x18',
+      repo_id: 'me',
+      kind: 'explain',
+      suite_key: 's1',
+      status: 'done',
+      created_at: '2026-12-06T10:00:00.000Z',
+      updated_at: '2026-12-06T10:05:00.000Z',
+      payload: { sharpening: JSON.parse(JSON.stringify(SHARPENING)) }
+    };
+    const out = await svc.getRunSuite('me', 's1', 'x18', { authz: { scopes: [], isSuperAdmin: false } });
+    expect(out.payload.sharpening.withheld).toBe(true);
+    expect(out.payload.sharpening.note).toContain('no identifiable dominant rival');
+  });
+
+  it('no sharpening in the payload -> the redaction invents nothing', async () => {
+    lockRival();
+    seedExplainDoc('x16', JSON.parse(JSON.stringify(PAIRS)));
+    const out = await svc.getRunSuite('me', 's1', 'x16', { authz: { scopes: [], isSuperAdmin: false } });
+    expect(out.payload.sharpening).toBeUndefined();
   });
 });
 
@@ -3987,6 +4658,36 @@ describe('#2333 WI-2 — the rival removal + scope legs', () => {
     repositoryService.getById.mockReset();
   });
 
+  it('the additions leg measures, not vetoes — pair.impacts lands and a silencing proposal forms a chip (#2337 WI-6)', async () => {
+    removalRouteQuery();
+    frontmatterService.vllmChatCompletions
+      .mockResolvedValueOnce(llmResponse({ tags: ['VAT Forms'], notes: 'excludes the insurance subject' }))
+      .mockResolvedValueOnce(llmResponse({ removals: [], notes: '' }))
+      .mockResolvedValueOnce(llmResponse({ scope: null, notes: '' }))
+      .mockResolvedValue(llmResponse({ claim_tags: [], head_terms: [], notes: '' }));
+    headTestService.guardSuggestions.mockImplementation((repoId, tags, opts) => {
+      if (repoId !== 'rival') return Promise.resolve({ accepted: [], rejected: [] });
+      // the leg MUST NOT pass the rival's positives as positiveQueries
+      // anymore: they arrive as silenceQueries (measured) with the stolen
+      // list as recoverQueries — the veto relaxation is this issue's contract
+      if (opts && opts.positiveQueries !== undefined) {
+        return Promise.resolve({ accepted: [], rejected: [{ tag: tags[0], reason: 'legacy veto fired' }] });
+      }
+      return Promise.resolve({
+        accepted: tags,
+        rejected: [],
+        impacts: { [tags[0]]: { recovers: 2, silences: 1 } }
+      });
+    });
+    headTestService.guardRemovals.mockResolvedValue({ accepted: [], rejected: [] });
+    const out = await svc.explainSuiteFailures('me', 's1', {});
+    const rows = out.pair_advice || [];
+    expect(rows).toHaveLength(1);
+    // the chip FORMS despite silences: 1 — the UI warns + confirms
+    expect(rows[0].proposed_tags).toEqual(['vat-forms']);
+    expect(rows[0].impacts).toEqual({ 'vat-forms': { recovers: 2, silences: 1 } });
+  });
+
   it('mints pair.removals + pair.scope additively — the additions contract untouched', async () => {
     removalRouteQuery();
     frontmatterService.vllmChatCompletions
@@ -4002,6 +4703,7 @@ describe('#2333 WI-2 — the rival removal + scope legs', () => {
     headTestService.guardSuggestions.mockImplementation((repoId) =>
       repoId === 'rival' ? { accepted: ['vat-forms'], rejected: [] } : { accepted: [], rejected: [] }
     );
+    headTestService.latestRunPositives.mockResolvedValueOnce(['rp1', 'rp2']);
     headTestService.guardRemovals.mockResolvedValue({
       accepted: [{ field: 'topic', value: 'echo-tag' }],
       rejected: [{ field: 'entity', value: 'advertising', reason: 'would degrade the rival own positive "rp1"' }]
@@ -4198,7 +4900,8 @@ describe('#2333 WI-2 — the rival removal + scope legs', () => {
               ],
               note: 'rival rationale'
             },
-            scope: { proposed: 'rival scope', notes: 'rival reasoning', rejected_reason: null }
+            scope: { proposed: 'rival scope', notes: 'rival reasoning', rejected_reason: null },
+            impacts: { 'rival-topic': { recovers: 2, silences: 0 } }
           }
         ]
       },
@@ -4220,8 +4923,72 @@ describe('#2333 WI-2 — the rival removal + scope legs', () => {
     expect(row.proposed_tags).toBeUndefined();
     expect(row.removals).toBeUndefined();
     expect(row.scope).toBeUndefined();
+    expect(row.impacts).toBeUndefined();
     // identity + the victim's own queries survive (the accepted posture)
     expect(row.count).toBe(1);
     expect(row.queries).toEqual(['s1']);
+  });
+});
+
+describe('#2173 — the generation tally', () => {
+  it('a stalled generation carries requested/kept/stalled/calls in the suite record', async () => {
+    const randSpy = jest.spyOn(nodeCrypto, 'randomInt').mockReturnValue(0);
+    try {
+      // Call 1: 2 of the requested 3 positives (progress). Call 2+: THE SAME
+      // rows — dedupe kills them, no progress, the loop stops. The suite
+      // record must say 2-of-3, stalled, 2 calls — the silent-shortfall bug
+      // (live 2026-11-25: 24 of 25, no signal).
+      const two = llmResponse({
+        positive: [
+          { query: 'breast cancer screening age recommendations', reason: 'a' },
+          { query: 'cervical cancer screening interval guidance', reason: 'b' }
+        ]
+      });
+      frontmatterService.vllmChatCompletions.mockResolvedValueOnce(two).mockResolvedValue(two);
+      __mockDb.query.mockImplementation(async () => ({ all: async () => [] }));
+      const suite = await svc.generateSuite(
+        'me',
+        { n_positive: 3, n_negative: 0, n_negative_random: 0, n_meta: 0, n_near_miss: 0 },
+        { actor: actorFrom({ sub: 'u1' }) }
+      );
+      const g = suite.payload.generation;
+      expect(g).toBeTruthy();
+      expect(g.requested).toMatchObject({ positive: 3, negative: 0 });
+      expect(g.kept.positive).toBe(2);
+      expect(g.stalled).toBe(true);
+      expect(g.calls).toBe(2);
+    } finally {
+      randSpy.mockRestore();
+    }
+  });
+
+  it('a satisfied generation carries stalled false, one call, and kept == requested', async () => {
+    const randSpy = jest.spyOn(nodeCrypto, 'randomInt').mockReturnValue(0);
+    try {
+      frontmatterService.vllmChatCompletions.mockResolvedValueOnce(
+        llmResponse({
+          positive: [
+            { query: 'breast cancer screening age recommendations', reason: 'a' },
+            { query: 'cervical cancer screening interval guidance', reason: 'b' },
+            { query: 'prostate cancer referral pathway criteria', reason: 'c' }
+          ],
+          off_domain: [{ topic: 'cooking', query: 'How do I make sourdough bread at home?' }]
+        })
+      );
+      __mockDb.query.mockImplementation(async () => ({ all: async () => [] }));
+      const suite = await svc.generateSuite(
+        'me',
+        { n_positive: 3, n_negative: 0, n_negative_random: 1, n_meta: 0, n_near_miss: 0 },
+        { actor: actorFrom({ sub: 'u1' }) }
+      );
+      const g = suite.payload.generation;
+      expect(g).toBeTruthy();
+      expect(g.requested).toMatchObject({ positive: 3, off_domain: 1 });
+      expect(g.kept.positive).toBe(3);
+      expect(g.stalled).toBe(false);
+      expect(g.calls).toBe(1);
+    } finally {
+      randSpy.mockRestore();
+    }
   });
 });

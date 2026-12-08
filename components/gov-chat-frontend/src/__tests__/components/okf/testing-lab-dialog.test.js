@@ -2335,6 +2335,174 @@ describe('#2303 — the Advisor names the thief: steal pairs, rival chips, sharp
   });
 });
 
+describe('#2337 WI-6 — the chips carry measured recovers/silences', () => {
+  const IMPACT_ADVICE = {
+    suite_key: 's1',
+    run_key: 'r9',
+    failing_count: 0,
+    failing_queries: [],
+    suggested_tags: ['settlement-workflow'],
+    rejected: [],
+    removal_suggestions: [],
+    positive_failures: { count: 2, veto_counts: {}, margin_killed: 0 },
+    failure_classification: { steal: 2, veto_kill: 0, margin_kill: 0, no_winner: 0 },
+    impacts: { 'settlement-workflow': { recovers: 2, silences: 0 } },
+    pair_advice: [
+      {
+        by_repo: 'rival',
+        by_name: 'Rival',
+        count: 2,
+        recoverable: 2,
+        in_carrier: true,
+        queries: ['s1', 's2'],
+        proposed_tags: ['vat-forms'],
+        rejected: [],
+        source: 'llm',
+        impacts: { 'vat-forms': { recovers: 2, silences: 0 } }
+      }
+    ],
+    sharpening: null
+  };
+
+  async function mountWithImpact(adviceOverrides) {
+    const advice = JSON.parse(JSON.stringify(IMPACT_ADVICE));
+    if (adviceOverrides) Object.assign(advice, adviceOverrides);
+    const w = mountDialog({ initialTab: 'suites' });
+    await w.vm.$nextTick();
+    w.vm.suite = { suite_key: 's1', payload: { positive: [], negative: [] } };
+    await w.vm.$nextTick();
+    w.vm.batchAdvice = advice;
+    await w.vm.$nextTick();
+    return w;
+  }
+
+  it('the rival chips render their measured recovers/silences badge', async () => {
+    const w = await mountWithImpact();
+    const chip = w.find('.okf-headtest__rival-chip');
+    expect(chip.exists()).toBe(true);
+    expect(chip.text()).toContain('vat-forms');
+    expect(chip.text()).toContain('recovers 2');
+    expect(chip.text()).toContain('silences 0');
+    w.unmount();
+  });
+
+  it('a silences>0 chip renders the warning variant and CONFIRMS before applying', async () => {
+    const w = await mountWithImpact({
+      pair_advice: [
+        {
+          ...IMPACT_ADVICE.pair_advice[0],
+          proposed_tags: ['broad-tag'],
+          impacts: { 'broad-tag': { recovers: 2, silences: 1 } }
+        }
+      ]
+    });
+    const chip = w.findAll('.okf-headtest__rival-chip').find((c) => c.text().includes('broad-tag'));
+    expect(chip.classes().join(' ')).toContain('ds-tag--warning');
+    dispatch.mockClear();
+    await chip.trigger('click');
+    await w.vm.$nextTick();
+    // NO write dispatched — the confirm holds it
+    expect(dispatch.mock.calls.find((c) => c[0] === 'okf/applyForbiddenToRepo')).toBeFalsy();
+    expect(w.vm.silenceConfirm).toMatchObject({
+      tag: 'broad-tag',
+      impacts: { 'broad-tag': { recovers: 2, silences: 1 } }
+    });
+    // the DsDialog contract: @action emits the action KEY STRING
+    // (components/ds/Dialog.vue $emit('action', a.key)) — the review round
+    // caught the handler checking an object that never arrives
+    await w.vm.onSilenceConfirm('confirm');
+    await w.vm.$nextTick();
+    expect(dispatch.mock.calls.find((c) => c[0] === 'okf/applyForbiddenToRepo')).toBeTruthy();
+    w.unmount();
+  });
+
+  it('a silences:0 chip applies directly — no confirm in the way', async () => {
+    const w = await mountWithImpact();
+    dispatch.mockClear();
+    const chip = w.findAll('.okf-headtest__rival-chip').find((c) => c.text().includes('vat-forms'));
+    await chip.trigger('click');
+    await w.vm.$nextTick();
+    expect(dispatch.mock.calls.find((c) => c[0] === 'okf/applyForbiddenToRepo')).toBeTruthy();
+    w.unmount();
+  });
+
+  it('canceling the confirm applies nothing', async () => {
+    const w = await mountWithImpact({
+      pair_advice: [
+        {
+          ...IMPACT_ADVICE.pair_advice[0],
+          proposed_tags: ['broad-tag'],
+          impacts: { 'broad-tag': { recovers: 0, silences: 3 } }
+        }
+      ]
+    });
+    const chip = w.findAll('.okf-headtest__rival-chip').find((c) => c.text().includes('broad-tag'));
+    await chip.trigger('click');
+    await w.vm.$nextTick();
+    dispatch.mockClear();
+    await w.vm.onSilenceConfirm('cancel');
+    expect(dispatch.mock.calls.find((c) => c[0] === 'okf/applyForbiddenToRepo')).toBeFalsy();
+    expect(w.vm.silenceConfirm).toBeNull();
+    w.unmount();
+  });
+
+  it('Add all cannot bypass the silences gate — the dangerous subset confirms first', async () => {
+    const w = await mountWithImpact({
+      suggested_tags: ['clean-tag', 'broad-tag'],
+      impacts: {
+        'clean-tag': { recovers: 2, silences: 0 },
+        'broad-tag': { recovers: 2, silences: 1 }
+      }
+    });
+    dispatch.mockClear();
+    const addAll = w.findAll('button').find((b) => b.text().includes('Add all'));
+    expect(addAll).toBeTruthy();
+    await addAll.trigger('click');
+    await w.vm.$nextTick();
+    // the bulk write carries only the SAFE tag; the silenced one waits
+    // for the confirm — the gate cannot be walked around one click away
+    const save = dispatch.mock.calls.find((c) => c[0] === 'okf/saveFrontmatter');
+    expect(save).toBeTruthy();
+    const savedTags = JSON.stringify(save[1]);
+    expect(savedTags).toContain('clean-tag');
+    expect(savedTags).not.toContain('broad-tag');
+    expect(w.vm.silenceConfirm).toMatchObject({ tags: ['broad-tag'] });
+    // confirming applies the dangerous subset
+    dispatch.mockClear();
+    await w.vm.onSilenceConfirm('confirm');
+    await w.vm.$nextTick();
+    const late = dispatch.mock.calls.find((c) => c[0] === 'okf/saveFrontmatter');
+    expect(late).toBeTruthy();
+    expect(JSON.stringify(late[1])).toContain('broad-tag');
+    w.unmount();
+  });
+
+  it('the batch self suggestion chips render their badge', async () => {
+    const w = await mountWithImpact();
+    const chip = w.findAll('.okf-headtest__add-chip').find((c) => c.text().includes('settlement-workflow'));
+    expect(chip).toBeTruthy();
+    expect(chip.text()).toContain('recovers 2');
+    expect(chip.text()).toContain('silences 0');
+    w.unmount();
+  });
+
+  it('advice without impacts renders exactly as before (no badges, no crash)', async () => {
+    const advice = JSON.parse(JSON.stringify(IMPACT_ADVICE));
+    delete advice.impacts;
+    delete advice.pair_advice[0].impacts;
+    const w = mountDialog({ initialTab: 'suites' });
+    await w.vm.$nextTick();
+    w.vm.suite = { suite_key: 's1', payload: { positive: [], negative: [] } };
+    await w.vm.$nextTick();
+    w.vm.batchAdvice = advice;
+    await w.vm.$nextTick();
+    expect(w.text()).not.toContain('recovers 2 · silences 0');
+    const chip = w.find('.okf-headtest__rival-chip');
+    expect(chip.classes().join(' ')).not.toContain('ds-tag--warning');
+    w.unmount();
+  });
+});
+
 describe('the advisorApply tip hides with its Apply button (David, 2026-12-03)', () => {
   // the real DsInfoTip hides its bubble until hover — the stub renders the
   // copy so presence/absence is assertable as text
@@ -2510,6 +2678,172 @@ describe('#2322 — the suites xlsx controls', () => {
     expect(w.vm.advisorLoaded).toBe(false);
     expect(w.vm.advisorExtraRemove).toEqual([]);
     expect(w.vm.advisorNarrowPairs).toEqual([]);
+  });
+});
+
+describe('#2338 WI-7 — the six-class failure cards', () => {
+  const CLASS_ADVICE = {
+    suite_key: 's1',
+    run_key: 'r9',
+    failing_count: 0,
+    failing_queries: [],
+    suggested_tags: [],
+    rejected: [],
+    removal_suggestions: [],
+    failure_classification: { steal: 1, veto_kill: 1, margin_kill: 0, no_winner: 0 },
+    failure_classes: {
+      rival_lexical_echo: {
+        count: 1,
+        rows: [
+          {
+            query: 'q-steal',
+            kind: 'positive',
+            failure_class: 'rival_lexical_echo',
+            winner_name: 'Rival',
+            margin: -0.2
+          }
+        ]
+      },
+      out_of_family_advertising: {
+        count: 1,
+        rows: [
+          { query: 'q-adv', kind: 'negative', failure_class: 'out_of_family_advertising', expected_repo: 'Sibling' }
+        ]
+      },
+      victim_forbidden_self_sabotage: {
+        count: 1,
+        rows: [
+          {
+            query: 'q-veto',
+            kind: 'positive',
+            failure_class: 'victim_forbidden_self_sabotage',
+            tag_veto: 'law',
+            forbidden_cosine: 0.58
+          }
+        ]
+      },
+      aspirational_frontmatter: {
+        count: 2,
+        rows: [
+          { query: 'b1', kind: 'negative', cls: 'boundary', subject_class: 'commentary' },
+          { query: 'b2', kind: 'negative', cls: 'boundary', subject_class: 'commentary' }
+        ],
+        by_subject_class: { commentary: 2 }
+      },
+      carrier_access_leak: {
+        count: 1,
+        rows: [{ query: 'q-leak', kind: 'negative', failure_class: 'carrier_access_leak', cls: 'abstention' }]
+      },
+      margin_noise: { count: 0, rows: [] }
+    },
+    failure_rows: [
+      { query: 'q-steal', failure_class: 'rival_lexical_echo' },
+      { query: 'q-adv', failure_class: 'out_of_family_advertising' },
+      { query: 'q-veto', failure_class: 'victim_forbidden_self_sabotage' },
+      { query: 'q-leak', failure_class: 'carrier_access_leak' }
+    ]
+  };
+
+  async function mountWithClasses() {
+    const w = mountDialog({ initialTab: 'suites' });
+    await w.vm.$nextTick();
+    w.vm.suite = { suite_key: 's1', payload: { positive: [], negative: [] } };
+    await w.vm.$nextTick();
+    w.vm.batchAdvice = JSON.parse(JSON.stringify(CLASS_ADVICE));
+    await w.vm.$nextTick();
+    return w;
+  }
+
+  it('cards render per class with counts and evidence, in the canonical order', async () => {
+    const w = await mountWithClasses();
+    const keys = w
+      .findAll('[data-test-id^="failure-class-card-"]')
+      .map((c) => c.attributes('data-test-id').replace('failure-class-card-', ''));
+    expect(keys).toEqual([
+      'rival_lexical_echo',
+      'out_of_family_advertising',
+      'victim_forbidden_self_sabotage',
+      'aspirational_frontmatter',
+      'carrier_access_leak'
+    ]);
+    // the steal card names the thief + the margin
+    const steal = w.find('[data-test-id="failure-class-card-rival_lexical_echo"]');
+    expect(steal.text()).toContain('q-steal');
+    expect(steal.text()).toContain('Rival');
+    expect(steal.text()).toContain('-0.2');
+    w.unmount();
+  });
+
+  it('a zero-count class renders NO card (only measured classes speak)', async () => {
+    const w = await mountWithClasses();
+    // the computed exists and carries exactly the measured classes —
+    // pre-implementation the computed is undefined, so this fails RED
+    expect(w.vm.failureClassCards.map((c) => c.key)).toEqual([
+      'rival_lexical_echo',
+      'out_of_family_advertising',
+      'victim_forbidden_self_sabotage',
+      'aspirational_frontmatter',
+      'carrier_access_leak'
+    ]);
+    expect(w.find('[data-test-id="failure-class-card-margin_noise"]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it('class-5 exposes NO tag affordances — the access pointer only', async () => {
+    const w = await mountWithClasses();
+    const leak = w.find('[data-test-id="failure-class-card-carrier_access_leak"]');
+    expect(leak.exists()).toBe(true);
+    expect(leak.find('.okf-headtest__rival-chip').exists()).toBe(false);
+    expect(leak.findAll('[role="button"]').length).toBe(0);
+    expect(leak.text()).toContain('Access');
+    w.unmount();
+  });
+
+  it('the boundary histogram renders on the class-4 card', async () => {
+    const w = await mountWithClasses();
+    const asp = w.find('[data-test-id="failure-class-card-aspirational_frontmatter"]');
+    expect(asp.exists()).toBe(true);
+    expect(asp.text()).toContain('commentary');
+    expect(asp.text()).toContain('b1');
+    w.unmount();
+  });
+
+  it('the veto card carries the cosine evidence', async () => {
+    const w = await mountWithClasses();
+    expect(w.find('[data-test-id="failure-class-card-victim_forbidden_self_sabotage"]').text()).toContain('0.58');
+    w.unmount();
+  });
+
+  it('the card actions name the remedy directly — no promises of sections that may not render', async () => {
+    const w = await mountWithClasses();
+    const c1 = w.find('[data-test-id="failure-class-card-rival_lexical_echo"]');
+    const c2 = w.find('[data-test-id="failure-class-card-out_of_family_advertising"]');
+    const c3 = w.find('[data-test-id="failure-class-card-victim_forbidden_self_sabotage"]');
+    // class 3's remedy is named directly (forbidden_collision_cards has no FE render)
+    expect(c3.text()).toContain('evidence above names it');
+    expect(/collision cards/i.test(c3.text())).toBe(false);
+    // classes 1/2 never promise chips "below" (those sections render conditionally)
+    expect(c1.text()).toContain('step aside');
+    expect(c2.text()).toContain('outside what it should answer');
+    for (const c of [c1, c2, c3]) expect(/below/i.test(c.text())).toBe(false);
+    w.unmount();
+  });
+
+  it('honest absence: advice without failure_classes renders no cards, no crash', async () => {
+    const w = mountDialog({ initialTab: 'suites' });
+    await w.vm.$nextTick();
+    w.vm.suite = { suite_key: 's1', payload: { positive: [], negative: [] } };
+    await w.vm.$nextTick();
+    w.vm.batchAdvice = {
+      suite_key: 's1',
+      suggested_tags: ['old-tag'],
+      failure_classification: { steal: 1, veto_kill: 0, margin_kill: 0, no_winner: 0 }
+    };
+    await w.vm.$nextTick();
+    expect(w.findAll('[data-test-id^="failure-class-card-"]').length).toBe(0);
+    expect(w.vm.failureClassCards).toEqual([]);
+    expect(w.text()).toContain('old-tag');
+    w.unmount();
   });
 });
 
@@ -2782,5 +3116,44 @@ describe('#2335 WI-4a review round — the ledger load is honest', () => {
     await flushes(w);
     const ledgerLoads = dispatch.mock.calls.filter(([a]) => a === 'okf/headLedger');
     expect(ledgerLoads.length).toBeGreaterThanOrEqual(1); // the save reloaded the ledger
+  });
+});
+
+describe('#2345 — the runs list carries the explicit terminal badge', () => {
+  it('renders a Status column with a pill per run row', async () => {
+    const w = mountDialog({ initialTab: 'suites' });
+    await w.vm.$nextTick();
+    w.vm.runs = [
+      {
+        _key: 'r-done',
+        created_at: '2026-12-06T10:00:00.000Z',
+        status: 'done',
+        summary: { pass_rate: 1, sibling_count: 2 },
+        head_version: 7,
+        tagset: { hash: 'aa11', forbidden: [] }
+      },
+      {
+        _key: 'r-fail',
+        created_at: '2026-12-06T09:00:00.000Z',
+        status: 'failed',
+        summary: null,
+        head_version: 7
+      }
+    ];
+    await w.vm.$nextTick();
+    // the runs table grows the Status column (the poll contract, visible)
+    const headers = w.findAll('th').map((h) => h.text());
+    expect(headers).toContain('Status');
+    // each row badges its terminal state (the RagasPanel pill pattern)
+    expect(w.html()).toContain('data-state="done"');
+    expect(w.html()).toContain('data-state="failed"');
+    // ALIGNMENT: the pill cell must sit under the Status HEADER, not merely
+    // exist somewhere in the row (the review round: th after When + td
+    // before When rendered the pill under the wrong header)
+    const statusCol = headers.indexOf('Status');
+    const row = w.findAll('tbody tr').find((r) => r.text().includes('r-done'));
+    expect(row).toBeTruthy();
+    const cells = row.findAll('td').map((c) => c.text());
+    expect(cells[statusCol]).toBe('done'); // the pill text, under the Status header
   });
 });

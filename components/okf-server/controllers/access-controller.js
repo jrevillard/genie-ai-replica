@@ -25,7 +25,8 @@
 const Joi = require('joi');
 const keycloakAccess = require('../services/keycloak-access-service');
 const holdersService = require('../services/access-holders-service');
-const { parseOkfScope } = require('../services/scope-authz-service');
+const { deriveScopeAuthz, parseOkfScope } = require('../services/scope-authz-service');
+const { callerMayTraverseRepo } = require('../services/access-control-service');
 const { writeAudit } = require('../services/audit-service');
 const { logger } = require('../shared-lib/logger');
 const dbService = require('../shared-lib/db-connection-service');
@@ -89,6 +90,36 @@ function validate(schema, body) {
 /** Normalize {username} | {usernames[]} → string[] with a stable order. */
 function usernameList(body) {
   return body.usernames || [body.username];
+}
+
+/**
+ * The 6-1c restricted fence for the access-panel reads (code review of
+ * !1308, #2124): the routes sit behind requireRepoScope's RAW scope check,
+ * which admits a read-level wildcard at the middleware layer and never
+ * consults the repo's own restriction. The panel's read model — a
+ * restricted repo's posture AND its holder lists — must not serve what the
+ * serving reads refuse: the same callerMayTraverseRepo verdict the card
+ * path applies, with derived privilege (isSuperAdmin — a read wildcard is
+ * NOT privileged). An exact-repo grant reads the panel as before
+ * (level-blind at the repo level, the documented ruling); a fenced caller
+ * gets the anti-enumeration 404, same envelope as the serving reads.
+ */
+function assertRepoReadableForPanel(req, repo) {
+  const { isSuperAdmin } = deriveScopeAuthz(req.okfScopes, req.okfIsSuperAdmin);
+  if (callerMayTraverseRepo(repo, req.okfScopes, isSuperAdmin)) return;
+  // Same denial contract as the serving fence (repository-controller's
+  // assertRepoReadableByCaller): the refusal is an authz denial and is
+  // audited, then denied with the anti-enumeration 404. Best-effort write —
+  // an audit outage must not turn a 404 into a 500.
+  writeAudit({
+    action: 'authz.denied.repo',
+    actor: (req.user && req.user.sub) || null,
+    repo_id: repo.repo_id,
+    source_ip: req.ip
+  }).catch(() => {
+    /* best-effort */
+  });
+  throw new AccessError('REPO_NOT_FOUND', `Repository ${repo.repo_id} not found`, 404);
 }
 
 async function loadRepo(repoId) {
@@ -156,6 +187,7 @@ async function holdersFor(repo, configured) {
 async function getAccess(req, res, next) {
   try {
     const repo = await loadRepo(req.params.repo_id);
+    assertRepoReadableForPanel(req, repo);
     const configured = keycloakAccess.isConfigured();
     const holders = await holdersFor(repo, configured);
     res.status(200).json({
@@ -184,6 +216,7 @@ async function getAccess(req, res, next) {
 async function getAccessSummary(req, res, next) {
   try {
     const repo = await loadRepo(req.params.repo_id);
+    assertRepoReadableForPanel(req, repo);
     const configured = keycloakAccess.isConfigured();
     const holders = await holdersFor(repo, configured);
     res.status(200).json({

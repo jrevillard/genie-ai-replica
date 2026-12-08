@@ -17,6 +17,7 @@ const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
 const { getMeter } = require('../shared-lib/metrics');
 const piiClient = require('./pii/pii-client');
+const ackCurrency = require('./pii-ack-currency');
 const auditService = require('./audit-service');
 const conceptMetaService = require('./concept-meta-service');
 
@@ -788,6 +789,14 @@ async function acceptPii(repo_id, concept_id, selection, actor) {
           `"${String(before).slice(0, 80)}" reviewed and kept; the publish gate no longer counts it`
       })
       .catch(() => {});
+    // CONVERGENCE (#2431): this accept may have resolved the repo's last
+    // flagged row — stamp the repo-level ack when it did (audited there).
+    // ADDITIVE by contract: a failure here leaves the ack unstamped (the
+    // stale-currency rule keeps blocking — the safe direction) and must
+    // never fail the accept, whose own writes have already landed.
+    await maybeStampRepoPiiAck(repo_id, actor, 'the per-occurrence accept').catch((e) =>
+      logger.warn('PII repo ack convergence failed (non-fatal)', { repo_id, error: e.message })
+    );
     return {
       ok: true,
       pii_state: piiState,
@@ -913,6 +922,11 @@ async function fileActionPii(repo_id, concept_id, payload, actor) {
             `PII WHOLE-FILE accept on concept "${concept_id}" — ` + `${accepted.length} occurrence(s) reviewed and kept`
         })
         .catch(() => {});
+      // CONVERGENCE (#2431): the whole-file accept may have resolved the
+      // repo's last flagged row — stamp the repo-level ack (additive-safe).
+      await maybeStampRepoPiiAck(repo_id, actor, 'the whole-file accept').catch((e) =>
+        logger.warn('PII repo ack convergence failed (non-fatal)', { repo_id, error: e.message })
+      );
       return {
         ok: true,
         pii_state: piiState,
@@ -1062,6 +1076,15 @@ async function repoBulkAction(repo_id, payload, actor, opts = {}) {
     if (affected > 0) {
       // The review decision doubles as the completed scan for the gate.
       await markRepoPiiScanned(repo_id);
+      if (action === 'accept') {
+        // CONVERGENCE (#2431): the repo-wide bulk accept IS the steward's
+        // reviewed decision for every flagged concept — stamp the repo-level
+        // ack AFTER the scan marker so ack.at >= pii_scanned_at (the currency
+        // rule reads that ordering). Additive-safe like every stamp.
+        await maybeStampRepoPiiAck(repo_id, actor, 'the repo-wide bulk accept').catch((e) =>
+          logger.warn('PII repo ack convergence failed (non-fatal)', { repo_id, error: e.message })
+        );
+      }
     }
     recordOp('repoBulk', action);
     await auditService
@@ -1231,6 +1254,43 @@ async function acknowledgePii(repo_id, acknowledge, actor) {
     });
     return { ok: true, acknowledged: !!acknowledge, flagged_concepts: flagged[0] || 0 };
   });
+}
+
+// ─── #2431 — the acceptance surfaces converge on repo.pii_ack ────────────────
+// A per-occurrence or whole-concept accept IS the steward's reviewed decision.
+// When it resolves the repo's LAST currently-flagged row, the repo-level
+// acknowledgement is stamped — same shape + audited action the explicit
+// endpoint writes, provenance recorded. A repo with hits REMAINING is never
+// stamped (the review is not finished). Redact/replace/remove never stamp:
+// they FIX the content, they are not a decision to publish flagged entities.
+
+async function maybeStampRepoPiiAck(repo_id, actor, provenance) {
+  const remaining = await ackCurrency.countRepoPiiHits(repo_id);
+  if (remaining > 0) return false;
+  const db = await getDb();
+  const ts = new Date().toISOString();
+  await db.collection(REPOS).update(repo_id, {
+    pii_ack: { by: (actor && actor.sub) || 'system', at: ts, flagged_concepts: 0 }
+  });
+  await auditService
+    .writeAudit({
+      action: 'repo.pii_ack',
+      actor: (actor && actor.sub) || 'system',
+      actor_name: (actor && actor.name) || null,
+      repo_id,
+      flagged_concepts: 0,
+      description:
+        'PII acknowledgement stamped automatically — ' +
+        provenance +
+        ' resolved the last flagged concept; the review decision converges on the repo-level ack (#2431)'
+    })
+    .catch(() => {});
+  logger.info('PII repo ack stamped by convergence', {
+    repo_id,
+    actor: (actor && actor.sub) || 'system',
+    via: provenance
+  });
+  return true;
 }
 
 // ─── Publish gate (D22/ADR-okf-030) ─────────────────────────────────────────
@@ -1548,6 +1608,20 @@ const CONCEPT_RETRY_ATTEMPTS = 3; // 1 initial + 3 retries = 4 scanConcept calls
 // outlast a worker respawn.
 const conceptRetryPauseMs = () => Number(process.env.PII_CONCEPT_RETRY_PAUSE_MS) || 8000;
 
+// The tally guard's two tunables (#2430), read at CALL time for the same
+// reason as conceptRetryPauseMs: the test suite sets them per-test, which
+// cannot retroactively change module-level consts. Defaults: refuse a pass
+// that flags more than half the repo, but only past a 20-concept floor so a
+// small repository with a genuinely mixed verdict set is never refused.
+const hitRatioClamp = () => {
+  const v = Number(process.env.PII_SCAN_HIT_RATIO_CLAMP);
+  return Number.isFinite(v) && v > 0 ? v : 0.5;
+};
+const clampMinScanned = () => {
+  const v = Number(process.env.PII_SCAN_CLAMP_MIN_SCANNED);
+  return Number.isFinite(v) && v > 0 ? v : 20;
+};
+
 /**
  * Scan one concept, riding out a sidecar worker respawn.
  *
@@ -1662,6 +1736,47 @@ async function scanRepoConcepts(repo_id, opts = {}) {
       );
       err.code = 'PII_SCAN_NOTHING_SCANNED';
       err.status = 400;
+      err.details = tally;
+      throw err;
+    }
+
+    // THE TALLY GUARD (#2430): a completed pass that flags an implausible
+    // share of the repository is not evidence — it is a degraded scanner (or
+    // a mid-run accept-ledger race) being attested as compliance. Refuse the
+    // PASS: no stamp (the line below never runs), the run doc lands 'failed'
+    // carrying the tally (beginRepoConceptScan's catch serialises err.details),
+    // and the operator re-runs. The verdicts themselves stay on the rows —
+    // the guard questions the PASS, not the per-concept scanner.
+    const clamp = hitRatioClamp();
+    const floor = clampMinScanned();
+    if (scanned >= floor && tally.hit / scanned > clamp) {
+      logger.error('PII concept rescan: tally guard tripped', {
+        repo_id,
+        scan_key: opts.scanKey || null,
+        hit: tally.hit,
+        scanned,
+        clamp,
+        floor,
+        clamp_env: 'PII_SCAN_HIT_RATIO_CLAMP',
+        floor_env: 'PII_SCAN_CLAMP_MIN_SCANNED'
+      });
+      const err = new Error(
+        'PII rescan flagged ' +
+          tally.hit +
+          '/' +
+          scanned +
+          ' concepts for repo ' +
+          repo_id +
+          ' (hit ratio ' +
+          (tally.hit / scanned).toFixed(3) +
+          ' > clamp ' +
+          clamp +
+          ') — the pass is refused (PII_SCAN_FAILED) and the repository is NOT marked PII-scanned. ' +
+          'To tune: PII_SCAN_HIT_RATIO_CLAMP (the refused share, default 0.5) and ' +
+          'PII_SCAN_CLAMP_MIN_SCANNED (the floor below which the guard stays silent, default 20)'
+      );
+      err.code = 'PII_SCAN_FAILED';
+      err.status = 503;
       err.details = tally;
       throw err;
     }
@@ -1862,6 +1977,9 @@ async function sweepInterruptedScans() {
 }
 
 module.exports = {
+  isRepoPiiAckCurrent: ackCurrency.isRepoPiiAckCurrent,
+  isRepoPiiAckCurrentForRepo: ackCurrency.isRepoPiiAckCurrentForRepo,
+  countRepoPiiHits: ackCurrency.countRepoPiiHits,
   listRepoConceptIds,
   scanRepoConcepts,
   beginRepoConceptScan,

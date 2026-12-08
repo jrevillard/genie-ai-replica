@@ -53,10 +53,6 @@ const headTestService = require('../services/head-test-service');
 // #2061 phase 2 (E-2): the Evaluation Context catalogue — the carrier a
 // scoped run is measured against.
 const evaluationContextService = require('../services/evaluation-context-service');
-// #2061 phase 3 (E-7): the superadmin PREDICATE, asked in the same place as
-// the context write surface (the cross-context experiment is a
-// deployment-wide power too).
-const evaluationContextController = require('./evaluation-context-controller');
 const headSuiteService = require('../services/head-suite-service');
 const studioDraftService = require('../services/studio-draft-service');
 const ragasSuiteService = require('../services/ragas-suite-service');
@@ -94,7 +90,8 @@ const { actorFrom } = require('./actor-from');
  * Default-deny authorization context (Story 6.1 — replaces the no-op
  * okf_domain seam). Derived from req.okfScopes (set by middleware/auth.js):
  * `okf:{tenant}:{repo}:{level}` → the caller's authorized repo set. Wildcard
- * scopes and the tools-admin bootstrap super-role ⇒ isSuperAdmin (unrestricted).
+ * scopes and the tools-admin bootstrap super-role ⇒ isSuperAdmin; a READ
+ * wildcard (#2124) is unrestricted-read-only — never isSuperAdmin.
  * A caller with no okf scopes gets an EMPTY set — list returns nothing, and
  * getById 404s every repo (G3 closed).
  *
@@ -106,10 +103,13 @@ function callerAuthz(req) {
   return scopeAuthzService.deriveScopeAuthz(req.okfScopes, req.okfIsSuperAdmin);
 }
 
-/** Service-facing authz param: null = unrestricted, Set = filter. */
+/** Service-facing authz param: null = unrestricted, Set = filter.
+ * #2124: a READ wildcard derives authorizedRepoIds null WITHOUT privilege —
+ * the management surface is default-deny, so it filters through an EMPTY
+ * set, never null. */
 function authzForService(req) {
   const { isSuperAdmin, authorizedRepoIds } = callerAuthz(req);
-  return isSuperAdmin ? null : authorizedRepoIds;
+  return isSuperAdmin ? null : authorizedRepoIds || new Set();
 }
 
 /**
@@ -152,13 +152,14 @@ function readAuthzForService(req) {
  * verdict and could read a RESTRICTED repo's full meta row (title, labels,
  * body). Denial mirrors getById byte-for-byte — RepoError REPO_NOT_FOUND 404,
  * audited — so foreign and fenced stay indistinguishable (anti-enumeration,
- * AC7 posture). `privileged` here is DERIVED privilege only (superadmin /
- * wildcard scope), never the open-mode "unrestricted" verdict — that exact
- * confusion is what the 6-1c integration test caught.
+ * AC7 posture). `privileged` here is DERIVED privilege only (superadmin:
+ * the tools-admin role or an ADMIN wildcard — a READ wildcard is NOT
+ * privileged, #2124), never the open-mode "unrestricted" verdict — that
+ * exact confusion is what the 6-1c integration test caught.
  */
 async function assertRepoReadableByCaller(req, repoDoc) {
-  const { authorizedRepoIds } = callerAuthz(req);
-  const privileged = authorizedRepoIds === null;
+  const { isSuperAdmin } = callerAuthz(req);
+  const privileged = isSuperAdmin;
   if (accessControlService.callerMayTraverseRepo(repoDoc, req.okfScopes, privileged)) return;
   auditService
     .writeAudit({
@@ -197,7 +198,7 @@ const call =
 const adminOpts = (req) => ({ authz: authzForService(req), actor: actorFrom(req) });
 const readOpts = (req) => ({ authz: authzForService(req) });
 // #2335 WI-4a — the bulk ledger's gate reuses the ONE superadmin authority.
-const { isSuperadminCaller } = require('./evaluation-context-controller');
+const { requireSuperadminGate } = require('./evaluation-context-controller');
 
 async function createRepo(req, res, next) {
   try {
@@ -491,7 +492,11 @@ async function listConformanceDebt(req, res, next) {
     // Hitting the cap is REPORTED (truncated), never silent: repos past it
     // would otherwise just vanish from the debt view (review round 1).
     for (let page = 0; page < 100; page++) {
-      const result = await repoService.list({ authz, cursor, limit: 100 });
+      // #2438 review round: the aggregation reads four card fields
+      // (repo_id/name/domain/lifecycle_state) — page the SUMMARY
+      // projection, never full docs (the #2191 cost class; the summary
+      // carries all four, pinned by the projection contract test).
+      const result = await repoService.list({ authz, cursor, limit: 100, projection: 'summary' });
       for (const item of result.items || []) byId.set(item.repo_id, item);
       if (!result.next_cursor) {
         cursor = null;
@@ -1194,11 +1199,13 @@ const CONCEPT_CARD_FIELDS = [
   'links'
 ];
 
-/** Steward class for the publication gate: derived privilege or a scope
- * naming THIS repo (deriveScopeAuthz is the single scope authority). */
+/** Steward class for the publication gate: derived privilege (the
+ * tools-admin role or an ADMIN wildcard — a READ wildcard is NOT a steward,
+ * #2124) or a scope naming THIS repo (deriveScopeAuthz is the single scope
+ * authority). */
 function callerIsStewardForRepo(req, repoId) {
   const { isSuperAdmin, authorizedRepoIds } = callerAuthz(req);
-  return isSuperAdmin || authorizedRepoIds === null || authorizedRepoIds.has(repoId);
+  return isSuperAdmin || (!!authorizedRepoIds && authorizedRepoIds.has(repoId));
 }
 
 /** The retrieval-serving state every citizen serving read requires (review
@@ -1369,6 +1376,62 @@ async function getConcept(req, res, next) {
  * (anti-enumeration, same envelope as getConcept). bundle_version rides the
  * answer so the restored row carries the full CAP-1 identity from one call.
  */
+/**
+ * #2412 (ADR-017 D12) — THE per-row identity gate: one implementation, two
+ * entry points. resolveConceptRepo (#1817, below) and the batch endpoint
+ * (resolveConceptReposBatch) both walk THIS candidate loop, so a row the
+ * card path serves today gets a byte-identical verdict from the batch route
+ * under the same caller (the regression guardrail). Per candidate:
+ *   - getById with the read-side verdict (closed mode drops repos outside
+ *     the caller's list; open mode returns every existing repo),
+ *   - assertRepoReadableByCaller — the 6-1c restricted fence (a fenced twin
+ *     is SKIPPED, not returned; the denial audits exactly as getConcept's),
+ *   - the publication gate — non-steward callers resolve only against a
+ *     retrieval-serving repo,
+ *   - the meta-row existence check (a stale row from a re-drained graph
+ *     resolves to nothing),
+ *   - the #2412 graph filter — a pair names the graph the caller saw; a
+ *     concept held under a DIFFERENT graph in this repo is a twin the pair
+ *     does not name (the meta row carries the graph it was drained into).
+ * Returns the identity row ({repo_id, bundle_version, name}) or null — and
+ * null means NOTHING: foreign, fenced, non-serving, stale and unknown are
+ * indistinguishable (the anti-oracle property).
+ */
+async function resolveConceptIdentity(req, { concept_id, graph_name = null }, span) {
+  const candidateRepoIds = await conceptMetaService.listReposForConcept(concept_id);
+  if (span) span.setAttribute('okf.resolve.candidates', candidateRepoIds.length);
+  for (const repo_id of candidateRepoIds) {
+    let repoDoc;
+    try {
+      repoDoc = await repoService.getById(repo_id, { authz: readAuthzForService(req) });
+    } catch (err) {
+      if (!(err instanceof RepoError) || err.code !== 'REPO_NOT_FOUND') throw err;
+      // REPO_NOT_FOUND only: the authz-aware getById drops out-of-scope and
+      // vanished candidates by throwing it — skip the candidate, never leak
+      // it. Any OTHER RepoError (AUTHZ_TYPE_ERROR, the fail-closed guard)
+      // and every raw infra error rethrows: the request fails loudly.
+      continue;
+    }
+    if (!repoDoc) continue;
+    try {
+      await assertRepoReadableByCaller(req, repoDoc);
+    } catch {
+      continue; // restricted twin this caller cannot traverse — next candidate
+    }
+    const steward = callerIsStewardForRepo(req, repo_id);
+    if (!steward && !isServingRepo(repoDoc)) continue; // draft/retracted: not serving
+    const concept = await conceptMetaService.getConceptMeta(repo_id, concept_id);
+    if (!concept) continue; // stale meta row — the concept is not really here
+    if (graph_name && concept.graph_name !== graph_name) continue; // a bare row never resolves a graph-named pair
+    return {
+      repo_id,
+      bundle_version: concept.bundle_version ?? null,
+      name: concept.title ?? null
+    };
+  }
+  return null;
+}
+
 async function resolveConceptRepo(req, res, next) {
   try {
     const concept_id = String((req.query && req.query.concept_id) || '').trim();
@@ -1377,28 +1440,83 @@ async function resolveConceptRepo(req, res, next) {
     }
     await withSpan('okf.api.concept_repo_resolve', async (span) => {
       span.setAttribute('okf.concept_id', concept_id);
-      const candidateRepoIds = await conceptMetaService.listReposForConcept(concept_id);
-      span.setAttribute('okf.resolve.candidates', candidateRepoIds.length);
-      for (const repo_id of candidateRepoIds) {
-        // getById with the read-side verdict: closed mode drops repos outside
-        // the caller's list ( getById → null → skip); open mode returns every
-        // existing repo, the 6-1c fence below then filters restricted ones.
-        const repoDoc = await repoService.getById(repo_id, { authz: readAuthzForService(req) });
-        if (!repoDoc) continue;
-        try {
-          await assertRepoReadableByCaller(req, repoDoc);
-        } catch {
-          continue; // restricted twin this caller cannot traverse — next candidate
-        }
-        const steward = callerIsStewardForRepo(req, repo_id);
-        if (!steward && !isServingRepo(repoDoc)) continue; // draft/retracted: not serving
-        const concept = await conceptMetaService.getConceptMeta(repo_id, concept_id);
-        if (!concept) continue; // stale meta row — the concept is not really here
-        span.setAttribute('okf.resolve.repo_id', repo_id);
-        res.status(200).json({ repo_id, bundle_version: concept.bundle_version ?? null });
-        return;
+      const hit = await resolveConceptIdentity(req, { concept_id }, span);
+      if (!hit) {
+        throw new RepoError('CONCEPT_NOT_FOUND', `Concept '${concept_id}' not found`, 404);
       }
-      throw new RepoError('CONCEPT_NOT_FOUND', `Concept '${concept_id}' not found`, 404);
+      span.setAttribute('okf.resolve.repo_id', hit.repo_id);
+      res.status(200).json({ repo_id: hit.repo_id, bundle_version: hit.bundle_version });
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * #2412 (ADR-017 D12) — POST /api/okf/concepts/resolve-repos: the batched
+ * cross-repo identity-resolution surface (THE single one — N = 1 is the
+ * degenerate case, never a second endpoint). Body {pairs:[{graph_name,
+ * concept_id}]} → {results:[...]} ORDER-ALIGNED with the request: a pair
+ * whose concept a caller-readable SERVING repo holds under the NAMED graph
+ * resolves to {resolved:true, repo_id, bundle_version, name}; every other
+ * pair — foreign, fenced, non-serving, stale row, unknown concept, wrong-
+ * graph twin — resolves to the same {graph_name, concept_id, resolved:false}
+ * row with no reason field. The batch is capped (500, the concept-tree
+ * clamp's ceiling) and 400s over it — the caller slices, nothing is
+ * silently dropped. Duplicate pairs share one resolution (the per-row gate
+ * runs once per UNIQUE pair) but stay order-aligned in the response.
+ */
+const IDENTITY_BATCH_MAX_PAIRS = 500;
+async function resolveConceptReposBatch(req, res, next) {
+  try {
+    const pairs = Array.isArray(req.body && req.body.pairs) ? req.body.pairs : null;
+    const wellFormed =
+      Array.isArray(pairs) &&
+      pairs.length > 0 &&
+      pairs.every((p) => p && typeof p === 'object' && String((p && p.concept_id) || '').trim());
+    if (!wellFormed) {
+      return res.status(400).json({
+        error: 'CONCEPT_PAIRS_REQUIRED',
+        message: 'pairs must be a non-empty array of {graph_name, concept_id}'
+      });
+    }
+    if (pairs.length > IDENTITY_BATCH_MAX_PAIRS) {
+      return res.status(400).json({
+        error: 'IDENTITY_BATCH_TOO_LARGE',
+        message: `at most ${IDENTITY_BATCH_MAX_PAIRS} pairs per request — slice the batch client-side`
+      });
+    }
+    await withSpan('okf.api.concept_repo_resolve_batch', async (span) => {
+      span.setAttribute('okf.batch.size', pairs.length);
+      const cache = new Map();
+      const results = [];
+      for (const p of pairs) {
+        const graph_name = String((p && p.graph_name) || '').trim();
+        const concept_id = String((p && p.concept_id) || '').trim();
+        const key = JSON.stringify([graph_name, concept_id]);
+        if (!cache.has(key)) {
+          cache.set(key, await resolveConceptIdentity(req, { concept_id, graph_name: graph_name || null }, span));
+        }
+        const hit = cache.get(key);
+        results.push(
+          hit
+            ? {
+                graph_name,
+                concept_id,
+                resolved: true,
+                repo_id: hit.repo_id,
+                bundle_version: hit.bundle_version,
+                name: hit.name
+              }
+            : { graph_name, concept_id, resolved: false }
+        );
+      }
+      span.setAttribute('okf.batch.resolved', results.filter((r) => r.resolved).length);
+      logger.info('okf.identity_batch.resolved', {
+        size: pairs.length,
+        resolved: results.filter((r) => r.resolved).length
+      });
+      res.status(200).json({ results });
     });
   } catch (err) {
     next(err);
@@ -2054,8 +2172,10 @@ async function previewConceptSplit(req, res, next) {
       // verbatim and maps the code 1:1 to its state.
       return res.status(out.status || 400).json({ ok: false, error: out.code, message: out.message });
     }
-    const { concept_id: cid, parts, ceiling, body_chars } = out.plan;
-    res.status(200).json({ ok: true, concept_id: cid, parts, ceiling, body_chars });
+    // absorbed rides the answer (#1858): the curator sees what a retry
+    // will absorb BEFORE confirming (normally empty).
+    const { concept_id: cid, parts, ceiling, body_chars, absorbed } = out.plan;
+    res.status(200).json({ ok: true, concept_id: cid, parts, ceiling, body_chars, absorbed });
   } catch (err) {
     next(err);
   }
@@ -2477,15 +2597,13 @@ async function bindingFromRequest(req) {
 async function experimentFromRequest(req) {
   const body = req.body || {};
   if (!body.allow_cross_context) return null;
-  if (!evaluationContextController.isSuperadminCaller(req)) {
-    const err = new Error(
-      'lifting the cross-context block is a superadmin power — record the experiment as a superadmin ' +
-        '(the tools-admin role or a wildcard okf:*:*:admin scope)'
-    );
-    err.code = 'FORBIDDEN_SCOPE';
-    err.status = 403;
-    throw err;
-  }
+  // #2342 — the refusal rides the one gate factory (the message stays
+  // per-surface: this leg speaks for the EXPERIMENT)
+  requireSuperadminGate.throw(
+    req,
+    'lifting the cross-context block is a superadmin power — record the experiment as a superadmin ' +
+      '(the tools-admin role or a wildcard okf:*:*:admin scope)'
+  );
   const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
   if (!reason) {
     const err = new Error('a cross-context experiment must say why it is being run');
@@ -2627,16 +2745,14 @@ const generateTestSuite = call(
  */
 const bindTestSuite = call(
   async (req) => {
-    if (!evaluationContextController.isSuperadminCaller(req)) {
-      const err = new Error(
-        'binding a suite to an evaluation context is a superadmin power (the tools-admin role or a ' +
-          'wildcard okf:*:*:admin scope) — the bind says what the suite was measured for, and nobody ' +
-          'else may say it'
-      );
-      err.code = 'FORBIDDEN_SCOPE';
-      err.status = 403;
-      throw err;
-    }
+    // #2342 — the refusal rides the one gate factory (the message stays
+    // per-surface: this leg speaks for the BIND)
+    requireSuperadminGate.throw(
+      req,
+      'binding a suite to an evaluation context is a superadmin power (the tools-admin role or a ' +
+        'wildcard okf:*:*:admin scope) — the bind says what the suite was measured for, and nobody ' +
+        'else may say it'
+    );
     const contextId = (req.body || {}).context_id;
     if (!contextId) {
       const err = new Error('a bind names the evaluation context to bind to');
@@ -2823,14 +2939,10 @@ async function headTuningLedger(req, res, next) {
  * speaks for the LEDGER: the operator whose export was refused must not
  * be sent hunting in the eval-context UI).
  */
-function requireSuperadminLedger(req, res, next) {
-  if (isSuperadminCaller(req)) return next();
-  return res.status(403).json({
-    error: 'FORBIDDEN_SCOPE',
-    message:
-      'the bulk head-tuning ledger crosses repositories — a superadmin (the tools-admin role or a wildcard okf:*:*:admin scope) is required'
-  });
-}
+const requireSuperadminLedger = requireSuperadminGate(
+  'requireSuperadminLedger',
+  'the bulk head-tuning ledger crosses repositories — a superadmin (the tools-admin role or a wildcard okf:*:*:admin scope) is required'
+);
 
 async function headTuningLedgerBulk(req, res, next) {
   try {
@@ -3140,6 +3252,7 @@ module.exports = {
   getConcept,
   getConceptTree,
   resolveConceptRepo,
+  resolveConceptReposBatch,
   inspectPii,
   remediatePii,
   acceptPii,

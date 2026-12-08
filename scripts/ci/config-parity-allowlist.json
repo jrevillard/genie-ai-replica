@@ -78,7 +78,9 @@
         "AGENT_DOCREPO_URL": "the chart points the agent's document port at the in-cluster document-repository Service the chart renders; Compose leaves the base URL to the operator's env file",
         "AGENT_ENABLED": "the chart's activation flag IS the tier's switch (`agent.enabled`) - ONE knob for the whole tier (AD-9): the workload renders only when it is on, and the backend's routing row is derived from the same switch, so the deployment can never be half-activated. Compose carries the same flag as an environment variable; the two surfaces agree on the semantics and differ only in where the switch lives",
         "AGENT_OKF_URL": "the chart renders the okf-server Service address when the OKF tier is on (the same knob the backend and the frontend read) and leaves it empty when the pillar is off - the flag and the address agree by construction. Compose leaves the URL to the operator's env file",
-        "ARANGO_DB": "the chart's ArangoDB instance serves _system, ArangoDB's own database, which always exists; Compose uses a dedicated genie-ai database. Intentional divergence: moving an existing deployment means migrating every collection, not switching a value. The knob is data.arangodb.database (default _system)",
+        "ARANGO_DB": "the agent's OWN run store database (ADR-017 D2): the chart renders agent.store.database (default genie-agent) - the database the migrate-tier hook Job provisions - and Compose names the same default through AGENT_ARANGO_DB. A dedicated store on both surfaces, never the corpus database",
+        "ARANGO_USERNAME": "the agent's least-privilege ArangoDB user (ADR-017 D2): the chart renders agent.store.user (default agent-service) - the user the migrate tier creates - and Compose names the same default through AGENT_ARANGO_USERNAME. Never root",
+        "CORPUS_ARANGO_DB": "the corpus database the agent's read adapters still open: the chart's ArangoDB instance serves _system, Compose uses a dedicated genie-ai database - the same adaptation the other services' ARANGO_DB row carries (data.arangodb.database)",
         "ARANGO_URL": "in-cluster Service DNS instead of the Compose service name",
         "ENABLE_OBSERVABILITY": "the chart's observability tier is an operator-enabled install of its own; Compose gates the same services behind a profile",
         "OKF_ENABLED": "the chart states the OKF pillar's posture from its own tier switch (okf.enabled) - the same posture the backend, the frontend and the OKF tier read; Compose carries the same variable",
@@ -259,6 +261,13 @@
         "EMBEDDING_BACKEND": "the ROCm GPU-tier backend switch (dataprep + retriever move together — a split would mix vector spaces in one collection): it only points somewhere on a deployment that runs the compose profile-pooled vLLM embedding instance (docker-compose.yaml `rocm-models`, vllm-embedding); on the chart the TEI service is the serving backend. The ROCm k8s profile is deferred by docs/helm-k8s-rocm-handoff.md (§Task-14 addendum)",
         "EMBEDDING_VLLM_ENDPOINT": "the address of the compose-overlay vLLM embedding instance; no in-cluster Service of that name exists until the deferred ROCm chart profile lands (docs/helm-k8s-rocm-handoff.md §Task-14 addendum)",
         "VLLM_EMBEDDING_MODEL_ID": "the model name the compose-overlay embedding instance serves (paired with its --served-model-name); meaningless until that instance exists in-cluster — deferred with the ROCm chart profile (docs/helm-k8s-rocm-handoff.md §Task-14 addendum)"
+      },
+      "secretProvided": {
+        "OKF_IDENTITY_CLIENT_SECRET": {
+          "why": "the identity-join client secret (#2412): an operator-provided credential, NOT a shipped value — the chart asks for it through the okf-identity-secret Secret (optional, the fail-soft opt-in default), the overlays materialize it as a SealedSecret when they enable the enrichment. The parity gate now ASSERTS the secretKeyRef wiring exists in the render.",
+          "secret": "okf-identity-secret",
+          "via": "secretKeyRef"
+        }
       }
     },
     "reranker": {
@@ -330,6 +339,21 @@
       "mayDiffer": {
         "ARANGO_DB": "the chart's ArangoDB instance serves _system, ArangoDB's own database, which always exists; Compose uses a dedicated genie-ai database. Intentional divergence: moving an existing deployment means migrating every collection, not switching a value. The knob is data.arangodb.database (default _system)",
         "ARANGO_URL": "in-cluster Service DNS instead of the Compose service name"
+      }
+    },
+    "agent-run-store-migrations": {
+      "compose": "agent-run-store-migrations",
+      "chart": "migrate-agent-store",
+      "mayDiffer": {
+        "ARANGO_DB": "the chart's ArangoDB instance serves _system, ArangoDB's own database, which always exists; Compose uses a dedicated genie-ai database. Intentional divergence: moving an existing deployment means migrating every collection, not switching a value. The knob is data.arangodb.database (default _system)",
+        "ARANGO_URL": "in-cluster Service DNS instead of the Compose service name"
+      },
+      "secretProvided": {
+        "AGENT_ARANGO_PASSWORD": {
+          "why": "carried by the operator-provided agent-arango-secret Secret (agent.store.secretName); the operator provides the key, so there is no literal to compare",
+          "secret": "agent-arango-secret",
+          "via": "secretKeyRef"
+        }
       }
     },
     "keycloakConvergence": {
@@ -419,7 +443,10 @@
           "via": "secretKeyRef"
         }
       },
-      "composeOnly": {},
+      "composeOnly": {
+        "PII_SCAN_HIT_RATIO_CLAMP": "the #2430 tally guard's clamp: a repo-wide PII concept rescan pass that flags MORE than this share of the scanned concepts fails PII_SCAN_FAILED instead of stamping the repo scanned. Opt-in tuning — unset = the code default (0.5), which is the shipped behaviour on both surfaces; the chart adds no K8s value path yet because the default is correct for every current deployment",
+        "PII_SCAN_CLAMP_MIN_SCANNED": "the #2430 tally guard's small-repository floor: below this many scanned concepts the clamp stays silent (a 10-concept repo with 8 genuine hits is a verdict, not a pathology). Unset = the code default (20), identical behaviour on both surfaces; same no-chart-value-path reasoning as the clamp above"
+      },
       "notRead": {},
       "codeDefault": {
         "KEYCLOAK_DISCOVERY_TIMEOUT_MS": "the shared OIDC verifier applies its own 5000ms discovery budget when the variable is unset, and Compose leaves it unset too — both surfaces run the same default",

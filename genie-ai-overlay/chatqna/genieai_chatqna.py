@@ -24,7 +24,7 @@ from metrics import (
 
 from core.embedding_backend import embeddings_backend_active, resolved_embed_model
 from core.embedding_query_prefix import TEI_EMBED_MODEL, get_query_instruction
-from core.label_contract import build_filter_labels, encode_filter_labels
+from core.label_contract import build_filter_labels, carrier_max_graphs, encode_filter_labels
 from core.model_cache import (
     MAX_SANE_MODEL_WINDOW_TOKENS,
     ModelDiscoveryError,
@@ -84,6 +84,18 @@ from keycloak_token_validator import JwksUnavailableError, validate_token
 from langdetect import detect
 
 logger = CustomLogger("GENIE.AI_CHATQNA")
+
+
+def _clamp_carrier(graphs, limit, what):
+    if len(graphs) > limit:
+        logger.warning(
+            f"{what} clamped to {limit} graphs (was {len(graphs)}) — "
+            "raise OKF_CARRIER_MAX_GRAPHS if the deployment is larger by design"
+        )
+        return graphs[:limit]
+    return graphs
+
+
 setup_trace_logging("GENIE.AI_CHATQNA")
 setup_json_logging("GENIE.AI_CHATQNA")
 install_uvicorn_access_logging()
@@ -2642,6 +2654,11 @@ def align_inputs(self, inputs, cur_node, runtime_graph, llm_parameters_dict, **k
         # first query of a conversation / feature absent → segment omitted and
         # the mocked pre-1.3 encode never sees the kwarg.
         _sticky_graph_names = (_ctx.get("sticky_graph_names") or []) or (_gp(kwargs, "sticky_graph_names", []) or [])
+        # #2081 F5b — clamp both carrier lists (env OKF_CARRIER_MAX_GRAPHS,
+        # default 4096): an oversized carrier must not reach the wire.
+        _carrier_limit = carrier_max_graphs()
+        _graph_names = _clamp_carrier(_graph_names, _carrier_limit, "Authorized carrier")
+        _sticky_graph_names = _clamp_carrier(_sticky_graph_names, _carrier_limit, "Sticky set")
         if _exclude_legacy:
             logger.info("Carrier carries the okf_only signal (::no_legacy:) — the legacy free-form corpus is excluded")
         if _sticky_graph_names:
@@ -3734,7 +3751,8 @@ class ChatQnAService:
                     if prov.get("repo_id"):
                         okf_source["repo_id"] = prov["repo_id"]
                     # CAP-1: bundle_version rides the same provenance envelope
-                    # (retriever okf_concepts_meta enrichment) — additive key
+                    # (retriever identity-join enrichment via the okf-server resolve-repos
+                    # endpoint) — additive key
                     # only; every field above is byte-identical when absent.
                     # `is not None` (not truthiness) so a version of 0 rides —
                     # the same idiom align_outputs uses one envelope up.

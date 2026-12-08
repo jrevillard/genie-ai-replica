@@ -323,7 +323,7 @@ services:
       # sequences, so an overlay could not REPLACE the row, only add to it).
       # `!override` requires Compose >= 2.24.4 while the repo documents
       # 2.20+ as its floor, so the overlay's file did not even parse on a
-      # supported host (MR !968 review, Jerome). Parameterizing the row
+      # supported host (MR !968 review). Parameterizing the row
       # makes the overlay's list IDENTICAL to this one after interpolation —
       # the union then collapses to the same two entries — and no merge tag
       # is needed anywhere.

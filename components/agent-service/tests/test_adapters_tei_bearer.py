@@ -70,7 +70,7 @@ def test_create_wires_the_deployment_bearer_into_both_adapters(monkeypatch):
 
     monkeypatch.setattr(
         "arango.ArangoClient",
-        lambda hosts: type("C", (), {"db": lambda self, *a, **k: None})(),
+        lambda hosts, **kw: type("C", (), {"db": lambda self, *a, **k: None})(),
     )
     env = {
         "ARANGO_URL": "http://localhost:8529",

@@ -63,6 +63,16 @@ function authReader() {
     realm_access: { roles: ['user'] }
   });
 }
+/** A READ-LEVEL wildcard holder (not minted by shipped tooling — #2124's
+ * premise is exactly that it can be hand-set). */
+function authReadWildcard() {
+  keycloakAuthService.verifyToken.mockResolvedValue({
+    sub: 'wildcard-1',
+    preferred_username: 'wildcard',
+    okf_scopes: ['okf:itu:*:read'],
+    realm_access: { roles: ['user'] }
+  });
+}
 
 function seedRepo(overrides) {
   mockDb._reset();
@@ -82,6 +92,37 @@ beforeEach(() => {
   keycloakAccess.isConfigured.mockReturnValue(true);
   // #2192 — the holders memo is module-level state; a suite must drop it.
   holdersService._resetHoldersCache();
+});
+
+// #2124 (code review of !1308): the panel reads sit behind requireRepoScope's
+// RAW scope check, which admits a read-level wildcard — but the panel's read
+// model is a RESTRICTED repo's posture AND holder lists. The fence applies:
+// same callerMayTraverseRepo verdict as the serving reads, anti-enumeration
+// 404. An exact-repo grant keeps the panel (the 200 test above is exactly
+// that caller).
+describe('#2124 the access-panel fence', () => {
+  test('a read wildcard gets the anti-enumeration 404 on a RESTRICTED repo (GET /access)', async () => {
+    authReadWildcard();
+    seedRepo({ acl: { restricted: true, required_scopes: ['okf:t:island-tourism:admin'] } });
+    const res = await request(createApp()).get(`/api/okf/repos/${RID}/access`).set('Authorization', TOKEN);
+    expect(res.status).toBe(404);
+    expect(res.body.error).toBe('REPO_NOT_FOUND');
+  });
+
+  test('a read wildcard gets the anti-enumeration 404 on a RESTRICTED repo (GET /access/summary)', async () => {
+    authReadWildcard();
+    seedRepo({ acl: { restricted: true, required_scopes: ['okf:t:island-tourism:admin'] } });
+    const res = await request(createApp()).get(`/api/okf/repos/${RID}/access/summary`).set('Authorization', TOKEN);
+    expect(res.status).toBe(404);
+  });
+
+  test('a read wildcard still reads an UNRESTRICTED repo panel', async () => {
+    authReadWildcard();
+    seedRepo({});
+    const res = await request(createApp()).get(`/api/okf/repos/${RID}/access`).set('Authorization', TOKEN);
+    expect(res.status).toBe(200);
+    expect(res.body.restricted).toBe(false);
+  });
 });
 
 describe('GET /api/okf/repos/:repo_id/access', () => {

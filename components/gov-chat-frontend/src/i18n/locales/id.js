@@ -3839,6 +3839,7 @@ export default {
           when: 'When',
           passRate: 'Pass rate',
           universe: 'Universitas',
+          status: 'Status',
           headVersion: 'Head',
           tags: 'Tag',
           actions: 'Edit',
@@ -3885,7 +3886,39 @@ export default {
         positiveFailuresTitle: 'Mengapa positif berhenti lolos',
         classification:
           'Positif yang hilang: {steal} dicuri rival, {veto} diveto tag sendiri, {margin} gugur margin, {nowin} tanpa pengklaim.',
+        classes: {
+          rivalLexicalEcho: '{n} pertanyaan yang dimenangkan repositori tetangga karena katanya mirip',
+          rivalLexicalEchoAction: 'Ajari rival yang menang untuk mundur — tambahkan tag pembeda ke daftar larangannya.',
+          outOfFamilyAdvertising: '{n} pertanyaan yang diklaim repositori ini padahal di luar yang seharusnya dijawab',
+          outOfFamilyAdvertisingAction:
+            'Hapus atau tulis ulang tag yang terlalu luas yang membuat repositori mengklaim hal yang tak seharusnya.',
+          victimForbiddenSelfSabotage: '{n} pertanyaan sendiri yang diblokir tag larangan miliknya sendiri',
+          victimForbiddenSelfSabotageAction:
+            'Tulis ulang tag larangan yang bertabrakan — bukti di atas menyebutkannya.',
+          aspirationalFrontmatter:
+            '{n} pertanyaan tentang topik yang tidak dicakup repositori mana pun dalam lingkup evaluasi',
+          aspirationalFrontmatterAction:
+            'Perbaiki topik yang dideklarasikan atau pecahkan korpus — pertanyaan ini pindah ke set batas suite.',
+          carrierAccessLeak: '{n} pertanyaan dijawab padahal milik di luar lingkup evaluasi',
+          carrierAccessLeakAction:
+            'Perbaiki akses — berikan atau batasi lingkup di panel Access. Penyetelan tag tidak berlaku di sini.',
+          marginNoise: '{n} pertanyaan kalah tipis — tanpa penyebab sistematis',
+          marginNoiseAction: 'Jika mengelompok pada satu topik, pertimbangkan memecah lingkup repositori.',
+          evidenceStolen: 'dimenangkan oleh {name}',
+          evidenceMargin: 'margin {m}',
+          evidenceBelongsTo: 'milik {repo}',
+          evidenceVeto: 'diblokir tag "{tag}"',
+          evidenceCosine: 'kedekatan tag {c}',
+          evidenceOutOfScope: 'di luar lingkup evaluasi'
+        },
         pairAdviceTitle: 'Positif yang dicuri — diurutkan menurut kegagalan yang dapat dipulihkan',
+        impactRecovers: 'memulihkan {n}',
+        impactSilences: 'membungkam {m}',
+        silenceConfirmTitle: 'Terapkan tag yang membungkam positif?',
+        silenceConfirmBody:
+          'Usulan ini membungkam positif terukur pada repositori target sambil memulihkan yang dicuri. Menerapkannya adalah pertimbangan sadar yang ditanggung admin.',
+        silenceCancel: 'Batal',
+        silenceApply: 'Tetap terapkan',
         pairRecovers: 'Memperbaiki pasangan ini memulihkan {n} dari {m} positif yang hilang',
         sharpeningTitle: 'Penajaman aditif — tag claim dan istilah head untuk repositori ini',
         sharpeningRejected:
@@ -3898,6 +3931,10 @@ export default {
         removeTip: 'Hapus "{tag}" — tag ini memveto {n} tes positif',
         tripwire: 'Siklus ini merusak {n} tes positif — tag yang ditambahkan terlalu menekan. Kembalikan?',
         tripwireRevert: 'Lihat opsi pengembalian',
+        generationShortfall:
+          'Menghasilkan {got} dari {want} positif — generator berhenti sebelum target. Buat ulang jika cakupan penting.',
+        generationShortfallStalled:
+          'Menghasilkan {got} dari {want} positif — generator berhenti di tengah proses. Buat ulang jika cakupan penting.',
         staleSnapshot: 'Tag berubah sejak suite ini dibuat — buat ulang untuk baris terlarang yang terbaru.',
         ledger: {
           title: 'Buku besar suntingan',

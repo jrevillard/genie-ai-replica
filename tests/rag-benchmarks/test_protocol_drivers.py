@@ -2059,7 +2059,7 @@ def test_the_config_b_driver_assembles_the_pipeline_it_ships(monkeypatch):
     # the attribute is set whatever the module carries.
     monkeypatch.setattr(
         "arango.ArangoClient",
-        lambda hosts: type("C", (), {"db": lambda self, *a, **k: None})(),
+        lambda hosts, **kw: type("C", (), {"db": lambda self, *a, **k: None})(),
         raising=False,
     )
 

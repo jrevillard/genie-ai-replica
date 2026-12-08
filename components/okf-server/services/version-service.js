@@ -410,12 +410,24 @@ async function mintVersion(repo_id, opts = {}, actor) {
             return `${c.concept_id} (${kinds})`;
           })
           .join('; ');
+        // #2431: an acknowledgement the repo carries but that no longer
+        // covers the current rows is NAMED — the curator reads why the gate
+        // stayed shut instead of a bare review-required wall.
+        const staleAckNote =
+          opts.piiAck && opts.piiAck.by
+            ? ' Your existing acknowledgement (by ' +
+              opts.piiAck.by +
+              ' at ' +
+              (opts.piiAck.at || 'unknown time') +
+              ') predates the last scan or no longer covers the current rows — re-scan and re-acknowledge.'
+            : '';
         throw new VersionError(
           'PII_GATE_BLOCKED',
           `${piiHits.length} concept(s) contain flagged entities (review required): ${detail}. ` +
             'To clear a flag: open the concept in the editor and remove or alter the flagged entity — ' +
             'saving re-scans it automatically and the flag clears. ' +
-            'If the entities are legitimate for publication (e.g. official contact details), acknowledge and continue.',
+            'If the entities are legitimate for publication (e.g. official contact details), acknowledge and continue.' +
+            staleAckNote,
           409
         );
       }

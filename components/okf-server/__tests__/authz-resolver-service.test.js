@@ -53,8 +53,12 @@ describe('deriveScopeAuthz (shared with write-side callerAuthz)', () => {
     expect(deriveScopeAuthz([], true)).toEqual({ isSuperAdmin: true, authorizedRepoIds: null });
   });
 
-  test('repo wildcard scope → unrestricted (even at read level)', () => {
-    expect(deriveScopeAuthz(['okf:itu:*:read'], false)).toEqual({ isSuperAdmin: true, authorizedRepoIds: null });
+  test('#2124: a READ-level wildcard is unrestricted but NOT superadmin', () => {
+    expect(deriveScopeAuthz(['okf:itu:*:read'], false)).toEqual({ isSuperAdmin: false, authorizedRepoIds: null });
+  });
+
+  test('an ADMIN-level wildcard stays superadmin', () => {
+    expect(deriveScopeAuthz(['okf:itu:*:admin'], false)).toEqual({ isSuperAdmin: true, authorizedRepoIds: null });
   });
 
   test('typo level grants NOTHING — not a wildcard, not in the set', () => {

@@ -89,6 +89,8 @@ part 'model/api_database_optimize_post200_response.dart';
 part 'model/api_database_optimize_post200_response_results_inner.dart';
 part 'model/api_me_delete_post200_response.dart';
 part 'model/api_me_reset_data_post200_response.dart';
+part 'model/api_okf_concepts_resolve_repos_post_request.dart';
+part 'model/api_okf_concepts_resolve_repos_post_request_pairs_inner.dart';
 part 'model/api_queries_get200_response.dart';
 part 'model/api_queries_get200_response_pagination.dart';
 part 'model/api_queries_get200_response_queries_inner.dart';

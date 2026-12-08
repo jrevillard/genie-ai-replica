@@ -32,7 +32,12 @@ function getOidcConfig() {
     post_logout_redirect_uri: origin,
     response_type: 'code',
     scope: 'openid profile email roles',
-    automaticSilentRenew: true
+    automaticSilentRenew: true,
+    // #2194 — the proactive renew fires at T-60s of access-token expiry
+    // (pinned explicitly; oidc's default happens to be 60 — this documents
+    // the keep-alive contract so a default change cannot silently strand a
+    // curation session at expiry).
+    expiringNotificationTimeInSeconds: 60
   };
 }
 

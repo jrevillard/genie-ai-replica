@@ -8,13 +8,15 @@ const { sanitizePath } = require('../../domain/security/path-sanitizer');
  * @param {{uploadDir: string, logger?: Object}} deps
  */
 function createFileStore({ uploadDir, logger = null }) {
-  // sanitizePath accepts the base directory itself; a '' or '.' user key would
-  // resolve to it and a recursive rm there would erase every user's uploads.
+  const root = path.resolve(uploadDir);
+  // sanitizePath accepts the base directory itself. The check is on the
+  // RESOLVED path, not the raw string: './', 'a/..' or 'user-1/..' all
+  // normalize to the root, and a recursive rm there would erase every user's
+  // uploads.
   const userDir = (userKey) => {
-    if (typeof userKey !== 'string' || userKey.trim() === '' || userKey === '.') {
-      throw new Error('file-store: userKey must name a user directory');
-    }
-    return sanitizePath(uploadDir, userKey, logger);
+    const dir = sanitizePath(root, userKey, logger);
+    if (dir === root) throw new Error('file-store: userKey must name a user directory');
+    return dir;
   };
 
   return {
@@ -23,13 +25,18 @@ function createFileStore({ uploadDir, logger = null }) {
       // Both segments are validated before anything touches the disk: a
       // rejected name must not leave an empty user directory behind.
       const filePath = sanitizePath(dir, fileName, logger);
-      const createdDir = !fs.existsSync(dir);
-      if (createdDir) fs.mkdirSync(dir, { recursive: true });
+      let createdDir = false;
+      try {
+        const first = await fs.promises.mkdir(dir, { recursive: true });
+        createdDir = Boolean(first); // recursive mkdir returns the first created path
+      } catch (err) {
+        if (err.code !== 'EEXIST') throw err;
+      }
       await fs.promises.writeFile(filePath, content);
       // The key describes where the file ACTUALLY landed (the sanitized path),
       // not the raw inputs: a normalizing input (a/../b) must not point the
       // public URL elsewhere.
-      const key = path.relative(uploadDir, filePath).split(path.sep).join('/');
+      const key = path.relative(root, filePath).split(path.sep).join('/');
       return { key, createdDir, dir };
     },
 
@@ -39,11 +46,12 @@ function createFileStore({ uploadDir, logger = null }) {
 
     async removeUserFiles(userKey) {
       const dir = userDir(userKey);
-      if (!fs.existsSync(dir)) return { removed: false };
+      const existed = fs.existsSync(dir);
       await fs.promises.rm(dir, { recursive: true, force: true });
-      // force:true succeeds on a path that vanished meanwhile: report that the
-      // directory is GONE, not that this call is the one that removed it.
-      return { removed: true };
+      // force:true succeeds on a path that vanished meanwhile: this reports
+      // that the directory is GONE, not that this call is the one that
+      // removed it (the port says so).
+      return { removed: existed };
     }
   };
 }

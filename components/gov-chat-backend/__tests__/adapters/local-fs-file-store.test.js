@@ -31,12 +31,14 @@ describe('adapters/local-fs file-store', () => {
   });
 
   it.each([
-    ['user key', '../escape', 'x.png'],
-    ['file name', 'user-1', '../escape.png'],
-    ['empty user key', '', 'x.png'],
-    ['dot user key', '.', 'x.png']
-  ])('refuses %s', async (_label, userKey, fileName) => {
-    await expect(store.write(userKey, fileName, Buffer.from('x'))).rejects.toThrow(/traversal|user directory/);
+    ['user key traversal', '../escape', 'x.png', /Path traversal/],
+    ['file name traversal', 'user-1', '../escape.png', /Path traversal/],
+    ['empty user key', '', 'x.png', /user directory/],
+    ['dot user key', '.', 'x.png', /user directory/],
+    ['dot-slash user key', './', 'x.png', /user directory/],
+    ['normalizing user key', 'a/..', 'x.png', /user directory/]
+  ])('refuses %s', async (_label, userKey, fileName, error) => {
+    await expect(store.write(userKey, fileName, Buffer.from('x'))).rejects.toThrow(error);
   });
 
   it('an empty user key never removes the uploads root', async () => {

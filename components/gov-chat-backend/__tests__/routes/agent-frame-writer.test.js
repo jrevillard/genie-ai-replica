@@ -1943,6 +1943,25 @@ describe('proxyAgentRun — client disconnect mid-run (res.on close)', () => {
     expect(onResumeRefused).toHaveBeenCalledTimes(1);
   });
 
+  it('a disconnect on an ORDINARY run (no resume) never fires the revert, even after the SSE opened', async () => {
+    // The net is for consumed decisions only: a plain question's close must
+    // not call the hook (the hook would revert a decision nobody made).
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
+    const onResumeRefused = jest.fn();
+
+    const res = fakeRes();
+    const runPromise = directRun(res, { onResumeRefused });
+    await flush();
+    expect(res.headersSent).toBe(true);
+
+    res.emit('close');
+    await runPromise;
+    await flush();
+
+    expect(onResumeRefused).not.toHaveBeenCalled();
+  });
+
   it('a disconnect before the SSE opened never fires the net: the route’s start-failure revert owns it', async () => {
     const onResumeRefused = jest.fn();
     axios.post.mockImplementation((_url, _body, options) => {

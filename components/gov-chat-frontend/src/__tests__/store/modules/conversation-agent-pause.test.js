@@ -471,6 +471,10 @@ describe('conversation store — agent pause', () => {
       callbacks.onAccepted();
       store.dispatch('conversation/abortStream');
       expect(store.state.conversation.resumePause).toBeNull();
+      // A previous failure marked the deployment offline: the refusal is
+      // still a server answer and must bring the pill back online.
+      store.commit('status/setOffline', 'down', { root: true });
+      expect(store.state.status.online).toBe(false);
 
       callbacks.onError(
         Object.assign(new Error('the pause path is not served'), { fromServer: true, code: 'AGENT_RESUME_REFUSED' })

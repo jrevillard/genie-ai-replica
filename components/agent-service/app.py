@@ -569,7 +569,9 @@ def _mcp_bindings(env, discovery: dict[str, dict[str, dict]], catalog) -> tuple[
     return tuple(bindings)
 
 
-_RUNTIME_BUILD_LOCK: asyncio.Lock | None = None
+# Module-level: asyncio primitives bind the loop only when first AWAITED
+# (creation is loop-free since 3.10), so one process-wide lock is safe.
+_RUNTIME_BUILD_LOCK = asyncio.Lock()
 
 
 async def _runtime_off_loop() -> RequestOrchestrator:
@@ -580,11 +582,9 @@ async def _runtime_off_loop() -> RequestOrchestrator:
     build ONCE under concurrency (a second waiter re-reads the singleton
     the first one filled); later requests read the built runtime with no
     lock at all."""
-    global _RUNTIME, _RUNTIME_BUILD_LOCK
+    global _RUNTIME
     if _RUNTIME is not None:
         return _RUNTIME
-    if _RUNTIME_BUILD_LOCK is None:
-        _RUNTIME_BUILD_LOCK = asyncio.Lock()
     async with _RUNTIME_BUILD_LOCK:
         if _RUNTIME is None:
             _RUNTIME = await run_build_off_loop(_build_orchestrator)

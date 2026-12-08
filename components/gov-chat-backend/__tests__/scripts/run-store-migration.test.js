@@ -21,6 +21,7 @@
 const migration = require('../../scripts/run-store/000-provision-agent-store.js');
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const MANIFEST = require('../../scripts/run-store/manifest.json');
@@ -263,8 +264,6 @@ describe('run-store migration (ADR-017 D2)', () => {
     // Hermetic: the entrypoint loads a repo-root .env (dotenv, four levels
     // up), so the spawn runs a COPY of the script laid out under a temp
     // root with no .env - a developer's own .env cannot leak in.
-    const fs = require('fs');
-    const os = require('os');
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'run-store-'));
     try {
       const scriptsDir = path.join(root, 'components/gov-chat-backend/scripts');

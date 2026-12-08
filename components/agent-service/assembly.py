@@ -34,11 +34,8 @@ from capabilities.search_knowledge import SearchKnowledgeCapability
 from capabilities.sources import ConceptSource
 from noagent.config import tolerant_flag, tolerant_positive_int
 
-# The driver's per-call HTTP bound, applied to the STORE's client only:
-# the store's demand runs synchronously on the single event loop, where the
-# driver default (60 s) could hold every request for minutes against an
-# unreachable store. The retrieval legs run off the loop with their own
-# deadline, so a generous-but-bounded value serves both.
+# The driver's per-call HTTP bound, applied to the STORE's client only (the
+# rationale lives in _arango_db_factory's docstring).
 ARANGO_REQUEST_TIMEOUT_S = 10
 
 
@@ -127,7 +124,7 @@ class _PillarNotDeployed:
         )
 
 
-def _arango_db_factory(arango_config: ArangoConfig, *, database: str | None = None):
+def _arango_db_factory(arango_config: ArangoConfig, *, database: str | None = None, request_timeout=None):
     """The one Arango client and the one factory the assembly hands out.
 
     The client is built HERE (the import stays a call-time import, so the
@@ -139,23 +136,22 @@ def _arango_db_factory(arango_config: ArangoConfig, *, database: str | None = No
     the corpus share the server, not the database): the corpus adapters
     read ``corpus_database``, the memory store writes ``database``. Left
     unset, the handle is the store's - the credential's home.
+
+    ``request_timeout`` is the driver's per-call HTTP bound, an EXPLICIT
+    choice by the caller (never inferred from ``database``): the store's
+    client takes ``ARANGO_REQUEST_TIMEOUT_S`` because the store's DEMAND
+    (memory.require_provisioned) can run against an unreachable store, and
+    the driver default is 60 s per call. The corpus client keeps the
+    driver default: its legs run off the loop under the tool deadline
+    (AGENT_TOOL_TIMEOUT_MS), and a short bound there would fail a
+    legitimately slow AQL on a large graph before the configured budget
+    does.
     """
     import arango
 
     target = database or arango_config.database
-    # request_timeout: the driver's per-call HTTP bound, SHORT only on the
-    # store's client. The store's DEMAND (memory.require_provisioned) runs
-    # synchronously on the event loop at the first request, and the
-    # assembly is single-loop: the driver default (60 s per call) could
-    # hold every request for minutes against an unreachable store. The
-    # corpus client keeps the driver default: its legs run off the loop
-    # under the tool deadline (AGENT_TOOL_TIMEOUT_MS), and a short bound
-    # there would fail a legitimately slow AQL on a large graph before the
-    # configured budget does.
-    if database is None:
-        client = arango.ArangoClient(hosts=arango_config.url, request_timeout=ARANGO_REQUEST_TIMEOUT_S)
-    else:
-        client = arango.ArangoClient(hosts=arango_config.url)
+    client_kwargs = {"request_timeout": request_timeout} if request_timeout is not None else {}
+    client = arango.ArangoClient(hosts=arango_config.url, **client_kwargs)
 
     def db_factory(_graph_name: str = ""):
         # One factory for the whole assembly: the search capability names
@@ -340,7 +336,7 @@ def build_stateless_adapters(env=None) -> StatelessAdapters:
     # import path keeps importing the seam (loop/budget/events consumers)
     # free of it.
     corpus_factory = _arango_db_factory(arango_config, database=arango_config.corpus_database)
-    store_factory = _arango_db_factory(arango_config)
+    store_factory = _arango_db_factory(arango_config, request_timeout=ARANGO_REQUEST_TIMEOUT_S)
     # The RESOLVED environment, not the raw argument: inside one assembly
     # the ``env`` argument means one thing — the mapping the adapters read.
     search = build_search_capability(source, db_factory=corpus_factory, arango_config=arango_config)

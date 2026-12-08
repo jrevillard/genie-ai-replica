@@ -45,10 +45,7 @@ metadata:
     {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "backend") | nindent 4 }}
   annotations:
     "helm.sh/hook": post-install,post-upgrade,post-rollback
-    {{- /* AFTER db-migrations (weight 5): the interim corpus read grant
-    targets the corpus database, which that Job creates when a
-    deployment names a dedicated one - a grant on a database that does
-    not exist yet is a 404 and fails the whole install. */}}
+    {{- /* weight 6: AFTER db-migrations (5) - why, in the header above. */}}
     "helm.sh/hook-weight": "6"
     "helm.sh/hook-delete-policy": hook-succeeded,before-hook-creation
 spec:
@@ -74,47 +71,9 @@ spec:
       {{- /* Helm's --wait tracks BUILT-IN kinds only (the ArangoDeployment
       is a custom resource): the hook can start while ArangoDB is still
       bootstrapping. Same wait-for-arango initContainer as the sibling
-      db-migrations Job. */}}
+      db-migrations Job (one _lib partial). */}}
       initContainers:
-        - name: wait-for-arango
-          image: {{ include "genieai-umbrella.toolingImage" . }}
-          imagePullPolicy: IfNotPresent
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: ["ALL"]
-          env:
-            - name: ARANGO_USER
-              value: "root"
-            - name: ARANGO_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: arango-root-secret
-                  key: password
-          command:
-            - sh
-            - -c
-            - |
-              url="{{ include "genieai-umbrella.arangoURL" . }}/_api/version"
-              # busybox wget has no --user/--password: the basic-auth pair
-              # rides in the userinfo form instead (busybox wget decodes
-              # %XX escapes there). Encode the four userinfo-delimiter
-              # characters, % first.
-              prefix="${url%%://*}"
-              upw="$ARANGO_USER:$ARANGO_PASSWORD"
-              upw="${upw//%/%25}"; upw="${upw//@/%40}"; upw="${upw//:/%3A}"; upw="${upw//\//%2F}"
-              authurl="${prefix}://${upw}@${url#*://}"
-              i=0
-              while [ "$i" -lt 100 ]; do
-                if wget -q -O /dev/null "$authurl" >/dev/null 2>&1; then
-                  echo "arangodb is up: $url"
-                  exit 0
-                fi
-                i=$((i+1))
-                sleep 3
-              done
-              echo "arangodb did not answer $url within 300s" >&2
-              exit 1
+        {{- include "genieai-umbrella.waitForArangoInitContainer" . | nindent 8 }}
       containers:
         - name: agent-run-store-migrations
           image: {{ if $registry }}{{ $registry }}/{{ end }}{{ $img.repository | default "genie-ai-db-migrations" }}:{{ $imgTag }}

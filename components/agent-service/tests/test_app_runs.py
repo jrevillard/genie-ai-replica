@@ -557,19 +557,14 @@ def test_the_first_request_builds_the_runtime_once_off_the_event_loop(monkeypatc
         return "the-runtime"
 
     monkeypatch.setattr(app_module, "_build_orchestrator", slow_build)
+    # monkeypatch restores the singleton at teardown, so later tests rebuild
+    # their own runtime.
     monkeypatch.setattr(app_module, "_RUNTIME", None)
-    monkeypatch.setattr(app_module, "_RUNTIME_BUILD_LOCK", None)
 
     async def scenario():
         return await asyncio.gather(app_module._runtime_off_loop(), app_module._runtime_off_loop())
 
-    # Clear the singleton the scenario fills, so later tests rebuild theirs.
-    monkeypatch.setattr(app_module, "_RUNTIME", None, raising=False)
-    try:
-        assert asyncio.run(scenario()) == ["the-runtime", "the-runtime"]
-    finally:
-        app_module._RUNTIME = None
-        app_module._RUNTIME_BUILD_LOCK = None
+    assert asyncio.run(scenario()) == ["the-runtime", "the-runtime"]
     # Once, and not on the loop's thread: the build pool's own worker ran it.
     assert len(builds) == 1
     assert builds[0] != threading.main_thread().name

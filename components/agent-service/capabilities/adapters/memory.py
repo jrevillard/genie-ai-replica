@@ -68,19 +68,22 @@ class ArangoMemoryStore:
         of the run surface), never per request: the schema is static for
         the process life.
         """
-        try:
-            exists = self._db.has_collection(self._collection)
-        except Exception as failure:  # noqa: BLE001 - any driver failure is the store's absence
+        def unusable(failure: Exception) -> ValueError:
             # The database itself missing, an auth refusal, an unreachable
             # server: all are "the store this credential names is not
             # there", and the boot must say so by name rather than leak a
             # driver exception. The next request retries (the runtime is
             # not cached on a failed build), so a transient outage heals.
-            raise ValueError(
+            return ValueError(
                 f"the agent run store is not usable ({type(failure).__name__}: {failure}): "
                 "the deployment's migrate tier provisions the store (ADR-017 D2) - "
                 "run the migrations for this deployment before starting the agent"
-            ) from failure
+            )
+
+        try:
+            exists = self._db.has_collection(self._collection)
+        except Exception as failure:  # noqa: BLE001 - any driver failure is the store's absence
+            raise unusable(failure) from failure
         if not exists:
             raise ValueError(
                 f"the agent run store has no {self._collection!r} collection: "
@@ -94,11 +97,7 @@ class ArangoMemoryStore:
             # the same "store not usable" the collection read converts; a
             # driver exception escaping here would reach the run surface as
             # an unmapped 500 instead of the named 503.
-            raise ValueError(
-                f"the agent run store is not usable ({type(failure).__name__}: {failure}): "
-                "the deployment's migrate tier provisions the store (ADR-017 D2) - "
-                "run the migrations for this deployment before starting the agent"
-            ) from failure
+            raise unusable(failure) from failure
         missing = [
             name
             for name, wanted in (

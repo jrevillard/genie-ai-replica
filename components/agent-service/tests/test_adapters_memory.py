@@ -389,10 +389,10 @@ def test_the_assembly_refuses_a_misprovisioned_store_by_name(monkeypatch):
 
 
 def test_the_client_carries_a_short_request_timeout(monkeypatch):
-    # The store's demand runs synchronously on the single event loop at the
-    # first request: the driver's default per-call timeout (60 s, with
-    # retries) would hold every request for minutes against an unreachable
-    # store. The assembly pins a short one.
+    # The store's demand runs at the first request against a possibly
+    # unreachable store: the driver's default per-call timeout (60 s, with
+    # retries) would stall the first run for minutes. The assembly pins a
+    # short bound on the store's client only.
     import arango
 
     import assembly
@@ -407,10 +407,13 @@ def test_the_client_carries_a_short_request_timeout(monkeypatch):
             return FakeDb()
 
     monkeypatch.setattr(arango, "ArangoClient", Client)
-    assembly._arango_db_factory(assembly.ArangoConfig.load({"ARANGO_URL": "http://arango.invalid:8529"}))
-    # The STORE's client (no database override) carries the short bound;
-    # the corpus client keeps the driver default (its legs run off the loop
-    # under the tool deadline).
+    assembly._arango_db_factory(
+        assembly.ArangoConfig.load({"ARANGO_URL": "http://arango.invalid:8529"}),
+        request_timeout=assembly.ARANGO_REQUEST_TIMEOUT_S,
+    )
+    # The corpus client keeps the driver default (its legs run off the loop
+    # under the tool deadline): the bound is the caller's EXPLICIT choice,
+    # never inferred from which database the handle names.
     assembly._arango_db_factory(assembly.ArangoConfig.load({}), database="the-corpus-db")
     assert seen[0].get("request_timeout") == assembly.ARANGO_REQUEST_TIMEOUT_S
     assert "request_timeout" not in seen[1]

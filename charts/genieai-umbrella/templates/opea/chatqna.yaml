@@ -40,9 +40,18 @@
   services.documentRepository.port / services.backend.port;
   keycloak-service:8080/auth). Container/listen port 8888; healthcheck
   hits `/health` on that port.
+
+  RERANKING_STRATEGY follows the retrieval tier's key
+  (opea.retriever.rerankingStrategy) — the same key the retriever and
+  agent templates read, so one values override moves the retriever,
+  agent and chatqna lanes. The
+  legacy opea.chatqna.rerankingStrategy key still wins for THIS lane
+  while the alias exists (one release), so an existing overlay keeps
+  tuning chatqna; leave it unset to follow the retrieval tier.
 */}}
 {{- $opea := .Values.opea | default dict -}}
 {{- $opeaChatqna := $opea.chatqna | default dict -}}
+{{- $opeaRetriever := $opea.retriever | default dict -}}
 {{- $opeaModels := $opea.models | default dict -}}
 {{- $opeaModelsLlm := $opeaModels.llm | default dict -}}
 {{- $opeaTranslation := $opea.translation | default dict -}}
@@ -72,7 +81,7 @@
     (dict "name" "VLLM_MODEL_ID" "value" "")
     (dict "name" "MODEL_DETECT_TTL" "value" "60")
     (dict "name" "VLLM_TRANSLATION_MODEL_ID" "value" ($opeaTranslation.modelId | default "google/gemma-3-4b-it" | toString))
-    (dict "name" "RERANKING_STRATEGY" "value" ($opeaChatqna.rerankingStrategy | default "slice" | toString))
+    (dict "name" "RERANKING_STRATEGY" "value" ($opeaChatqna.rerankingStrategy | default ($opeaRetriever.rerankingStrategy | default "slice") | toString))
     (dict "name" "RERANKING_THRESHOLD" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaChatqna.rerankingThreshold "default" "0.75")))
     (dict "name" "RERANKER_TOP_N" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaChatqna.rerankerTopN "default" "3")))
     (dict "name" "RETRIEVER_ARANGO_K" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaChatqna.retrieverArangoK "default" "20")))

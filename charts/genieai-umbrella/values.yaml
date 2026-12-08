@@ -1480,7 +1480,7 @@ opea:
     # (scripts/ci/values-surface-check.py keeps this list complete).
     chatqnaType: "ChatQnA"                # CHATQNA_TYPE; OPEA pipeline name
     logLevel: "info"                      # LOG_LEVEL
-    rerankingStrategy: "slice"            # RERANKING_STRATEGY: slice | threshold | slice_threshold | knee_threshold | adaptive
+    rerankingStrategy: ""                 # DEPRECATED (one release): legacy alias of opea.retriever.rerankingStrategy (RERANKING_STRATEGY: slice | threshold | slice_threshold | knee_threshold | adaptive). The retrieval tier's key is the single home — one override there moves chatqna, the retriever and the agent together; while the alias exists the chatqna lane reads it FIRST, so an existing overlay keeps tuning chatqna alone. Leave "" (default) unless you mean to override ONLY chatqna. Remove with the next chart minor.
     rerankingThreshold: "0.75"            # RERANKING_THRESHOLD (threshold strategies)
     rerankerTopN: "3"                     # RERANKER_TOP_N (slice strategies)
     rerankerScoreCalibration: "none"      # RERANKER_SCORE_CALIBRATION

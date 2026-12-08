@@ -258,8 +258,9 @@ the dense and BM25 legs, the fusion, the query embedding, the TEI rerank call, t
 policy, the `RETRIEVER_*` / `RERANKING_*` knob family and the vector-index decision. It carries
 **no `comps`, no `OpeaComponent`, no OPEA protocol**. The retrieval logic is PORTED out of
 `genie-ai-overlay/retriever/genieai_retriever_arangodb.py`; it cannot move as a file because it
-imports `comps` at module level (`:21-22`). Both existing copies are then deleted. The contract
-is a versioned `POST /v1/retrieve` and `POST /v1/read`. The agent keeps a thin HTTP client
+imports `comps` at module level (`:21-22`). The agent's copy is deleted with the split; the
+legacy retriever's copy stays until the retirement (R3), because it still serves the line that
+answers through `chatqna`. The contract is a versioned `POST /v1/retrieve` and `POST /v1/read`. The agent keeps a thin HTTP client
 behind the unchanged `DocumentCapabilityPort`. Its identity adapter calls the batched endpoint
 ADR agentic-017 D12 asked for, delivered on `main` by #2412
 (`POST /api/okf/concepts/resolve-repos`).
@@ -461,6 +462,7 @@ decision kernels. They are listed once, by slice, so none is lost.
   key.
 - **Step 12 — the Testing Lab on the run API.** The RAGAS suite's default serve URL follows
   (`ragas-suite-service.js:555`): the migration is accepted on the path the UI takes.
+- **The E2E gate (#2461).** A coverage audit of `tests/e2e/` against every step — 62 specs today, four of them driving the agent lane — then the missing specs, then the whole suite re-run on the result to be merged.
 - **Step 13 — the retirement, after the merge to `main`.** Render defaults that keep the chart
   installable without the legacy family; what answers on `release/el-salvador`, through the
   path the citizen reads; a written answer to each "roll back per §4" trigger; the legacy arm's
@@ -486,34 +488,37 @@ decision kernels. They are listed once, by slice, so none is lost.
 
 ## Build order
 
-The filed issues keep their numbers (#2405–#2412); this record's step numbers are its own.
+The filed issues keep their numbers (#2405–#2412, #2453–#2461); this record's step numbers are
+its own.
 ADR agentic-017's slices 1, 1b, 3, 4 and 12 are merged (#2401, #2402, #2403, #2404,
 #2378/#2380/#2389) and are not in this table. Each step lands alone except where a dependency
 is named.
 
 **The goal line (operator, 2026-12-08):** the migration is complete when every step up to 12
-is accepted on this branch — each behind its gate, and the A/B/C verdict re-rendered on the
-code that stays (R3). The branch then merges to `main` on the operator's GO. Nothing is asked
-of a deployment line before that merge: what answers on `release/el-salvador`, and the legacy
+is accepted on this branch — each behind its gate, the A/B/C verdict re-rendered on the code
+that stays (R3), and the whole E2E suite re-run on the result to be merged, completed where a
+slice left no spec. The branch then merges to `main` on the operator's GO. Nothing is asked of
+a deployment line before that merge: what answers on `release/el-salvador`, and the legacy
 retirement R3 conditions on it, are step 13 and come after.
 
 | Step | Content | Slice |
 |---|---|---|
 | 0 | This ADR, validated | — |
-| 1a | Refactor, no behaviour change: the noagent configuration helpers and the lane port into the kernel; the noagent pipeline to `measurement/` | new |
-| 1b | Contract change: `egress` required and three-class, `text_fields`, catalog version 2; the loader and chart refusals. No shipped entry omits `egress`, so the new refusal bites only a future entry. | new |
-| 1c | Runtime selection made explicit (R5): one chart value, the refusal at render and at startup | new |
+| 1a | Refactor, no behaviour change: the noagent configuration helpers and the lane port into the kernel; the noagent pipeline to `measurement/` | #2453 |
+| 1b | Contract change: `egress` required and three-class, `text_fields`, catalog version 2; the loader and chart refusals. No shipped entry omits `egress`, so the new refusal bites only a future entry. | #2454 |
+| 1c | Runtime selection made explicit (R5): one chart value, the refusal at render and at startup | #2455 |
 | 2 | Run-store provisioning — merged (017 slice 5) | #2405, done |
 | 3 | BM25 view creation in dataprep — merged (017 slice 4) | #2404, done |
 | 4 | Store-backed admission lane, then the 2-replica posture with its PodDisruptionBudget, which lifts the chart refusal (017 slice 6) | #2406 |
-| 5 | okf-server availability (017 slice 11's dependency). The batched identity endpoint is on this branch: #2412 merged on `main`, and the prd branch has absorbed it | #2412, done |
+| 5 | okf-server availability (017 slice 11's dependency). The batched identity endpoint is on this branch: #2412 merged on `main`, and the prd branch has absorbed it | #2412 done; #2456 |
 | 6 | Identity at ingress and bimodal scope (017 slice 7) | #2407 |
 | 7 | Pause in the store (#2408); audit, single-writer usage and the run-event trace per R2 and R9 (#2409); `resumed_from` and the interim per-repo fence (#2410) — 017 slices 8, 9, 10 | #2408, #2409; #2410 done |
 | 8 | retrieval-service skeleton, then the corpus split (017 slice 11). Needs 5 and 6. Deletes the agent's corpus adapters, its lazy view creation and the interim fence. | #2411, **re-targeted** |
-| 9 | Least privilege for every service | new |
-| 10 | `kernel_contracts`, the pipeline registry, the non-RAG pilot pack. The kernel/pack ratchet lands here. | new |
-| 11 | ANN recall measurement, then the flip | new |
-| 12 | The Testing Lab answers through the agent run API, and the RAGAS suite's default follows (`ragas-suite-service.js:555` names chatqna today). Needs 10. The last step before the merge to `main`. | new |
+| 9 | Least privilege for every service | #2457 |
+| 10 | `kernel_contracts`, the pipeline registry, the non-RAG pilot pack. The kernel/pack ratchet lands here. | #2458 |
+| 11 | ANN recall measurement, then the flip | #2459 |
+| 12 | The Testing Lab answers through the agent run API, and the RAGAS suite's default follows (`ragas-suite-service.js:555` names chatqna today). Needs 10. | #2460 |
+| 12b | The whole E2E suite is re-run on the result to be merged, completed where a slice left no spec. After 12. The last gate before the merge to `main`. | #2461 |
 | 13 | After the merge to `main`: `release/el-salvador` has its own answering leg; then the legacy retirement per R3. | new, not filed |
 
 ## Ratchets

@@ -482,3 +482,137 @@ describe('scanConcept — pii_scan_error reason persistence', () => {
     spy.mockRestore();
   });
 });
+
+// ─── scanRepoConcepts — the tally guard (#2430) ──────────────────────────────
+// A completed pass that flags an implausible share of a repository is not
+// evidence — it is a degraded scanner or a mid-run accept-ledger race being
+// attested as compliance. The guard refuses the PASS (PII_SCAN_FAILED): no
+// repo stamp, the run doc lands 'failed' carrying the tally, the operator
+// re-runs. A normal pass (mixed verdicts) and a small repo (below the floor)
+// must never trip it.
+describe('scanRepoConcepts — the tally guard (#2430)', () => {
+  beforeEach(() => {
+    mockDb._reset();
+    jest.clearAllMocks();
+    delete process.env.PII_SCAN_HIT_RATIO_CLAMP;
+    delete process.env.PII_SCAN_CLAMP_MIN_SCANNED;
+  });
+
+  // Seed n concepts (the first hitCount carry a real email shape), a repo doc
+  // at pii_scan_status 'pending', the two AQL surfaces the pass reads (the
+  // concept-id listing and the gate's COLLECT queries), and a sidecar that
+  // flags only payloads whose scanned text carries the email.
+  function seedRepo(n, hitCount) {
+    for (let i = 1; i <= n; i++) {
+      const hit = i <= hitCount;
+      const cid = 'c' + String(i).padStart(3, '0');
+      mockDb.collection('okf_concepts_meta').save({
+        _key: 'r1-' + cid, // the mock keys by _key || repo_id — without an
+        // explicit key every row lands under 'r1' and overwrites the last
+        repo_id: 'r1',
+        concept_id: cid,
+        frontmatter: {},
+        body: hit ? 'john@x.org hi' : 'plain body ' + i
+      });
+    }
+    mockDb._stores.okf_repositories = { r1: { _key: 'r1', repo_id: 'r1', pii_scan_status: 'pending' } };
+    mockDb.query.mockImplementation(async (q) => {
+      const text = String(typeof q === 'string' ? q : (q && q.query) || '');
+      if (text.includes('RETURN m.concept_id')) {
+        const ids = Object.values(mockDb._stores.okf_concepts_meta)
+          .filter((d) => d.repo_id === 'r1')
+          .map((d) => d.concept_id)
+          .sort();
+        return { all: async () => ids };
+      }
+      return { all: async () => [] }; // the gate's COLLECT queries: empty state set
+    });
+    mockSidecarPost.mockImplementation(async (_path, data) => ({
+      data: {
+        results: [
+          { id: 'frontmatter', text: '', hits: [], counts_by_type: {} },
+          {
+            id: 'body',
+            text: '',
+            hits: JSON.stringify(data).includes('john@x.org')
+              ? [{ type: 'EMAIL_ADDRESS', start: 0, end: 11, score: 0.9 }]
+              : [],
+            counts_by_type: {}
+          }
+        ]
+      }
+    }));
+  }
+
+  it('a pathological tally (all-hit) fails the pass PII_SCAN_FAILED and never stamps the repo', async () => {
+    seedRepo(22, 22);
+    await expect(piiService.scanRepoConcepts('r1')).rejects.toMatchObject({ code: 'PII_SCAN_FAILED' });
+    expect(mockDb._stores.okf_repositories.r1.pii_scan_status).toBe('pending');
+  });
+
+  it('a normal pass (mixed verdicts under the clamp) completes and stamps the repo', async () => {
+    seedRepo(22, 5);
+    const tally = await piiService.scanRepoConcepts('r1');
+    expect(tally.hit).toBe(5);
+    expect(tally.scanned).toBe(22);
+    expect(mockDb._stores.okf_repositories.r1.pii_scan_status).toBe('complete');
+  });
+
+  it('below the small-repo floor the clamp stays silent (a 10/10 all-hit pass completes)', async () => {
+    seedRepo(10, 10);
+    const tally = await piiService.scanRepoConcepts('r1');
+    expect(tally.hit).toBe(10);
+    expect(mockDb._stores.okf_repositories.r1.pii_scan_status).toBe('complete');
+  });
+
+  it('the clamp ratio is tunable (PII_SCAN_HIT_RATIO_CLAMP=0.1 trips on 4/22)', async () => {
+    process.env.PII_SCAN_HIT_RATIO_CLAMP = '0.1';
+    try {
+      seedRepo(22, 4);
+      await expect(piiService.scanRepoConcepts('r1')).rejects.toMatchObject({ code: 'PII_SCAN_FAILED' });
+      expect(mockDb._stores.okf_repositories.r1.pii_scan_status).toBe('pending');
+    } finally {
+      delete process.env.PII_SCAN_HIT_RATIO_CLAMP;
+    }
+  });
+
+  it('exactly at the clamp passes (11/22 with the default 0.5 is not > 0.5)', async () => {
+    seedRepo(22, 11);
+    const tally = await piiService.scanRepoConcepts('r1');
+    expect(tally.hit).toBe(11);
+    expect(mockDb._stores.okf_repositories.r1.pii_scan_status).toBe('complete');
+  });
+
+  it('exactly at the floor is IN-guard (20/11 refuses)', async () => {
+    seedRepo(20, 11);
+    await expect(piiService.scanRepoConcepts('r1')).rejects.toMatchObject({ code: 'PII_SCAN_FAILED' });
+    expect(mockDb._stores.okf_repositories.r1.pii_scan_status).toBe('pending');
+  });
+
+  it('one below the floor is out-of-guard (19/10 completes)', async () => {
+    seedRepo(19, 10);
+    const tally = await piiService.scanRepoConcepts('r1');
+    expect(tally.hit).toBe(10);
+    expect(mockDb._stores.okf_repositories.r1.pii_scan_status).toBe('complete');
+  });
+
+  it('the denominator is SCANNED, not enumerated (11/21 refuses where 11/22 would not)', async () => {
+    seedRepo(21, 11); // 11 hits + 10 clean
+    // The listing carries one extra id whose meta row is gone: missing=1,
+    // scanned=21 — the guard's ratio is 11/21 (0.524 > 0.5, refuses). A
+    // wrong denominator (hit/total = 11/22 = exactly 0.5) would NOT refuse.
+    const prev = mockDb.query.mockImplementation;
+    mockDb.query.mockImplementation(async (q) => {
+      const text = String(typeof q === 'string' ? q : (q && q.query) || '');
+      if (text.includes('RETURN m.concept_id')) {
+        const ids = Object.values(mockDb._stores.okf_concepts_meta)
+          .filter((d) => d.repo_id === 'r1')
+          .map((d) => d.concept_id)
+          .sort();
+        return { all: async () => ids.concat('ghost') };
+      }
+      return prev ? prev(q) : { all: async () => [] };
+    });
+    await expect(piiService.scanRepoConcepts('r1')).rejects.toMatchObject({ code: 'PII_SCAN_FAILED' });
+  });
+});

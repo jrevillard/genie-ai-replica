@@ -1,19 +1,18 @@
 # ADR agentic-018: The agentic platform target — a general kernel, capability packs, and a retrieval service
 
-- **Status**: Proposed (2026-12-08). Record of an operator-commissioned target-architecture
-  study, reviewed through four independent lenses, then deliberated by seven reviewers in five
-  rounds; code-anchored on the prd tip `f1170eea2`. The operator's rulings given during the study
-  are held as constraints. The nine rulings the study left open carry the reviewers' consensus
-  and stay the operator's to ratify (*Rulings*); R6 is ruled and R11 is new. Nothing here is
-  enforced until its slices land.
+- **Status**: Proposed (2026-12-08; accepted at merge). Record of an operator-commissioned
+  target-architecture study, reviewed through four independent lenses, then deliberated by seven
+  reviewers in five rounds; code-anchored on the prd tip `f1170eea2`. The operator's rulings
+  given during the study are held as constraints; the operator ratified the nine rulings the
+  study left open on 2026-12-08 (*Rulings*) and ruled R6 and R11 the same day. Not enforced
+  until the implementation slices land.
 - **Date**: 2026-12-08
 - **Decision owners**: GENIE.AI engineering (unchanged from ADR agentic-017)
 - **Binds**: ADR agentic-004 (the runtime port), agentic-005 (tool sources and the catalog),
   agentic-006 (pipelines and pause as a run outcome), agentic-009 (the core knows nothing of the
   outside), agentic-012 (the skill layer), agentic-015 (pause data ownership), agentic-017 (data
   ownership and scaling).
-- **Amends** — the first three pending the operator's ratification of the ruling named beside
-  them, the fourth already ruled:
+- **Amends** — each by an operator ruling of 2026-12-08, named beside it:
   - ADR agentic-005 — the catalog entry's two-value `egress` (T7, R10) and its field set, which
     gains `text_fields` (T4). T4 also records a value the code already carries and 005's text
     does not name: the third `kind`, `scratch` (#2316).
@@ -85,9 +84,9 @@ first-class; the bimodal corpus authorization). Three are added:
 The study left nine rulings open. A room of seven reviewers deliberated them on 2026-12-08, in
 five rounds and against the tree; each ruling came out with a position every reviewer of it
 signed (the security reviewer deliberated R7–R10). Three of the study's own recommendations were
-overturned from the code: R4, R8 and R9. The consensus is recorded below as the position of this
-record, and each ruling stays the operator's to ratify. A condition that is an acceptance
-criterion of a slice rather than a decision kernel is listed once under *Carried by the slices*.
+overturned from the code: R4, R8 and R9. The operator ratified the nine on 2026-12-08: the
+consensus below is the record's decision. A condition that is an acceptance criterion of a slice
+rather than a decision kernel is listed once under *Carried by the slices*.
 
 **R1 — Scale posture** (T11). *Replicas fixed at 2 with a PodDisruptionBudget, HPA deferred — or
 build the HPA prerequisites now?*
@@ -187,15 +186,13 @@ class, `external`?*
    (`assembly.py:238-240`).
 4. The agent has no default `0.0.0.0/0` egress: a named peer or a render refusal.
 
-**R11 — Repository birth posture** (new; born in the room). *Is a repository born
-`acl.restricted`?*
-It was not among the nine, and it reverses a shipped behaviour: new repositories default open
-(`components/okf-server/validators/repository-validator.js:13-17`). The room sent it to the
-operator with a position and no remaining dissent: yes — a repository is born restricted and is
-opened by a gesture; `PUT /:repo_id/access` exists
-(`components/okf-server/controllers/access-controller.js:256-257`). The default is set at birth,
-never read, or the flip hides every existing repository. Three of the six prefer the variant
-with no pre-chosen value: classification required at publication. The operator's ruling.
+**R11 — Repository birth posture** (born in the room). *Is a repository born `acl.restricted`?*
+**Ruled against by the operator (2026-12-08): a repository is born open, as today.** The room
+had proposed the reverse — born restricted, opened by a gesture — because under `open` nothing
+proves that a repository born after launch exposes nothing sensitive. That would have reversed
+a shipped behaviour (`components/okf-server/validators/repository-validator.js:13-17`); the
+behaviour stands, and `acl.restricted` stays a decision taken per repository
+(`components/okf-server/controllers/access-controller.js:256-257`).
 
 ## Decisions
 
@@ -555,13 +552,13 @@ passes.
 | `closed` as a government profile's default | Overturned from the code by the room (R4): a self-registering citizen would read no repository. |
 | Hash and size for every audited call | Replaced (R9): a bare hash is an enumeration oracle on a low-entropy argument. |
 | `azp` as the tenant claim | It names the calling application, not the tenant (R8). |
+| A repository born `acl.restricted` (R11) | Ruled against by the operator (2026-12-08): a repository is born open, as today. |
 | An acknowledgement knob for the inbound-PII risk | The dated activation of the switch is the acknowledgement; a knob family guards only the `helm --set` path (R7). |
 | A dedicated log instance for the trace, or a chained row MAC anchored in it | Both withdrawn in the lean pass: with the audit's integrity carried by its own rows, the trace is a diagnostic whose retention is the sink's one value (R2). |
 
 ## NOT settled
 
 - Which runtime the platform serves (T14), with its measured cost.
-- R11: whether a repository is born `acl.restricted`.
 - Tamper-evidence of a run against whoever holds the store credential: a whole run can be
   erased, since the audit's rows and the run record share the store. Named, accepted until a
   regulation asks otherwise.

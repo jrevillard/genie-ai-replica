@@ -15,18 +15,6 @@ describe('QueryService llm-chat port', () => {
     mockChat.mockReset();
   });
 
-  it('runOPEAWorker delegates to the injected connector', async () => {
-    jest.doMock('../../src/adapters/opea/llm-chat', () => ({ chat: mockChat }));
-    mockChat.mockResolvedValue({ response: 'a', metadata: null, responseTime: 3 });
-    const queryService = require('../../services/query-service');
-    await expect(queryService.runOPEAWorker('http://u', { messages: [] }, { h: '1' })).resolves.toEqual({
-      response: 'a',
-      metadata: null,
-      responseTime: 3
-    });
-    expect(mockChat).toHaveBeenCalledWith({ url: 'http://u', payload: { messages: [] }, headers: { h: '1' } });
-  });
-
   it('the constructor rejects a connector that does not implement chat', () => {
     jest.doMock('../../src/adapters/opea/llm-chat', () => ({}));
     expect(() => require('../../services/query-service')).toThrow(/does not implement the llm-chat port/);

@@ -1,21 +1,13 @@
-const { SpanStatusCode } = require('@opentelemetry/api');
+const { SpanStatusCode, trace } = require('@opentelemetry/api');
 
-// The tracer is injected by the caller; the lazy default reaches the SDK's
-// facade through its historical path (the same module the host initialized).
-let injectedTracer = null;
-
-function setTracer(tracer) {
-  injectedTracer = tracer;
-}
-
-function resolveTracer() {
-  if (injectedTracer) return injectedTracer;
-  const { getTracer } = require('../../../tracing');
-  return getTracer();
-}
+// The tracer comes from the GLOBAL provider the host registered (src/host/tracing.js
+// initializes the SDK): the adapter never imports the host. With no provider
+// (tests, observability off) the API returns a no-op tracer, which is exactly
+// the previous behaviour.
+const TRACER_NAME = 'genie-backend';
 
 function traceQuery(queryFn, { collection, operation }) {
-  const tracer = resolveTracer();
+  const tracer = trace.getTracer(TRACER_NAME);
   const span = tracer.startSpan(`db.${operation} ${collection}`);
   span.setAttribute('db.system', 'arangodb');
   span.setAttribute('db.name', process.env.ARANGO_DB || 'genie_db');
@@ -35,4 +27,4 @@ function traceQuery(queryFn, { collection, operation }) {
     });
 }
 
-module.exports = { traceQuery, setTracer };
+module.exports = { traceQuery };

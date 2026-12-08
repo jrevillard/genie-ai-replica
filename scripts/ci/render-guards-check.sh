@@ -1179,13 +1179,18 @@ expect_env_value() {
   local found
   found="$(printf '%s\n' "${GUARD_OUTPUT}" | awk -v want="${deploy}" -v env="${env_name}" -v expected_val="${expected}" '
     /^kind: /           { kind = $2; name = "" }
-    kind == "Deployment" && name == "" && /^  name: / { name = $2 }
-    name == want && $0 ~ "- name: " env "$" && !done {
-      getline v
-      sub(/^[[:space:]]*value: ?/, "", v)
-      gsub(/"/, "", v)
-      result = (v == expected_val) ? "" : v
-      done = 1
+    (kind == "Deployment" || kind == "Job") && name == "" && /^  name: / { name = $2 }
+    name == want && !done && (i = index($0, "- name: ")) > 0 {
+      # Literal string compare on the remainder, not a regex built from
+      # the env name: a name carrying a regex metachar would match the
+      # wrong rows or none, silently.
+      if (substr($0, i + 8) == env) {
+        getline v
+        sub(/^[[:space:]]*value: ?/, "", v)
+        gsub(/"/, "", v)
+        result = (v == expected_val) ? "" : v
+        done = 1
+      }
     }
     END { print (done && result == "") ? "OK" : (done ? result : "<absent>") }
   ')"
@@ -1202,9 +1207,12 @@ expect_env_value() {
 #     env knobs accept the spellings the compose lane accepts (a quoted
 #     capitalized "true" is ON; "1" is OFF — every consumer parses
 #     `.lower() == "true"`). The tier flags below are the smallest set
-#     that renders all three lanes at once: chatqna is a legacy-query
-#     component (#2359), the retriever follows opea.enabled, and the
-#     agent tier needs its budget rows (render-agent-flags).
+#     that renders all three lanes at once: chatqna AND the retriever
+#     ride the legacy-query components list (the default membership is
+#     [chatqna, embedding, retriever, reranker, translation], so their
+#     gate answers to opea.legacyQuery.enabled — opea.enabled alone
+#     leaves them unrendered), and the agent tier needs its budget rows
+#     (render-agent-flags).
 tier_flags() {
   valid_flags
   printf '%s\n' --set opea.enabled=true --set opea.legacyQuery.enabled=true \
@@ -1245,6 +1253,17 @@ expect_env_value "the \"1\" spelling stays OFF" \
 expect_fail "a numeric boolean knob is still refused" \
   "want boolean" \
   $(tier_flags) --set opea.retriever.retrieverHybridRetrievalEnabled=1
+#     e) the smtp boolean rows ride the same helper: a quoted
+#        capitalized spelling renders ON — the realm's smtpServer
+#        fields parse Boolean.parseBoolean (case-insensitive "true"
+#        only), exactly the helper's predicate. The row lives in the
+#        convergence JOB, which expect_env_value scans beside the
+#        Deployments. The base fixture already carries the smtp block
+#        (from/host/port/starttls); the --set-string appends after it
+#        and overrides the spelling.
+expect_env_value "a quoted capitalized smtp flag renders ON" \
+  test-genieai-umbrella-keycloak-convergence EMAIL_SMTP_STARTTLS "true" \
+  $(valid_flags) --set-string data.keycloak.smtp.starttls=True
 
 if [ "${fails}" -ne 0 ]; then
   echo

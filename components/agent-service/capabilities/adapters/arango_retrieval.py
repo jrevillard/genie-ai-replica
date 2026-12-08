@@ -177,7 +177,7 @@ def build_aql_repo_fence_clause() -> str:
     leg's graph name). DELETED BY SLICE 11, not kept: nothing may build on
     it.
     """
-    permitted_repo = f"""FOR fence IN okf_repositories
+    permitted_repo = """FOR fence IN okf_repositories
                                 FILTER fence._key == m.repo_id
                                 FILTER fence.lifecycle_state == 'publish'
                                 FILTER fence.ingested_at != null

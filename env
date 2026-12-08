@@ -1694,6 +1694,15 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 #   NOT the same spelling as the migrations tier, which reads ARANGO_USER
 #   (its own runner's historical spelling, kept for consistency with
 #   run-migrations.js): setting one does not move the other.
+# AGENT_ARANGO_DB / AGENT_ARANGO_USERNAME:
+#   the agent run store's database (default genie-agent) and its
+#   least-privilege user (default agent-service) - the pair the run-store
+#   one-shot creates and the agent authenticates with. Change them only
+#   together with the one-shot (it reads the same defaults through the
+#   AGENT_ARANGO_* indirection); the Helm chart exposes them as
+#   agent.store.database / agent.store.user.
+# AGENT_ARANGO_DB=
+# AGENT_ARANGO_USERNAME=
 # TEI_EMBEDDING_ENDPOINT=
 # TEI_RERANKING_ENDPOINT=
 # ARANGO_URL=

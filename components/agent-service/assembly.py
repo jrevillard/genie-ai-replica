@@ -139,14 +139,20 @@ def _arango_db_factory(arango_config: ArangoConfig, *, database: str | None = No
     """
     import arango
 
-    # request_timeout: the driver's per-call HTTP bound. The store's DEMAND
-    # (memory.require_provisioned) runs synchronously on the event loop at
-    # the first request, and the assembly is single-loop: the driver default
-    # (60 s per call, with retries) could hold every request for minutes
-    # against an unreachable store. 10 s keeps the demand's worst case
-    # short while a healthy call answers in milliseconds.
-    client = arango.ArangoClient(hosts=arango_config.url, request_timeout=ARANGO_REQUEST_TIMEOUT_S)
     target = database or arango_config.database
+    # request_timeout: the driver's per-call HTTP bound, SHORT only on the
+    # store's client. The store's DEMAND (memory.require_provisioned) runs
+    # synchronously on the event loop at the first request, and the
+    # assembly is single-loop: the driver default (60 s per call) could
+    # hold every request for minutes against an unreachable store. The
+    # corpus client keeps the driver default: its legs run off the loop
+    # under the tool deadline (AGENT_TOOL_TIMEOUT_MS), and a short bound
+    # there would fail a legitimately slow AQL on a large graph before the
+    # configured budget does.
+    if database is None:
+        client = arango.ArangoClient(hosts=arango_config.url, request_timeout=ARANGO_REQUEST_TIMEOUT_S)
+    else:
+        client = arango.ArangoClient(hosts=arango_config.url)
 
     def db_factory(_graph_name: str = ""):
         # One factory for the whole assembly: the search capability names

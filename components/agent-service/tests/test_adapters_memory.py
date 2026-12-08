@@ -331,7 +331,9 @@ def test_the_deadline_bounds_the_store_call():
 def test_the_builder_builds_the_store_only_when_the_deployment_declares_it(monkeypatch):
     import assembly
 
-    monkeypatch.setattr("arango.ArangoClient", lambda hosts: type("C", (), {"db": lambda self, *a, **k: FakeDb()})())
+    monkeypatch.setattr(
+        "arango.ArangoClient", lambda hosts, **kw: type("C", (), {"db": lambda self, *a, **k: FakeDb()})()
+    )
     enabled = {
         "AGENT_MEMORY_ENABLED": "1",
         "AGENT_MEMORY_TTL_SECONDS": "3600",
@@ -349,7 +351,9 @@ def test_the_builder_builds_the_store_only_when_the_deployment_declares_it(monke
 def test_the_stateless_adapters_carry_the_store_when_declared(monkeypatch):
     import assembly
 
-    monkeypatch.setattr("arango.ArangoClient", lambda hosts: type("C", (), {"db": lambda self, *a, **k: FakeDb()})())
+    monkeypatch.setattr(
+        "arango.ArangoClient", lambda hosts, **kw: type("C", (), {"db": lambda self, *a, **k: FakeDb()})()
+    )
     env = {
         "AGENT_DOCREPO_URL": "http://docrepo.invalid",
         "TEI_EMBEDDING_ENDPOINT": "http://tei.invalid/embed",
@@ -372,7 +376,7 @@ def test_the_assembly_refuses_a_misprovisioned_store_by_name(monkeypatch):
     import assembly
 
     monkeypatch.setattr(
-        "arango.ArangoClient", lambda hosts: type("C", (), {"db": lambda self, *a, **k: FakeDb(exists=False)})()
+        "arango.ArangoClient", lambda hosts, **kw: type("C", (), {"db": lambda self, *a, **k: FakeDb(exists=False)})()
     )
     env = {
         "AGENT_DOCREPO_URL": "http://docrepo.invalid",
@@ -382,6 +386,29 @@ def test_the_assembly_refuses_a_misprovisioned_store_by_name(monkeypatch):
     }
     with pytest.raises(ValueError, match="agentMemories.*migrate tier"):
         assembly.build_stateless_adapters(env)
+
+
+def test_the_client_carries_a_short_request_timeout(monkeypatch):
+    # The store's demand runs synchronously on the single event loop at the
+    # first request: the driver's default per-call timeout (60 s, with
+    # retries) would hold every request for minutes against an unreachable
+    # store. The assembly pins a short one.
+    import arango
+
+    import assembly
+
+    seen: list[dict] = []
+
+    class Client:
+        def __init__(self, hosts, **kwargs):
+            seen.append({"hosts": hosts, **kwargs})
+
+        def db(self, name, **kwargs):
+            return FakeDb()
+
+    monkeypatch.setattr(arango, "ArangoClient", Client)
+    assembly._arango_db_factory(assembly.ArangoConfig.load({"ARANGO_URL": "http://arango.invalid:8529"}))
+    assert seen and all(entry.get("request_timeout") for entry in seen)
 
 
 def test_the_corpus_adapters_read_the_corpus_database_and_the_store_writes_its_own(monkeypatch):
@@ -396,7 +423,7 @@ def test_the_corpus_adapters_read_the_corpus_database_and_the_store_writes_its_o
     opened: list[str] = []
 
     class Client:
-        def __init__(self, hosts):
+        def __init__(self, hosts, **kwargs):
             self.hosts = hosts
 
         def db(self, name, **kwargs):

@@ -258,16 +258,34 @@ describe('run-store migration (ADR-017 D2)', () => {
     // The behavioral pin: the file RUN as a program (the way both
     // deployment surfaces invoke it) fails fast, naming the variable -
     // not the library-only exit 0 the global review found.
-    const { spawnSync } = require('child_process');
-    const env = { ...process.env };
-    delete env.ARANGO_PASSWORD;
-    delete env.AGENT_ARANGO_PASSWORD;
-    const result = spawnSync('node', [path.join(__dirname, '../../scripts/run-store/000-provision-agent-store.js')], {
-      env,
-      timeout: 60000,
-      encoding: 'utf8'
-    });
-    expect(result.status).toBe(1);
-    expect(result.stderr).toMatch(/ARANGO_PASSWORD is required/);
+    // H ermetic: the entrypoint loads a repo-root .env (dotenv, four levels
+    // up), so the spawn runs a COPY of the script laid out under a temp
+    // root with no .env - a developer's own .env cannot leak in.
+    const fs = require('fs');
+    const os = require('os');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'run-store-'));
+    try {
+      const scriptsDir = path.join(root, 'components/gov-chat-backend/scripts');
+      fs.mkdirSync(path.join(scriptsDir, 'run-store'), { recursive: true });
+      fs.cpSync(path.join(__dirname, '../../scripts/run-store'), path.join(scriptsDir, 'run-store'), {
+        recursive: true
+      });
+      for (const target of ['components/gov-chat-backend', 'components', ''])
+        fs.symlinkSync(path.join(__dirname, '../../node_modules'), path.join(root, target, 'node_modules'));
+      const { spawnSync } = require('child_process');
+      const env = { ...process.env };
+      delete env.ARANGO_PASSWORD;
+      delete env.AGENT_ARANGO_PASSWORD;
+      const result = spawnSync('node', [path.join(scriptsDir, 'run-store/000-provision-agent-store.js')], {
+        cwd: root,
+        env,
+        timeout: 60000,
+        encoding: 'utf8'
+      });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toMatch(/ARANGO_PASSWORD is required/);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });

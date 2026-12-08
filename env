@@ -1586,9 +1586,14 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 # AGENT_TURNS_MAX_MESSAGES=8
 # AGENT_TURNS_MAX_CHARS=12000
 # The agent's memory store (ADR agentic-011): DARK until the deployment
-# declares it (0 = the memory path never opens; 1 = the store builds on the
-# deployment's own database, creating its collection and TTL index at the
-# first call). Every other knob carries a shipped default in the service:
+# declares it (0 = the memory path never opens; 1 = the store is USED).
+# The store's schema is the deployment's, not the agent's (ADR-017 D2):
+# the agent-run-store-migrations one-shot creates the database, the
+# collection and its indexes, and the agent REFUSES to start its run
+# surface when they are missing - it never creates schema itself. On
+# Compose, enabling this needs the `agent` profile so the one-shot runs
+# (the same --profile agent / COMPOSE_PROFILES=agent pairing AGENT_ENABLED
+# documents above). Every other knob carries a shipped default in the service:
 # the memory TTL (seconds — nobody-recalled episodes expire), the cap on one
 # user's timeline (a scope cannot grow without bound), the recalled item
 # count injected beside the turns, the injected block's byte bound, one
@@ -1684,8 +1689,11 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 #   in-process run with nothing set falls to the code default
 #   (localhost), which inside a container is the container itself.
 # ARANGO_USERNAME:
-#   the database user the retrieval legs authenticate with. This is the
-#   one spelling the agent service reads.
+#   the database user the agent service authenticates with (never root: the
+#   migrate tier's run-store one-shot creates the least-privilege user).
+#   NOT the same spelling as the migrations tier, which reads ARANGO_USER
+#   (its own runner's historical spelling, kept for consistency with
+#   run-migrations.js): setting one does not move the other.
 # TEI_EMBEDDING_ENDPOINT=
 # TEI_RERANKING_ENDPOINT=
 # ARANGO_URL=

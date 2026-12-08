@@ -902,7 +902,7 @@ def test_embedding_budget_uses_the_embed_knobs_not_the_rerank_ones(monkeypatch):
     }
     monkeypatch.setattr(
         "arango.ArangoClient",
-        lambda hosts: type("C", (), {"db": lambda self, *a, **k: None})(),
+        lambda hosts, **kw: type("C", (), {"db": lambda self, *a, **k: None})(),
     )
     capability = build_search_capability(env)
     assert capability._embedding._total_timeout == 123.0
@@ -934,7 +934,7 @@ def test_create_wires_the_contract_surface(monkeypatch):
     }
     monkeypatch.setattr(
         "arango.ArangoClient",
-        lambda hosts: type("C", (), {"db": lambda self, *a, **k: None})(),
+        lambda hosts, **kw: type("C", (), {"db": lambda self, *a, **k: None})(),
     )
     capability = build_search_capability(env)
     assert capability.name == OperationName.SEARCH_KNOWLEDGE

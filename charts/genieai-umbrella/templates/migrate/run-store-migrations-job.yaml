@@ -11,8 +11,10 @@ two-step credential (store write + the interim corpus read slice 11
 revokes). The agent service DEMANDS the store at assembly and never
 creates schema itself - this Job is the only writer of that schema.
 
-Runs BEFORE the agent workload: it is a post-install/upgrade hook at a
-weight LOWER than the db-migrations Job, and the agent's pods re-read
+Runs AFTER the db-migrations Job (weight 6 vs its 5): the interim corpus
+read grant targets the corpus database, which db-migrations creates when
+a deployment names a dedicated one - a grant on a database that does not
+exist yet is a 404 and fails the whole install. The agent's pods re-read
 the store at first run (the runtime is built lazily, so a pod that
 started mid-migration refuses with the honest 503 naming the store and
 recovers on the next request).
@@ -21,6 +23,12 @@ The corpus database is the one the other services read (the ArangoDB
 database knob): the interim read grant lands on it, named honestly in
 the ADR as corpus-wide (ArangoDB grants collection access only inside a
 database the user can already read).
+
+The Job itself authenticates as the migrations credential (root on this
+tier, from arango-root-secret) - the normal migrate-tier model, same as
+db-migrations: the LEAST-PRIVILEGE identity is the agent's RUNTIME one,
+not the provisioner's. The agent pod needs only agent-arango-secret; this
+Job needs the root Secret too.
 */ -}}
 {{- $ns := .Values.namespace -}}
 {{- $registry := $global.imageRegistry | default .Values.imageRegistry -}}

@@ -132,7 +132,13 @@ def _arango_db_factory(arango_config: ArangoConfig, *, database: str | None = No
     """
     import arango
 
-    client = arango.ArangoClient(hosts=arango_config.url)
+    # request_timeout: the driver's per-call HTTP bound. The store's DEMAND
+    # (memory.require_provisioned) runs synchronously on the event loop at
+    # the first request, and the assembly is single-loop: the driver default
+    # (60 s per call, with retries) could hold every request for minutes
+    # against an unreachable store. 10 s keeps the demand's worst case
+    # short while a healthy call answers in milliseconds.
+    client = arango.ArangoClient(hosts=arango_config.url, request_timeout=10)
     target = database or arango_config.database
 
     def db_factory(_graph_name: str = ""):

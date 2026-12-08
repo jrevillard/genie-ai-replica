@@ -192,7 +192,10 @@ module.exports = {
 // inert when required by the suite. Same connection shape as
 // run-migrations.js (the migrations credential, _system database).
 if (require.main === module) {
-  require('dotenv').config({ path: path.join(__dirname, '../../../../.env') });
+  // quiet: the password check below is the one named refusal - dotenv's own
+  // banner would ride stderr ahead of it (and a developer's .env must not
+  // turn the refusal into a connection attempt).
+  require('dotenv').config({ path: path.join(__dirname, '../../../../.env'), quiet: true });
   const { Database } = require('arangojs');
 
   async function main() {

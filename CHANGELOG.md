@@ -139,6 +139,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Fixed** the sticky graph lookup full-scanning the `queries` collection on every engaged chat
+  query (#2434, found by the !1313 efficiency review). The lookup had no supporting index and
+  nothing prunes `queries`, so the scan grew with the collection forever. A compound persistent
+  index on `(sessionId, userId, timestamp)` now ships on three surfaces — ensured at boot by the
+  QueryService (existing deployments pick it up with no ops step; a failed ensure warns and
+  degrades, never crashes the boot), in the `002-create-indexes` migration, and in the schema
+  snapshot for fresh databases; all three carry the identical definition (ensureIndex-by-name
+  silently keeps a mismatch otherwise). EXPLAIN on a 412-row collection: estimated cost 4097
+  unindexed vs 14 indexed, with no SortNode on the indexed plan — the index serves the equality
+  filter AND the timestamp sort. Deliberately NOT sparse: the lookup binds `userId || null`, and
+  a sparse index can be skipped where the optimizer cannot prove the bound non-null. The
+  collection-growth half (nothing prunes `queries`) is a separate retention decision, filed as
+  its own issue.
+### Fixed
+
 - **Fixed** the OKF publish banner reading a RUNNING repo-wide PII rescan as its opposite (#2432).
   While a concept scan is in flight the banner now renders **Checking…**: the scan's mid-flight rows
   were being read as a verdict — 'Not scanned' on a first scan, and on a rescan of a

@@ -2,7 +2,7 @@ const fsPromises = require('fs').promises;
 const path = require('path');
 const { logger } = require('../shared-lib');
 const { DateTime } = require('luxon');
-const axios = require('axios');
+const httpClient = require('../src/adapters/axios/http-client'); // the http-client port's connector
 const config = require('../config');
 const { LogsService } = require('./logs-service');
 const DAYS_TO_PROCESS = 10;
@@ -627,7 +627,7 @@ const securityScanService = {
     const vulnerabilities = { critical: [], medium: [], low: [] };
     try {
       console.log('Starting HTTP header vulnerability scan');
-      const response = await axios.get('http://localhost:3000', { validateStatus: () => true });
+      const response = await httpClient.get('http://localhost:3000', { validateStatus: () => true });
       const headers = response.headers;
       const headerChecks = [
         {
@@ -689,7 +689,7 @@ const securityScanService = {
       const apiUrl = config.api.baseUrl || config.services.api.url;
       const endpoint = config.api.healthEndpoint || '/api/health';
       const fullUrl = `${apiUrl}${endpoint}`;
-      const response = await axios.get(fullUrl);
+      const response = await httpClient.get(fullUrl);
       const headers = response.headers;
       const missingHeaders = [];
 
@@ -746,7 +746,7 @@ const securityScanService = {
       const apiUrl = config.api.baseUrl || config.services.api.url;
       const endpoint = config.api.healthEndpoint || '/api/health';
       const fullUrl = `${apiUrl}${endpoint}`;
-      const response = await axios.get(fullUrl);
+      const response = await httpClient.get(fullUrl);
       const headers = response.headers;
       const leakageIssues = [];
 
@@ -782,7 +782,7 @@ const securityScanService = {
 
       for (const endpoint of endpointsToCheck) {
         try {
-          const response = await axios.get(`${apiUrl}${endpoint}`);
+          const response = await httpClient.get(`${apiUrl}${endpoint}`);
           const responseText = JSON.stringify(response.data);
           const timestampRegex = /\b\d{10}\b/g;
           const matches = responseText.match(timestampRegex);
@@ -814,7 +814,7 @@ const securityScanService = {
       const apiUrl = config.api.baseUrl || config.services.api.url;
       const endpoint = config.api.healthEndpoint || '/api/health';
       const fullUrl = `${apiUrl}${endpoint}`;
-      const response = await axios({
+      const response = await httpClient.request({
         method: 'options',
         url: fullUrl,
         headers: {
@@ -859,7 +859,7 @@ const securityScanService = {
 
       for (const file of hiddenFiles) {
         try {
-          const response = await axios.get(`${apiUrl}${file}`);
+          const response = await httpClient.get(`${apiUrl}${file}`);
           if (response.status !== 404) {
             foundFiles.push({
               type: 'hidden_file_found',

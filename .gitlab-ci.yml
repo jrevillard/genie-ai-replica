@@ -1509,6 +1509,17 @@ container_scanning:
     ".gitlab-ci.yml"
   ]
 
+# The migrations image's own paths: its build/scan/promote jobs answer the
+# same question - "did the migrations image change?" - so the list is named
+# once (the run-store scripts ride the same image).
+.db_migrations_source_changes: &db_migrations_source_changes
+  [
+    "components/gov-chat-backend/scripts/migrations/**/*",
+    "components/gov-chat-backend/scripts/run-store/**/*",
+    "components/gov-chat-backend/Dockerfile.migrations",
+    ".gitlab-ci.yml"
+  ]
+
 # The mock scheduler's own paths: its image jobs and its test lane answer
 # the same question — "did the sidecar change?" — so the list is named once.
 .mock_scheduler_source_changes: &mock_scheduler_source_changes
@@ -3139,14 +3150,14 @@ build:db-migrations:
     - if: $CI_COMMIT_TAG
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: *db_migrations_source_changes
         compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: *db_migrations_source_changes
     - if: $CI_COMMIT_BRANCH =~ /^release\//
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: *db_migrations_source_changes
 
 scan:db-migrations:
   <<: *scan_template
@@ -3164,14 +3175,14 @@ scan:db-migrations:
     - if: $CI_COMMIT_TAG
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: *db_migrations_source_changes
         compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: *db_migrations_source_changes
     - if: $CI_COMMIT_BRANCH =~ /^release\//
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: *db_migrations_source_changes
 
 promote:db-migrations:
   <<: *promote_template
@@ -3190,14 +3201,14 @@ promote:db-migrations:
     - if: $CI_COMMIT_TAG
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: *db_migrations_source_changes
         compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: *db_migrations_source_changes
     - if: $CI_COMMIT_BRANCH =~ /^release\//
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: *db_migrations_source_changes
 
 # genie-ai-document-repository
 build:document-repository:

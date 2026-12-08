@@ -179,12 +179,29 @@ describe('the agent service compose block forwards the shared corpus/model endpo
     // read_source. The credential has no default (a placeholder would
     // authenticate nothing).
     expect(agentBlock).toMatch(/- ARANGO_URL=\$\{ARANGO_URL:-http:\/\/arango-vector-db:8529\}/);
-    expect(agentBlock).toMatch(/- ARANGO_DB=\$\{ARANGO_DB:-genie-ai\}/);
+    // Two databases, one credential (ADR-017 D2): ARANGO_DB is the agent's
+    // OWN run store, CORPUS_ARANGO_DB the shared database its corpus reads
+    // still open (the interim grant).
+    expect(agentBlock).toMatch(/- ARANGO_DB=\$\{AGENT_ARANGO_DB:-genie-agent\}/);
+    expect(agentBlock).toMatch(/- CORPUS_ARANGO_DB=\$\{ARANGO_DB:-genie-ai\}/);
     // One spelling for the database user: ARANGO_USERNAME, everywhere the
-    // agent service reads.
-    expect(agentBlock).toMatch(/- ARANGO_USERNAME=\$\{ARANGO_USERNAME:-root\}/);
-    expect(agentBlock).toMatch(/- ARANGO_PASSWORD=\$\{ARANGO_PASSWORD\}/);
+    // agent service reads. The user is the least-privilege one the migrate
+    // tier creates - never root.
+    expect(agentBlock).toMatch(/- ARANGO_USERNAME=\$\{AGENT_ARANGO_USERNAME:-agent-service\}/);
+    expect(agentBlock).not.toMatch(/- ARANGO_USERNAME=\$\{[A-Z_]*:-root\}/);
+    expect(agentBlock).toMatch(/- ARANGO_PASSWORD=\$\{AGENT_ARANGO_PASSWORD\}/);
     expect(agentBlock).toMatch(/- ARANGO_GRAPH_NAME=\$\{ARANGO_GRAPH_NAME:-GRAPH\}/);
+  });
+
+  test("the run store's one-shot provisions before the agent starts", () => {
+    // ADR-017 D2: the agent demands the store at assembly and never creates
+    // schema itself - the compose one-shot creates it, and the service
+    // waits for it (Compose-only: Swarm strips depends_on, and there the
+    // refusal is the honest 503 naming the store).
+    const init = parseComposeServiceBlock(fs.readFileSync(COMPOSE_PATH, 'utf-8'), 'agent-run-store-migrations');
+    expect(init).toMatch(/entrypoint: \["node", "scripts\/run-store\/000-provision-agent-store\.js"\]/);
+    expect(init).toMatch(/- AGENT_ARANGO_PASSWORD=\$\{AGENT_ARANGO_PASSWORD\}/);
+    expect(agentBlock).toMatch(/agent-run-store-migrations:\n(\s+#.*\n)*\s+condition: service_completed_successfully/);
   });
 
   test('the env template documents the knobs that have no other home', () => {

@@ -40,6 +40,7 @@ import yaml
 AGENT_COMPONENT = "agent-service"
 AGENT_SERVICE = "agent-service"
 AGENT_CATALOG = "agent-tool-catalog"
+AGENT_RUN_STORE_JOB = "-agent-run-store-migrations"
 CATALOG_MOUNT = "/app/config"
 
 
@@ -79,6 +80,15 @@ def configmaps(docs):
         doc["metadata"]["name"]: doc
         for doc in docs
         if isinstance(doc, dict) and doc.get("kind") == "ConfigMap"
+    }
+
+
+def jobs(docs):
+    """{name: Job}."""
+    return {
+        doc["metadata"]["name"]: doc
+        for doc in docs
+        if isinstance(doc, dict) and doc.get("kind") == "Job"
     }
 
 
@@ -144,6 +154,10 @@ def check_tier_off(docs, failures):
     if AGENT_CATALOG in configmaps(docs):
         failures.append(
             f"the agent tier is off, but the chart still renders the {AGENT_CATALOG} ConfigMap"
+        )
+    if any(name.endswith(AGENT_RUN_STORE_JOB) for name in jobs(docs)):
+        failures.append(
+            "the agent tier is off, but the chart still renders the agent-run-store-migrations Job"
         )
     flag = backend_env(docs, "AGENT_ENABLED")
     if flag != "0":
@@ -218,6 +232,15 @@ def check_tier_on(docs, failures):
                         f"{AGENT_SERVICE} Service publishes {port} — the routing row and "
                         "the Service disagree on the port"
                     )
+
+    # The agent's run store is provisioned by a hook Job (ADR-017 D2): a
+    # chart edit that renames or re-gates it leaves every other gate green
+    # and the first real install 503s on every run (the store never exists).
+    if not any(name.endswith(AGENT_RUN_STORE_JOB) for name in jobs(docs)):
+        failures.append(
+            "the agent tier is on, but the chart renders no agent-run-store-migrations Job - "
+            "the agent demands the store and never creates it"
+        )
 
     catalog = configmaps(docs).get(AGENT_CATALOG)
     if catalog is None:

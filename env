@@ -37,6 +37,15 @@
 # Used by: backend, document-repository, dataprep, retriever
 ARANGO_PASSWORD=
 
+# The agent run store's user password (ADR-017 D2) - a LEAST-PRIVILEGE
+# credential, NOT the root one above: the migrate tier creates the
+# 'agent-service' user in the 'genie-agent' database with it, and only the
+# agent service authenticates with it. Generate a random value
+# (python3 -c "import secrets; print(secrets.token_urlsafe(32))"); on
+# Kubernetes it rides an operator-provided Secret instead.
+# Used by: agent-run-store-migrations, agent-service
+AGENT_ARANGO_PASSWORD=
+
 # Redis cache password (translation service caching)
 # Used by: redis-cache, translation service, backend user-provisioning cache invalidation
 TRANSLATION_CACHE_PASSWORD=
@@ -1577,9 +1586,14 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 # AGENT_TURNS_MAX_MESSAGES=8
 # AGENT_TURNS_MAX_CHARS=12000
 # The agent's memory store (ADR agentic-011): DARK until the deployment
-# declares it (0 = the memory path never opens; 1 = the store builds on the
-# deployment's own database, creating its collection and TTL index at the
-# first call). Every other knob carries a shipped default in the service:
+# declares it (0 = the memory path never opens; 1 = the store is USED).
+# The store's schema is the deployment's, not the agent's (ADR-017 D2):
+# the agent-run-store-migrations one-shot creates the database, the
+# collection and its indexes, and the agent REFUSES to start its run
+# surface when they are missing - it never creates schema itself. On
+# Compose, enabling this needs the `agent` profile so the one-shot runs
+# (the same --profile agent / COMPOSE_PROFILES=agent pairing AGENT_ENABLED
+# documents above). Every other knob carries a shipped default in the service:
 # the memory TTL (seconds — nobody-recalled episodes expire), the cap on one
 # user's timeline (a scope cannot grow without bound), the recalled item
 # count injected beside the turns, the injected block's byte bound, one
@@ -1675,8 +1689,29 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 #   in-process run with nothing set falls to the code default
 #   (localhost), which inside a container is the container itself.
 # ARANGO_USERNAME:
-#   the database user the retrieval legs authenticate with. This is the
-#   one spelling the agent service reads.
+#   the database user the agent service authenticates with (never root: the
+#   migrate tier's run-store one-shot creates the least-privilege user).
+#   NOT the same spelling as the migrations tier, which reads ARANGO_USER
+#   (its own runner's historical spelling, kept for consistency with
+#   run-migrations.js): setting one does not move the other.
+# AGENT_ARANGO_DB / AGENT_ARANGO_USERNAME:
+#   the database and the least-privilege user the AGENT SERVICE authenticates
+#   with (defaults genie-agent / agent-service). The run-store one-shot's own
+#   values live in components/gov-chat-backend/scripts/run-store/manifest.json
+#   (the chart mirrors them as agent.store.database / agent.store.user):
+#   changing these two WITHOUT the manifest is the misprovisioned case - the
+#   agent demands what they name and the one-shot creates what it names.
+# AGENT_ARANGO_DB=
+# AGENT_ARANGO_USERNAME=
+# CORPUS_ARANGO_DB:
+#   the corpus database the agent's READ legs use (code default: ARANGO_DB;
+#   Compose sets it to ${ARANGO_DB:-genie-ai}, the chart to
+#   data.arangodb.database - _system by default). Separate from
+#   AGENT_ARANGO_DB: the run store and the corpus share the server, not the
+#   database (ADR-017 D2). The run-store one-shot also reads ARANGO_DB to
+#   TARGET its interim corpus read grant - it runs in _system and never
+#   connects to the corpus database itself.
+# CORPUS_ARANGO_DB=
 # TEI_EMBEDDING_ENDPOINT=
 # TEI_RERANKING_ENDPOINT=
 # ARANGO_URL=

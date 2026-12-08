@@ -46,6 +46,10 @@ class AnalyticsService {
       this.db = await this.dbService.getConnection('default');
 
       this.analytics = this.db.collection('analytics');
+      // The analytics-store port's connector.
+      this.analyticsStore = require('../src/adapters/arangodb/analytics-store').createAnalyticsStore({
+        getDb: () => this.db
+      });
       this.events = this.db.collection('events');
       this.queriesCollection = this.db.collection('queries');
       this.usersCollection = this.db.collection('users');
@@ -170,40 +174,11 @@ class AnalyticsService {
 
       logger.info(`Getting unique users count from ${validStartDate} to ${validEndDate}`);
 
-      try {
-        const testCursor = await this.db.query(`
-          FOR a IN analytics
-            FILTER a.type == 'query'
-            LIMIT 5
-            RETURN a.userId
-        `);
-        const testResult = await testCursor.all();
-        logger.info('Sample user IDs:', testResult);
-      } catch (testError) {
-        logger.error(`Test query failed: ${testError.message}`, { stack: testError.stack });
-      }
-
-      const query = `
-        LET usersList = (
-          FOR a IN analytics
-            FILTER a.type == 'query'
-            FILTER a.timestamp >= @startDate AND a.timestamp <= @endDate
-            FILTER a.userId != null AND a.userId != ""
-            RETURN DISTINCT a.userId
-        )
-        
-        RETURN LENGTH(usersList)
-      `;
-
       logger.info('Executing unique users count query...');
-      const cursor = await this.db.query(query, {
-        startDate: validStartDate,
-        endDate: validEndDate
-      });
-
-      const result = await cursor.next();
+      // The AQL is the analytics-store port's connector (src/adapters/arangodb).
+      const result = await this.analyticsStore.countUniqueUsers(validStartDate, validEndDate);
       logger.info(`Unique users count retrieved: ${result}`);
-      return result || 0;
+      return result;
     } catch (error) {
       logger.error(`Error getting unique users count: ${error.message}`, { stack: error.stack });
       return 0;

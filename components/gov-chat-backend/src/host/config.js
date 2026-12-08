@@ -1,4 +1,4 @@
-// config.js - Simple configuration with just API endpoints
+// config.js — simple configuration with just API endpoints
 const config = {
   // API configuration
   api: {

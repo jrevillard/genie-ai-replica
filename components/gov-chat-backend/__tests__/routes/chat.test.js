@@ -685,7 +685,7 @@ describe('GET /api/chat/messages/:messageId/query', () => {
   it('should answer 500, not 404, when the lookup rejects (a read failure is not a miss)', async () => {
     // #2424: the service rethrows transport-class failures; the route's
     // error path must keep them a server error so clients retry.
-    chatHistoryService.findOriginatingQuery.mockRejectedValue(new Error('connect ECONNREFUSED 127.0.0.1:8529'));
+    chatHistoryService.findOriginatingQuery.mockRejectedValueOnce(new Error('connect ECONNREFUSED 127.0.0.1:8529'));
 
     const response = await authGet('/api/chat/messages/msg-1/query');
 

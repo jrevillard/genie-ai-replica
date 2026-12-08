@@ -1849,14 +1849,12 @@ class QueryService {
         // copy (clientFacingMetadata above strips it), so both carriers can
         // never disagree. The signed `continuation` and the `decided`
         // single-use fact never reach a client byte (AD-12).
-        const displayPause = result.metadata?.agent_run?.pause;
+        // A normalized-away payload (agentPauseBlock nulls non-objects)
+        // leaves the projection undefined: the block is withheld rather
+        // than rendered as a paused turn with nothing to act on.
         result.paused = true;
-        if (displayPause === undefined) {
-          // The payload was truthy but unprojectable (a producer
-          // regression): the block is withheld and the regression must be
-          // visible, not a silent "paused with nothing to act on".
-          logger.error('QueryService.pause_payload_unprojectable', { queryId });
-        } else {
+        const displayPause = result.metadata?.agent_run?.pause;
+        if (displayPause !== undefined) {
           result.pause = displayPause;
         }
       }

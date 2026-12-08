@@ -185,6 +185,14 @@ class TranslationService {
       // Select and initialize backend
       await this.selectBackend();
 
+      // The chosen connector implements the translation-backend port; a
+      // missing method surfaces at startup, not at the first request.
+      for (const method of ['translate', 'getLanguageCode', 'getSupportedLanguages']) {
+        if (typeof this.backend[method] !== 'function') {
+          throw new TypeError(`translation backend does not implement the translation port (${method})`);
+        }
+      }
+
       // Load markdown processing libraries
       const { unified } = await import('unified');
       this.unified = unified;

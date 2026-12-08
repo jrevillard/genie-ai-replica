@@ -1789,11 +1789,8 @@ module.exports = (queryService) => {
       // The service answers a foreign query and a missing one with the SAME
       // typed 404 (existence is never revealed) and a transport fault with
       // its own error class.
-      if (error instanceof AppError) {
-        logger.warn(`QueryService.query_conversations_typed_error ${error.statusCode}`, {
-          queryId: req.params.queryId
-        });
-        return res.status(error.statusCode).json({ message: error.message });
+      if (respondTypedError(res, error, 'QueryService.query_conversations_typed_error', req.params.queryId)) {
+        return;
       }
       logger.error(`Error getting conversations for query ${req.params.queryId}: ${error.message}`, {
         stack: error.stack
@@ -1868,11 +1865,8 @@ module.exports = (queryService) => {
       const result = await queryService.createConversationFromQuery(queryId, options, userId);
       res.status(201).json(result);
     } catch (error) {
-      if (error instanceof AppError) {
-        logger.warn(`QueryService.conversation_create_typed_error ${error.statusCode}`, {
-          queryId: req.params.queryId
-        });
-        return res.status(error.statusCode).json({ message: error.message });
+      if (respondTypedError(res, error, 'QueryService.conversation_create_typed_error', req.params.queryId)) {
+        return;
       }
       logger.error(`Error creating conversation from query ${req.params.queryId}: ${error.message}`, {
         stack: error.stack
@@ -1950,11 +1944,8 @@ module.exports = (queryService) => {
       const result = await queryService.linkQueryToMessage(queryId, messageId, options, req.user._key);
       res.json(result);
     } catch (error) {
-      if (error instanceof AppError) {
-        logger.warn(`QueryService.query_link_typed_error ${error.statusCode}`, {
-          queryId: req.params.queryId
-        });
-        return res.status(error.statusCode).json({ message: error.message });
+      if (respondTypedError(res, error, 'QueryService.query_link_typed_error', req.params.queryId)) {
+        return;
       }
       logger.error(`Error linking query ${req.params.queryId} to message ${req.params.messageId}: ${error.message}`, {
         stack: error.stack

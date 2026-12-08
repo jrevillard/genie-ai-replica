@@ -1766,16 +1766,11 @@ module.exports = (queryService) => {
 
       logger.info(`Creating conversation from query ${queryId} with options: ${JSON.stringify(options)}`);
 
-      // The ownership gate before the read-derived write: the addressed query
-      // must exist AND belong to the caller. A foreign query and a missing one
-      // share ONE 404 (the #2401/#2416 idiom) — the victim's text never reaches
-      // the caller's conversation.
-      const query = await queryService.getQuery(queryId);
-      if (query?.userId !== userId) {
-        throw new NotFoundError('Query not found');
-      }
-
-      const result = await queryService.createConversationFromQuery(queryId, options);
+      // The ownership gate lives in the service chain: the caller's id travels
+      // down to ChatHistoryService's gate, where a foreign query and a missing
+      // one share ONE 404 (the #2401/#2416 idiom) — the victim's text never
+      // reaches the caller's conversation.
+      const result = await queryService.createConversationFromQuery(queryId, options, userId);
       res.status(201).json(result);
     } catch (error) {
       if (error instanceof AppError) {

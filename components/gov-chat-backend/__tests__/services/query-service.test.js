@@ -1539,18 +1539,26 @@ describe('QueryService', () => {
       };
     });
 
-    it('should create conversation from query', async () => {
+    it('should create conversation from query and forward the CALLER id to the gate', async () => {
       mockQueriesCollection.document.mockResolvedValueOnce({
         _key: 'query-1',
         text: 'test query',
         userId: 'user-1'
       });
-      const result = await queryService.createConversationFromQuery('query-1', {
-        title: 'Custom Title',
-        responseText: 'Response',
-        tags: ['tag1']
-      });
-      expect(queryService.chatHistoryService.createConversationFromQuery).toHaveBeenCalledWith('query-1', 'user-1', {
+      const result = await queryService.createConversationFromQuery(
+        'query-1',
+        {
+          title: 'Custom Title',
+          responseText: 'Response',
+          tags: ['tag1']
+        },
+        'caller-1'
+      );
+      // The forwarded id is the CALLER's, never the record's own userId —
+      // forwarding query.userId here would make the downstream ownership
+      // gate compare the owner against itself and let a foreign query
+      // materialize (the #2441 defect).
+      expect(queryService.chatHistoryService.createConversationFromQuery).toHaveBeenCalledWith('query-1', 'caller-1', {
         title: 'Custom Title',
         responseText: 'Response',
         tags: ['tag1']
@@ -1564,10 +1572,10 @@ describe('QueryService', () => {
         text: 'test query',
         userId: 'user-1'
       });
-      await queryService.createConversationFromQuery('query-1');
+      await queryService.createConversationFromQuery('query-1', {}, 'caller-1');
       expect(queryService.chatHistoryService.createConversationFromQuery).toHaveBeenCalledWith(
         'query-1',
-        'user-1',
+        'caller-1',
         expect.objectContaining({
           title: 'test query',
           tags: []

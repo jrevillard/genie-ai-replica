@@ -2326,8 +2326,7 @@ describe('POST /:queryId/conversation', () => {
     queryService.getQuery.mockReset();
   });
 
-  it('should return 201 on success', async () => {
-    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: 'http://localhost:8080/realms/genie#user-123' });
+  it('should return 201 on success and pass the caller id down', async () => {
     const result = { conversation: { _key: 'c1' } };
     queryService.createConversationFromQuery.mockResolvedValue(result);
 
@@ -2335,26 +2334,22 @@ describe('POST /:queryId/conversation', () => {
 
     expect(response.status).toBe(201);
     expect(response.body).toEqual(result);
+    // The caller's id travels to the service gate — a foreign query is
+    // refused THERE (the ownership pin lives in the query-service suite).
+    expect(queryService.createConversationFromQuery).toHaveBeenCalledWith(
+      'q1',
+      { title: 'New chat' },
+      'http://localhost:8080/realms/genie#user-123'
+    );
   });
 
-  it('should refuse a foreign query with the shared 404 and never create', async () => {
-    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: 'http://localhost:8080/realms/genie#other' });
+  it('should answer a service ownership refusal with the shared 404', async () => {
+    queryService.createConversationFromQuery.mockRejectedValue(new NotFoundError('Query not found'));
 
     const response = await authPost('/api/queries/q1/conversation', {});
 
     expect(response.status).toBe(404);
     expect(response.body).toEqual({ message: 'Query not found' });
-    expect(queryService.createConversationFromQuery).not.toHaveBeenCalled();
-  });
-
-  it('should answer a missing query with the same 404 as a foreign one', async () => {
-    queryService.getQuery.mockRejectedValue(new NotFoundError('Query not found'));
-
-    const response = await authPost('/api/queries/q1/conversation', {});
-
-    expect(response.status).toBe(404);
-    expect(response.body).toEqual({ message: 'Query not found' });
-    expect(queryService.createConversationFromQuery).not.toHaveBeenCalled();
   });
 
   it('should return 401 when userId is missing', async () => {
@@ -2370,7 +2365,6 @@ describe('POST /:queryId/conversation', () => {
   });
 
   it('should return 500 via next(error) on service failure', async () => {
-    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: 'http://localhost:8080/realms/genie#user-123' });
     queryService.createConversationFromQuery.mockRejectedValue(new Error('Create failed'));
 
     const response = await authPost('/api/queries/q1/conversation', {});

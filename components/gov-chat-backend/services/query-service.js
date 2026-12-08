@@ -2583,9 +2583,12 @@ class QueryService {
    * Create a conversation from a query
    * @param {String} queryId - Query ID
    * @param {Object} options - Additional options
+   * @param {String} userId - Caller identity (`req.user.iss_sub`), forwarded so
+   *   ChatHistoryService's ownership gate decides on the CALLER, never on the
+   *   record's own userId (a foreign query then shares the missing one's 404)
    * @returns {Promise<Object>} Created conversation data
    */
-  async createConversationFromQuery(queryId, options = {}) {
+  async createConversationFromQuery(queryId, options = {}, userId) {
     const startTime = Date.now();
     try {
       logger.info('QueryService.create_conversation_from_query_start', { queryId });
@@ -2602,7 +2605,7 @@ class QueryService {
         throw new NotFoundError('Query not found');
       }
 
-      const conversation = await this.chatHistoryService.createConversationFromQuery(queryId, query.userId, {
+      const conversation = await this.chatHistoryService.createConversationFromQuery(queryId, userId, {
         title: options.title || query.text,
         responseText: options.responseText,
         tags: options.tags || []
@@ -2645,7 +2648,7 @@ class QueryService {
       // Ownership gate: a foreign query and a missing one share ONE typed 404
       // (the #2401/#2416 idiom) — a 403 for the foreign one would confirm the
       // id exists and belongs to someone else.
-      if (relatedMessages === null || (relatedMessages && relatedMessages.forbidden)) {
+      if (relatedMessages === null || relatedMessages.forbidden) {
         throw new NotFoundError('Query not found');
       }
 
@@ -2776,35 +2779,36 @@ class QueryService {
 
       const message = await messageCursor.next();
 
-      let owned = false;
-      if (message) {
-        // Normalize like chat-history-service does: addMessage persists the
-        // caller's conversationId verbatim, so a full 'conversations/<key>'
-        // value may be stored.
-        const convKey = String(message.conversationId).includes('/')
-          ? String(message.conversationId).split('/').pop()
-          : String(message.conversationId);
-        const ownerCursor = await this.db.query(
-          // ONE FILTER clause: the arcade translator renders every FILTER as
-          // its own WHERE clause, and ArcadeDB rejects a second WHERE — the
-          // single-FILTER-with-AND form getConversationOwnerId and
-          // deleteConversation use. (Other reads chain FILTERs across a
-          // nested FOR, which the translator handles differently.)
-          `
+      if (!message) {
+        logger.warn('QueryService.message_not_found', { messageId });
+        throw new NotFoundError('Message not found');
+      }
+
+      // Normalize like chat-history-service does: addMessage persists the
+      // caller's conversationId verbatim, so a full 'conversations/<key>'
+      // value may be stored.
+      const convKey = String(message.conversationId).includes('/')
+        ? String(message.conversationId).split('/').pop()
+        : String(message.conversationId);
+      const ownerCursor = await this.db.query(
+        // ONE FILTER clause: the arcade translator renders every FILTER as
+        // its own WHERE clause, and ArcadeDB rejects a second WHERE — the
+        // single-FILTER-with-AND form getConversationOwnerId and
+        // deleteConversation use. (Other reads chain FILTERs across a
+        // nested FOR, which the translator handles differently.)
+        `
         FOR edge IN userConversations
           FILTER edge._to == @conversationId AND edge._from == @userFrom AND edge.role == 'owner'
           LIMIT 1
           RETURN 1
       `,
-          { conversationId: `conversations/${convKey}`, userFrom: `users/${userKey}` }
-        );
-        owned = (await ownerCursor.next()) != null;
-        // Keep the RAW conversationId for linkQueryToConversation: it
-        // re-reads the message and compares against the stored value, so a
-        // full 'conversations/<key>' id must not arrive normalized.
-      }
+        { conversationId: `conversations/${convKey}`, userFrom: `users/${userKey}` }
+      );
+      const owned = (await ownerCursor.next()) != null;
 
-      if (!message || !owned) {
+      if (!owned) {
+        // A foreign message shares the missing one's 404 — existence is
+        // never revealed.
         logger.warn('QueryService.message_not_found', { messageId });
         throw new NotFoundError('Message not found');
       }
@@ -2917,8 +2921,12 @@ class QueryService {
       const rawQueries = await cursor.all();
       // The client-facing strip on every listed row: the pause block's
       // server-side pair never leaves the server (the same projection every
-      // other `queries` carrier applies).
-      const queries = rawQueries.map((q) => ({ ...q, metadata: clientFacingMetadata(q.metadata) }));
+      // other `queries` carrier applies). Rows whose metadata has no pause
+      // ride through unchanged (clientFacingMetadata returns the reference).
+      const queries = rawQueries.map((q) => {
+        const metadata = clientFacingMetadata(q.metadata);
+        return metadata === q.metadata ? q : { ...q, metadata };
+      });
 
       const countQuery = aql`
         FOR q IN queries

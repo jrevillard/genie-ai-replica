@@ -634,7 +634,7 @@ module.exports = (chatHistoryService) => {
       // The shared-404 idiom: a foreign query and a missing one answer the
       // SAME 404 — a 403 for the foreign one would confirm the id exists and
       // belongs to someone else (the #2416 oracle).
-      if (result === null || (result && result.forbidden)) {
+      if (result === null || result.forbidden) {
         return res.status(404).json({
           success: false,
           message: 'Query not found'

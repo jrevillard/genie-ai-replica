@@ -31,10 +31,24 @@ describe('adapters/local-fs file-store', () => {
   });
 
   it.each([
-    ['user key', '../escape', 'x.png'],
-    ['file name', 'user-1', '../escape.png']
-  ])('refuses traversal in the %s', async (_label, userKey, fileName) => {
-    await expect(store.write(userKey, fileName, Buffer.from('x'))).rejects.toThrow(/Path traversal/);
+    ['user key traversal', '../escape', 'x.png', /Path traversal/],
+    ['file name traversal', 'user-1', '../escape.png', /Path traversal/],
+    ['empty user key', '', 'x.png', /user directory/],
+    ['dot user key', '.', 'x.png', /user directory/],
+    ['dot-slash user key', './', 'x.png', /user directory/],
+    ['normalizing user key', 'a/..', 'x.png', /user directory/]
+  ])('refuses %s', async (_label, userKey, fileName, error) => {
+    await expect(store.write(userKey, fileName, Buffer.from('x'))).rejects.toThrow(error);
+  });
+
+  it('an empty user key never removes the uploads root', async () => {
+    await expect(store.removeUserFiles('')).rejects.toThrow(/user directory/);
+    expect(fs.existsSync(dir)).toBe(true);
+  });
+
+  it('a rejected file name leaves no user directory behind', async () => {
+    await expect(store.write('user-1', '../x.png', Buffer.from('x'))).rejects.toThrow(/Path traversal/);
+    expect(fs.existsSync(path.join(dir, 'user-1'))).toBe(false);
   });
 
   it('reads a source path as given', async () => {

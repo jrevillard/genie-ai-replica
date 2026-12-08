@@ -18,6 +18,7 @@ jest.mock('fs', () => ({
   existsSync: jest.fn().mockImplementation(() => mockFsTracker.existsResults),
   readdirSync: jest.fn().mockReturnValue([]),
   promises: {
+    mkdir: jest.fn().mockResolvedValue(undefined),
     writeFile: jest.fn().mockResolvedValue(undefined),
     readFile: jest.fn().mockResolvedValue(Buffer.from('filecontent')),
     rm: jest.fn().mockImplementation((...args) => {
@@ -25,12 +26,17 @@ jest.mock('fs', () => ({
       if (mockFsTracker.rmImplementation) {
         return mockFsTracker.rmImplementation(...args);
       }
+      // Like the real fs without force: a missing path rejects ENOENT.
+      if (!mockFsTracker.existsResults) {
+        return Promise.reject(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }));
+      }
       return Promise.resolve();
     })
   }
 }));
 
 jest.mock('path', () => ({
+  ...jest.requireActual('path'),
   join: jest.fn((...parts) => parts.join('/')),
   extname: jest.fn((name) => {
     const dot = name.lastIndexOf('.');
@@ -272,13 +278,21 @@ describe('UserProfileService', () => {
       await userProfileService.deleteUserFiles('user-1');
       expect(mockFsTracker.rmCalls.length).toBe(1);
       expect(mockFsTracker.rmCalls[0][0]).toContain('Uploads/user-1');
-      expect(mockFsTracker.rmCalls[0][1]).toEqual({ recursive: true, force: true });
+      expect(mockFsTracker.rmCalls[0][1]).toEqual({ recursive: true });
     });
 
     it('should do nothing when directory does not exist', async () => {
+      mockFsTracker.rmCalls.length = 0;
       mockFsTracker.existsResults = false;
       await userProfileService.deleteUserFiles('user-1');
-      expect(mockFsTracker.rmCalls.length).toBe(0);
+      // Without force, the rm is attempted once and answers ENOENT: the port
+      // reports removed:false and the service logs no deletion.
+      expect(mockFsTracker.rmCalls.length).toBe(1);
+      // The positive fact: the no-directory branch is taken (a negative-only
+      // assertion would pass vacuously on a renamed event).
+      const { debug, info } = require('../../shared-lib').logger;
+      expect(debug).toHaveBeenCalledWith('UserProfileService.no_user_directory_found', { userKey: 'user-1' });
+      expect(info).not.toHaveBeenCalledWith('UserProfileService.user_directory_deleted', expect.anything());
     });
   });
 

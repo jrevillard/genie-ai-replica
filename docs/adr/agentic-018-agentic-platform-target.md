@@ -13,7 +13,8 @@
   ownership and scaling).
 - **Amends** — the first three pending the ruling named beside them, the last already ruled:
   - ADR agentic-005 — the catalog entry's two-value `egress` (T7, R10) and its field set, which
-    gains `text_fields` (T4).
+    gains `text_fields` (T4). T4 also records a value the code already carries and 005's text
+    does not name: the third `kind`, `scratch` (#2316).
   - ADR agentic-017 **D2** and **D6**: the run-event trace leaves the store (T10, R2).
   - ADR agentic-017 **D4**: the audit row stores the arguments' hash and size, not the
     arguments (T9, R9).
@@ -198,7 +199,7 @@ not an OR, and it stays as it is.
 
 | Sink | Today | Rule |
 |---|---|---|
-| Tool-call audit (ADR agentic-017 D4; ruling R9) | Not built. D4 as filed stores the arguments in canonical dispatch form. | Persists the canonical-arguments **hash plus byte size** for every call. An approval-gated write references its encrypted pause record instead of repeating the arguments. No scan runs on the audit path: `pii-service` is not on the tool-call path and nothing is refused. |
+| Tool-call audit (ADR agentic-017 D4; ruling R9) | Not built as a stored record. D4 as filed stores the arguments in canonical dispatch form. | Persists the canonical-arguments **hash plus byte size** for every call. An approval-gated write references its encrypted pause record instead of repeating the arguments. No scan runs on the audit path: `pii-service` is not on the tool-call path and nothing is refused. |
 | Pause state | The pending call's arguments ride the signed continuation — plain JSON with an HMAC (`agent/continuation.py:31-32`) — which the BFF relays and persists (`query-service.js:1365`). Signed, not encrypted. | The agent store keeps them because it must execute them: the display summary redacted where feasible, the continuation encrypted at rest, a TTL of the pause lifetime plus a bounded grace, erasure with the run record. |
 | `queries.metadata.source_documents` (BFF) | Retrieved passage text, verbatim. | BFF-owned; its retention and erasure follow the conversation's. Not an agent sink. |
 | Memory | The item's `text` is stored verbatim (`capabilities/adapters/memory.py:117`) under the TTL and the per-scope cap. No erasure operation exists. | Stored verbatim, with no scan. The erasure operations land with the memory's own database (ADR agentic-017 D14). |

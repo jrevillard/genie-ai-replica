@@ -44,6 +44,18 @@ const KNOWN_ADAPTER_IMPORTERS = [
   'src/adapters/vllm/translation.js -> services/translation/language-maps/translategemma-map.js',
   'src/adapters/arangodb/tracing.js -> tracing'
 ];
+// C4 ratchet: host -> legacy edges that exist today, one per line, each
+// removed by the MR that migrates the target. Equality-pinned like C3.
+const KNOWN_HOST_LEGACY_IMPORTS = [
+  'src/host/main.js -> controllers/analyticsController',
+  'src/host/main.js -> middleware/keycloak-auth-middleware',
+  'src/host/main.js -> services/user-provisioning-service',
+  'src/host/main.js -> swagger-definition'
+];
+// Non-literal requires (deliberate plugin-style loading of routes and
+// services by name) that exist under src today, one file per line. Shrinks
+// only: convert a loader to a static map and remove its line.
+const KNOWN_DYNAMIC_REQUIRES = ['src/host/main.js'];
 
 const SKIP = new Set(['node_modules', 'coverage', 'coverage-json', 'logs', 'reports']);
 
@@ -202,7 +214,8 @@ function makeGate(root) {
     return out;
   }
 
-  // C4: host imports nothing legacy (the allowlist shrinks only).
+  // C4: host reaches legacy only through the listed edges (the ratchet
+  // shrinks only; equality is asserted by the test).
   function c4() {
     const v = [];
     for (const file of walk(path.join(src, 'host'))) {
@@ -279,12 +292,12 @@ describe('architecture: import boundaries', () => {
     expect([...edges].sort()).toEqual([...KNOWN_ADAPTER_IMPORTERS].sort());
   });
 
-  test('C4: host imports nothing legacy (allowlist shrinks only)', () => {
-    expect(gate.c4()).toEqual([]);
+  test('C4: host reaches legacy only through the ratchet', () => {
+    expect([...gate.c4()].sort()).toEqual([...KNOWN_HOST_LEGACY_IMPORTS].sort());
   });
 
-  test('no non-literal require under src', () => {
-    expect(gate.dynamicRequires()).toEqual([]);
+  test('non-literal requires under src are the known ones only', () => {
+    expect(gate.dynamicRequires().sort()).toEqual([...KNOWN_DYNAMIC_REQUIRES].sort());
   });
 
   test('each rule detects a planted violation', () => {

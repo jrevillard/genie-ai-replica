@@ -992,7 +992,7 @@ class GenieaiArangoRetriever(OpeaComponent):
                 self._check_bm25_view(ARANGO_GRAPH_NAME)
 
     def _check_bm25_view(self, graph_name: str) -> bool:
-        """Verify the ArangoSearch BM25 view over <graph_name>_SOURCE exists.
+        """Verify the ArangoSearch BM25 view over <graph_name>_SOURCE is usable.
 
         The view has ONE creator — dataprep, at ingest (see ADR-017, D13);
         the retriever never writes schema. A missing view degrades the BM25
@@ -1000,6 +1000,20 @@ class GenieaiArangoRetriever(OpeaComponent):
         Missing views are re-checked on every request (no negative caching),
         so a view dataprep creates at its next ingest is picked up without a
         restart. Returns True when the view is available. Never raises.
+
+        Availability is the LINK SPEC, not just the name (#2420): a view
+        linked with a wrong analyzer, missing fields, or standing WITHOUT
+        its link (the debris a dropped <graph>_SOURCE leaves behind) answers
+        _bm25_search with zero rows — indistinguishable from "no lexical
+        hits" when only the name is checked. The spec verified here is the
+        one dataprep links: the <graph_name>_SOURCE collection, the shared
+        RETRIEVER_HYBRID_BM25_ANALYZER analyzer, and the ``text`` +
+        ``chunk_labels`` fields the BM25 leg queries (extra fields or
+        includeAllFields/storeValues variations are harmless, not drift). A
+        drifted view degrades dense-only with the same once-per-graph
+        warning discipline and is never cached as good — a view dataprep
+        re-links correctly is picked up without a restart. Drift is
+        observability, not repair: dataprep stays the single writer (D13).
         """
         if graph_name in self._bm25_views_ensured:
             return True
@@ -1015,6 +1029,30 @@ class GenieaiArangoRetriever(OpeaComponent):
                     logger.warning(
                         f"BM25 view '{view_name}' does not exist yet (dataprep creates it at ingest) — "
                         f"degrading to dense-only for '{collection}'."
+                    )
+                return False
+            # #2420 — verify the link spec the BM25 queries depend on, not
+            # just the name. db.view() returns the view's properties.
+            properties = self.db.view(view_name) or {}
+            link = (properties.get("links") or {}).get(collection)
+            drift = None
+            if not link:
+                drift = f"no link on '{collection}'"
+            elif (link.get("analyzers") or []) != [HYBRID_BM25_ANALYZER]:
+                drift = f"analyzers {link.get('analyzers')} != ['{HYBRID_BM25_ANALYZER}']"
+            else:
+                _missing_fields = [
+                    f for f in (ARANGO_TEXT_FIELD, "chunk_labels") if f not in (link.get("fields") or {})
+                ]
+                if _missing_fields:
+                    drift = f"missing fields {_missing_fields}"
+            if drift:
+                if graph_name not in self._bm25_views_warned:
+                    self._bm25_views_warned.add(graph_name)
+                    logger.warning(
+                        f"BM25 view '{view_name}' is linked with a drifted spec ({drift}) — "
+                        f"degrading to dense-only for '{collection}' (the view's single writer is "
+                        f"dataprep, ADR-017 D13)."
                     )
                 return False
             # Cache on success only. A failure leaves the graph uncached so

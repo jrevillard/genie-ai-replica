@@ -17,6 +17,11 @@ class UserProfileService {
       fs.mkdirSync(this.uploadDir, { recursive: true });
       logger.info('UserProfileService.created_upload_dir', { path: this.uploadDir });
     }
+    // The file-store port's connector (src/adapters/local-fs).
+    this.fileStore = require('../src/adapters/local-fs/file-store').createFileStore({
+      uploadDir: this.uploadDir,
+      logger
+    });
     logger.info('UserProfileService.initialized');
   }
 
@@ -306,26 +311,15 @@ class UserProfileService {
     try {
       logger.debug('UserProfileService.store_file_start', { userKey, fieldName });
 
-      const userDir = sanitizePath(this.uploadDir, userKey, logger);
-      if (!fs.existsSync(userDir)) {
-        fs.mkdirSync(userDir, { recursive: true });
-        logger.info('UserProfileService.created_user_directory', { userKey, path: userDir });
-      }
-
       const fileExt = path.extname(file.originalname || file.name || 'unknown');
       const fileName = `${fieldName}-${Date.now()}${fileExt}`;
-      const filePath = sanitizePath(userDir, fileName, logger);
 
-      if (file.buffer) {
-        await fs.promises.writeFile(filePath, file.buffer);
-      } else if (file.path) {
-        const fileContent = await fs.promises.readFile(file.path);
-        await fs.promises.writeFile(filePath, fileContent);
-      } else {
-        throw new Error('Unsupported file object format');
-      }
+      let content;
+      if (file.buffer) content = file.buffer;
+      else if (file.path) content = await this.fileStore.read(userKey, file.path);
+      else throw new Error('Unsupported file object format');
 
-      const fileUrl = `/Uploads/${userKey}/${fileName}`;
+      const fileUrl = await this.fileStore.write(userKey, fileName, content);
       logger.info('UserProfileService.file_stored_success', {
         userKey,
         fieldName,
@@ -352,7 +346,7 @@ class UserProfileService {
     logger.info('UserProfileService.delete_user_files_start', { userKey });
 
     if (fs.existsSync(userDir)) {
-      await fs.promises.rm(userDir, { recursive: true, force: true });
+      await this.fileStore.removeUserFiles(userKey);
       logger.info('UserProfileService.user_directory_deleted', {
         userKey,
         durationMs: Date.now() - startTime

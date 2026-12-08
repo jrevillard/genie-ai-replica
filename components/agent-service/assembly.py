@@ -34,7 +34,7 @@ from capabilities.search_knowledge import SearchKnowledgeCapability
 from capabilities.sources import ConceptSource
 from noagent.config import tolerant_flag, tolerant_positive_int
 
-# The driver's per-call HTTP bound for the whole assembly (both factories):
+# The driver's per-call HTTP bound, applied to the STORE's client only:
 # the store's demand runs synchronously on the single event loop, where the
 # driver default (60 s) could hold every request for minutes against an
 # unreachable store. The retrieval legs run off the loop with their own

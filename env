@@ -1695,12 +1695,12 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 #   (its own runner's historical spelling, kept for consistency with
 #   run-migrations.js): setting one does not move the other.
 # AGENT_ARANGO_DB / AGENT_ARANGO_USERNAME:
-#   the agent run store's database (default genie-agent) and its
-#   least-privilege user (default agent-service) - the pair the run-store
-#   one-shot creates and the agent authenticates with. Change them only
-#   together with the one-shot (it reads the same defaults through the
-#   AGENT_ARANGO_* indirection); the Helm chart exposes them as
-#   agent.store.database / agent.store.user.
+#   the database and the least-privilege user the AGENT SERVICE authenticates
+#   with (defaults genie-agent / agent-service). The run-store one-shot's own
+#   values live in components/gov-chat-backend/scripts/run-store/manifest.json
+#   (the chart mirrors them as agent.store.database / agent.store.user):
+#   changing these two WITHOUT the manifest is the misprovisioned case - the
+#   agent demands what they name and the one-shot creates what it names.
 # AGENT_ARANGO_DB=
 # AGENT_ARANGO_USERNAME=
 # TEI_EMBEDDING_ENDPOINT=

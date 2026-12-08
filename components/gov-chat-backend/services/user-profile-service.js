@@ -3,7 +3,6 @@ const fs = require('fs');
 const { aql } = require('arangojs');
 const { logger, dbService } = require('../shared-lib');
 const { NotFoundError } = require('../middleware/errors');
-const { sanitizePath } = require('../src/domain/security/path-sanitizer');
 const { JIT_PROTECTED_FIELDS, RESET_PRESERVED_FIELDS, GOV_PROFILE_SECTIONS } = require('../src/domain/user/jit-fields');
 
 class UserProfileService {
@@ -316,10 +315,12 @@ class UserProfileService {
 
       let content;
       if (file.buffer) content = file.buffer;
-      else if (file.path) content = await this.fileStore.read(userKey, file.path);
+      else if (file.path) content = await this.fileStore.read(file.path);
       else throw new Error('Unsupported file object format');
 
-      const fileUrl = await this.fileStore.write(userKey, fileName, content);
+      const { key, createdDir } = await this.fileStore.write(userKey, fileName, content);
+      if (createdDir) logger.info('UserProfileService.created_user_directory', { userKey });
+      const fileUrl = `/Uploads/${key}`;
       logger.info('UserProfileService.file_stored_success', {
         userKey,
         fieldName,
@@ -341,12 +342,11 @@ class UserProfileService {
 
   async deleteUserFiles(userKey) {
     const startTime = Date.now();
-    const userDir = sanitizePath(this.uploadDir, userKey, logger);
 
     logger.info('UserProfileService.delete_user_files_start', { userKey });
 
-    if (fs.existsSync(userDir)) {
-      await this.fileStore.removeUserFiles(userKey);
+    const { removed } = await this.fileStore.removeUserFiles(userKey);
+    if (removed) {
       logger.info('UserProfileService.user_directory_deleted', {
         userKey,
         durationMs: Date.now() - startTime

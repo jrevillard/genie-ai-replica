@@ -10,23 +10,24 @@ function createFileStore({ uploadDir, logger = null }) {
   const userDir = (userKey) => sanitizePath(uploadDir, userKey, logger);
 
   return {
-    userDir,
-
     async write(userKey, fileName, content) {
       const dir = userDir(userKey);
-      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      const createdDir = !fs.existsSync(dir);
+      if (createdDir) fs.mkdirSync(dir, { recursive: true });
       const filePath = sanitizePath(dir, fileName, logger);
       await fs.promises.writeFile(filePath, content);
-      return `/Uploads/${userKey}/${fileName}`;
+      return { key: `${userKey}/${fileName}`, createdDir };
     },
 
-    async read(userKey, sourcePath) {
+    async read(sourcePath) {
       return fs.promises.readFile(sourcePath);
     },
 
     async removeUserFiles(userKey) {
       const dir = userDir(userKey);
-      if (fs.existsSync(dir)) await fs.promises.rm(dir, { recursive: true, force: true });
+      if (!fs.existsSync(dir)) return { removed: false };
+      await fs.promises.rm(dir, { recursive: true, force: true });
+      return { removed: true };
     }
   };
 }

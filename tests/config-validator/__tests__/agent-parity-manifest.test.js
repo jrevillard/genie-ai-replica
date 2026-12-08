@@ -485,6 +485,60 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
       });
     });
 
+    test('gate(b): two reads of one name with numerically equal defaults are legal', () => {
+      const files = repoFiles();
+      files[ENV_CONFIG_FILE] = files[ENV_CONFIG_FILE].replace(
+        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),',
+        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),\n            k2=int(source.get("RETRIEVER_ARANGO_K", 20.0)),'
+      );
+      withTree('agent-parity-i13-', files, (root) => {
+        // 20 and 20.0 are the same default everywhere else in the gates
+        // (sameDefault) — the double-read dedup must not be stricter
+        // than the comparison it feeds.
+        const { errors } = validateAgentParityManifest(root);
+        expect(errors.filter((e) => e.includes('gate(b)'))).toEqual([]);
+      });
+    });
+
+    test('gate(b): a literal read broken across lines is judged, not refused', () => {
+      const files = repoFiles();
+      files[ENV_CONFIG_FILE] = files[ENV_CONFIG_FILE].replace(
+        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),',
+        'k=int(source.get(\n                "RETRIEVER_ARANGO_K", 20)),'
+      );
+      withTree('agent-parity-i14-', files, (root) => {
+        // Pure formatting drift: the multiline literal is a judged read
+        // (the same name/default the row pins) — it must not also be
+        // refused as a non-literal call.
+        const { errors } = validateAgentParityManifest(root);
+        expect(errors.filter((e) => e.includes('gate(b)'))).toEqual([]);
+      });
+    });
+
+    test('gate(b): a multiline non-literal call is still refused', () => {
+      const files = repoFiles();
+      files[ENV_CONFIG_FILE] = files[ENV_CONFIG_FILE].replace(
+        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),',
+        'k=int(source.get(\n                f"PROBE_FSTRING_LINE_KNOB", "x")),'
+      );
+      withTree('agent-parity-i15-', files, (root) => {
+        const { errors } = validateAgentParityManifest(root);
+        expect(errors.some((e) => e.includes('gate(b)') && e.includes('non-literal'))).toBe(true);
+      });
+    });
+
+    test('gate(b): a non-literal subscript is refused, never skipped', () => {
+      const files = repoFiles();
+      files[ENV_CONFIG_FILE] = files[ENV_CONFIG_FILE].replace(
+        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),',
+        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),\n            probe=int(os.environ[PROBE_SUBSCRIPT_VAR]),'
+      );
+      withTree('agent-parity-i16-', files, (root) => {
+        const { errors } = validateAgentParityManifest(root);
+        expect(errors.some((e) => e.includes('gate(b)') && e.includes('non-literal'))).toBe(true);
+      });
+    });
+
     test('gate(a): a retriever-consumer row dropped from the compose retriever block is caught', () => {
       const files = repoFiles();
       expect(files[COMPOSE_FILE]).toContain('      TEI_EMBED_MODEL: ${EMBEDDING_MODEL_ID:-BAAI/bge-large-en-v1.5}\n');

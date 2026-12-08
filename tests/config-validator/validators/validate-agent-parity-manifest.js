@@ -85,7 +85,8 @@ const PY_ANY_SUBSCRIPT = /(?<![\w.])os\.environ\[\s*["']([A-Za-z0-9_]+)["']\s*\]
  * a RECEIVER the sweep does not know (the `source` alias,
  * `os.environ`). Either would let a knob escape the sweep silently,
  * which is exactly what the inverted sweep exists to refuse. */
-const PY_NON_LITERAL_ARG = /(?<![\w.])(?:source\s*\.\s*get|os\.getenv|os\.environ\s*\.\s*get)\s*\(\s*(?!["'])/g;
+const PY_NON_LITERAL_ARG = /(?<![\w.])(?:source\s*\.\s*get|os\.getenv|os\.environ\s*\.\s*get)\s*\(\s*[^"'\s]/g;
+const PY_NON_LITERAL_SUBSCRIPT = /(?<![\w.])os\.environ\[\s*(?!["'])/g;
 const PY_UNKNOWN_GET = /(?<![\w.])([A-Za-z_][\w.]*)\s*\.\s*get\s*\(\s*(?:["']([A-Za-z0-9_]+)["'])?\s*[,)]/g;
 
 /** A module constant assignment: `NAME = "value"` / `NAME = 4`. */
@@ -181,7 +182,7 @@ function parseReads(source, constants) {
           `(${m[2].trim()}) — extend the parser, never weaken it`
       );
     }
-    if (m[1] in reads && reads[m[1]] !== value) {
+    if (m[1] in reads && !sameDefault(String(reads[m[1]]), String(value))) {
       throw new Error(
         `${m[1]}: the agent env surface reads TWO different defaults (${reads[m[1]]} and ${value}) — ` +
           'the manifest pins one default; reconcile the reads'
@@ -200,6 +201,13 @@ function parseReads(source, constants) {
   while (PY_NON_LITERAL_ARG.exec(source) !== null) {
     unjudgeable.push(
       'a `<env read>` with a non-literal NAME argument — the sweep cannot judge a ' +
+        'dynamic knob name, so it is refused (spell the knob name literally)'
+    );
+  }
+  PY_NON_LITERAL_SUBSCRIPT.lastIndex = 0;
+  while (PY_NON_LITERAL_SUBSCRIPT.exec(source) !== null) {
+    unjudgeable.push(
+      'a non-literal `os.environ[<name>]` subscript — the sweep cannot judge a ' +
         'dynamic knob name, so it is refused (spell the knob name literally)'
     );
   }

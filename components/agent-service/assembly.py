@@ -88,9 +88,11 @@ class _LegRetrieverFactory:
         self.db_factory = db_factory
         self.arango_config = arango_config
         self.hybrid_config = hybrid_config
-        # The ensured-BM25-view cache spans the legs and the requests: the
-        # retriever instance is per leg, the cache is the factory's.
+        # The BM25-view caches span the legs and the requests: the retriever
+        # instance is per leg, the caches are the factory's (ensured = the
+        # views known present, warned = the graphs already reported).
         self.ensured_bm25_views: set[str] = set()
+        self.warned_bm25_views: set[str] = set()
 
     def for_leg(self, leg: str) -> ArangoRetrievalAdapter:
         return ArangoRetrievalAdapter(
@@ -99,6 +101,7 @@ class _LegRetrieverFactory:
             self.hybrid_config,
             graph_name=leg,
             ensured_bm25_views=self.ensured_bm25_views,
+            warned_bm25_views=self.warned_bm25_views,
         )
 
 

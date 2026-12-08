@@ -127,8 +127,8 @@ spec:
           env:
             - name: ARANGO_URL
               value: {{ include "genieai-umbrella.arangoURL" . | quote }}
-            # The corpus database: the migrations connection reads it, so
-            # it is also where the interim read grant lands.
+            # The corpus database the interim read grant TARGETS (the
+            # script itself runs in _system - grants are a _system API).
             - name: ARANGO_DB
               value: {{ $dataArangodb.database | default "_system" | quote }}
             - name: ARANGO_USER

@@ -208,6 +208,7 @@ class ArangoRetrievalAdapter:
         hybrid_config: HybridConfig,
         graph_name: str | None = None,
         ensured_bm25_views: set[str] | None = None,
+        warned_bm25_views: set[str] | None = None,
     ):
         self._db = db
         self._config = arango_config
@@ -217,8 +218,10 @@ class ArangoRetrievalAdapter:
         # spans requests (the per-leg adapter instance is rebuilt per leg).
         self._bm25_views_ensured = ensured_bm25_views if ensured_bm25_views is not None else set()
         # The once-per-graph report cache for the missing-view WARNING and
-        # the availability-check ERROR (the retriever's discipline).
-        self._bm25_views_warned: set[str] = set()
+        # the availability-check ERROR (the retriever's discipline) - shared
+        # like the ensured set, so a multi-graph deployment reports each
+        # graph once, not once per leg.
+        self._bm25_views_warned = warned_bm25_views if warned_bm25_views is not None else set()
         # The recorded degradations, tracked for the caller's outcome mapping:
         # the BM25 channel failing degrades the leg to dense-only; the CAP-1
         # join failing leaves chunks unattributed. Neither breaks the leg
@@ -323,7 +326,8 @@ class ArangoRetrievalAdapter:
         The view has ONE creator - dataprep, at ingest (ADR-017 D13): the
         agent's least-privilege credential holds no schema rights, so it
         never creates a view. A missing view degrades the BM25 channel
-        fail-soft to dense-only, reported ONCE per graph per process;
+        fail-soft to dense-only, reported ONCE per graph per process (the
+        warned set is shared across the legs, like the ensured one);
         missing views are re-checked on every request (no negative
         caching), so a view dataprep creates at its next ingest is picked
         up without a restart. Returns True when the view is available.

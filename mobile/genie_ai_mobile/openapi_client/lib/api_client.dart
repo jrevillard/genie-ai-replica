@@ -278,6 +278,10 @@ class ApiClient {
           return ApiMeDeletePost200Response.fromJson(value);
         case 'ApiMeResetDataPost200Response':
           return ApiMeResetDataPost200Response.fromJson(value);
+        case 'ApiOkfConceptsResolveReposPostRequest':
+          return ApiOkfConceptsResolveReposPostRequest.fromJson(value);
+        case 'ApiOkfConceptsResolveReposPostRequestPairsInner':
+          return ApiOkfConceptsResolveReposPostRequestPairsInner.fromJson(value);
         case 'ApiQueriesGet200Response':
           return ApiQueriesGet200Response.fromJson(value);
         case 'ApiQueriesGet200ResponsePagination':

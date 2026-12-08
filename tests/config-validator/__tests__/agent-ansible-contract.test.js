@@ -15,10 +15,13 @@
 //      a one-shot that completed sits at 0/1 forever, which the gate reads
 //      as an unhealthy service and never converges.
 //
-// And one refusal (#2425): the deploy play refuses the search mode the
-// agent lane cannot serve, the way the chart refuses it at render — the
+// And one refusal (#2425): the deploy play refuses the retrieval knobs the
+// agent lane cannot serve, the way the chart refuses them at render — the
 // compose surface has no render step, so this is where an Ansible
-// deployment learns about the combination.
+// deployment learns about the combination. The assert's accepted values
+// are pinned against the ADAPTER's own source (the same parse the
+// retrieval-knob gate derives its sets from), so the deploy's copy of the
+// rule cannot drift from the code that enforces it.
 //
 // Static checks, not a play run: the play targets a real Swarm manager.
 
@@ -26,27 +29,19 @@
 
 const fs = require('fs');
 const path = require('path');
+const { stripCommentLines } = require('../validators/parse-env-template');
+const { parseAdapterSurface, ENV_CONFIG_FILE, REFUSED_KNOBS } = require('../validators/validate-agent-retrieval-knobs');
 
 const ROOT = path.resolve(__dirname, '../../..');
 const PLAYBOOK = path.join(ROOT, 'deploy', 'ansible', 'deploy.yml');
 
-const read = (p) => fs.readFileSync(p, 'utf8');
-
-/** The playbook's code, comments stripped: a gate must never be satisfied
- * by a comment that mentions the thing. */
-const codeOf = (text) =>
-  text
-    .split('\n')
-    .filter((line) => !line.trim().startsWith('#'))
-    .join('\n');
-
 describe('the Ansible agent-tier contract', () => {
-  let play;
   let code;
+  let surface;
 
   beforeAll(() => {
-    play = read(PLAYBOOK);
-    code = codeOf(play);
+    code = stripCommentLines(fs.readFileSync(PLAYBOOK, 'utf8'));
+    surface = parseAdapterSurface(fs.readFileSync(path.join(ROOT, ENV_CONFIG_FILE), 'utf8')).surface;
   });
 
   it('builds the compose profile list with the agent profile gated on agent_enabled', () => {
@@ -75,17 +70,10 @@ describe('the Ansible agent-tier contract', () => {
 
   it('checks the one-shot COMPLETED, so a failed provisioning cannot pass the deploy', () => {
     // The name-based exemption above cannot tell a completed one-shot
-    // from a failed one (both read 0/1). The completion is checked on the
-    // task's own state, so a failed provisioning stops the deploy instead
-    // of leaving an unprovisioned store behind a green deployment. The
-    // check anchors to the NEWEST task (head -n 1): `docker service ps`
-    // keeps task history, so a previously-completed attempt must not
-    // vouch for a newer running or failed one. The expected string is the
-    // one Docker actually prints: the swarm task state is `complete`
-    // (moby api/types/swarm/task.go) and the CLI's CurrentState renders
-    // it capitalize-first — "Complete 30 seconds ago". There is no
-    // "Completed" spelling in any task state; matching one would never
-    // terminate and fail every agent-enabled deploy.
+    // from a failed one (both read 0/1); the completion is checked on the
+    // newest task's own state, so a failed provisioning stops the deploy.
+    // The load-bearing facts (why head -n 1, why the exact spelling
+    // 'Complete') live in the playbook task's own comment.
     const tasks = code.split(/^ {4}- name:/m).slice(1);
     const completion = tasks.find((task) => task.includes('agent-run-store-migrations') && task.includes('service ps'));
     expect(completion).toBeDefined();
@@ -93,18 +81,26 @@ describe('the Ansible agent-tier contract', () => {
     expect(completion).toMatch(/head -n 1/);
   });
 
-  it('refuses the retrieval knobs the agent lane cannot serve, naming each knob', () => {
+  it('refuses the retrieval knobs the agent lane cannot serve, at the values the ADAPTER serves', () => {
     const assertTasks = code.split(/^ {4}- name:/m).slice(1);
     const refusal = assertTasks.find((task) => task.includes('retriever_arango_search_mode'));
     expect(refusal).toBeDefined();
-    expect(refusal).toMatch(/agent_enabled/);
-    for (const knob of [
-      'retriever_arango_search_mode',
-      'retriever_arango_search_start',
-      'retriever_arango_distance_strategy',
-      'retriever_arango_filter_strategy'
-    ]) {
-      expect(refusal).toContain(knob);
+    // The whole task is agent-only: the gate rides a `when:`, the way the
+    // completion check does.
+    expect(refusal).toMatch(/when:\s*agent_enabled\s*\|\s*default\('0'\)\s*==\s*'1'/);
+    for (const knob of REFUSED_KNOBS) {
+      const parsed = surface.get(knob.name);
+      expect(parsed).toBeDefined();
+      const ansibleVar = knob.name.toLowerCase();
+      expect(refusal).toContain(ansibleVar);
+      // Every accepted value the adapter serves must be accepted here —
+      // spelled as the Jinja literal the condition compares against.
+      for (const value of parsed.accepted) {
+        expect(refusal.toUpperCase()).toContain(`'${value.toUpperCase()}'`);
+      }
+      // The unset knob resolves to the recorded default, and the condition
+      // carries it with the empty-is-unset `default(..., true)` form.
+      expect(refusal).toMatch(new RegExp(`${ansibleVar} \\| default\\('${parsed.fallback}', true\\)`));
     }
     expect(refusal).toContain('RETRIEVER_ARANGO_SEARCH_MODE');
   });

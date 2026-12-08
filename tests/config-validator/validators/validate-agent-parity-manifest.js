@@ -32,7 +32,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { parseComposeServiceBlock } = require('./parse-compose');
+const { parseComposeServiceBlock, composeAgentRow, stripQuotes } = require('./parse-compose');
 
 const MANIFEST_FILE = 'tests/config-validator/parity-manifest.json';
 const ENV_CONFIG_FILE = 'components/agent-service/capabilities/adapters/env_config.py';
@@ -64,25 +64,6 @@ const PY_ANY_SUBSCRIPT = /os\.environ\[\s*["']([A-Za-z0-9_]+)["']\s*\]/g;
 
 /** A module constant assignment: `NAME = "value"` / `NAME = 4`. */
 const PY_CONST = /^([A-Z][A-Z0-9_]+)\s*=\s*(.+?)\s*$/gm;
-
-/** A compose agent-service row that pipes a knob in with its
- * deployment default, the list form the block uses:
- * `- NAME=${...:-default}`. The env NAME the container receives is the
- * contract; the HOST variable piped in may be the deployment's own
- * name for the same fact (TEI_EMBED_MODEL rides EMBEDDING_MODEL_ID),
- * so the interpolation target is not pinned — the resolved default is. */
-const composeAgentRow = (name) => new RegExp(`^[ \\t]*- ${name}=\\$\\{[A-Za-z0-9_]+:-([^}\\n]*)\\}[ \\t]*$`, 'm');
-
-function stripQuotes(text) {
-  const t = text.trim();
-  if (
-    (t.startsWith('"') && t.endsWith('"') && t.length >= 2) ||
-    (t.startsWith("'") && t.endsWith("'") && t.length >= 2)
-  ) {
-    return t.slice(1, -1);
-  }
-  return t;
-}
 
 /** Python literal or module constant -> the value it denotes.
  * Returns undefined when the expression is neither. */

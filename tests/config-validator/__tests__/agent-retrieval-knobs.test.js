@@ -18,12 +18,17 @@ const fs = require('fs');
 const path = require('path');
 const { withTree } = require('../validators/temp-tree');
 const { parseComposeServiceBlock } = require('../validators/parse-compose');
-const { validateAgentRetrievalKnobs, REPO_ROOT } = require('../validators/validate-agent-retrieval-knobs');
+const {
+  validateAgentRetrievalKnobs,
+  ENV_CONFIG_FILE,
+  REPO_ROOT
+} = require('../validators/validate-agent-retrieval-knobs');
 
 const COMPOSE_FILE = 'docker-compose.yaml';
 const ENV_FILE = 'env';
 
 const compose = () => fs.readFileSync(path.join(REPO_ROOT, COMPOSE_FILE), 'utf8');
+const adapterSource = () => fs.readFileSync(path.join(REPO_ROOT, ENV_CONFIG_FILE), 'utf8');
 
 /** Rewrite one row INSIDE the agent-service block only: the legacy
  * blocks (retriever, okf-server) carry identical rows, so a global
@@ -35,20 +40,23 @@ function rewriteAgentRow(composeText, row, replacement) {
   return composeText.replace(block, () => block.replace(row, replacement));
 }
 
-/** Run the gate against a temp tree carrying the given env rows and
- * compose content. A row starting with '#' is a COMMENTED row — the
- * documentation of an unset knob, which the gate must never read. */
-function check(envRows, composeText = compose()) {
+/** Run the gate against a temp tree carrying the given env rows, the
+ * compose content and the adapter source the accepted sets derive from.
+ * A row starting with '#' is a COMMENTED row — the documentation of an
+ * unset knob, which the gate must never read. */
+function check(envRows, composeText = compose(), adapterText = adapterSource()) {
   return withTree(
     'agent-retrieval-knobs-',
     {
       [COMPOSE_FILE]: composeText,
-      [ENV_FILE]: [...envRows, ''].join('\n')
+      [ENV_FILE]: [...envRows, ''].join('\n'),
+      [ENV_CONFIG_FILE]: adapterText
     },
     (root) =>
       validateAgentRetrievalKnobs({
         envTemplateFile: path.join(root, ENV_FILE),
-        composeFile: path.join(root, COMPOSE_FILE)
+        composeFile: path.join(root, COMPOSE_FILE),
+        envConfigFile: path.join(root, ENV_CONFIG_FILE)
       })
   );
 }
@@ -57,9 +65,34 @@ describe('#2425 — the compose surface refuses the combinations the agent lane 
   test('the repository as shipped is clean (agent off by default, every knob at its default)', () => {
     const result = validateAgentRetrievalKnobs({
       envTemplateFile: path.join(REPO_ROOT, ENV_FILE),
-      composeFile: path.join(REPO_ROOT, COMPOSE_FILE)
+      composeFile: path.join(REPO_ROOT, COMPOSE_FILE),
+      envConfigFile: path.join(REPO_ROOT, ENV_CONFIG_FILE)
     });
     expect(result.errors).toEqual([]);
+  });
+
+  test("the accepted sets are the ADAPTER's own: widening the adapter widens the gate", () => {
+    // The gate derives the sets from env_config.py, it does not restate
+    // them: an adapter that starts serving a second distance strategy is
+    // served by the gate too, with no gate edit. (The reverse drift — the
+    // adapter dropping a knob the gate expects — refuses with a named
+    // drift error, exercised by the missing-read case below.)
+    const widened = adapterSource().replace(
+      'DISTANCE_STRATEGIES = ("COSINE",)',
+      'DISTANCE_STRATEGIES = ("COSINE", "EUCLIDEAN")'
+    );
+    expect(widened).not.toBe(adapterSource());
+    const result = check(['AGENT_ENABLED=1', 'RETRIEVER_ARANGO_DISTANCE_STRATEGY=EUCLIDEAN'], compose(), widened);
+    expect(result.errors).toEqual([]);
+  });
+
+  test('an adapter that no longer carries a knob the gate expects is a named drift, not a guess', () => {
+    const drifted = adapterSource().replace(/^.*source\.get\("RETRIEVER_ARANGO_SEARCH_MODE".*\n/m, '');
+    expect(drifted).not.toBe(adapterSource());
+    const result = check(['AGENT_ENABLED=1', 'RETRIEVER_ARANGO_SEARCH_START=chunk'], compose(), drifted);
+    expect(
+      result.errors.some((error) => error.includes('gate drift') && error.includes('RETRIEVER_ARANGO_SEARCH_MODE'))
+    ).toBe(true);
   });
 
   test.each([

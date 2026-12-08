@@ -745,13 +745,16 @@
       # adapter, which uppercases the filter strategy before comparing it.
       # default(..., true) fires on an EMPTY value too — the shipped
       # compose row `${VAR:-default}` resolves it the same way, and an
-      # empty knob is not a refusal the deployment should stop for.
+      # empty knob is not a refusal the deployment should stop for. The
+      # whole task is agent-only (when:), the way the completion check
+      # below is: with the tier off there is nothing to refuse.
       ansible.builtin.assert:
         that:
-          - agent_enabled | default('0') != '1' or retriever_arango_search_mode | default('vector', true) == 'vector'
-          - agent_enabled | default('0') != '1' or retriever_arango_search_start | default('chunk', true) == 'chunk'
-          - agent_enabled | default('0') != '1' or retriever_arango_distance_strategy | default('COSINE', true) == 'COSINE'
-          - agent_enabled | default('0') != '1' or retriever_arango_filter_strategy | default('OR', true) | upper in ['AND', 'OR']
+          - retriever_arango_search_mode | default('vector', true) == 'vector'
+          - retriever_arango_search_start | default('chunk', true) == 'chunk'
+          - retriever_arango_distance_strategy | default('COSINE', true) == 'COSINE'
+          - retriever_arango_filter_strategy | default('OR', true) | upper in ['AND', 'OR']
+      when: agent_enabled | default('0') == '1'
         fail_msg: >-
           The agent tier is enabled (agent_enabled=1) with a retrieval knob the
           agent lane cannot serve. The agent's recorded retrieval surface serves

@@ -4,6 +4,7 @@ const { keycloakAuthMiddleware } = require('../middleware/keycloak-auth-middlewa
 const { clientFacingMetadata } = require('../services/agent-run-contract');
 const { logger } = require('../shared-lib');
 const { parsePositiveInt } = require('../shared-lib');
+const { AppError } = require('../middleware/errors');
 
 module.exports = (chatHistoryService) => {
   // Helper function to extract user ID from the JWT-authenticated request
@@ -622,10 +623,7 @@ module.exports = (chatHistoryService) => {
     try {
       const userId = extractUserId(req);
       if (!userId) {
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required'
-        });
+        return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
       }
 
       const { queryId } = req.params;
@@ -633,11 +631,12 @@ module.exports = (chatHistoryService) => {
 
       const result = await chatHistoryService.findMessagesForQuery(queryId, userId);
 
-      // The client door's ownership gate: a foreign query and a missing one
-      // share ONE 404 — existence is never revealed (the sibling read
-      // routes' idiom; the service still distinguishes the two for its log
-      // line).
-      if (!result || result.forbidden) {
+      // The shared-404 idiom: a foreign query and a missing one answer the
+      // SAME 404 — a 403 for the foreign one would confirm the id exists and
+      // belongs to someone else (the #2416 oracle). findMessagesForQuery
+      // returns null (missing), {forbidden:true} (foreign) or the messages —
+      // == covers a null OR undefined absence.
+      if (result == null || result.forbidden) {
         return res.status(404).json({
           success: false,
           message: 'Query not found'
@@ -754,10 +753,7 @@ module.exports = (chatHistoryService) => {
 
       if (!userId) {
         logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
+        return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
       }
 
       const userKey = req.user._key;
@@ -775,6 +771,14 @@ module.exports = (chatHistoryService) => {
 
       res.status(201).json(result);
     } catch (error) {
+      // The service's ownership gate answers a foreign query and a missing one
+      // with the SAME typed 404 (existence never revealed).
+      if (error instanceof AppError) {
+        logger.warn(`ChatHistoryService.query_conversation_typed_error ${error.statusCode}`, {
+          queryId: req.params.queryId
+        });
+        return res.status(error.statusCode).json({ message: error.message });
+      }
       logger.error(`Error creating conversation from query ${req.params.queryId}: ${error.message}`, {
         stack: error.stack
       });

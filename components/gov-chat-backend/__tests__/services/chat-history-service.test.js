@@ -655,6 +655,47 @@ describe('ChatHistoryService', () => {
           relationship: { responseType: 'primary' }
         });
       });
+
+      it('bounds the document fetch to one row (LIMIT 1)', async () => {
+        // The caller reads exactly one document; the AQL carries the bound
+        // explicitly instead of relying on cursor.next() to stop the engine.
+        mockDb.query
+          .mockResolvedValueOnce(createMockCursor(['user-1']))
+          .mockResolvedValueOnce(
+            createMockCursor([{ query: { _key: 'q-1', userId: 'user-1' }, relationship: { responseType: 'primary' } }])
+          );
+        await chatHistoryService.findOriginatingQuery('msg-1', 'user-1');
+        // The arangojs mock above models the driver's aql tag as
+        // {_aql, strings, values}; pin the query TEXT the service authored
+        // (the mock is the harness's, not the driver's).
+        const docQuery = mockDb.query.mock.calls[1][0];
+        expect(docQuery.strings.join('?')).toContain('LIMIT 1');
+      });
+
+      it('answers null when the owner gate passes but the document fetch returns nothing', async () => {
+        // The gate saw an owner row, yet the re-filtered fetch matched no
+        // document: the genuine miss stays a null (the route answers 404) —
+        // distinct from the read FAILURE the rethrow cases pin as a reject.
+        mockDb.query.mockResolvedValueOnce(createMockCursor(['user-1'])).mockResolvedValueOnce(createMockCursor([]));
+        const result = await chatHistoryService.findOriginatingQuery('msg-1', 'user-1');
+        expect(result).toBeNull();
+        expect(mockDb.query).toHaveBeenCalledTimes(2);
+      });
+
+      it('rethrows a read failure instead of answering it as a miss', async () => {
+        // An ArangoDB outage is not a 404: the route's error path answers
+        // 5xx only if the failure reaches it.
+        const outage = new Error('connect ECONNREFUSED 127.0.0.1:8529');
+        outage.code = 'ECONNREFUSED';
+        mockDb.query.mockRejectedValueOnce(outage);
+        await expect(chatHistoryService.findOriginatingQuery('msg-1', 'user-1')).rejects.toBe(outage);
+      });
+
+      it('rethrows a failure of the document fetch too', async () => {
+        const outage = new Error('socket hang up');
+        mockDb.query.mockResolvedValueOnce(createMockCursor(['user-1'])).mockRejectedValueOnce(outage);
+        await expect(chatHistoryService.findOriginatingQuery('msg-1', 'user-1')).rejects.toBe(outage);
+      });
     });
   });
 
@@ -697,6 +738,25 @@ describe('ChatHistoryService', () => {
         return createMockCollection();
       });
       await expect(chatHistoryService.createConversationFromQuery('missing', 'user-1')).rejects.toThrow();
+    });
+
+    it('should refuse a foreign query with the same NotFoundError and never create', async () => {
+      const mockQueriesColl = createMockCollection();
+      mockQueriesColl.document.mockResolvedValueOnce({
+        _key: 'query-2',
+        userId: 'victim-user',
+        text: 'The victim question',
+        timestamp: '2026-01-01T00:00:00.000Z'
+      });
+      mockDb.collection.mockImplementation((name) => {
+        if (name === 'queries') return mockQueriesColl;
+        return createMockCollection();
+      });
+      await expect(chatHistoryService.createConversationFromQuery('query-2', 'attacker')).rejects.toThrow(
+        'Query not found'
+      );
+      expect(mockConversations.save).not.toHaveBeenCalled();
+      expect(mockMessages.save).not.toHaveBeenCalled();
     });
   });
 

@@ -323,9 +323,22 @@ const testSuite = [
     expectedSql: `SELECT msg AS message, (SELECT conv FROM conversations LET conv = @this WHERE conv._key == msg.conversationId)[0] AS conversation FROM queryMessages as edge JOIN messages as msg ON msg._id = edge._to WHERE edge._from == 'queries/123'`
   },
   {
-    description: '[CHS-23] findOriginatingQuery - REFINED',
-    aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from RETURN { query: q }`,
-    expectedSql: `SELECT q AS query FROM queryMessages as edge JOIN queries as q ON q._id = edge._from WHERE edge._to == 'messages/abc'`
+    description: '[CHS-23] findOriginatingQuery owner gate - REFINED',
+    // The OWNER GATE of chat-history-service.js findOriginatingQuery,
+    // verbatim (the first query: edge candidates joined to their query,
+    // returning the owner ids the gate checks in JS).
+    aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from RETURN q.userId`,
+    expectedSql: `SELECT q.userId FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc'`
+  },
+  {
+    description: '[CHS-23b] findOriginatingQuery document fetch - KNOWN GAP (#2445)',
+    // The second query of the same service function (the LIMIT 1 fetch).
+    // expectedSql is the translator's CURRENT output, not correct SQL: the
+    // second post-join FILTER leaks verbatim as "AND  FILTER ..." and the
+    // nested RETURN object is mangled too. Pinned so the gap is visible;
+    // rewrite this row when #2445 lands. Its 4 sub-cases are the same gap.
+    aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.userId == 'user-1' LIMIT 1 RETURN { query: q, relationship: { responseType: edge.responseType, confidenceScore: edge.confidenceScore, createdAt: edge.createdAt } }`,
+    expectedSql: `SELECT q AS query, { responseType AS relationship, edge.confidenceScore AS confidenceScore, edge.createdAt AS createdAt } FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND  FILTER q.userId == 'user-1' LIMIT 1`
   },
   {
     description: '[CHS-24] linkQueryToConversation existing link check',

@@ -112,8 +112,11 @@ contract below closes this class permanently.
 
 **D1 — Ingress identity: the caller's own bearer, validated.** `POST /v1/runs` (and
 the resume leg) require `Authorization: Bearer <caller's token>` and validate it with
-the fleet's JWKS pattern (issuer + audience, fail-closed on unset config). The
-refusal: the asserted `context.user_id` must equal the token's identity — compared as
+the fleet's JWKS pattern (signature, issuer and expiry, fail-closed on unset config).
+*Revised 2026-12-08 (ADR agentic-018 T12, the operator's rulings): the audience D1 named is not
+validated — no service of the stack checks it — and the refusal below is replaced: the run body
+carries no identity, so there is nothing to compare.* The refusal as filed: the asserted
+`context.user_id` must equal the token's identity — compared as
 the **`iss#sub` composite** the BFF stores (`keycloak-auth-service.js:813`), never the
 bare `sub` (the comparison that would refuse every run). This amends ADR-015 revised
 Decision 2's comparison wording, which names the bare `sub`. This is follow-up

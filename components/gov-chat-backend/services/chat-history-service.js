@@ -1043,6 +1043,7 @@ class ChatHistoryService {
    * @returns {Promise<Object|null>} Query information, or null when the
    *   message has no originating query OR the query belongs to another
    *   user (a foreign query reads as none — existence never revealed).
+   *   A read FAILURE rejects instead (a transport outage is not a miss).
    */
   async findOriginatingQuery(messageId, userId) {
     try {
@@ -1078,6 +1079,10 @@ class ChatHistoryService {
         return null;
       }
 
+      // The caller reads ONE document (cursor.next()): LIMIT 1 makes that
+      // explicit and bounds THIS fetch to the row it consumes. The owner
+      // gate above is deliberately unbounded: it must see every candidate
+      // edge before deciding, so its width follows the message's edge count.
       const cursor = await this.db.query(aql`
         FOR edge IN queryMessages
           FILTER edge._to == ${'messages/' + messageId}
@@ -1085,6 +1090,8 @@ class ChatHistoryService {
           FOR q IN queries
             FILTER q._id == edge._from
             FILTER q.userId == ${userId}
+
+            LIMIT 1
 
             RETURN {
               query: q,
@@ -1107,7 +1114,12 @@ class ChatHistoryService {
       return result || null;
     } catch (error) {
       logger.error(`Error finding originating query for message ${messageId}:`, error);
-      return null;
+      // Only a read FAILURE reaches this catch: the genuine misses (no
+      // candidate, foreign owner) returned null above. Swallowing a failure
+      // into the same null would answer an ArangoDB outage as the shared
+      // 404 and the client's retry would never fire — the error propagates
+      // to the route's error path, which answers 5xx.
+      throw error;
     }
   }
 
@@ -1375,6 +1387,15 @@ class ChatHistoryService {
 
       if (!query) {
         logger.warn(`Query ${queryId} not found`);
+        throw new NotFoundError('Query not found');
+      }
+
+      // Ownership gate before the read-derived write: the caller may only
+      // materialize THEIR OWN query into a conversation. A foreign query
+      // shares the missing one's 404 — existence is never revealed, and the
+      // victim's text never lands in the caller's conversation.
+      if (query.userId !== userId) {
+        logger.warn(`User ${userId} attempted to create a conversation from a query they do not own`);
         throw new NotFoundError('Query not found');
       }
 

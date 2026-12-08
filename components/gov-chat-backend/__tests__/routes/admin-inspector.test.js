@@ -126,7 +126,7 @@ beforeAll(() => {
   // Load admin routes with the mocked services
   const adminService = require('../../services/admin-dashboard-service');
   const logsService = require('../../services/logs-service');
-  const adminRoutes = require('../../routes/admin-routes');
+  const adminRoutes = require('../../src/host/http/routers/admin-routes');
   const router = adminRoutes(adminService, logsService);
   app.use('/api/admin', router);
 });

@@ -426,7 +426,7 @@ describe('QueryService fan-out carrier (Story 1.1 — I/O Matrix)', () => {
     // coverage; this one pins the structural fact the carrier tests assume.
     const sources = [
       path.join(__dirname, '..', 'services', 'query-service.js'),
-      path.join(__dirname, '..', 'routes', 'query-routes.js')
+      path.join(__dirname, '..', 'src', 'host', 'http', 'routers', 'query-routes.js')
     ];
     for (const file of sources) {
       const text = fs.readFileSync(file, 'utf8');

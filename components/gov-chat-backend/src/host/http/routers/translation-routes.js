@@ -1,8 +1,11 @@
 const express = require('express');
 const router = express.Router();
-const { keycloakAuthMiddleware } = require('../middleware/keycloak-auth-middleware');
-const { logger } = require('../shared-lib');
-const { isUnsupportedLanguage, unsupportedLanguageBody } = require('../services/translation/unsupported-language');
+const { keycloakAuthMiddleware } = require('../../../../middleware/keycloak-auth-middleware');
+const { logger } = require('../../../../shared-lib');
+const {
+  isUnsupportedLanguage,
+  unsupportedLanguageBody
+} = require('../../../../services/translation/unsupported-language');
 
 /**
  * Answers a refused language with the 400 it is.

@@ -606,7 +606,7 @@ describe('expected 404 logging contract', () => {
 // ============================================================
 describe('routes factory', () => {
   it('returns an independent router per call, each bound to its own service', async () => {
-    const buildRoutes = require('../../routes/service-category-routes');
+    const buildRoutes = require('../../src/host/http/routers/service-category-routes');
     const express = require('express');
 
     const makeService = (label) => ({

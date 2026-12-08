@@ -1892,7 +1892,7 @@ describe('query id correlation on the server span', () => {
     const provider = new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(spanExporter)] });
     tracer = provider.getTracer('test.query-routes');
 
-    const buildRouter = require('../../routes/query-routes');
+    const buildRouter = require('../../src/host/http/routers/query-routes');
     const layer = buildRouter(queryService).stack.find((entry) => entry.route && entry.route.path === '/stream');
     streamHandler = layer.route.stack[0].handle;
   });

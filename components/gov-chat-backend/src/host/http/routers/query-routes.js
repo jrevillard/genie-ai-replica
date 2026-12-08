@@ -4,14 +4,17 @@ const axios = require('axios');
 const http = require('http');
 const https = require('https');
 const { trace } = require('@opentelemetry/api');
-const { keycloakAuthMiddleware } = require('../middleware/keycloak-auth-middleware');
-const { logger, spanAttrs, tracingBaggage } = require('../shared-lib');
-const translationService = require('../services/translation-service');
-const { extractCommittableUnit } = require('../services/translation/stream-boundary');
-const { languageForLog } = require('../services/translation/language-log');
-const { isUnsupportedLanguage, unsupportedLanguageBody } = require('../services/translation/unsupported-language');
-const { normalizeRequestedLanguage } = require('../services/translation/language-request');
-const { parsePositiveInt } = require('../shared-lib');
+const { keycloakAuthMiddleware } = require('../../../../middleware/keycloak-auth-middleware');
+const { logger, spanAttrs, tracingBaggage } = require('../../../../shared-lib');
+const translationService = require('../../../../services/translation-service');
+const { extractCommittableUnit } = require('../../../../services/translation/stream-boundary');
+const { languageForLog } = require('../../../../services/translation/language-log');
+const {
+  isUnsupportedLanguage,
+  unsupportedLanguageBody
+} = require('../../../../services/translation/unsupported-language');
+const { normalizeRequestedLanguage } = require('../../../../services/translation/language-request');
+const { parsePositiveInt } = require('../../../../shared-lib');
 
 /**
  * @description The language the caller asked for, normalized.

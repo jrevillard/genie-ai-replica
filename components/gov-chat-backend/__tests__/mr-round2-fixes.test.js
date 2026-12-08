@@ -157,8 +157,8 @@ describe('AdminDashboardService (services/admin-dashboard-service.js)', () => {
 
 // ----- Admin routes -----
 
-describe('Admin routes (routes/admin-routes.js)', () => {
-  const src = readBackend('routes/admin-routes.js');
+describe('Admin routes (src/host/http/routers/admin-routes.js)', () => {
+  const src = readBackend('src/host/http/routers/admin-routes.js');
 
   it('finding #6b — wire contract is canonical (all /logs/* endpoints unwrap or wrap consistently)', () => {
     // v1: /logs/summary wraps `{data: result}` while /logs, /logs/search,
@@ -184,9 +184,9 @@ describe('Admin routes (routes/admin-routes.js)', () => {
 
 // ----- PII routes -----
 
-describe('PII route logging (routes/chat-history-routes.js, routes/query-routes.js)', () => {
-  const chat = readBackend('routes/chat-history-routes.js');
-  const query = readBackend('routes/query-routes.js');
+describe('PII route logging (src/host/http/routers/chat-history-routes.js, query-routes.js)', () => {
+  const chat = readBackend('src/host/http/routers/chat-history-routes.js');
+  const query = readBackend('src/host/http/routers/query-routes.js');
 
   it('finding #8a — chat-history: raw POST body not logged', () => {
     expectNoBadPattern(chat, 'chat-history raw body leak', /Raw request body for conversation/);

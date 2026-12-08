@@ -133,7 +133,7 @@ const buildSpecWithRealFs = (options) => {
     // directory jest was invoked from.
     return registrySwaggerJsdoc({
       ...options,
-      apis: [path.join(__dirname, '..', 'routes', '*.js')]
+      apis: [path.join(__dirname, '..', 'src', 'host', 'http', 'routers', '*.js')]
     });
   } finally {
     for (const key of Object.keys(fs)) delete fs[key];

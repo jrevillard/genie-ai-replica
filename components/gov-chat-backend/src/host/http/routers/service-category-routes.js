@@ -1,7 +1,7 @@
 const express = require('express');
-const { keycloakAuthMiddleware } = require('../middleware/keycloak-auth-middleware');
-const { logger } = require('../shared-lib');
-const { NotFoundError, isClientError } = require('../middleware/errors');
+const { keycloakAuthMiddleware } = require('../../../../middleware/keycloak-auth-middleware');
+const { logger } = require('../../../../shared-lib');
+const { NotFoundError, isClientError } = require('../../../../middleware/errors');
 
 /**
  * Answers a failed service-category request.

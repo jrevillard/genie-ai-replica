@@ -1,8 +1,8 @@
 const express = require('express');
 const router = express.Router();
-const { keycloakAuthMiddleware } = require('../middleware/keycloak-auth-middleware');
-const { logger } = require('../shared-lib');
-const authController = require('../controllers/authController');
+const { keycloakAuthMiddleware } = require('../../../../middleware/keycloak-auth-middleware');
+const { logger } = require('../../../../shared-lib');
+const authController = require('../../../../controllers/authController');
 
 /**
  * @swagger

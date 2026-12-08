@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
-const { keycloakAuthMiddleware } = require('../middleware/keycloak-auth-middleware');
-const { logger } = require('../shared-lib');
+const { keycloakAuthMiddleware } = require('../../../../middleware/keycloak-auth-middleware');
+const { logger } = require('../../../../shared-lib');
 
 module.exports = (databaseService) => {
   // Apply authentication middleware to all routes

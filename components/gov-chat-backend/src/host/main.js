@@ -562,17 +562,17 @@ function registerRoutes(app, services) {
   // edge. A route file that fails to load throws here, before the loop - a
   // boot failure, not a silently skipped route.
   const routeModules = {
-    'user-routes': require('../../routes/user-routes'),
-    'query-routes': require('../../routes/query-routes'),
-    'service-routes': require('../../routes/service-routes'),
-    'chat-history-routes': require('../../routes/chat-history-routes'),
-    'analytics-routes': require('../../routes/analytics-routes'),
-    'service-category-routes': require('../../routes/service-category-routes'),
-    'auth-routes': require('../../routes/auth-routes'),
-    'database-operations-routes': require('../../routes/database-operations-routes'),
-    'admin-routes': require('../../routes/admin-routes'),
-    'translation-routes': require('../../routes/translation-routes'),
-    'weather-routes': require('../../routes/weather-routes')
+    'user-routes': require('../../src/host/http/routers/user-routes'),
+    'query-routes': require('../../src/host/http/routers/query-routes'),
+    'service-routes': require('../../src/host/http/routers/service-routes'),
+    'chat-history-routes': require('../../src/host/http/routers/chat-history-routes'),
+    'analytics-routes': require('../../src/host/http/routers/analytics-routes'),
+    'service-category-routes': require('../../src/host/http/routers/service-category-routes'),
+    'auth-routes': require('../../src/host/http/routers/auth-routes'),
+    'database-operations-routes': require('../../src/host/http/routers/database-operations-routes'),
+    'admin-routes': require('../../src/host/http/routers/admin-routes'),
+    'translation-routes': require('../../src/host/http/routers/translation-routes'),
+    'weather-routes': require('../../src/host/http/routers/weather-routes')
   };
 
   // Load and mount routes

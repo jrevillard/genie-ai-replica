@@ -47,17 +47,6 @@ const KNOWN_ADAPTER_IMPORTERS = [
 // C4 ratchet: host -> legacy edges that exist today, one per line, each
 // removed by the MR that migrates the target. Equality-pinned like C3.
 const KNOWN_HOST_LEGACY_IMPORTS = [
-  'src/host/main.js -> routes/admin-routes',
-  'src/host/main.js -> routes/analytics-routes',
-  'src/host/main.js -> routes/auth-routes',
-  'src/host/main.js -> routes/chat-history-routes',
-  'src/host/main.js -> routes/database-operations-routes',
-  'src/host/main.js -> routes/query-routes',
-  'src/host/main.js -> routes/service-category-routes',
-  'src/host/main.js -> routes/service-routes',
-  'src/host/main.js -> routes/translation-routes',
-  'src/host/main.js -> routes/user-routes',
-  'src/host/main.js -> routes/weather-routes',
   'src/host/main.js -> controllers/analyticsController',
   'src/host/main.js -> middleware/keycloak-auth-middleware',
   'src/host/main.js -> services/admin-dashboard-service',
@@ -72,7 +61,31 @@ const KNOWN_HOST_LEGACY_IMPORTS = [
   'src/host/main.js -> services/user-profile-service',
   'src/host/main.js -> services/user-provisioning-service',
   'src/host/main.js -> services/weather-service',
-  'src/host/main.js -> swagger-definition'
+  'src/host/main.js -> swagger-definition',
+  'src/host/http/routers/admin-routes.js -> middleware/keycloak-auth-middleware',
+  'src/host/http/routers/admin-routes.js -> services/query-service',
+  'src/host/http/routers/admin-routes.js -> services/security-scan-service',
+  'src/host/http/routers/analytics-routes.js -> controllers/analyticsController',
+  'src/host/http/routers/analytics-routes.js -> middleware/keycloak-auth-middleware',
+  'src/host/http/routers/auth-routes.js -> controllers/authController',
+  'src/host/http/routers/auth-routes.js -> middleware/keycloak-auth-middleware',
+  'src/host/http/routers/chat-history-routes.js -> middleware/keycloak-auth-middleware',
+  'src/host/http/routers/database-operations-routes.js -> middleware/keycloak-auth-middleware',
+  'src/host/http/routers/query-routes.js -> middleware/keycloak-auth-middleware',
+  'src/host/http/routers/query-routes.js -> services/translation/language-log',
+  'src/host/http/routers/query-routes.js -> services/translation/language-request',
+  'src/host/http/routers/query-routes.js -> services/translation-service',
+  'src/host/http/routers/query-routes.js -> services/translation/stream-boundary',
+  'src/host/http/routers/query-routes.js -> services/translation/unsupported-language',
+  'src/host/http/routers/service-category-routes.js -> middleware/errors',
+  'src/host/http/routers/service-category-routes.js -> middleware/keycloak-auth-middleware',
+  'src/host/http/routers/service-routes.js -> middleware/keycloak-auth-middleware',
+  'src/host/http/routers/translation-routes.js -> middleware/keycloak-auth-middleware',
+  'src/host/http/routers/translation-routes.js -> services/translation/unsupported-language',
+  'src/host/http/routers/user-routes.js -> middleware/errors',
+  'src/host/http/routers/user-routes.js -> middleware/keycloak-auth-middleware',
+  'src/host/http/routers/user-routes.js -> services/keycloak-proxy-service',
+  'src/host/http/routers/weather-routes.js -> middleware/keycloak-auth-middleware'
 ];
 // Non-literal requires (deliberate plugin-style loading of routes and
 // services by name) that exist under src today, one file per line. Shrinks

@@ -408,7 +408,8 @@ def test_the_client_carries_a_short_request_timeout(monkeypatch):
 
     monkeypatch.setattr(arango, "ArangoClient", Client)
     assembly._arango_db_factory(assembly.ArangoConfig.load({"ARANGO_URL": "http://arango.invalid:8529"}))
-    assert seen and all(entry.get("request_timeout") for entry in seen)
+    assert seen and all(entry.get("request_timeout") == assembly.ARANGO_REQUEST_TIMEOUT_S for entry in seen)
+    assert assembly.ARANGO_REQUEST_TIMEOUT_S <= 10  # a SHORT bound, not merely a bound
 
 
 def test_the_corpus_adapters_read_the_corpus_database_and_the_store_writes_its_own(monkeypatch):

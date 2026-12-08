@@ -34,6 +34,13 @@ from capabilities.search_knowledge import SearchKnowledgeCapability
 from capabilities.sources import ConceptSource
 from noagent.config import tolerant_flag, tolerant_positive_int
 
+# The driver's per-call HTTP bound for the whole assembly (both factories):
+# the store's demand runs synchronously on the single event loop, where the
+# driver default (60 s) could hold every request for minutes against an
+# unreachable store. The retrieval legs run off the loop with their own
+# deadline, so a generous-but-bounded value serves both.
+ARANGO_REQUEST_TIMEOUT_S = 10
+
 
 @dataclass(frozen=True)
 class StatelessAdapters:
@@ -138,7 +145,7 @@ def _arango_db_factory(arango_config: ArangoConfig, *, database: str | None = No
     # (60 s per call, with retries) could hold every request for minutes
     # against an unreachable store. 10 s keeps the demand's worst case
     # short while a healthy call answers in milliseconds.
-    client = arango.ArangoClient(hosts=arango_config.url, request_timeout=10)
+    client = arango.ArangoClient(hosts=arango_config.url, request_timeout=ARANGO_REQUEST_TIMEOUT_S)
     target = database or arango_config.database
 
     def db_factory(_graph_name: str = ""):

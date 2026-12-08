@@ -258,7 +258,7 @@ describe('run-store migration (ADR-017 D2)', () => {
     // The behavioral pin: the file RUN as a program (the way both
     // deployment surfaces invoke it) fails fast, naming the variable -
     // not the library-only exit 0 the global review found.
-    // H ermetic: the entrypoint loads a repo-root .env (dotenv, four levels
+    // Hermetic: the entrypoint loads a repo-root .env (dotenv, four levels
     // up), so the spawn runs a COPY of the script laid out under a temp
     // root with no .env - a developer's own .env cannot leak in.
     const fs = require('fs');

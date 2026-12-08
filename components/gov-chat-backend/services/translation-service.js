@@ -33,10 +33,10 @@ const translationBackend = process.env.TRANSLATION_BACKEND || 'auto';
 // yes on every deployment and make the rule unsatisfiable.
 const gpuNodeHost = process.env.GPU_NODE_HOST || '';
 
-// The members the service calls on a backend (src/ports/translation.js is the
-// contract). `init` is not listed: selectBackend awaits it on the concrete
-// instance before assigning this.backend.
-const BACKEND_PORT_MEMBERS = ['translate', 'getLanguageCode', 'getSupportedLanguages', 'getBackendInfo'];
+// The members a backend implements (src/ports/translation.js is the prose
+// contract). Exported so the port test iterates the SAME list instead of
+// restating it.
+const BACKEND_PORT_MEMBERS = ['init', 'translate', 'getLanguageCode', 'getSupportedLanguages', 'getBackendInfo'];
 
 function assertBackendPort(backend) {
   for (const method of BACKEND_PORT_MEMBERS) {
@@ -44,6 +44,15 @@ function assertBackendPort(backend) {
       throw new TypeError(`translation backend does not implement the translation port (${method})`);
     }
   }
+}
+
+// The check runs BEFORE the backend's own init (a CPU model load takes
+// minutes): a connector missing a member is a code defect, and it must not
+// pay the load first.
+async function startBackend(backend) {
+  assertBackendPort(backend);
+  await backend.init();
+  return backend;
 }
 
 /**
@@ -116,8 +125,7 @@ class TranslationService {
         // A failure below propagates: the backend is not optional in
         // `index.js`, so the service refuses to start rather than translating
         // with a model the deployment did not ask for.
-        await gpuBackend.init();
-        this.backend = gpuBackend;
+        this.backend = await startBackend(gpuBackend);
         this.backendType = 'gpu';
         logger.info(
           `[TRANSLATION-SERVICE] GPU API configured — GPU backend selected and initialized (TRANSLATION_BACKEND=${translationBackend})`
@@ -128,17 +136,14 @@ class TranslationService {
       // No GPU API configured: the CPU backend is a legitimate outcome here,
       // and TRANSLATION_BACKEND decides between the two.
       if (translationBackend === 'cpu') {
-        const backend = new CpuTranslateBackend();
-        await backend.init();
-        this.backend = backend;
+        this.backend = await startBackend(new CpuTranslateBackend());
         this.backendType = 'cpu';
         logger.info('[TRANSLATION-SERVICE] CPU backend selected and initialized');
         return this.backend;
       }
 
       if (translationBackend === 'gpu') {
-        await gpuBackend.init();
-        this.backend = gpuBackend;
+        this.backend = await startBackend(gpuBackend);
         this.backendType = 'gpu';
         logger.info('[TRANSLATION-SERVICE] GPU backend selected and initialized');
         return this.backend;
@@ -158,16 +163,13 @@ class TranslationService {
         // process, with the service reporting itself ready.
         try {
           logger.info('[TRANSLATION-SERVICE] Auto mode: Probing GPU backend');
-          await gpuBackend.init();
-          this.backend = gpuBackend;
+          this.backend = await startBackend(gpuBackend);
           this.backendType = 'gpu';
           logger.info('[TRANSLATION-SERVICE] Auto mode: GPU backend selected');
           return this.backend;
         } catch (gpuError) {
           logger.warn(`[TRANSLATION-SERVICE] Auto mode: GPU unavailable (${gpuError.message}), selecting CPU`);
-          const cpuBackend = new CpuTranslateBackend();
-          await cpuBackend.init();
-          this.backend = cpuBackend;
+          this.backend = await startBackend(new CpuTranslateBackend());
           this.backendType = 'cpu';
           logger.info('[TRANSLATION-SERVICE] Auto mode: CPU backend selected');
           return this.backend;
@@ -195,12 +197,9 @@ class TranslationService {
     try {
       logger.info('[TRANSLATION-SERVICE] Starting initialization: Selecting backend...');
 
-      // Select and initialize backend
+      // Select and initialize backend (each instance is port-checked before
+      // its own init runs).
       await this.selectBackend();
-
-      // The chosen connector implements the translation-backend port; a
-      // missing method surfaces at startup, not at the first request.
-      assertBackendPort(this.backend);
 
       // Load markdown processing libraries
       const { unified } = await import('unified');
@@ -499,7 +498,7 @@ class TranslationService {
     const docName = nodeCrypto.createHash('md5').update(markdownContent).digest('hex');
     // Cache key includes the model id so switching the translation model
     // invalidates the cache automatically (no stale translations on model change).
-    const modelId = this.backend && this.backend.getBackendInfo ? this.backend.getBackendInfo().model : undefined;
+    const modelId = this.backend.getBackendInfo().model;
     // The key carries the codes the MODEL was asked for, not the canonical
     // ones: two languages the model answers with the same code are the same
     // request, and they belong in the same entry.
@@ -741,3 +740,4 @@ class TranslationService {
 
 // Export singleton instance
 module.exports = new TranslationService();
+module.exports.BACKEND_PORT_MEMBERS = BACKEND_PORT_MEMBERS;

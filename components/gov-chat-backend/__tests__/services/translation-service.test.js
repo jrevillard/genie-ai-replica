@@ -50,6 +50,7 @@ jest.mock('../../src/adapters/cpu-translation/translation', () =>
     translate: mockCpuTranslate,
     getSupportedLanguages: jest.fn().mockReturnValue({ en: 'English', fr: 'French', es: 'Spanish' }),
     getLanguageCode: jest.fn().mockImplementation((lang) => lang),
+    getBackendInfo: jest.fn(() => ({ model: 'stub-model' })),
     init: jest.fn().mockResolvedValue(undefined)
   }))
 );
@@ -63,6 +64,7 @@ jest.mock('../../src/adapters/vllm/translation', () =>
     translate: mockGpuTranslate,
     getSupportedLanguages: jest.fn().mockReturnValue({ en: 'English', fr: 'French', es: 'Spanish' }),
     getLanguageCode: jest.fn().mockImplementation((lang) => lang),
+    getBackendInfo: jest.fn(() => ({ model: 'stub-model' })),
     init: jest.fn().mockResolvedValue(undefined)
   }))
 );
@@ -199,6 +201,8 @@ describe('TranslationService', () => {
       endpointExplicit: true,
       init: jest.fn().mockResolvedValue(undefined),
       getLanguageCode: (l) => l,
+      getSupportedLanguages: jest.fn(() => ({})),
+      getBackendInfo: jest.fn(() => ({ model: 'stub-model' })),
       translate: mockGpuTranslate,
       ...overrides
     });
@@ -373,11 +377,16 @@ describe('TranslationService', () => {
       GpuTranslateBackend.mockImplementationOnce(() => ({
         init: jest.fn().mockRejectedValue(new Error('GPU OOM')),
         getLanguageCode: (l) => l,
+        getSupportedLanguages: jest.fn(() => ({})),
+        getBackendInfo: jest.fn(() => ({ model: 'stub-model' })),
         translate: mockGpuTranslate
       }));
       CpuTranslateBackend.mockImplementationOnce(() => ({
         init: jest.fn().mockRejectedValue(new Error('NLLB worker failed to start')),
-        getLanguageCode: (l) => l
+        getLanguageCode: (l) => l,
+        getSupportedLanguages: jest.fn(() => ({})),
+        getBackendInfo: jest.fn(() => ({ model: 'stub-model' })),
+        translate: mockCpuTranslate
       }));
 
       await expect(translationService.selectBackend()).rejects.toThrow('NLLB worker failed to start');

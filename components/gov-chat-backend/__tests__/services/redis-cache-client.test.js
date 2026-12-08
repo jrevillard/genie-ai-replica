@@ -5,7 +5,7 @@
 jest.mock('ioredis', () => require('../mocks/ioredis'));
 
 const Redis = require('ioredis');
-const { createRedisCacheClient } = require('../../services/redis-cache-client');
+const { createRedisCacheClient } = require('../../src/adapters/redis/cache-client');
 
 describe('redis-cache-client factory', () => {
   const ENV_KEYS = ['TRANSLATION_CACHE_HOST', 'TRANSLATION_CACHE_PORT', 'TRANSLATION_CACHE_PASSWORD'];

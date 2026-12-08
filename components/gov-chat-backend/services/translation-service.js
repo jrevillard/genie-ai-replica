@@ -1,6 +1,6 @@
 const { logger } = require('../shared-lib');
 const nodeCrypto = require('crypto'); // For generating cache key
-const { createRedisCacheClient } = require('./redis-cache-client');
+const { createRedisCacheClient } = require('../src/adapters/redis/cache-client');
 
 // Import backend modules
 const CpuTranslateBackend = require('../src/adapters/cpu-translation/translation');

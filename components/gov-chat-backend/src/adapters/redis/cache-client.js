@@ -9,7 +9,7 @@ const Redis = require('ioredis');
 // parsePositiveInt an implicit requirement of every consumer's barrel mock.
 // (In the runtime image the barrel resolves — shared/lib is copied next to
 // the backend's node_modules — so this is about testability, not runtime.)
-const { parsePositiveInt } = require('../shared-lib/validation-utils');
+const { parsePositiveInt } = require('../../../../shared-lib/validation-utils');
 
 /** The options a caller may pass. Anything else is a typo and fails loudly. */
 const ALLOWED_OPTIONS = ['enableOfflineQueue', 'maxRetriesPerRequest'];

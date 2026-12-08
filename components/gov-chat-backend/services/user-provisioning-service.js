@@ -3,7 +3,7 @@
 const { aql } = require('arangojs');
 const { randomUUID } = require('crypto');
 const { logger, dbService, erasureTombstoneKey } = require('../shared-lib');
-const { createRedisCacheClient } = require('./redis-cache-client');
+const { createRedisCacheClient } = require('../src/adapters/redis/cache-client');
 const keycloakAuthService = require('./keycloak-auth-service');
 
 /**

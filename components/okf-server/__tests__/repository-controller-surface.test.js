@@ -235,6 +235,7 @@ jest.mock('../services/scope-authz-service', () => {
   };
 });
 
+const { createDriver } = require('./helpers/controller-driver');
 const controller = require('../controllers/repository-controller');
 const repoService = require('../services/repository-service');
 const conformanceService = require('../services/conformance-service');
@@ -246,62 +247,23 @@ const validationService = require('../services/validation-service');
 const topicLinks = require('../services/topic-link-authoring-service');
 const llmCuration = require('../services/llm-curation-service');
 
-function fakeReq(over = {}) {
-  return {
-    params: {
-      repo_id: 'r1',
-      suite_key: 'sk',
-      run_key: 'rk',
-      job_key: 'jk',
-      concept_id: 'c1',
-      version: '2',
-      saved_at: 'T1',
-      ...over.params
-    },
-    body: over.body || {},
-    query: over.query || {},
-    headers: over.headers || {},
-    okfScopes: over.okfScopes || [],
-    // Default TRUE preserves every pre-fence test's privileged caller; the
-    // CAP-2 fence tests below pass explicit false to exercise the gate.
-    okfIsSuperAdmin: over.okfIsSuperAdmin !== undefined ? over.okfIsSuperAdmin : true,
-    user: { sub: 'u1' }
-  };
-}
-
-function fakeRes() {
-  const res = { statusCode: 0, body: undefined, headers: {} };
-  res.status = jest.fn((c) => {
-    res.statusCode = c;
-    return res;
-  });
-  res.json = jest.fn((b) => {
-    res.body = b;
-    return res;
-  });
-  res.setHeader = jest.fn((k, v) => {
-    res.headers[k.toLowerCase()] = v; // express stores headers case-insensitively
-  });
-  // #2190/#2191 — sendConditional stamps validators via res.set (the express
-  // alias for setHeader); the mock must carry it or the hot routes throw.
-  res.set = jest.fn((k, v) => {
-    res.headers[k.toLowerCase()] = v;
-    return res;
-  });
-  res.send = jest.fn((b) => {
-    res.body = b;
-    return res;
-  });
-  return res;
-}
-
-async function drive(handler, over = {}) {
-  const req = fakeReq(over);
-  const res = fakeRes();
-  const next = jest.fn();
-  await handler(req, res, next);
-  return { req, res, next };
-}
+// The req/res/next driver is the shared controller-driver helper (#2413) —
+// the pasted trio this suite used to carry was retired when the #2190/#2191
+// res.set retrofit had to be applied per copy.
+// Default TRUE preserves every pre-fence test's privileged caller; the
+// CAP-2 fence tests below pass explicit false to exercise the gate.
+const { drive } = createDriver({
+  params: {
+    repo_id: 'r1',
+    suite_key: 'sk',
+    run_key: 'rk',
+    job_key: 'jk',
+    concept_id: 'c1',
+    version: '2',
+    saved_at: 'T1'
+  },
+  okfIsSuperAdmin: true
+});
 
 describe('repository-controller — head/Lab handlers (call() surface)', () => {
   it('rebuildRepoHead → 200 {ok, repo_id, head}', async () => {

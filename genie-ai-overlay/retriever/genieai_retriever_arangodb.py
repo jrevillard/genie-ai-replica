@@ -1024,18 +1024,9 @@ class GenieaiArangoRetriever(OpeaComponent):
         view_name = f"{graph_name}_BM25_VIEW"
         collection = f"{graph_name}_SOURCE"
         try:
-            # python-arango StandardDatabase has no has_view(); use views().
-            _existing_views = {v.get("name") for v in (self.db.views() or [])}
-            if view_name not in _existing_views:
-                if graph_name not in self._bm25_views_warned:
-                    self._bm25_views_warned.add(graph_name)
-                    logger.warning(
-                        f"BM25 view '{view_name}' does not exist yet (dataprep creates it at ingest) — "
-                        f"degrading to dense-only for '{collection}'."
-                    )
-                return False
-            # #2420 — verify the link spec the BM25 queries depend on, not
-            # just the name. db.view() returns the view's properties.
+            # ONE fetch answers existence AND spec (#2420): db.view() returns
+            # the view's properties and raises ViewGetError (HTTP 404) when
+            # the view is absent — no separate views() listing round trip.
             properties = self.db.view(view_name) or {}
             link = (properties.get("links") or {}).get(collection)
             drift = None
@@ -1067,6 +1058,17 @@ class GenieaiArangoRetriever(OpeaComponent):
             self._bm25_views_ensured.add(graph_name)
             return True
         except Exception as e:
+            # ViewGetError (HTTP 404) = the view is absent — the "missing"
+            # verdict (dataprep creates it at ingest), not a check failure:
+            # same once-per-graph WARNING as before, re-checked per request.
+            if getattr(getattr(e, "response", None), "status_code", None) == 404:
+                if graph_name not in self._bm25_views_warned:
+                    self._bm25_views_warned.add(graph_name)
+                    logger.warning(
+                        f"BM25 view '{view_name}' does not exist yet (dataprep creates it at ingest) — "
+                        f"degrading to dense-only for '{collection}'."
+                    )
+                return False
             # Same once-per-graph reporting discipline as the missing-view
             # warning: an ArangoDB outage must not log one ERROR per hybrid
             # request. The check itself keeps re-running (not cached).

@@ -158,11 +158,11 @@ function readAuthzForService(req) {
  * exact confusion is what the 6-1c integration test caught.
  */
 async function assertRepoReadableByCaller(req, repoDoc) {
-  const { isSuperAdmin } = callerAuthz(req);
-  // The shared 6-1c fence (repo-read-fence.js): same verdict, same
-  // best-effort audit, same anti-enumeration 404 — the denial envelope
-  // (RepoError) stays this surface's own.
-  assertRepoReadable({ req, repo: repoDoc, privileged: isSuperAdmin, ErrorClass: RepoError });
+  // The shared 6-1c fence (repo-read-fence.js): it derives the privilege
+  // from the request authority itself, audits best-effort, and denies with
+  // the anti-enumeration 404 — the denial envelope (RepoError) stays this
+  // surface's own.
+  assertRepoReadable({ req, repo: repoDoc, ErrorClass: RepoError });
 }
 
 function validate(schema, body) {

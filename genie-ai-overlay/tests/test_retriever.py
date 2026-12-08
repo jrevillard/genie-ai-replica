@@ -1021,53 +1021,47 @@ class TestCheckBm25View:
     (missing views are re-checked on every request — no negative caching).
 
     #2420 — availability is the LINK SPEC, not just the name: a view linked
-    with a wrong analyzer, missing fields, or standing WITHOUT its link
-    (the debris a dropped <graph>_SOURCE leaves behind) answers _bm25_search
-    with zero rows, indistinguishable from "no lexical hits". A drifted spec
-    reports unavailable with the same once-per-graph discipline and is never
-    cached as good; a view dataprep re-links correctly is picked up without
-    a restart."""
-
-    def _existing_view_db(self, properties):
-        db = MagicMock()
-        db.views.return_value = [{"name": "GRAPH_BM25_VIEW"}]
-        db.view.return_value = properties
-        return db
+    without the configured analyzer, missing fields, or standing WITHOUT its
+    link (the debris a dropped <graph>_SOURCE leaves behind) answers
+    _bm25_search with zero rows, indistinguishable from "no lexical hits".
+    A drifted spec reports unavailable with the same once-per-graph
+    discipline and is never cached as good; once the view is dropped or
+    re-linked to the expected spec (an operator move — dataprep skips an
+    existing view) it is picked up without a restart."""
 
     def test_missing_view_is_not_created_and_reports_unavailable(self):
         db = MagicMock()
-        db.views.return_value = []
+        db.view.side_effect = _missing_view_error()
         retriever = create_retriever(db_mock=db)
         assert retriever._check_bm25_view("GRAPH") is False
         db.create_arangosearch_view.assert_not_called()
 
     def test_missing_view_warns_once_and_keeps_rechecking(self):
         db = MagicMock()
-        db.views.return_value = []
+        db.view.side_effect = _missing_view_error()
         retriever = create_retriever(db_mock=db)
         with patch("retriever.genieai_retriever_arangodb.logger") as mock_logger:
             retriever._check_bm25_view("GRAPH")
             retriever._check_bm25_view("GRAPH")
         mock_logger.warning.assert_called_once()  # observable once, not per request
-        assert db.views.call_count == 2  # re-checked: no negative caching
+        assert db.view.call_count == 2  # re-checked: no negative caching
 
     def test_existing_view_reports_available_without_create(self):
-        db = self._existing_view_db(_linked_properties())
+        db = _bm25_view_db(_linked_properties())
         retriever = create_retriever(db_mock=db)
         assert retriever._check_bm25_view("GRAPH") is True
         db.create_arangosearch_view.assert_not_called()
 
     def test_available_view_is_cached_no_repeat_check(self):
-        db = self._existing_view_db(_linked_properties())
+        db = _bm25_view_db(_linked_properties())
         retriever = create_retriever(db_mock=db)
         retriever._check_bm25_view("GRAPH")
         retriever._check_bm25_view("GRAPH")  # cached: second call must not hit ArangoDB
-        assert db.views.call_count == 1
+        assert db.view.call_count == 1
 
     def test_view_created_by_dataprep_later_is_picked_up(self):
         db = MagicMock()
-        db.views.side_effect = [[], [{"name": "GRAPH_BM25_VIEW"}]]
-        db.view.return_value = _linked_properties()
+        db.view.side_effect = [_missing_view_error(), _linked_properties()]
         retriever = create_retriever(db_mock=db)
         assert retriever._check_bm25_view("GRAPH") is False  # missing before dataprep's ingest
         assert retriever._check_bm25_view("GRAPH") is True  # available after it — no restart
@@ -1077,7 +1071,7 @@ class TestCheckBm25View:
         # analyzer override, or by a non-owner's defaults) matches the name
         # but answers every query with zero rows: the check must not read it
         # as available.
-        db = self._existing_view_db(_linked_properties(analyzers=["text_fr"]))
+        db = _bm25_view_db(_linked_properties(analyzers=["text_fr"]))
         retriever = create_retriever(db_mock=db)
         with patch("retriever.genieai_retriever_arangodb.logger") as mock_logger:
             assert retriever._check_bm25_view("GRAPH") is False
@@ -1089,7 +1083,7 @@ class TestCheckBm25View:
         # (or in another order) still answers every BM25 query with the
         # required analyzer: extra analyzers are harmless, like extra
         # fields. Only the ABSENCE of the required analyzer is drift.
-        db = self._existing_view_db(_linked_properties(analyzers=["identity", HYBRID_BM25_ANALYZER]))
+        db = _bm25_view_db(_linked_properties(analyzers=["identity", HYBRID_BM25_ANALYZER]))
         retriever = create_retriever(db_mock=db)
         assert retriever._check_bm25_view("GRAPH") is True
 
@@ -1098,7 +1092,7 @@ class TestCheckBm25View:
         # its link (partial teardown; the OKF retract cascade drops the
         # SOURCE collection and the view survives): the name matches, the
         # AQL legitimately returns zero rows, and nothing else warns.
-        db = self._existing_view_db(_linked_properties(link_collection=None))
+        db = _bm25_view_db(_linked_properties(link_collection=None))
         retriever = create_retriever(db_mock=db)
         with patch("retriever.genieai_retriever_arangodb.logger") as mock_logger:
             assert retriever._check_bm25_view("GRAPH") is False
@@ -1107,7 +1101,7 @@ class TestCheckBm25View:
     def test_missing_field_is_drift_reports_unavailable_and_warns(self):
         # #2420 — a link missing the chunk_labels field breaks the label
         # filter clause the BM25 leg injects: same silent-zero-rows shape.
-        db = self._existing_view_db(_linked_properties(fields=("text",)))
+        db = _bm25_view_db(_linked_properties(fields=("text",)))
         retriever = create_retriever(db_mock=db)
         with patch("retriever.genieai_retriever_arangodb.logger") as mock_logger:
             assert retriever._check_bm25_view("GRAPH") is False
@@ -1120,7 +1114,7 @@ class TestCheckBm25View:
         # Recovery (dropping/re-linking the view to the expected spec — an
         # operator move: dataprep skips an existing view) is picked up
         # without a restart.
-        db = self._existing_view_db(_linked_properties(analyzers=["text_fr"]))
+        db = _bm25_view_db(_linked_properties(analyzers=["text_fr"]))
         retriever = create_retriever(db_mock=db)
         assert retriever._check_bm25_view("GRAPH") is False
         assert retriever._check_bm25_view("GRAPH") is False  # re-checked: not cached
@@ -1135,12 +1129,12 @@ class TestCheckBm25View:
         # per process, like the missing-view warning (an ArangoDB outage must
         # not log one line per hybrid request).
         db = MagicMock()
-        db.views.side_effect = Exception("transient")
+        db.view.side_effect = Exception("transient")
         retriever = create_retriever(db_mock=db)
         with patch("retriever.genieai_retriever_arangodb.logger") as mock_logger:
             assert retriever._check_bm25_view("GRAPH") is False  # logs, does not raise
             assert retriever._check_bm25_view("GRAPH") is False  # retried (not cached)
-        assert db.views.call_count == 2
+        assert db.view.call_count == 2
         mock_logger.error.assert_called_once()
 
     def test_init_ensures_default_view_when_enabled(self):
@@ -1203,6 +1197,23 @@ def _linked_properties(analyzers=None, fields=("text", "chunk_labels"), link_col
     }
 
 
+def _missing_view_error():
+    """The error python-arango raises for an absent view (ViewGetError,
+    HTTP 404) — the retriever reads `e.response.status_code` to tell the
+    missing verdict from a check failure."""
+    err = Exception("view GRAPH_BM25_VIEW not found")
+    err.response = MagicMock(status_code=404)
+    return err
+
+
+def _bm25_view_db(properties):
+    """A db mock whose <GRAPH>_BM25_VIEW exists with `properties` — the
+    stub shape every test that reaches the availability check shares."""
+    db = MagicMock()
+    db.view.return_value = properties
+    return db
+
+
 class TestBm25Search:
     """Tests for the BM25 lexical search method."""
 
@@ -1214,9 +1225,7 @@ class TestBm25Search:
             yield
 
     def test_returns_result_shape_and_filters_by_label(self):
-        db = MagicMock()
-        db.views.return_value = [{"name": "GRAPH_BM25_VIEW"}]
-        db.view.return_value = _linked_properties()
+        db = _bm25_view_db(_linked_properties())
         db.aql.execute.return_value = _make_bm25_cursor(
             [
                 {"key": "c1", "text": "health info", "chunk_labels": ["Health"], "file_id": "f1", "score": 3.0},
@@ -1233,9 +1242,7 @@ class TestBm25Search:
         # Optimization: the label filter is pushed INTO the AQL (pre-LIMIT) so
         # in-category recall is preserved when cross-category docs dominate top-N
         # (validated live on ArangoDB 3.12.4). Captures the executed AQL string.
-        db = MagicMock()
-        db.views.return_value = [{"name": "GRAPH_BM25_VIEW"}]
-        db.view.return_value = _linked_properties()
+        db = _bm25_view_db(_linked_properties())
         db.aql.execute.return_value = _make_bm25_cursor([])
         retriever = create_retriever(db_mock=db)
         retriever._bm25_search(
@@ -1253,9 +1260,7 @@ class TestBm25Search:
         assert "SEARCH ANALYZER" in executed_aql  # ArangoSearch search intact
 
     def test_no_labels_returns_all(self):
-        db = MagicMock()
-        db.views.return_value = [{"name": "GRAPH_BM25_VIEW"}]
-        db.view.return_value = _linked_properties()
+        db = _bm25_view_db(_linked_properties())
         db.aql.execute.return_value = _make_bm25_cursor(
             [{"key": "c1", "text": "x", "chunk_labels": ["Health"], "file_id": "f1", "score": 1.0}]
         )
@@ -1264,9 +1269,7 @@ class TestBm25Search:
         assert len(results) == 1
 
     def test_never_raises_on_db_error(self):
-        db = MagicMock()
-        db.views.return_value = [{"name": "GRAPH_BM25_VIEW"}]
-        db.view.return_value = _linked_properties()
+        db = _bm25_view_db(_linked_properties())
         db.aql.execute.side_effect = Exception("boom")
         retriever = create_retriever(db_mock=db)
         assert retriever._bm25_search("query", "GRAPH", n=50, labels_to_filter=[], filter_strategy="OR") == []
@@ -1277,7 +1280,7 @@ class TestBm25Search:
         # non-existent view (no per-request error noise — the degradation is
         # warned once by the availability check); fusion runs dense-only.
         db = MagicMock()
-        db.views.return_value = []
+        db.view.side_effect = _missing_view_error()
         db.aql.execute.return_value = _make_bm25_cursor([])
         retriever = create_retriever(db_mock=db)
         results = retriever._bm25_search("query", "GRAPH", n=50, labels_to_filter=[], filter_strategy="OR")

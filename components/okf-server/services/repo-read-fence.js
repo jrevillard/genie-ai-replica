@@ -9,14 +9,19 @@
  * The verdict, the best-effort `authz.denied.repo` audit and the
  * anti-enumeration 404 are ONE shape; the denial envelope stays the
  * caller's — the error class (each surface's own vocabulary) is a
- * parameter. The audit write is best-effort: an audit outage must not turn
- * the 404 into a 500.
+ * parameter. Privilege is DERIVED here from the request authority, not
+ * passed in — a caller cannot hand the fence the wrong verdict (#2124: a
+ * READ wildcard derives isSuperAdmin false, never the open-mode
+ * "unrestricted" verdict). The audit write is best-effort: an audit outage
+ * must not turn the 404 into a 500.
  */
 const { callerMayTraverseRepo } = require('./access-control-service');
+const { deriveScopeAuthz } = require('./scope-authz-service');
 const { writeAudit } = require('./audit-service');
 
-function assertRepoReadable({ req, repo, privileged, ErrorClass }) {
-  if (callerMayTraverseRepo(repo, req.okfScopes, privileged)) return;
+function assertRepoReadable({ req, repo, ErrorClass }) {
+  const { isSuperAdmin } = deriveScopeAuthz(req.okfScopes, req.okfIsSuperAdmin);
+  if (callerMayTraverseRepo(repo, req.okfScopes, isSuperAdmin)) return;
   writeAudit({
     action: 'authz.denied.repo',
     actor: (req.user && req.user.sub) || null,

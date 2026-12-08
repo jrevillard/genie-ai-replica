@@ -25,7 +25,7 @@
 const Joi = require('joi');
 const keycloakAccess = require('../services/keycloak-access-service');
 const holdersService = require('../services/access-holders-service');
-const { deriveScopeAuthz, parseOkfScope } = require('../services/scope-authz-service');
+const { parseOkfScope } = require('../services/scope-authz-service');
 const { assertRepoReadable } = require('../services/repo-read-fence');
 const { writeAudit } = require('../services/audit-service');
 const { logger } = require('../shared-lib/logger');
@@ -105,13 +105,12 @@ function usernameList(body) {
  * gets the anti-enumeration 404, same envelope as the serving reads.
  */
 function assertRepoReadableForPanel(req, repo) {
-  const { isSuperAdmin } = deriveScopeAuthz(req.okfScopes, req.okfIsSuperAdmin);
   // The shared 6-1c fence (repo-read-fence.js) — the same denial contract
   // as the serving fence (repository-controller's assertRepoReadableByCaller):
   // the refusal is an authz denial and is audited, then denied with the
   // anti-enumeration 404. The denial envelope (AccessError) stays this
   // surface's own.
-  assertRepoReadable({ req, repo, privileged: isSuperAdmin, ErrorClass: AccessError });
+  assertRepoReadable({ req, repo, ErrorClass: AccessError });
 }
 
 async function loadRepo(repoId) {

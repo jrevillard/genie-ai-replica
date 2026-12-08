@@ -247,9 +247,7 @@ const validationService = require('../services/validation-service');
 const topicLinks = require('../services/topic-link-authoring-service');
 const llmCuration = require('../services/llm-curation-service');
 
-// The req/res/next driver is the shared controller-driver helper (#2413) —
-// the pasted trio this suite used to carry was retired when the #2190/#2191
-// res.set retrofit had to be applied per copy.
+// The req/res/next driver is the shared controller-driver helper (#2413).
 // Default TRUE preserves every pre-fence test's privileged caller; the
 // CAP-2 fence tests below pass explicit false to exercise the gate.
 const { drive } = createDriver({

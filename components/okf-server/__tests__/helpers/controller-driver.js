@@ -8,14 +8,14 @@
  *
  * createDriver(reqDefaults) binds the trio to a suite's local defaults:
  * params merge over reqDefaults.params; body/query/headers/okfScopes come
- * from the per-call override (okfScopes may also be seeded per suite);
- * okfIsSuperAdmin is the suite's default authority and the fence tests pass
- * explicit false through the override; user merges reqDefaults.user then
- * over.user over the sub:'u1' base; suite-only keys (ip, preferred_username)
- * ride in reqDefaults.user / reqDefaults.extra — extra spreads FIRST so an
- * extra can never clobber the merged keys. Suites assert through
- * res.statusCode / res.body; status/json/setHeader/set/send are jest.fn so
- * call-count assertions keep working.
+ * from the per-call override; okfIsSuperAdmin is the suite's default
+ * authority and the fence tests pass explicit false through the override;
+ * user merges reqDefaults.user then over.user over the sub:'u1' base;
+ * suite-only keys (ip, preferred_username) ride in reqDefaults.user /
+ * reqDefaults.extra — extra spreads FIRST so an extra can never clobber
+ * the merged keys. Suites assert through res.statusCode / res.body;
+ * status/json/setHeader/set/send are jest.fn so call-count assertions keep
+ * working.
  */
 function createDriver(reqDefaults = {}) {
   function fakeReq(over = {}) {
@@ -25,7 +25,7 @@ function createDriver(reqDefaults = {}) {
       body: over.body || {},
       query: over.query || {},
       headers: over.headers || {},
-      okfScopes: over.okfScopes || reqDefaults.okfScopes || [],
+      okfScopes: over.okfScopes || [],
       // The suite's default authority preserves the pre-fence privileged
       // caller; the fence tests pass explicit false to exercise the gate.
       okfIsSuperAdmin: over.okfIsSuperAdmin !== undefined ? over.okfIsSuperAdmin : reqDefaults.okfIsSuperAdmin,
@@ -67,7 +67,7 @@ function createDriver(reqDefaults = {}) {
     return { req, res, next };
   }
 
-  return { fakeReq, fakeRes, drive };
+  return { drive };
 }
 
 module.exports = { createDriver };

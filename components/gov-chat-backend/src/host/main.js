@@ -765,38 +765,41 @@ async function initializeServices() {
   let chatHistoryService, serviceCategoryService, logsService;
   let databaseOperationsService, weatherService, securityScanService, translationService;
 
-  const importService = async (name, servicePath) => {
-    logger.info(`Importing service: ${name}`);
-    try {
-      const module = require(servicePath);
-      logger.debug(`Service ${name} imported successfully`);
-      return module;
-    } catch (error) {
-      logger.error(`Failed to import service ${name}:`, {
-        error: error.message || 'Unknown error',
-        stack: error.stack || 'No stack trace',
-        rawError: JSON.stringify(error, Object.getOwnPropertyNames(error)),
-        errorType: error?.constructor?.name || 'Unknown'
-      });
-      throw error;
-    }
+  // Static map of the services the composition root loads: literal specs,
+  // so the import-boundary gate sees every edge (no non-literal require).
+  const serviceModules = {
+    UserProfileService: require('../../services/user-profile-service'),
+    AdminDashboardService: require('../../services/admin-dashboard-service'),
+    AnalyticsService: require('../../services/analytics-service'),
+    QueryService: require('../../services/query-service'),
+    ChatHistoryService: require('../../services/chat-history-service'),
+    ServiceCategoryService: require('../../services/service-category-service'),
+    LogsService: require('../../services/logs-service'),
+    DatabaseOperationsService: require('../../services/database-operations-service'),
+    WeatherService: require('../../services/weather-service'),
+    SecurityScanService: require('../../services/security-scan-service'),
+    TranslationService: require('../../services/translation-service')
+  };
+
+  const importService = (name) => {
+    const module = serviceModules[name];
+    if (!module) throw new Error(`Unknown service: ${name}`);
+    logger.debug(`Service ${name} imported successfully`);
+    return module;
   };
 
   try {
-    userProfileService = await importService('UserProfileService', '../../services/user-profile-service');
-    adminDashboardService = await importService('AdminDashboardService', '../../services/admin-dashboard-service');
-    analyticsService = await importService('AnalyticsService', '../../services/analytics-service');
-    queryService = await importService('QueryService', '../../services/query-service');
-    chatHistoryService = await importService('ChatHistoryService', '../../services/chat-history-service');
-    serviceCategoryService = await importService('ServiceCategoryService', '../../services/service-category-service');
-    logsService = await importService('LogsService', '../../services/logs-service');
-    databaseOperationsService = await importService(
-      'DatabaseOperationsService',
-      '../../services/database-operations-service'
-    );
-    weatherService = await importService('WeatherService', '../../services/weather-service');
-    securityScanService = await importService('SecurityScanService', '../../services/security-scan-service');
-    translationService = await importService('TranslationService', '../../services/translation-service');
+    userProfileService = await importService('UserProfileService');
+    adminDashboardService = await importService('AdminDashboardService');
+    analyticsService = await importService('AnalyticsService');
+    queryService = await importService('QueryService');
+    chatHistoryService = await importService('ChatHistoryService');
+    serviceCategoryService = await importService('ServiceCategoryService');
+    logsService = await importService('LogsService');
+    databaseOperationsService = await importService('DatabaseOperationsService');
+    weatherService = await importService('WeatherService');
+    securityScanService = await importService('SecurityScanService');
+    translationService = await importService('TranslationService');
 
     // Initialize user provisioning schema (indexes, legacy cleanup)
     const userProvisioningService = require('../../services/user-provisioning-service');

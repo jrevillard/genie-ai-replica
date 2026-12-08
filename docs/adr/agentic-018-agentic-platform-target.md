@@ -501,7 +501,11 @@ is named.
 
 ## Ratchets
 
-Each gate is proven red on the exact broken variant it guards before it is trusted green.
+Each gate is proven red on the exact broken variant it guards before it is trusted green. A
+refusal that lives only in the chart holds only where the chart deploys: a rule that must also
+hold on the compose and Ansible paths — the paths `release/el-salvador` deploys through — gets
+a second site at the agent's assembly (`assembly.py`), which every path that serves the agent
+passes.
 
 - **Architecture test.** The kernel/pack rule lands with the pilot pack: `tests/test_architecture.py`
   has no pack layer today (`leaf_adapters` and `capability` are scalars), so its layout type

@@ -324,17 +324,11 @@ const testSuite = [
   },
   {
     description: '[CHS-23] findOriginatingQuery owner gate - REFINED',
-    // The OWNER GATE of chat-history-service.js findOriginatingQuery (the
-    // first query: edge candidates joined to their query, filtered by owner;
-    // the second query adds LIMIT 1 over a richer projection). This pin is a
-    // LOOKALIKE of that gate, not a byte copy: it exists to pin the
-    // translator's handling of TWO post-join FILTERs.
-    // expectedSql is a KNOWN-GAP snapshot: the translator only handles ONE
-    // post-join FILTER, so the second one is emitted verbatim ("AND  FILTER ..."),
-    // which is invalid SQL. It pins the current output, not correct output; when
-    // the translator is fixed (#2445) this row must be updated to the real SQL.
-    aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.userId == 'user-1' RETURN q.userId`,
-    expectedSql: `SELECT q.userId FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND  FILTER q.userId == 'user-1'`
+    // The OWNER GATE of chat-history-service.js findOriginatingQuery,
+    // verbatim (the first query: edge candidates joined to their query,
+    // returning the owner ids the gate checks in JS).
+    aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from RETURN q.userId`,
+    expectedSql: `SELECT q.userId FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc'`
   },
   {
     description: '[CHS-24] linkQueryToConversation existing link check',

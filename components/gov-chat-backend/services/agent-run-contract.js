@@ -315,20 +315,20 @@ function assembleAgentMetadata({
  * full block — the decision endpoint resumes from the STORED continuation,
  * so the strip must never reach persistence.
  *
- * Fails closed on a shape it cannot strip: a truthy non-object block (or an
- * array) carries no fields to delete the server-side pair from, so it
- * projects to `undefined` rather than passing through verbatim. Callers
- * decide what an `undefined` projection means for their carrier: the
- * metadata path drops the key, the JSON pause render omits it.
+ * Fails closed on a shape it cannot strip: any non-object block (string,
+ * number, boolean, array) carries no fields to delete the server-side pair
+ * from, so it projects to `undefined` rather than passing through verbatim.
+ * Callers decide what an `undefined` projection means for their carrier:
+ * the metadata path drops the key, the JSON pause render omits it.
  *
  * @param {Object|null|undefined} block - The persisted pause block
  *   (`agentPauseBlock`'s shape).
  * @returns {Object|null|undefined} The display-safe block: null/undefined
- *   pass through, a truthy non-object or an array yields undefined, a plain
- *   object is copied without the pair.
+ *   pass through, any other non-object (or an array) yields undefined, a
+ *   plain object is copied without the pair.
  */
 function clientFacingPause(block) {
-  if (!block) {
+  if (block === null || block === undefined) {
     return block;
   }
   // Arrays are objects to typeof but carry no strippable fields either.
@@ -345,9 +345,10 @@ function clientFacingPause(block) {
  * The client-facing projection of the metadata one agentic turn carries:
  * `agent_run.pause` is replaced by its display-safe projection
  * (`clientFacingPause`), inheriting its fail-closed rule — a projection that
- * yields nothing (a truthy non-object pause) drops the key instead of
- * passing it through. A metadata without a pause rides back UNCHANGED —
- * the same reference, so the legacy lanes' frames stay byte-identical.
+ * yields nothing (any non-object pause) drops the key instead of passing it
+ * through. A metadata with NO pause (null/undefined, or absent) rides back
+ * UNCHANGED — the same reference, so the legacy lanes' frames stay
+ * byte-identical.
  *
  * @param {Object|undefined} metadata - The assembled turn metadata.
  * @returns {Object|undefined} The client-safe metadata (same reference when
@@ -355,7 +356,7 @@ function clientFacingPause(block) {
  */
 function clientFacingMetadata(metadata) {
   const pause = metadata?.agent_run?.pause;
-  if (!pause) {
+  if (pause === null || pause === undefined) {
     return metadata;
   }
   const projectedPause = clientFacingPause(pause);

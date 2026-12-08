@@ -7,7 +7,7 @@ const { NotFoundError } = require('../middleware/errors');
 const { normalizeRequestedLanguage } = require('./translation/language-request');
 const { isAgentPathEnabled, agentRunUrl } = require('./agent-routing');
 const { runAgentJsonTurn } = require('./agent-json-result');
-const { clientFacingMetadata, clientFacingPause } = require('./agent-run-contract');
+const { clientFacingMetadata } = require('./agent-run-contract');
 const api = require('@opentelemetry/api');
 const { parsePositiveInt } = require('../shared-lib');
 const retrievalConfigClient = require('./retrieval-config-client');
@@ -1844,11 +1844,12 @@ class QueryService {
         // keys ride beside the legacy shape, and the response is empty (a
         // paused turn is not an answer). The producer's return carries the
         // FULL block (the one persisted copy's twin); the display-safe
-        // projection is applied HERE, at the egress — the same
-        // producer-full/consumer-projected split the metadata field above
-        // follows. The signed `continuation` and the `decided` single-use
-        // fact never reach a client byte (AD-12).
-        const displayPause = clientFacingPause(jsonPausedPayload);
+        // projection is applied HERE, at the egress. ONE projection, ONE
+        // policy: the pause carrier reads the metadata's already-projected
+        // copy (clientFacingMetadata above strips it), so both carriers can
+        // never disagree. The signed `continuation` and the `decided`
+        // single-use fact never reach a client byte (AD-12).
+        const displayPause = result.metadata?.agent_run?.pause;
         result.paused = true;
         if (displayPause === undefined) {
           // The payload was truthy but unprojectable (a producer

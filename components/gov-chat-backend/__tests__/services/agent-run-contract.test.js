@@ -29,7 +29,7 @@ describe('clientFacingMetadata', () => {
     });
   });
 
-  it('fails closed: a truthy non-object pause is dropped, never passed through', () => {
+  it('fails closed: any non-object pause is dropped, never passed through', () => {
     // A persisted pause that is a bare string (a writer regression) has no
     // fields to strip the server-side pair from — passing it through would
     // carry it to the client verbatim. The key is dropped instead.
@@ -42,6 +42,11 @@ describe('clientFacingMetadata', () => {
     const arrayProjected = clientFacingMetadata(arrayMetadata);
     expect(arrayProjected.agent_run).toEqual({ run_id: 'run-1' });
     expect('pause' in arrayProjected.agent_run).toBe(false);
+    // And for a FALSY non-object: 0/''/false are not "no pause" either.
+    const falsyMetadata = { agent_run: { run_id: 'run-1', pause: '' } };
+    const falsyProjected = clientFacingMetadata(falsyMetadata);
+    expect(falsyProjected.agent_run).toEqual({ run_id: 'run-1' });
+    expect('pause' in falsyProjected.agent_run).toBe(false);
   });
 
   it('rides a pause-less metadata back as the SAME reference', () => {
@@ -60,11 +65,15 @@ describe('clientFacingPause', () => {
     });
   });
 
-  it('fails closed: a truthy non-object or an array projects to undefined, never passes through', () => {
+  it('fails closed: any non-object or an array projects to undefined, never passes through', () => {
     expect(clientFacingPause('v1.signed-continuation')).toBeUndefined();
     expect(clientFacingPause(42)).toBeUndefined();
     // An array is typeof 'object' but carries no strippable field named
     // continuation/decided at its top level — copied verbatim it would leak.
     expect(clientFacingPause([{ continuation: 'v1.signed' }])).toBeUndefined();
+    // Falsy non-objects are not "no pause": only null/undefined pass through.
+    expect(clientFacingPause('')).toBeUndefined();
+    expect(clientFacingPause(0)).toBeUndefined();
+    expect(clientFacingPause(false)).toBeUndefined();
   });
 });

@@ -17,8 +17,9 @@ class CpuTranslateBackend {
   constructor() {
     // Configuration from environment variables
     this.modelId = process.env.TRANSLATION_CPU_MODEL_ID || 'Xenova/nllb-200-distilled-600M';
-    this.threads = parseInt(process.env.TRANSLATION_THREADS, 10) || 4;
-    this.batches = parseInt(process.env.TRANSLATION_BATCHES, 10) || 5;
+    // A negative count is truthy: clamp so it cannot reach the worker.
+    this.threads = Math.max(1, parseInt(process.env.TRANSLATION_THREADS, 10) || 4);
+    this.batches = Math.max(1, parseInt(process.env.TRANSLATION_BATCHES, 10) || 5);
 
     // Runtime state
     this.worker = null;
@@ -151,15 +152,15 @@ class CpuTranslateBackend {
    */
   loadLanguageMap(modelId) {
     try {
-      // Map model IDs to language map files
-      // Static map (the paths are literals, so the import-boundary gate sees
-      // them): both model ids map to the NLLB-200 map today.
+      // Static literal specs (the import-boundary gate sees them), loaded
+      // lazily: only the selected model's map is required. Both model ids map
+      // to the NLLB-200 map today.
       const modelToMap = {
-        'Xenova/nllb-200-distilled-600M': require('../../../services/translation/language-maps/nllb-200-map.js'),
-        'facebook/nllb-200-distilled-600M': require('../../../services/translation/language-maps/nllb-200-map.js')
+        'Xenova/nllb-200-distilled-600M': () => require('../../../services/translation/language-maps/nllb-200-map.js'),
+        'facebook/nllb-200-distilled-600M': () => require('../../../services/translation/language-maps/nllb-200-map.js')
       };
 
-      this.languageMap = modelToMap[modelId];
+      this.languageMap = modelToMap[modelId] ? modelToMap[modelId]() : undefined;
       if (!this.languageMap) {
         logger.warn(`[CPU-BACKEND] No language map found for model: ${modelId}, using default NLLB-200 map`);
         this.languageMap = require('../../../services/translation/language-maps/nllb-200-map.js');

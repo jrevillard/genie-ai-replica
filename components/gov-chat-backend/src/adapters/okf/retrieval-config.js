@@ -15,6 +15,7 @@ function createRetrievalConfigConnector({ baseUrl, timeoutMs } = {}) {
     throw new TypeError('retrieval-config connector: timeoutMs must be a positive number');
   }
   const base = baseUrl;
+  const baseOrigin = new URL(base).origin; // fixed at factory time
   return {
     /**
      * @param {string} path - relative path, never an absolute URL
@@ -30,7 +31,7 @@ function createRetrievalConfigConnector({ baseUrl, timeoutMs } = {}) {
       } catch {
         // a non-string path never parses
       }
-      if (!url || url.origin !== new URL(base).origin) {
+      if (!url || url.origin !== baseOrigin) {
         throw new Error(`retrieval-config connector: rejected non-relative path: ${String(path).slice(0, 80)}`);
       }
       const res = await axios.get(url.href, {

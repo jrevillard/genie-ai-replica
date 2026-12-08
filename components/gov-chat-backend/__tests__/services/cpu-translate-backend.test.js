@@ -105,6 +105,8 @@ describe('CpuTranslateBackend', () => {
         'cpu-translation-worker.js'
       );
       expect(fs.existsSync(workerPath)).toBe(true);
+      // What the adapter actually hands the Worker, not just a name match.
+      expect(Worker).toHaveBeenCalledWith(workerPath, expect.anything());
       expect(Worker).toHaveBeenCalledWith(
         expect.stringContaining('cpu-translation-worker.js'),
         expect.objectContaining({

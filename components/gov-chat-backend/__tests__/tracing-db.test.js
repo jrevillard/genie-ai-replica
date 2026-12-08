@@ -49,11 +49,10 @@ describe('tracing-db.js span lifecycle (with mock tracer)', () => {
     };
     const mockTracer = { startSpan: jest.fn().mockReturnValue(mockSpan) };
 
-    jest.isolateModules(() => {
-      const adapter = require('../src/adapters/arangodb/tracing');
-      adapter.setTracer(mockTracer);
-      traceQueryMocked = adapter.traceQuery;
-    });
+    // The adapter reads the global tracer; mocking the API is the real boundary.
+    const api = require('@opentelemetry/api');
+    jest.spyOn(api.trace, 'getTracer').mockReturnValue(mockTracer);
+    traceQueryMocked = require('../src/adapters/arangodb/tracing').traceQuery;
   });
 
   beforeEach(() => {

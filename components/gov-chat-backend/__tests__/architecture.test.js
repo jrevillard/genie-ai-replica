@@ -29,8 +29,7 @@ const LEGACY_ALLOWLIST = [
 const KNOWN_ADAPTER_IMPORTERS = [
   'src/adapters/cpu-translation/translation.js -> services/translation/language-maps/nllb-200-map.js',
   'src/adapters/vllm/translation.js -> services/translation/language-maps/gemma-3-map.js',
-  'src/adapters/vllm/translation.js -> services/translation/language-maps/translategemma-map.js',
-  'src/adapters/arangodb/tracing.js -> tracing'
+  'src/adapters/vllm/translation.js -> services/translation/language-maps/translategemma-map.js'
 ];
 // C4 ratchet: host -> legacy edges that exist today, one per line, each
 // removed by the MR that migrates the target. Equality-pinned like C3.

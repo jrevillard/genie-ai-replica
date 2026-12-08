@@ -392,6 +392,157 @@ describe('conversation store — agent pause', () => {
       // The newer placeholder untouched.
       expect(newer.content).toBe('a newer turn in flight');
     });
+
+    // ── #2419 half b: the in-stream refusal re-opens the pause ──
+
+    it('an AGENT_RESUME_REFUSED terminal restores the card with the reason and the pause is decidable again', async () => {
+      // The decision was accepted (card dismissed), then the resumed run
+      // refused in-stream: the server reverted the decision, so the client
+      // must put the card back instead of losing it.
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+      const callbacks = mockSubmitDecisionStream.mock.calls.at(-1)[3];
+      callbacks.onAccepted();
+      // The acceptance dismissed the card.
+      expect(lastMessage(store).agentPause).toBeUndefined();
+
+      callbacks.onError(
+        Object.assign(new Error('the pause path is not served by this deployment'), {
+          fromServer: true,
+          code: 'AGENT_RESUME_REFUSED'
+        })
+      );
+
+      const msg = lastMessage(store);
+      expect(msg.agentPause).toBeDefined();
+      expect(msg.agentPause.pauseId).toBe('pause-1');
+      expect(msg.agentPause.refusal).toBe('the pause path is not served by this deployment');
+      expect(msg.isStreaming).toBe(false);
+      // No error affordance: the card IS the retry.
+      expect(msg.isError).toBeFalsy();
+      const entry = store.state.conversation.conversations[store.state.conversation.openId];
+      expect(entry.isStreaming).toBe(false);
+      // The deployment answered, so the status stays online.
+      expect(store.state.status.online).toBe(true);
+      // Nothing is set aside anymore: a second refusal has nothing to restore.
+      expect(store.state.conversation.resumePause).toBeNull();
+    });
+
+    it('a refusal restores the partial answer the acceptance wiped', async () => {
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      lastMessage(store).content = 'Let me check the calendar…';
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+      const callbacks = mockSubmitDecisionStream.mock.calls.at(-1)[3];
+      callbacks.onAccepted();
+      // The acceptance reset the turn for the resumed answer.
+      expect(lastMessage(store).content).toBe('');
+
+      callbacks.onError(
+        Object.assign(new Error('the pause path is not served'), { fromServer: true, code: 'AGENT_RESUME_REFUSED' })
+      );
+
+      // What the user had already read is back, beside the card.
+      expect(lastMessage(store).content).toBe('Let me check the calendar…');
+      expect(lastMessage(store).agentPause).toBeDefined();
+    });
+
+    it('a late AGENT_RESUME_REFUSED after a Stop stays online and restores nothing', async () => {
+      // Stop abandoned the set-aside pause; the refusal frame is delivered
+      // anyway. It is still a server-sent refusal: the deployment answered,
+      // so it must never be marked offline.
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+      const callbacks = mockSubmitDecisionStream.mock.calls.at(-1)[3];
+      callbacks.onAccepted();
+      store.dispatch('conversation/abortStream');
+      expect(store.state.conversation.resumePause).toBeNull();
+      // A previous failure marked the deployment offline: the refusal is
+      // still a server answer and must bring the pill back online.
+      store.commit('status/setOffline', 'down', { root: true });
+      expect(store.state.status.online).toBe(false);
+
+      callbacks.onError(
+        Object.assign(new Error('the pause path is not served'), { fromServer: true, code: 'AGENT_RESUME_REFUSED' })
+      );
+
+      expect(store.state.status.online).toBe(true);
+      for (const msg of store.state.conversation.conversations[store.state.conversation.openId].messages) {
+        expect(msg.agentPause).toBeUndefined();
+      }
+    });
+
+    it('an ordinary failure after the acceptance spends the set-aside pause', async () => {
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+      const callbacks = mockSubmitDecisionStream.mock.calls.at(-1)[3];
+      callbacks.onAccepted();
+      callbacks.onError(new TypeError('Failed to fetch'));
+
+      // The ordinary path handles the turn; the card does not resurface.
+      expect(lastMessage(store).agentPause).toBeUndefined();
+      expect(store.state.conversation.resumePause).toBeNull();
+    });
+
+    it('a completed resumed run spends the set-aside pause', async () => {
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+      const callbacks = mockSubmitDecisionStream.mock.calls.at(-1)[3];
+      callbacks.onAccepted();
+      callbacks.onChunk('the resumed answer');
+      callbacks.onDone({ queryId: 'q-resumed' });
+
+      expect(store.state.conversation.resumePause).toBeNull();
+    });
+
+    it('a fresh send abandons the set-aside resume: a late refusal cannot resurrect the card', async () => {
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+      const staleCallbacks = mockSubmitDecisionStream.mock.calls.at(-1)[3];
+      staleCallbacks.onAccepted();
+      expect(store.state.conversation.resumePause).not.toBeNull();
+
+      // The user moves on: a new question supersedes the resumed stream.
+      await store.dispatch('conversation/sendStream', { text: 'a different question' });
+      expect(store.state.conversation.resumePause).toBeNull();
+
+      // The superseded stream's refusal arrives late: nothing re-opens.
+      staleCallbacks.onError(
+        Object.assign(new Error('the pause path is not served'), { code: 'AGENT_RESUME_REFUSED' })
+      );
+      for (const msg of store.state.conversation.conversations[store.state.conversation.openId].messages) {
+        expect(msg.agentPause).toBeUndefined();
+      }
+    });
   });
 
   describe('the abandoned pause', () => {

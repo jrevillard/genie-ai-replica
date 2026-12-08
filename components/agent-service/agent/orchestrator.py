@@ -373,7 +373,18 @@ class ResumeRefused(RuntimeError):
     stream opens (the pre-stream 422 the BFF maps to its pause-decision
     revert, ADR-017 D3b) and the in-stream failure path can announce the
     distinguishable ``resume_refused`` marker beside the terminal.
-    Subclasses ``RuntimeError``: every existing handler keeps working."""
+    Subclasses ``RuntimeError``: every existing handler keeps working.
+
+    ``message`` is the CLIENT-facing text: the BFF relays it verbatim to
+    the browser (the pre-stream 422 body, the in-stream run_error), so it
+    never names a deployment knob or any other server-side detail. The
+    operator-facing detail rides ``server_detail``, which stays in the
+    server log (see :func:`_validate_resume`).
+    """
+
+    def __init__(self, message: str, *, server_detail: str | None = None) -> None:
+        super().__init__(message)
+        self.server_detail = server_detail
 
 
 def _validate_resume(request: AgentRunRequest, *, secret: str = "") -> ResumedSegment:
@@ -388,8 +399,10 @@ def _validate_resume(request: AgentRunRequest, *, secret: str = "") -> ResumedSe
 
     1. the deployment carries a pause secret — an empty
        ``AGENT_PAUSE_SECRET`` cannot verify a continuation's signature,
-       so the resume refuses naming the knob (the same fail-closed
-       posture that keeps the mint dark);
+       so the resume refuses (the same fail-closed posture that keeps the
+       mint dark). The client-facing text stays generic; the knob name
+       rides ``server_detail`` for the server log only, because both
+       surfaces relay this message to the end user;
     2. the continuation parses AND verifies against the secret — a
        forged, tampered or unsigned payload refuses;
     3. it has not expired, judged against its CARRIED lifetime;
@@ -403,8 +416,11 @@ def _validate_resume(request: AgentRunRequest, *, secret: str = "") -> ResumedSe
     """
     if not secret:
         raise ResumeRefused(
-            "AGENT_PAUSE_SECRET is unset: the deployment cannot verify a continuation's signature — "
-            "refusing the resume (set the knob to serve the pause path)"
+            "the pause path is not served by this deployment: refusing the resume",
+            server_detail=(
+                "AGENT_PAUSE_SECRET is unset: the deployment cannot verify a continuation's signature "
+                "(set the knob to serve the pause path)"
+            ),
         )
     body = request.resume
     continuation = parse_continuation(body.continuation, secret=secret)
@@ -744,12 +760,18 @@ class RequestOrchestrator:
         resume never strands the recorded decision behind an opened SSE
         200. Same function, same secret as the in-run validation — the two
         cannot disagree except across the expiry race, where the in-run
-        validation (re-run inside :meth:`run`) stays the authority."""
+        validation (re-run inside :meth:`run`) stays the authority.
+
+        Returns the CLIENT-facing text only: a refusal's ``server_detail``
+        is logged here and never travels (the 422 body is relayed to the
+        browser by the BFF)."""
         if request.resume is None:
             return None
         try:
             _validate_resume(request, secret=self._config.pause_secret)
         except ResumeRefused as refused:
+            if refused.server_detail:
+                logger.warning("resume refused: %s", refused.server_detail)
             return str(refused)
         return None
 
@@ -1017,6 +1039,10 @@ class RequestOrchestrator:
                 # un-consumes the pause decision it recorded — the refusal
                 # leaves the pause decidable, never decided-consumed with a
                 # failed resume. The run_error below stays the ONE terminal.
+                # The marker carries the CLIENT-facing text; the detail an
+                # operator needs stays in this server log.
+                if failed.server_detail:
+                    logger.warning("resume refused in-stream: %s", failed.server_detail)
                 emitter.emit(EventKind.RESUME_REFUSED, {"message": str(failed)[:MESSAGE_TRUNCATION]})
             emitter.emit(EventKind.RUN_ERROR, {"code": OUTCOME_ERROR, "message": message})
             return record(OUTCOME_ERROR, error=message)

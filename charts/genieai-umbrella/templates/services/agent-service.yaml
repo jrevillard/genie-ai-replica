@@ -38,6 +38,9 @@
 {{- $okf := .Values.okf | default dict -}}
 {{- $opea := .Values.opea | default dict -}}
 {{- $opeaRetriever := index $opea "retriever" | default dict -}}
+{{- $opeaChatqna := index $opea "chatqna" | default dict -}}
+{{- $opeaReranker := index $opea "reranker" | default dict -}}
+{{- $opeaEmbedding := index $opea "embedding" | default dict -}}
 {{- $gpu := $opea.gpu | default dict -}}
 {{- $gpuMode := $gpu.mode | default "" -}}
 {{- $gpuNodeHost := $gpu.nodeHost | default "" -}}
@@ -336,6 +339,55 @@
     (dict "name" "MODEL_DETECT_TTL" "value" "60")
     (dict "name" "MODEL_PROBE_TIMEOUT_SECONDS" "value" "10")
 -}}
+{{- /* The retrieval/rerank knob family — the SAME names the legacy
+  query path reads, rendered from the SAME values keys the sibling
+  templates render them from (opea.retriever.* for the retrieval knobs,
+  opea.reranker.* for the adaptive-selection math, opea.embedding.modelId
+  for the embedding model the TEI tier serves). One values override moves
+  both lanes. One split is deliberate: RERANKING_STRATEGY follows the
+  RETRIEVAL tier's key (opea.retriever.rerankingStrategy — the same key
+  the retriever template reads), so an operator tuning retrieval moves
+  the agent with it; RERANKING_THRESHOLD, RERANKER_TOP_N and the
+  RERANKER_SCORE_* pair follow opea.chatqna.* because those keys exist
+  nowhere else in the chart — the chatqna block is their only home. The
+  family, its defaults and its written waivers are pinned by the parity
+  manifest (tests/config-validator/parity-manifest.json): chart CI reads
+  that manifest against THIS template's render
+  (scripts/ci/agent-knob-parity.py, the chart:parity job), so a knob
+  dropped here fails the pipeline, and a waived knob is refused here for
+  the same reason it is refused in the compose agent block. The three
+  MODEL_* timeout literals are Compose's own defaults — the tuning
+  constants this template's head describes, with no values key anywhere
+  in the chart; a Kubernetes deployment overrides one through the tier's
+  own operator rows (agent.server.env), which merge LAST and win. */ -}}
+{{- $knobEnv := list
+    (dict "name" "RETRIEVER_ARANGO_SEARCH_MODE" "value" ($opeaRetriever.retrieverArangoSearchMode | default "vector" | toString))
+    (dict "name" "RETRIEVER_ARANGO_SEARCH_START" "value" ($opeaRetriever.retrieverArangoSearchStart | default "chunk" | toString))
+    (dict "name" "RETRIEVER_ARANGO_DISTANCE_STRATEGY" "value" ($opeaRetriever.retrieverArangoDistanceStrategy | default "COSINE" | toString))
+    (dict "name" "RETRIEVER_ARANGO_FILTER_STRATEGY" "value" ($opeaRetriever.retrieverArangoFilterStrategy | default "OR" | toString))
+    (dict "name" "RETRIEVER_ARANGO_K" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverArangoK "default" "20")))
+    (dict "name" "RETRIEVER_ARANGO_SCORE_THRESHOLD" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverArangoScoreThreshold "default" "0.2")))
+    (dict "name" "RETRIEVER_HYBRID_RETRIEVAL_ENABLED" "value" (include "genieai-umbrella.boolEnvValue" (dict "value" $opeaRetriever.retrieverHybridRetrievalEnabled "default" true)))
+    (dict "name" "RETRIEVER_HYBRID_RRF_K" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverHybridRrfK "default" "60")))
+    (dict "name" "RETRIEVER_HYBRID_BM25_CANDIDATES" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverHybridBm25Candidates "default" "50")))
+    (dict "name" "RETRIEVER_HYBRID_DENSE_WEIGHT" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverHybridDenseWeight "default" "1.0")))
+    (dict "name" "RETRIEVER_HYBRID_LEXICAL_WEIGHT" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverHybridLexicalWeight "default" "1.0")))
+    (dict "name" "RETRIEVER_HYBRID_BM25_ANALYZER" "value" ($opeaRetriever.retrieverHybridBm25Analyzer | default "text_en" | toString))
+    (dict "name" "RERANKING_STRATEGY" "value" ($opeaRetriever.rerankingStrategy | default "slice" | toString))
+    (dict "name" "RERANKING_THRESHOLD" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaChatqna.rerankingThreshold "default" "0.75")))
+    (dict "name" "RERANKER_TOP_N" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaChatqna.rerankerTopN "default" "3")))
+    (dict "name" "RERANKER_SCORE_CALIBRATION" "value" ($opeaChatqna.rerankerScoreCalibration | default "none" | toString))
+    (dict "name" "RERANKER_SCORE_TEMPERATURE" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaChatqna.rerankerScoreTemperature "default" "1.0")))
+    (dict "name" "NOVELTY_SIGMOID_A" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaReranker.noveltySigmoidA "default" "20.0")))
+    (dict "name" "NOVELTY_SIGMOID_B" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaReranker.noveltySigmoidB "default" "0.25")))
+    (dict "name" "CONTEXT_DECAY_FACTOR" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaReranker.contextDecayFactor "default" "0.0025")))
+    (dict "name" "MIN_VALUE_THRESHOLD" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaReranker.minValueThreshold "default" "-1.0")))
+    (dict "name" "MODEL_RERANK_TIMEOUT_SECONDS" "value" "300")
+    (dict "name" "MODEL_CONNECT_TIMEOUT_SECONDS" "value" "30")
+    (dict "name" "MODEL_HUB_EMBED_TIMEOUT_SECONDS" "value" "600")
+    (dict "name" "TEI_EMBED_MODEL" "value" ($opeaEmbedding.modelId | default "BAAI/bge-large-en-v1.5" | toString))
+    (dict "name" "EMBEDDING_QUERY_INSTRUCTIONS" "value" "")
+-}}
 {{- /* The secrets the operator provides: the agent's OWN ArangoDB
   credential (ADR-017 D2 - the least-privilege user the migrate tier
   creates, from the operator-owned agent-arango-secret; NOT the root
@@ -351,6 +403,41 @@
   which merges `env` as a list of dicts keyed by `name` — a duplicate name
   is a hard install error there, not the last-wins merge plain kubectl
   performs (issue #1362). */ -}}
+{{- $finalEnv := include "genieai-umbrella.envRowsDedupe" (concat $addressEnv $budgetEnv $tuningEnv $knobEnv $secretEnv $existingRows | toJson) | fromJsonArray -}}
+{{- /* The knobs the agent's adapter refuses at load, judged on the FINAL
+  merged env: the recorded retrieval surface accepts ONE value for three
+  of the shared keys (search mode vector, search start chunk, distance
+  strategy COSINE) and a closed two-value set for the filter strategy
+  (AND, OR) — env_config.py refuses every other value with a boot
+  error naming the knob, and the operator's own agent.server.env rows
+  win the merge above, so a guard on the values keys alone would let a
+  documented override install a pod that crash-loops. The sweep reads
+  the row that actually ships, whatever surface set it, and refuses the
+  render by name — an install error is the earliest a wrong value can be
+  learned, and the whole sweep lives INSIDE the agent gate, so a legacy
+  tier running these values with the agent off renders untouched. */ -}}
+{{- range $row := $finalEnv -}}
+{{- $name := index $row "name" -}}
+{{- if not (hasKey $row "value") -}}
+{{- if has $name (list "RETRIEVER_ARANGO_SEARCH_MODE" "RETRIEVER_ARANGO_SEARCH_START" "RETRIEVER_ARANGO_DISTANCE_STRATEGY") -}}
+{{- fail (printf "%s is carried by a Secret reference, but the agent's adapter reads it as a literal and refuses every value but its one recorded one - these three knobs must ride a literal row." $name) -}}
+{{- end -}}
+{{- continue -}}
+{{- end -}}
+{{- $value := toString (index $row "value") -}}
+{{- if and (eq $name "RETRIEVER_ARANGO_SEARCH_MODE") (ne $value "vector") -}}
+{{- fail (printf "the agent pod would receive RETRIEVER_ARANGO_SEARCH_MODE=%q, but the agent's recorded retrieval surface serves vector only (the adapter refuses every other mode at load) - fix the winning row (an agent.server.env override, or the opea.retriever.retrieverArangoSearchMode values key), or switch the agent tier off." $value) -}}
+{{- end -}}
+{{- if and (eq $name "RETRIEVER_ARANGO_SEARCH_START") (ne $value "chunk") -}}
+{{- fail (printf "the agent pod would receive RETRIEVER_ARANGO_SEARCH_START=%q, but the agent's recorded retrieval surface starts every search at chunk (the adapter refuses every other start at load) - fix the winning row (an agent.server.env override, or the opea.retriever.retrieverArangoSearchStart values key), or switch the agent tier off." $value) -}}
+{{- end -}}
+{{- if and (eq $name "RETRIEVER_ARANGO_DISTANCE_STRATEGY") (ne $value "COSINE") -}}
+{{- fail (printf "the agent pod would receive RETRIEVER_ARANGO_DISTANCE_STRATEGY=%q, but the agent's recorded retrieval surface measures distance by COSINE (the adapter refuses every other strategy at load) - fix the winning row (an agent.server.env override, or the opea.retriever.retrieverArangoDistanceStrategy values key), or switch the agent tier off." $value) -}}
+{{- end -}}
+{{- if and (eq $name "RETRIEVER_ARANGO_FILTER_STRATEGY") (not (or (eq $value "AND") (eq $value "OR"))) -}}
+{{- fail (printf "the agent pod would receive RETRIEVER_ARANGO_FILTER_STRATEGY=%q, but the agent's recorded retrieval surface accepts AND or OR only (the adapter refuses every other strategy at load) - fix the winning row, or switch the agent tier off." $value) -}}
+{{- end -}}
+{{- end -}}
 {{- /* The PIN lives in the merge, not the helper: sprig merge keeps a
   NON-EMPTY existing value, so an operator's tag wins verbatim and the
   composed tag lands only when the values' tag is empty — the same
@@ -364,7 +451,7 @@
     "securityContext" ($agentServer.securityContext | default dict)
     "volumes" (list (dict "name" "tool-catalog" "configMap" (dict "name" "agent-tool-catalog")))
     "volumeMounts" (list (dict "name" "tool-catalog" "mountPath" "/app/config" "readOnly" true))
-    "env" (include "genieai-umbrella.envRowsDedupe" (concat $addressEnv $budgetEnv $tuningEnv $secretEnv $existingRows | toJson) | fromJsonArray)
+    "env" $finalEnv
     "probes" (dict
       "readiness" (dict "httpGet" (dict "path" "/ready" "port" $port) "initialDelaySeconds" 10 "periodSeconds" 30 "timeoutSeconds" 10 "failureThreshold" 3)
       "liveness" (dict "httpGet" (dict "path" "/ready" "port" $port) "initialDelaySeconds" 30 "periodSeconds" 30 "timeoutSeconds" 10 "failureThreshold" 3)

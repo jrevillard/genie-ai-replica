@@ -364,7 +364,9 @@ module.exports = {
  * to (not including) the next 2-space-indented top-level key. Raw text, for
  * regex assertions on a service's own lines — the same caveat as everywhere
  * in this file: compose ${} substitution is not valid YAML, so the scan is
- * line-based over the raw file.
+ * line-based over the raw file. NOTE the boundary is any 2-space-indented
+ * NON-BLANK line, so a 2-space-indented COMMENT under a service would also
+ * end the block; no service carries one today — indent comments deeper.
  *
  * @param {string} composeText - The raw docker-compose.yaml content
  * @param {string} service - The service name

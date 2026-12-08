@@ -2992,6 +2992,10 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
       plan: 'errand',
       messages: [{ role: 'user', content: 'Book me a slot Tuesday' }]
     });
+    // ADR-017 D16: the fresh doc links back to the paused turn it resumes
+    // (server-side opts, never the request body).
+    expect(queryService.initStreamQuery.mock.calls[0][2]).toMatchObject({ resumedFrom: 'q1' });
+    expect(resumeData.resumedFrom).toBeUndefined();
 
     // The upstream run call carries the resume body VERBATIM: the stored
     // continuation exactly as persisted (never parsed or re-serialized) and
@@ -3230,9 +3234,11 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
     // gate's expiry race) leaves the recorded decision consumed behind an
     // OPENED 200, where the start-failure revert cannot fire. The
     // `resume_refused` marker event is the distinguishable answer: the
-    // writer fires the route's revert hook once, then the run_error that
-    // follows ends the stream with the legacy error contract. The marker
-    // itself writes no client frame.
+    // writer fires the route's revert hook once, and the run_error that
+    // follows ends the stream under the refusal's own terminal contract
+    // (#2419): code AGENT_RESUME_REFUSED, message the MARKER's reason (the
+    // clients map that code to "pause re-opened"). The marker itself
+    // writes no client frame.
     setupPauseResolution();
     queryService.initStreamQuery.mockResolvedValue({
       queryId: 'q-resumed',
@@ -3255,8 +3261,10 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
       `data: ${JSON.stringify(envelope('resume_refused', { message: 'the continuation expired' }, { seq: 0 }))}\n\n`
     );
     await new Promise((resolve) => setTimeout(resolve, 20));
+    // The run_error carries a DIFFERENT text on purpose: the terminal frame
+    // must relay the marker's reason, never this generic run failure.
     mockStream.push(
-      `data: ${JSON.stringify(envelope('run_error', { code: 'error', message: 'the continuation expired' }, { seq: 1 }))}\n\n`
+      `data: ${JSON.stringify(envelope('run_error', { code: 'error', message: 'upstream died' }, { seq: 1 }))}\n\n`
     );
     const response = await responsePromise;
     // The hook is fire-and-forget on the writer side: bounded wait until it
@@ -3271,10 +3279,13 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
       .split('\n')
       .filter((line) => line.startsWith('data: '))
       .map((line) => JSON.parse(line.slice(6)));
-    // The marker rides no client frame — the error contract is the client's
-    // whole view; the revert is server-side.
+    // The marker rides no client frame of its own — the single error frame is
+    // the client's whole view, and it names the refusal so the clients can
+    // re-open the pause (#2419): the code is the refusal's, the message the
+    // MARKER's reason (not the run_error's own text).
     expect(frames.map((f) => f.type)).toEqual(['error']);
-    expect(frames[0].code).toBe('AGENT_RUN_ERROR');
+    expect(frames[0].code).toBe('AGENT_RESUME_REFUSED');
+    expect(frames[0].message).toBe('the continuation expired');
     // The consumed decision was un-consumed through the marker: the pause is
     // decidable again, on the SAME gates the record used, reversed.
     expect(queryService.revertAgentPauseDecision).toHaveBeenCalledTimes(1);

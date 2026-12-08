@@ -484,12 +484,12 @@ is named.
 | 1a | Refactor, no behaviour change: the noagent configuration helpers and the lane port into the kernel; the noagent pipeline to `measurement/` | new |
 | 1b | Contract change: `egress` required and three-class, `text_fields`, catalog version 2; the loader and chart refusals. No shipped entry omits `egress`, so the new refusal bites only a future entry. | new |
 | 1c | Runtime selection made explicit (R5): one chart value, the refusal at render and at startup | new |
-| 2 | Run-store provisioning (017 slice 5) | #2405 |
+| 2 | Run-store provisioning — merged (017 slice 5) | #2405, done |
 | 3 | BM25 view creation in dataprep — merged (017 slice 4) | #2404, done |
 | 4 | Store-backed admission lane, then the 2-replica posture with its PodDisruptionBudget, which lifts the chart refusal (017 slice 6) | #2406 |
-| 5 | okf-server availability; the batched identity endpoint is merged on `main` (!1314) and needs a prd sync to reach this branch (017 slice 11's dependency) | #2412, done |
+| 5 | okf-server availability (017 slice 11's dependency). The batched identity endpoint is on this branch: #2412 merged on `main`, and the prd branch has absorbed it | #2412, done |
 | 6 | Identity at ingress and bimodal scope (017 slice 7) | #2407 |
-| 7 | Pause in the store (#2408); audit, single-writer usage and the run-event trace per R2 and R9 (#2409); `resumed_from` and the interim per-repo fence (#2410) — 017 slices 8, 9, 10 | #2408, #2409, #2410 |
+| 7 | Pause in the store (#2408); audit, single-writer usage and the run-event trace per R2 and R9 (#2409); `resumed_from` and the interim per-repo fence (#2410) — 017 slices 8, 9, 10 | #2408, #2409; #2410 done |
 | 8 | retrieval-service skeleton, then the corpus split (017 slice 11). Needs 5 and 6. Deletes the agent's corpus adapters, its lazy view creation and the interim fence. | #2411, **re-targeted** |
 | 9 | Least privilege for every service | new |
 | 10 | `kernel_contracts`, the pipeline registry, the non-RAG pilot pack. The kernel/pack ratchet lands here. | new |

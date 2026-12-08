@@ -1,18 +1,27 @@
 // The translation capability the chat and translation domains need: turn
 // text into another language through whichever backend the deployment runs.
 //
+// Every member is a METHOD (the service's startup shape check reads
+// `typeof ... === 'function'`); a member exposed as a getter property does
+// not satisfy this port.
+//
 // @typedef {Object} TranslationBackend
 // @property {() => Promise<void>} init
 //   Load the model (spawns the worker for the CPU one). Rejects when the
 //   backend cannot serve; the caller refuses to start on a configured GPU.
-// @property {(texts: string[], sourceLang: string, targetLang: string) => Promise<string[]>} translate
-//   Translate each text, resolving in input order.
-// @property {(sourceLang: string, targetLang: string) => void} resolveLanguagePair
-//   Validates the pair against the loaded map and raises the refusal the
-//   routes answer with a 400.
+// @property {(texts: string[], sourceLangCode: string, targetLangCode: string) => Promise<string[]>} translate
+//   Translate each text, resolving in input order. The codes are the
+//   MODEL-specific ones (eng_Latn, fra_Latn) produced by the service's
+//   resolution, never the caller's canonical 'en'/'fr'.
+// @property {(code: string) => string|null} getLanguageCode
+//   The model code for a canonical language, null when the map lacks it.
 // @property {() => Object} getSupportedLanguages
 //   The languages this backend can serve.
+// @property {() => Object} getBackendInfo
+//   Type, model id and readiness of the connector (the cache key reads its
+//   model id).
 //
 // Two connectors exist (adapters/vllm and adapters/cpu-translation); the
-// translation service chooses one and the host injects it.
+// translation service selects one at startup. Host injection is the
+// migration's remaining step.
 module.exports = {};

@@ -187,7 +187,7 @@ class TranslationService {
 
       // The chosen connector implements the translation-backend port; a
       // missing method surfaces at startup, not at the first request.
-      for (const method of ['translate', 'getLanguageCode', 'getSupportedLanguages']) {
+      for (const method of ['translate', 'getLanguageCode', 'getSupportedLanguages', 'getBackendInfo']) {
         if (typeof this.backend[method] !== 'function') {
           throw new TypeError(`translation backend does not implement the translation port (${method})`);
         }

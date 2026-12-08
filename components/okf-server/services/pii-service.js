@@ -17,6 +17,7 @@ const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
 const { getMeter } = require('../shared-lib/metrics');
 const piiClient = require('./pii/pii-client');
+const ackCurrency = require('./pii-ack-currency');
 const auditService = require('./audit-service');
 const conceptMetaService = require('./concept-meta-service');
 
@@ -788,6 +789,14 @@ async function acceptPii(repo_id, concept_id, selection, actor) {
           `"${String(before).slice(0, 80)}" reviewed and kept; the publish gate no longer counts it`
       })
       .catch(() => {});
+    // CONVERGENCE (#2431): this accept may have resolved the repo's last
+    // flagged row — stamp the repo-level ack when it did (audited there).
+    // ADDITIVE by contract: a failure here leaves the ack unstamped (the
+    // stale-currency rule keeps blocking — the safe direction) and must
+    // never fail the accept, whose own writes have already landed.
+    await maybeStampRepoPiiAck(repo_id, actor, 'the per-occurrence accept').catch((e) =>
+      logger.warn('PII repo ack convergence failed (non-fatal)', { repo_id, error: e.message })
+    );
     return {
       ok: true,
       pii_state: piiState,
@@ -1231,6 +1240,43 @@ async function acknowledgePii(repo_id, acknowledge, actor) {
     });
     return { ok: true, acknowledged: !!acknowledge, flagged_concepts: flagged[0] || 0 };
   });
+}
+
+// ─── #2431 — the acceptance surfaces converge on repo.pii_ack ────────────────
+// A per-occurrence or whole-concept accept IS the steward's reviewed decision.
+// When it resolves the repo's LAST currently-flagged row, the repo-level
+// acknowledgement is stamped — same shape + audited action the explicit
+// endpoint writes, provenance recorded. A repo with hits REMAINING is never
+// stamped (the review is not finished). Redact/replace/remove never stamp:
+// they FIX the content, they are not a decision to publish flagged entities.
+
+async function maybeStampRepoPiiAck(repo_id, actor, provenance) {
+  const remaining = await ackCurrency.countRepoPiiHits(repo_id);
+  if (remaining > 0) return false;
+  const db = await getDb();
+  const ts = new Date().toISOString();
+  await db.collection(REPOS).update(repo_id, {
+    pii_ack: { by: (actor && actor.sub) || 'system', at: ts, flagged_concepts: 0 }
+  });
+  await auditService
+    .writeAudit({
+      action: 'repo.pii_ack',
+      actor: (actor && actor.sub) || 'system',
+      actor_name: (actor && actor.name) || null,
+      repo_id,
+      flagged_concepts: 0,
+      description:
+        'PII acknowledgement stamped automatically — ' +
+        provenance +
+        ' resolved the last flagged concept; the review decision converges on the repo-level ack (#2431)'
+    })
+    .catch(() => {});
+  logger.info('PII repo ack stamped by convergence', {
+    repo_id,
+    actor: (actor && actor.sub) || 'system',
+    via: provenance
+  });
+  return true;
 }
 
 // ─── Publish gate (D22/ADR-okf-030) ─────────────────────────────────────────
@@ -1917,6 +1963,9 @@ async function sweepInterruptedScans() {
 }
 
 module.exports = {
+  isRepoPiiAckCurrent: ackCurrency.isRepoPiiAckCurrent,
+  isRepoPiiAckCurrentForRepo: ackCurrency.isRepoPiiAckCurrentForRepo,
+  countRepoPiiHits: ackCurrency.countRepoPiiHits,
   listRepoConceptIds,
   scanRepoConcepts,
   beginRepoConceptScan,

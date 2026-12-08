@@ -51,6 +51,7 @@ const { isArangoNotFound } = require('./arango-errors');
 const { DateTime } = require('luxon');
 const auditService = require('./audit-service');
 const versionService = require('./version-service');
+const ackCurrency = require('./pii-ack-currency'); // #2431 — the ack-currency derivation
 const bundleExportService = require('./bundle-export-service');
 const graphLifecycle = require('./graph-lifecycle-service');
 const graphRetract = require('./graph-retract-service');
@@ -780,9 +781,38 @@ async function transition(repoId, action, actor, opts = {}) {
       // passed when the manifest was first written and the fingerprint match
       // proves the content unchanged, so re-running them would only re-assert
       // the same snapshot.
+      // #2431 — the currency decision, made ONCE and used everywhere: the
+      // interrupted-publish completion bypass (whose fingerprint cannot see
+      // the ack/scan-time dimension), the mint, and the audit. A stale or
+      // revoked ack with hits remaining never completes into serving.
+      let ackCurrent = false;
+      if (isCompletingInterruptedPublish) {
+        const remainingHits = await ackCurrency.countRepoPiiHits(repoId);
+        ackCurrent = repo.pii_ack ? await ackCurrency.isRepoPiiAckCurrentForRepo(repo) : false;
+        if (remainingHits > 0 && !ackCurrent) {
+          throw new LifecycleError(
+            'PII_GATE_BLOCKED',
+            'the interrupted publish can only complete with a current PII acknowledgement or zero flagged concepts — the acknowledgement predates the last scan or was revoked (#2431)',
+            409
+          );
+        }
+      }
       if (!isCompletingInterruptedPublish) {
-        logger.info('[OKF-PUBLISH] step=minting', { repo_id: repoId, pii_acknowledged: !!repo.pii_ack });
-        await versionService.mintVersion(repoId, { trigger: 'publish', acknowledgePii: !!repo.pii_ack }, actor);
+        // #2431: the acknowledgement rides the currency rule, never a bare
+        // truthiness — a stale ack (a rescan re-bucketed rows after it) keeps
+        // blocking, and the gate can NAME the stale ack it was handed. No ack,
+        // no count query (the common path keeps its query shape).
+        ackCurrent = repo.pii_ack ? await ackCurrency.isRepoPiiAckCurrentForRepo(repo) : false;
+        logger.info('[OKF-PUBLISH] step=minting', {
+          repo_id: repoId,
+          pii_acknowledged: ackCurrent,
+          pii_ack_current: ackCurrent
+        });
+        await versionService.mintVersion(
+          repoId,
+          { trigger: 'publish', acknowledgePii: ackCurrent, piiAck: repo.pii_ack || null },
+          actor
+        );
         logger.info('[OKF-PUBLISH] step=minted', { repo_id: repoId });
       }
       // Re-read the registry (post-mint version bump — or unchanged when
@@ -1062,7 +1092,7 @@ async function transition(repoId, action, actor, opts = {}) {
       await audit('repo.publish', repoId, actor, {
         bundle_version: bundle.bundle_version,
         bundle_file_name: bundle.file_name,
-        pii_acknowledged: !!repo.pii_ack || undefined,
+        pii_acknowledged: ackCurrent || undefined,
         description:
           'Published version ' +
           bundle.bundle_version +

@@ -18,8 +18,6 @@ const LEGACY_ALLOWLIST = [
   'routes',
   'scripts',
   'services',
-  'test-fixtures',
-  'tests',
   'tracing.js',
   'tracing-db.js'
 ];

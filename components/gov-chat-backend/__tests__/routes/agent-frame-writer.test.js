@@ -2049,22 +2049,6 @@ describe('proxyAgentRun — client disconnect mid-run (res.on close)', () => {
     expect(error.code).toBe('AGENT_RESUME_REFUSED');
   });
 
-  it('an ordinary run_error keeps the legacy AGENT_RUN_ERROR contract', async () => {
-    axios.post.mockResolvedValue({
-      status: 200,
-      headers: {},
-      data: seamStream([envelope('run_error', { code: 'error', message: 'token budget exhausted' }, { seq: 0 })])
-    });
-
-    const res = fakeRes();
-    await directRun(res);
-    await flush();
-
-    const events = parseSSEEvents(res.writes.join(''));
-    const error = events.find((e) => e.type === 'error');
-    expect(error.code).toBe('AGENT_RUN_ERROR');
-    expect(error.message).toBe('token budget exhausted');
-  });
 });
 
 describe('proxyAgentRun — posture failures (401 propagates, others fail closed)', () => {

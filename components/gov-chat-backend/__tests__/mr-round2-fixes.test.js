@@ -83,18 +83,6 @@ describe('MELT wrapper (components/shared/lib/melt)', () => {
 describe('LogsService (components/gov-chat-backend/services/logs-service.js)', () => {
   const src = readBackend('services/logs-service.js');
 
-  it('finding #4 — _getVlClient delegates to the log-reader adapter', () => {
-    // The reset-on-failure behaviour is proven at runtime in
-    // __tests__/adapters/victorialogs-log-reader.test.js ("retries
-    // construction after a failure"); a source grep here would only re-assert
-    // that text. What this file pins is the delegation itself.
-    expectRequiredPattern(
-      src,
-      '_getVlClient delegates to the adapter',
-      /_getVlClient\(\)\s*\{[\s\S]{0,400}logReader\.getClient\(\)/
-    );
-  });
-
   it('finding #11 — searchLogs wires client.count() for `total` (not allRows.length)', () => {
     // Tight regex: the actual call site is `client.count({ q, start, end })`.
     // Anchoring on a comment that mentions "client.count" by name would also

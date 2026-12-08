@@ -1,0 +1,29 @@
+# src/ports/ — the contracts
+
+One file per capability the domain names, written from the CONSUMER's point of
+view. JSDoc typedefs only; the module exports nothing (`module.exports = {}`).
+
+- **Import nothing concrete** (gate C2). No adapter, no library, no host.
+- A port never mirrors the tool's API: `query`, `aggregate`, `rawRequest`,
+  `get/post` are leak signals. Name the need (`probe`, `findUserSessions`,
+  `fetchJson`).
+- It grows one method per real need: no speculative surface.
+
+## Existing ports
+
+| Port               | Capability                        | Connector(s)                           |
+| ------------------ | --------------------------------- | -------------------------------------- |
+| `llm-chat`         | ask the assistant, get the answer | `adapters/opea`                        |
+| `chat-history`     | a query becomes a conversation    | legacy `services/chat-history-service` |
+| `session-store`    | persist/read sessions             | `adapters/arangodb/session-store`      |
+| `file-store`       | store user uploads                | `adapters/local-fs`                    |
+| `log-reader`       | read the log store                | `adapters/victorialogs`                |
+| `retrieval-config` | ask OKF what may be retrieved     | `adapters/okf`                         |
+| `weather-provider` | forecast for a point              | `adapters/open-meteo`                  |
+| `http-client`      | probe the deployment's own URLs   | `adapters/self-probe`                  |
+
+## Adding a port
+
+State the need, list who implements it, and never require an implementation
+here. The host injects the connector; the consumer checks its shape at
+construction and throws a `TypeError` naming the missing method.

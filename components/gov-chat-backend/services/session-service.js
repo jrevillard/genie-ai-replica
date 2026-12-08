@@ -182,10 +182,16 @@ class SessionService {
         logger.info(`Session ${sessionId} is already inactive, no update needed`);
         return ended;
       }
-      // Post-update verification, as before: a write the database reports as
-      // successful but that left the session active must not pass silently.
-      if (ended && ended.active) logger.warn(`Session ${sessionId} is still active after update`);
-      else logger.info(`Session ended successfully: ${sessionId}`);
+      // Post-update verification by RE-READ, as before: a write the database
+      // reports as successful but that left the session active (lost write,
+      // concurrent reactivation) must not pass silently.
+      try {
+        const verified = await this.getSession(sessionId);
+        if (verified && verified.active) logger.warn(`Session ${sessionId} is still active after update`);
+        else logger.info(`Session ended successfully: ${sessionId}`);
+      } catch (verifyError) {
+        logger.error(`Error verifying session after update: ${verifyError.message}`, { stack: verifyError.stack });
+      }
       return ended;
     } catch (error) {
       logger.error(`Error ending session ${sessionId}: ${error.message}`, { stack: error.stack });

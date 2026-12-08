@@ -586,7 +586,9 @@ describe('SessionService', () => {
     });
 
     it('warns when the session is still active after the update', async () => {
-      mockSessionsCollection.document.mockResolvedValueOnce({ _key: 'session-1', active: true });
+      mockSessionsCollection.document
+        .mockResolvedValueOnce({ _key: 'session-1', active: true })
+        .mockResolvedValueOnce({ _key: 'session-1', active: true }); // the re-read still active
       mockSessionsCollection.update.mockResolvedValueOnce({ new: { _key: 'session-1', active: true } });
       const warn = require('../shared-lib').logger.warn;
       warn.mockClear();
@@ -597,7 +599,9 @@ describe('SessionService', () => {
     });
 
     it('reports success when the session is now inactive', async () => {
-      mockSessionsCollection.document.mockResolvedValueOnce({ _key: 'session-1', active: true });
+      mockSessionsCollection.document
+        .mockResolvedValueOnce({ _key: 'session-1', active: true })
+        .mockResolvedValueOnce({ _key: 'session-1', active: false, endTime: new Date().toISOString() });
       mockSessionsCollection.update.mockResolvedValueOnce({
         new: { _key: 'session-1', active: false, endTime: new Date().toISOString() }
       });
@@ -616,6 +620,21 @@ describe('SessionService', () => {
       await expect(sessionService.endSession('session-1')).resolves.toEqual(inactive);
 
       expect(mockSessionsCollection.update).not.toHaveBeenCalled();
+    });
+
+    it('logs a read failure and still ends the session', async () => {
+      mockSessionsCollection.document.mockRejectedValueOnce(new Error('read boom'));
+      mockSessionsCollection.update.mockResolvedValueOnce({ new: { _key: 'session-1', active: false } });
+      const error = require('../shared-lib').logger.error;
+      error.mockClear();
+
+      await sessionService.endSession('session-1');
+
+      expect(error).toHaveBeenCalledWith(
+        expect.stringContaining('Error reading session before update'),
+        expect.anything()
+      );
+      expect(mockSessionsCollection.update).toHaveBeenCalled();
     });
 
     it('should throw error when session update fails (lines 217-218)', async () => {

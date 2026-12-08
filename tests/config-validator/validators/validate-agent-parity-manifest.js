@@ -43,31 +43,35 @@
 const fs = require('fs');
 const path = require('path');
 const { parseComposeServiceBlock } = require('./parse-compose');
+const { escapeRegExp } = require('./js-files');
 
 const MANIFEST_FILE = 'tests/config-validator/parity-manifest.json';
 const ENV_CONFIG_FILE = 'components/agent-service/capabilities/adapters/env_config.py';
 const QUERY_INSTRUCTION_FILE = 'components/agent-service/capabilities/adapters/query_instruction.py';
 const COMPOSE_FILE = 'docker-compose.yaml';
 const AGENT_COMPOSE_SERVICE = 'agent-service';
+const RETRIEVER_COMPOSE_SERVICE = 'retriever-arango-service';
+
+/** The env-read receiver grammar, ONE vocabulary every read regex is
+ * built from: `source.get`, `os.getenv`, `os.environ.get`. The receiver
+ * is anchored (`(?<![\w.])`) so `env_source.get` is NOT silently judged
+ * as `source.get` mid-string; a renamed receiver is its own refusal
+ * below. Whitespace between the receiver's parts is tolerated
+ * (formatting drift must never make a read invisible). */
+const PY_ENV_READ = '(?<![\\w.])(?:source\\s*\\.\\s*get|os\\.getenv|os\\.environ\\s*\\.\\s*get)';
 
 /** `source.get("NAME", default)`, `os.getenv("NAME", default)` and
  * `os.environ.get("NAME", default)` — the read shapes the agent's env
  * surface uses. The default capture is the raw Python expression (a
- * literal, or a module constant name). The receiver is anchored
- * (`(?<![\w.])`) so `env_source.get` is NOT silently judged as
- * `source.get` mid-string; a renamed receiver is its own refusal below.
- * Whitespace between the receiver's parts is tolerated (formatting
- * drift must never make a read invisible). */
-const PY_READ =
-  /(?<![\w.])(?:source\s*\.\s*get|os\.getenv|os\.environ\s*\.\s*get)\s*\(\s*["']([A-Za-z0-9_]+)["']\s*,\s*([^()]+?)\s*\)/g;
+ * literal, or a module constant name). */
+const PY_READ = new RegExp(PY_ENV_READ + '\\s*\\(\\s*["\']([A-Za-z0-9_]+)["\']\\s*,\\s*([^()]+?)\\s*\\)', 'g');
 
 /** `source.get("NAME")` / `os.getenv("NAME")` — the single-argument
  * read: the knob is spelled with NO default. The inverted sweep judges
  * it like any other read — a declared class may claim it (a connection
  * fact carries no default to share), but a manifest ROW pins a
  * default, and the code must read it: a row knob read bare is drift. */
-const PY_READ_NO_DEFAULT =
-  /(?<![\w.])(?:source\s*\.\s*get|os\.getenv|os\.environ\s*\.\s*get)\s*\(\s*["']([A-Za-z0-9_]+)["']\s*\)/g;
+const PY_READ_NO_DEFAULT = new RegExp(PY_ENV_READ + '\\s*\\(\\s*["\']([A-Za-z0-9_]+)["\']\\s*\\)', 'g');
 
 /** ANY env read the surface files spell, whatever its argument shape
  * (call forms, and the `os.environ["NAME"]` subscript spelling): every
@@ -76,35 +80,40 @@ const PY_READ_NO_DEFAULT =
  * default, a keyword-arg form) would escape the sweep unjudged, which
  * is exactly the drift gate (b)'s completeness direction exists to
  * refuse. */
-const PY_ANY_READ = /(?<![\w.])(?:source\s*\.\s*get|os\.getenv|os\.environ\s*\.\s*get)\s*\(\s*["']([A-Za-z0-9_]+)["']/g;
+const PY_ANY_READ = new RegExp(PY_ENV_READ + '\\s*\\(\\s*["\']([A-Za-z0-9_]+)["\']', 'g');
 const PY_ANY_SUBSCRIPT = /(?<![\w.])os\.environ\[\s*["']([A-Za-z0-9_]+)["']\s*\]/g;
 
-/** The two shapes no read parser can judge, refused on sight: a call
- * whose FIRST ARGUMENT is not a string literal (an f-string, a
- * variable — the knob's name itself is dynamic), and a `.get(` call on
- * a RECEIVER the sweep does not know (the `source` alias,
- * `os.environ`). Either would let a knob escape the sweep silently,
- * which is exactly what the inverted sweep exists to refuse. */
-const PY_NON_LITERAL_ARG = /(?<![\w.])(?:source\s*\.\s*get|os\.getenv|os\.environ\s*\.\s*get)\s*\(\s*[^"'\s]/g;
-const PY_NON_LITERAL_SUBSCRIPT = /(?<![\w.])os\.environ\[\s*(?!["'])/g;
-const PY_UNKNOWN_GET = /(?<![\w.])([A-Za-z_][\w.]*)\s*\.\s*get\s*\(\s*(?:["']([A-Za-z0-9_]+)["'])?\s*[,)]/g;
+/** The shapes no read parser can judge, refused on sight: a call whose
+ * FIRST ARGUMENT is not a string literal (an f-string, a variable —
+ * the knob's name itself is dynamic; a literal broken across lines is
+ * formatting, not dynamics, so the check demands a visible non-quote
+ * character), a non-literal `os.environ[<name>]` subscript, and a
+ * `.get(` call on a RECEIVER the sweep does not know (the `source`
+ * alias, `os.environ`) with ANY argument shape — the renamed receiver
+ * plus a non-literal name must not reopen the escape either tripwire
+ * closes alone. Each would let a knob escape the sweep silently, which
+ * is exactly what the inverted sweep exists to refuse. */
+const PY_NON_LITERAL_ARG = new RegExp(PY_ENV_READ + '\\s*\\(\\s*[^"\'\\s]', 'g');
+const PY_NON_LITERAL_SUBSCRIPT = /(?<![\w.])os\.environ\[\s*[^"'\s]/g;
+const PY_UNKNOWN_GET = /(?<![\w.])([A-Za-z_][\w.]*)\s*\.\s*get\s*\(\s*(?:["']([A-Za-z0-9_]+)["'])?/g;
 
 /** A module constant assignment: `NAME = "value"` / `NAME = 4`. */
 const PY_CONST = /^([A-Z][A-Z0-9_]+)\s*=\s*(.+?)\s*$/gm;
 
-/** A compose agent-service row that pipes a knob in with its
- * deployment default, the list form the block uses:
- * `- NAME=${...:-default}`. The env NAME the container receives is the
- * contract; the HOST variable piped in may be the deployment's own
- * name for the same fact (TEI_EMBED_MODEL rides EMBEDDING_MODEL_ID),
- * so the interpolation target is not pinned — the resolved default is. */
-const composeAgentRow = (name) => new RegExp(`^[ \\t]*- ${name}=\\$\\{[A-Za-z0-9_]+:-([^}\\n]*)\\}[ \\t]*$`, 'm');
+/** The shared tail of every "no row for it" error: the remedy is one
+ * decision with two spellings. */
+const NO_ROW_TAIL =
+  'add the row, or declare the class that covers it (a new knob joins the family deliberately, never silently)';
 
-const RETRIEVER_COMPOSE_SERVICE = 'retriever-arango-service';
-
-/** The compose retriever block's MAP-form row (`NAME: ${...:-default}`
- * — the form that block uses, unlike the agent block's list form). */
-const composeRetrieverRow = (name) => new RegExp(`^[ \\t]*${name}: \\$\\{[A-Za-z0-9_]+:-([^}\\n]*)\\}[ \\t]*$`, 'm');
+/** A compose forward-row that pipes `name` in with its deployment
+ * default: the LIST form the agent block uses (`- NAME=${...:-default}`)
+ * or the MAP form the retriever block uses (`NAME: ${...:-default}`).
+ * The env NAME the container receives is the contract; the HOST
+ * variable piped in may be the deployment's own name for the same fact
+ * (TEI_EMBED_MODEL rides EMBEDDING_MODEL_ID), so the interpolation
+ * target is not pinned — the resolved default is. */
+const composeForwardRow = (name, mapForm) =>
+  new RegExp(`^[ \\t]*${mapForm ? '' : '- '}${name}[=:][ \\t]*\\$\\{[A-Za-z0-9_]+:-([^}\\n]*)\\}[ \\t]*$`, 'm');
 
 function stripQuotes(text) {
   const t = text.trim();
@@ -152,14 +161,13 @@ function parseConstants(source) {
 
 /** Every env read in the file: `reads` = {name: resolvedDefault} for
  * the two-argument reads, `noDefault` = the names spelled bare (a
- * single-argument read), plus the list of names the file spells in a
- * shape neither read parser can resolve (never silently skipped: the
- * caller reports them). */
+ * single-argument read), plus `refusals` — the message fragments for
+ * every read the file spells in a shape no read parser can judge or
+ * resolve (never silently skipped: the caller reports them). */
 function parseReads(source, constants) {
   const reads = {};
   const noDefault = new Set();
-  const unresolved = [];
-  const unjudgeable = [];
+  const refusals = [];
   let m;
   // Per read SITE, not per name: one resolvable site must not launder a
   // second unresolvable site of the same knob (the sweep's promise is
@@ -196,17 +204,26 @@ function parseReads(source, constants) {
     sites.set(m[1], (sites.get(m[1]) || 1) - 1);
     noDefault.add(m[1]);
   }
-  // The two shapes no read parser can judge — refused, never skipped.
+  for (const [name, unjudged] of sites) {
+    if (unjudged > 0) {
+      refusals.push(
+        `a ${name} read in a shape this parser cannot resolve — a knob must never join the ` +
+          'family past the parser; rewrite the read (a plain `source.get("NAME", <literal>)`) ' +
+          'or extend the parser, never weaken it'
+      );
+    }
+  }
+  // The shapes no read parser can judge — refused, never skipped.
   PY_NON_LITERAL_ARG.lastIndex = 0;
   while (PY_NON_LITERAL_ARG.exec(source) !== null) {
-    unjudgeable.push(
+    refusals.push(
       'a `<env read>` with a non-literal NAME argument — the sweep cannot judge a ' +
         'dynamic knob name, so it is refused (spell the knob name literally)'
     );
   }
   PY_NON_LITERAL_SUBSCRIPT.lastIndex = 0;
   while (PY_NON_LITERAL_SUBSCRIPT.exec(source) !== null) {
-    unjudgeable.push(
+    refusals.push(
       'a non-literal `os.environ[<name>]` subscript — the sweep cannot judge a ' +
         'dynamic knob name, so it is refused (spell the knob name literally)'
     );
@@ -214,16 +231,13 @@ function parseReads(source, constants) {
   PY_UNKNOWN_GET.lastIndex = 0;
   while ((m = PY_UNKNOWN_GET.exec(source)) !== null) {
     if (m[1] === 'source' || m[1] === 'os.environ') continue;
-    unjudgeable.push(
+    refusals.push(
       `a \`${m[1]}.get(${m[2] ? `"${m[2]}"` : '…'})\` call — the sweep reads the env surface through ` +
         'source/os.environ/os.getenv only; a renamed receiver escapes it, so it is refused ' +
         '(spell it as `source.get(...)`)'
     );
   }
-  for (const [name, unjudged] of sites) {
-    if (unjudged > 0) unresolved.push(name);
-  }
-  return { reads, noDefault, unresolved, unjudgeable };
+  return { reads, noDefault, refusals };
 }
 
 /** The class row that claims `name`, or undefined. An exact pattern
@@ -240,7 +254,7 @@ function classFor(name, classRows) {
       } else if (!globRow) {
         const escaped = pattern
           .split('*')
-          .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+          .map((part) => escapeRegExp(part))
           .join('.*');
         if (new RegExp(`^${escaped}$`).test(name)) globRow = row;
       }
@@ -312,31 +326,20 @@ function validateAgentParityManifest(root = REPO_ROOT) {
   // must map to a row or to a declared class row.
   const codeReads = {};
   const bareReads = {};
-  const unresolvedReads = {};
-  const unjudgeableReads = {};
+  const refusalReads = {};
   for (const rel of [ENV_CONFIG_FILE, QUERY_INSTRUCTION_FILE]) {
     const source = read(rel);
     const parsed = parseReads(source, parseConstants(source));
     codeReads[rel] = parsed.reads;
     bareReads[rel] = Array.from(parsed.noDefault);
-    unresolvedReads[rel] = parsed.unresolved;
-    unjudgeableReads[rel] = parsed.unjudgeable;
+    refusalReads[rel] = parsed.refusals;
   }
   const allCodeReads = Object.assign({}, ...Object.values(codeReads));
   const classRows = variables.filter((r) => r && r.class);
   const manifestAgentReadNames = new Set(
     variables.filter((r) => r && Array.isArray(r.consumers) && r.consumers.includes('agent')).map((r) => r.name)
   );
-  for (const [rel, names] of Object.entries(unresolvedReads)) {
-    for (const name of names) {
-      errors.push(
-        `gate(b): ${rel} spells a ${name} read in a shape this parser cannot resolve — ` +
-          'a knob must never join the family past the parser; rewrite the read ' +
-          '(a plain `source.get("NAME", <literal>)`) or extend the parser, never weaken it'
-      );
-    }
-  }
-  for (const [rel, msgs] of Object.entries(unjudgeableReads)) {
+  for (const [rel, msgs] of Object.entries(refusalReads)) {
     for (const msg of msgs) {
       errors.push(`gate(b): ${rel} spells ${msg}`);
     }
@@ -349,8 +352,7 @@ function validateAgentParityManifest(root = REPO_ROOT) {
         // or posture flag rides its class, not a tuning row).
         if (classFor(name, classRows)) continue;
         errors.push(
-          `gate(b): ${rel} reads ${name} (default ${value}) and the manifest has no row for it — ` +
-            'add the row, or declare the class that covers it (a new knob joins the family deliberately, never silently)'
+          `gate(b): ${rel} reads ${name} (default ${value}) and the manifest has no row for it — ${NO_ROW_TAIL}`
         );
         continue;
       }
@@ -376,8 +378,7 @@ function validateAgentParityManifest(root = REPO_ROOT) {
         );
       } else if (!classFor(name, classRows)) {
         errors.push(
-          `gate(b): ${rel} reads ${name} (single-argument) and the manifest has no row for it — ` +
-            'add the row, or declare the class that covers it (a new knob joins the family deliberately, never silently)'
+          `gate(b): ${rel} reads ${name} (single-argument) and the manifest has no row for it — ${NO_ROW_TAIL}`
         );
       }
     }
@@ -398,7 +399,7 @@ function validateAgentParityManifest(root = REPO_ROOT) {
   } else {
     for (const row of variables) {
       if (!row || row.class || typeof row.name !== 'string') continue;
-      const match = agentBlock.match(composeAgentRow(row.name));
+      const match = agentBlock.match(composeForwardRow(row.name, false));
       if (row.waived) {
         if (match) {
           errors.push(
@@ -441,9 +442,10 @@ function validateAgentParityManifest(root = REPO_ROOT) {
     errors.push(`gate(a): the compose file has no ${RETRIEVER_COMPOSE_SERVICE} service block`);
   } else {
     for (const row of variables) {
-      if (!row || row.class || typeof row.name !== 'string' || row.waived) continue;
+      if (!row || typeof row.name !== 'string' || row.waived) continue;
+      // Class rows carry `consumers: []` and land in the skip above.
       if (!Array.isArray(row.consumers) || !row.consumers.includes('retriever')) continue;
-      const match = retrieverBlock.match(composeRetrieverRow(row.name));
+      const match = retrieverBlock.match(composeForwardRow(row.name, true));
       if (!match) {
         errors.push(
           `gate(a): ${row.name} (the retriever reads it) but the compose ${RETRIEVER_COMPOSE_SERVICE} ` +

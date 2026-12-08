@@ -273,7 +273,7 @@
       "source": "components/agent-service/capabilities/adapters/query_instruction.py"
     },
     {
-      "name": "ARANGO_URL, ARANGO_DB, CORPUS_ARANGO_DB, ARANGO_USERNAME, ARANGO_PASSWORD, ARANGO_GRAPH_NAME, TEI_EMBEDDING_ENDPOINT, TEI_RERANKING_ENDPOINT, OPENAI_API_KEY, VLLM_API_KEY, OPEA_SSL_SKIP_VERIFY, OKF_ENABLED (addressing/posture class)",
+      "name": "addressing/posture class",
       "class": "addressing",
       "pattern": [
         "ARANGO_URL",
@@ -294,7 +294,7 @@
       "waiver": "Connection facts and posture flags, not tuning: where ArangoDB and the TEI tier are reached, which credential carries (the agent's own store credential per ADR-017 D2, with CORPUS_ARANGO_DB naming the shared corpus database it reads), whether TLS verification is skipped on a self-signed venue, whether the OKF pillar runs. They ride the deployment surfaces under their own names already and carry no shared tuning default; the class declares them so the inverted sweep judges every read in the agent's env surface."
     },
     {
-      "name": "*_PASSWORD, *_SECRET, *_API_KEY, *_TOKEN, *_BEARER (secrets class)",
+      "name": "secrets class",
       "class": "secrets",
       "pattern": ["*_PASSWORD", "*_SECRET", "*_API_KEY", "*_TOKEN", "*_BEARER"],
       "consumers": [],
@@ -302,7 +302,7 @@
       "waiver": "Secret material is delivered through Secrets and credential references on every surface, never as a comparable default; the chart's secretProvided wiring (scripts/ci/config-parity-allowlist.json) asserts the delivery. Exact class names beat these globs: OPENAI_API_KEY and ARANGO_PASSWORD are the addressing class's members by name."
     },
     {
-      "name": "VUE_APP_* (web) and the mobile app's build-time configuration (client-surface class)",
+      "name": "client-surface class",
       "class": "client-surface",
       "pattern": ["VUE_APP_*"],
       "consumers": [],

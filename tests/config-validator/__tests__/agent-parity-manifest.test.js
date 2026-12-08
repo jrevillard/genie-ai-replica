@@ -38,25 +38,50 @@ function repoFiles() {
 }
 
 /**
- * Rewrite a row in the compose agent-service block ONLY.
+ * Rewrite a row in ONE compose service block, named by service.
  *
  * The legacy blocks (okf-server, retriever, chatqna) carry identical
  * rows, so a global first-occurrence replace would mutate the wrong
  * service and prove the wrong leg.
  *
  * @param {string} compose - The docker-compose.yaml content
+ * @param {string} service - The compose service whose block is edited
  * @param {string} row - The exact row line (indented) to replace
  * @param {string} replacement - What replaces it ('' drops the row)
  * @returns {string} The compose content with that one row rewritten
  */
-function rewriteAgentBlockRow(compose, row, replacement) {
-  const block = parseComposeServiceBlock(compose, 'agent-service');
-  if (block === null) throw new Error('the agent-service compose block was not found');
-  if (!block.includes(row)) throw new Error(`the row "${row}" is not in the agent-service compose block`);
+function rewriteBlockRow(compose, service, row, replacement) {
+  const block = parseComposeServiceBlock(compose, service);
+  if (block === null) throw new Error(`the ${service} compose block was not found`);
+  if (!block.includes(row)) throw new Error(`the row "${row}" is not in the ${service} compose block`);
   // The replacer is a FUNCTION so `$`-prefixed sequences in the block
   // text (every row carries `${VAR:-default}`) are never read as
   // replacement patterns.
   return compose.replace(block, () => block.replace(row, replacement));
+}
+
+function rewriteAgentBlockRow(compose, row, replacement) {
+  return rewriteBlockRow(compose, 'agent-service', row, replacement);
+}
+
+/** The env_config.py anchor every inverted-sweep fixture appends its
+ * probe read after (the RETRIEVER_ARANGO_K load line). */
+const K_ANCHOR = 'k=int(source.get("RETRIEVER_ARANGO_K", 20)),';
+
+/**
+ * Append a probe read line inside ArangoConfig.load, after the anchor,
+ * then run the validator on the tree — the shape every inverted-sweep
+ * fixture uses. The probe line itself stays spelled verbatim at each
+ * call site; only the append mechanics collapse.
+ *
+ * @param {object} files - The repo files (manifest edits applied first)
+ * @param {string} line - The probe read line to append
+ * @param {string} prefix - The temp-tree prefix
+ * @param {function} run - Receives the temp-tree root
+ */
+function withAppendedRead(files, line, prefix, run) {
+  files[ENV_CONFIG_FILE] = files[ENV_CONFIG_FILE].replace(K_ANCHOR, `${K_ANCHOR}\n            ${line}`);
+  withTree(prefix, files, run);
 }
 
 describe('D18 — the parity manifest and the two deployment surfaces agree', () => {
@@ -304,11 +329,7 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
 
     test('gate(b): a read outside every declared row and class is caught', () => {
       const files = repoFiles();
-      files[ENV_CONFIG_FILE] = files[ENV_CONFIG_FILE].replace(
-        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),',
-        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),\n            probe=str(source.get("PROBE_UNDECLARED_KNOB", "x")),'
-      );
-      withTree('agent-parity-i1-', files, (root) => {
+      withAppendedRead(files, 'probe=str(source.get("PROBE_UNDECLARED_KNOB", "x")),', 'agent-parity-i1-', (root) => {
         const { errors } = validateAgentParityManifest(root);
         expect(errors.some((e) => e.includes('gate(b)') && e.includes('PROBE_UNDECLARED_KNOB'))).toBe(true);
       });
@@ -316,11 +337,7 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
 
     test('gate(b): a single-argument read outside every declared row and class is caught', () => {
       const files = repoFiles();
-      files[ENV_CONFIG_FILE] = files[ENV_CONFIG_FILE].replace(
-        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),',
-        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),\n            probe=str(source.get("PROBE_UNDECLARED_FACT")),'
-      );
-      withTree('agent-parity-i2-', files, (root) => {
+      withAppendedRead(files, 'probe=str(source.get("PROBE_UNDECLARED_FACT")),', 'agent-parity-i2-', (root) => {
         const { errors } = validateAgentParityManifest(root);
         expect(errors.some((e) => e.includes('gate(b)') && e.includes('PROBE_UNDECLARED_FACT'))).toBe(true);
       });
@@ -329,33 +346,11 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
     test('gate(b): a class pattern that stops covering a read is caught', () => {
       const files = repoFiles();
       const manifest = JSON.parse(files[MANIFEST_FILE]);
-      // Replace the real addressing class with one that drops ARANGO_URL:
-      // the sweep must judge the read against the DECLARED class, never
-      // against a private copy of the family definition.
-      manifest.variables = manifest.variables.filter((r) => r.class !== 'addressing');
-      manifest.variables.push({
-        name:
-          'ARANGO_DB, CORPUS_ARANGO_DB, ARANGO_USERNAME, ARANGO_PASSWORD, ARANGO_GRAPH_NAME, ' +
-          'TEI_EMBEDDING_ENDPOINT, TEI_RERANKING_ENDPOINT, OPENAI_API_KEY, VLLM_API_KEY, ' +
-          'OPEA_SSL_SKIP_VERIFY, OKF_ENABLED (addressing/posture class)',
-        class: 'addressing',
-        pattern: [
-          'ARANGO_DB',
-          'CORPUS_ARANGO_DB',
-          'ARANGO_USERNAME',
-          'ARANGO_PASSWORD',
-          'ARANGO_GRAPH_NAME',
-          'TEI_EMBEDDING_ENDPOINT',
-          'TEI_RERANKING_ENDPOINT',
-          'OPENAI_API_KEY',
-          'VLLM_API_KEY',
-          'OPEA_SSL_SKIP_VERIFY',
-          'OKF_ENABLED'
-        ],
-        consumers: [],
-        waived: true,
-        waiver: 'fixture: the real class with ARANGO_URL dropped'
-      });
+      // The declared class stops naming ARANGO_URL: the sweep must judge
+      // the read against the DECLARED class, never against a private
+      // copy of the family definition.
+      const row = manifest.variables.find((r) => r.class === 'addressing');
+      row.pattern = row.pattern.filter((p) => p !== 'ARANGO_URL');
       files[MANIFEST_FILE] = JSON.stringify(manifest, null, 2) + '\n';
       withTree('agent-parity-i3-', files, (root) => {
         const { errors } = validateAgentParityManifest(root);
@@ -383,15 +378,11 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
 
     test('gate(b): a read claimed only by a class glob is judged by it', () => {
       const files = repoFiles();
-      files[ENV_CONFIG_FILE] = files[ENV_CONFIG_FILE].replace(
-        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),',
-        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),\n            sidecar=str(source.get("SIDECAR_PASSWORD", "")),'
-      );
       const manifest = JSON.parse(files[MANIFEST_FILE]);
       const secrets = manifest.variables.find((r) => r.class === 'secrets');
       secrets.pattern = secrets.pattern.filter((p) => p !== '*_PASSWORD');
       files[MANIFEST_FILE] = JSON.stringify(manifest, null, 2) + '\n';
-      withTree('agent-parity-i5-', files, (root) => {
+      withAppendedRead(files, 'sidecar=str(source.get("SIDECAR_PASSWORD", "")),', 'agent-parity-i5-', (root) => {
         // With the *_PASSWORD glob gone, the SIDECAR_PASSWORD read has no
         // row and no class — the sweep must say so (and the clean
         // repository run above proves the glob is what covers it today).
@@ -428,11 +419,7 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
 
     test('gate(b): a read spelled with a space before the paren is still judged', () => {
       const files = repoFiles();
-      files[ENV_CONFIG_FILE] = files[ENV_CONFIG_FILE].replace(
-        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),',
-        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),\n            probe=str(source.get ("PROBE_SPACED_KNOB", "x")),'
-      );
-      withTree('agent-parity-i8-', files, (root) => {
+      withAppendedRead(files, 'probe=str(source.get ("PROBE_SPACED_KNOB", "x")),', 'agent-parity-i8-', (root) => {
         const { errors } = validateAgentParityManifest(root);
         expect(errors.some((e) => e.includes('gate(b)') && e.includes('PROBE_SPACED_KNOB'))).toBe(true);
       });
@@ -440,11 +427,7 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
 
     test('gate(b): a non-literal env name is refused, never skipped', () => {
       const files = repoFiles();
-      files[ENV_CONFIG_FILE] = files[ENV_CONFIG_FILE].replace(
-        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),',
-        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),\n            probe=str(source.get(f"PROBE_FSTRING_KNOB", "x")),'
-      );
-      withTree('agent-parity-i9-', files, (root) => {
+      withAppendedRead(files, 'probe=str(source.get(f"PROBE_FSTRING_KNOB", "x")),', 'agent-parity-i9-', (root) => {
         const { errors } = validateAgentParityManifest(root);
         expect(errors.some((e) => e.includes('gate(b)') && e.includes('non-literal'))).toBe(true);
       });
@@ -452,11 +435,7 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
 
     test('gate(b): a variable first argument is refused, never skipped', () => {
       const files = repoFiles();
-      files[ENV_CONFIG_FILE] = files[ENV_CONFIG_FILE].replace(
-        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),',
-        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),\n            probe=str(source.get(KNOB_NAME_VARIABLE, "x")),'
-      );
-      withTree('agent-parity-i10-', files, (root) => {
+      withAppendedRead(files, 'probe=str(source.get(KNOB_NAME_VARIABLE, "x")),', 'agent-parity-i10-', (root) => {
         const { errors } = validateAgentParityManifest(root);
         expect(errors.some((e) => e.includes('gate(b)') && e.includes('non-literal'))).toBe(true);
       });
@@ -464,11 +443,7 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
 
     test('gate(b): a renamed receiver is refused, never skipped', () => {
       const files = repoFiles();
-      files[ENV_CONFIG_FILE] = files[ENV_CONFIG_FILE].replace(
-        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),',
-        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),\n            probe=str(env_source.get("PROBE_RENAMED_KNOB", "x")),'
-      );
-      withTree('agent-parity-i11-', files, (root) => {
+      withAppendedRead(files, 'probe=str(env_source.get("PROBE_RENAMED_KNOB", "x")),', 'agent-parity-i11-', (root) => {
         const { errors } = validateAgentParityManifest(root);
         expect(errors.some((e) => e.includes('gate(b)') && e.includes('PROBE_RENAMED_KNOB'))).toBe(true);
       });
@@ -476,22 +451,14 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
 
     test('gate(b): two reads of one name with different defaults are refused', () => {
       const files = repoFiles();
-      files[ENV_CONFIG_FILE] = files[ENV_CONFIG_FILE].replace(
-        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),',
-        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),\n            k2=int(source.get("RETRIEVER_ARANGO_K", 7)),'
-      );
-      withTree('agent-parity-i12-', files, (root) => {
+      withAppendedRead(files, 'k2=int(source.get("RETRIEVER_ARANGO_K", 7)),', 'agent-parity-i12-', (root) => {
         expect(() => validateAgentParityManifest(root)).toThrow(/TWO different defaults/);
       });
     });
 
     test('gate(b): two reads of one name with numerically equal defaults are legal', () => {
       const files = repoFiles();
-      files[ENV_CONFIG_FILE] = files[ENV_CONFIG_FILE].replace(
-        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),',
-        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),\n            k2=int(source.get("RETRIEVER_ARANGO_K", 20.0)),'
-      );
-      withTree('agent-parity-i13-', files, (root) => {
+      withAppendedRead(files, 'k2=int(source.get("RETRIEVER_ARANGO_K", 20.0)),', 'agent-parity-i13-', (root) => {
         // 20 and 20.0 are the same default everywhere else in the gates
         // (sameDefault) — the double-read dedup must not be stricter
         // than the comparison it feeds.
@@ -529,20 +496,48 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
 
     test('gate(b): a non-literal subscript is refused, never skipped', () => {
       const files = repoFiles();
-      files[ENV_CONFIG_FILE] = files[ENV_CONFIG_FILE].replace(
-        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),',
-        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),\n            probe=int(os.environ[PROBE_SUBSCRIPT_VAR]),'
-      );
-      withTree('agent-parity-i16-', files, (root) => {
+      withAppendedRead(files, 'probe=int(os.environ[PROBE_SUBSCRIPT_VAR]),', 'agent-parity-i16-', (root) => {
         const { errors } = validateAgentParityManifest(root);
         expect(errors.some((e) => e.includes('gate(b)') && e.includes('non-literal'))).toBe(true);
       });
     });
 
+    test('gate(b): a renamed receiver with a non-literal name is refused too', () => {
+      const files = repoFiles();
+      withAppendedRead(files, 'probe=str(env_source.get(PROBE_VAR_KNOB, "x")),', 'agent-parity-i17-', (root) => {
+        // The renamed receiver is a refusal on its own; a non-literal
+        // NAME on top of it must not reopen the escape the two separate
+        // tripwires each close.
+        const { errors } = validateAgentParityManifest(root);
+        expect(errors.some((e) => e.includes('gate(b)') && e.includes('renamed receiver'))).toBe(true);
+      });
+    });
+
+    test('gate(b): a multiline literal subscript is unresolved, not refused as non-literal', () => {
+      const files = repoFiles();
+      withAppendedRead(
+        files,
+        'probe=int(os.environ[\n                "PROBE_LINE_SUB"    ]),',
+        'agent-parity-i18-',
+        (root) => {
+          // Pure formatting drift on the subscript spelling: the literal
+          // name must land in the cannot-resolve bucket (which names the
+          // knob), never in the non-literal refusal beside it.
+          const { errors } = validateAgentParityManifest(root);
+          expect(errors.some((e) => e.includes('cannot resolve') && e.includes('PROBE_LINE_SUB'))).toBe(true);
+          expect(errors.some((e) => e.includes('non-literal'))).toBe(false);
+        }
+      );
+    });
+
     test('gate(a): a retriever-consumer row dropped from the compose retriever block is caught', () => {
       const files = repoFiles();
       expect(files[COMPOSE_FILE]).toContain('      TEI_EMBED_MODEL: ${EMBEDDING_MODEL_ID:-BAAI/bge-large-en-v1.5}\n');
-      files[COMPOSE_FILE] = files[COMPOSE_FILE].replace(
+      // Block-scoped, like every compose fixture: a whole-file replace
+      // would mutate a same-named row in another service if one existed.
+      files[COMPOSE_FILE] = rewriteBlockRow(
+        files[COMPOSE_FILE],
+        'retriever-arango-service',
         '      TEI_EMBED_MODEL: ${EMBEDDING_MODEL_ID:-BAAI/bge-large-en-v1.5}\n',
         ''
       );

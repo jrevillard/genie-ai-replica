@@ -19,7 +19,13 @@
 //       capabilities/adapters/query_instruction.py) equals the
 //       manifest default, in BOTH directions: a manifest row the code
 //       does not read, and a knob the code reads without a manifest
-//       row, are both drifts.
+//       row, are both drifts. The sweep is INVERTED (#2428): EVERY env
+//       read in the two surface files — two-argument and
+//       single-argument alike — must map to a manifest row OR to a
+//       declared class row (the manifest carries the class's names in
+//       its `pattern` array); a read that maps to neither fails the
+//       gate. The class rows ARE the family definition — there is no
+//       second copy of it beside the manifest.
 //
 // Gate (c) — the chart RENDER carrying every non-waived agent-read
 // name — renders the chart, which this static suite cannot do; it
@@ -40,25 +46,26 @@ const QUERY_INSTRUCTION_FILE = 'components/agent-service/capabilities/adapters/q
 const COMPOSE_FILE = 'docker-compose.yaml';
 const AGENT_COMPOSE_SERVICE = 'agent-service';
 
-/** The knob-name prefixes the manifest family is defined by. The
- * completeness direction of gate (b) sweeps these prefixes in the
- * agent's env-surface files; a knob read outside them (a connection
- * fact, a posture flag) is addressing, not tuning, and stays out. */
-const KNOB_NAME =
-  /^(RETRIEVER_|RERANKING_|RERANKER_|MODEL_RERANK_|MODEL_CONNECT_TIMEOUT_SECONDS|MODEL_HUB_EMBED_TIMEOUT_SECONDS|NOVELTY_|CONTEXT_DECAY_FACTOR|MIN_VALUE_THRESHOLD|TEI_EMBED_MODEL|EMBEDDING_QUERY_INSTRUCTIONS)/;
-
 /** `source.get("NAME", default)`, `os.getenv("NAME", default)` and
  * `os.environ.get("NAME", default)` — the read shapes the agent's env
  * surface uses. The default capture is the raw Python expression (a
  * literal, or a module constant name). */
 const PY_READ = /(?:source\.get|os\.getenv|os\.environ\.get)\(\s*["']([A-Za-z0-9_]+)["']\s*,\s*([^()]+?)\s*\)/g;
 
+/** `source.get("NAME")` / `os.getenv("NAME")` — the single-argument
+ * read: the knob is spelled with NO default. The inverted sweep judges
+ * it like any other read — a declared class may claim it (a connection
+ * fact carries no default to share), but a manifest ROW pins a
+ * default, and the code must read it: a row knob read bare is drift. */
+const PY_READ_NO_DEFAULT = /(?:source\.get|os\.getenv|os\.environ\.get)\(\s*["']([A-Za-z0-9_]+)["']\s*\)/g;
+
 /** ANY env read the surface files spell, whatever its argument shape
  * (call forms, and the `os.environ["NAME"]` subscript spelling): every
- * name this matches must be resolved by PY_READ or be reported — a read
- * that slips past both (a nested-paren default, a keyword-arg form)
- * would join the family without a manifest row, which is exactly the
- * drift gate (b)'s completeness direction exists to refuse. */
+ * name this matches must be resolved by PY_READ or PY_READ_NO_DEFAULT
+ * or be reported — a read that slips past all three (a nested-paren
+ * default, a keyword-arg form) would escape the sweep unjudged, which
+ * is exactly the drift gate (b)'s completeness direction exists to
+ * refuse. */
 const PY_ANY_READ = /(?:source\.get|os\.getenv|os\.environ\.get)\(\s*["']([A-Za-z0-9_]+)["']/g;
 const PY_ANY_SUBSCRIPT = /os\.environ\[\s*["']([A-Za-z0-9_]+)["']\s*\]/g;
 
@@ -117,11 +124,14 @@ function parseConstants(source) {
   return constants;
 }
 
-/** Every knob-name read in the file: {name: resolvedDefault}, plus the
- * list of knob names the file spells in a shape PY_READ cannot resolve
- * (never silently skipped: the caller reports them). */
+/** Every env read in the file: `reads` = {name: resolvedDefault} for
+ * the two-argument reads, `noDefault` = the names spelled bare (a
+ * single-argument read), plus the list of names the file spells in a
+ * shape neither read parser can resolve (never silently skipped: the
+ * caller reports them). */
 function parseReads(source, constants) {
   const reads = {};
+  const noDefault = new Set();
   const unresolved = [];
   let m;
   // Per read SITE, not per name: one resolvable site must not launder a
@@ -130,15 +140,14 @@ function parseReads(source, constants) {
   const sites = new Map();
   PY_ANY_READ.lastIndex = 0;
   while ((m = PY_ANY_READ.exec(source)) !== null) {
-    if (KNOB_NAME.test(m[1])) sites.set(m[1], (sites.get(m[1]) || 0) + 1);
+    sites.set(m[1], (sites.get(m[1]) || 0) + 1);
   }
   PY_ANY_SUBSCRIPT.lastIndex = 0;
   while ((m = PY_ANY_SUBSCRIPT.exec(source)) !== null) {
-    if (KNOB_NAME.test(m[1])) sites.set(m[1], (sites.get(m[1]) || 0) + 1);
+    sites.set(m[1], (sites.get(m[1]) || 0) + 1);
   }
   PY_READ.lastIndex = 0;
   while ((m = PY_READ.exec(source)) !== null) {
-    if (!KNOB_NAME.test(m[1])) continue;
     const value = pyLiteral(m[2], constants);
     if (value === undefined) {
       throw new Error(
@@ -149,10 +158,38 @@ function parseReads(source, constants) {
     sites.set(m[1], (sites.get(m[1]) || 1) - 1);
     reads[m[1]] = value;
   }
+  PY_READ_NO_DEFAULT.lastIndex = 0;
+  while ((m = PY_READ_NO_DEFAULT.exec(source)) !== null) {
+    sites.set(m[1], (sites.get(m[1]) || 1) - 1);
+    noDefault.add(m[1]);
+  }
   for (const [name, unjudged] of sites) {
     if (unjudged > 0) unresolved.push(name);
   }
-  return { reads, unresolved };
+  return { reads, noDefault, unresolved };
+}
+
+/** The class row that claims `name`, or undefined. An exact pattern
+ * entry beats a glob (OPENAI_API_KEY is the addressing class's exact
+ * member even though the secrets class carries `*_API_KEY`); among
+ * globs, the first matching class row in manifest order claims the
+ * name. */
+function classFor(name, classRows) {
+  let globRow;
+  for (const row of classRows) {
+    for (const pattern of row.pattern || []) {
+      if (!pattern.includes('*')) {
+        if (pattern === name) return row;
+      } else if (!globRow) {
+        const escaped = pattern
+          .split('*')
+          .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+          .join('.*');
+        if (new RegExp(`^${escaped}$`).test(name)) globRow = row;
+      }
+    }
+  }
+  return globRow;
 }
 
 /** The repository root, as seen from this file. */
@@ -179,10 +216,19 @@ function validateAgentParityManifest(root = REPO_ROOT) {
     if (byName.has(row.name)) errors.push(`manifest: duplicate row ${row.name}`);
     byName.set(row.name, row);
     if (row.class) {
-      // A class row closes a whole class; the gates below do not
-      // apply to it.
+      // A class row closes a whole class; the per-row gates below do
+      // not apply to it. It must declare the names it covers — the
+      // pattern array IS the class definition the inverted sweep
+      // matches reads against.
       if (!row.waived || !row.waiver) {
         errors.push(`manifest: class row ${row.name} must be waived with a written reason`);
+      }
+      if (
+        !Array.isArray(row.pattern) ||
+        row.pattern.length === 0 ||
+        row.pattern.some((p) => typeof p !== 'string' || !p)
+      ) {
+        errors.push(`manifest: class row ${row.name} must declare the names it covers (a non-empty "pattern" array)`);
       }
       continue;
     }
@@ -204,16 +250,21 @@ function validateAgentParityManifest(root = REPO_ROOT) {
     }
   }
 
-  // Gate (b) — both directions, per source file.
+  // Gate (b) — both directions, per source file. The sweep is INVERTED
+  // (#2428): every read the two files spell — with a default or bare —
+  // must map to a row or to a declared class row.
   const codeReads = {};
+  const bareReads = {};
   const unresolvedReads = {};
   for (const rel of [ENV_CONFIG_FILE, QUERY_INSTRUCTION_FILE]) {
     const source = read(rel);
     const parsed = parseReads(source, parseConstants(source));
     codeReads[rel] = parsed.reads;
+    bareReads[rel] = Array.from(parsed.noDefault);
     unresolvedReads[rel] = parsed.unresolved;
   }
   const allCodeReads = Object.assign({}, ...Object.values(codeReads));
+  const classRows = variables.filter((r) => r && r.class);
   const manifestAgentReadNames = new Set(
     variables.filter((r) => r && Array.isArray(r.consumers) && r.consumers.includes('agent')).map((r) => r.name)
   );
@@ -230,9 +281,12 @@ function validateAgentParityManifest(root = REPO_ROOT) {
     for (const [name, value] of Object.entries(reads)) {
       const row = byName.get(name);
       if (!row) {
+        // Not a row: a declared class may claim it (a connection fact
+        // or posture flag rides its class, not a tuning row).
+        if (classFor(name, classRows)) continue;
         errors.push(
           `gate(b): ${rel} reads ${name} (default ${value}) and the manifest has no row for it — ` +
-            'add the row (a new knob joins the family deliberately, never silently)'
+            'add the row, or declare the class that covers it (a new knob joins the family deliberately, never silently)'
         );
         continue;
       }
@@ -244,6 +298,22 @@ function validateAgentParityManifest(root = REPO_ROOT) {
         errors.push(
           `gate(b): ${name} — the manifest default ${row.default} != the code default ${value} in ${rel}; ` +
             'the two defaults must move together (the manifest documents the deployed value)'
+        );
+      }
+    }
+  }
+  for (const [rel, names] of Object.entries(bareReads)) {
+    for (const name of names) {
+      const row = byName.get(name);
+      if (row) {
+        errors.push(
+          `gate(b): ${rel} reads ${name} without a default (a single-argument read) — the manifest row pins the ` +
+            `deployed default (${row.default}); read it as source.get("${name}", <the manifest default>)`
+        );
+      } else if (!classFor(name, classRows)) {
+        errors.push(
+          `gate(b): ${rel} reads ${name} (single-argument) and the manifest has no row for it — ` +
+            'add the row, or declare the class that covers it (a new knob joins the family deliberately, never silently)'
         );
       }
     }

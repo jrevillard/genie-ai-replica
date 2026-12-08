@@ -89,9 +89,10 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
     ]) {
       expect(names).toContain(waived);
     }
-    // The two class-closing rows.
+    // The three class-closing rows.
     expect(manifest.variables.some((r) => r.class === 'secrets')).toBe(true);
     expect(manifest.variables.some((r) => r.class === 'client-surface')).toBe(true);
+    expect(manifest.variables.some((r) => r.class === 'addressing')).toBe(true);
     // And the manifest is not empty: at least one shared row exists.
     expect(names.length).toBeGreaterThan(20);
   });
@@ -271,6 +272,157 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
         expect(errors.some((e) => e.includes('manifest') && e.includes('RETRIEVER_ARANGO_USE_APPROX_SEARCH'))).toBe(
           true
         );
+      });
+    });
+  });
+
+  describe('the inverted sweep (#2428): every env read is judged', () => {
+    test('the manifest declares the addressing/posture class row', () => {
+      const manifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, MANIFEST_FILE), 'utf8'));
+      const row = manifest.variables.find((r) => r.class === 'addressing');
+      expect(row).toBeDefined();
+      expect(Array.isArray(row.pattern)).toBe(true);
+      // The addressing reads the agent's env surface actually spells
+      // (env_config.py) — every one must be declared by name.
+      for (const name of [
+        'ARANGO_URL',
+        'ARANGO_DB',
+        'CORPUS_ARANGO_DB',
+        'ARANGO_USERNAME',
+        'ARANGO_PASSWORD',
+        'ARANGO_GRAPH_NAME',
+        'TEI_EMBEDDING_ENDPOINT',
+        'TEI_RERANKING_ENDPOINT',
+        'OPENAI_API_KEY',
+        'VLLM_API_KEY',
+        'OPEA_SSL_SKIP_VERIFY',
+        'OKF_ENABLED'
+      ]) {
+        expect(row.pattern).toContain(name);
+      }
+    });
+
+    test('gate(b): a read outside every declared row and class is caught', () => {
+      const files = repoFiles();
+      files[ENV_CONFIG_FILE] = files[ENV_CONFIG_FILE].replace(
+        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),',
+        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),\n            probe=str(source.get("PROBE_UNDECLARED_KNOB", "x")),'
+      );
+      withTree('agent-parity-i1-', files, (root) => {
+        const { errors } = validateAgentParityManifest(root);
+        expect(errors.some((e) => e.includes('gate(b)') && e.includes('PROBE_UNDECLARED_KNOB'))).toBe(true);
+      });
+    });
+
+    test('gate(b): a single-argument read outside every declared row and class is caught', () => {
+      const files = repoFiles();
+      files[ENV_CONFIG_FILE] = files[ENV_CONFIG_FILE].replace(
+        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),',
+        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),\n            probe=str(source.get("PROBE_UNDECLARED_FACT")),'
+      );
+      withTree('agent-parity-i2-', files, (root) => {
+        const { errors } = validateAgentParityManifest(root);
+        expect(errors.some((e) => e.includes('gate(b)') && e.includes('PROBE_UNDECLARED_FACT'))).toBe(true);
+      });
+    });
+
+    test('gate(b): a class pattern that stops covering a read is caught', () => {
+      const files = repoFiles();
+      const manifest = JSON.parse(files[MANIFEST_FILE]);
+      // Replace the real addressing class with one that drops ARANGO_URL:
+      // the sweep must judge the read against the DECLARED class, never
+      // against a private copy of the family definition.
+      manifest.variables = manifest.variables.filter((r) => r.class !== 'addressing');
+      manifest.variables.push({
+        name:
+          'ARANGO_DB, CORPUS_ARANGO_DB, ARANGO_USERNAME, ARANGO_PASSWORD, ARANGO_GRAPH_NAME, ' +
+          'TEI_EMBEDDING_ENDPOINT, TEI_RERANKING_ENDPOINT, OPENAI_API_KEY, VLLM_API_KEY, ' +
+          'OPEA_SSL_SKIP_VERIFY, OKF_ENABLED (addressing/posture class)',
+        class: 'addressing',
+        pattern: [
+          'ARANGO_DB',
+          'CORPUS_ARANGO_DB',
+          'ARANGO_USERNAME',
+          'ARANGO_PASSWORD',
+          'ARANGO_GRAPH_NAME',
+          'TEI_EMBEDDING_ENDPOINT',
+          'TEI_RERANKING_ENDPOINT',
+          'OPENAI_API_KEY',
+          'VLLM_API_KEY',
+          'OPEA_SSL_SKIP_VERIFY',
+          'OKF_ENABLED'
+        ],
+        consumers: [],
+        waived: true,
+        waiver: 'fixture: the real class with ARANGO_URL dropped'
+      });
+      files[MANIFEST_FILE] = JSON.stringify(manifest, null, 2) + '\n';
+      withTree('agent-parity-i3-', files, (root) => {
+        const { errors } = validateAgentParityManifest(root);
+        expect(errors.some((e) => e.includes('gate(b)') && e.includes('ARANGO_URL') && e.includes('no row'))).toBe(
+          true
+        );
+      });
+    });
+
+    test('gate(b): a single-argument read stops being judged when its class row stops naming it', () => {
+      const files = repoFiles();
+      const manifest = JSON.parse(files[MANIFEST_FILE]);
+      const row = manifest.variables.find((r) => r.class === 'addressing');
+      // CORPUS_ARANGO_DB is read single-argument in env_config.py and no
+      // other class's pattern covers it (ARANGO_PASSWORD would fall to
+      // the secrets *_PASSWORD glob; this one would not) — with the
+      // class no longer naming it, the read is unjudged drift.
+      row.pattern = row.pattern.filter((p) => p !== 'CORPUS_ARANGO_DB');
+      files[MANIFEST_FILE] = JSON.stringify(manifest, null, 2) + '\n';
+      withTree('agent-parity-i4-', files, (root) => {
+        const { errors } = validateAgentParityManifest(root);
+        expect(errors.some((e) => e.includes('gate(b)') && e.includes('CORPUS_ARANGO_DB'))).toBe(true);
+      });
+    });
+
+    test('gate(b): a read claimed only by a class glob is judged by it', () => {
+      const files = repoFiles();
+      files[ENV_CONFIG_FILE] = files[ENV_CONFIG_FILE].replace(
+        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),',
+        'k=int(source.get("RETRIEVER_ARANGO_K", 20)),\n            sidecar=str(source.get("SIDECAR_PASSWORD", "")),'
+      );
+      const manifest = JSON.parse(files[MANIFEST_FILE]);
+      const secrets = manifest.variables.find((r) => r.class === 'secrets');
+      secrets.pattern = secrets.pattern.filter((p) => p !== '*_PASSWORD');
+      files[MANIFEST_FILE] = JSON.stringify(manifest, null, 2) + '\n';
+      withTree('agent-parity-i5-', files, (root) => {
+        // With the *_PASSWORD glob gone, the SIDECAR_PASSWORD read has no
+        // row and no class — the sweep must say so (and the clean
+        // repository run above proves the glob is what covers it today).
+        const { errors } = validateAgentParityManifest(root);
+        expect(errors.some((e) => e.includes('gate(b)') && e.includes('SIDECAR_PASSWORD'))).toBe(true);
+      });
+    });
+
+    test('gate(b): a single-argument read of a row knob is told to read the default', () => {
+      const files = repoFiles();
+      files[QUERY_INSTRUCTION_FILE] = files[QUERY_INSTRUCTION_FILE].replace(
+        'return os.getenv("TEI_EMBED_MODEL", DEFAULT_EMBED_MODEL)',
+        'return os.getenv("TEI_EMBED_MODEL")'
+      );
+      withTree('agent-parity-i6-', files, (root) => {
+        const { errors } = validateAgentParityManifest(root);
+        expect(
+          errors.some((e) => e.includes('gate(b)') && e.includes('TEI_EMBED_MODEL') && e.includes('without a default'))
+        ).toBe(true);
+      });
+    });
+
+    test('manifest: a class row without a declared pattern is refused', () => {
+      const files = repoFiles();
+      const manifest = JSON.parse(files[MANIFEST_FILE]);
+      const secrets = manifest.variables.find((r) => r.class === 'secrets');
+      delete secrets.pattern;
+      files[MANIFEST_FILE] = JSON.stringify(manifest, null, 2) + '\n';
+      withTree('agent-parity-i7-', files, (root) => {
+        const { errors } = validateAgentParityManifest(root);
+        expect(errors.some((e) => e.includes('manifest') && e.includes('class row'))).toBe(true);
       });
     });
   });

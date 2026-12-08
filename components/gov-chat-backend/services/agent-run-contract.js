@@ -342,13 +342,19 @@ function clientFacingPause(block) {
  */
 function clientFacingMetadata(metadata) {
   const pause = metadata?.agent_run?.pause;
-  if (!pause || typeof pause !== 'object') {
+  if (!pause) {
     return metadata;
   }
-  return {
-    ...metadata,
-    agent_run: { ...metadata.agent_run, pause: clientFacingPause(pause) }
-  };
+  // Fail closed on a shape this projection cannot strip: a truthy
+  // non-object pause carries no fields to delete the server-side pair
+  // from, so it is dropped whole rather than passed through verbatim.
+  const agentRun = { ...metadata.agent_run };
+  if (typeof pause !== 'object') {
+    delete agentRun.pause;
+  } else {
+    agentRun.pause = clientFacingPause(pause);
+  }
+  return { ...metadata, agent_run: agentRun };
 }
 
 // ─── the run attribution ────────────────────────────────────────────────────

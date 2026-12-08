@@ -1078,6 +1078,8 @@ class ChatHistoryService {
         return null;
       }
 
+      // The caller reads ONE document: LIMIT 1 makes that explicit and
+      // bounds the engine's work to the row this call consumes.
       const cursor = await this.db.query(aql`
         FOR edge IN queryMessages
           FILTER edge._to == ${'messages/' + messageId}
@@ -1085,6 +1087,8 @@ class ChatHistoryService {
           FOR q IN queries
             FILTER q._id == edge._from
             FILTER q.userId == ${userId}
+
+            LIMIT 1
 
             RETURN {
               query: q,
@@ -1107,7 +1111,12 @@ class ChatHistoryService {
       return result || null;
     } catch (error) {
       logger.error(`Error finding originating query for message ${messageId}:`, error);
-      return null;
+      // Only a read FAILURE reaches this catch: the genuine misses (no
+      // candidate, foreign owner) returned null above. Swallowing a failure
+      // into the same null would answer an ArangoDB outage as the shared
+      // 404 and the client's retry would never fire — the error propagates
+      // to the route's error path, which answers 5xx.
+      throw error;
     }
   }
 

@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **A database outage is no longer reported as an empty result on the message-to-query lookup (#2424).** When ArangoDB was unreachable, `GET /api/chat/messages/:messageId/query` answered 404 "no originating query found" — indistinguishable from a message that genuinely has none, so clients never retried. A read failure now answers a server error, and only a genuine miss keeps the 404.
 - **A resumed agent conversation is linked to the turn it continues, and the agent stops serving content from restricted or unpublished repositories (#2410).** When you answer a paused agent question, the new query record now carries `resumed_from` (the paused turn's id), so analytics can count one conversation turn instead of two unrelated queries. Separately, the agent's corpus search now applies the same repository rule the concept card read already enforces: a chunk from a repository that is restricted or not published is excluded from results. This exclusion is temporary and will be removed when corpus reads move behind the retriever service; restricted repositories stay excluded for every user until then (no per-user exception is evaluated at this stage).
 
 ### Changed

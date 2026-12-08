@@ -655,6 +655,34 @@ describe('ChatHistoryService', () => {
           relationship: { responseType: 'primary' }
         });
       });
+
+      it('bounds the document fetch to one row (LIMIT 1)', async () => {
+        // The caller reads exactly one document; the AQL carries the bound
+        // explicitly instead of relying on cursor.next() to stop the engine.
+        mockDb.query
+          .mockResolvedValueOnce(createMockCursor(['user-1']))
+          .mockResolvedValueOnce(
+            createMockCursor([{ query: { _key: 'q-1', userId: 'user-1' }, relationship: { responseType: 'primary' } }])
+          );
+        await chatHistoryService.findOriginatingQuery('msg-1', 'user-1');
+        const docQuery = mockDb.query.mock.calls[1][0];
+        expect(docQuery.strings.join('?')).toContain('LIMIT 1');
+      });
+
+      it('rethrows a read failure instead of answering it as a miss', async () => {
+        // An ArangoDB outage is not a 404: the route's error path answers
+        // 5xx only if the failure reaches it.
+        const outage = new Error('connect ECONNREFUSED 127.0.0.1:8529');
+        outage.code = 'ECONNREFUSED';
+        mockDb.query.mockRejectedValueOnce(outage);
+        await expect(chatHistoryService.findOriginatingQuery('msg-1', 'user-1')).rejects.toBe(outage);
+      });
+
+      it('rethrows a failure of the document fetch too', async () => {
+        const outage = new Error('socket hang up');
+        mockDb.query.mockResolvedValueOnce(createMockCursor(['user-1'])).mockRejectedValueOnce(outage);
+        await expect(chatHistoryService.findOriginatingQuery('msg-1', 'user-1')).rejects.toBe(outage);
+      });
     });
   });
 

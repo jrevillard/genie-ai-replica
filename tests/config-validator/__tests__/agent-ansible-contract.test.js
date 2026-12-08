@@ -29,7 +29,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const yaml = require('js-yaml');
+const yaml = require('yaml');
 const { stripCommentLines } = require('../validators/parse-env-template');
 const { parseAdapterSurface, ENV_CONFIG_FILE, REFUSED_KNOBS } = require('../validators/validate-agent-retrieval-knobs');
 
@@ -47,7 +47,7 @@ describe('the Ansible agent-tier contract', () => {
     // break (a key at the wrong indent) passes every grep while the play
     // itself fails the pipeline's syntax check. Parsing here is the
     // cheapest local guard for that class.
-    playbook = yaml.load(fs.readFileSync(PLAYBOOK, 'utf8'));
+    playbook = yaml.parse(fs.readFileSync(PLAYBOOK, 'utf8'));
     code = stripCommentLines(fs.readFileSync(PLAYBOOK, 'utf8'));
     surface = parseAdapterSurface(fs.readFileSync(path.join(ROOT, ENV_CONFIG_FILE), 'utf8')).surface;
   });
@@ -127,7 +127,11 @@ describe('the Ansible agent-tier contract', () => {
       }
       // The unset knob resolves to the recorded default, and the condition
       // carries it with the empty-is-unset `default(..., true)` form.
-      expect(condition).toMatch(new RegExp(`${ansibleVar} \\| default\\('${parsed.fallback}', true\\)`));
+      // The fallback is adapter-parsed text: escape it before it becomes
+      // a regex, so a future default carrying a metachar cannot throw or
+      // silently mismatch here.
+      const fallbackEscaped = parsed.fallback.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      expect(condition).toMatch(new RegExp(`${ansibleVar} \\| default\\('${fallbackEscaped}', true\\)`));
     }
     expect(refusal).toContain('RETRIEVER_ARANGO_SEARCH_MODE');
   });

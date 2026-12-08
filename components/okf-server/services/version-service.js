@@ -418,7 +418,7 @@ async function mintVersion(repo_id, opts = {}, actor) {
             ? ' Your existing acknowledgement (by ' +
               opts.piiAck.by +
               ' at ' +
-              opts.piiAck.at +
+              (opts.piiAck.at || 'unknown time') +
               ') predates the last scan or no longer covers the current rows — re-scan and re-acknowledge.'
             : '';
         throw new VersionError(

@@ -5,7 +5,9 @@
   reviewers in five rounds; code-anchored on the prd tip `f1170eea2`. The operator's rulings
   given during the study are held as constraints; the operator ratified the nine rulings the
   study left open on 2026-12-08 (*Rulings*) and ruled R6 and R11 the same day. Not enforced
-  until the implementation slices land.
+  until the implementation slices land. Revised the same day, before any slice built on it: R2
+  states why the trace leaves the store, T10 gives every per-run collection a retention, and the
+  build order names its goal line.
 - **Date**: 2026-12-08
 - **Decision owners**: GENIE.AI engineering (unchanged from ADR agentic-017)
 - **Binds**: ADR agentic-004 (the runtime port), agentic-005 (tool sources and the catalog),
@@ -96,8 +98,11 @@ rollout lets the current turn finish, and the PDB gate reads the arithmetic —
 
 **R2 — Run-event trace** (T10; ADR agentic-017 D2, D6). *Keep the store-backed collection D6
 specifies, or carry the trace as `run_id`-tagged structured logs?*
-**Logs.** The agent emits no run event to the log sink today, so this is new emission, not a
-saving. Four conditions:
+**Logs.** The trace leaves the store for one reason: it is the only run datum emitted once per
+text chunk (`agent/events.py:85`), and the store keeps only what is evidence or state — each
+bounded per run: one record per run, per model call, per pause or per tool call. The log sink
+is where volume is cheap and bounded by retention alone. The agent emits no run event to the
+log sink today, so this is new emission, not a saving. Four conditions:
 
 1. The logged event is a closed model — `run_id`, `seq`, `kind`, `call_id`, tool name — and
    never `payload`. The stream frames already carry the tool arguments
@@ -114,7 +119,7 @@ saving. Four conditions:
 **When the line that answers through it has its own answering leg.** The study's answer missed
 two facts: the A/B/C verdict has been recorded since 2026-12-02
 (`docs/baselines/s4-exit-checklist.md:47`), and `release/el-salvador` answers through `chatqna`
-alone (see *Context*). The family leaves `main` only after step 12 names what answers there,
+alone (see *Context*). The family leaves `main` only after step 13 names what answers there,
 judged through the UI in that line's languages — the run API's prompt says "Answer in English"
 (`agent/prompt.py:38`) and the BFF translates — and each "roll back per §4" trigger of
 `docs/rollouts/v08-rollout.md:76-79` has a written answer. The retirement slice lands the render
@@ -253,8 +258,9 @@ the dense and BM25 legs, the fusion, the query embedding, the TEI rerank call, t
 policy, the `RETRIEVER_*` / `RERANKING_*` knob family and the vector-index decision. It carries
 **no `comps`, no `OpeaComponent`, no OPEA protocol**. The retrieval logic is PORTED out of
 `genie-ai-overlay/retriever/genieai_retriever_arangodb.py`; it cannot move as a file because it
-imports `comps` at module level (`:21-22`). Both existing copies are then deleted. The contract
-is a versioned `POST /v1/retrieve` and `POST /v1/read`. The agent keeps a thin HTTP client
+imports `comps` at module level (`:21-22`). The agent's copy is deleted with the split; the
+legacy retriever's copy stays until the retirement (R3), because it still serves the line that
+answers through `chatqna`. The contract is a versioned `POST /v1/retrieve` and `POST /v1/read`. The agent keeps a thin HTTP client
 behind the unchanged `DocumentCapabilityPort`. Its identity adapter calls the batched endpoint
 ADR agentic-017 D12 asked for, delivered on `main` by #2412
 (`POST /api/okf/concepts/resolve-repos`).
@@ -332,8 +338,12 @@ not an OR, and it stays as it is.
 **T10 — The run store follows ADR agentic-017.** Dedicated Arango database and least-privilege
 user, provisioned by a migrate hook Job in the `templates/migrate/` tier; run record, usage
 ledger, pause state with atomic single-use, insert-only tool audit, lane leases. The agent fails
-fast on a missing store. The run-event log is **not** in the store (ruling R2): the agent emits
-no run event to the log sink today, so this is new emission with a gate, not a saving.
+fast on a missing store. The run-event log is **not** in the store (ruling R2): it is emitted
+once per text chunk, and the store holds only what is evidence or state. The agent emits no
+run event to the log sink today, so the emission is new work with a gate, not a saving. **Every
+per-run collection expires**: the audit at 90 days (R9), the run record with it, the pause state
+with its pause (T9), and the usage ledger at the same figure by default — a deployment that
+reports cost over a longer window raises it. The leases are a constant set.
 
 **T11 — Capacity is a slot count, and the slots are sized from the model pool (ruling R1).**
 The lane is the global bound (ADR agentic-017 D7). `agent.laneSlots ≈ model capacity ÷ per-run
@@ -445,15 +455,20 @@ decision kernels. They are listed once, by slice, so none is lost.
   today with one replica; the fix waits for neither R1 nor #2406.
 - **#2409 — run events and the audit.** `run_id` and `seq` as attributes in both copies of the
   collector transform; the run record's last `seq`, so a lost trace does not read as an empty
-  one; the audit's reader; the audit's integrity against whoever holds the store credential — a
-  row MAC, a per-run rank and a MAC'd call count under the audit key.
-- **Step 12 — the retirement.** Render defaults that keep the chart installable without the
-  legacy family; what answers on `release/el-salvador`, through the path the citizen reads; a
-  written answer to each "roll back per §4" trigger; the verdict's measurement — the eight
-  security lines skipped on arm A
+  one; the trace carries every event kind but the per-chunk one (`text_message_content`), which
+  says nothing once its payload is left out; the TTL that gives the audit, the run record and
+  the usage ledger their retention; the audit's reader; the audit's integrity against whoever
+  holds the store credential — a row MAC, a per-run rank and a MAC'd call count under the audit
+  key.
+- **Step 12 — the Testing Lab on the run API.** The RAGAS suite's default serve URL follows
+  (`ragas-suite-service.js:555`): the migration is accepted on the path the UI takes.
+- **The E2E gate (#2461).** A coverage audit of `tests/e2e/` against every step — 62 specs today, four of them driving the agent lane — then the missing specs, then the whole suite re-run on the result to be merged.
+- **Step 13 — the retirement, after the merge to `main`.** Render defaults that keep the chart
+  installable without the legacy family; what answers on `release/el-salvador`, through the
+  path the citizen reads; a written answer to each "roll back per §4" trigger; the legacy arm's
+  own measurement — the eight security lines skipped on it
   (`_bmad-output/implementation-artifacts/e01-rerun-2026-12-01/config-a.captured.json`) sent to
-  chatqna before the freeze, since nothing can measure them after the deletion; the
-  `ragas-suite-service.js:555` default repointed.
+  chatqna before the freeze, since nothing can measure them after the deletion.
 - **The runtime slice (R5).** `tests/test_runtimes.py:64` flipped; the row in compose, the
   chart and `scripts/acceptance/rotate_pass.sh:49`; the remedy sites — the `env` template,
   `deploy/ansible/templates/env.j2`, `site/content/en/docs/operate/agent-runtime.md:17` — and
@@ -473,28 +488,38 @@ decision kernels. They are listed once, by slice, so none is lost.
 
 ## Build order
 
-The filed issues keep their numbers (#2405–#2412); this record's step numbers are its own.
+The filed issues keep their numbers (#2405–#2412, #2453–#2461); this record's step numbers are
+its own.
 ADR agentic-017's slices 1, 1b, 3, 4 and 12 are merged (#2401, #2402, #2403, #2404,
 #2378/#2380/#2389) and are not in this table. Each step lands alone except where a dependency
 is named.
 
+**The goal line (operator, 2026-12-08):** the migration is complete when every step up to 12
+is accepted on this branch — each behind its gate, the A/B/C verdict re-rendered on the code
+that stays (R3), and the whole E2E suite re-run on the result to be merged, completed where a
+slice left no spec. The branch then merges to `main` on the operator's GO. Nothing is asked of
+a deployment line before that merge: what answers on `release/el-salvador`, and the legacy
+retirement R3 conditions on it, are step 13 and come after.
+
 | Step | Content | Slice |
 |---|---|---|
 | 0 | This ADR, validated | — |
-| 1a | Refactor, no behaviour change: the noagent configuration helpers and the lane port into the kernel; the noagent pipeline to `measurement/` | new |
-| 1b | Contract change: `egress` required and three-class, `text_fields`, catalog version 2; the loader and chart refusals. No shipped entry omits `egress`, so the new refusal bites only a future entry. | new |
-| 1c | Runtime selection made explicit (R5): one chart value, the refusal at render and at startup | new |
+| 1a | Refactor, no behaviour change: the noagent configuration helpers and the lane port into the kernel; the noagent pipeline to `measurement/` | #2453 |
+| 1b | Contract change: `egress` required and three-class, `text_fields`, catalog version 2; the loader and chart refusals. No shipped entry omits `egress`, so the new refusal bites only a future entry. | #2454 |
+| 1c | Runtime selection made explicit (R5): one chart value, the refusal at render and at startup | #2455 |
 | 2 | Run-store provisioning — merged (017 slice 5) | #2405, done |
 | 3 | BM25 view creation in dataprep — merged (017 slice 4) | #2404, done |
 | 4 | Store-backed admission lane, then the 2-replica posture with its PodDisruptionBudget, which lifts the chart refusal (017 slice 6) | #2406 |
-| 5 | okf-server availability (017 slice 11's dependency). The batched identity endpoint is on this branch: #2412 merged on `main`, and the prd branch has absorbed it | #2412, done |
+| 5 | okf-server availability (017 slice 11's dependency). The batched identity endpoint is on this branch: #2412 merged on `main`, and the prd branch has absorbed it | #2412 done; #2456 |
 | 6 | Identity at ingress and bimodal scope (017 slice 7) | #2407 |
 | 7 | Pause in the store (#2408); audit, single-writer usage and the run-event trace per R2 and R9 (#2409); `resumed_from` and the interim per-repo fence (#2410) — 017 slices 8, 9, 10 | #2408, #2409; #2410 done |
 | 8 | retrieval-service skeleton, then the corpus split (017 slice 11). Needs 5 and 6. Deletes the agent's corpus adapters, its lazy view creation and the interim fence. | #2411, **re-targeted** |
-| 9 | Least privilege for every service | new |
-| 10 | `kernel_contracts`, the pipeline registry, the non-RAG pilot pack. The kernel/pack ratchet lands here. | new |
-| 11 | ANN recall measurement, then the flip | new |
-| 12 | Testing Lab answers through the agent run API; `release/el-salvador` has its own answering leg; then the legacy retirement per R3. Needs 10. | new |
+| 9 | Least privilege for every service | #2457 |
+| 10 | `kernel_contracts`, the pipeline registry, the non-RAG pilot pack. The kernel/pack ratchet lands here. | #2458 |
+| 11 | ANN recall measurement, then the flip | #2459 |
+| 12 | The Testing Lab answers through the agent run API, and the RAGAS suite's default follows (`ragas-suite-service.js:555` names chatqna today). Needs 10. | #2460 |
+| 12b | The whole E2E suite is re-run on the result to be merged, completed where a slice left no spec. After 12. The last gate before the merge to `main`. | #2461 |
+| 13 | After the merge to `main`: `release/el-salvador` has its own answering leg; then the legacy retirement per R3. | new, not filed |
 
 ## Ratchets
 
@@ -552,6 +577,7 @@ passes.
 | `closed` as a government profile's default | Overturned from the code by the room (R4): a self-registering citizen would read no repository. |
 | Hash and size for every audited call | Replaced (R9): a bare hash is an enumeration oracle on a low-entropy argument. |
 | `azp` as the tenant claim | It names the calling application, not the tenant (R8). |
+| The bounded run-event log in the store, as ADR agentic-017 D6 files it | Amended by R2: the trace is emitted once per text chunk, so the store would need a cap rule to stay small, and a reader. The log sink is bounded by retention alone, and the admin logs page already searches it in free text (`components/gov-chat-backend/services/logs-service.js:419-423`). What is lost is named in R2: best-effort delivery, and the sink's retention. |
 | A repository born `acl.restricted` (R11) | Ruled against by the operator (2026-12-08): a repository is born open, as today. |
 | An acknowledgement knob for the inbound-PII risk | The dated activation of the switch is the acknowledgement; a knob family guards only the `helm --set` path (R7). |
 | A dedicated log instance for the trace, or a chained row MAC anchored in it | Both withdrawn in the lean pass: with the audit's integrity carried by its own rows, the trace is a diagnostic whose retention is the sink's one value (R2). |
@@ -584,6 +610,8 @@ passes.
 - One retrieval implementation, one knob surface, one credential holder.
 - agent-service shrinks by its corpus adapters and grows by its run store.
 - One more service to operate (retrieval-service) and one more migrate Job.
+- The store holds only evidence and state, each bounded per run and by retention; the trace's
+  volume stays in the log sink.
 - Three of the study's recommendations were overturned from the code (R4, R8, R9); the record
   carries the room's position, not its author's.
 - Retiring the legacy family is a migration for `release/el-salvador`, not a reorder.

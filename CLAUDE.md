@@ -86,7 +86,7 @@ Backend routes are organized by domain:
 
 ## Identity
 
-**Identity is derived from the authentication, never from a request body.** No handler, service or contract reads a caller-supplied `user_id`: the identity is derived once from the validated token (`iss#sub`). A body that carries one is refused, not compared — on the agent's run body, `extra="forbid"` does it (`components/agent-service/capabilities/contract.py`). The one body that still carries one today is that run body (`context.user_id`); #2369 removes it. Do not add another. Decision and gate: ADR agentic-018, T12 (`docs/adr/agentic-018-agentic-platform-target.md`).
+**Identity is derived from the authentication, never from a request body.** No handler, service or contract reads a caller-supplied `user_id`: the identity is derived once from the validated token (`iss#sub`). A body that carries one is refused, never compared. Decision and gate: ADR agentic-018, T12 (`docs/adr/agentic-018-agentic-platform-target.md`).
 
 <!-- headroom:learn:start -->
 ## Headroom Learned Patterns

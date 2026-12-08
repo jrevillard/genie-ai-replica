@@ -154,17 +154,6 @@ module.exports = (queryService) => {
   router.use(keycloakAuthMiddleware.authenticate);
 
   /**
-   * The ownership gate of a `queries` route, before any read or write: the
-   * addressed doc must exist AND belong to the caller. A foreign doc and a
-   * missing one share ONE answer (the typed 404) — existence is never
-   * revealed. The doc read back is the caller's own, so a route may answer
-   * from it without a second fetch.
-   *
-   * @param {string} queryId - The `queries` doc key the caller addresses.
-   * @param {string} userId - The authenticated caller (`req.user.iss_sub`).
-   * @returns {Promise<Object>} The caller's own query doc.
-   */
-  /**
    * The caller id, or null after answering 401. One shape for every write
    * route's preamble (the body stays identical to the GET route's).
    *
@@ -181,6 +170,17 @@ module.exports = (queryService) => {
     return userId;
   }
 
+  /**
+   * The ownership gate of a `queries` route, before any read or write: the
+   * addressed doc must exist AND belong to the caller. A foreign doc and a
+   * missing one share ONE answer (the typed 404) — existence is never
+   * revealed. The doc read back is the caller's own, so a route may answer
+   * from it without a second fetch.
+   *
+   * @param {string} queryId - The `queries` doc key the caller addresses.
+   * @param {string} userId - The authenticated caller (`req.user.iss_sub`).
+   * @returns {Promise<Object>} The caller's own query doc.
+   */
   async function ownedQueryOr404(queryId, userId) {
     const query = await queryService.getQuery(queryId);
     if (query?.userId !== userId) {

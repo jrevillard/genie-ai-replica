@@ -79,6 +79,11 @@ describe('#2425 — the compose surface refuses the combinations the agent lane 
     expect(result.errors).toEqual([]);
   });
 
+  test('an active-but-EMPTY row is an unset knob (compose `:-` semantics) — it resolves to the default', () => {
+    const result = check(['AGENT_ENABLED=1', 'RETRIEVER_ARANGO_SEARCH_MODE=']);
+    expect(result.errors).toEqual([]);
+  });
+
   test('commented-out rows are documentation, not config — they never trigger', () => {
     const result = check(['# AGENT_ENABLED=1', '# RETRIEVER_ARANGO_SEARCH_MODE=hybrid']);
     expect(result.errors).toEqual([]);

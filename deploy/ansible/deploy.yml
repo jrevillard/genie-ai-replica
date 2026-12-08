@@ -684,8 +684,10 @@
           - kc_mobile_client_id is defined and kc_mobile_client_id | length > 0
           - kc_mobile_redirect_scheme is defined and kc_mobile_redirect_scheme | length > 0
           # The agent's own store credential (ADR-017 D2): required only when
-          # the agent runs - its absence is a crash-looping one-shot and a 503
-          # per run, not a boot failure of the whole stack.
+          # the agent runs - its absence is a crash-looping one-shot and, until
+          # the store is provisioned, corpus reads that come back empty (the
+          # agent's own store demand stays dark unless the deployment declares
+          # AGENT_MEMORY_ENABLED=1) - not a boot failure of the whole stack.
           - agent_enabled | default('0') != '1' or (agent_arango_password | default('') | length > 0)
         fail_msg: >-
           Missing required vault variable(s).
@@ -955,11 +957,13 @@
       # one-shot from a FAILED one — both read 0/1 — so the completion is
       # checked here, on the task's own state: a failed provisioning leaves
       # the agent's store unprovisioned, and a green deployment must not
-      # hide that. The wait is bounded by the deployment's own
-      # stabilization timeout.
+      # hide that. The check reads the NEWEST task only (head -n 1):
+      # `docker service ps` keeps task history, so a previously-completed
+      # attempt must not vouch for a newer running or failed one. The wait
+      # is bounded by the deployment's own stabilization timeout.
       ansible.builtin.shell: >
         docker service ps {{ stack_name }}_agent-run-store-migrations
-        --format '{{ "{{" }}.CurrentState{{ "}}" }}'
+        --format '{{ "{{" }}.CurrentState{{ "}}" }}' | head -n 1
       register: agent_run_store_tasks
       changed_when: false
       until: agent_run_store_tasks.stdout | default('') is search('Completed')

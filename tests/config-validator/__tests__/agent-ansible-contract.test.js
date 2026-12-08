@@ -77,11 +77,15 @@ describe('the Ansible agent-tier contract', () => {
     // The name-based exemption above cannot tell a completed one-shot
     // from a failed one (both read 0/1). The completion is checked on the
     // task's own state, so a failed provisioning stops the deploy instead
-    // of leaving an unprovisioned store behind a green deployment.
+    // of leaving an unprovisioned store behind a green deployment. The
+    // check anchors to the NEWEST task (head -n 1): `docker service ps`
+    // keeps task history, so a previously-completed attempt must not
+    // vouch for a newer running or failed one.
     const tasks = code.split(/^ {4}- name:/m).slice(1);
     const completion = tasks.find((task) => task.includes('agent-run-store-migrations') && task.includes('service ps'));
     expect(completion).toBeDefined();
     expect(completion).toMatch(/Completed/);
+    expect(completion).toMatch(/head -n 1/);
   });
 
   it('refuses the retrieval knobs the agent lane cannot serve, naming each knob', () => {

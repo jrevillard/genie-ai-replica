@@ -90,14 +90,18 @@ function validateAgentRetrievalKnobs({ envTemplateFile, composeFile }) {
     envRows.set(name, value);
   }
 
-  const agentEnabled = (envRows.get('AGENT_ENABLED') ?? '0').trim() === '1';
+  // compose `${VAR:-default}` semantics: an EMPTY value is an unset one —
+  // `:-` treats empty the same as absent, so an active-but-empty env row
+  // resolves to the default exactly as the deployment resolves it.
+  const resolveValue = (v) => (v !== undefined && v.trim() !== '' ? v.trim() : undefined);
+  const agentEnabled = (resolveValue(envRows.get('AGENT_ENABLED')) ?? '0') === '1';
   if (!agentEnabled) {
     return { errors };
   }
 
   for (const knob of REFUSED_KNOBS) {
     const composeDefault = agentRowDefault(agentBlock, knob.name);
-    const value = (envRows.get(knob.name) ?? composeDefault ?? knob.fallback).trim();
+    const value = resolveValue(envRows.get(knob.name)) ?? resolveValue(composeDefault) ?? knob.fallback;
     const accepted = knob.caseInsensitive ? knob.accepted.map((a) => a.toUpperCase()) : knob.accepted;
     const candidate = knob.caseInsensitive ? value.toUpperCase() : value;
     if (!accepted.includes(candidate)) {

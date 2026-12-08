@@ -612,6 +612,77 @@ describe('PII actions', () => {
   });
 });
 
+// ─── #2432 — the in-flight scan-run flag (arm / settle / horizon / completion) ─
+//
+// The banner cannot read a RUNNING rescan as a verdict while the run is alive,
+// so the STORE holds the in-flight truth: armed by startRepoPiiScan (the one
+// place every starter passes through), settled at a terminal observation, and
+// expired by the same 15-minute horizon the pollers use.
+describe('#2432 piiScanRuns — the store holds the in-flight truth', () => {
+  it('startRepoPiiScan arms the run; a failed start does not', async () => {
+    repoOkfService.startRepoPiiScan.mockResolvedValueOnce({ scan_key: 's1', status: 'running' });
+    const store = buildStore();
+    expect(await store.dispatch('okf/startRepoPiiScan', { repoId: 'r1' })).toMatchObject({ ok: true });
+    expect(store.getters['okf/piiScanRunning']('r1')).toBe(true);
+    expect(store.state.okf.piiScanRuns.r1).toMatchObject({ scan_key: 's1' });
+    expect(typeof store.state.okf.piiScanRuns.r1.armed_at).toBe('number');
+
+    repoOkfService.startRepoPiiScan.mockRejectedValueOnce(new Error('down'));
+    await store.dispatch('okf/startRepoPiiScan', { repoId: 'r2' });
+    expect(store.getters['okf/piiScanRunning']('r2')).toBe(false);
+  });
+
+  it('repoPiiScanSettled clears the flag', () => {
+    const store = buildStore();
+    store.commit('okf/repoPiiScanArmed', { repoId: 'r1', scanKey: 's1' });
+    expect(store.getters['okf/piiScanRunning']('r1')).toBe(true);
+    store.commit('okf/repoPiiScanSettled', { repoId: 'r1', scanKey: 's1' });
+    expect(store.getters['okf/piiScanRunning']('r1')).toBe(false);
+    expect(store.state.okf.piiScanRuns.r1).toBeUndefined();
+  });
+
+  it('the horizon expires a stale armed run (PII_RESCAN_MAX_MS, same ceiling the pollers use)', () => {
+    const store = buildStore();
+    const old = Date.now() - 16 * 60 * 1000;
+    store.commit('okf/repoPiiScanArmed', { repoId: 'r1', scanKey: 's1', armedAt: old });
+    expect(store.getters['okf/piiScanRunning']('r1')).toBe(false);
+  });
+
+  it('a scan completion observed on the repo row settles the flag; a re-upsert of an already-complete repo does not', () => {
+    const store = buildStore();
+    store.commit('okf/upsertRepo', { repo_id: 'r1', pii_scan_status: 'pending' });
+    store.commit('okf/repoPiiScanArmed', { repoId: 'r1', scanKey: 's1' });
+    store.commit('okf/upsertRepo', { repo_id: 'r1', pii_scan_status: 'complete' });
+    // FIRST completion settles — the rows' pii_state values changed server-side.
+    expect(store.getters['okf/piiScanRunning']('r1')).toBe(false);
+
+    // A rescan of an already-complete repo never transitions, so the flag
+    // stays armed until the follow settles it or the horizon expires it.
+    store.commit('okf/repoPiiScanArmed', { repoId: 'r1', scanKey: 's2' });
+    store.commit('okf/upsertRepo', { repo_id: 'r1', pii_scan_status: 'complete' });
+    expect(store.getters['okf/piiScanRunning']('r1')).toBe(true);
+  });
+
+  // Review round — settle is KEY-COMPARED at the chokepoint: a follow that
+  // observed terminal for scan sk-A must not release the flag of sk-B
+  // (which is still rewriting every row).
+  it('settle is KEY-COMPARED: a settle for a different run does not clear the flag', () => {
+    const store = buildStore();
+    store.commit('okf/repoPiiScanArmed', { repoId: 'r1', scanKey: 'sk-A' });
+    store.commit('okf/repoPiiScanSettled', { repoId: 'r1', scanKey: 'sk-B' });
+    expect(store.getters['okf/piiScanRunning']('r1')).toBe(true);
+    store.commit('okf/repoPiiScanSettled', { repoId: 'r1', scanKey: 'sk-A' });
+    expect(store.getters['okf/piiScanRunning']('r1')).toBe(false);
+  });
+
+  it('an un-followable arm (no scan_key) is settled by nothing but the horizon', () => {
+    const store = buildStore();
+    store.commit('okf/repoPiiScanArmed', { repoId: 'r1' });
+    store.commit('okf/repoPiiScanSettled', { repoId: 'r1', scanKey: 'sk-B' });
+    expect(store.getters['okf/piiScanRunning']('r1')).toBe(true);
+  });
+});
+
 // ─── head-suite actions ────────────────────────────────────────────────────
 describe('head-suite actions', () => {
   const WRAPPERS = [

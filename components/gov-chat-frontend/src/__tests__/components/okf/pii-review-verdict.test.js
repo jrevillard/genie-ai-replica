@@ -103,6 +103,37 @@ describe('computePiiReview — the three states must not look alike', () => {
   });
 });
 
+// ─── #2432 — a scan IN FLIGHT is checking, never a verdict from mid-scan rows ─
+//
+// The filed symptom: during a repo-wide rescan the banner read 'Not scanned'.
+// Mid-run the rows are the scan's INPUT being rewritten (pending/null states),
+// and on a rescan of a previously-clean repository the cached rows read all-
+// clean — a false all-clear. While a scan is running the verdict must be the
+// explicit unknown: PII_CHECKING, whatever the rows say.
+describe('computePiiReview — a scan IN FLIGHT is checking (#2432)', () => {
+  it('a running scan NEVER reads as clean, even over all-clean rows', () => {
+    const r = computePiiReview({ repo: SCANNED, concepts: clean(5), scanning: true });
+    expect(r.verdict).toBe(PII_CHECKING);
+    expect(r.scanning).toBe(true);
+  });
+
+  it('a running scan NEVER reads as unscanned over mid-scan rows (the filed symptom)', () => {
+    const rows = [...clean(2), { pii_state: 'pending' }, { pii_state: null }];
+    const r = computePiiReview({ repo: SCANNED, concepts: rows, scanning: true });
+    expect(r.verdict).toBe(PII_CHECKING);
+    expect(r.verdict).not.toBe(PII_UNSCANNED);
+  });
+
+  it('a running scan overrides even a failed read — the scan will re-ask the question', () => {
+    const r = computePiiReview({ repo: SCANNED, concepts: [], readFailed: true, scanning: true });
+    expect(r.verdict).toBe(PII_CHECKING);
+  });
+
+  it('without scanning the verdict is computed from the rows exactly as before', () => {
+    expect(computePiiReview({ repo: SCANNED, concepts: clean(5) }).verdict).toBe(PII_CLEAN);
+    expect(computePiiReview({ repo: SCANNED, concepts: clean(5) }).scanning).toBe(false);
+  });
+});
 describe('isAckCurrent — a stale ack must not render as a completed review', () => {
   it('accepts an ack whose recorded count matches the live hits', () => {
     const ack = { by: 'steward@itu', at: '2026-10-13T10:00:00.000Z', flagged_concepts: 3 };

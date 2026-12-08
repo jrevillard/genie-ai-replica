@@ -84,7 +84,7 @@ export default {
     };
   },
   computed: {
-    ...mapGetters('okf', ['conceptsByRepo', 'repoById']),
+    ...mapGetters('okf', ['conceptsByRepo', 'repoById', 'piiScanRunning']),
     concepts() {
       return this.repoId ? this.conceptsByRepo(this.repoId) : [];
     },
@@ -114,7 +114,12 @@ export default {
         // still in flight would see zero rows and call a scanned repository
         // clean. That is the bug, not the fix.
         loaded: this.autoLoad ? !this.loading : true,
-        readFailed: this.readFailed
+        readFailed: this.readFailed,
+        // #2432 — a scan IN FLIGHT rewrites the rows this verdict would read;
+        // while one is armed the verdict is the explicit unknown, never a
+        // verdict computed from mid-scan rows ('Not scanned' — or a false
+        // all-clear on a rescan of a previously-clean repository).
+        scanning: this.repoId ? this.piiScanRunning(this.repoId) : false
       });
     },
     headline() {

@@ -690,7 +690,9 @@ describe('GET /api/chat/messages/:messageId/query', () => {
     const response = await authGet('/api/chat/messages/msg-1/query');
 
     expect(response.status).toBe(500);
-    expect(response.body.message).not.toBe('No originating query found for this message');
+    // The global error handler's generic body: the outage is NOT rendered as
+    // the shared 404 message, and the shape is the 500 one, positively.
+    expect(response.body.message).toBe('An unexpected error occurred');
   });
 });
 

@@ -665,8 +665,21 @@ describe('ChatHistoryService', () => {
             createMockCursor([{ query: { _key: 'q-1', userId: 'user-1' }, relationship: { responseType: 'primary' } }])
           );
         await chatHistoryService.findOriginatingQuery('msg-1', 'user-1');
+        // The arangojs mock above models the driver's aql tag as
+        // {_aql, strings, values}; pin the query TEXT the service authored
+        // (the mock is the harness's, not the driver's).
         const docQuery = mockDb.query.mock.calls[1][0];
         expect(docQuery.strings.join('?')).toContain('LIMIT 1');
+      });
+
+      it('answers null when the owner gate passes but the document fetch returns nothing', async () => {
+        // The gate saw an owner row, yet the re-filtered fetch matched no
+        // document: the genuine miss stays a null (the route answers 404) —
+        // distinct from the read FAILURE the rethrow cases pin as a reject.
+        mockDb.query.mockResolvedValueOnce(createMockCursor(['user-1'])).mockResolvedValueOnce(createMockCursor([]));
+        const result = await chatHistoryService.findOriginatingQuery('msg-1', 'user-1');
+        expect(result).toBeNull();
+        expect(mockDb.query).toHaveBeenCalledTimes(2);
       });
 
       it('rethrows a read failure instead of answering it as a miss', async () => {

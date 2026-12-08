@@ -47,6 +47,7 @@ stops at the stages above).
 
 import asyncio
 import logging
+from functools import cache
 
 from ..retrieval import RetrievedChunk
 from .env_config import ArangoConfig, HybridConfig
@@ -59,6 +60,18 @@ ARANGO_FILE_ID_FIELD = "file_id"
 OKF_CONCEPTS_META_COLLECTION = "okf_concepts_meta"
 # ArangoDB's "collection or view not found" (ERROR_ARANGO_DATA_SOURCE_NOT_FOUND).
 ARANGO_ERROR_DATA_SOURCE_NOT_FOUND = 1203
+
+
+@cache
+def _report_fence_skipped(graph_name: str) -> None:
+    """Warn ONCE per graph per process that the interim fence did not apply.
+
+    The fence runs per leg per request, so an undeduped warning would be log
+    noise rather than signal (the retriever's discipline for its degraded
+    channels). ``cache`` is the dedup: the key is the graph, the cached
+    answer is "already reported". Bounded by the deployment's graph count.
+    """
+    logger.warning(f"OKF graph '{graph_name}' queried with OKF_ENABLED off: the interim content fence is NOT applied")
 
 
 def _is_missing_okf_collection(error) -> bool:
@@ -124,6 +137,70 @@ def build_aql_filter_clause(labels_to_filter, filter_strategy) -> str:
     if filter_strategy == "OR":
         return f"FILTER (doc.chunk_labels != null) AND ({labels_array} ANY IN doc.chunk_labels)"
     raise ValueError(f"Invalid filter_strategy: {filter_strategy}. Expected one of AND, OR.")
+
+
+def build_aql_repo_fence_clause() -> str:
+    """The INTERIM per-repository content fence (ADR-017 D10) as an AQL clause.
+
+    Until slice 11 moves the corpus reads behind the retriever, the chunk
+    query itself honours the rule the metadata card path enforces inside
+    okf-server: a chunk of a RESTRICTED or UNPUBLISHED repository is
+    excluded. The chunk's repository is resolved through its meta identity
+    row — ``(graph_name, concept_id = chunk file_id)``, the same join the
+    CAP-1 enrichment performs, then the row's ``repo_id`` to the registry doc
+    (the registry's own ``graph_name`` stays ``OKF_{repo_id}``; the meta row
+    names the versioned serving graph) — and the repository doc must pass the
+    same gates the card path stacks (``resolveConceptRepo``):
+
+    * the serving gate: ``lifecycle_state == 'publish'`` AND
+      ``ingested_at != null`` (``isServingRepo``);
+    * the 6-1c restriction fence: ``acl.restricted`` is not true. This
+      interim has no per-caller scope, so a restricted repo is excluded for
+      every caller rather than admitted for a privileged one it cannot
+      identify (the card path's steward/superadmin grants have no equivalent
+      here);
+    * the live-doc rule: ``deleted_at == null``.
+
+    Fail-closed by construction, in two clauses:
+
+    * a chunk with NO meta identity row is excluded (the first clause
+      requires one), and a chunk the control plane cannot attribute is
+      treated as not readable;
+    * EVERY meta row naming the chunk must pass, not just one: the
+      ``(graph_name, concept_id)`` pair is not repository-unique, so a
+      first match could be a permitted twin's row while another names a
+      restricted repository (the second clause counts rows with no
+      permitted repository doc and requires zero).
+
+    It is a query-side predicate placed BEFORE the ``LIMIT`` so a fenced
+    row never consumes a top-k slot, and it binds ``@fence_graph`` (the
+    leg's graph name). DELETED BY SLICE 11, not kept: nothing may build on
+    it.
+    """
+    permitted_repo = """FOR fence IN okf_repositories
+                                FILTER fence._key == m.repo_id
+                                FILTER fence.lifecycle_state == 'publish'
+                                FILTER fence.ingested_at != null
+                                FILTER fence.deleted_at == null
+                                FILTER fence.acl.restricted != true
+                                LIMIT 1
+                                RETURN 1"""
+    return f"""FILTER LENGTH(
+                    FOR m IN {OKF_CONCEPTS_META_COLLECTION}
+                        FILTER m.graph_name == @fence_graph
+                        FILTER m.concept_id == doc.file_id
+                        LIMIT 1
+                        RETURN 1
+                ) > 0 AND LENGTH(
+                    FOR m IN {OKF_CONCEPTS_META_COLLECTION}
+                        FILTER m.graph_name == @fence_graph
+                        FILTER m.concept_id == doc.file_id
+                        FILTER LENGTH(
+                            {permitted_repo}
+                        ) == 0
+                        LIMIT 1
+                        RETURN 1
+                ) == 0"""
 
 
 def chunk_passes_label_filter(chunk_labels, labels_to_filter, filter_strategy) -> bool:
@@ -228,6 +305,31 @@ class ArangoRetrievalAdapter:
     def collection_name(self) -> str:
         return f"{self.graph_name}_SOURCE"
 
+    def _repo_fence(self, graph_name: str) -> tuple[str, dict]:
+        """The INTERIM per-repo content fence for this leg (ADR-017 D10):
+        the clause and its bind, or no clause.
+
+        ``graph_name`` is the graph the query actually reads (the dense leg's
+        collection and the BM25 leg's view both derive from it) - the fence
+        binds the same one, so it can never fence against another graph's
+        meta rows.
+
+        Applies only to an OKF graph (``OKF_`` prefix) on a deployment that
+        runs the OKF pillar (``OKF_ENABLED=1``, the same flag the CAP-1 join
+        reads): the legacy ``GRAPH`` corpus is not a repository, so no
+        repository doc names it and a fence there would empty it. On an OKF
+        leg with the pillar flag off the fence is a content control that
+        cannot apply - the flag stays the gate, but the skip is made loud
+        (once per graph per process, ``_report_fence_skipped``) instead of
+        silently serving restricted content. Deleted by slice 11, not kept.
+        """
+        if not graph_name.startswith("OKF_"):
+            return "", {}
+        if not self._config.okf_identity_enabled:
+            _report_fence_skipped(graph_name)
+            return "", {}
+        return build_aql_repo_fence_clause(), {"fence_graph": graph_name}
+
     # ------------------------------------------------------------------
     # Dense leg
     # ------------------------------------------------------------------
@@ -245,9 +347,11 @@ class ArangoRetrievalAdapter:
         reproduces.
         """
         filter_clause = build_aql_filter_clause(labels_to_filter, filter_strategy)
+        fence_clause, fence_binds = self._repo_fence(self.graph_name)
         aql = f"""
             FOR doc IN @@collection
                 {filter_clause}
+                {fence_clause}
                 LET score = COSINE_SIMILARITY(doc.{ARANGO_EMBEDDING_FIELD}, @embedding)
                 SORT score DESC
                 LIMIT @k
@@ -262,6 +366,7 @@ class ArangoRetrievalAdapter:
             "@collection": self.collection_name,
             "embedding": embedding,
             "k": self._config.k,
+            **fence_binds,
         }
         try:
             rows = await asyncio.to_thread(_materialized_rows, self._db, aql, bind_vars)
@@ -359,10 +464,12 @@ class ArangoRetrievalAdapter:
         view_name = f"{graph_name}_BM25_VIEW"
         n = max(self._config.k, self._hybrid.bm25_candidates)
         filter_clause = build_aql_filter_clause(labels_to_filter, filter_strategy)
+        fence_clause, fence_binds = self._repo_fence(graph_name)
         aql = f"""
             FOR doc IN `{view_name}`
                 SEARCH ANALYZER(doc.{ARANGO_TEXT_FIELD} IN TOKENS(@query, @analyzer), @analyzer)
                 {filter_clause}
+                {fence_clause}
                 LET _bm25_score = BM25(doc)
                 SORT _bm25_score DESC
                 LIMIT @n
@@ -373,7 +480,7 @@ class ArangoRetrievalAdapter:
                     "score": _bm25_score
                 }}
         """
-        bind_vars = {"query": query, "analyzer": self._hybrid.bm25_analyzer, "n": n}
+        bind_vars = {"query": query, "analyzer": self._hybrid.bm25_analyzer, "n": n, **fence_binds}
         results = []
         try:
             rows = await asyncio.to_thread(_materialized_rows, self._db, aql, bind_vars)

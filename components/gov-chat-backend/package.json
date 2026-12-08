@@ -62,7 +62,7 @@
       "routes/**/*.js",
       "services/**/*.js",
       "middleware/**/*.js",
-      "controllers/**/*.js",
+      "src/host/http/controllers/**/*.js",
       "config/**/*.js",
       "../../shared/lib/logger.js",
       "!**/node_modules/**",

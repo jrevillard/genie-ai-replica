@@ -3315,6 +3315,13 @@ services:
       # Reranker strategy — "adaptive" makes the retriever fetch chunk embeddings
       # for the adaptive reranker (keep aligned with chatqna's RERANKING_STRATEGY).
       RERANKING_STRATEGY: ${RERANKING_STRATEGY:-slice}
+      # Query-instruction contract: the retriever prefixes each query
+      # embedding with the instruction its model's card specifies. Both
+      # rows derive from the embedding tier's own model id — the same
+      # derivation the agent block carries — so one EMBEDDING_MODEL_ID
+      # moves every consumer of the query-instruction contract.
+      TEI_EMBED_MODEL: ${EMBEDDING_MODEL_ID:-BAAI/bge-large-en-v1.5}
+      EMBEDDING_QUERY_INSTRUCTIONS: ${EMBEDDING_QUERY_INSTRUCTIONS:-}
       RETRIEVER_SUMMARIZER_ENABLED: ${RETRIEVER_SUMMARIZER_ENABLED:-false}
       # OKF routing head — graph affinity + the forbidden/noise gate
       # (read only by the retriever's graph routing; knob semantics + calibration

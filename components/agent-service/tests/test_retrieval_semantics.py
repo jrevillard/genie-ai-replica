@@ -45,15 +45,24 @@ def recorded_knobs():
     return fixtures()["measured"]["deployed_env"]["retriever"]
 
 
-def make_adapter(rows_per_query=None, views=("GRAPH_BM25_VIEW",), config_env=None, graph_name=None):
+def make_adapter(rows_per_query=None, views=None, config_env=None, graph_name=None):
     """An adapter over a fake python-arango database handle.
 
     ``rows_per_query`` maps a marker (a distinctive substring of the AQL) to
     the rows that query returns. Every executed query is captured.
     ``graph_name`` selects the leg's graph (default: the env's legacy graph).
+    ``views`` names the ArangoSearch views the fake database carries; left
+    unset it is DERIVED from the graph (``<graph>_BM25_VIEW``), so the leg's
+    graph and its view stay one fact — a test that names only ``graph_name``
+    still sees its own view, never the legacy one.
     """
     executed: list[tuple[str, dict]] = []
     row_map = rows_per_query or {}
+    env = config_env if config_env is not None else {}
+    arango_config = ArangoConfig.load({**recorded_knobs_env(), **env})
+    hybrid = HybridConfig.load({**recorded_knobs_env(), **env})
+    leg = graph_name or arango_config.graph_name
+    view_names = views if views is not None else (f"{leg}_BM25_VIEW",)
 
     class FakeCursor:
         def __init__(self, rows, query=""):
@@ -79,7 +88,7 @@ def make_adapter(rows_per_query=None, views=("GRAPH_BM25_VIEW",), config_env=Non
         aql = FakeAql()
 
         def views(self):
-            return [{"name": v} for v in views]
+            return [{"name": v} for v in view_names]
 
         def create_arangosearch_view(self, name, properties):
             created.append((name, properties))
@@ -87,9 +96,6 @@ def make_adapter(rows_per_query=None, views=("GRAPH_BM25_VIEW",), config_env=Non
     created: list = []
     iterated_on: list = []
     db = FakeDb()
-    env = config_env if config_env is not None else {}
-    arango_config = ArangoConfig.load({**recorded_knobs_env(), **env})
-    hybrid = HybridConfig.load({**recorded_knobs_env(), **env})
     adapter = ArangoRetrievalAdapter(db, arango_config, hybrid, graph_name=graph_name)
     adapter.executed = executed
     adapter.created = created
@@ -649,7 +655,6 @@ def _assert_owner_fence(aql):
     # has any meta row, and without the graph filter it admits a chunk
     # attributed in ANOTHER graph.
     existence, every_row = clause.split(") > 0 AND LENGTH(")
-    assert ") > 0 AND LENGTH(" in clause
     for name, part in (("existence", existence), ("every-row", every_row)):
         assert "m.graph_name == @fence_graph" in part, f"{name} clause lost the graph binding"
         assert "m.concept_id == doc.file_id" in part, f"{name} clause lost the concept binding"

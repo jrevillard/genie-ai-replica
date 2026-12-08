@@ -323,9 +323,12 @@ const testSuite = [
     expectedSql: `SELECT msg AS message, (SELECT conv FROM conversations LET conv = @this WHERE conv._key == msg.conversationId)[0] AS conversation FROM queryMessages as edge JOIN messages as msg ON msg._id = edge._to WHERE edge._from == 'queries/123'`
   },
   {
-    description: '[CHS-23] findOriginatingQuery - REFINED',
-    // The owner lookup, in the shape the service issues it (chat-history-service.js
-    // findOriginatingQuery): the post-join FILTER on the owner.
+    description: '[CHS-23] findOriginatingQuery owner gate - REFINED',
+    // The OWNER GATE of chat-history-service.js findOriginatingQuery (the
+    // first query: edge candidates joined to their query, filtered by owner;
+    // the second query adds LIMIT 1 over a richer projection). This pin is a
+    // LOOKALIKE of that gate, not a byte copy: it exists to pin the
+    // translator's handling of TWO post-join FILTERs.
     // expectedSql is a KNOWN-GAP snapshot: the translator only handles ONE
     // post-join FILTER, so the second one is emitted verbatim ("AND  FILTER ..."),
     // which is invalid SQL. It pins the current output, not correct output; when

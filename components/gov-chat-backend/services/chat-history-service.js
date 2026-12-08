@@ -1079,8 +1079,10 @@ class ChatHistoryService {
         return null;
       }
 
-      // The caller reads ONE document: LIMIT 1 makes that explicit and
-      // bounds the engine's work to the row this call consumes.
+      // The caller reads ONE document (cursor.next()): LIMIT 1 makes that
+      // explicit and bounds THIS fetch to the row it consumes. The owner
+      // gate above is deliberately unbounded: it must see every candidate
+      // edge before deciding, so its width follows the message's edge count.
       const cursor = await this.db.query(aql`
         FOR edge IN queryMessages
           FILTER edge._to == ${'messages/' + messageId}

@@ -1848,8 +1848,16 @@ class QueryService {
         // producer-full/consumer-projected split the metadata field above
         // follows. The signed `continuation` and the `decided` single-use
         // fact never reach a client byte (AD-12).
+        const displayPause = clientFacingPause(jsonPausedPayload);
         result.paused = true;
-        result.pause = clientFacingPause(jsonPausedPayload);
+        if (displayPause === undefined) {
+          // The payload was truthy but unprojectable (a producer
+          // regression): the block is withheld and the regression must be
+          // visible, not a silent "paused with nothing to act on".
+          logger.error('QueryService.pause_payload_unprojectable', { queryId });
+        } else {
+          result.pause = displayPause;
+        }
       }
       return result;
     } catch (error) {

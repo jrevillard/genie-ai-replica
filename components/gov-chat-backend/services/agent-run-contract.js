@@ -315,22 +315,24 @@ function assembleAgentMetadata({
  * full block — the decision endpoint resumes from the STORED continuation,
  * so the strip must never reach persistence.
  *
- * Fails closed on a shape it cannot strip: a truthy non-object block
- * carries no fields to delete the server-side pair from, so it projects to
- * `undefined` (dropped by the key-aware caller) rather than passing through
- * verbatim.
+ * Fails closed on a shape it cannot strip: a truthy non-object block (or an
+ * array) carries no fields to delete the server-side pair from, so it
+ * projects to `undefined` rather than passing through verbatim. Callers
+ * decide what an `undefined` projection means for their carrier: the
+ * metadata path drops the key, the JSON pause render omits it.
  *
  * @param {Object|null|undefined} block - The persisted pause block
  *   (`agentPauseBlock`'s shape).
  * @returns {Object|null|undefined} The display-safe block: null/undefined
- *   pass through, a truthy non-object yields undefined, an object is copied
- *   without the pair.
+ *   pass through, a truthy non-object or an array yields undefined, a plain
+ *   object is copied without the pair.
  */
 function clientFacingPause(block) {
   if (!block) {
     return block;
   }
-  if (typeof block !== 'object') {
+  // Arrays are objects to typeof but carry no strippable fields either.
+  if (typeof block !== 'object' || Array.isArray(block)) {
     return undefined;
   }
   const display = { ...block };

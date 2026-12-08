@@ -37,6 +37,11 @@ describe('clientFacingMetadata', () => {
     const projected = clientFacingMetadata(metadata);
     expect(projected.agent_run).toEqual({ run_id: 'run-1' });
     expect('pause' in projected.agent_run).toBe(false);
+    // Same for an array (typeof 'object', no strippable fields).
+    const arrayMetadata = { agent_run: { run_id: 'run-1', pause: [{ continuation: 'v1.signed' }] } };
+    const arrayProjected = clientFacingMetadata(arrayMetadata);
+    expect(arrayProjected.agent_run).toEqual({ run_id: 'run-1' });
+    expect('pause' in arrayProjected.agent_run).toBe(false);
   });
 
   it('rides a pause-less metadata back as the SAME reference', () => {
@@ -55,8 +60,11 @@ describe('clientFacingPause', () => {
     });
   });
 
-  it('fails closed: a truthy non-object projects to undefined, never passes through', () => {
+  it('fails closed: a truthy non-object or an array projects to undefined, never passes through', () => {
     expect(clientFacingPause('v1.signed-continuation')).toBeUndefined();
     expect(clientFacingPause(42)).toBeUndefined();
+    // An array is typeof 'object' but carries no strippable field named
+    // continuation/decided at its top level — copied verbatim it would leak.
+    expect(clientFacingPause([{ continuation: 'v1.signed' }])).toBeUndefined();
   });
 });

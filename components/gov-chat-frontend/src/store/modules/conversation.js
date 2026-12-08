@@ -70,7 +70,13 @@ const initialState = () => ({
   // the card's buttons disable over it and the composer's send guard reads
   // it — one decision at a time, a concurrent send would interleave two
   // answers into one turn.
-  agentPauseDeciding: false
+  agentPauseDeciding: false,
+  // The pause a resumed turn set aside when its decision was accepted
+  // (`{message, pause}`), so an in-stream refusal can restore the card
+  // (#2419). Root-level transient like agentActivity: persistence
+  // serializes only openId + conversations, so it can never reach a
+  // stored transcript. Null when no resume is in flight.
+  resumePause: null
 });
 
 const state = initialState;
@@ -284,6 +290,10 @@ const mutations = {
   // position): a message newer than the card (a send that raced the
   // decision) keeps its placeholder — the resumed run replaces the PAUSED
   // turn, never the newest bubble.
+  //
+  // The pause is not DROPPED, it is set aside at the module root
+  // (`resumePause`): the resumed run may still refuse in-stream (the
+  // expiry race, #2419), and `reopenAgentPause` is what puts it back.
   beginAgentResume(st) {
     const entry = st.conversations[st.openId];
     let target = null;
@@ -295,6 +305,9 @@ const mutations = {
       }
     }
     if (target) {
+      // The partial answer is set aside WITH the pause: a refusal must
+      // give back what the user had already read, not just the card.
+      st.resumePause = { message: target, pause: target.agentPause, content: target.content };
       delete target.agentPause;
       target.isStreaming = true;
       target.isError = false;
@@ -303,6 +316,28 @@ const mutations = {
     }
     entry.isStreaming = true;
     entry.streamingQueryId = null;
+  },
+  // The resumed run refused in-stream (the BFF terminal's
+  // AGENT_RESUME_REFUSED): the server already reverted the decision, so the
+  // pause is decidable again — but the card was dismissed at acceptance.
+  // Restore it with the refusal reason on it, plus the partial answer the
+  // acceptance wiped. A refusal with no resume set aside (a late frame
+  // after a Stop) restores nothing: the interrupted-turn handling owns it.
+  reopenAgentPause(st, message) {
+    const pending = st.resumePause;
+    if (!pending) return;
+    st.resumePause = null;
+    const target = pending.message;
+    target.agentPause = { ...pending.pause, refusal: message || null };
+    target.content = pending.content || '';
+    target.isStreaming = false;
+    st.conversations[st.openId].isStreaming = false;
+    st.agentActivity = freshAgentActivity();
+  },
+  // The resumed run ended (completed or failed on its ordinary path): the
+  // set-aside pause is spent and must not resurface on a later refusal.
+  dropResumePause(st) {
+    st.resumePause = null;
   },
   // A decision refusal the endpoint wrote a reason for (409/410/404 on the
   // decision path): the reason renders ON the card — the card stays (the
@@ -324,8 +359,11 @@ const mutations = {
   // A pending pause the user walked away from: a fresh send or an abort
   // abandons the card (the endpoint stays valid server-side — the BFF's
   // single-use and lifetime checks own the pause's truth, a client flag
-  // never did).
+  // never did). A resume set aside at acceptance is abandoned with it: its
+  // stream is being superseded, so a later refusal must not resurrect a
+  // card over a newer turn.
   abandonAgentPause(st) {
+    st.resumePause = null;
     const entry = st.conversations[st.openId];
     const last = entry.messages.at(-1);
     if (last && last.sender === 'bot') delete last.agentPause;
@@ -550,6 +588,8 @@ function streamHandlers({ commit, state, dispatch }) {
       }
     },
     onDone: (data) => {
+      // A completed resumed run consumes its set-aside pause for good.
+      commit('dropResumePause');
       commit('finishStream', data.queryId);
       if (data.queryId) commit('setLastBotProperty', ['queryId', data.queryId]);
       // The answer is complete either way; only its language is affected,
@@ -566,6 +606,21 @@ function streamHandlers({ commit, state, dispatch }) {
       }
     },
     onError: (error) => {
+      // The in-stream resume refusal (#2419): the decision the user tapped
+      // was consumed, the resumed run refused it, and the server reverted
+      // it. The card the acceptance dismissed comes back, carrying the
+      // reason, so the pause is re-decidable from the UI. This is a
+      // server-sent refusal whatever the local state: even a late frame
+      // (the set-aside pause already abandoned by a Stop) must not mark
+      // the deployment offline.
+      if (error?.code === 'AGENT_RESUME_REFUSED') {
+        commit('reopenAgentPause', error.message);
+        commit('status/setOnline', null, { root: true });
+        return;
+      }
+      // Any other ending spends the set-aside pause: only the refusal's own
+      // terminal may re-open it.
+      commit('dropResumePause');
       // A 4xx is a request the backend refused: the deployment is up and
       // answered, so it stays online and the reason it gave is what the
       // user is shown. Anything else — a 5xx, a dropped connection —

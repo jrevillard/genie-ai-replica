@@ -44,7 +44,7 @@ def recorded_knobs():
     return fixtures()["measured"]["deployed_env"]["retriever"]
 
 
-def make_adapter(rows_per_query=None, views=(), config_env=None):
+def make_adapter(rows_per_query=None, views=("GRAPH_BM25_VIEW",), config_env=None):
     """An adapter over a fake python-arango database handle.
 
     ``rows_per_query`` maps a marker (a distinctive substring of the AQL) to
@@ -225,47 +225,53 @@ def test_bm25_leg_failure_returns_empty_and_flags_the_degradation():
     class FakeDb:
         aql = FakeAql()
 
+        def views(self):
+            return [{"name": "GRAPH_BM25_VIEW"}]
+
     config = ArangoConfig.load(recorded_knobs_env())
     adapter = ArangoRetrievalAdapter(FakeDb(), config, HybridConfig.load(recorded_knobs_env()))
     assert run(adapter.bm25_search("q", "GRAPH", [], "OR")) == []
     assert adapter.bm25_degraded is True
 
 
-def test_bm25_view_is_created_lazily_with_the_recorded_properties_and_cached_on_success():
+def test_bm25_view_is_never_created_and_a_present_view_is_cached(caplog):
+    """The view has ONE creator - dataprep, at ingest (ADR-017 D13): the
+    agent's least-privilege credential holds no schema rights, so the
+    adapter checks and never creates."""
+    adapter = make_adapter(views=["GRAPH_BM25_VIEW"])
+    run(adapter.bm25_search("q", "GRAPH", [], "OR"))
+    run(adapter.bm25_search("q", "GRAPH", [], "OR"))
+    assert adapter.created == []
+    # Cached on success: the second call does not re-list the views.
+    assert "GRAPH" in adapter._bm25_views_ensured
+    assert adapter._bm25_views_warned == set()
+
+
+def test_bm25_view_absence_warns_once_and_is_rechecked_every_request(caplog):
     adapter = make_adapter(views=[])
-    run(adapter.bm25_search("q", "GRAPH", [], "OR"))
-    name, properties = adapter.created[0]
-    assert name == "GRAPH_BM25_VIEW"
-    links = properties["links"]["GRAPH_SOURCE"]
-    assert links["analyzers"] == ["text_en"]
-    assert set(links["fields"]) == {"text", "chunk_labels"}
-    assert links["includeAllFields"] is False
-    # Cached: the second call creates nothing new.
-    run(adapter.bm25_search("q", "GRAPH", [], "OR"))
-    assert len(adapter.created) == 1
+    with caplog.at_level("WARNING"):
+        assert run(adapter.bm25_search("q", "GRAPH", [], "OR")) == []
+        assert run(adapter.bm25_search("q", "GRAPH", [], "OR")) == []
+    # Never created, never cached as present.
+    assert adapter.created == []
+    assert adapter._bm25_views_ensured == set()
+    # The warning is once per graph; the check itself re-runs (no negative
+    # caching), so a view dataprep creates later is picked up without a
+    # restart. The AQL is never sent to a non-existent view.
+    warnings = [r for r in caplog.records if "does not exist yet" in r.getMessage()]
+    assert len(warnings) == 1
+    assert all("_BM25_VIEW" not in query for query, _ in adapter.executed)
 
 
-def test_bm25_view_creation_failure_is_logged_and_never_cached():
+def test_bm25_view_check_failure_logs_once_and_never_caches():
     class FakeDb:
         def views(self):
-            return []
-
-        def create_arangosearch_view(self, name, properties):
-            raise RuntimeError("no permission")
-
-        class aql:
-            @staticmethod
-            def execute(query, count=False, batch_size=None, ttl=None, bind_vars=None, **_):
-                class C:
-                    def __iter__(self):
-                        return iter([])
-
-                return C()
+            raise RuntimeError("connection refused")
 
     config = ArangoConfig.load(recorded_knobs_env())
     adapter = ArangoRetrievalAdapter(FakeDb(), config, HybridConfig.load(recorded_knobs_env()))
-    run(adapter.bm25_search("q", "GRAPH", [], "OR"))
-    run(adapter.bm25_search("q", "GRAPH", [], "OR"))
+    assert run(adapter.bm25_search("q", "GRAPH", [], "OR")) == []
+    assert run(adapter.bm25_search("q", "GRAPH", [], "OR")) == []
     # Retried on the next request: the cache keeps failures out.
     assert adapter._bm25_views_ensured == set()
 

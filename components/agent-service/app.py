@@ -48,6 +48,7 @@ from agent.orchestrator import (
     build_preparer_factory,
 )
 from agent.registry import ToolDefinition
+from agent.runtime import run_build_off_loop
 from agent.runtimes import runtime_factory_from_env
 from agent.skills import SkillToolSource
 from agent.sources import (
@@ -373,8 +374,8 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
         # HERE, at the assembly, so an unknown name (or a runtime whose
         # dependency the image does not carry) refuses at the assembly,
         # BEFORE any run executes — never mid-run. The assembly itself is
-        # lazy: _runtime() builds it on the first run request, so the
-        # refusal lands on that request, not at boot.
+        # lazy: _runtime_off_loop() builds it on the first run request (off
+        # the loop, once), so the refusal lands on that request, not at boot.
         runtime_factory=runtime_factory_from_env(env),
     )
 
@@ -568,13 +569,26 @@ def _mcp_bindings(env, discovery: dict[str, dict[str, dict]], catalog) -> tuple[
     return tuple(bindings)
 
 
-def _runtime() -> RequestOrchestrator:
-    """The lazy per-process orchestrator: built on the first run request, so
-    the infra-only surface (/health, /ready) never needs the budget knobs."""
-    global _RUNTIME
-    if _RUNTIME is None:
-        _RUNTIME = _build_orchestrator()
-    return _RUNTIME
+_RUNTIME_BUILD_LOCK: asyncio.Lock | None = None
+
+
+async def _runtime_off_loop() -> RequestOrchestrator:
+    """The first-request build, off the event loop: the assembly is a
+    synchronous stretch of imports, driver setup and the store's schema
+    demand (one HTTP round-trip per check) - on the single loop it would
+    hold EVERY concurrent request for its duration. The lock keeps the
+    build ONCE under concurrency (a second waiter re-reads the singleton
+    the first one filled); later requests read the built runtime with no
+    lock at all."""
+    global _RUNTIME, _RUNTIME_BUILD_LOCK
+    if _RUNTIME is not None:
+        return _RUNTIME
+    if _RUNTIME_BUILD_LOCK is None:
+        _RUNTIME_BUILD_LOCK = asyncio.Lock()
+    async with _RUNTIME_BUILD_LOCK:
+        if _RUNTIME is None:
+            _RUNTIME = await run_build_off_loop(_build_orchestrator)
+        return _RUNTIME
 
 
 @asynccontextmanager
@@ -728,7 +742,7 @@ async def runs(body: RunRequestBody):
     budget knobs answer ``503`` naming the knobs — no run starts unbounded.
     """
     try:
-        runtime = _runtime()
+        runtime = await _runtime_off_loop()
     except MissingKnobsError as missing:
         logger.warning("run refused: %s", missing)
         return JSONResponse(

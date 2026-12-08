@@ -542,6 +542,39 @@ def test_the_verdict_projects_citations_onto_the_frontend_source_documents_shape
     assert frames[-1]["usage_record"]["preparation_status"] is None
 
 
+def test_the_first_request_builds_the_runtime_once_off_the_event_loop(monkeypatch):
+    """The lazy build runs in the build pool (never the event loop) and once
+    under concurrency: two simultaneous first requests share one build."""
+    import threading
+
+    builds: list[str] = []
+
+    def slow_build(env=None):
+        builds.append(threading.current_thread().name)
+        import time
+
+        time.sleep(0.1)  # wide enough that both callers find the build in flight
+        return "the-runtime"
+
+    monkeypatch.setattr(app_module, "_build_orchestrator", slow_build)
+    monkeypatch.setattr(app_module, "_RUNTIME", None)
+    monkeypatch.setattr(app_module, "_RUNTIME_BUILD_LOCK", None)
+
+    async def scenario():
+        return await asyncio.gather(app_module._runtime_off_loop(), app_module._runtime_off_loop())
+
+    # Clear the singleton the scenario fills, so later tests rebuild theirs.
+    monkeypatch.setattr(app_module, "_RUNTIME", None, raising=False)
+    try:
+        assert asyncio.run(scenario()) == ["the-runtime", "the-runtime"]
+    finally:
+        app_module._RUNTIME = None
+        app_module._RUNTIME_BUILD_LOCK = None
+    # Once, and not on the loop's thread: the build pool's own worker ran it.
+    assert len(builds) == 1
+    assert builds[0] != threading.main_thread().name
+
+
 def test_the_app_assembly_wires_preparation_into_the_run_surface(tmp_path, monkeypatch):
     """The real `_build_orchestrator` assembly carries the preparer factory:
     a run through POST /v1/runs searches THROUGH preparation (the prepared

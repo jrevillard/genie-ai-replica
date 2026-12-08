@@ -53,8 +53,10 @@ function readManifest() {
 }
 
 /** The wanted grants: [{database, collection|null, grant}]. A null
- * collection is the database-level grant. The corpus database is the one
- * the migrations connection itself reads (ARANGO_DB). */
+ * collection is the database-level grant. ARANGO_DB names the corpus
+ * database the interim read grant TARGETS - not one this connection
+ * reads: the script runs in _system (grants are a _system API), and the
+ * chart orders its Job after db-migrations so the corpus exists. */
 function wantedGrants(manifest, env) {
   const corpusDatabase = env.ARANGO_DB || 'genie-ai';
   const grants = [
@@ -73,13 +75,17 @@ function wantedGrants(manifest, env) {
 
 /** Every access level the user holds, flattened:
  * [{database, collection|null, grant}] - database levels first, then the
- * per-collection levels each database object carries. */
+ * per-collection levels each database object carries.
+ *
+ * 'none' entries are NOT held access: ArangoDB lists every database of the
+ * server with permission 'none' for a user who holds nothing there, and
+ * clearing one would be a spurious API write per database per run. */
 async function heldGrants(systemDb, user) {
   const held = [];
   const databases = await systemDb.getUserDatabases(user, true);
   for (const [database, entry] of Object.entries(databases || {})) {
     const databaseGrant = typeof entry === 'string' ? entry : entry && entry.permission;
-    if (databaseGrant) held.push({ database, collection: null, grant: databaseGrant });
+    if (databaseGrant && databaseGrant !== 'none') held.push({ database, collection: null, grant: databaseGrant });
     const collections = (entry && entry.collections) || {};
     for (const [collection, collectionGrant] of Object.entries(collections)) {
       held.push({ database, collection, grant: collectionGrant });

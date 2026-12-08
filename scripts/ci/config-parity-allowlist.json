@@ -339,8 +339,14 @@
       "chart": "migrate-agent-store",
       "mayDiffer": {
         "ARANGO_DB": "the chart's ArangoDB instance serves _system, ArangoDB's own database, which always exists; Compose uses a dedicated genie-ai database. Intentional divergence: moving an existing deployment means migrating every collection, not switching a value. The knob is data.arangodb.database (default _system)",
-        "ARANGO_URL": "in-cluster Service DNS instead of the Compose service name",
-        "AGENT_ARANGO_PASSWORD": "carried by the operator-provided agent-arango-secret Secret on the chart, and by .env on Compose - a secret has no literal to compare"
+        "ARANGO_URL": "in-cluster Service DNS instead of the Compose service name"
+      },
+      "secretProvided": {
+        "AGENT_ARANGO_PASSWORD": {
+          "why": "carried by the operator-provided agent-arango-secret Secret (agent.store.secretName); the operator provides the key, so there is no literal to compare",
+          "secret": "agent-arango-secret",
+          "via": "secretKeyRef"
+        }
       }
     },
     "keycloakConvergence": {

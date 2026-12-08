@@ -451,7 +451,8 @@ def test_multi_graph_search_addresses_every_authorized_graph_and_merges_candidat
             self.aql = GraphRecordingAql(graph)
 
         def views(self):
-            return [{"name": "GRAPH_BM25_VIEW"}]
+            # Per-graph view names: the adapter checks <graph>_BM25_VIEW.
+            return [{"name": f"{self.graph}_BM25_VIEW"}]
 
     selection = (
         ScoredCandidate(text="from-GRAPH", score=0.7, position=0),
@@ -476,7 +477,8 @@ def test_second_authorized_graph_gets_its_own_view_and_join_names():
             self.graph = graph
 
         def views(self):
-            return [{"name": "GRAPH_BM25_VIEW"}]
+            # Per-graph view names: the adapter checks <graph>_BM25_VIEW.
+            return [{"name": f"{self.graph}_BM25_VIEW"}]
 
         class aql:
             pass
@@ -854,8 +856,11 @@ def test_bm25_rescued_candidate_misaligns_adaptive_and_fails_transient():
 
 
 def test_bm25_view_cache_spans_requests():
-    """The ensured-view cache lives on the capability: the second request's
-    adapter inherits it and lists views() again but creates nothing new."""
+    """The view-existence cache lives on the capability: the second
+    request's adapter inherits it and does not list views() again. The
+    adapter never creates the view (ADR-017 D13: dataprep is the one
+    creator)."""
+    listed: list[int] = []
     created: list[str] = []
 
     class CacheDb:
@@ -863,6 +868,7 @@ def test_bm25_view_cache_spans_requests():
             self.known = known
 
         def views(self):
+            listed.append(1)
             return [{"name": n} for n in self.known]
 
         def create_arangosearch_view(self, name, properties):
@@ -884,12 +890,12 @@ def test_bm25_view_cache_spans_requests():
     selection = (ScoredCandidate(text="t", score=0.7, position=0),)
     reranking = FakeReranking(outcome=RerankOutcome(selection=selection))
     capability, _e, _r, _f = make_capability(reranking=reranking, rows=rows)
-    known_views = set()
-    _with_db(capability, lambda graph: CacheDb(known_views))
+    _with_db(capability, lambda graph: CacheDb({f"{graph}_BM25_VIEW"}))
     asyncio.run(capability.search_knowledge(context(), prepared(), BUDGET))
     asyncio.run(capability.search_knowledge(context(), prepared(), BUDGET))
-    # The view is created once across the two requests, never twice.
-    assert len(created) == 1
+    # Listed once across the two requests (cached on success), never created.
+    assert len(listed) == 1
+    assert created == []
 
 
 def test_embedding_budget_uses_the_embed_knobs_not_the_rerank_ones(monkeypatch):

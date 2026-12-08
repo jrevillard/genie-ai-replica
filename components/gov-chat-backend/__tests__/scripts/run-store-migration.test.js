@@ -127,10 +127,12 @@ class FakeSystemDb extends FakeDatabase {
   }
 
   async getUserDatabases() {
+    // The real API answers EVERY database of the server, permission
+    // 'none' where the user holds nothing: a fake that omitted those
+    // entries hid the sweep issuing a clear per database per run.
     const out = {};
     for (const [database, entry] of Object.entries(this.grants)) {
-      if (entry.permission && entry.permission !== 'none') out[database] = { permission: entry.permission };
-      else out[database] = {};
+      out[database] = { permission: entry.permission || 'none' };
       if (Object.keys(entry.collections || {}).length) {
         out[database].collections = { ...entry.collections };
       }

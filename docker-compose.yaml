@@ -777,14 +777,18 @@ services:
       - genieai_network
     environment:
       - ARANGO_URL=http://arango-vector-db:8529
-      # The corpus database: the migrations connection reads it, so it is
-      # also the database the interim read grant lands on.
+      # The corpus database the interim read grant TARGETS (the script
+      # itself runs in _system - grants are a _system API).
       - ARANGO_DB=${ARANGO_DB:-genie-ai}
       - ARANGO_USER=${ARANGO_USER:-root}
       - ARANGO_PASSWORD=${ARANGO_PASSWORD}
       - AGENT_ARANGO_PASSWORD=${AGENT_ARANGO_PASSWORD}
     deploy:
-      replicas: 1
+      # The activation gate, paired with the profile: Compose honors the
+      # profile, Swarm ignores it and honors this. A gateless one-shot would
+      # run on every deploy, crash-loop on the empty AGENT_ARANGO_PASSWORD an
+      # agent-disabled host renders, and paint a red task on every install.
+      replicas: ${AGENT_ENABLED:-0}
       placement:
         constraints:
           - node.labels.genieai == true

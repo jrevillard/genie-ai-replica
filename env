@@ -1703,6 +1703,15 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 #   agent demands what they name and the one-shot creates what it names.
 # AGENT_ARANGO_DB=
 # AGENT_ARANGO_USERNAME=
+# CORPUS_ARANGO_DB:
+#   the corpus database the agent's READ legs use (code default: ARANGO_DB;
+#   Compose sets it to ${ARANGO_DB:-genie-ai}, the chart to
+#   data.arangodb.database - _system by default). Separate from
+#   AGENT_ARANGO_DB: the run store and the corpus share the server, not the
+#   database (ADR-017 D2). The run-store one-shot also reads ARANGO_DB to
+#   TARGET its interim corpus read grant - it runs in _system and never
+#   connects to the corpus database itself.
+# CORPUS_ARANGO_DB=
 # TEI_EMBEDDING_ENDPOINT=
 # TEI_RERANKING_ENDPOINT=
 # ARANGO_URL=

@@ -175,10 +175,10 @@ function makeGate(root) {
     return v;
   }
 
-  // R1: domain imports no package. Allowlist, not blocklist: a pure library
-  // added here is a visible edit; anything else (I/O, shared-lib, node:fs)
-  // is caught.
-  const PURE_LIBS = [];
+  // R1: domain imports no package except the pure ones listed here. Builtins
+  // are allowed only when they do no I/O (agent-service's CORE_ALLOWED_STDLIB
+  // is the model); fs/http/net/child_process and shared-lib are never listed.
+  const PURE_LIBS = ['path', 'node:path', 'crypto', 'node:crypto', 'util', 'node:util'];
   function r1() {
     const v = [];
     for (const file of walk(path.join(src, 'domain'))) {

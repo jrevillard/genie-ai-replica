@@ -37,7 +37,7 @@ jest.mock('zlib', () => ({
   gunzip: jest.fn()
 }));
 
-jest.mock('../../services/path-sanitizer', () => ({
+jest.mock('../../src/domain/security/path-sanitizer', () => ({
   isValidDateStr: jest.fn()
 }));
 
@@ -53,7 +53,7 @@ beforeEach(() => {
     count: jest.fn().mockResolvedValue(0),
     hits: jest.fn().mockResolvedValue({})
   };
-  const { isValidDateStr } = require('../../services/path-sanitizer');
+  const { isValidDateStr } = require('../../src/domain/security/path-sanitizer');
   isValidDateStr.mockReturnValue(true);
   jest.isolateModules(() => {
     logsService = require('../../services/logs-service');

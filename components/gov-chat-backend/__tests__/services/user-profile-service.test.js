@@ -65,7 +65,7 @@ jest.mock('../../middleware/errors', () => ({
   }
 }));
 
-jest.mock('../../services/path-sanitizer', () => ({
+jest.mock('../../src/domain/security/path-sanitizer', () => ({
   sanitizePath: jest.fn((base, name) => `${base}/${name}`)
 }));
 

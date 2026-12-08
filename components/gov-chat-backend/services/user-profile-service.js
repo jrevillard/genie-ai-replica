@@ -3,7 +3,7 @@ const fs = require('fs');
 const { aql } = require('arangojs');
 const { logger, dbService } = require('../shared-lib');
 const { NotFoundError } = require('../middleware/errors');
-const { sanitizePath } = require('./path-sanitizer');
+const { sanitizePath } = require('../src/domain/security/path-sanitizer');
 const { JIT_PROTECTED_FIELDS, RESET_PRESERVED_FIELDS, GOV_PROFILE_SECTIONS } = require('../src/domain/user/jit-fields');
 
 class UserProfileService {
@@ -306,7 +306,7 @@ class UserProfileService {
     try {
       logger.debug('UserProfileService.store_file_start', { userKey, fieldName });
 
-      const userDir = sanitizePath(this.uploadDir, userKey);
+      const userDir = sanitizePath(this.uploadDir, userKey, logger);
       if (!fs.existsSync(userDir)) {
         fs.mkdirSync(userDir, { recursive: true });
         logger.info('UserProfileService.created_user_directory', { userKey, path: userDir });
@@ -314,7 +314,7 @@ class UserProfileService {
 
       const fileExt = path.extname(file.originalname || file.name || 'unknown');
       const fileName = `${fieldName}-${Date.now()}${fileExt}`;
-      const filePath = sanitizePath(userDir, fileName);
+      const filePath = sanitizePath(userDir, fileName, logger);
 
       if (file.buffer) {
         await fs.promises.writeFile(filePath, file.buffer);
@@ -347,7 +347,7 @@ class UserProfileService {
 
   async deleteUserFiles(userKey) {
     const startTime = Date.now();
-    const userDir = sanitizePath(this.uploadDir, userKey);
+    const userDir = sanitizePath(this.uploadDir, userKey, logger);
 
     logger.info('UserProfileService.delete_user_files_start', { userKey });
 

@@ -34,7 +34,7 @@ jest.mock(
   { virtual: true }
 );
 
-jest.mock('../../services/path-sanitizer', () => ({
+jest.mock('../../src/domain/security/path-sanitizer', () => ({
   isValidDateStr: jest.fn()
 }));
 
@@ -60,7 +60,7 @@ beforeEach(() => {
     hits: jest.fn().mockResolvedValue({})
   };
 
-  const { isValidDateStr } = require('../../services/path-sanitizer');
+  const { isValidDateStr } = require('../../src/domain/security/path-sanitizer');
   isValidDateStr.mockReturnValue(true);
 });
 

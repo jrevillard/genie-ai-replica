@@ -12,7 +12,7 @@
 const { runInBackgroundSpan } = require('../shared-lib/tracing-background');
 
 const { logger } = require('../shared-lib');
-const { isValidDateStr } = require('./path-sanitizer');
+const { isValidDateStr } = require('../src/domain/security/path-sanitizer');
 const logReader = require('../src/adapters/victorialogs/log-reader');
 
 // Canonical log-type patterns used by `_getLogsSummaryFromVL()` to

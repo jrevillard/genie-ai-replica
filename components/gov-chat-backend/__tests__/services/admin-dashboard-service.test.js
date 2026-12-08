@@ -61,7 +61,7 @@ jest.mock('os', () => ({
   release: jest.fn().mockReturnValue('5.15.0')
 }));
 
-jest.mock('../../services/path-sanitizer', () => ({
+jest.mock('../../src/domain/security/path-sanitizer', () => ({
   isValidDateStr: jest.fn()
 }));
 
@@ -512,7 +512,7 @@ describe('AdminDashboardService', () => {
     });
 
     it('should handle custom dateRange with valid dates', async () => {
-      const { isValidDateStr } = require('../../services/path-sanitizer');
+      const { isValidDateStr } = require('../../src/domain/security/path-sanitizer');
       isValidDateStr.mockReturnValue(true);
       const result = await adminDashboardService.getLogs({
         dateRange: 'custom',

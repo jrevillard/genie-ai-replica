@@ -18,7 +18,7 @@ jest.mock('arangojs', () => ({
 }));
 
 const path = require('path');
-const { sanitizePath, isValidDateStr } = require('../../services/path-sanitizer');
+const { sanitizePath, isValidDateStr } = require('../../src/domain/security/path-sanitizer');
 const sharedLib = require('../../shared-lib');
 
 describe('path-sanitizer', () => {
@@ -96,7 +96,7 @@ describe('path-sanitizer', () => {
 
     it('should log warning when traversal is blocked', () => {
       try {
-        sanitizePath(baseDir, '../etc/passwd');
+        sanitizePath(baseDir, '../etc/passwd', sharedLib.logger);
       } catch {
         // Expected to throw
       }

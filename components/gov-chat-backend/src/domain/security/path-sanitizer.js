@@ -1,5 +1,4 @@
 const path = require('path');
-const { logger } = require('../shared-lib');
 
 /**
  * Validates that a resolved path stays within its expected base directory.
@@ -10,12 +9,13 @@ const { logger } = require('../shared-lib');
  * @returns {string} The safe, resolved absolute path
  * @throws {Error} If the resolved path escapes baseDir
  */
-function sanitizePath(baseDir, userInput) {
+function sanitizePath(baseDir, userInput, logger = null) {
   const normalizedBase = path.resolve(baseDir);
   const resolved = path.resolve(normalizedBase, userInput);
 
   if (!resolved.startsWith(normalizedBase + path.sep) && resolved !== normalizedBase) {
-    logger.warn('path-sanitizer.traversal_blocked', { baseDir: normalizedBase, userInput, resolved });
+    // The logger is the caller's: the domain does not reach the platform.
+    if (logger) logger.warn('path-sanitizer.traversal_blocked', { baseDir: normalizedBase, userInput, resolved });
     throw new Error('Path traversal detected: resolved path escapes allowed directory');
   }
 

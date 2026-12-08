@@ -143,8 +143,10 @@ client door to a pause.
    bearer — the chatqna delegation pattern (`genie-ai-overlay/chatqna/genieai_chatqna.py`
    takes the user token propagated by the backend and validates it), not a service
    credential. The agent service validates the bearer the way the Python fleet already
-   does (issuer + audience, `genie-ai-overlay/tests/test_keycloak_token_validator.py`)
-   and refuses a run whose asserted `context.user_id` does not equal the token's `sub` —
+   does (signature, issuer and expiry — the fleet's validator does not check the audience:
+   `options={"verify_aud": False}`, `genie-ai-overlay/chatqna/keycloak_token_validator.py:229`;
+   corrected 2026-12-08) and refuses a run whose asserted `context.user_id` does not equal the
+   token's `sub` (superseded 2026-12-08, ADR agentic-018 T12: the run body carries no identity) —
    the user binding stops being the caller's own assertion and becomes a
    token-grounded check. The user IS present at both ends of the leg (submitting a run
    and resuming a pause are decisions a live session makes), so a fresh bearer is always

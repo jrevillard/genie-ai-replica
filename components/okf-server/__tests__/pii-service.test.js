@@ -616,3 +616,56 @@ describe('scanRepoConcepts — the tally guard (#2430)', () => {
     await expect(piiService.scanRepoConcepts('r1')).rejects.toMatchObject({ code: 'PII_SCAN_FAILED' });
   });
 });
+
+// ─── #2431 — the server-side ack-currency mirror ─────────────────────────────
+// The frontend's isAckCurrent (piiReview.js) is the contract: the ack must
+// cover the CURRENT hit count AND postdate the scan that produced it; both
+// sides parse as instants (never string order) and anything unparseable
+// fails CLOSED. The publish derivation consumes this mirror.
+describe('#2431 — isRepoPiiAckCurrent (the currency rule, server-side)', () => {
+  const ACK = { by: 's', at: '2026-12-08T10:00:00Z', flagged_concepts: 3 };
+  test.each([
+    ['current ack covers the count and postdates the scan', ACK, 3, '2026-12-08T09:00:00Z', true],
+    ['a rescan AFTER the ack makes it stale (fails closed)', ACK, 3, '2026-12-08T11:00:00Z', false],
+    ['a moved hit count makes it stale', ACK, 4, '2026-12-08T09:00:00Z', false],
+    ['zero hits with a zero-count ack is current', { ...ACK, flagged_concepts: 0 }, 0, null, true],
+    ['a missing ack is never current', null, 0, null, false],
+    ['an unparseable ack.at fails CLOSED', { ...ACK, at: 'not-a-date' }, 3, '2026-12-08T09:00:00Z', false]
+  ])('%s', (_name, ack, hits, scannedAt, want) => {
+    expect(piiService.isRepoPiiAckCurrent(ack, hits, scannedAt)).toBe(want);
+  });
+
+  test('isRepoPiiAckCurrentForRepo derives from the repo doc + the live hit count', async () => {
+    await mockDb.collection('okf_repositories').save({
+      _key: 'rA',
+      repo_id: 'rA',
+      pii_scan_status: 'complete',
+      pii_ack: { by: 's', at: '2026-12-08T10:00:00Z', flagged_concepts: 2 },
+      pii_scanned_at: '2026-12-08T09:00:00Z'
+    });
+    for (let i = 1; i <= 2; i++) {
+      await mockDb.collection('okf_concepts_meta').save({
+        _key: 'rA-h' + i,
+        repo_id: 'rA',
+        concept_id: 'h' + i,
+        pii_state: 'hit'
+      });
+    }
+    mockDb.query.mockImplementation(async (q) => {
+      const text = String(typeof q === 'string' ? q : (q && q.query) || '');
+      if (text.includes('pii_state == "hit"')) {
+        const n = Object.values(mockDb._stores.okf_concepts_meta).filter(
+          (d) => d.repo_id === 'rA' && d.pii_state === 'hit'
+        ).length;
+        return { all: async () => [n] };
+      }
+      return { all: async () => [] };
+    });
+    const repo = await mockDb.collection('okf_repositories').document('rA');
+    expect(await piiService.isRepoPiiAckCurrentForRepo(repo)).toBe(true); // 2 === 2, ack postdates scan
+    // a rescan after the ack invalidates it
+    await mockDb.collection('okf_repositories').update('rA', { pii_scanned_at: '2026-12-08T11:00:00Z' });
+    const fresh = await mockDb.collection('okf_repositories').document('rA');
+    expect(await piiService.isRepoPiiAckCurrentForRepo(fresh)).toBe(false);
+  });
+});

@@ -8,7 +8,9 @@
   the template via `| default` so per-deploy overrides land
   under `.Values.opea.retriever.<camelCase>`. GPU endpoints
   (`VLLM_ENDPOINT`, `TEI_EMBEDDING_ENDPOINT`) via the opea helpers;
-  HF_TOKEN + VLLM_API_KEY from the vllm-api-key Secret. Container/listen
+  HF_TOKEN + VLLM_API_KEY from the vllm-api-key Secret; the identity-join
+  client credential from the operator-sealed okf-identity-secret (#2412,
+  #2435 — optional, fail-soft). Container/listen
   port 7000; probes are tcpSocket dials on that port (an L4 accept, not an L7 /health).
 */}}
 {{- $opea := .Values.opea | default dict -}}
@@ -74,6 +76,9 @@ incident held an ingest thread 30+ min with no log line). */ -}}
     (dict "name" "RETRIEVER_HYBRID_BM25_ANALYZER" "value" ($opeaRetriever.retrieverHybridBm25Analyzer | default "text_en" | toString))
     (dict "name" "RERANKING_STRATEGY" "value" ($opeaRetriever.rerankingStrategy | default "slice" | toString))
     (dict "name" "RETRIEVER_SUMMARIZER_ENABLED" "value" ($opeaRetriever.retrieverSummarizerEnabled | default "false" | toString))
+    (dict "name" "OKF_IDENTITY_JOIN_URL" "value" ($opeaRetriever.okfIdentityJoinUrl | default "" | toString))
+    (dict "name" "OKF_IDENTITY_CLIENT_ID" "value" ($opeaRetriever.okfIdentityClientId | default "" | toString))
+    (dict "name" "OKF_KEYCLOAK_TOKEN_URL" "value" ($opeaRetriever.okfKeycloakTokenUrl | default "" | toString))
     (dict "name" "LOG_LEVEL" "value" ($opeaRetriever.logLevel | default "info" | toString))
     (dict "name" "VLLM_ENDPOINT" "value" $llmEndpoint)
     (dict "name" "VLLM_MODEL_ID" "value" ($opeaModelsLlm.modelId | default "ibm-granite/granite-4.1-8b" | toString))
@@ -83,6 +88,11 @@ incident held an ingest thread 30+ min with no log line). */ -}}
     (dict "name" "ENABLE_OBSERVABILITY" "value" (include "genieai-umbrella.observabilityEnabledFlag" .))
     (dict "name" "OTEL_EXPORTER_OTLP_ENDPOINT" "value" (include "genieai-umbrella.otlpEndpoint" .))
 -}}
+{{- /* The identity-join client credential (#2412, #2435): an operator-provided
+Secret (okf-identity-secret, key OKF_IDENTITY_CLIENT_SECRET), optional — the
+enrichment stays fail-soft-skipped until an overlay materializes it. The
+parity gate asserts this row exists in the render (secretProvided). */ -}}
+{{- $okfIdentitySecretEnv := list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "OKF_IDENTITY_CLIENT_SECRET" "secret" "okf-identity-secret" "key" "OKF_IDENTITY_CLIENT_SECRET" "optional" true) | fromJson) -}}
 {{- $arangoSecretEnv := list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "ARANGO_PASSWORD" "secret" "arango-root-secret" "key" "password" "optional" true) | fromJson) -}}
 {{- $gpuSecretEnv := include "genieai-umbrella.gpuApiKeyEnv" (dict "keys" (list "HF_TOKEN" "VLLM_API_KEY")) | fromJsonArray -}}
 {{- /* opea.retriever.env: see the parity gate. */ -}}
@@ -113,7 +123,7 @@ image) or a digest. The default is unchanged. */ -}}
     "image" $img
     "port" 7000
     "resources" (dict "requests" (dict "cpu" "200m" "memory" "256Mi") "limits" (dict "cpu" "2" "memory" "2Gi"))
-    "env" (include "genieai-umbrella.envRowsDedupe" (concat $arangoEnv $tuningEnv $arangoSecretEnv $gpuSecretEnv $opeaEnvRows | toJson) | fromJsonArray)
+    "env" (include "genieai-umbrella.envRowsDedupe" (concat $arangoEnv $tuningEnv $okfIdentitySecretEnv $arangoSecretEnv $gpuSecretEnv $opeaEnvRows | toJson) | fromJsonArray)
     "probes" (dict
       "readiness" (dict "tcpSocket" (dict "port" 7000) "periodSeconds" 15)
       "liveness"  (dict "tcpSocket" (dict "port" 7000) "initialDelaySeconds" 60 "periodSeconds" 30)

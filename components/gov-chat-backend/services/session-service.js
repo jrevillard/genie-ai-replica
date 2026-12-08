@@ -189,8 +189,8 @@ class SessionService {
         const verified = await this.getSession(sessionId);
         if (verified && verified.active) logger.warn(`Session ${sessionId} is still active after update`);
         else logger.info(`Session ended successfully: ${sessionId}`);
-      } catch (verifyError) {
-        logger.error(`Error verifying session after update: ${verifyError.message}`, { stack: verifyError.stack });
+      } catch {
+        // getSession already logged the failure; ending the session stands.
       }
       return ended;
     } catch (error) {

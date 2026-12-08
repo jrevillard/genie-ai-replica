@@ -616,10 +616,14 @@ describe('SessionService', () => {
     it('returns the document untouched when the session is already inactive', async () => {
       const inactive = { _key: 'session-1', active: false, endTime: '2026-01-01T00:00:00.000Z' };
       mockSessionsCollection.document.mockResolvedValueOnce(inactive);
+      const info = require('../shared-lib').logger.info;
+      info.mockClear();
 
       await expect(sessionService.endSession('session-1')).resolves.toEqual(inactive);
 
       expect(mockSessionsCollection.update).not.toHaveBeenCalled();
+      expect(info).toHaveBeenCalledWith(expect.stringContaining('already inactive'));
+      expect(info).not.toHaveBeenCalledWith(expect.stringContaining('Session ended successfully'));
     });
 
     it('logs a read failure and still ends the session', async () => {
@@ -635,6 +639,21 @@ describe('SessionService', () => {
         expect.anything()
       );
       expect(mockSessionsCollection.update).toHaveBeenCalled();
+    });
+
+    it('logs a failed post-update verification without failing the end', async () => {
+      mockSessionsCollection.document
+        .mockResolvedValueOnce({ _key: 'session-1', active: true }) // the pre-read
+        .mockRejectedValueOnce(new Error('verify boom')); // the re-read
+      mockSessionsCollection.update.mockResolvedValueOnce({ new: { _key: 'session-1', active: false } });
+      const error = require('../shared-lib').logger.error;
+      error.mockClear();
+
+      await expect(sessionService.endSession('session-1')).resolves.toEqual({ _key: 'session-1', active: false });
+
+      // getSession logs the failed re-read; endSession does not log it twice.
+      expect(error).toHaveBeenCalledTimes(1);
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('Error getting session'), expect.anything());
     });
 
     it('should throw error when session update fails (lines 217-218)', async () => {

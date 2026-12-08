@@ -2786,8 +2786,10 @@ class QueryService {
           : String(message.conversationId);
         const ownerCursor = await this.db.query(
           // ONE FILTER clause: the arcade translator renders every FILTER as
-          // its own WHERE clause, and ArcadeDB rejects a second WHERE (the
-          // single-FILTER form every other userConversations read uses).
+          // its own WHERE clause, and ArcadeDB rejects a second WHERE — the
+          // single-FILTER-with-AND form getConversationOwnerId and
+          // deleteConversation use. (Other reads chain FILTERs across a
+          // nested FOR, which the translator handles differently.)
           `
         FOR edge IN userConversations
           FILTER edge._to == @conversationId AND edge._from == @userFrom AND edge.role == 'owner'

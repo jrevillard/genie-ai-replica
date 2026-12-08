@@ -88,19 +88,27 @@ describe('the Ansible agent-tier contract', () => {
     // The whole task is agent-only: the gate rides a `when:`, the way the
     // completion check does.
     expect(refusal).toMatch(/when:\s*agent_enabled\s*\|\s*default\('0'\)\s*==\s*'1'/);
+    const conditions = refusal.split('\n').filter((line) => line.trim().startsWith('- '));
     for (const knob of REFUSED_KNOBS) {
       const parsed = surface.get(knob.name);
       expect(parsed).toBeDefined();
       const ansibleVar = knob.name.toLowerCase();
-      expect(refusal).toContain(ansibleVar);
-      // Every accepted value the adapter serves must be accepted here —
+      // The knob's OWN condition line carries its accepted values: a
+      // task-level value check could pass with two conditions cross-wired
+      // (the var on one line, another knob's values on it).
+      const condition = conditions.find((line) => line.includes(ansibleVar));
+      expect({ knob: knob.name, conditionPresent: condition !== undefined }).toEqual({
+        knob: knob.name,
+        conditionPresent: true
+      });
+      // Every accepted value the adapter serves must be accepted there —
       // spelled as the Jinja literal the condition compares against.
       for (const value of parsed.accepted) {
-        expect(refusal.toUpperCase()).toContain(`'${value.toUpperCase()}'`);
+        expect(condition.toUpperCase()).toContain(`'${value.toUpperCase()}'`);
       }
       // The unset knob resolves to the recorded default, and the condition
       // carries it with the empty-is-unset `default(..., true)` form.
-      expect(refusal).toMatch(new RegExp(`${ansibleVar} \\| default\\('${parsed.fallback}', true\\)`));
+      expect(condition).toMatch(new RegExp(`${ansibleVar} \\| default\\('${parsed.fallback}', true\\)`));
     }
     expect(refusal).toContain('RETRIEVER_ARANGO_SEARCH_MODE');
   });

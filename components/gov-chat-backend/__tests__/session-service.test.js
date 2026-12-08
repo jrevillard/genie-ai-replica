@@ -585,32 +585,37 @@ describe('SessionService', () => {
       await sessionService.init();
     });
 
-    it('should log warning when session still active after update (lines 205-206)', async () => {
-      mockSessionsCollection.document
-        .mockResolvedValueOnce({ _key: 'session-1', active: true })
-        .mockResolvedValueOnce({ _key: 'session-1', active: true }); // Still active after update
-
-      mockSessionsCollection.update.mockResolvedValueOnce({
-        new: { _key: 'session-1', active: false }
-      });
+    it('warns when the session is still active after the update', async () => {
+      mockSessionsCollection.document.mockResolvedValueOnce({ _key: 'session-1', active: true });
+      mockSessionsCollection.update.mockResolvedValueOnce({ new: { _key: 'session-1', active: true } });
+      const warn = require('../shared-lib').logger.warn;
+      warn.mockClear();
 
       await sessionService.endSession('session-1');
 
-      expect(mockSessionsCollection.update).toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('still active after update'));
     });
 
-    it('should log success when session is now inactive (lines 207-208)', async () => {
-      mockSessionsCollection.document
-        .mockResolvedValueOnce({ _key: 'session-1', active: true })
-        .mockResolvedValueOnce({ _key: 'session-1', active: false, endTime: new Date().toISOString() });
-
+    it('reports success when the session is now inactive', async () => {
+      mockSessionsCollection.document.mockResolvedValueOnce({ _key: 'session-1', active: true });
       mockSessionsCollection.update.mockResolvedValueOnce({
         new: { _key: 'session-1', active: false, endTime: new Date().toISOString() }
       });
+      const info = require('../shared-lib').logger.info;
+      info.mockClear();
 
       await sessionService.endSession('session-1');
 
-      expect(mockSessionsCollection.update).toHaveBeenCalled();
+      expect(info).toHaveBeenCalledWith(expect.stringContaining('Session ended successfully'));
+    });
+
+    it('returns the document untouched when the session is already inactive', async () => {
+      const inactive = { _key: 'session-1', active: false, endTime: '2026-01-01T00:00:00.000Z' };
+      mockSessionsCollection.document.mockResolvedValueOnce(inactive);
+
+      await expect(sessionService.endSession('session-1')).resolves.toEqual(inactive);
+
+      expect(mockSessionsCollection.update).not.toHaveBeenCalled();
     });
 
     it('should throw error when session update fails (lines 217-218)', async () => {

@@ -3,10 +3,10 @@
 const { aql } = require('arangojs');
 
 /**
- * @param {{getDb: () => Object}} deps - resolves the live Arango handle on
- *   each call (the service may reconnect)
+ * @param {{getDb: () => Object, logger?: Object}} deps - resolves the live
+ *   Arango handle on each call (the service may reconnect)
  */
-function createSessionStore({ getDb }) {
+function createSessionStore({ getDb, logger = null }) {
   const sessions = () => getDb().collection('sessions');
 
   return {
@@ -25,22 +25,27 @@ function createSessionStore({ getDb }) {
       return cursor.all();
     },
 
+    /**
+     * @returns {Promise<{session: Object, changed: boolean}>} the document
+     *   after the attempt, and whether this call actually ended it
+     */
     async endSession(sessionId) {
       // The read before the update is best-effort (as it always was): a read
-      // failure must not stop ending the session, an already-inactive one is
+      // failure must not stop ending the session; an already-inactive one is
       // returned untouched.
       try {
         const current = await sessions().document(sessionId);
-        if (!current.active) return current;
-      } catch {
-        // proceed to the update
+        if (!current.active) return { session: current, changed: false };
+      } catch (readError) {
+        if (logger)
+          logger.error(`Error reading session before update: ${readError.message}`, { stack: readError.stack });
       }
       const updated = await sessions().update(
         sessionId,
         { active: false, endTime: new Date().toISOString() },
         { returnNew: true }
       );
-      return updated.new;
+      return { session: updated.new, changed: true };
     }
   };
 }

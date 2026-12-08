@@ -26,7 +26,8 @@ class SessionService {
       this.sessions = this.db.collection('sessions');
       // The session-store port's connector (src/adapters/arangodb).
       this.sessionStore = require('../src/adapters/arangodb/session-store').createSessionStore({
-        getDb: () => this.db
+        getDb: () => this.db,
+        logger
       });
       this.userSessions = this.db.collection('userSessions');
       this.sessionQueries = this.db.collection('sessionQueries');
@@ -176,8 +177,15 @@ class SessionService {
   async endSession(sessionId) {
     try {
       logger.info(`Ending session ${sessionId}`);
-      const ended = await this.sessionStore.endSession(sessionId);
-      logger.info(`Session ended successfully: ${sessionId}`);
+      const { session: ended, changed } = await this.sessionStore.endSession(sessionId);
+      if (!changed) {
+        logger.info(`Session ${sessionId} is already inactive, no update needed`);
+        return ended;
+      }
+      // Post-update verification, as before: a write the database reports as
+      // successful but that left the session active must not pass silently.
+      if (ended && ended.active) logger.warn(`Session ${sessionId} is still active after update`);
+      else logger.info(`Session ended successfully: ${sessionId}`);
       return ended;
     } catch (error) {
       logger.error(`Error ending session ${sessionId}: ${error.message}`, { stack: error.stack });

@@ -677,14 +677,16 @@ class QueryService {
    * Returns early without calling ChatQnA (caller handles the stream).
    * @param {Object} queryData - Query data from the request
    * @param {Object} authHeaders - Auth headers to forward to OPEA
-   * @param {Object} [opts] - `{ skipFanoutCarrier }`: the agentic
-   *   entry passes true — the frame writer resolves the SAME posture once for
-   *   its CallerContext assembly, so the carrier attach (a second upstream
-   *   read of a posture it would not use) is skipped there. The legacy entry
-   *   keeps the attach.
+   * @param {Object} [opts] - `{ skipFanoutCarrier, resumedFrom }`: the agentic
+   *   entry passes skipFanoutCarrier true — the frame writer resolves the SAME
+   *   posture once for its CallerContext assembly, so the carrier attach (a
+   *   second upstream read of a posture it would not use) is skipped there.
+   *   The legacy entry keeps the attach. `resumedFrom` is the origin
+   *   `queries` doc key of a resumed segment (ADR-017 D16) — passed by the
+   *   decision endpoint only, never read from the request body.
    * @returns {Promise<Object>} { queryId, opeaUrl, opeaPayload, authHeaders, queryData }
    */
-  async initStreamQuery(queryData, authHeaders, { skipFanoutCarrier = false } = {}) {
+  async initStreamQuery(queryData, authHeaders, { skipFanoutCarrier = false, resumedFrom } = {}) {
     logger.info('QueryService.init_stream_query_start');
 
     // Validation (reuse same logic as createQuery)
@@ -743,6 +745,14 @@ class QueryService {
     // written, the doc stays the simple-run shape.
     if (queryData.plan !== undefined) {
       basicQueryDoc.plan = queryData.plan;
+    }
+    // The resume link (ADR-017 D16): the resumed segment is its own turn and
+    // its own doc, so the doc names the paused turn it continues. Additive —
+    // an ordinary question writes no key. Taken from the SERVER-side `opts`,
+    // never the request body (initStreamQuery is also the ordinary send
+    // path: a body-supplied origin would forge the link).
+    if (resumedFrom) {
+      basicQueryDoc.resumed_from = resumedFrom;
     }
 
     const query = await this.queries.save(basicQueryDoc);

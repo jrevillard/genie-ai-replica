@@ -428,7 +428,11 @@ def test_multi_graph_search_addresses_every_authorized_graph_and_merges_candidat
             if "@collection" in query:
                 collection = bind_vars["@collection"]
                 assert collection == f"{self._graph}_SOURCE", (collection, self._graph)
-            if "okf_concepts_meta" in query:
+            if "okf_repositories" in query:
+                # The interim content fence (ADR-017 D10) names the meta
+                # collection too, but binds the leg's graph as fence_graph.
+                assert bind_vars["fence_graph"] == self._graph
+            elif "okf_concepts_meta" in query:
                 assert bind_vars["graph_name"] == self._graph
             if "COSINE_SIMILARITY" in query:
                 rows = [{"key": f"{self._graph}-c1", "text": f"from-{self._graph}", "score": 0.9, "file_id": "f1"}]

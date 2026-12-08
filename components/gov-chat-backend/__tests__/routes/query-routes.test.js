@@ -2992,6 +2992,10 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
       plan: 'errand',
       messages: [{ role: 'user', content: 'Book me a slot Tuesday' }]
     });
+    // ADR-017 D16: the fresh doc links back to the paused turn it resumes
+    // (server-side opts, never the request body).
+    expect(queryService.initStreamQuery.mock.calls[0][2]).toMatchObject({ resumedFrom: 'q1' });
+    expect(resumeData.resumedFrom).toBeUndefined();
 
     // The upstream run call carries the resume body VERBATIM: the stored
     // continuation exactly as persisted (never parsed or re-serialized) and

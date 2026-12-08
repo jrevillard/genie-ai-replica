@@ -324,8 +324,10 @@ const testSuite = [
   },
   {
     description: '[CHS-23] findOriginatingQuery - REFINED',
-    aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from RETURN { query: q }`,
-    expectedSql: `SELECT q AS query FROM queryMessages as edge JOIN queries as q ON q._id = edge._from WHERE edge._to == 'messages/abc'`
+    // The owner lookup, in the shape the service issues it (chat-history-service.js
+    // findOriginatingQuery): the post-join FILTER on the owner.
+    aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.userId == 'user-1' RETURN q.userId`,
+    expectedSql: `SELECT q.userId FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND  FILTER q.userId == 'user-1'`
   },
   {
     description: '[CHS-24] linkQueryToConversation existing link check',

@@ -1043,6 +1043,7 @@ class ChatHistoryService {
    * @returns {Promise<Object|null>} Query information, or null when the
    *   message has no originating query OR the query belongs to another
    *   user (a foreign query reads as none — existence never revealed).
+   *   A read FAILURE rejects instead (a transport outage is not a miss).
    */
   async findOriginatingQuery(messageId, userId) {
     try {

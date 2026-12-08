@@ -19,11 +19,16 @@ describe('adapters/arangodb analytics-store', () => {
 
     expect(count).toBe(42);
     expect(db.query).toHaveBeenCalledTimes(1);
-    const [, bindVars] = db.query.mock.calls[0];
+    const [query, bindVars] = db.query.mock.calls[0];
     expect(bindVars).toEqual({
       startDate: '2026-01-01T00:00:00.000Z',
       endDate: '2026-02-01T00:00:00.000Z'
     });
+    // The bind object alone says nothing about how the AQL uses it.
+    expect(query).toContain('a.timestamp >= @startDate AND a.timestamp <= @endDate');
+    // The port promises anonymous queries are excluded from the count.
+    expect(query).toContain('a.userId != null AND a.userId != ""');
+    expect(query).toContain('RETURN DISTINCT a.userId');
   });
 
   it('falls back to 0 when the cursor has no result', async () => {

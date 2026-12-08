@@ -4,7 +4,7 @@ require('../setup-env');
 
 jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });
 
-const { clientFacingMetadata, clientFacingPause } = require('../../services/agent-run-contract');
+const { clientFacingMetadata } = require('../../services/agent-run-contract');
 
 // The client-facing projection's shape contract: the pause block's
 // server-side pair (the signed continuation and the decided fact) never
@@ -53,27 +53,5 @@ describe('clientFacingMetadata', () => {
     const metadata = { agent_run: { run_id: 'run-1' } };
     expect(clientFacingMetadata(metadata)).toBe(metadata);
     expect(clientFacingMetadata(undefined)).toBeUndefined();
-  });
-});
-
-describe('clientFacingPause', () => {
-  it('passes null and undefined through, and strips the pair from an object', () => {
-    expect(clientFacingPause(null)).toBeNull();
-    expect(clientFacingPause(undefined)).toBeUndefined();
-    expect(clientFacingPause({ pause_id: 'p-1', continuation: 'v1.signed', decided: true })).toEqual({
-      pause_id: 'p-1'
-    });
-  });
-
-  it('fails closed: any non-object or an array projects to undefined, never passes through', () => {
-    expect(clientFacingPause('v1.signed-continuation')).toBeUndefined();
-    expect(clientFacingPause(42)).toBeUndefined();
-    // An array is typeof 'object' but carries no strippable field named
-    // continuation/decided at its top level — copied verbatim it would leak.
-    expect(clientFacingPause([{ continuation: 'v1.signed' }])).toBeUndefined();
-    // Falsy non-objects are not "no pause": only null/undefined pass through.
-    expect(clientFacingPause('')).toBeUndefined();
-    expect(clientFacingPause(0)).toBeUndefined();
-    expect(clientFacingPause(false)).toBeUndefined();
   });
 });

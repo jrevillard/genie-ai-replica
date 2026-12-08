@@ -3,7 +3,6 @@
 require('../setup-env');
 
 const axios = require('axios');
-const { ValidationError } = require('../../middleware/errors');
 const { legacyPosture, envelope, seamStream, USAGE_RECORD } = require('../fixtures/agent-seam');
 
 jest.mock('axios', () => ({ post: jest.fn(), get: jest.fn() }));
@@ -283,12 +282,13 @@ describe('QueryService', () => {
     it('should throw a typed ValidationError if rating is missing', async () => {
       // The TYPE is the contract: the route grades client errors through
       // isClientError, so a plain Error here answers 500 instead of 400.
-      await expect(queryService.addFeedback('query-1', { comment: 'no rating' })).rejects.toThrow(
-        ValidationError
-      );
-      await expect(queryService.addFeedback('query-1', { comment: 'no rating' })).rejects.toThrow(
-        'Feedback rating is required'
-      );
+      // Shape, not class identity: jest.isolateModules loads a second copy of
+      // middleware/errors.js, so instanceof would compare two distinct classes.
+      await expect(queryService.addFeedback('query-1', { comment: 'no rating' })).rejects.toMatchObject({
+        name: 'ValidationError',
+        statusCode: 400,
+        message: 'Feedback rating is required'
+      });
     });
 
     it('should continue if analytics update fails', async () => {

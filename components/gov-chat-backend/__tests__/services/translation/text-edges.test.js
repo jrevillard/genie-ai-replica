@@ -1,4 +1,4 @@
-const { splitEdges, startsWithWordSpacedScript } = require('../../../services/translation/text-edges');
+const { splitEdges, startsWithWordSpacedScript } = require('../../../src/domain/translation/text-edges');
 
 describe('splitEdges', () => {
   test('leading colon-space is an edge; core keeps trailing punctuation', () => {

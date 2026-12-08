@@ -34,11 +34,7 @@ const LEGACY_ALLOWLIST = [
 // test_architecture.py, whose ratchet pins a module-level importer set by
 // equality; here it is the legacy targets a connector reaches.)
 const KNOWN_ADAPTER_IMPORTERS = [
-  'src/adapters/cpu-translation/translation.js -> services/translation/language-log',
-  'src/adapters/cpu-translation/translation.js -> services/translation/language-map-lookup',
   'src/adapters/cpu-translation/translation.js -> services/translation/language-maps/nllb-200-map.js',
-  'src/adapters/vllm/translation.js -> services/translation/language-log',
-  'src/adapters/vllm/translation.js -> services/translation/language-map-lookup',
   'src/adapters/vllm/translation.js -> services/translation/language-maps/gemma-3-map.js',
   'src/adapters/vllm/translation.js -> services/translation/language-maps/translategemma-map.js',
   'src/adapters/arangodb/tracing.js -> tracing'
@@ -72,10 +68,7 @@ const KNOWN_HOST_LEGACY_IMPORTS = [
   'src/host/http/routers/chat-history-routes.js -> middleware/keycloak-auth-middleware',
   'src/host/http/routers/database-operations-routes.js -> middleware/keycloak-auth-middleware',
   'src/host/http/routers/query-routes.js -> middleware/keycloak-auth-middleware',
-  'src/host/http/routers/query-routes.js -> services/translation/language-log',
-  'src/host/http/routers/query-routes.js -> services/translation/language-request',
   'src/host/http/routers/query-routes.js -> services/translation-service',
-  'src/host/http/routers/query-routes.js -> services/translation/stream-boundary',
   'src/host/http/routers/query-routes.js -> services/translation/unsupported-language',
   'src/host/http/routers/service-category-routes.js -> middleware/errors',
   'src/host/http/routers/service-category-routes.js -> middleware/keycloak-auth-middleware',
@@ -226,7 +219,7 @@ function makeGate(root) {
       for (const { target } of scan(file).imports) {
         if (target === null) continue; // its tool libraries are the adapter's job
         const r = relSrc(target);
-        if (inZone(r, 'ports')) continue;
+        if (inZone(r, 'ports') || inZone(r, 'domain')) continue;
         if (tool && inZone(r, tool)) continue;
         v.push(`${relRoot(file)} -> ${relRoot(target)}`);
       }
@@ -317,7 +310,7 @@ describe('architecture: import boundaries', () => {
     expect(gate.c2()).toEqual([]);
   });
 
-  test('C3: an adapter imports only ports and its own tool directory', () => {
+  test('C3: an adapter imports only ports, domain and its own tool directory', () => {
     // Equality, both ways: a new legacy edge goes red (not in the list) and a
     // stale entry goes red too (listed, no longer imported) - that is what
     // makes the ratchet shrink-only. Non-legacy edges are fatal regardless.

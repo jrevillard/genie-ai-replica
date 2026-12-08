@@ -1,7 +1,7 @@
 const {
   translationCacheKey,
   TRANSLATION_LOGIC_VERSION
-} = require('../../../services/translation/translation-cache-key');
+} = require('../../../src/domain/translation/translation-cache-key');
 
 describe('translationCacheKey', () => {
   // The version is written out rather than interpolated from the module: a

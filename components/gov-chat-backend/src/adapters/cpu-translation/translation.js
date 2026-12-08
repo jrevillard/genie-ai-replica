@@ -1,12 +1,8 @@
 const { logger } = require('../../../shared-lib');
 const { Worker } = require('worker_threads');
 const path = require('path');
-const { languageForLog } = require('../../../services/translation/language-log');
-const {
-  ownLanguageCode,
-  hasOwnLanguage,
-  supportedLanguages
-} = require('../../../services/translation/language-map-lookup');
+const { languageForLog } = require('../../domain/translation/language-log');
+const { ownLanguageCode, hasOwnLanguage, supportedLanguages } = require('../../domain/translation/language-map-lookup');
 
 /**
  * CPU Translation Backend

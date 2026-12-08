@@ -2,7 +2,7 @@ require('dotenv').config();
 const { aql } = require('arangojs');
 const { logger, dbService } = require('../shared-lib');
 const { NotFoundError } = require('../middleware/errors');
-const { normalizeRequestedLanguage } = require('./translation/language-request');
+const { normalizeRequestedLanguage } = require('../src/domain/translation/language-request');
 const api = require('@opentelemetry/api');
 const { parsePositiveInt } = require('../shared-lib');
 const retrievalConfigClient = require('./retrieval-config-client');

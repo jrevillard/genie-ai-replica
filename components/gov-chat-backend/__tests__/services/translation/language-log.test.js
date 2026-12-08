@@ -1,6 +1,6 @@
 'use strict';
 
-const { languageForLog } = require('../../../services/translation/language-log');
+const { languageForLog } = require('../../../src/domain/translation/language-log');
 
 describe('the bounded form of a caller-supplied language', () => {
   it('uses the shared sentinel for a value that is not a string', () => {

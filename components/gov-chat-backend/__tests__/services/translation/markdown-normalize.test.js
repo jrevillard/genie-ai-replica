@@ -1,4 +1,4 @@
-const { normalizeInlineSpacing } = require('../../../services/translation/markdown-normalize');
+const { normalizeInlineSpacing } = require('../../../src/domain/translation/markdown-normalize');
 
 // Helpers to build synthetic remark AST fragments.
 const text = (value) => ({ type: 'text', value });

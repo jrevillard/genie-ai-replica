@@ -89,7 +89,7 @@ The BFF's counterpart of the agent service's R1/R2:
 |---|---|
 | `domain/` | only `domain/` and `ports/` — no I/O library, no adapter, no express |
 | `ports/` | nothing concrete (in JS: no imports beyond JSDoc types) |
-| `adapters/` | only `ports/` and its own tool directory |
+| `adapters/` | `ports/`, `domain/` (dependencies point inward) and its own tool directory |
 | `host/` | anything (it is the composition root) |
 
 Rule names used by the gate (the plan's vocabulary; the agent service's own
@@ -100,7 +100,7 @@ R1/R2 are different rules and are not reused here):
 | C1 | `domain/` imports only `domain/` and `ports/` |
 | R1 | `domain/` imports no I/O library (`express`, `arangojs`, `axios`, `ioredis`, `redis`, `pg`, `nodemailer`, `fs`, `child_process`, `http`, `https`, `net`, `shared-lib`, …) |
 | C2 | `ports/` imports nothing concrete |
-| C3 | an adapter imports only `ports/` and its own tool directory |
+| C3 | an adapter imports only `ports/`, `domain/` and its own tool directory |
 | C4 | `host/` imports no legacy file (the allowlist shrinks only) |
 
 Bare package specs (`require('shared-lib')`) are checked by R1's forbidden

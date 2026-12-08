@@ -1,6 +1,6 @@
 'use strict';
 
-const { normalizeRequestedLanguage } = require('../../../services/translation/language-request');
+const { normalizeRequestedLanguage } = require('../../../src/domain/translation/language-request');
 
 /**
  * The canonical form of a caller-supplied language.

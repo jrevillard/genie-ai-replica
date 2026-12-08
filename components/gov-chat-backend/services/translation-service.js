@@ -5,12 +5,12 @@ const { createRedisCacheClient } = require('./redis-cache-client');
 // Import backend modules
 const CpuTranslateBackend = require('../src/adapters/cpu-translation/translation');
 const GpuTranslateBackend = require('../src/adapters/vllm/translation');
-const { splitEdges } = require('./translation/text-edges');
-const { normalizeInlineSpacing } = require('./translation/markdown-normalize');
-const { translationCacheKey } = require('./translation/translation-cache-key');
+const { splitEdges } = require('../src/domain/translation/text-edges');
+const { normalizeInlineSpacing } = require('../src/domain/translation/markdown-normalize');
+const { translationCacheKey } = require('../src/domain/translation/translation-cache-key');
 const { UnsupportedLanguageError } = require('./translation/unsupported-language');
-const { languageForLog } = require('./translation/language-log');
-const { normalizeRequestedLanguage } = require('./translation/language-request');
+const { languageForLog } = require('../src/domain/translation/language-log');
+const { normalizeRequestedLanguage } = require('../src/domain/translation/language-request');
 
 // --- Read settings from environment variables ---
 const DEFAULT_THREADS = 4;

@@ -1,12 +1,8 @@
 const { logger, parsePositiveInt } = require('../../../shared-lib');
 const http = require('http');
 const https = require('https');
-const { languageForLog } = require('../../../services/translation/language-log');
-const {
-  ownLanguageCode,
-  hasOwnLanguage,
-  supportedLanguages
-} = require('../../../services/translation/language-map-lookup');
+const { languageForLog } = require('../../domain/translation/language-log');
+const { ownLanguageCode, hasOwnLanguage, supportedLanguages } = require('../../domain/translation/language-map-lookup');
 
 // API key for remote GPU node authentication (standard OpenAI Bearer token)
 const VLLM_API_KEY = process.env.VLLM_API_KEY || '';

@@ -22,12 +22,18 @@ function createRetrievalConfigConnector({ baseUrl, timeoutMs } = {}) {
      * @returns {Promise<Object>} the parsed JSON body
      */
     async fetchJson(path, bearerHeader) {
-      // The egress guard sits with the concatenation: a fixed base plus a
-      // relative path can never become an arbitrary URL.
-      if (typeof path !== 'string' || path.includes('://')) {
+      // The egress guard sits with the concatenation: the composed URL must
+      // keep the configured origin ('@host' or '//host' would rewrite it).
+      let url = null;
+      try {
+        url = new URL(path, base.endsWith('/') ? base : `${base}/`);
+      } catch {
+        // a non-string path never parses
+      }
+      if (!url || url.origin !== new URL(base).origin) {
         throw new Error(`retrieval-config connector: rejected non-relative path: ${String(path).slice(0, 80)}`);
       }
-      const res = await axios.get(`${base}${path}`, {
+      const res = await axios.get(url.href, {
         headers: { Authorization: bearerHeader },
         timeout: timeoutMs
       });

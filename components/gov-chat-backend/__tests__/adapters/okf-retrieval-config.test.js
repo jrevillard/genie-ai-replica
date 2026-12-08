@@ -29,9 +29,11 @@ describe('adapters/okf retrieval-config', () => {
     await expect(c.fetchJson('/x', 'Bearer t')).rejects.toBe(err);
   });
 
-  it('rejects a non-relative path', async () => {
+  // '@evil.example/x' is not an attack once resolved properly (URL keeps the base origin);
+  // the concatenation was the flaw. These DO change the origin.
+  it.each(['http://evil.example/x', '//evil.example/x'])('rejects a path that leaves the origin (%s)', async (path) => {
     const c = create({ baseUrl: 'http://okf:3002', timeoutMs: 3000 });
-    await expect(c.fetchJson('http://evil.example/x', 'Bearer t')).rejects.toThrow(/non-relative path/);
+    await expect(c.fetchJson(path, 'Bearer t')).rejects.toThrow(/non-relative path/);
     expect(mockGet).not.toHaveBeenCalled();
   });
 

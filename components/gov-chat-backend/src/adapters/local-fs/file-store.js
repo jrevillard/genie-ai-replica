@@ -1,6 +1,7 @@
 // The local-filesystem connector of the file-store port. It owns the fs calls
 // and the path sanitizing; the profile service keeps its policy and logging.
 const fs = require('fs');
+const path = require('path');
 const { sanitizePath } = require('../../domain/security/path-sanitizer');
 
 /**
@@ -16,7 +17,11 @@ function createFileStore({ uploadDir, logger = null }) {
       if (createdDir) fs.mkdirSync(dir, { recursive: true });
       const filePath = sanitizePath(dir, fileName, logger);
       await fs.promises.writeFile(filePath, content);
-      return { key: `${userKey}/${fileName}`, createdDir };
+      // The key describes where the file ACTUALLY landed (the sanitized path),
+      // not the raw inputs: a normalizing input (a/../b) must not point the
+      // public URL elsewhere.
+      const key = path.relative(uploadDir, filePath).split(path.sep).join('/');
+      return { key, createdDir };
     },
 
     async read(sourcePath) {

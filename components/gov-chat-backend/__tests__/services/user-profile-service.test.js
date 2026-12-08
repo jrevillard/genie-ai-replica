@@ -31,6 +31,7 @@ jest.mock('fs', () => ({
 }));
 
 jest.mock('path', () => ({
+  ...jest.requireActual('path'),
   join: jest.fn((...parts) => parts.join('/')),
   extname: jest.fn((name) => {
     const dot = name.lastIndexOf('.');

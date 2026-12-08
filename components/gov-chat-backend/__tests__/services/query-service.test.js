@@ -1702,8 +1702,7 @@ describe('QueryService', () => {
     });
 
     it('should link query to message', async () => {
-      mockDb
-        .query
+      mockDb.query
         .mockResolvedValueOnce(
           createMockCursor([
             {
@@ -1730,8 +1729,7 @@ describe('QueryService', () => {
     });
 
     it('should use default options when not provided', async () => {
-      mockDb
-        .query
+      mockDb.query
         .mockResolvedValueOnce(createMockCursor([{ _key: 'msg-1', conversationId: 'conv-1' }]))
         .mockResolvedValueOnce(createMockCursor([1]));
       await queryService.linkQueryToMessage('query-1', 'msg-1');
@@ -1762,8 +1760,7 @@ describe('QueryService', () => {
       // Ownership of a conversation is the userConversations edge, not a
       // userId field on the conversation document (which createConversation
       // never writes) — the gate must read the edge.
-      mockDb
-        .query
+      mockDb.query
         .mockResolvedValueOnce(createMockCursor([{ _key: 'msg-1', conversationId: 'conv-1' }]))
         .mockResolvedValueOnce(createMockCursor([1]));
       await queryService.linkQueryToMessage('query-1', 'msg-1', {}, 'owner-key');
@@ -1774,8 +1771,7 @@ describe('QueryService', () => {
     });
 
     it('should refuse a message whose conversation has no owner edge for the caller', async () => {
-      mockDb
-        .query
+      mockDb.query
         .mockResolvedValueOnce(createMockCursor([{ _key: 'msg-1', conversationId: 'conv-1' }]))
         .mockResolvedValueOnce(createMockCursor([]));
       await expect(queryService.linkQueryToMessage('query-1', 'msg-1', {}, 'intruder-key')).rejects.toThrow(

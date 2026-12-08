@@ -2785,17 +2785,21 @@ class QueryService {
           ? String(message.conversationId).split('/').pop()
           : String(message.conversationId);
         const ownerCursor = await this.db.query(
+          // ONE FILTER clause: the arcade translator renders every FILTER as
+          // its own WHERE clause, and ArcadeDB rejects a second WHERE (the
+          // single-FILTER form every other userConversations read uses).
           `
         FOR edge IN userConversations
-          FILTER edge._to == @conversationId
-          FILTER edge._from == @userFrom AND edge.role == 'owner'
+          FILTER edge._to == @conversationId AND edge._from == @userFrom AND edge.role == 'owner'
           LIMIT 1
           RETURN 1
       `,
           { conversationId: `conversations/${convKey}`, userFrom: `users/${userKey}` }
         );
         owned = (await ownerCursor.next()) != null;
-        message.conversationId = convKey;
+        // Keep the RAW conversationId for linkQueryToConversation: it
+        // re-reads the message and compares against the stored value, so a
+        // full 'conversations/<key>' id must not arrive normalized.
       }
 
       if (!message || !owned) {

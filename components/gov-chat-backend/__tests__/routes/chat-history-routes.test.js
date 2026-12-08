@@ -693,15 +693,15 @@ describe('GET /api/chat/query/:queryId/messages', () => {
     expect(chatHistoryService.findMessagesForQuery).toHaveBeenCalledWith('q-1', mockUser.iss_sub);
   });
 
-  it('should return 403 when caller does not own the query', async () => {
+  it('should answer a foreign query with the same 404 as a missing one', async () => {
     chatHistoryService.findMessagesForQuery.mockResolvedValue({ forbidden: true });
 
     const response = await authGet('/api/chat/query/q-other/messages');
 
-    expect(response.status).toBe(403);
+    expect(response.status).toBe(404);
     expect(response.body).toEqual({
       success: false,
-      message: 'Access denied'
+      message: 'Query not found'
     });
   });
 
@@ -717,16 +717,13 @@ describe('GET /api/chat/query/:queryId/messages', () => {
     });
   });
 
-  it('should return 400 when userId is missing', async () => {
+  it('should return 401 when userId is missing', async () => {
     userProvisioningService.provisionUser.mockResolvedValue({ ...mockUser, iss_sub: undefined });
 
     const response = await authGet('/api/chat/query/q-1/messages');
 
-    expect(response.status).toBe(400);
-    expect(response.body).toEqual({
-      success: false,
-      message: 'User ID is required'
-    });
+    expect(response.status).toBe(401);
+    expect(response.body).toEqual({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
     expect(chatHistoryService.findMessagesForQuery).not.toHaveBeenCalled();
   });
 });

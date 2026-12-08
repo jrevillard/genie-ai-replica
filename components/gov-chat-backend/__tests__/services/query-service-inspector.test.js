@@ -311,8 +311,7 @@ describe('QueryService — Inspector methods', () => {
 
     it('should strip the pause block server-side pair from every listed row', async () => {
       const pause = { pause_id: 'p1', continuation: 'signed-blob', decided: false, prompt: 'Approve?' };
-      mockDb
-        .query
+      mockDb.query
         .mockResolvedValueOnce(
           createMockCursor([
             { _key: 'q1', metadata: { agent_run: { pause } } },

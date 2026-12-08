@@ -623,10 +623,7 @@ module.exports = (chatHistoryService) => {
     try {
       const userId = extractUserId(req);
       if (!userId) {
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required'
-        });
+        return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
       }
 
       const { queryId } = req.params;
@@ -634,16 +631,13 @@ module.exports = (chatHistoryService) => {
 
       const result = await chatHistoryService.findMessagesForQuery(queryId, userId);
 
-      if (result === null) {
+      // The shared-404 idiom: a foreign query and a missing one answer the
+      // SAME 404 — a 403 for the foreign one would confirm the id exists and
+      // belongs to someone else (the #2416 oracle).
+      if (result === null || (result && result.forbidden)) {
         return res.status(404).json({
           success: false,
           message: 'Query not found'
-        });
-      }
-      if (result && result.forbidden) {
-        return res.status(403).json({
-          success: false,
-          message: 'Access denied'
         });
       }
 

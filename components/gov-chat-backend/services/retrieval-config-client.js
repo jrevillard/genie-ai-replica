@@ -41,7 +41,7 @@
 // legacy default takes over — a deployment-mode change during a long
 // upstream outage must not shadow the real posture for the whole outage.
 
-const axios = require('axios');
+const { createRetrievalConfigConnector } = require('../src/adapters/okf/retrieval-config');
 const nodeCrypto = require('crypto');
 const { logger, parsePositiveInt } = require('../shared-lib');
 
@@ -94,6 +94,11 @@ const REQUEST_TIMEOUT_MS = envPositiveInt(
 // how fresh the CACHE is, and an operator raising it to cut upstream load must
 // not silently widen the window in which an unverified posture is trusted.
 const LKG_MAX_AGE_MS = 5 * 60 * 1000; // 5 minutes
+
+const retrievalConfigConnector = createRetrievalConfigConnector({
+  baseUrl: OKF_SERVER_URL,
+  timeoutMs: REQUEST_TIMEOUT_MS
+});
 
 /**
  * OKF feature flag (2026-10-21, merge prep): OKF_ENABLED=0 parks the OKF
@@ -323,16 +328,14 @@ async function fetchUpstream(path, bearerHeader, correlationId) {
     throw new Error(`retrieval-config-client: rejected non-relative path: ${String(path).slice(0, 80)}`);
   }
   const started = Date.now();
-  const res = await axios.get(`${OKF_SERVER_URL}${path}`, {
-    headers: { Authorization: bearerHeader },
-    timeout: REQUEST_TIMEOUT_MS
-  });
+  // The HTTP leg is the retrieval-config port's connector (src/adapters/okf).
+  const data = await retrievalConfigConnector.fetchJson(path, bearerHeader);
   logger.debug('RetrievalConfigClient.upstream_ok', {
     path,
     correlationId,
     duration_ms: Date.now() - started
   });
-  return res.data;
+  return data;
 }
 
 /**

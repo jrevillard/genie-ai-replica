@@ -492,7 +492,11 @@ async function listConformanceDebt(req, res, next) {
     // Hitting the cap is REPORTED (truncated), never silent: repos past it
     // would otherwise just vanish from the debt view (review round 1).
     for (let page = 0; page < 100; page++) {
-      const result = await repoService.list({ authz, cursor, limit: 100 });
+      // #2438 review round: the aggregation reads four card fields
+      // (repo_id/name/domain/lifecycle_state) — page the SUMMARY
+      // projection, never full docs (the #2191 cost class; the summary
+      // carries all four, pinned by the projection contract test).
+      const result = await repoService.list({ authz, cursor, limit: 100, projection: 'summary' });
       for (const item of result.items || []) byId.set(item.repo_id, item);
       if (!result.next_cursor) {
         cursor = null;

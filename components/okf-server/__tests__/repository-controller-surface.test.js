@@ -1498,8 +1498,20 @@ describe('repository-controller — conformance-debt aggregation (#948)', () => 
     expect(res.statusCode).toBe(200);
     // The page loop followed next_cursor to exhaustion.
     expect(repoService.list).toHaveBeenCalledTimes(2);
-    expect(repoService.list).toHaveBeenNthCalledWith(1, { authz: null, cursor: null, limit: 100 });
-    expect(repoService.list).toHaveBeenNthCalledWith(2, { authz: null, cursor: 'page-2', limit: 100 });
+    // #2438 review round: the aggregation reads four card fields — it must
+    // page the SUMMARY projection, never full docs (the #2191 cost class).
+    expect(repoService.list).toHaveBeenNthCalledWith(1, {
+      authz: null,
+      cursor: null,
+      limit: 100,
+      projection: 'summary'
+    });
+    expect(repoService.list).toHaveBeenNthCalledWith(2, {
+      authz: null,
+      cursor: 'page-2',
+      limit: 100,
+      projection: 'summary'
+    });
     // ONE aggregation call over the UNION of pages.
     expect(conformanceService.getDebtByRepos).toHaveBeenCalledTimes(1);
     expect(conformanceService.getDebtByRepos).toHaveBeenCalledWith(['ra', 'rb', 'rc']);

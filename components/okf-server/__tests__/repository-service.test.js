@@ -1126,7 +1126,7 @@ describe('list summary projection (#2191 — 5.2 MB → KB)', () => {
     head: { version: 'v3', computed_at: 't' },
     // #2438: the store doc carries the PII markers live — they survived
     // only behind GET /:id before the fix.
-    pii_scan_status: 'clean',
+    pii_scan_status: 'complete',
     pii_scanned_at: '2026-11-04T00:00:00Z',
     pii_ack: { by: 'steward@itu', at: '2026-11-04T01:00:00Z', flagged_concepts: 1 },
     ...HEAVY,
@@ -1695,18 +1695,31 @@ describe('summary projection carries the PII banner inputs (#2438 — every scan
   });
 
   test('projection:summary ships pii_scan_status/pii_scanned_at/pii_ack — the banner inputs survive', async () => {
-    db.query.mockResolvedValue({
-      all: async () => [
-        seed('r1', {
-          status: 'clean',
-          at: '2026-12-07T10:00:00.000Z',
-          ack: { by: 'steward@itu', at: '2026-12-07T11:00:00.000Z', flagged_concepts: 2 }
-        })
-      ]
+    // Distinct answers per attach query (the #2191 describe's !1095 rule —
+    // one shared answer made the counts pass incidentally): each attach
+    // proves its own supply; the list query returns the seed rows. The
+    // status vocabulary is the real writer's: repo-level scans record only
+    // 'complete'/'pending' ('clean' is a concept-level pii_state).
+    db.query.mockImplementation(async (query, bind) => {
+      const q = String(query || '');
+      if (q.includes('index_status') && bind && bind.st === 'failed') {
+        return { all: async () => [{ repo_id: 'r1', n: 1 }] };
+      }
+      if (q.includes('index_status')) return { all: async () => [{ repo_id: 'r1', n: 2 }] };
+      if (q.includes('COLLECT repo_id')) return { all: async () => [{ repo_id: 'r1', n: 5 }] };
+      return {
+        all: async () => [
+          seed('r1', {
+            status: 'complete',
+            at: '2026-12-07T10:00:00.000Z',
+            ack: { by: 'steward@itu', at: '2026-12-07T11:00:00.000Z', flagged_concepts: 2 }
+          })
+        ]
+      };
     });
     const result = await repoService.list({ projection: 'summary' });
     const item = result.items[0];
-    expect(item.pii_scan_status).toBe('clean');
+    expect(item.pii_scan_status).toBe('complete');
     expect(item.pii_scanned_at).toBe('2026-12-07T10:00:00.000Z');
     expect(item.pii_ack).toMatchObject({ by: 'steward@itu', flagged_concepts: 2 });
     // the heavy payload still never ships:
@@ -1717,6 +1730,7 @@ describe('summary projection carries the PII banner inputs (#2438 — every scan
     db.query.mockResolvedValue({ all: async () => [seed('r2', { status: undefined, at: undefined, ack: undefined })] });
     const result = await repoService.list({ projection: 'summary' });
     expect(result.items[0]).not.toHaveProperty('pii_scan_status');
+    expect(result.items[0]).not.toHaveProperty('pii_scanned_at');
     expect(result.items[0]).not.toHaveProperty('pii_ack');
   });
 });

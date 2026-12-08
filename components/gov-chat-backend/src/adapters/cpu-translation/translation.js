@@ -152,11 +152,9 @@ class CpuTranslateBackend {
    */
   loadLanguageMap(modelId) {
     try {
-      // Map model IDs to language map files
-      // Static map (the paths are literals, so the import-boundary gate sees
-      // them): both model ids map to the NLLB-200 map today.
-      // Static literal specs (the gate sees them), loaded lazily: only the
-      // selected model's map is required.
+      // Static literal specs (the import-boundary gate sees them), loaded
+      // lazily: only the selected model's map is required. Both model ids map
+      // to the NLLB-200 map today.
       const modelToMap = {
         'Xenova/nllb-200-distilled-600M': () => require('../../../services/translation/language-maps/nllb-200-map.js'),
         'facebook/nllb-200-distilled-600M': () => require('../../../services/translation/language-maps/nllb-200-map.js')

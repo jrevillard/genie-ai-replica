@@ -21,12 +21,16 @@
  * - ARANGO_PASSWORD (required)
  */
 
-require('dotenv').config({ path: require('path').join(__dirname, '../../../.env') });
+// Review round (#2434) — this file LIVES in scripts/migrations (it moved at
+// some point and kept the pre-move paths): the old MIGRATIONS_DIR resolved
+// to scripts/migrations/scripts/migrations (ENOENT on every run) and the
+// .env path landed on components/.env. Both now point where the file is.
+require('dotenv').config({ path: require('path').join(__dirname, '../../../../.env') });
 const { Database } = require('arangojs');
 const fs = require('fs');
 const path = require('path');
 
-const MIGRATIONS_DIR = path.join(__dirname, 'scripts', 'migrations');
+const MIGRATIONS_DIR = __dirname;
 const COLLECTION_NAME = 'schema_migrations';
 
 async function main() {

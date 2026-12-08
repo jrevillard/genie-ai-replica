@@ -1,0 +1,39 @@
+{{- $agent := .Values.agent | default dict -}}
+{{- $dataArangodb := (.Values.data | default dict).arangodb | default dict -}}
+{{- if and (eq true $agent.enabled) ($dataArangodb.enabled | default false) }}
+{{- /*
+  Egress for the agent run store's provisioning Job (ADR-017 D2). It
+  carries component "migrate-agent-store" so it never joins a Service's
+  EndpointSlice, and therefore inherits no default-allow egress:
+  ArangoDB on 8529 is the only thing the migration image dials.
+*/ -}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "genieai-common.fullname" . }}-agent-run-store-migrations
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "genieai-common.labels" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "migrate-agent-store") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      genieai.io/component: migrate-agent-store
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: 8529
+{{- end }}

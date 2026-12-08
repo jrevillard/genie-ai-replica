@@ -125,6 +125,53 @@ function extractWikiLinks(text) {
 }
 
 /**
+ * The ONE three-source link composition (David's spec, 2026-09-05): the
+ * author graph composes from body .md hyperlinks (FR-7), wiki-style
+ * [[target.md|label]] links, and the frontmatter's OWN links[] + relations
+ * entries — all self-filtered. parseConcept calls this with the parsed
+ * frontmatter; the concept SPLIT calls it per part (#1856) so each part's
+ * outgoing links derive from the part's OWN body plus the carried
+ * frontmatter — the inherited-links spurious-edge bug stays impossible.
+ * Broken/malformed links are tolerated (FR-7): malformed entries are
+ * skipped, never fatal.
+ * @param {string} body the markdown body
+ * @param {object|null} frontmatter the raw frontmatter (links[] + relations)
+ * @param {string} ownId this concept's own id — links to it are dropped
+ * @returns {Array<{to_concept_id: string, label: string}>}
+ */
+function extractConceptLinks(body, frontmatter, ownId) {
+  const links = extractLinks(body, ownId);
+  // frontmatter links[] — shapes tolerated: {target: './x.md', label?} |
+  // {to_concept_id} | './x.md'. A target ending .md resolves via
+  // conceptIdFromPath (folder prefixes are presentation).
+  const fmLinks = Array.isArray(frontmatter && frontmatter.links) ? frontmatter.links : [];
+  for (const fl of fmLinks) {
+    if (!fl) continue;
+    const target = typeof fl === 'string' ? fl : fl.target || (fl.to_concept_id ? fl.to_concept_id + '.md' : null);
+    if (typeof target !== 'string' || !target.toLowerCase().endsWith('.md')) continue;
+    const cid = conceptIdFromPath(target);
+    if (cid && cid !== ownId)
+      links.push({ to_concept_id: cid, label: (typeof fl === 'object' && (fl.label || fl.anchor)) || '' });
+  }
+  // frontmatter relations — { relation_type: ['[[x.md|label]]', ...] }.
+  const rel = frontmatter && frontmatter.relations;
+  if (rel && typeof rel === 'object') {
+    for (const [relation, value] of Object.entries(rel)) {
+      const entries = Array.isArray(value) ? value : [value];
+      for (const entry of entries) {
+        if (typeof entry !== 'string') continue;
+        for (const wl of extractWikiLinks(entry)) {
+          if (wl.to_concept_id && wl.to_concept_id !== ownId) {
+            links.push({ to_concept_id: wl.to_concept_id, label: wl.label || relation });
+          }
+        }
+      }
+    }
+  }
+  return links;
+}
+
+/**
  * Extract structural concept→concept links from the markdown body (FR-7).
  * Walks markdown-it `link_open` tokens ONLY (image tokens excluded). For each
  * link whose target ends in `.md`, emits { to_concept_id, label }. Broken
@@ -249,41 +296,13 @@ async function parseConcept(markdown, ctx = {}) {
     const concept_id = conceptIdFromPath(ctx.path);
     if (concept_id) span.setAttribute('okf.concept_id', concept_id);
 
-    // LINK RESOLUTION (David's spec, 2026-09-05): the author graph composes
-    // from THREE sources, all self-filtered (rule 2) — body .md hyperlinks
-    // (FR-7), wiki-style [[target.md|label]] links, and the frontmatter's OWN
-    // links[] + relations entries (the converter writes the resolved crawl
-    // cross-links into frontmatter so stewards can curate them in markdown).
+    // LINK RESOLUTION (David's spec, 2026-09-05): the ONE three-source
+    // composition (body .md hyperlinks + wiki links + frontmatter links[] and
+    // relations), shared verbatim with the split's per-part re-derivation
+    // (#1856 — one mechanism, the split cannot drift from the import).
     let links = [];
     try {
-      links = extractLinks(body, concept_id);
-      // frontmatter links[] — shapes tolerated: {target: './x.md', label?} |
-      // {to_concept_id} | './x.md'. A target ending .md resolves via
-      // conceptIdFromPath (folder prefixes are presentation).
-      const fmLinks = Array.isArray(parsed.data && parsed.data.links) ? parsed.data.links : [];
-      for (const fl of fmLinks) {
-        if (!fl) continue;
-        const target = typeof fl === 'string' ? fl : fl.target || (fl.to_concept_id ? fl.to_concept_id + '.md' : null);
-        if (typeof target !== 'string' || !target.toLowerCase().endsWith('.md')) continue;
-        const cid = conceptIdFromPath(target);
-        if (cid && cid !== concept_id)
-          links.push({ to_concept_id: cid, label: (typeof fl === 'object' && (fl.label || fl.anchor)) || '' });
-      }
-      // frontmatter relations — { relation_type: ['[[x.md|label]]', ...] }.
-      const rel = parsed.data && parsed.data.relations;
-      if (rel && typeof rel === 'object') {
-        for (const [relation, value] of Object.entries(rel)) {
-          const entries = Array.isArray(value) ? value : [value];
-          for (const entry of entries) {
-            if (typeof entry !== 'string') continue;
-            for (const wl of extractWikiLinks(entry)) {
-              if (wl.to_concept_id && wl.to_concept_id !== concept_id) {
-                links.push({ to_concept_id: wl.to_concept_id, label: wl.label || relation });
-              }
-            }
-          }
-        }
-      }
+      links = extractConceptLinks(body, parsed.data, concept_id);
     } catch (err) {
       // Broken/malformed links are tolerated (FR-7); never fatal.
       logger.warn('OKF link extraction failed (non-fatal)', { path: ctx.path, error: err.message });
@@ -318,6 +337,7 @@ async function parseConcept(markdown, ctx = {}) {
 
 module.exports = {
   parseConcept,
+  extractConceptLinks,
   ParseError,
   // exported for unit testing
   deriveTrustTier,

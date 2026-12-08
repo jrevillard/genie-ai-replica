@@ -1,3 +1,5 @@
+// Copyright (C) 2026 International Telecommunication Union (ITU)
+// SPDX-License-Identifier: Apache-2.0
 // run-pool — THE fixed-size worker pool for okf-server (2026-11-14).
 //
 // Four copies of this idiom already existed (ingest-service _pool,

@@ -16,7 +16,6 @@ from pathlib import Path
 import pytest
 from conftest import FakeMemoryStore, assert_module_aql_fakes_faithful
 
-import capabilities.adapters.memory as memory_module
 from capabilities.adapters.memory import ArangoMemoryStore
 from capabilities.contract import OperationBudget
 from capabilities.memory import MemoryItem, MemoryKind, MemoryProvenance, MemoryScope
@@ -45,42 +44,38 @@ class FakeAql:
         return self.rows
 
 
-class FakeCollection:
-    """The collection double: reports no TTL index until one is added."""
+PROVISIONED_INDEXES = [
+    {"type": "ttl", "fields": ["expires_at"], "expiry_time": 0},
+    {"type": "persistent", "fields": ["scope.user_id", "created_at"]},
+]
 
-    def __init__(self):
-        self.added_indexes: list[dict] = []
+
+class FakeCollection:
+    """The collection double: the indexes the migrate tier provisioned."""
+
+    def __init__(self, indexes=None):
+        self._indexes = list(PROVISIONED_INDEXES if indexes is None else indexes)
 
     def indexes(self):
-        return list(self.added_indexes)
-
-    def add_ttl_index(self, fields=None, expiry_time=None):
-        self.added_indexes.append({"type": "ttl", "fields": list(fields), "expiry_time": expiry_time})
-        return {"id": "idx1"}
-
-    def add_persistent_index(self, fields=None):
-        self.added_indexes.append({"type": "persistent", "fields": list(fields)})
-        return {"id": "idx2"}
+        return list(self._indexes)
 
 
 class FakeDb:
-    """The db double: the aql surface plus the collection-admin surface
-    the store's bootstrap uses."""
+    """The db double: the aql surface plus the store's schema surface
+    (read-only - the migrate tier provisions, the store only demands)."""
 
-    def __init__(self, rows=None):
+    def __init__(self, rows=None, *, exists=True, indexes=None, schema_error=None):
         self.aql = FakeAql(rows)
-        self._collection = FakeCollection()
+        self._collection = FakeCollection(indexes)
         self.calls: list[str] = []
-        self._exists = False
+        self._exists = exists
+        self._schema_error = schema_error
 
     def has_collection(self, name):
         self.calls.append(f"has_collection:{name}")
+        if self._schema_error is not None:
+            raise self._schema_error
         return self._exists
-
-    def create_collection(self, name):
-        self.calls.append(f"create_collection:{name}")
-        self._exists = True
-        return self._collection
 
     def collection(self, name):
         self.calls.append(f"collection:{name}")
@@ -128,65 +123,88 @@ def _row(**overrides):
 
 
 # ---------------------------------------------------------------------
-# The bootstrap: the store owns its collection and its TTL index
+# The store is DEMANDED, never created (ADR-017 D2)
 # ---------------------------------------------------------------------
 
 
-def test_the_store_ensures_its_collection_and_its_indexes_exactly_once():
+def test_a_provisioned_store_passes_the_demand():
     db = FakeDb()
     store = ArangoMemoryStore(db, ttl_s=604800, max_per_scope=100, now=lambda: 1000.0)
-    asyncio.run(store.recall("u-1", 10, _BUDGET))
-    asyncio.run(store.recall("u-1", 10, _BUDGET))
-    assert db.calls.count("has_collection:agentMemories") == 1
-    assert "create_collection:agentMemories" in db.calls
-    assert "collection:agentMemories" in db.calls
-    assert db._collection.added_indexes == [
-        {"type": "ttl", "fields": ["expires_at"], "expiry_time": 0},
-        {"type": "persistent", "fields": ["scope.user_id", "created_at"]},
-    ]
+    store.require_provisioned()
+    assert db.calls == ["has_collection:agentMemories", "collection:agentMemories"]
 
 
-def test_concurrent_first_calls_bootstrap_once_not_one_outage_each(monkeypatch):
-    # The serialization pin (agent.memory review): two first calls racing
-    # on a fresh store (the admission lane allows concurrency > 1) take
-    # the ensure lock — at most ONE caller is ever inside the bootstrap
-    # window, so the loser waits instead of racing it to
-    # create_collection and reporting a phantom store outage. The probe
-    # counts concurrent deadline windows at the adapter's deadline call:
-    # the bootstrap's work runs in a thread (it always yields the loop),
-    # so a deleted lock deterministically shows two callers inside at
-    # once and this pin red.
-    db = FakeDb()
+def test_a_missing_collection_is_refused_by_name():
+    # The migrate tier provisions the collection; a deployment missing it
+    # is misprovisioned, and the boot must say WHICH piece is missing and
+    # WHERE it comes from - never create it (the anti-pattern ADR-017 D2
+    # forbids: the runtime schema write under a privileged credential).
+    db = FakeDb(exists=False)
     store = ArangoMemoryStore(db, ttl_s=604800, max_per_scope=100, now=lambda: 1000.0)
-    inside = 0
-    max_inside = 0
-    real_within = memory_module.run_within_deadline
+    with pytest.raises(ValueError, match="agentMemories.*migrate tier"):
+        store.require_provisioned()
+    assert "create_collection:agentMemories" not in db.calls
 
-    async def counted(work, budget):
-        # Only the BOOTSTRAP windows count (entered while ``_ready`` is
-        # still False): the queries' deadline windows overlap by design —
-        # the concurrency the admission lane allows — and the lock exists
-        # for the bootstrap alone.
-        nonlocal inside, max_inside
-        bootstrap_window = not store._ready
-        if bootstrap_window:
-            inside += 1
-            max_inside = max(max_inside, inside)
-        try:
-            return await real_within(work, budget)
-        finally:
-            if bootstrap_window:
-                inside -= 1
 
-    monkeypatch.setattr(memory_module, "run_within_deadline", counted)
+@pytest.mark.parametrize(
+    "indexes, missing",
+    [
+        ([{"type": "persistent", "fields": ["scope.user_id", "created_at"]}], "ttl"),
+        ([{"type": "ttl", "fields": ["expires_at"], "expiry_time": 0}], "persistent"),
+    ],
+)
+def test_a_missing_index_is_refused_by_name(indexes, missing):
+    # The TTL index retires expired docs; the compound index keeps the
+    # recall and the prune bounded to ONE user's compartment. Either one
+    # missing is a deployment defect: the store refuses and names it.
+    db = FakeDb(indexes=indexes)
+    store = ArangoMemoryStore(db, ttl_s=604800, max_per_scope=100, now=lambda: 1000.0)
+    with pytest.raises(ValueError, match=f"{missing} index.*migrate tier"):
+        store.require_provisioned()
 
-    async def _race():
-        return await asyncio.gather(store.recall("u-1", 10, _BUDGET), store.recall("u-2", 10, _BUDGET))
 
-    items = asyncio.run(_race())
-    assert items == [(), ()]
-    assert max_inside == 1
-    assert db.calls.count("create_collection:agentMemories") == 1
+def test_an_unreachable_store_is_refused_by_name_never_the_driver_error():
+    # A missing database, an auth refusal or an unreachable server all
+    # surface as a driver exception from the first call: the demand
+    # converts it to the honest ValueError naming the store and the
+    # migrate tier, so the run surface's 503 does not leak a driver
+    # traceback and the operator reads the remedy.
+    db = FakeDb(schema_error=RuntimeError("database not found"))
+    store = ArangoMemoryStore(db, ttl_s=604800, max_per_scope=100, now=lambda: 1000.0)
+    with pytest.raises(ValueError, match="not usable.*migrate tier") as raised:
+        store.require_provisioned()
+    assert isinstance(raised.value.__cause__, RuntimeError)
+
+
+def test_an_unreachable_store_mid_read_is_refused_too():
+    # The connection can die BETWEEN the collection probe and the index
+    # read: the second read converts the same way - a driver exception
+    # escaping here reaches the run surface as an unmapped 500 instead of
+    # the named 503.
+
+    class DyingCollection:
+        def indexes(self):
+            raise ConnectionError("connection lost")
+
+    class DyingDb(FakeDb):
+        def collection(self, name):
+            return DyingCollection()
+
+    store = ArangoMemoryStore(DyingDb(), ttl_s=604800, max_per_scope=100, now=lambda: 1000.0)
+    with pytest.raises(ValueError, match="not usable.*migrate tier") as raised:
+        store.require_provisioned()
+    assert isinstance(raised.value.__cause__, ConnectionError)
+
+
+def test_the_query_path_never_touches_the_schema():
+    # The demand is the ASSEMBLY's (once, at build); the per-call path is
+    # pure AQL - a recall or a write that probed the schema would pay a
+    # round trip per call and could re-create what D2 forbids.
+    db = FakeDb(rows=[_row()])
+    store = ArangoMemoryStore(db, ttl_s=604800, max_per_scope=100, now=lambda: 1000.0)
+    asyncio.run(store.recall("u-1", 10, _BUDGET))
+    asyncio.run(store.write((_item(),), _BUDGET))
+    assert db.calls == []
 
 
 # ---------------------------------------------------------------------
@@ -291,12 +309,6 @@ def test_recall_skips_a_drifted_doc():
 
 def test_the_deadline_bounds_the_store_call():
     class SlowDb:
-        def has_collection(self, name):
-            return True
-
-        def collection(self, name):
-            return FakeCollection()
-
         class aql:
             @staticmethod
             def execute(query, count=None, batch_size=None, ttl=None, bind_vars=None):
@@ -319,7 +331,9 @@ def test_the_deadline_bounds_the_store_call():
 def test_the_builder_builds_the_store_only_when_the_deployment_declares_it(monkeypatch):
     import assembly
 
-    monkeypatch.setattr("arango.ArangoClient", lambda hosts: type("C", (), {"db": lambda self, *a, **k: FakeDb()})())
+    monkeypatch.setattr(
+        "arango.ArangoClient", lambda hosts, **kw: type("C", (), {"db": lambda self, *a, **k: FakeDb()})()
+    )
     enabled = {
         "AGENT_MEMORY_ENABLED": "1",
         "AGENT_MEMORY_TTL_SECONDS": "3600",
@@ -337,7 +351,9 @@ def test_the_builder_builds_the_store_only_when_the_deployment_declares_it(monke
 def test_the_stateless_adapters_carry_the_store_when_declared(monkeypatch):
     import assembly
 
-    monkeypatch.setattr("arango.ArangoClient", lambda hosts: type("C", (), {"db": lambda self, *a, **k: FakeDb()})())
+    monkeypatch.setattr(
+        "arango.ArangoClient", lambda hosts, **kw: type("C", (), {"db": lambda self, *a, **k: FakeDb()})()
+    )
     env = {
         "AGENT_DOCREPO_URL": "http://docrepo.invalid",
         "TEI_EMBEDDING_ENDPOINT": "http://tei.invalid/embed",
@@ -350,6 +366,95 @@ def test_the_stateless_adapters_carry_the_store_when_declared(monkeypatch):
         {key: value for key, value in env.items() if key != "AGENT_MEMORY_ENABLED"}
     )
     assert adapters_off.memory_store is None
+
+
+def test_the_assembly_refuses_a_misprovisioned_store_by_name(monkeypatch):
+    # ADR-017 D2: the agent fails fast on a missing store and never
+    # creates schema itself. The refusal happens at the ASSEMBLY (the boot
+    # of the run surface), names the missing piece, and the run surface's
+    # existing ValueError -> 503 branch carries it.
+    import assembly
+
+    monkeypatch.setattr(
+        "arango.ArangoClient", lambda hosts, **kw: type("C", (), {"db": lambda self, *a, **k: FakeDb(exists=False)})()
+    )
+    env = {
+        "AGENT_DOCREPO_URL": "http://docrepo.invalid",
+        "TEI_EMBEDDING_ENDPOINT": "http://tei.invalid/embed",
+        "TEI_RERANKING_ENDPOINT": "http://tei.invalid/rerank",
+        "AGENT_MEMORY_ENABLED": "1",
+    }
+    with pytest.raises(ValueError, match="agentMemories.*migrate tier"):
+        assembly.build_stateless_adapters(env)
+
+
+def test_the_client_carries_a_short_request_timeout(monkeypatch):
+    # The store's demand runs at the first request against a possibly
+    # unreachable store: the driver's default per-call timeout (60 s, with
+    # retries) would stall the first run for minutes. The assembly pins a
+    # short bound on the store's client only.
+    import arango
+
+    import assembly
+
+    seen: list[dict] = []
+
+    class Client:
+        def __init__(self, hosts, **kwargs):
+            seen.append({"hosts": hosts, **kwargs})
+
+        def db(self, name, **kwargs):
+            return FakeDb()
+
+    monkeypatch.setattr(arango, "ArangoClient", Client)
+    assembly._arango_db_factory(
+        assembly.ArangoConfig.load({"ARANGO_URL": "http://arango.invalid:8529"}),
+        request_timeout=assembly.ARANGO_REQUEST_TIMEOUT_S,
+    )
+    # The corpus client keeps the driver default (its legs run off the loop
+    # under the tool deadline): the bound is the caller's EXPLICIT choice,
+    # never inferred from which database the handle names.
+    assembly._arango_db_factory(assembly.ArangoConfig.load({}), database="the-corpus-db")
+    assert seen[0].get("request_timeout") == assembly.ARANGO_REQUEST_TIMEOUT_S
+    assert "request_timeout" not in seen[1]
+    assert assembly.ARANGO_REQUEST_TIMEOUT_S <= 10  # a SHORT bound, not merely a bound
+
+
+def test_the_corpus_adapters_read_the_corpus_database_and_the_store_writes_its_own(monkeypatch):
+    # ADR-017 D2: one credential, two databases. The corpus factory (the
+    # retrieval legs and the chunk reads) opens CORPUS_ARANGO_DB; the
+    # store's factory opens ARANGO_DB. A swap would point the memory
+    # writes at the corpus - the exact ownership violation the ADR ends.
+    import arango
+
+    import assembly
+
+    opened: list[str] = []
+
+    class Client:
+        def __init__(self, hosts, **kwargs):
+            self.hosts = hosts
+
+        def db(self, name, **kwargs):
+            opened.append(name)
+            return FakeDb()
+
+    monkeypatch.setattr(arango, "ArangoClient", Client)
+    env = {
+        "AGENT_DOCREPO_URL": "http://docrepo.invalid",
+        "TEI_EMBEDDING_ENDPOINT": "http://tei.invalid/embed",
+        "TEI_RERANKING_ENDPOINT": "http://tei.invalid/rerank",
+        "AGENT_MEMORY_ENABLED": "1",
+        "ARANGO_DB": "genie-agent",
+        "CORPUS_ARANGO_DB": "genie-ai",
+    }
+    adapters = assembly.build_stateless_adapters(env)
+    # The store's handle opens at assembly (its schema is demanded there).
+    assert opened == ["genie-agent"]
+    # The corpus handles open at USE (the chunk read here; the retrieval
+    # legs open theirs per search) - and they name the corpus database.
+    asyncio.run(adapters.chunks.read_chunks("GRAPH", "f1", 5))
+    assert opened == ["genie-agent", "genie-ai"]
 
 
 def test_the_composition_root_wires_the_store_into_the_orchestrator(monkeypatch, tmp_path):

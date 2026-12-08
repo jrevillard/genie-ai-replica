@@ -113,8 +113,10 @@ function queryInstructionFor(modelId) {
 //              the averaged forbidden centroid but not its single dominant
 //              forbidden tag. Legit claims never exceed 0.529 on any forbidden
 //              tag -> 0.55 separates.
-const { routeKnobs, floatEnv } = require('./route-knobs');
-const SIBLING_LIMIT = parseInt(process.env.OKF_HEAD_TEST_SIBLING_LIMIT || '20', 10);
+const { routeKnobs, floatEnv, intEnv } = require('./route-knobs');
+// #2343 — intEnv: garbage env degrades to the default (parseInt('garbage') = NaN
+// used to make the sibling bound NaN, and NaN fails every comparison)
+const SIBLING_LIMIT = intEnv(process.env.OKF_HEAD_TEST_SIBLING_LIMIT, 20);
 
 // ---------- math helpers ----------
 
@@ -358,7 +360,7 @@ async function rebuildHead(repoId, opts = {}) {
     span.setAttribute('okf.repo_id', repoId);
     // Authorization + existence go through the same pre-gate every
     // admin repo action uses (404 for foreign repos — anti-enumeration).
-    await repositoryService.getById(repoId, { authz: opts.authz });
+    await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
     const fm = await frontmatterService.readFrontmatterFromRepoDoc(repoId);
     if (!fm) {
       const err = new Error('repo has no stored frontmatter — save tags before rebuilding the head');
@@ -432,11 +434,13 @@ async function routingTest(repoId, payload = {}, opts = {}) {
     // 1. The repo under test (authz pre-gate like every admin action).
     // Review !622 round 9, #78665: batch callers (head-suite runSuite)
     // prefetch this static context ONCE and pass it via opts.prefetched —
-    // getById also computes repo metrics + doc-repo refs per call and
-    // loadSiblings re-scans okf_repositories per row. A prefetcher has
-    // already run the same authz-gated getById this branch would have.
+    // each getById pays the doc read (plus the enrichment in full mode;
+    // #2340 made the pre-flights lean) and loadSiblings re-scans
+    // okf_repositories per row. A prefetcher has already run the same
+    // authz-gated getById this branch would have.
     const prefetched = opts.prefetched || {};
-    const underTest = prefetched.underTest || (await repositoryService.getById(repoId, { authz: opts.authz }));
+    const underTest =
+      prefetched.underTest || (await repositoryService.getById(repoId, { authz: opts.authz, lean: true }));
     // 2. Embed with production fidelity.
     const emb = await embedQuery(query);
     span.setAttribute('okf.headtest.query_chars', query.length);
@@ -780,11 +784,33 @@ object: {"tags": ["...", "..."]}`;
           .filter((t) => !(fm.forbidden || []).includes(t))
           .slice(0, 3);
         // Story 1-8d — mechanical guardrail before anything reaches the UI.
-        const guard = await guardSuggestions(repoId, tags, opts);
+        // WI-6 review round: the veto's positives were only ever wired in
+        // TESTS — the production route carried none, so the poisoning guard
+        // could not fire on this surface. Load the latest run's positives
+        // (fail-soft: an empty list degrades the veto exactly to its
+        // pre-WI-6 shape); an EXPLICIT opts.positiveQueries still wins.
+        // WI-6: the claimed query IS the recovery (suppressing its subject
+        // is the point), so the chip reports recovers against it.
+        let guardPositives = Array.isArray(opts.positiveQueries) ? opts.positiveQueries.filter(Boolean) : null;
+        if (guardPositives === null) {
+          try {
+            const db = await dbService.getConnection();
+            guardPositives = await latestRunPositives(db, repoId);
+          } catch (e) {
+            logger.warn('head-test.explain.positives_load_failed', { repo_id: repoId, error: e.message });
+            guardPositives = [];
+          }
+        }
+        const guard = await guardSuggestions(repoId, tags, {
+          ...opts,
+          positiveQueries: guardPositives,
+          recoverQueries: [query]
+        });
         suggestion = guard.accepted.length
           ? {
               tags: guard.accepted,
               rejected: guard.rejected,
+              ...(guard.impacts && Object.keys(guard.impacts).length ? { impacts: guard.impacts } : {}),
               source: 'llm',
               reason: "suggested forbidden tags for this query's subject (guardrail-screened)"
             }
@@ -818,8 +844,12 @@ object: {"tags": ["...", "..."]}`;
 // poisoning (2026-10-09) applied 'lung-cancer' — the repo's OWN entity tag
 // — and positives collapsed 7/8 -> 2/8. Near-duplicates of already-forbidden
 // tags are rejected too (nothing new to learn).
-const GUARD_SELF_SUBJECT = parseFloat(process.env.OKF_GUARD_SELF_SUBJECT || '0.55');
-const GUARD_DUPLICATE_FORBIDDEN = parseFloat(process.env.OKF_GUARD_DUPLICATE_FORBIDDEN || '0.9');
+// #2343 — floatEnv: garbage env degrades to the default (parseFloat('garbage')
+// = NaN, and every NaN >= x comparison is false — the self-subject veto and
+// the duplicate rejection silently DISABLED, the exact fail-open the epsilon
+// comment below warns about)
+const GUARD_SELF_SUBJECT = floatEnv(process.env.OKF_GUARD_SELF_SUBJECT, 0.55);
+const GUARD_DUPLICATE_FORBIDDEN = floatEnv(process.env.OKF_GUARD_DUPLICATE_FORBIDDEN, 0.9);
 // #2333 WI-2 — the removal guardrail's tolerance: a removal may not move
 // any of the rival's own positive scores down by more than this.
 // garbage env must not silently disable the guard (drop > NaN is always
@@ -830,6 +860,24 @@ const GUARD_REMOVALS_EPSILON = floatEnv(process.env.OKF_GUARD_REMOVALS_EPSILON, 
 // by construction (a removal is not a fence change; the additions leg owns
 // that field).
 const GUARD_REMOVABLE_FIELDS = ['topic', 'entity'];
+
+/**
+ * #2337 WI-6 — the latest run's positive queries for a repo: the veto's
+ * input when a caller supplies none, and the SAME loader the suite
+ * service's pair leg uses (one AQL, one extraction rule). Throws — the
+ * caller owns the failure posture (fail-soft [] in both surfaces).
+ */
+async function latestRunPositives(db, repoId) {
+  const cursor = await db.query(
+    'FOR d IN okf_head_test_runs FILTER d.repo_id == @rid AND d.kind == "run" ' +
+      'SORT d.created_at DESC LIMIT 1 RETURN d',
+    { rid: repoId }
+  );
+  const runs = await cursor.all();
+  return (((runs[0] && runs[0].payload) || {}).results || [])
+    .filter((q) => q && q.kind === 'positive' && typeof q.query === 'string' && q.query)
+    .map((q) => q.query);
+}
 
 /**
  * Screen candidate forbidden tags against the repo's own head vectors AND,
@@ -848,7 +896,7 @@ async function guardSuggestions(repoId, candidates, opts = {}) {
   const knobs = opts.knobs || routeKnobs();
   if (!list.length) return { accepted: [], rejected: [] };
   const repositoryService = require('./repository-service');
-  const repo = await repositoryService.getById(repoId, { authz: opts.authz });
+  const repo = await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   const head = repo && repo.head;
   const ownVectors = [];
   if (head && head.per_field) {
@@ -862,6 +910,16 @@ async function guardSuggestions(repoId, candidates, opts = {}) {
   const positiveVectors = positiveQueries.length
     ? await frontmatterService.teiEmbed(positiveQueries.map((q) => q.query || q))
     : [];
+  // #2337 WI-6 — the MEASURED trade-off beside the veto: recoverQueries
+  // (the victim's stolen positives — suppressing them on the rival is the
+  // recovery) and silenceQueries (the rival's own positives — suppressing
+  // those is the cost). Measured reject-THEN-measure (the /simplify
+  // round): the embed + per-tag counts run AFTER the reject loop, so an
+  // all-rejected proposal pays no measurement RTT. The counts are a
+  // COUNT, never a verdict: the block above stays the hard reject; the
+  // numbers ride the chip and the UI decides (warn + confirm).
+  const recoverQueries = Array.isArray(opts.recoverQueries) ? opts.recoverQueries.filter(Boolean) : null;
+  const silenceQueries = Array.isArray(opts.silenceQueries) ? opts.silenceQueries.filter(Boolean) : null;
   const vecs = await frontmatterService.teiEmbed(list);
   // Per-tag naming data: the repo's own topic/entity/keyword VALUES (the
   // head carries only their centroids — the naming pass needs the tags).
@@ -872,7 +930,11 @@ async function guardSuggestions(repoId, candidates, opts = {}) {
   }
   const ownTagVecs = ownTags.length ? await frontmatterService.teiEmbed(ownTags.map((t) => t.value)) : [];
   const accepted = [];
+  const acceptedVecs = [];
   const rejected = [];
+  // present (as {} at minimum) whenever a measurement list was provided;
+  // undefined on the legacy shape — toEqual treats the absent key the same
+  const impacts = recoverQueries || silenceQueries ? {} : undefined;
   list.forEach((tag, i) => {
     const v = vecs && vecs[i];
     if (!Array.isArray(v)) {
@@ -932,8 +994,47 @@ async function guardSuggestions(repoId, candidates, opts = {}) {
       return;
     }
     accepted.push(tag);
+    acceptedVecs.push(v);
   });
-  return { accepted, rejected };
+  if (impacts && acceptedVecs.length) {
+    const measureTexts = [].concat(recoverQueries || [], silenceQueries || []).map((q) => q.query || q);
+    const measureVectors = measureTexts.length ? await frontmatterService.teiEmbed(measureTexts) : [];
+    // a side whose vectors did not all embed is OMITTED — a partial count
+    // understates the danger (or overstates the gain), so the chip renders
+    // no number it cannot stand behind (the honest-gap rule)
+    const sideCount = (tagVec, queries, offset) => {
+      if (!queries) return null; // the side was never requested
+      if (!queries.length) return 0; // nothing to recover/silence — measured trivially
+      let n = 0;
+      for (let i = 0; i < queries.length; i++) {
+        const qv = measureVectors[offset + i];
+        if (!Array.isArray(qv)) return null; // the pass was partial — the side is out
+        const c = cosine(tagVec, qv);
+        if (c === null) return null; // uncomparable (dimension drift) — same honest gap
+        if (c >= knobs.ROUTE_FORBIDDEN_TAG_MAX) n += 1;
+      }
+      return n;
+    };
+    const recoversOffset = recoverQueries ? recoverQueries.length : 0;
+    if (measureTexts.length) {
+      const missing = measureVectors.filter((v) => !Array.isArray(v)).length;
+      if (missing > 0) {
+        logger.warn('head-test.guard_impacts.partial_embeddings', { requested: measureTexts.length, missing });
+      }
+    }
+    // accepted and acceptedVecs are index-aligned by construction (one
+    // push per accepted tag, in order)
+    acceptedVecs.forEach((v, idx) => {
+      const tag = accepted[idx];
+      const impact = {};
+      const rec = sideCount(v, recoverQueries, 0);
+      const sil = sideCount(v, silenceQueries, recoversOffset);
+      if (rec !== null) impact.recovers = rec;
+      if (sil !== null) impact.silences = sil;
+      if (impact.recovers !== undefined || impact.silences !== undefined) impacts[tag] = impact;
+    });
+  }
+  return { accepted, rejected, impacts };
 }
 
 /**
@@ -977,7 +1078,7 @@ async function guardRemovals(repoId, removals, opts = {}) {
   }
   if (!wanted.length) return { accepted, rejected };
   // the same authz pre-gate every admin repo action uses (anti-enumeration)
-  const repo = await repositoryService.getById(repoId, { authz: opts.authz });
+  const repo = await repositoryService.getById(repoId, { authz: opts.authz, lean: true });
   const head = repo && repo.head;
   // a rival without a usable head (never rebuilt, or a corrupt older one)
   // cannot be simulated against: an undefined dim would shrink the
@@ -1157,6 +1258,7 @@ module.exports = {
   explainRouting,
   guardSuggestions,
   guardRemovals,
+  latestRunPositives,
   embedQuery,
   embedQueryBatch,
   // test surface — ONLY the helpers the specs actually drive; everything

@@ -3890,6 +3890,7 @@ export default {
           when: 'When',
           passRate: 'Pass rate',
           universe: 'Universum',
+          status: 'Status',
           headVersion: 'Head',
           tags: 'Tags',
           actions: 'Bearbeiten',
@@ -3937,7 +3938,40 @@ export default {
         positiveFailuresTitle: 'Warum die Positivfälle nicht mehr bestehen',
         classification:
           'Verlorene Positive: {steal} von einem Rivalen gestohlen, {veto} durch eigene Tags vetoiert, {margin} an der Marge getötet, {nowin} unbeantwortet.',
+        classes: {
+          rivalLexicalEcho: '{n} Frage(n), die ein Nachbar-Repository gewinnt, weil sich seine Wörter ähneln',
+          rivalLexicalEchoAction:
+            'Bringen Sie dem siegreichen Rivalen bei auszuweichen — fügen Sie dessen Verbotsliste unterscheidende Tags hinzu.',
+          outOfFamilyAdvertising:
+            '{n} Frage(n), die dieses Repository beanspruchte, obwohl sie außerhalb dessen liegen, was es beantworten sollte',
+          outOfFamilyAdvertisingAction:
+            'Entfernen oder formulieren Sie die zu breiten Tags um, die das Repository zu Ansprüchen verleiten, die es nicht stellen sollte.',
+          victimForbiddenSelfSabotage: '{n} eigene Frage(n), blockiert durch die eigenen verbotenen Tags',
+          victimForbiddenSelfSabotageAction:
+            'Formulieren Sie den kollidierenden verbotenen Tag um — der Beleg oben nennt ihn.',
+          aspirationalFrontmatter: '{n} Frage(n) zu einem Thema, das kein Repository des bewerteten Umfangs abdeckt',
+          aspirationalFrontmatterAction:
+            'Korrigieren Sie die deklarierten Themen oder teilen Sie den Korpus — diese Fragen wanderten in die Grenzmenge der Suite.',
+          carrierAccessLeak: '{n} Frage(n), beantwortet obwohl außerhalb des bewerteten Umfangs',
+          carrierAccessLeakAction:
+            'Korrigieren Sie den Zugriff — gewähren oder begrenzen Sie den Umfang im Access-Bereich. Keine Tag-Anpassung gilt hier.',
+          marginNoise: '{n} Frage(n) knapp verloren — keine systematische Ursache',
+          marginNoiseAction: 'Wenn sie sich um ein Thema scharen, erwägen Sie eine Teilung des Repository-Umfangs.',
+          evidenceStolen: 'gewonnen von {name}',
+          evidenceMargin: 'Marge {m}',
+          evidenceBelongsTo: 'gehört zu {repo}',
+          evidenceVeto: 'blockiert durch den Tag „{tag}“',
+          evidenceCosine: 'Tag-Nähe {c}',
+          evidenceOutOfScope: 'außerhalb des bewerteten Umfangs'
+        },
         pairAdviceTitle: 'Gestohlene Positive — sortiert nach wiedererlangbaren Fehlern',
+        impactRecovers: 'gewinnt {n} zurück',
+        impactSilences: 'unterdrückt {m}',
+        silenceConfirmTitle: 'Einen Tag anwenden, der Positive unterdrückt?',
+        silenceConfirmBody:
+          'Dieser Vorschlag unterdrückt gemessene Positive im Ziel-Repository und gewinnt die gestohlenen zurück. Die Anwendung ist ein bewusster Trade-off, den die Administration trägt.',
+        silenceCancel: 'Abbrechen',
+        silenceApply: 'Trotzdem anwenden',
         pairRecovers: 'Die Behebung dieses Paares erlangt {n} von {m} verlorenen Positive zurück',
         sharpeningTitle: 'Additives Schärfen — Claim-Tags und Head-Begriffe für dieses Repository',
         sharpeningRejected:
@@ -3951,6 +3985,10 @@ export default {
         tripwire:
           'Dieser Zyklus hat {n} Positiv-Tests gebrochen — die hinzugefügten Tags unterdrücken zu viel. Zurücksetzen?',
         tripwireRevert: 'Wiederherstellungsoptionen ansehen',
+        generationShortfall:
+          '{got} von {want} Positiven erzeugt — der Generator hat das Ziel verfehlt. Neu erzeugen, wenn die Abdeckung zählt.',
+        generationShortfallStalled:
+          '{got} von {want} Positiven erzeugt — der Generator ist mittendrin stecken geblieben. Neu erzeugen, wenn die Abdeckung zählt.',
         staleSnapshot:
           'Die Tags wurden seit der Erzeugung dieser Suite geändert — für aktuelle verbotene Zeilen neu erzeugen.',
         ledger: {

@@ -345,6 +345,80 @@ describe('#2061 phase-4 amendment: managing an evaluation context', () => {
     expect((open.warnings || []).some((w) => /no repository/i.test(w))).toBe(false);
   });
 
+  describe('#2342 — ONE superadmin-gate factory (the four authority-rule copies collapse)', () => {
+    const controller = require('../controllers/evaluation-context-controller');
+    const superReq = { okfIsSuperAdmin: true, okfScopes: [] };
+    const wildcardReq = { okfIsSuperAdmin: false, okfScopes: ['okf:*:*:admin'] };
+    const scopedReq = { okfIsSuperAdmin: false, okfScopes: ['okf:t:r:admin'] };
+    function mockRes() {
+      return {
+        statusCode: 0,
+        body: null,
+        status(c) {
+          this.statusCode = c;
+          return this;
+        },
+        json(b) {
+          this.body = b;
+          return this;
+        }
+      };
+    }
+
+    test('the middleware shape: both superadmin populations pass; a repo-scoped admin gets 403 with the per-surface message', () => {
+      const gate = controller.requireSuperadminGate('requireSuperadmin', 'surface refusal text');
+      const next = jest.fn();
+      gate(superReq, mockRes(), next);
+      gate(wildcardReq, mockRes(), next);
+      expect(next).toHaveBeenCalledTimes(2);
+      const res = mockRes();
+      const n2 = jest.fn();
+      gate(scopedReq, res, n2);
+      expect(res.statusCode).toBe(403);
+      expect(res.body).toEqual({ error: 'FORBIDDEN_SCOPE', message: 'surface refusal text' });
+      expect(n2).not.toHaveBeenCalled();
+    });
+
+    test('the throw shape: the inline legs get the same rule with their own message', () => {
+      expect(() => controller.requireSuperadminGate.throw(superReq, 'leg refusal')).not.toThrow();
+      expect(() => controller.requireSuperadminGate.throw(wildcardReq, 'leg refusal')).not.toThrow();
+      let caught = null;
+      try {
+        controller.requireSuperadminGate.throw(scopedReq, 'leg refusal text');
+      } catch (e) {
+        caught = e;
+      }
+      expect(caught).toMatchObject({ code: 'FORBIDDEN_SCOPE', status: 403, message: 'leg refusal text' });
+    });
+
+    test('the middleware keeps its route-stack name (the handler-name pins read it)', () => {
+      expect(controller.requireSuperadminGate('requireSuperadmin', 'x').name).toBe('requireSuperadmin');
+      expect(controller.requireSuperadminGate('requireSuperadminLedger', 'x').name).toBe('requireSuperadminLedger');
+    });
+
+    test('the four authority-rule sites are factory calls (no second copy of the rule)', () => {
+      const fs2 = require('fs');
+      const path2 = require('path');
+      const evalSrc = fs2.readFileSync(
+        path2.join(__dirname, '../controllers/evaluation-context-controller.js'),
+        'utf8'
+      );
+      const repoSrc = fs2.readFileSync(path2.join(__dirname, '../controllers/repository-controller.js'), 'utf8');
+      // the two middlewares are factory calls with per-surface messages
+      // (whitespace-normalized: the calls are prettier-formatted multiline)
+      const flat = (x) => x.replace(/\s+/g, ' ');
+      expect(flat(evalSrc)).toContain("requireSuperadminGate( 'requireSuperadmin'");
+      expect(flat(repoSrc)).toContain("requireSuperadminGate( 'requireSuperadminLedger'");
+      // the two inline legs delegate the throw
+      expect((repoSrc.match(/requireSuperadminGate\.throw\(/g) || []).length).toBe(2);
+      // the rule itself lives ONCE — repository-controller no longer
+      // references the predicate or declares a gate function
+      expect((repoSrc.match(/isSuperadminCaller/g) || []).length).toBe(0);
+      expect(repoSrc).not.toContain('function requireSuperadminLedger(req');
+      expect(evalSrc).not.toContain('function requireSuperadmin(req');
+    });
+  });
+
   test('the manage routes carry the superadmin gate', () => {
     const router = require('../routes/okf-routes');
     const layers = router.stack

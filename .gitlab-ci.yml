@@ -1509,6 +1509,17 @@ container_scanning:
     ".gitlab-ci.yml"
   ]
 
+# The migrations image's own paths: its build/scan/promote jobs answer the
+# same question - "did the migrations image change?" - so the list is named
+# once (the run-store scripts ride the same image).
+.db_migrations_source_changes: &db_migrations_source_changes
+  [
+    "components/gov-chat-backend/scripts/migrations/**/*",
+    "components/gov-chat-backend/scripts/run-store/**/*",
+    "components/gov-chat-backend/Dockerfile.migrations",
+    ".gitlab-ci.yml"
+  ]
+
 # The mock scheduler's own paths: its image jobs and its test lane answer
 # the same question — "did the sidecar change?" — so the list is named once.
 .mock_scheduler_source_changes: &mock_scheduler_source_changes
@@ -2380,9 +2391,14 @@ build:okf-server:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes:
         paths: ["components/okf-server/**/*", "components/shared/**/*", ".gitlab-ci.yml"]
+    # #2362 — UNCONDITIONAL on the default branch: a main push that skips
+    # this job (e.g. an ansible-only commit) removes the security policy's
+    # container-scan BASELINE, and every open okf MR then re-arms the
+    # HIGH/CRITICAL approval with the image's standing base-image CVEs
+    # (measured live on !1274, 2026-12-06). A same-image rebuild+rescan is
+    # minutes; the baseline never vanishes again. The MR and release legs
+    # keep the changes gate.
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes:
-        paths: ["components/okf-server/**/*", "components/shared/**/*", ".gitlab-ci.yml"]
     - if: $CI_COMMIT_BRANCH =~ /^release\//
       changes:
         paths: ["components/okf-server/**/*", "components/shared/**/*", ".gitlab-ci.yml"]
@@ -2407,9 +2423,14 @@ scan:okf-server:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes:
         paths: ["components/okf-server/**/*", "components/shared/**/*", ".gitlab-ci.yml"]
+    # #2362 — UNCONDITIONAL on the default branch: a main push that skips
+    # this job (e.g. an ansible-only commit) removes the security policy's
+    # container-scan BASELINE, and every open okf MR then re-arms the
+    # HIGH/CRITICAL approval with the image's standing base-image CVEs
+    # (measured live on !1274, 2026-12-06). A same-image rebuild+rescan is
+    # minutes; the baseline never vanishes again. The MR and release legs
+    # keep the changes gate.
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-      changes:
-        paths: ["components/okf-server/**/*", "components/shared/**/*", ".gitlab-ci.yml"]
     - if: $CI_COMMIT_BRANCH =~ /^release\//
       changes:
         paths: ["components/okf-server/**/*", "components/shared/**/*", ".gitlab-ci.yml"]
@@ -3139,14 +3160,14 @@ build:db-migrations:
     - if: $CI_COMMIT_TAG
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: *db_migrations_source_changes
         compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: *db_migrations_source_changes
     - if: $CI_COMMIT_BRANCH =~ /^release\//
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: *db_migrations_source_changes
 
 scan:db-migrations:
   <<: *scan_template
@@ -3164,14 +3185,14 @@ scan:db-migrations:
     - if: $CI_COMMIT_TAG
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: *db_migrations_source_changes
         compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: *db_migrations_source_changes
     - if: $CI_COMMIT_BRANCH =~ /^release\//
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: *db_migrations_source_changes
 
 promote:db-migrations:
   <<: *promote_template
@@ -3190,14 +3211,14 @@ promote:db-migrations:
     - if: $CI_COMMIT_TAG
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: *db_migrations_source_changes
         compare_to: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: *db_migrations_source_changes
     - if: $CI_COMMIT_BRANCH =~ /^release\//
       changes:
-        paths: ["components/gov-chat-backend/migrations/**/*", ".gitlab-ci.yml"]
+        paths: *db_migrations_source_changes
 
 # genie-ai-document-repository
 build:document-repository:

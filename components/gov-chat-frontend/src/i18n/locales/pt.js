@@ -3861,6 +3861,7 @@ export default {
           when: 'When',
           passRate: 'Pass rate',
           universe: 'Universo',
+          status: 'Status',
           headVersion: 'Head',
           tags: 'Tags',
           actions: 'Editar',
@@ -3908,7 +3909,40 @@ export default {
         positiveFailuresTitle: 'Por que os positivos deixaram de passar',
         classification:
           'Positivos perdidos: {steal} roubados por um rival, {veto} vetados por etiquetas próprias, {margin} eliminados por margem, {nowin} sem reclamante.',
+        classes: {
+          rivalLexicalEcho: '{n} pergunta(s) que um repositório vizinho ganha porque as palavras se parecem',
+          rivalLexicalEchoAction:
+            'Ensine o rival vencedor a se afastar — adicione etiquetas distintas à lista proibida dele.',
+          outOfFamilyAdvertising:
+            '{n} pergunta(s) que este repositório reivindicou embora estejam fora do que deveria responder',
+          outOfFamilyAdvertisingAction:
+            'Remova ou reformule as etiquetas amplas demais que fazem o repositório reivindicar o que não deve.',
+          victimForbiddenSelfSabotage:
+            '{n} pergunta(s) do próprio repositório bloqueada(s) pelas suas próprias etiquetas proibidas',
+          victimForbiddenSelfSabotageAction: 'Reformule a etiqueta proibida em colisão — a evidência acima a nomeia.',
+          aspirationalFrontmatter: '{n} pergunta(s) sobre um tema que nenhum repositório do escopo avaliado cobre',
+          aspirationalFrontmatterAction:
+            'Corrija os temas declarados ou divida o corpus — estas perguntas foram para o conjunto fronteira da suíte.',
+          carrierAccessLeak: '{n} pergunta(s) respondida(s) embora pertençam fora do escopo avaliado',
+          carrierAccessLeakAction:
+            'Corrija o acesso — conceda ou delimite o escopo no painel Access. Nenhum ajuste de etiquetas se aplica aqui.',
+          marginNoise: '{n} pergunta(s) perdida(s) por pouco — sem causa sistemática',
+          marginNoiseAction: 'Se se agruparem em torno de um mesmo tema, considere dividir o escopo do repositório.',
+          evidenceStolen: 'ganha por {name}',
+          evidenceMargin: 'margem {m}',
+          evidenceBelongsTo: 'pertence a {repo}',
+          evidenceVeto: 'bloqueada pela etiqueta «{tag}»',
+          evidenceCosine: 'proximidade da etiqueta {c}',
+          evidenceOutOfScope: 'fora do escopo avaliado'
+        },
         pairAdviceTitle: 'Positivos roubados — ordenados por falhas recuperáveis',
+        impactRecovers: 'recupera {n}',
+        impactSilences: 'silencia {m}',
+        silenceConfirmTitle: 'Aplicar uma etiqueta que silencia positivos?',
+        silenceConfirmBody:
+          'Esta proposta suprime positivos medidos no repositório alvo enquanto recupera os roubados. Aplicá-la é uma troca deliberada que a administração assume.',
+        silenceCancel: 'Cancelar',
+        silenceApply: 'Aplicar mesmo assim',
         pairRecovers: 'Corrigir este par recupera {n} de {m} positivos perdidos',
         sharpeningTitle: 'Afiar aditivo — etiquetas de claim e termos de head para este repositório',
         sharpeningRejected:
@@ -3921,6 +3955,10 @@ export default {
         removeTip: 'Remover "{tag}" — vetou {n} teste(s) positivo(s)',
         tripwire: 'Este ciclo quebrou {n} testes positivos — as tags adicionadas suprimem demais. Reverter?',
         tripwireRevert: 'Ver opções de reversão',
+        generationShortfall:
+          'Foram geradas {got} de {want} positivas — o gerador ficou aquém. Gere novamente se a cobertura importar.',
+        generationShortfallStalled:
+          'Foram geradas {got} de {want} positivas — o gerador parou no meio da geração. Gere novamente se a cobertura importar.',
         staleSnapshot:
           'As tags mudaram desde que esta suíte foi gerada — gere novamente para obter linhas proibidas atualizadas.',
         ledger: {

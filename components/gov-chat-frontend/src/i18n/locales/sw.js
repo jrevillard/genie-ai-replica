@@ -3836,6 +3836,7 @@ export default {
           when: 'When',
           passRate: 'Pass rate',
           universe: 'Mfumo',
+          status: 'Hali',
           headVersion: 'Head',
           tags: 'Tag',
           actions: 'Hariri',
@@ -3883,7 +3884,38 @@ export default {
         positiveFailuresTitle: 'Kwa nini chanya zimeacha kupita',
         classification:
           'Positive zilizopotea: {steal} ziliba na mdhibiti, {veto} zilikataliwa na v tags vyenyewe, {margin} zilifufuliwa na margin, {nowin} hakuna mdaai.',
+        classes: {
+          rivalLexicalEcho: 'Maswali {n} ambayo undani jirani linashinda kwa sababu maneno yake yanafanana',
+          rivalLexicalEchoAction:
+            'Mfundishe mpinzani mshindi kujiepusha — ongeza lebo za kutofautisha kwenye orodha yake ya marufuku.',
+          outOfFamilyAdvertising:
+            'Maswali {n} ambayo undani hili liliyatarakia ingawa ni nje ya yapasio linapaswa kujibu',
+          outOfFamilyAdvertisingAction: 'Ondoa au andika upya lebo pana mno zinazofanya undani lidai asiyo paswa.',
+          victimForbiddenSelfSabotage: 'Maswali {n} ya kwake yaliyozuiwa na lebo zake za marufuku',
+          victimForbiddenSelfSabotageAction: 'Andika upya lebo ya marufuku inayogongana — ushahidi hapo juu unaiita.',
+          aspirationalFrontmatter: 'Maswali {n} kuhusu mada ambayo undani wowote wa wigo uliopimwa haufuniki',
+          aspirationalFrontmatterAction:
+            'Rekebisha mada zilizotangazwa au gawanya korpusi — maswali haya yamehamia kwenye seti ya mpaka ya suite.',
+          carrierAccessLeak: 'Maswali {n} yaliyojibiwa ingawa ni ya nje ya wigo uliopimwa',
+          carrierAccessLeakAction:
+            'Rekebisha ufikiaji — ruhusu au pimpia wigo kwenye paneli ya Access. Hapa urekebishaji wa lebo hautumiki.',
+          marginNoise: 'Maswali {n} yaliyopotezwa kwa tofauti ndogo — sababu ya mfumo haipo',
+          marginNoiseAction: 'Zikikusanyika kwenye mada moja, zingatia kugawanya wigo wa undani.',
+          evidenceStolen: 'limekwenda kwa {name}',
+          evidenceMargin: 'utofauti {m}',
+          evidenceBelongsTo: 'ni ya {repo}',
+          evidenceVeto: 'limezuiwa na lebo "{tag}"',
+          evidenceCosine: 'ukaribu wa lebo {c}',
+          evidenceOutOfScope: 'nje ya wigo uliopimwa'
+        },
         pairAdviceTitle: 'Positive ziliba — zimetungwa kwa ajili za zinarudishwa',
+        impactRecovers: 'hurudisha {n}',
+        impactSilences: 'inanyamazisha {m}',
+        silenceConfirmTitle: 'Kitumia ambacho kinanyamazisha chanya?',
+        silenceConfirmBody:
+          'Pendekezo hili linanyamazisha chanya zilizopimwa kwenye hazina lengwa hukirudisha zilizoibiwa. Kutumia ni mabadilishano ya makusudi yanayochukuliwa na msimamizi.',
+        silenceCancel: 'Ghairi',
+        silenceApply: 'Tamka hata hivyo',
         pairRecovers: 'Kurekebisha jozi hii inarudisha {n} kati ya {m} positive zilizopotea',
         sharpeningTitle: 'Kunoa kwa kuongeza — tags za claim na maneno ya head kwa hifadhi hii',
         sharpeningRejected: 'Imechujwa — neno halipasi kuficha positive za hifadhi hii wala kuiba za mdhibiti.',
@@ -3895,6 +3927,10 @@ export default {
         removeTip: 'Ondoa "{tag}" — imevetoa jaribio(zo) {n} chanya',
         tripwire: 'Mzunguko huu umevunja majaribio {n} chanya — lebo zilizoongezwa zinazuia kupita kiasi. Rejesha?',
         tripwireRevert: 'Chaguo za kurejesha',
+        generationShortfall:
+          'Zimetengenezwa {got} kati ya {want} chanya — kizazi kimepungwa. Tengeneza tena ikiwa utambulisho ni muhimu.',
+        generationShortfallStalled:
+          'Zimetengenezwa {got} kati ya {want} chanya — kizazi kimesimama katikati. Tengeneza tena ikiwa utambulisho ni muhimu.',
         staleSnapshot: 'Lebo zimebadilika tangu suite hii itengenezwe — tengeneza upya kwa safu mpya za zuio.',
         ledger: {
           title: 'Rekodi ya marekebisho',

@@ -27,6 +27,10 @@
 {{- end -}}
 {{- if eq true (index (.Values.agent | default dict) "enabled") -}}
 {{- $agent := .Values.agent | default dict -}}
+{{- /* agent.store is OPTIONAL in values.yaml (the tier boots without it,
+  on the defaults below): indexing into it directly is a nil-pointer
+  error the moment an overlay omits the block. One guarded handle. */ -}}
+{{- $agentStore := $agent.store | default dict -}}
 {{- $agentServer := $agent.server | default dict -}}
 {{- $vals := deepCopy .Values -}}
 {{- $data := .Values.data | default dict -}}
@@ -220,8 +224,9 @@
 {{- $agentStreaming := (index (index $services "backend" | default dict) "translation" | default dict).streamingEnabled -}}
 {{- $addressEnv := list
     (dict "name" "ARANGO_URL" "value" (include "genieai-umbrella.arangoURL" .))
-    (dict "name" "ARANGO_DB" "value" ($dataArangodb.database | default "_system" | toString))
-    (dict "name" "ARANGO_USERNAME" "value" "root")
+    (dict "name" "ARANGO_DB" "value" ($agentStore.database | default "genie-agent" | toString))
+    (dict "name" "CORPUS_ARANGO_DB" "value" ($dataArangodb.database | default "_system" | toString))
+    (dict "name" "ARANGO_USERNAME" "value" ($agentStore.user | default "agent-service" | toString))
     (dict "name" "ARANGO_GRAPH_NAME" "value" (index $opeaRetriever "arangoGraphName" | default "GRAPH" | toString))
     (dict "name" "AGENT_DOCREPO_URL" "value" (include "genieai-umbrella.serviceURL" (dict "root" . "name" "document-repository" "port" 80)))
     (dict "name" "OKF_ENABLED" "value" (ternary "1" "0" $okfEnabled))
@@ -384,12 +389,14 @@
     (dict "name" "TEI_EMBED_MODEL" "value" ($opeaEmbedding.modelId | default "BAAI/bge-large-en-v1.5" | toString))
     (dict "name" "EMBEDDING_QUERY_INSTRUCTIONS" "value" "")
 -}}
-{{- /* The secrets the operator provides: the ArangoDB password (the
-  chart's own arango-root-secret), the GPU node's API key (the chart's
-  vllm-api-key Secret) and the pause continuation's HMAC key (an
-  operator-owned Secret — the pause path stays DARK while it is unset,
-  which is the fail-closed default Compose ships too). */ -}}
-{{- $secretEnv := list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "ARANGO_PASSWORD" "secret" "arango-root-secret" "key" "password" "optional" true) | fromJson) -}}
+{{- /* The secrets the operator provides: the agent's OWN ArangoDB
+  credential (ADR-017 D2 - the least-privilege user the migrate tier
+  creates, from the operator-owned agent-arango-secret; NOT the root
+  secret), the GPU node's API key (the chart's vllm-api-key Secret) and
+  the pause continuation's HMAC key (an operator-owned Secret - the pause
+  path stays DARK while it is unset, which is the fail-closed default
+  Compose ships too). */ -}}
+{{- $secretEnv := list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "ARANGO_PASSWORD" "secret" ($agentStore.secretName | default "agent-arango-secret" | toString) "key" "AGENT_ARANGO_PASSWORD") | fromJson) -}}
 {{- $secretEnv = concat $secretEnv (include "genieai-umbrella.gpuApiKeyEnv" (dict "keys" (list "VLLM_API_KEY" "OPENAI_API_KEY")) | fromJsonArray) -}}
 {{- $secretEnv = concat $secretEnv (list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "AGENT_PAUSE_SECRET" "secret" "agent-pause-secret" "key" "AGENT_PAUSE_SECRET" "optional" true) | fromJson)) -}}
 {{- /* The operator's rows come LAST and envRowsDedupe keeps ONE row per

@@ -763,6 +763,10 @@ export default {
       this._metrics = (mRaw && mRaw.metrics) || mRaw || null;
       this.loading = false;
       this.$emit('gate', true); // validation never blocks the hand-off (D4)
+      // Review round (#2432): the rescan follow gates its settle on THIS
+      // envelope — a failed re-read leaves the flag armed (the rows on screen
+      // are still the pre-scan cache).
+      return cVal;
     },
     // ORPHAN remedy: fetch (and show) the LLM's link proposals for one page.
     async onSuggestLinks(conceptId) {
@@ -1062,6 +1066,11 @@ export default {
       // orphaned runs), so neither may leave the button spinning.
       this.piiRescanBusy = false;
       this._piiRescanTimer = null;
+      // #2432 — settle ONLY on a KNOWN terminal status (same contract as
+      // PiiRepoRescan): a malformed run doc is not an observation of terminal,
+      // and a follow that did not reach terminal does not settle — fail
+      // closed until the horizon.
+      const settledRun = run.status === 'done' || run.status === 'failed';
       if (run.status === 'failed') {
         const err = run.error || {};
         this.piiRescanError =
@@ -1073,13 +1082,21 @@ export default {
         // A failed run may still carry a partial tally — showing it is more
         // honest than hiding the concepts it did reach.
         if (run.tally) this.piiRescanTally = this.normalisePiiTally(run.tally);
+        // A failed run IS a terminal observation — settle (no row re-read on
+        // this path).
+        if (settledRun) this.$store.commit('okf/repoPiiScanSettled', { repoId, scanKey });
         return;
       }
       this.piiRescanTally = this.normalisePiiTally(run);
       // Re-read the concept list: a concept that just came back clean must
       // leave the flagged list, and the gate's own view must be reflected.
-      await this.refresh();
+      const fresh = await this.refresh();
       if (epoch !== this.piiRescanEpoch) return;
+      // #2432 — settle AFTER the fresh rows are readable (same contract as
+      // PiiRepoRescan); a failed re-read leaves the flag armed.
+      if (settledRun && fresh && fresh.ok) {
+        this.$store.commit('okf/repoPiiScanSettled', { repoId, scanKey });
+      }
       const t = this.piiRescanTally;
       this.piiRescanNote =
         t.error || t.missing

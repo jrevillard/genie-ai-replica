@@ -95,7 +95,19 @@ const frontmatterSchema = Joi.object({
     .optional(),
   updated_at: Joi.string().isoDate().optional(),
   updated_by: Joi.string().allow('').max(128).optional()
-}).optional();
+})
+  // #2341 — READ-BACK TOLERANCE: crawled repos' STORED frontmatter carries
+  // keys this schema never knew (repo e057868b… carries `version`), and a
+  // verbatim editor PATCH of that stored shape 400'd VALIDATION_ERROR. The
+  // service writes frontmatter verbatim (tag dedup + updated_at restamp
+  // only), so the validator is the sole rejector — validation must accept
+  // what the store holds. Unknown keys pass through and are PRESERVED
+  // (never stripped — stripping would silently drop them on the first
+  // save); the known-field ceilings above are unchanged (Joi still
+  // enforces them; the guards test pins 9 topics -> 400). The Lab is
+  // unaffected (its projection already sends the known fields only).
+  .unknown(true)
+  .optional();
 
 const updateSchema = Joi.object({
   name: Joi.string().min(1).max(200).optional(),

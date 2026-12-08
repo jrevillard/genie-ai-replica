@@ -298,23 +298,18 @@ describe('PATCH /:queryId/responsetime', () => {
     expect(queryService.updateQueryResponseTime).toHaveBeenCalledWith('q1', 250);
   });
 
-  it('should refuse a foreign query with the shared 404 and never write it', async () => {
+  it('should answer a foreign query exactly as a missing one (404) and never write either', async () => {
     queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: FOREIGN_ID });
+    const foreign = await authPatch('/api/queries/q1/responsetime', { responseTime: 250 });
 
-    const response = await authPatch('/api/queries/q1/responsetime', { responseTime: 250 });
-
-    expect(response.status).toBe(404);
-    expect(response.body).toEqual({ message: 'Query not found' });
-    expect(queryService.updateQueryResponseTime).not.toHaveBeenCalled();
-  });
-
-  it('should answer a missing query with the same 404 as a foreign one', async () => {
     queryService.getQuery.mockRejectedValue(new NotFoundError('Query not found'));
+    const missing = await authPatch('/api/queries/q1/responsetime', { responseTime: 250 });
 
-    const response = await authPatch('/api/queries/q1/responsetime', { responseTime: 250 });
-
-    expect(response.status).toBe(404);
-    expect(response.body).toEqual({ message: 'Query not found' });
+    expect(foreign.status).toBe(404);
+    expect(foreign.body).toEqual({ message: 'Query not found' });
+    // The equality IS the contract: no existence oracle.
+    expect(missing.status).toBe(foreign.status);
+    expect(missing.body).toEqual(foreign.body);
     expect(queryService.updateQueryResponseTime).not.toHaveBeenCalled();
   });
 
@@ -2253,23 +2248,18 @@ describe('POST /:queryId/feedback', () => {
     });
   });
 
-  it('should refuse a foreign query with the shared 404 and never write it', async () => {
+  it('should answer a foreign query exactly as a missing one (404) and never write either', async () => {
     queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: FOREIGN_ID });
+    const foreign = await authPost('/api/queries/q1/feedback', { rating: 5 });
 
-    const response = await authPost('/api/queries/q1/feedback', { rating: 5 });
-
-    expect(response.status).toBe(404);
-    expect(response.body).toEqual({ message: 'Query not found' });
-    expect(queryService.addFeedback).not.toHaveBeenCalled();
-  });
-
-  it('should answer a missing query with the same 404 as a foreign one', async () => {
     queryService.getQuery.mockRejectedValue(new NotFoundError('Query not found'));
+    const missing = await authPost('/api/queries/q1/feedback', { rating: 5 });
 
-    const response = await authPost('/api/queries/q1/feedback', { rating: 5 });
-
-    expect(response.status).toBe(404);
-    expect(response.body).toEqual({ message: 'Query not found' });
+    expect(foreign.status).toBe(404);
+    expect(foreign.body).toEqual({ message: 'Query not found' });
+    // The equality IS the contract: no existence oracle.
+    expect(missing.status).toBe(foreign.status);
+    expect(missing.body).toEqual(foreign.body);
     expect(queryService.addFeedback).not.toHaveBeenCalled();
   });
 
@@ -2298,23 +2288,18 @@ describe('PATCH /:queryId/answered', () => {
     expect(response.body).toEqual(updated);
   });
 
-  it('should refuse a foreign query with the shared 404 and never write it', async () => {
+  it('should answer a foreign query exactly as a missing one (404) and never write either', async () => {
     queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: FOREIGN_ID });
+    const foreign = await authPatch('/api/queries/q1/answered', { responseTime: 500 });
 
-    const response = await authPatch('/api/queries/q1/answered', { responseTime: 500 });
-
-    expect(response.status).toBe(404);
-    expect(response.body).toEqual({ message: 'Query not found' });
-    expect(queryService.markQueryAsAnswered).not.toHaveBeenCalled();
-  });
-
-  it('should answer a missing query with the same 404 as a foreign one', async () => {
     queryService.getQuery.mockRejectedValue(new NotFoundError('Query not found'));
+    const missing = await authPatch('/api/queries/q1/answered', { responseTime: 500 });
 
-    const response = await authPatch('/api/queries/q1/answered', { responseTime: 500 });
-
-    expect(response.status).toBe(404);
-    expect(response.body).toEqual({ message: 'Query not found' });
+    expect(foreign.status).toBe(404);
+    expect(foreign.body).toEqual({ message: 'Query not found' });
+    // The equality IS the contract: no existence oracle.
+    expect(missing.status).toBe(foreign.status);
+    expect(missing.body).toEqual(foreign.body);
     expect(queryService.markQueryAsAnswered).not.toHaveBeenCalled();
   });
 

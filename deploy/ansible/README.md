@@ -479,6 +479,36 @@ Shared variables in `group_vars/all.yml`:
 | `docker_version_pin` | `5:28.5.*` | Docker package version pin |
 | `nvidia_version_pin` | `1.18.*` | NVIDIA toolkit version pin |
 
+### Agent Tier (agentic chat)
+
+The agent tier is dark by default; `agent_enabled: "1"` turns it on.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `agent_enabled` | `"0"` | Run the agent tier (agent-service, its run-store one-shot, searxng, pii-service) |
+| `agent_web_search_enabled` | `"0"` | Run the agent's web-search sub-tier (searxng + the PII sidecar) |
+| `agent_arango_password` | — | The agent run store's own ArangoDB credential (required when `agent_enabled` is `"1"`) |
+
+Three facts the operator needs:
+
+- **The compose profile follows the flag.** The tier's services are
+  `profiles: [agent]`, and `docker compose config` drops a profile-gated
+  service unless the profile is active — so the deploy play adds
+  `--profile agent` to its compose commands when `agent_enabled` is `"1"`.
+  Without it the deployment runs green and ships no agent tier at all.
+- **Swarm carries no ordering.** The resolved compose file the stack
+  deploys has no `depends_on` (the play strips it — `docker stack deploy`
+  rejects it): the agent-service may start before the run-store one-shot
+  has provisioned the store, and it then refuses every run with the
+  honest 503 naming the store until the one-shot has done its work.
+- **The search mode stays `vector` on the agent lane.**
+  `retriever_arango_search_mode` tunes the legacy retriever; the agent's
+  adapter serves `vector` only, so the deploy refuses a combination the
+  agent lane cannot serve (the chart refuses the same one at render). The
+  agent lane runs hybrid retrieval by default
+  (`RETRIEVER_HYBRID_RETRIEVAL_ENABLED=true`) — leaving the mode at
+  `vector` costs no hybrid recall.
+
 ## Playbook Tags
 
 | Tag | Description |

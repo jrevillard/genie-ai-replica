@@ -733,6 +733,28 @@
           reranker; both flags set renders conflicting endpoints.
         quiet: true
 
+    - name: Refuse a search mode the agent lane cannot serve (#2425)
+      # The chart refuses this combination at render; this deployment path
+      # has no render step, so the refusal belongs here — otherwise the
+      # agent-service crash-loops at boot on every agentic request (503)
+      # while the legacy lane runs the same mode fine. The agent lane
+      # already runs hybrid retrieval by default
+      # (RETRIEVER_HYBRID_RETRIEVAL_ENABLED=true), so the mode row is the
+      # legacy lane's own: leaving it at 'vector' loses no hybrid recall.
+      ansible.builtin.assert:
+        that:
+          - agent_enabled | default('0') != '1' or retriever_arango_search_mode | default('vector') == 'vector'
+        fail_msg: >-
+          The agent tier is enabled (agent_enabled=1) with
+          retriever_arango_search_mode={{ retriever_arango_search_mode | default('vector') }},
+          but the agent's recorded retrieval surface serves vector only: the agent
+          would receive RETRIEVER_ARANGO_SEARCH_MODE={{ retriever_arango_search_mode | default('vector') }}
+          and its adapter refuses every other mode at load. Set
+          retriever_arango_search_mode to 'vector' (the agent lane already runs
+          hybrid retrieval by default through RETRIEVER_HYBRID_RETRIEVAL_ENABLED),
+          or switch the agent tier off.
+        quiet: true
+
     - name: Generate .env file from template
       ansible.builtin.template:
         src: env.j2
@@ -742,11 +764,20 @@
 
     - name: Build docker compose profiles list
       ansible.builtin.set_fact:
+        # The AGENT profile (#2437): `docker compose config` DROPS a
+        # profile-gated service unless the profile is active, so without
+        # the flag the whole agent tier (agent-service, its run-store
+        # one-shot, searxng, pii-service) never reaches the resolved
+        # compose file the stack deploys — the deployment runs green and
+        # serves no agent tier at all. Gated on the deployment's own
+        # `agent_enabled` (default "0"), like every profile above: a
+        # deployment that never opts in keeps today's service list.
         _compose_profiles: >-
           {% if deploy_opea is not defined or deploy_opea != '0' %}--profile opea {% endif %}
           {% if deploy_legacy_query is defined and deploy_legacy_query != '0' %}--profile legacy-query {% endif %}
           {% if certbot_replicas is defined and certbot_replicas != '0' %}--profile letsencrypt {% endif %}
           {% if enable_observability is defined and enable_observability == '1' %}--profile observability {% endif %}
+          {% if agent_enabled | default('0') == '1' %}--profile agent {% endif %}
 
     - name: Validate compose configuration
       ansible.builtin.shell: >
@@ -897,6 +928,9 @@
         | reject('search', 'document-repository-init')
         | reject('search', 'backend-init')
         | reject('search', 'secrets-ssl-init')
+        # The agent's run-store one-shot (#2437): it completes and sits at
+        # 0/1 forever, which this gate reads as an unhealthy service.
+        | reject('search', 'agent-run-store-migrations')
         | reject('search', '0/0')
         | select('search', '(^|\s)0/\d')
         | length == 0

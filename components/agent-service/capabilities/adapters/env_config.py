@@ -82,7 +82,10 @@ class ArangoConfig:
         if search_mode != SEARCH_MODE:
             raise ValueError(
                 f"RETRIEVER_ARANGO_SEARCH_MODE must be {SEARCH_MODE!r} (the mode the record "
-                f"defines behavior for), got {search_mode!r}"
+                f"defines behavior for), got {search_mode!r}. The agent lane already runs "
+                "hybrid retrieval by default (RETRIEVER_HYBRID_RETRIEVAL_ENABLED=true) - the "
+                "mode row is the legacy lane's own: leave it at 'vector' and no hybrid recall is "
+                "lost, or fix the value the deployment sets."
             )
         search_start = str(source.get("RETRIEVER_ARANGO_SEARCH_START", SEARCH_START))
         if search_start != SEARCH_START:

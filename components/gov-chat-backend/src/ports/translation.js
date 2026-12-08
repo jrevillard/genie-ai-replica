@@ -15,6 +15,8 @@
 //   resolution, never the caller's canonical 'en'/'fr'.
 // @property {(code: string) => string|null} getLanguageCode
 //   The model code for a canonical language, null when the map lacks it.
+//   Throws when the map is not loaded or maps the language to an empty
+//   code: those are server-side defects, never "unknown language".
 // @property {() => Object} getSupportedLanguages
 //   The languages this backend can serve.
 // @property {() => Object} getBackendInfo

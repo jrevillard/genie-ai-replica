@@ -546,7 +546,6 @@ module.exports = {
   emptyStreamMetadata,
   assembleAgentMetadata,
   agentPauseBlock,
-  clientFacingPause,
   clientFacingMetadata,
   captureRunStart,
   seamRunOutcome,

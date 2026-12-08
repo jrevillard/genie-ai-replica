@@ -83,7 +83,8 @@ class AgentPauseCard extends StatelessWidget {
           // A refusal the endpoint wrote a reason for (the resumed run's
           // in-stream refusal included, #2419): the reason renders HERE,
           // on the card, which stays for another attempt.
-          if (pause['refusal'] is String && (pause['refusal'] as String).isNotEmpty)
+          if (pause['refusal'] is String &&
+              (pause['refusal'] as String).isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(bottom: DsSpacing.sm),
               child: Text(

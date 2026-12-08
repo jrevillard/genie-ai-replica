@@ -1608,7 +1608,8 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     }
                   case SseErrorEvent(:final message, :final code):
                     debugPrint('[SSE] Error event: $message');
-                    refusedResume = refusedResume || _reopenedPause(message, code);
+                    refusedResume =
+                        refusedResume || _reopenedPause(message, code);
                 }
               }
             },
@@ -1654,7 +1655,8 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     translationMode = 'post-stream';
                   case SseErrorEvent(:final message, :final code):
                     debugPrint('[SSE] Error event (flush): $message');
-                    refusedResume = refusedResume || _reopenedPause(message, code);
+                    refusedResume =
+                        refusedResume || _reopenedPause(message, code);
                   case SseAgentActivityEvent():
                     // Buffered activity/verdict frames surface at the
                     // turn's end, where the line is already gone: accepted

@@ -788,6 +788,14 @@ async function acceptPii(repo_id, concept_id, selection, actor) {
           `"${String(before).slice(0, 80)}" reviewed and kept; the publish gate no longer counts it`
       })
       .catch(() => {});
+    // CONVERGENCE (#2431): this accept may have resolved the repo's last
+    // flagged row — stamp the repo-level ack when it did (audited there).
+    // ADDITIVE by contract: a failure here leaves the ack unstamped (the
+    // stale-currency rule keeps blocking — the safe direction) and must
+    // never fail the accept, whose own writes have already landed.
+    await maybeStampRepoPiiAck(repo_id, actor, 'the per-occurrence accept').catch((e) =>
+      logger.warn('PII repo ack convergence failed (non-fatal)', { repo_id, error: e.message })
+    );
     return {
       ok: true,
       pii_state: piiState,
@@ -1231,6 +1239,91 @@ async function acknowledgePii(repo_id, acknowledge, actor) {
     });
     return { ok: true, acknowledged: !!acknowledge, flagged_concepts: flagged[0] || 0 };
   });
+}
+
+// ─── #2431 — the acceptance surfaces converge on repo.pii_ack ────────────────
+// A per-occurrence or whole-concept accept IS the steward's reviewed decision.
+// When it resolves the repo's LAST currently-flagged row, the repo-level
+// acknowledgement is stamped — same shape + audited action the explicit
+// endpoint writes, provenance recorded. A repo with hits REMAINING is never
+// stamped (the review is not finished). Redact/replace/remove never stamp:
+// they FIX the content, they are not a decision to publish flagged entities.
+
+/** The repo's current pii_state='hit' row count (the same COLLECT the
+ * acknowledge endpoint reports). */
+async function countRepoPiiHits(repo_id) {
+  const db = await getDb();
+  const rows = await (
+    await db.query(
+      'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.pii_state == "hit" COLLECT WITH COUNT INTO c RETURN c',
+      { r: repo_id }
+    )
+  ).all();
+  return rows[0] || 0;
+}
+
+async function maybeStampRepoPiiAck(repo_id, actor, provenance) {
+  const remaining = await countRepoPiiHits(repo_id);
+  if (remaining > 0) return false;
+  const db = await getDb();
+  const ts = new Date().toISOString();
+  await db.collection(REPOS).update(repo_id, {
+    pii_ack: { by: (actor && actor.sub) || 'system', at: ts, flagged_concepts: 0 }
+  });
+  await auditService
+    .writeAudit({
+      action: 'repo.pii_ack',
+      actor: (actor && actor.sub) || 'system',
+      actor_name: (actor && actor.name) || null,
+      repo_id,
+      flagged_concepts: 0,
+      description:
+        'PII acknowledgement stamped automatically — ' + provenance +
+          ' resolved the last flagged concept; the review decision converges on the repo-level ack (#2431)'
+    })
+    .catch(() => {});
+  logger.info('PII repo ack stamped by convergence', {
+    repo_id,
+    actor: (actor && actor.sub) || 'system',
+    via: provenance
+  });
+  return true;
+}
+
+// ─── #2431 — the ack-currency rule, server-side (the frontend's contract) ────
+// Mirrors piiReview.js isAckCurrent exactly: the ack must cover the CURRENT
+// hit count AND postdate the scan that produced it; both stamps parse as
+// instants (never string order — round 16, #80121) and anything unparseable
+// fails CLOSED. The publish derivation consumes this — a stale ack keeps
+// blocking even though the repo doc carries one.
+
+function toEpochMs(v) {
+  if (typeof v === 'number' && Number.isFinite(v)) return v < 1e11 ? v * 1000 : v;
+  const t = Date.parse(v);
+  return Number.isFinite(t) ? t : null;
+}
+
+/** The publish derivation's seam (#2431): the repo doc in, the gate boolean
+ * out. Lifecycle consumes THIS — never a bare `!!repo.pii_ack` — so a stale
+ * ack keeps blocking and the screen verdict and the gate can never drift. */
+async function isRepoPiiAckCurrentForRepo(repo) {
+  if (!repo) return false;
+  const hits = await countRepoPiiHits(repo.repo_id);
+  return isRepoPiiAckCurrent(repo.pii_ack, hits, repo.pii_scanned_at);
+}
+
+function isRepoPiiAckCurrent(ack, hitCount, scannedAt) {
+  if (!ack || typeof ack !== 'object') return false;
+  const flagged = Number(ack.flagged_concepts);
+  if (!Number.isFinite(flagged)) return false;
+  if (flagged !== Number(hitCount)) return false;
+  if (scannedAt && ack.at) {
+    const ackMs = toEpochMs(ack.at);
+    const scanMs = toEpochMs(scannedAt);
+    if (ackMs === null || scanMs === null) return false;
+    if (ackMs < scanMs) return false;
+  }
+  return true;
 }
 
 // ─── Publish gate (D22/ADR-okf-030) ─────────────────────────────────────────
@@ -1917,6 +2010,9 @@ async function sweepInterruptedScans() {
 }
 
 module.exports = {
+  isRepoPiiAckCurrent,
+  isRepoPiiAckCurrentForRepo,
+  countRepoPiiHits,
   listRepoConceptIds,
   scanRepoConcepts,
   beginRepoConceptScan,

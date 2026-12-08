@@ -452,7 +452,7 @@ describe('publish — mint + bundle export + serving cleared', () => {
     mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate
     const res = await lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' });
 
-    expect(mintVersion).toHaveBeenCalledWith(REPO, { trigger: 'publish', acknowledgePii: false }, { sub: 'steward-1' });
+    expect(mintVersion).toHaveBeenCalledWith(REPO, { trigger: 'publish', acknowledgePii: false, piiAck: null }, { sub: 'steward-1' });
     expect(exportBundle).toHaveBeenCalledTimes(1);
     expect(res).toMatchObject({ ok: true, action: 'publish', lifecycle_state: 'publish', bundle_version: 1 });
 

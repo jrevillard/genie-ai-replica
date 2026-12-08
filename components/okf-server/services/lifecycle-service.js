@@ -51,6 +51,7 @@ const { isArangoNotFound } = require('./arango-errors');
 const { DateTime } = require('luxon');
 const auditService = require('./audit-service');
 const versionService = require('./version-service');
+const piiService = require('./pii-service'); // #2431 — the ack-currency derivation
 const bundleExportService = require('./bundle-export-service');
 const graphLifecycle = require('./graph-lifecycle-service');
 const graphRetract = require('./graph-retract-service');
@@ -781,8 +782,17 @@ async function transition(repoId, action, actor, opts = {}) {
       // proves the content unchanged, so re-running them would only re-assert
       // the same snapshot.
       if (!isCompletingInterruptedPublish) {
-        logger.info('[OKF-PUBLISH] step=minting', { repo_id: repoId, pii_acknowledged: !!repo.pii_ack });
-        await versionService.mintVersion(repoId, { trigger: 'publish', acknowledgePii: !!repo.pii_ack }, actor);
+        // #2431: the acknowledgement rides the currency rule, never a bare
+        // truthiness — a stale ack (a rescan re-bucketed rows after it) keeps
+        // blocking, and the gate can NAME the stale ack it was handed. No ack,
+        // no count query (the common path keeps its query shape).
+        const ackCurrent = repo.pii_ack ? await piiService.isRepoPiiAckCurrentForRepo(repo) : false;
+        logger.info('[OKF-PUBLISH] step=minting', {
+          repo_id: repoId,
+          pii_acknowledged: !!repo.pii_ack,
+          pii_ack_current: ackCurrent
+        });
+        await versionService.mintVersion(repoId, { trigger: 'publish', acknowledgePii: ackCurrent, piiAck: repo.pii_ack || null }, actor);
         logger.info('[OKF-PUBLISH] step=minted', { repo_id: repoId });
       }
       // Re-read the registry (post-mint version bump — or unchanged when

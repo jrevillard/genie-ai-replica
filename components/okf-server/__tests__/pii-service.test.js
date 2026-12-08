@@ -614,5 +614,22 @@ describe('scanRepoConcepts — the tally guard (#2430)', () => {
       return prev ? prev(q) : { all: async () => [] };
     });
     await expect(piiService.scanRepoConcepts('r1')).rejects.toMatchObject({ code: 'PII_SCAN_FAILED' });
+
+// ─── #2431 — the server-side ack-currency mirror ─────────────────────────────
+// The frontend's isAckCurrent (piiReview.js) is the contract: the ack must
+// cover the CURRENT hit count AND postdate the scan that produced it; both
+// sides parse as instants (never string order) and anything unparseable
+// fails CLOSED. The publish derivation consumes this mirror.
+describe('#2431 — isRepoPiiAckCurrent (the currency rule, server-side)', () => {
+  const ACK = { by: 's', at: '2026-12-08T10:00:00Z', flagged_concepts: 3 };
+  test.each([
+    ['current ack covers the count and postdates the scan', ACK, 3, '2026-12-08T09:00:00Z', true],
+    ['a rescan AFTER the ack makes it stale (fails closed)', ACK, 3, '2026-12-08T11:00:00Z', false],
+    ['a moved hit count makes it stale', ACK, 4, '2026-12-08T09:00:00Z', false],
+    ['zero hits with a zero-count ack is current', { ...ACK, flagged_concepts: 0 }, 0, null, true],
+    ['a missing ack is never current', null, 0, null, false],
+    ['an unparseable ack.at fails CLOSED', { ...ACK, at: 'not-a-date' }, 3, '2026-12-08T09:00:00Z', false]
+  ])('%s', (_name, ack, hits, scannedAt, want) => {
+    expect(piiService.isRepoPiiAckCurrent(ack, hits, scannedAt)).toBe(want);
   });
 });

@@ -821,3 +821,41 @@ describe('fingerprintOfCurrentVersion — keyed manifests (round 11, !622)', () 
     await expect(versionService.fingerprintOfCurrentVersion('r-never', 1)).resolves.toBe(null);
   });
 });
+
+// ─── #2431 — the gate NAMES a stale ack ──────────────────────────────────────
+describe('#2431 — the PII gate names an existing-but-stale acknowledgement', () => {
+  beforeEach(() => {
+    mockDb._reset();
+    jest.clearAllMocks();
+  });
+
+  async function seedTwoHits() {
+    await seedRepo();
+    await seedMeta('k1', 'h1');
+    await seedMeta('k2', 'h2');
+    const col = mockDb.collection('okf_concepts_meta');
+    await col.update(REPO + '_k1', { pii_state: 'hit', pii_hits_summary: { EMAIL_ADDRESS: 1 } });
+    await col.update(REPO + '_k2', { pii_state: 'hit', pii_hits_summary: { PHONE_NUMBER: 2 } });
+  }
+
+  test('with a stale piiAck in opts the 409 names it', async () => {
+    await seedTwoHits();
+    await expect(
+      versionService.mintVersion(REPO, {
+        trigger: 'test',
+        acknowledgePii: false,
+        piiAck: { by: 'steward-9', at: '2026-12-01T00:00:00Z', flagged_concepts: 2 }
+      })
+    ).rejects.toThrow(/predates the last scan/);
+  });
+
+  test('without a piiAck the message stays the review-required wall (no naming)', async () => {
+    await seedTwoHits();
+    await expect(versionService.mintVersion(REPO, { trigger: 'manual', acknowledgePii: false })).rejects.toThrow(
+      /review required/
+    );
+    await expect(
+      versionService.mintVersion(REPO, { trigger: 'manual', acknowledgePii: false })
+    ).rejects.not.toThrow(/predates the last scan/);
+  });
+});

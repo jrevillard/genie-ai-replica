@@ -24,6 +24,7 @@ describe('arango-schema.json — the queries sticky index (#2434)', () => {
     expect(idx.fields).toEqual(['sessionId', 'userId', 'timestamp']);
     expect(idx.unique).toBe(false);
     expect(idx.sparse).toBe(false);
+    expect(idx.deduplicate).toBe(false);
   });
 
   it('and it matches the 002 migration definition exactly', async () => {
@@ -37,9 +38,18 @@ describe('arango-schema.json — the queries sticky index (#2434)', () => {
       })
     };
     await migration.up(fakeDb);
-    const mig = captured.find((c) => c.name === 'queries').def;
+    const migEntry = captured.find((c) => c.name === 'queries');
+    expect(migEntry).toBeTruthy(); // names the real drift: the entry is GONE, not mismatched
     const queries = schema.collections.find((c) => c.name === 'queries');
     const idx = queries.indexes.find((i) => i.name === 'idx_queries_sessionId_userId_timestamp');
-    expect({ type: idx.type, fields: idx.fields, unique: idx.unique, sparse: idx.sparse, name: idx.name }).toEqual(mig);
+    expect(idx).toBeTruthy();
+    expect({
+      type: idx.type,
+      fields: idx.fields,
+      unique: idx.unique,
+      sparse: idx.sparse,
+      deduplicate: idx.deduplicate,
+      name: idx.name
+    }).toEqual(migEntry.def);
   });
 });

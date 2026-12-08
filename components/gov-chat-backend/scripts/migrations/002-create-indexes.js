@@ -48,10 +48,11 @@ module.exports = {
         fields: ['sessionId', 'userId', 'timestamp'],
         unique: false,
         sparse: false,
+        deduplicate: false,
         name: 'idx_queries_sessionId_userId_timestamp'
       },
 
-      // sessions      // sessions
+      // sessions
       {
         collection: 'sessions',
         type: 'persistent',
@@ -141,6 +142,11 @@ module.exports = {
           fields: idx.fields,
           unique: idx.unique || false,
           sparse: idx.sparse || false,
+          // #2434 review round — forwarded ONLY when an entry declares it:
+          // the pre-existing entries above never set it, and changing their
+          // effective value (server default true for persistent) would make
+          // ensureIndex-by-name keep-or-fight definitions that were fine.
+          ...(idx.deduplicate !== undefined ? { deduplicate: idx.deduplicate } : {}),
           name: idx.name
         });
         console.log(`  Ensured index: ${idx.collection}.${idx.name}`);

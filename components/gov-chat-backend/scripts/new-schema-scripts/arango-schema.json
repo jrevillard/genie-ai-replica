@@ -1790,7 +1790,7 @@
           ],
           "unique": false,
           "sparse": false,
-          "deduplicate": true,
+          "deduplicate": false,
           "name": "idx_queries_sessionId_userId_timestamp",
           "geoJson": false,
           "constraint": false,

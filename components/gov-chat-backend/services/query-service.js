@@ -304,6 +304,7 @@ class QueryService {
           fields: ['sessionId', 'userId', 'timestamp'],
           unique: false,
           sparse: false,
+          deduplicate: false,
           name: 'idx_queries_sessionId_userId_timestamp'
         });
       } catch (indexError) {
@@ -311,9 +312,16 @@ class QueryService {
         // an unreachable ArangoDB must not crash the boot — initialize()
         // never rejected for an index before. Only the lookup speed
         // degrades until the next successful boot.
-        logger.warn('QueryService.sticky_index_ensure_failed — sticky lookups full-scan until next boot', {
-          error: indexError.message
-        });
+        // On a grown collection the foreground build can outlive (or time
+        // out) this request while the SERVER-SIDE build keeps running — the
+        // next boot then confirms the index. Name both halves of that truth:
+        // the degraded reads now, AND the build that may still be completing.
+        logger.warn(
+          'QueryService.sticky_index_ensure_failed — sticky lookups full-scan until next boot (a server-side build may still be completing; the next boot confirms)',
+          {
+            error: indexError.message
+          }
+        );
       }
       this.serviceCategories = this.db.collection('serviceCategories');
       this.serviceCategoryTranslations = this.db.collection('serviceCategoryTranslations');

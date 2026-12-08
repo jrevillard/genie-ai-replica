@@ -235,6 +235,11 @@ describe('QueryService', () => {
       mockQueriesCollection.ensureIndex.mockRejectedValueOnce(new Error('arango down'));
       await expect(queryService.init()).resolves.toBeUndefined();
       expect(queryService.initialized).toBe(true);
+      const { logger } = require('../../shared-lib');
+      expect(logger.warn).toHaveBeenCalledWith(
+        'QueryService.sticky_index_ensure_failed — sticky lookups full-scan until next boot (a server-side build may still be completing; the next boot confirms)',
+        expect.objectContaining({ error: 'arango down' })
+      );
     });
 
     it('the boot ensure and the 002 migration declare the SAME index — ensureIndex-by-name silently keeps a mismatch', async () => {

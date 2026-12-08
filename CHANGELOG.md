@@ -152,8 +152,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a sparse index can be skipped where the optimizer cannot prove the bound non-null. The
   collection-growth half (nothing prunes `queries`) is a separate retention decision, filed as
   its own issue.
-### Fixed
-
 - **Fixed** the OKF publish banner reading a RUNNING repo-wide PII rescan as its opposite (#2432).
   While a concept scan is in flight the banner now renders **Checking…**: the scan's mid-flight rows
   were being read as a verdict — 'Not scanned' on a first scan, and on a rescan of a

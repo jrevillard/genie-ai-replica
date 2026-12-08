@@ -11,13 +11,13 @@ Decides, computes, validates. Knows nobody outside itself and `ports/`.
 
 ## Contents
 
-| Area | What |
-|---|---|
-| `errors.js` | the typed error hierarchy (`AppError` → 404/403/400) and `isClientError` |
-| `translation/` | pure helpers: language maps/logs, text edges, markdown normalize, stream boundary, cache key |
-| `security/path-sanitizer.js` | `sanitizePath` (traversal guard), `isValidDateStr` |
-| `user/jit-fields.js` | JIT-managed field sets and the reset-preserved sets |
-| `analytics/satisfaction-periods.js` | week-axis keys of the satisfaction series |
+| Area                                | What                                                                                         |
+| ----------------------------------- | -------------------------------------------------------------------------------------------- |
+| `errors.js`                         | the typed error hierarchy (`AppError` → 404/403/400) and `isClientError`                     |
+| `translation/`                      | pure helpers: language maps/logs, text edges, markdown normalize, stream boundary, cache key |
+| `security/path-sanitizer.js`        | `sanitizePath` (traversal guard), `isValidDateStr`                                           |
+| `user/jit-fields.js`                | JIT-managed field sets and the reset-preserved sets                                          |
+| `analytics/satisfaction-periods.js` | week-axis keys of the satisfaction series                                                    |
 
 ## Adding to the domain
 

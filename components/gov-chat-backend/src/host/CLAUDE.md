@@ -12,12 +12,12 @@ The composition root and the DRIVING adapters (what calls INTO the app).
 
 ## http/
 
-| Directory | Role |
-|---|---|
-| `http/routers/` | Express routers (the old `routes/`): thin driving adapters, one per API area |
-| `http/controllers/` | request/response shaping for routers |
-| `http/middleware/` | auth (Keycloak), metrics |
-| `http/swagger/` | OpenAPI definition, schemas, OAuth2 base |
+| Directory           | Role                                                                         |
+| ------------------- | ---------------------------------------------------------------------------- |
+| `http/routers/`     | Express routers (the old `routes/`): thin driving adapters, one per API area |
+| `http/controllers/` | request/response shaping for routers                                         |
+| `http/middleware/`  | auth (Keycloak), metrics                                                     |
+| `http/swagger/`     | OpenAPI definition, schemas, OAuth2 base                                     |
 
 ## Rules
 

@@ -8,12 +8,12 @@ copying.
 
 ## The four layers and the one dependency rule
 
-| Layer | Contents | May import |
-|---|---|---|
-| `domain/` | pure core: error hierarchy, translation helpers, security helpers, analytics/user vocabulary | only `domain/` and `ports/` |
-| `ports/` | one JSDoc contract per capability the domain names | nothing concrete |
-| `adapters/` | one directory per tool: arangodb, keycloak, opea, okf, vllm, victorialogs, docrepo, redis, clamav, smtp, cpu-translation, open-meteo, local-fs, self-probe | `ports/`, `domain/` and its own tool directory |
-| `host/` | composition root (`main.js`, `config.js`, `tracing.js`, `metrics.js`) and HTTP driving adapters (`http/routers`, `http/controllers`, `http/middleware`, `http/swagger`) | anything |
+| Layer       | Contents                                                                                                                                                                | May import                                     |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| `domain/`   | pure core: error hierarchy, translation helpers, security helpers, analytics/user vocabulary                                                                            | only `domain/` and `ports/`                    |
+| `ports/`    | one JSDoc contract per capability the domain names                                                                                                                      | nothing concrete                               |
+| `adapters/` | one directory per tool: arangodb, keycloak, opea, okf, vllm, victorialogs, docrepo, redis, clamav, smtp, cpu-translation, open-meteo, local-fs, self-probe              | `ports/`, `domain/` and its own tool directory |
+| `host/`     | composition root (`main.js`, `config.js`, `tracing.js`, `metrics.js`) and HTTP driving adapters (`http/routers`, `http/controllers`, `http/middleware`, `http/swagger`) | anything                                       |
 
 Dependencies point inward: domain knows nobody, ports know no implementation,
 adapters know ports and the pure core, the host wires everything.

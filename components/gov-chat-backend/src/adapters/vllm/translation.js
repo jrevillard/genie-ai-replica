@@ -80,13 +80,16 @@ class GpuTranslateBackend {
       // Map model IDs to language map files
       // Static map (the paths are literals, so the import-boundary gate sees
       // them).
+      // Static literal specs (the gate sees them), loaded lazily: only the
+      // selected model's map is required.
       const modelToMap = {
-        'google/translategemma-4b-it': require('../../../services/translation/language-maps/translategemma-map.js'),
-        'google/gemma-3-4b-it': require('../../../services/translation/language-maps/gemma-3-map.js'),
-        'google/gemma-3-1b-it': require('../../../services/translation/language-maps/gemma-3-map.js')
+        'google/translategemma-4b-it': () =>
+          require('../../../services/translation/language-maps/translategemma-map.js'),
+        'google/gemma-3-4b-it': () => require('../../../services/translation/language-maps/gemma-3-map.js'),
+        'google/gemma-3-1b-it': () => require('../../../services/translation/language-maps/gemma-3-map.js')
       };
 
-      this.languageMap = modelToMap[modelId];
+      this.languageMap = modelToMap[modelId] ? modelToMap[modelId]() : undefined;
 
       if (!this.languageMap) {
         logger.warn(`[GPU-BACKEND] No language map found for model: ${modelId}`);

@@ -1183,6 +1183,21 @@ KC_OKF_SERVER_CLIENT_SECRET=
 # OKF_INGEST_WORKER_REAP_GRACE_MS=3600000
 # OKF_INGEST_WORKER_MAX_CLAIMS=8
 
+# --- OKF identity-join service credential (ADR-017 D12; retriever lane) ---
+# The CAP-1 identity join the retriever runs per chunk batch resolves through
+# the okf-server batch endpoint (POST /api/okf/concepts/resolve-repos) with a
+# DEDICATED Keycloak service client (client-credentials grant). All four unset
+# (shipped default) = chunk citations carry no repo_id/bundle_version (one
+# warn; retrieval itself unaffected). Provision: realm client
+# okf-identity-join (or your own name) with service-account okf scopes
+# (okf:*:*:read, or an explicit repo list); the endpoint's per-row gate stack
+# is the real fence — the credential never widens the row set, and it must
+# never be issued to a user.
+# OKF_IDENTITY_JOIN_URL=http://okf-server:3002/api/okf/concepts/resolve-repos
+# OKF_IDENTITY_CLIENT_ID=okf-identity-join
+# OKF_IDENTITY_CLIENT_SECRET=
+# OKF_KEYCLOAK_TOKEN_URL=http://keycloak:8080/realms/genie/protocol/openid-connect/token
+
 # --- OKF retrieval mode governance (Story 1.7; ADR-okf-039 D3) ---
 # BOOT DEFAULTS only — the governed row in okf_system_config (_key='retrieval')
 # overrides field-by-field once a steward PUTs /api/okf/retrieval-config

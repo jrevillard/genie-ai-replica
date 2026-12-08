@@ -1377,6 +1377,68 @@ describe('GET /api/okf/repos/:repo_id/concept-tree (W9 serving-read registration
   // split: registration here, fence composition there.
 });
 
+describe('POST /api/okf/concepts/resolve-repos (#2412 resolve-repos registration)', () => {
+  const conceptMetaService = require('../services/concept-meta-service');
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    authzAwareServiceMock();
+  });
+
+  test('scopeless caller in OPEN mode resolves a pair through servingReads (200, order-aligned)', async () => {
+    authScoped([]);
+    repoService.getById.mockResolvedValue({
+      repo_id: 'repoA',
+      name: 'A',
+      lifecycle_state: 'publish',
+      ingested_at: '2026-11-04T00:00:00Z'
+    });
+    conceptMetaService.listReposForConcept.mockResolvedValue(['repoA']);
+    conceptMetaService.getConceptMeta.mockResolvedValue({
+      concept_id: 'c1',
+      repo_id: 'repoA',
+      graph_name: 'OKF_repoA_v1',
+      bundle_version: 4,
+      title: 'Tax'
+    });
+    const res = await request(createApp())
+      .post('/api/okf/concepts/resolve-repos')
+      .set('Authorization', TOKEN)
+      .send({ pairs: [{ graph_name: 'OKF_repoA_v1', concept_id: 'c1' }] });
+    expect(res.status).toBe(200);
+    expect(res.body.results).toEqual([
+      { graph_name: 'OKF_repoA_v1', concept_id: 'c1', resolved: true, repo_id: 'repoA', bundle_version: 4, name: 'Tax' }
+    ]);
+  });
+
+  test('empty pairs → 400 CONCEPT_PAIRS_REQUIRED at the route', async () => {
+    authScoped([]);
+    const res = await request(createApp())
+      .post('/api/okf/concepts/resolve-repos')
+      .set('Authorization', TOKEN)
+      .send({ pairs: [] });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('CONCEPT_PAIRS_REQUIRED');
+  });
+
+  test('scopeless caller in CLOSED mode is 403 at the scope gate (open-mode-only posture)', async () => {
+    const prev = process.env.OKF_SCOPE_MODE;
+    process.env.OKF_SCOPE_MODE = 'closed';
+    try {
+      authScoped([]);
+      const res = await request(createApp())
+        .post('/api/okf/concepts/resolve-repos')
+        .set('Authorization', TOKEN)
+        .send({ pairs: [{ graph_name: 'OKF_repoA_v1', concept_id: 'c1' }] });
+      expect(res.status).toBe(403);
+      expect(res.body.error).toBe('FORBIDDEN_SCOPE');
+    } finally {
+      if (prev === undefined) delete process.env.OKF_SCOPE_MODE;
+      else process.env.OKF_SCOPE_MODE = prev;
+    }
+  });
+});
+
 describe('POST /api/okf/repos/:repo_id/resplit (Story #978)', () => {
   beforeEach(() => {
     jest.clearAllMocks();

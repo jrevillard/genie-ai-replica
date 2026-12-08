@@ -3751,7 +3751,8 @@ class ChatQnAService:
                     if prov.get("repo_id"):
                         okf_source["repo_id"] = prov["repo_id"]
                     # CAP-1: bundle_version rides the same provenance envelope
-                    # (retriever okf_concepts_meta enrichment) — additive key
+                    # (retriever identity-join enrichment via the okf-server resolve-repos
+                    # endpoint) — additive key
                     # only; every field above is byte-identical when absent.
                     # `is not None` (not truthiness) so a version of 0 rides —
                     # the same idiom align_outputs uses one envelope up.

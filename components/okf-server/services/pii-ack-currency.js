@@ -58,7 +58,7 @@ function isRepoPiiAckCurrent(ack, hitCount, scannedAt) {
  * ack keeps blocking and the screen verdict and the gate can never drift. */
 async function isRepoPiiAckCurrentForRepo(repo) {
   if (!repo) return false;
-  const hits = await countRepoPiiHits(repo.repo_id);
+  const hits = await countRepoPiiHits(repo.repo_id || repo._key);
   return isRepoPiiAckCurrent(repo.pii_ack, hits, repo.pii_scanned_at);
 }
 

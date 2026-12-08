@@ -698,6 +698,25 @@ describe('ChatHistoryService', () => {
       });
       await expect(chatHistoryService.createConversationFromQuery('missing', 'user-1')).rejects.toThrow();
     });
+
+    it('should refuse a foreign query with the same NotFoundError and never create', async () => {
+      const mockQueriesColl = createMockCollection();
+      mockQueriesColl.document.mockResolvedValueOnce({
+        _key: 'query-2',
+        userId: 'victim-user',
+        text: 'The victim question',
+        timestamp: '2026-01-01T00:00:00.000Z'
+      });
+      mockDb.collection.mockImplementation((name) => {
+        if (name === 'queries') return mockQueriesColl;
+        return createMockCollection();
+      });
+      await expect(chatHistoryService.createConversationFromQuery('query-2', 'attacker')).rejects.toThrow(
+        'Query not found'
+      );
+      expect(mockConversations.save).not.toHaveBeenCalled();
+      expect(mockMessages.save).not.toHaveBeenCalled();
+    });
   });
 
   describe('getRecentConversations', () => {

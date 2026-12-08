@@ -24,6 +24,10 @@ class SessionService {
       this.db = await dbService.getConnection('default');
 
       this.sessions = this.db.collection('sessions');
+      // The session-store port's connector (src/adapters/arangodb).
+      this.sessionStore = require('../src/adapters/arangodb/session-store').createSessionStore({
+        getDb: () => this.db
+      });
       this.userSessions = this.db.collection('userSessions');
       this.sessionQueries = this.db.collection('sessionQueries');
 
@@ -172,47 +176,9 @@ class SessionService {
   async endSession(sessionId) {
     try {
       logger.info(`Ending session ${sessionId}`);
-
-      try {
-        const currentSession = await this.sessions.document(sessionId);
-        logger.info(`Current session state before update: ${JSON.stringify(currentSession)}`);
-
-        if (!currentSession.active) {
-          logger.info(`Session ${sessionId} is already inactive, no update needed`);
-          return currentSession;
-        }
-      } catch (readError) {
-        logger.error(`Error reading session before update: ${readError.message}`, { stack: readError.stack });
-      }
-
-      logger.info(`Attempting to update session ${sessionId}`);
-
-      const updateData = {
-        active: false,
-        endTime: new Date().toISOString()
-      };
-
-      logger.info(`Update data: ${JSON.stringify(updateData)}`);
-
-      const updatedSession = await this.sessions.update(sessionId, updateData, { returnNew: true });
-
-      logger.info(`Session update result: ${JSON.stringify(updatedSession.new)}`);
-
-      try {
-        const verifiedSession = await this.sessions.document(sessionId);
-        logger.info(`Verified session state after update: ${JSON.stringify(verifiedSession)}`);
-
-        if (verifiedSession.active) {
-          logger.warn(`Session ${sessionId} is still active after update`);
-        } else {
-          logger.info(`Session ${sessionId} is now inactive with endTime: ${verifiedSession.endTime}`);
-        }
-      } catch (verifyError) {
-        logger.error(`Error verifying session after update: ${verifyError.message}`, { stack: verifyError.stack });
-      }
-
+      const ended = await this.sessionStore.endSession(sessionId);
       logger.info(`Session ended successfully: ${sessionId}`);
-      return updatedSession.new;
+      return ended;
     } catch (error) {
       logger.error(`Error ending session ${sessionId}: ${error.message}`, { stack: error.stack });
       throw error;
@@ -242,45 +208,7 @@ class SessionService {
   async getUserSessions(userId, { legacyKey = null, activeOnly = false } = {}) {
     try {
       logger.info(`Fetching sessions for user ${userId}${activeOnly ? ' (active only)' : ''}`);
-
-      let query;
-
-      if (legacyKey) {
-        if (activeOnly) {
-          query = aql`
-            FOR session IN sessions
-              FILTER session.userId == ${userId} || session.userId == ${legacyKey}
-              FILTER session.active == true
-              SORT session.startTime DESC
-              RETURN session
-          `;
-        } else {
-          query = aql`
-            FOR session IN sessions
-              FILTER session.userId == ${userId} || session.userId == ${legacyKey}
-              SORT session.startTime DESC
-              RETURN session
-          `;
-        }
-      } else if (activeOnly) {
-        query = aql`
-          FOR session IN sessions
-            FILTER session.userId == ${userId}
-            FILTER session.active == true
-            SORT session.startTime DESC
-            RETURN session
-        `;
-      } else {
-        query = aql`
-          FOR session IN sessions
-            FILTER session.userId == ${userId}
-            SORT session.startTime DESC
-            RETURN session
-        `;
-      }
-
-      const cursor = await this.db.query(query);
-      const sessions = await cursor.all();
+      const sessions = await this.sessionStore.findUserSessions(userId, { legacyKey, activeOnly });
       logger.info(`User sessions retrieved successfully: ${sessions.length} sessions for user ${userId}`);
       return sessions;
     } catch (error) {

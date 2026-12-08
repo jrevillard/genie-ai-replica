@@ -79,7 +79,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-<<<<<<< HEAD
 - **The CAP-1 identity join reads through okf-server** (#2412, ADR-017 D12). The
   retriever's raw `okf_concepts_meta` AQL join — which ran on the database ROOT
   credential by default — is replaced by the new batched cross-repo identity
@@ -97,10 +96,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   candidate-loop implementation. Chunk-citation behavior is unchanged once the
   credential is wired. Kubernetes chart wiring follows in a separate change;
   compose and ansible ship the knobs.
-=======
-- **The PII concept rescan refuses a pathological tally instead of attesting compliance** (#2430): a completed repo-wide rescan that flags more than half the scanned concepts (`PII_SCAN_HIT_RATIO_CLAMP`, default 0.5, applied past a 20-concept floor `PII_SCAN_CLAMP_MIN_SCANNED`) fails the pass with `PII_SCAN_FAILED` (503) — the run doc lands `failed` carrying the tally, the repository is NOT stamped `pii_scan_status: complete`, and the publish gate stays on its prior marker. The per-concept verdicts stay on the rows; the guard questions the pass, not the scanner. A normal mixed-verdict pass and a small repository (below the floor) are never refused.
-
->>>>>>> 2e2ff4e89 (fix(okf): the PII rescan refuses a pathological tally — a mass verdict is not evidence (#2430))
+- **The PII concept rescan refuses a pathological tally instead of attesting compliance** (#2430): a completed repo-wide rescan that flags more than half the scanned concepts (`PII_SCAN_HIT_RATIO_CLAMP`, default 0.5, applied past a 20-concept floor `PII_SCAN_CLAMP_MIN_SCANNED` — wired into compose, the env template and the Ansible env template, both unset = the code defaults) fails the pass with `PII_SCAN_FAILED` — the run doc lands `failed` carrying the tally (the poll surface shows the code and counts), the repository is NOT stamped `pii_scan_status: complete`, and the publish gate stays on its prior marker. The per-concept verdicts stay on the rows; the guard questions the pass, not the scanner. A normal mixed-verdict pass and a small repository (below the floor) are never refused.
 - **The OKF fan-out carrier is hardened at three layers** (#2081). The sticky
   conversation-continuity set is scoped to the session AND the user (a session id is
   client-supplied; a set persisted by another user can no longer route this caller's

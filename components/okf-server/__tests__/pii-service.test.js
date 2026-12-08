@@ -575,4 +575,44 @@ describe('scanRepoConcepts — the tally guard (#2430)', () => {
       delete process.env.PII_SCAN_HIT_RATIO_CLAMP;
     }
   });
+
+  it('exactly at the clamp passes (11/22 with the default 0.5 is not > 0.5)', async () => {
+    seedRepo(22, 11);
+    const tally = await piiService.scanRepoConcepts('r1');
+    expect(tally.hit).toBe(11);
+    expect(mockDb._stores.okf_repositories.r1.pii_scan_status).toBe('complete');
+  });
+
+  it('exactly at the floor is IN-guard (20/11 refuses)', async () => {
+    seedRepo(20, 11);
+    await expect(piiService.scanRepoConcepts('r1')).rejects.toMatchObject({ code: 'PII_SCAN_FAILED' });
+    expect(mockDb._stores.okf_repositories.r1.pii_scan_status).toBe('pending');
+  });
+
+  it('one below the floor is out-of-guard (19/10 completes)', async () => {
+    seedRepo(19, 10);
+    const tally = await piiService.scanRepoConcepts('r1');
+    expect(tally.hit).toBe(10);
+    expect(mockDb._stores.okf_repositories.r1.pii_scan_status).toBe('complete');
+  });
+
+  it('the denominator is SCANNED, not enumerated (11/21 refuses where 11/22 would not)', async () => {
+    seedRepo(21, 11); // 11 hits + 10 clean
+    // The listing carries one extra id whose meta row is gone: missing=1,
+    // scanned=21 — the guard's ratio is 11/21 (0.524 > 0.5, refuses). A
+    // wrong denominator (hit/total = 11/22 = exactly 0.5) would NOT refuse.
+    const prev = mockDb.query.mockImplementation;
+    mockDb.query.mockImplementation(async (q) => {
+      const text = String(typeof q === 'string' ? q : (q && q.query) || '');
+      if (text.includes('RETURN m.concept_id')) {
+        const ids = Object.values(mockDb._stores.okf_concepts_meta)
+          .filter((d) => d.repo_id === 'r1')
+          .map((d) => d.concept_id)
+          .sort();
+        return { all: async () => ids.concat('ghost') };
+      }
+      return prev ? prev(q) : { all: async () => [] };
+    });
+    await expect(piiService.scanRepoConcepts('r1')).rejects.toMatchObject({ code: 'PII_SCAN_FAILED' });
+  });
 });

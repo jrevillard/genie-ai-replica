@@ -1257,6 +1257,12 @@ services:
       # 4/4 is a floor for a 24-core host, which measured ~18% utilisation.
       # Every import logs the capacity it got ("OKF import lane capacity").
       - OKF_IMPORT_CONCURRENCY=${OKF_IMPORT_CONCURRENCY:-4}
+      # #2430 tally guard — a rescan pass flagging more than this share of the
+      # scanned concepts fails PII_SCAN_FAILED instead of attesting compliance;
+      # the floor keeps a small repository's honest mixed verdicts unrefused.
+      # Unset = the code defaults (0.5 / 20).
+      - PII_SCAN_HIT_RATIO_CLAMP=${PII_SCAN_HIT_RATIO_CLAMP:-}
+      - PII_SCAN_CLAMP_MIN_SCANNED=${PII_SCAN_CLAMP_MIN_SCANNED:-}
       # ================================================================
       # !1073 — the knobs `env` documents as operator-facing but never
       # actually reached a container. There is NO env_file: anywhere in this

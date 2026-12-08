@@ -1696,7 +1696,9 @@ async function scanRepoConcepts(repo_id, opts = {}) {
         hit: tally.hit,
         scanned,
         clamp,
-        floor
+        floor,
+        clamp_env: 'PII_SCAN_HIT_RATIO_CLAMP',
+        floor_env: 'PII_SCAN_CLAMP_MIN_SCANNED'
       });
       const err = new Error(
         'PII rescan flagged ' +
@@ -1709,7 +1711,9 @@ async function scanRepoConcepts(repo_id, opts = {}) {
           (tally.hit / scanned).toFixed(3) +
           ' > clamp ' +
           clamp +
-          ') — the pass is refused (PII_SCAN_FAILED) and the repository is NOT marked PII-scanned'
+          ') — the pass is refused (PII_SCAN_FAILED) and the repository is NOT marked PII-scanned. ' +
+          'To tune: PII_SCAN_HIT_RATIO_CLAMP (the refused share, default 0.5) and ' +
+          'PII_SCAN_CLAMP_MIN_SCANNED (the floor below which the guard stays silent, default 20)'
       );
       err.code = 'PII_SCAN_FAILED';
       err.status = 503;

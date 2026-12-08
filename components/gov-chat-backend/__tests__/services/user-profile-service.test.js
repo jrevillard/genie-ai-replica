@@ -288,7 +288,10 @@ describe('UserProfileService', () => {
       // Without force, the rm is attempted once and answers ENOENT: the port
       // reports removed:false and the service logs no deletion.
       expect(mockFsTracker.rmCalls.length).toBe(1);
-      const info = require('../../shared-lib').logger.info;
+      // The positive fact: the no-directory branch is taken (a negative-only
+      // assertion would pass vacuously on a renamed event).
+      const { debug, info } = require('../../shared-lib').logger;
+      expect(debug).toHaveBeenCalledWith('UserProfileService.no_user_directory_found', { userKey: 'user-1' });
       expect(info).not.toHaveBeenCalledWith('UserProfileService.user_directory_deleted', expect.anything());
     });
   });

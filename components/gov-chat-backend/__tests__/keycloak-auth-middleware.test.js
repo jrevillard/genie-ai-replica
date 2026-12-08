@@ -1,6 +1,6 @@
 'use strict';
 
-// Mock shared-lib (middleware requires it as '../shared-lib' from its location)
+// Mock shared-lib (the middleware requires it as '../../../../shared-lib' from src/host/http/middleware/)
 jest.mock(
   '../shared-lib',
   () => ({

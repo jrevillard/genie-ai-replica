@@ -315,14 +315,23 @@ function assembleAgentMetadata({
  * full block — the decision endpoint resumes from the STORED continuation,
  * so the strip must never reach persistence.
  *
+ * Fails closed on a shape it cannot strip: a truthy non-object block
+ * carries no fields to delete the server-side pair from, so it projects to
+ * `undefined` (dropped by the key-aware caller) rather than passing through
+ * verbatim.
+ *
  * @param {Object|null|undefined} block - The persisted pause block
  *   (`agentPauseBlock`'s shape).
- * @returns {Object|null|undefined} The display-safe block (same reference
- *   contract as the input: null/undefined pass through).
+ * @returns {Object|null|undefined} The display-safe block: null/undefined
+ *   pass through, a truthy non-object yields undefined, an object is copied
+ *   without the pair.
  */
 function clientFacingPause(block) {
-  if (!block || typeof block !== 'object') {
+  if (!block) {
     return block;
+  }
+  if (typeof block !== 'object') {
+    return undefined;
   }
   const display = { ...block };
   delete display.continuation;
@@ -333,7 +342,9 @@ function clientFacingPause(block) {
 /**
  * The client-facing projection of the metadata one agentic turn carries:
  * `agent_run.pause` is replaced by its display-safe projection
- * (`clientFacingPause`); a metadata without a pause rides back UNCHANGED —
+ * (`clientFacingPause`), inheriting its fail-closed rule — a projection that
+ * yields nothing (a truthy non-object pause) drops the key instead of
+ * passing it through. A metadata without a pause rides back UNCHANGED —
  * the same reference, so the legacy lanes' frames stay byte-identical.
  *
  * @param {Object|undefined} metadata - The assembled turn metadata.
@@ -345,14 +356,12 @@ function clientFacingMetadata(metadata) {
   if (!pause) {
     return metadata;
   }
-  // Fail closed on a shape this projection cannot strip: a truthy
-  // non-object pause carries no fields to delete the server-side pair
-  // from, so it is dropped whole rather than passed through verbatim.
+  const projectedPause = clientFacingPause(pause);
   const agentRun = { ...metadata.agent_run };
-  if (typeof pause !== 'object') {
+  if (projectedPause === undefined) {
     delete agentRun.pause;
   } else {
-    agentRun.pause = clientFacingPause(pause);
+    agentRun.pause = projectedPause;
   }
   return { ...metadata, agent_run: agentRun };
 }

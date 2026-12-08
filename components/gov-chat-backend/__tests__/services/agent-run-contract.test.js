@@ -54,4 +54,9 @@ describe('clientFacingPause', () => {
       pause_id: 'p-1'
     });
   });
+
+  it('fails closed: a truthy non-object projects to undefined, never passes through', () => {
+    expect(clientFacingPause('v1.signed-continuation')).toBeUndefined();
+    expect(clientFacingPause(42)).toBeUndefined();
+  });
 });

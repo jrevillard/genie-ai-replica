@@ -326,6 +326,10 @@ const testSuite = [
     description: '[CHS-23] findOriginatingQuery - REFINED',
     // The owner lookup, in the shape the service issues it (chat-history-service.js
     // findOriginatingQuery): the post-join FILTER on the owner.
+    // expectedSql is a KNOWN-GAP snapshot: the translator only handles ONE
+    // post-join FILTER, so the second one is emitted verbatim ("AND  FILTER ..."),
+    // which is invalid SQL. It pins the current output, not correct output; when
+    // the translator is fixed (#2445) this row must be updated to the real SQL.
     aql: `FOR edge IN queryMessages FILTER edge._to == 'messages/abc' FOR q IN queries FILTER q._id == edge._from FILTER q.userId == 'user-1' RETURN q.userId`,
     expectedSql: `SELECT q.userId FROM queryMessages AS edge JOIN queries AS q ON q._id = edge._from WHERE edge._to == 'messages/abc' AND  FILTER q.userId == 'user-1'`
   },

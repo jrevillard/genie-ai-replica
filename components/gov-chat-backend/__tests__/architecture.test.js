@@ -15,7 +15,6 @@ const LEGACY_ALLOWLIST = [
   'index.js',
   'metrics.js',
   'middleware',
-  'routes',
   'services',
   'tracing.js',
   'tracing-db.js'

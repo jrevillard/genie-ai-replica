@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { keycloakAuthMiddleware } = require('../../../../middleware/keycloak-auth-middleware');
+const { keycloakAuthMiddleware } = require('../middleware/keycloak-auth-middleware');
 
 const CANONICAL_PREFIX = '/api/service-categories';
 

@@ -12,7 +12,7 @@ const fs = require('fs');
 const swaggerJsdoc = require('swagger-jsdoc');
 const swaggerUi = require('swagger-ui-express');
 const { logger, dbService, securityHeaders, SecurityMiddleware } = require('../../shared-lib');
-const { keycloakAuthMiddleware } = require('../../middleware/keycloak-auth-middleware');
+const { keycloakAuthMiddleware } = require('./http/middleware/keycloak-auth-middleware');
 const metricsMiddlewareFactory = require('./http/middleware/metrics-middleware');
 
 // Validate shared-lib imports

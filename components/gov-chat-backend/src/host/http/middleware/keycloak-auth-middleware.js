@@ -1,8 +1,8 @@
 'use strict';
 
-const keycloakAuthService = require('../services/keycloak-auth-service');
-const userProvisioningService = require('../services/user-provisioning-service');
-const { logger } = require('../shared-lib');
+const keycloakAuthService = require('../../../../services/keycloak-auth-service');
+const userProvisioningService = require('../../../../services/user-provisioning-service');
+const { logger } = require('../../../../shared-lib');
 
 /**
  * Public routes that do not require authentication
@@ -167,7 +167,7 @@ const keycloakAuthMiddleware = {
                 const issSub = `${tokenIssuer}#${tokenPayload.sub}`;
 
                 // Find user in ArangoDB and mark as deleted
-                const userProvisioningService = require('../services/user-provisioning-service');
+                const userProvisioningService = require('../../../../services/user-provisioning-service');
                 await userProvisioningService.markUserAsDeleted(issSub);
                 logger.info(`[KeycloakAuth Middleware] Marked user as deleted in ArangoDB: ${issSub}`);
               } catch (updateErr) {

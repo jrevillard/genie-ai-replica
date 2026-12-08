@@ -74,7 +74,7 @@ jest.mock(
 );
 
 // Mock keycloak-auth-middleware — allow pass-through, override for 401/403 tests
-jest.mock('../../middleware/keycloak-auth-middleware', () => ({
+jest.mock('../../src/host/http/middleware/keycloak-auth-middleware', () => ({
   keycloakAuthMiddleware: {
     authenticate: jest.fn((req, res, next) => next()),
     requireAdmin: jest.fn((req, res, next) => next())
@@ -95,7 +95,7 @@ const request = require('supertest');
 const { createValidToken } = require('../fixtures/tokens');
 const DatabaseOperationsService = require('../../services/database-operations-service');
 
-const { keycloakAuthMiddleware } = require('../../middleware/keycloak-auth-middleware');
+const { keycloakAuthMiddleware } = require('../../src/host/http/middleware/keycloak-auth-middleware');
 
 const validToken = createValidToken();
 

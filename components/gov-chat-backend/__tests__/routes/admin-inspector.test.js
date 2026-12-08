@@ -87,7 +87,7 @@ jest.mock(
   { virtual: true }
 );
 
-jest.mock('../../middleware/keycloak-auth-middleware', () => ({
+jest.mock('../../src/host/http/middleware/keycloak-auth-middleware', () => ({
   keycloakAuthMiddleware: {
     authenticate: jest.fn((req, res, next) => next()),
     requireAdmin: jest.fn((req, res, next) => next())
@@ -106,7 +106,7 @@ const express = require('express');
 const request = require('supertest');
 const { createValidToken } = require('../fixtures/tokens');
 
-const { keycloakAuthMiddleware } = require('../../middleware/keycloak-auth-middleware');
+const { keycloakAuthMiddleware } = require('../../src/host/http/middleware/keycloak-auth-middleware');
 const queryService = require('../../services/query-service');
 
 const validToken = createValidToken();

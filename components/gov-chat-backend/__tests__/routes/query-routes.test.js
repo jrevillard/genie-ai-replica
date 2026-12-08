@@ -107,7 +107,7 @@ jest.mock(
 );
 
 // Mock keycloak-auth-middleware — allow pass-through, override for 401/403 tests
-jest.mock('../../middleware/keycloak-auth-middleware', () => ({
+jest.mock('../../src/host/http/middleware/keycloak-auth-middleware', () => ({
   keycloakAuthMiddleware: {
     authenticate: jest.fn((req, res, next) => {
       req.user = { iss_sub: 'http://localhost:8080/realms/genie#user-123', _key: 'user-123' };
@@ -132,7 +132,7 @@ const { createValidToken } = require('../fixtures/tokens');
 
 const queryService = require('../../services/query-service');
 const axios = require('axios');
-const { keycloakAuthMiddleware } = require('../../middleware/keycloak-auth-middleware');
+const { keycloakAuthMiddleware } = require('../../src/host/http/middleware/keycloak-auth-middleware');
 const { context, propagation, trace } = require('@opentelemetry/api');
 
 const validToken = createValidToken();

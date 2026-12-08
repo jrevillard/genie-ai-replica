@@ -35,7 +35,7 @@ jest.mock('../services/user-provisioning-service', () => ({
   provisionUser: (...args) => mockProvisionUser(...args)
 }));
 
-const { keycloakAuthMiddleware, isPublicRoute } = require('../middleware/keycloak-auth-middleware');
+const { keycloakAuthMiddleware, isPublicRoute } = require('../src/host/http/middleware/keycloak-auth-middleware');
 const { mockJwtPayload } = require('../test-fixtures/mockJwtPayload');
 
 describe('Story 2-10: OPEA Continuity', () => {

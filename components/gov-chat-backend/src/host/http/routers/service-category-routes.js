@@ -1,5 +1,5 @@
 const express = require('express');
-const { keycloakAuthMiddleware } = require('../../../../middleware/keycloak-auth-middleware');
+const { keycloakAuthMiddleware } = require('../middleware/keycloak-auth-middleware');
 const { logger } = require('../../../../shared-lib');
 const { NotFoundError, isClientError } = require('../../../../middleware/errors');
 

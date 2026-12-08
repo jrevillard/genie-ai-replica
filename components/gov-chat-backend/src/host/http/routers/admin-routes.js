@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { keycloakAuthMiddleware } = require('../../../../middleware/keycloak-auth-middleware');
+const { keycloakAuthMiddleware } = require('../middleware/keycloak-auth-middleware');
 const securityScanService = require('../../../../services/security-scan-service');
 const queryService = require('../../../../services/query-service');
 const { logger } = require('../../../../shared-lib');

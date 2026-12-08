@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { keycloakAuthMiddleware } = require('../../../../middleware/keycloak-auth-middleware');
+const { keycloakAuthMiddleware } = require('../middleware/keycloak-auth-middleware');
 const { logger } = require('../../../../shared-lib');
 
 module.exports = (weatherService) => {

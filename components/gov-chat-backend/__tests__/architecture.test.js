@@ -36,7 +36,8 @@ const KNOWN_ADAPTER_IMPORTERS = [
 // C4 ratchet: host -> legacy edges that exist today, one per line, each
 // removed by the MR that migrates the target. Equality-pinned like C3.
 const KNOWN_HOST_LEGACY_IMPORTS = [
-  'src/host/main.js -> middleware/keycloak-auth-middleware',
+  'src/host/http/middleware/keycloak-auth-middleware.js -> services/keycloak-auth-service',
+  'src/host/http/middleware/keycloak-auth-middleware.js -> services/user-provisioning-service',
   'src/host/main.js -> services/admin-dashboard-service',
   'src/host/main.js -> services/analytics-service',
   'src/host/main.js -> services/chat-history-service',
@@ -53,25 +54,14 @@ const KNOWN_HOST_LEGACY_IMPORTS = [
   'src/host/http/controllers/adminController.js -> services/database-operations-service',
   'src/host/http/controllers/adminController.js -> services/logs-service',
   'src/host/http/controllers/authController.js -> services/session-service',
-  'src/host/http/routers/admin-routes.js -> middleware/keycloak-auth-middleware',
   'src/host/http/routers/admin-routes.js -> services/query-service',
   'src/host/http/routers/admin-routes.js -> services/security-scan-service',
-  'src/host/http/routers/analytics-routes.js -> middleware/keycloak-auth-middleware',
-  'src/host/http/routers/auth-routes.js -> middleware/keycloak-auth-middleware',
-  'src/host/http/routers/chat-history-routes.js -> middleware/keycloak-auth-middleware',
-  'src/host/http/routers/database-operations-routes.js -> middleware/keycloak-auth-middleware',
-  'src/host/http/routers/query-routes.js -> middleware/keycloak-auth-middleware',
   'src/host/http/routers/query-routes.js -> services/translation-service',
   'src/host/http/routers/query-routes.js -> services/translation/unsupported-language',
   'src/host/http/routers/service-category-routes.js -> middleware/errors',
-  'src/host/http/routers/service-category-routes.js -> middleware/keycloak-auth-middleware',
-  'src/host/http/routers/service-routes.js -> middleware/keycloak-auth-middleware',
-  'src/host/http/routers/translation-routes.js -> middleware/keycloak-auth-middleware',
   'src/host/http/routers/translation-routes.js -> services/translation/unsupported-language',
   'src/host/http/routers/user-routes.js -> middleware/errors',
-  'src/host/http/routers/user-routes.js -> middleware/keycloak-auth-middleware',
-  'src/host/http/routers/user-routes.js -> services/keycloak-proxy-service',
-  'src/host/http/routers/weather-routes.js -> middleware/keycloak-auth-middleware'
+  'src/host/http/routers/user-routes.js -> services/keycloak-proxy-service'
 ];
 // Non-literal requires (deliberate plugin-style loading of routes and
 // services by name) that exist under src today, one file per line. Shrinks
@@ -246,7 +236,7 @@ function makeGate(root) {
         }
       }
     }
-    return v;
+    return [...new Set(v)];
   }
 
   // A non-literal require (variable or template) is invisible to the rules.

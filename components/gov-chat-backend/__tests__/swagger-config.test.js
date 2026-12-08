@@ -28,7 +28,7 @@ jest.mock(
   { virtual: true }
 );
 
-jest.mock('../middleware/keycloak-auth-middleware', () => ({
+jest.mock('../src/host/http/middleware/keycloak-auth-middleware', () => ({
   keycloakAuthMiddleware: (req, res, next) => next()
 }));
 

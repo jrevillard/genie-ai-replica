@@ -72,7 +72,7 @@ jest.mock('../services/retrieval-config-client', () => {
 
 // Keycloak middleware — pass-through authenticated user (the fan-out carrier
 // reads the RAW bearer header for the okf-server calls).
-jest.mock('../middleware/keycloak-auth-middleware', () => ({
+jest.mock('../src/host/http/middleware/keycloak-auth-middleware', () => ({
   keycloakAuthMiddleware: {
     authenticate: jest.fn((req, res, next) => {
       req.user = { iss_sub: 'http://localhost:8080/realms/genie#user-1', _key: 'user-1' };

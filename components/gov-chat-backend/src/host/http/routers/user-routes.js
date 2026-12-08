@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const multer = require('multer');
-const { keycloakAuthMiddleware } = require('../../../../middleware/keycloak-auth-middleware');
+const { keycloakAuthMiddleware } = require('../middleware/keycloak-auth-middleware');
 const { AppError } = require('../../../../middleware/errors');
 const { logger } = require('../../../../shared-lib');
 const keycloakProxyService = require('../../../../services/keycloak-proxy-service');

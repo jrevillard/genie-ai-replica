@@ -32,7 +32,11 @@ jest.mock('../services/user-provisioning-service', () => ({
   markUserAsDeleted: (...args) => mockMarkUserAsDeleted(...args)
 }));
 
-const { keycloakAuthMiddleware, isPublicRoute, PUBLIC_PATHS } = require('../middleware/keycloak-auth-middleware');
+const {
+  keycloakAuthMiddleware,
+  isPublicRoute,
+  PUBLIC_PATHS
+} = require('../src/host/http/middleware/keycloak-auth-middleware');
 
 describe('isPublicRoute', () => {
   it('should identify /health as public', () => {

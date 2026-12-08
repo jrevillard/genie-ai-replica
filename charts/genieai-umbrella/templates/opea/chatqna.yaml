@@ -43,7 +43,8 @@
 
   RERANKING_STRATEGY follows the retrieval tier's key
   (opea.retriever.rerankingStrategy) — the same key the retriever and
-  agent templates read, so one values override moves every lane. The
+  agent templates read, so one values override moves the retriever,
+  agent and chatqna lanes. The
   legacy opea.chatqna.rerankingStrategy key still wins for THIS lane
   while the alias exists (one release), so an existing overlay keeps
   tuning chatqna; leave it unset to follow the retrieval tier.

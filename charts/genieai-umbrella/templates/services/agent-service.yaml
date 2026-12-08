@@ -339,7 +339,8 @@
   templates render them from (opea.retriever.* for the retrieval knobs,
   opea.reranker.* for the adaptive-selection math, opea.embedding.modelId
   for the embedding model the TEI tier serves). One values override moves
-  every lane. RERANKING_STRATEGY follows the RETRIEVAL tier's key
+  the retriever, agent and chatqna lanes. RERANKING_STRATEGY follows the
+  RETRIEVAL tier's key
   (opea.retriever.rerankingStrategy) on every lane that reads it — the
   retriever, the agent, and chatqna (whose legacy
   opea.chatqna.rerankingStrategy key still wins for chatqna during its

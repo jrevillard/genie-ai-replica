@@ -1158,7 +1158,8 @@ expect_fail "the legacy-query gate on with an empty components list" \
 expect_ok "the documented values render" $(valid_flags)
 
 # expect_env_value <label> <deployment-name> <env-name> <expected-value> [flags...]
-#   The render must SUCCEED and the named Deployment must carry the env
+#   The render must SUCCEED and the named Deployment (or Job — the
+#   convergence job's rows) must carry the env
 #   row <env-name> with <expected-value>. Per-deployment env assertions
 #   are the contract the env-row helpers serve: a knob routed to the
 #   wrong lane renders a correct-looking value in the WRONG document,

@@ -599,6 +599,9 @@ describe('publish — mint + bundle export + serving cleared', () => {
     currentFingerprint.mockResolvedValueOnce('same-fp');
     fingerprintOfCurrentVersion.mockResolvedValueOnce('same-fp');
     mockDb.query.mockResolvedValueOnce({ all: async () => [3] });
+    // #2431: the completion bypass's hit-count query — the repo is CLEAN
+    // here (the scenario is zip reuse, not PII), so the bypass completes.
+    mockDb.query.mockResolvedValueOnce({ all: async () => [0] });
     // The bundles read (post-export) returns the v17 listing.
     mockDb.query.mockResolvedValueOnce({
       all: async () => [[{ bundle_version: 17, file_id: 'file-v17' }]]
@@ -678,6 +681,29 @@ describe('publish — mint + bundle export + serving cleared', () => {
       },
       { sub: 'steward-1' }
     );
+  });
+
+  test('#2431: an interrupted publish completes only when the ack is STILL current', async () => {
+    // Mint N (ack current), export fails (interrupted). A re-scan moves
+    // pii_scanned_at past the ack — the fingerprint cannot see that, so the
+    // retry takes the completion bypass. The bypass must STILL honour the
+    // currency rule: hits remaining + stale ack = refused, never serving
+    // flagged rows under a screen that says PII_UNREVIEWED.
+    seedRepo({
+      lifecycle_state: 'approve',
+      pii_ack: { by: 'steward-1', at: '2026-08-30T00:00:00Z', flagged_concepts: 5 },
+      version: 3,
+      manifest: { version: 3, fingerprint: 'same-fp' },
+      bundles: []
+    });
+    mockDb.query.mockResolvedValueOnce({ all: async () => [3] }).mockResolvedValueOnce({ all: async () => [5] });
+    currentFingerprint.mockResolvedValueOnce('same-fp');
+    fingerprintOfCurrentVersion.mockResolvedValueOnce('same-fp');
+    // the bypass skips the mint block; the seam must still run and refuse
+    await expect(lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' })).rejects.toMatchObject({
+      code: 'PII_GATE_BLOCKED'
+    });
+    expect(exportBundle).not.toHaveBeenCalled();
   });
 
   test('publish from review is REFUSED — approve first', async () => {

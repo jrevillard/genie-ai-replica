@@ -17,6 +17,7 @@ const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
 const { getMeter } = require('../shared-lib/metrics');
 const piiClient = require('./pii/pii-client');
+const ackCurrency = require('./pii-ack-currency');
 const auditService = require('./audit-service');
 const conceptMetaService = require('./concept-meta-service');
 
@@ -1249,21 +1250,8 @@ async function acknowledgePii(repo_id, acknowledge, actor) {
 // stamped (the review is not finished). Redact/replace/remove never stamp:
 // they FIX the content, they are not a decision to publish flagged entities.
 
-/** The repo's current pii_state='hit' row count (the same COLLECT the
- * acknowledge endpoint reports). */
-async function countRepoPiiHits(repo_id) {
-  const db = await getDb();
-  const rows = await (
-    await db.query(
-      'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.pii_state == "hit" COLLECT WITH COUNT INTO c RETURN c',
-      { r: repo_id }
-    )
-  ).all();
-  return rows[0] || 0;
-}
-
 async function maybeStampRepoPiiAck(repo_id, actor, provenance) {
-  const remaining = await countRepoPiiHits(repo_id);
+  const remaining = await ackCurrency.countRepoPiiHits(repo_id);
   if (remaining > 0) return false;
   const db = await getDb();
   const ts = new Date().toISOString();
@@ -1288,42 +1276,6 @@ async function maybeStampRepoPiiAck(repo_id, actor, provenance) {
     actor: (actor && actor.sub) || 'system',
     via: provenance
   });
-  return true;
-}
-
-// ─── #2431 — the ack-currency rule, server-side (the frontend's contract) ────
-// Mirrors piiReview.js isAckCurrent exactly: the ack must cover the CURRENT
-// hit count AND postdate the scan that produced it; both stamps parse as
-// instants (never string order — round 16, #80121) and anything unparseable
-// fails CLOSED. The publish derivation consumes this — a stale ack keeps
-// blocking even though the repo doc carries one.
-
-function toEpochMs(v) {
-  if (typeof v === 'number' && Number.isFinite(v)) return v < 1e11 ? v * 1000 : v;
-  const t = Date.parse(v);
-  return Number.isFinite(t) ? t : null;
-}
-
-/** The publish derivation's seam (#2431): the repo doc in, the gate boolean
- * out. Lifecycle consumes THIS — never a bare `!!repo.pii_ack` — so a stale
- * ack keeps blocking and the screen verdict and the gate can never drift. */
-async function isRepoPiiAckCurrentForRepo(repo) {
-  if (!repo) return false;
-  const hits = await countRepoPiiHits(repo.repo_id);
-  return isRepoPiiAckCurrent(repo.pii_ack, hits, repo.pii_scanned_at);
-}
-
-function isRepoPiiAckCurrent(ack, hitCount, scannedAt) {
-  if (!ack || typeof ack !== 'object') return false;
-  const flagged = Number(ack.flagged_concepts);
-  if (!Number.isFinite(flagged)) return false;
-  if (flagged !== Number(hitCount)) return false;
-  if (scannedAt && ack.at) {
-    const ackMs = toEpochMs(ack.at);
-    const scanMs = toEpochMs(scannedAt);
-    if (ackMs === null || scanMs === null) return false;
-    if (ackMs < scanMs) return false;
-  }
   return true;
 }
 
@@ -2011,9 +1963,9 @@ async function sweepInterruptedScans() {
 }
 
 module.exports = {
-  isRepoPiiAckCurrent,
-  isRepoPiiAckCurrentForRepo,
-  countRepoPiiHits,
+  isRepoPiiAckCurrent: ackCurrency.isRepoPiiAckCurrent,
+  isRepoPiiAckCurrentForRepo: ackCurrency.isRepoPiiAckCurrentForRepo,
+  countRepoPiiHits: ackCurrency.countRepoPiiHits,
   listRepoConceptIds,
   scanRepoConcepts,
   beginRepoConceptScan,

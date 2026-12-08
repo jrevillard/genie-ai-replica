@@ -7,7 +7,8 @@
   study left open on 2026-12-08 (*Rulings*) and ruled R6 and R11 the same day. Not enforced
   until the implementation slices land. Revised the same day, before any slice built on it: R2
   states why the trace leaves the store, T10 gives every per-run collection a retention, the
-  build order names its goal line, and T12 derives the identity from the authentication alone.
+  build order names its goal line, and T12 derives the identity from the authentication alone —
+  with no audience check at the ingress.
 - **Date**: 2026-12-08
 - **Decision owners**: GENIE.AI engineering (unchanged from ADR agentic-017)
 - **Binds**: ADR agentic-004 (the runtime port), agentic-005 (tool sources and the catalog),
@@ -24,6 +25,8 @@
   - ADR agentic-017 **D1**, and ADR agentic-015's revised Decision 2: the run body carries no
     identity, so the refusal that compared the asserted `context.user_id` with the token's is
     replaced by the absence of the field (T12 — the operator's ruling of 2026-12-08).
+  - ADR agentic-017 **D1**, again: the ingress validates the bearer as the fleet does, without an
+    audience check (T12 — the operator's ruling of 2026-12-08).
   - ADR agentic-017 **D11** and **D12**: the service corpus reads move behind is the new in-house
     retrieval-service, which also settles D11's deferred embedding question (T5 — the operator's
     ruling of 2026-12-08).
@@ -370,7 +373,8 @@ exposes `/health`, `/ready` and `/v1/runs` only), a `serviceScrapeSelector` on V
 scrape-ingress `NetworkPolicy` row.
 
 **T12 — Identity at ingress is the caller's own bearer (ruling R8).** JWKS validation of
-signature, issuer, expiry and audience; `iss#sub` is the identity.
+signature, issuer and expiry, as the fleet validates them — no audience check (the operator's
+ruling of 2026-12-08, below); `iss#sub` is the identity.
 
 **The run body carries no identity (the operator's ruling of 2026-12-08).** A `user_id` in a
 body is never read. The identity is derived once, at ingress, from the validated bearer, and
@@ -386,10 +390,18 @@ scope is derived once per run by D9's bimodal rule: OKF mode through okf-server'
 the caller's bearer, fail-closed; legacy mode from the deployment-declared graph set. The tenant
 follows R8: it is read here, on the validated bearer, never from the gateway or the body; it is
 the realm that signed; an attribute only by its own decision, minted for all or none; no tenant
-field before the first partition consumer. The audience D1 requires is not minted for the agent
-today — the realm's only audience mapper is okf-server's
-(`configs/keycloak/genie-realm.yaml:253-258`) — so it is the identity slice's first deliverable
-(#2369).
+field before the first partition consumer.
+
+**The audience is not validated (the operator's ruling of 2026-12-08).** The agent validates the
+bearer as the fleet does: signature, issuer and expiry. No service of the stack checks the
+audience. The Node services' shared verifier made its check opt-in
+(`components/shared/lib/keycloak-auth-service.js:790-802`) and nothing in the repository sets it;
+the Python validator skips it (`options={"verify_aud": False}`,
+`genie-ai-overlay/chatqna/keycloak_token_validator.py:229`). Requiring it at the agent alone would
+close one door of four: a token of one of the realm's three service accounts is accepted today by
+the verifier the BFF, the document repository and okf-server share, and is accepted here too. The
+realm is the trust boundary, as for every service. Audience restriction across the fleet is not
+done, and is not this platform's work (NOT settled).
 
 **T13 — okf-server stays the single authorization authority.** It becomes highly available
 before it joins the admission critical path (ingest worker split behind a lease, replicas ≥ 2,
@@ -453,7 +465,7 @@ and the benchmark's config-B arm — the one that drives `noagent.pipeline`
 |---|---|---|
 | orchestrator, runtime port and driver, pipelines framework, budget, cancellation, SEAM vocabulary, registry, dispatcher, verification framework | every corpus read (behind the retrieval client) | the run store and its migrate Job |
 | the `ToolSource` port, catalog consumption, `DeclaredSource` composition | the raw `okf_concepts_meta` join and the corpus credential (`ARANGO_USERNAME=root`) | the store-backed admission lane, 2 replicas and a PDB |
-| skills, delegation, run filesystem, memory port, preparation | the `RETRIEVER_*` / `RERANKING_*` family and its TEI clients | bearer-validated ingress with audience; the tenant read at ingress (R8) |
+| skills, delegation, run filesystem, memory port, preparation | the `RETRIEVER_*` / `RERANKING_*` family and its TEI clients | bearer-validated ingress; the tenant read at ingress (R8) |
 | model port and its adapters, the MCP adapter, `env_config` | the flock pool and the single-replica contract | the retrieval-service client, the batched OKF identity client |
 | the measurement surfaces | the name-keyed text extraction, the corpus-shaped error type and default prompt | `kernel_contracts` (the stable pack seam), the pipeline registry, the egress contract |
 
@@ -493,11 +505,11 @@ decision kernels. They are listed once, by slice, so none is lost.
 - **The web-search and memory switches (R7).** The risk's text test; the tested inventory of
   caller-text writes (T9's table) with its planted violation; searxng naming its engines in the
   shipped settings instead of inheriting the image's (`configs/agent/searxng-settings.yml:10`).
-- **#2369 — the identity half, first (the operator's split of 2026-12-08).** The audience
-  mapper, one per client that reaches the agent, web and mobile, in both realm copies; the
-  body's `context.user_id` removed — the BFF stops sending it, the agent's four reads take the
-  identity derived at ingress, and the contract refuses the field; the benchmark's config-C leg
-  presents a real user bearer.
+- **#2369 — the identity half, first (the operator's split of 2026-12-08).** The bearer
+  validated as the fleet does — signature, issuer, expiry, no audience check; the body's
+  `context.user_id` removed — the BFF stops sending it, the agent's four reads take the identity
+  derived at ingress, and the contract refuses the field; the benchmark's config-C leg presents a
+  real user bearer.
 - **#2407 — the scope and the posture, on that identity.** The partition gate, when a partition
   is first built: two realms, same `sub`, disjoint partitions.
 - **The first `external` pack.** The locale check at the loader; the source-to-egress table and
@@ -601,6 +613,7 @@ passes.
 | `closed` as a government profile's default | Overturned from the code by the room (R4): a self-registering citizen would read no repository. |
 | Hash and size for every audited call | Replaced (R9): a bare hash is an enumeration oracle on a low-entropy argument. |
 | `azp` as the tenant claim | It names the calling application, not the tenant (R8). |
+| An audience check at the run ingress (ADR agentic-017 D1 as filed) | Ruled out by the operator (2026-12-08): no service of the stack checks the audience, so the agent alone would close one door of four, for a realm mapper per client in every realm copy. The fleet's posture stands (T12). |
 | The bounded run-event log in the store, as ADR agentic-017 D6 files it | Amended by R2: the trace is emitted once per text chunk, so the store would need a cap rule to stay small, and a reader. The log sink is bounded by retention alone, and the admin logs page already searches it in free text (`components/gov-chat-backend/services/logs-service.js:419-423`). What is lost is named in R2: best-effort delivery, and the sink's retention. |
 | A `user_id` in the run body, compared with the token's subject (ADR agentic-017 D1 as filed, ADR agentic-015 Decision 2) | Ruled out by the operator (2026-12-08): an identity is derived from the authentication, never carried in a body. The field is removed, and a body that carries it is refused. |
 | A repository born `acl.restricted` (R11) | Ruled against by the operator (2026-12-08): a repository is born open, as today. |
@@ -628,6 +641,8 @@ passes.
 - Translation for small or offline deployments.
 - Caller authentication on the internal data plane — retrieval-service, `pii-service`, searxng
   — which `NetworkPolicy` protects only today.
+- Audience restriction of the access tokens across the fleet (RFC 9700 §4.10.2). No service checks
+  it today; it is one slice for every resource server, never one for the agent alone (T12).
 
 ## Consequences
 

@@ -386,7 +386,7 @@ describe('OkfPiiReviewSummary — a rescan in flight is CHECKING (#2432)', () =>
     expect(w.find('.okf-pii-review--clean').exists()).toBe(false);
 
     // The run settles: the rows are the truth again.
-    store.commit('okf/repoPiiScanSettled', { repoId: 'r1' });
+    store.commit('okf/repoPiiScanSettled', { repoId: 'r1', scanKey: 'sk9' });
     await settle(w);
     expect(w.vm.review.verdict).toBe(PII_CLEAN);
   });

@@ -334,8 +334,14 @@ const mutations = {
       [repoId]: { scan_key: scanKey || null, armed_at: Number(armedAt) || Date.now() }
     };
   },
-  repoPiiScanSettled(state, { repoId } = {}) {
-    if (!repoId || !state.piiScanRuns[repoId]) return;
+  // Review round — settle is KEY-COMPARED: a follow that observed terminal
+  // for scan sk-A must not release the flag of sk-B (which is still rewriting
+  // every row). (scan_key || null) normalizes an un-followable arm (no key),
+  // which only the horizon or the row completion may settle.
+  repoPiiScanSettled(state, { repoId, scanKey } = {}) {
+    const armed = state.piiScanRuns[repoId];
+    if (!repoId || !armed) return;
+    if ((armed.scan_key || null) !== (scanKey || null)) return;
     const next = { ...state.piiScanRuns };
     delete next[repoId];
     state.piiScanRuns = next;

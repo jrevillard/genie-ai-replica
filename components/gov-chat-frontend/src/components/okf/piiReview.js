@@ -163,11 +163,14 @@ export function isAckCurrent(ack, hitCount, scannedAt) {
  * @param {object|null} input.repo  the repository row (pii_scan_status, pii_ack…)
  * @param {Array<object>} input.concepts  concept meta rows for this repo
  * @param {boolean} input.loaded  false while the concept list is in flight
- * @param {boolean} [input.readFailed]  true when the concept read failed * @param {boolean} [input.scanning]  true while a concept scan is IN FLIGHT — the rows are the scan's
- * input being rewritten, so no verdict may be computed from them
+ * @param {boolean} [input.readFailed]  true when the concept read failed
+ * @param {boolean} [input.scanning]  true while a concept scan is IN FLIGHT —
+ *   the rows are the scan's input being rewritten, so no verdict may be
+ *   computed from them
  * @returns {{verdict:string, variant:string, hits:number, errors:number,
  *            unscanned:number, clean:number, total:number,
- *            ack:object|null, ackCurrent:boolean, scanned:boolean}}
+ *            ack:object|null, ackCurrent:boolean, scanned:boolean,
+ *            scanning:boolean}}
  */
 export function computePiiReview({
   repo = null,

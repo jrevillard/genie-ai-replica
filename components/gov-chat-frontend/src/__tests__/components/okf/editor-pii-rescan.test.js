@@ -430,13 +430,14 @@ describe('OkfPiiRepoRescan — the follow settles the store run flag (#2432)', (
       {},
       {
         'okf/startRepoPiiScan': () => ({ ok: true, result: { repo_id: 'r1', scan_key: 'sk1', status: 'running' } }),
-        'okf/getRepoPiiScan': () => ({ ok: true, result: RUN_DONE })
+        'okf/getRepoPiiScan': () => ({ ok: true, result: RUN_DONE }),
+        'okf/fetchConcepts': () => ({ ok: true, concepts: [] })
       }
     );
     await settle(w);
     await w.vm.onRescan();
     await settle(w);
-    expect(commits).toContainEqual(['okf/repoPiiScanSettled', { repoId: 'r1' }]);
+    expect(commits).toContainEqual(['okf/repoPiiScanSettled', { repoId: 'r1', scanKey: 'sk1' }]);
   });
 
   it('a FAILED run settles the flag — as final as done (the server reaps orphans)', async () => {
@@ -453,7 +454,7 @@ describe('OkfPiiRepoRescan — the follow settles the store run flag (#2432)', (
     await settle(w);
     await w.vm.onRescan();
     await settle(w);
-    expect(commits).toContainEqual(['okf/repoPiiScanSettled', { repoId: 'r1' }]);
+    expect(commits).toContainEqual(['okf/repoPiiScanSettled', { repoId: 'r1', scanKey: 'sk1' }]);
   });
 
   it('a follow that did NOT reach terminal (poll error) does NOT settle — fail closed until the horizon', async () => {
@@ -468,6 +469,66 @@ describe('OkfPiiRepoRescan — the follow settles the store run flag (#2432)', (
     await w.vm.onRescan();
     await settle(w);
     expect(w.vm.busy).toBe(false); // the follow stopped, visibly
+    expect(commits.filter((c) => c[0] === 'okf/repoPiiScanSettled')).toHaveLength(0);
+  });
+});
+
+// ─── review round — the settle contract is tighter than the first cut ──────
+//
+// 1. The settle lands AFTER the fresh rows are readable: the banner reads the
+//    store rows, and settling before the re-read would flash the pre-scan
+//    verdict across the fetch round trip. 2. A refresh that FAILED leaves the
+//    flag armed (fail closed). 3. A MALFORMED run doc (no status) releases
+//    the button but is not an observation of terminal — no settle.
+describe('OkfPiiRepoRescan — the settle contract (review round, #2432)', () => {
+  it('settles only AFTER the fresh rows are readable — no settle while the re-read is in flight', async () => {
+    let releaseFetch;
+    const { w, commits } = mountRescan(
+      {},
+      {
+        'okf/startRepoPiiScan': () => ({ ok: true, result: { repo_id: 'r1', scan_key: 'sk1', status: 'running' } }),
+        'okf/getRepoPiiScan': () => ({ ok: true, result: RUN_DONE }),
+        'okf/fetchConcepts': () => new Promise((res) => (releaseFetch = res))
+      }
+    );
+    await settle(w);
+    const flow = w.vm.onRescan();
+    await settle(w); // the run reached 'done'; the re-read is gated in flight
+    expect(commits.filter((c) => c[0] === 'okf/repoPiiScanSettled')).toHaveLength(0);
+
+    releaseFetch({ ok: true, concepts: [] });
+    await flow;
+    await settle(w);
+    expect(commits).toContainEqual(['okf/repoPiiScanSettled', { repoId: 'r1', scanKey: 'sk1' }]);
+  });
+
+  it('a refresh that FAILS leaves the flag armed — the rows on screen are still the pre-scan cache', async () => {
+    const { w, commits } = mountRescan(
+      {},
+      {
+        'okf/startRepoPiiScan': () => ({ ok: true, result: { repo_id: 'r1', scan_key: 'sk1', status: 'running' } }),
+        'okf/getRepoPiiScan': () => ({ ok: true, result: RUN_DONE }),
+        'okf/fetchConcepts': () => ({ ok: false, code: 'FETCH_FAILED' })
+      }
+    );
+    await settle(w);
+    await w.vm.onRescan();
+    await settle(w);
+    expect(commits.filter((c) => c[0] === 'okf/repoPiiScanSettled')).toHaveLength(0);
+  });
+
+  it('a MALFORMED terminal doc (no status) releases the button but does NOT settle', async () => {
+    const { w, commits } = mountRescan(
+      {},
+      {
+        'okf/startRepoPiiScan': () => ({ ok: true, result: { repo_id: 'r1', scan_key: 'sk1', status: 'running' } }),
+        'okf/getRepoPiiScan': () => ({ ok: true, result: null })
+      }
+    );
+    await settle(w);
+    await w.vm.onRescan();
+    await settle(w);
+    expect(w.vm.busy).toBe(false); // the follow stopped, as before
     expect(commits.filter((c) => c[0] === 'okf/repoPiiScanSettled')).toHaveLength(0);
   });
 });

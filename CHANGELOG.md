@@ -146,8 +146,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   where every scan starter passes through, settles it when the run reaches a terminal state (or the
   row's completion lands) and expires it at the same 15-minute horizon the pollers use, so a wedged
   run cannot hold the banner at Checking… forever.
-### Fixed
-
 - **Fixed** the OKF Studio frontmatter tags vanishing between surfaces (#2240).
 - **Fixed** a whole-concept "Accept all" permanently suppressing personal data ADDED AFTER the acceptance
   (#2245). The blanket acceptance is now **content-pinned**: it suppresses every finding of the content
@@ -165,7 +163,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The unscoped head-suite generation no longer fails with a 500** (#2225, seen live 2026-11-30: every test-suite generation that runs WITHOUT an evaluation context answered `ArangoError: bind parameter 'ids' was not declared in the query`, and the generation aborted). The sibling scan builds its AQL conditionally — the `@ids` filter is in the text only for a scoped scan — and bound the `ids` variable unconditionally; ArangoDB refuses a bound variable the query never declares. The variable is now bound exactly when the filter is there, so the unscoped path (a suite minted straight from a repository) generates again. The scoped path is unchanged.
 
 - **Fixed** a silent data-loss defect in the admin hierarchy: saving a category or service with a partial translations array deleted every stored language the payload did not carry (2026-11-30: the knowledge hierarchy dropped from 14 languages to 2 on every node). Writes now MERGE by default — a partial save can no longer reduce language coverage; the rows the payload does not carry are removed only when the payload explicitly asks with `replaceTranslations: true`, which the hierarchy editor sends only when a curator actually deleted a loaded language.
-- **The unscoped head-suite generation no longer fails with a 500** (#2225, seen live 2026-11-30: every test-suite generation that runs WITHOUT an evaluation context answered `ArangoError: bind parameter 'ids' was not declared in the query`, and the generation aborted). The sibling scan builds its AQL conditionally — the `@ids` filter is in the text only for a scoped scan — and bound the `ids` variable unconditionally; ArangoDB refuses a bound variable the query never declares. The variable is now bound exactly when the filter is there, so the unscoped path (a suite minted straight from a repository) generates again. The scoped path is unchanged.
 - **The publish dialog’s personal-data verdict no longer goes stale when a scan completes** (#2227, seen on a
   REAL publish 2026-11-30: 107 pages, the server had already scanned them clean, and the banner still said
   "Not scanned — 107 page(s) never scanned"). The banner computed its verdict from a concept list read

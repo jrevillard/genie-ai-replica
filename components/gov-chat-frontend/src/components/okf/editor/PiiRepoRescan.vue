@@ -229,12 +229,11 @@ export default {
       // orphaned runs), so neither may leave the button spinning.
       this.busy = false;
       this._timer = null;
-      // #2432 — a terminal observation settles the store's in-flight flag so
-      // the publish banner stops rendering Checking… once the fresh rows are
-      // readable. A follow that did NOT reach terminal (poll error, the
-      // timeout above) does NOT settle: the run is still going server-side,
-      // and the flag fails closed until the horizon expires it.
-      this.$store.commit('okf/repoPiiScanSettled', { repoId });
+      // #2432 — settle ONLY on a KNOWN terminal status: a malformed run doc
+      // (no status) is not an observation of terminal, and a follow that did
+      // NOT reach terminal (poll error, the timeout above) does not settle —
+      // the flag fails closed until the horizon expires it.
+      const settledRun = run.status === 'done' || run.status === 'failed';
       if (run.status === 'failed') {
         const err = run.error || {};
         this.error =
@@ -246,13 +245,23 @@ export default {
         // A failed run may still carry a partial tally — showing it is more
         // honest than hiding the concepts it did reach.
         if (run.tally) this.tally = this.normaliseTally(run.tally);
+        // A failed run IS a terminal observation — settle (no row re-read on
+        // this path; the rows hold the partial truth the run wrote).
+        if (settledRun) this.$store.commit('okf/repoPiiScanSettled', { repoId, scanKey });
         return;
       }
       this.tally = this.normaliseTally(run);
       // Re-read the concept list: a concept that just came back clean must
       // leave the flagged set, and the publish banner reads from that list.
-      await this.$store.dispatch('okf/fetchConcepts', repoId);
+      const fresh = await this.$store.dispatch('okf/fetchConcepts', repoId);
       if (epoch !== this.epoch || repoId !== this.repoId || conceptId !== this.conceptId) return;
+      // #2432 — settle AFTER the fresh rows are readable: the banner reads
+      // these rows, and settling before the re-read would flash the pre-scan
+      // verdict across the fetch round trip. A refresh that FAILED leaves the
+      // flag armed — the rows on screen are still the pre-scan cache.
+      if (settledRun && fresh && fresh.ok) {
+        this.$store.commit('okf/repoPiiScanSettled', { repoId, scanKey });
+      }
       const t = this.tally;
       this.note =
         t.error || t.missing

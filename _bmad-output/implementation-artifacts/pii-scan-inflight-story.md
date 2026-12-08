@@ -3,7 +3,7 @@
 - **Issue**: #2432 (type::bug, area::frontend) — "PII review banner reads 'Not scanned' while a
   rescan is actively running". Jerome's triage 2026-12-08: primary fix surface is the frontend
   verdict; the server-side 'scanning' placeholder alternative (scanRepoConcepts) NOT taken.
-- **MR**: !1321 — branch `feat/okf-2432-scan-inflight`, worktree `okf-drain-2432`, off merged
+- **MR**: !1322 — branch `feat/okf-2432-scan-inflight`, worktree `okf-drain-2432`, off merged
   main 8d3ef9bbc (the !1320 follow-up merge).
 - **Symptom**: during a repo-wide PII concept rescan the publish banner rendered 'Not scanned'.
   Root cause in code: `bucket()` maps every state outside clean/hit/error to `unscanned`

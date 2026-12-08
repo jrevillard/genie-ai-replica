@@ -1702,14 +1702,17 @@ describe('QueryService', () => {
     });
 
     it('should link query to message', async () => {
-      mockDb.query.mockResolvedValueOnce(
-        createMockCursor([
-          {
-            _key: 'msg-1',
-            conversationId: 'conv-1'
-          }
-        ])
-      );
+      mockDb
+        .query
+        .mockResolvedValueOnce(
+          createMockCursor([
+            {
+              _key: 'msg-1',
+              conversationId: 'conv-1'
+            }
+          ])
+        )
+        .mockResolvedValueOnce(createMockCursor([1]));
       const result = await queryService.linkQueryToMessage('query-1', 'msg-1', {
         responseType: 'primary',
         confidenceScore: 0.95
@@ -1727,7 +1730,10 @@ describe('QueryService', () => {
     });
 
     it('should use default options when not provided', async () => {
-      mockDb.query.mockResolvedValueOnce(createMockCursor([{ _key: 'msg-1', conversationId: 'conv-1' }]));
+      mockDb
+        .query
+        .mockResolvedValueOnce(createMockCursor([{ _key: 'msg-1', conversationId: 'conv-1' }]))
+        .mockResolvedValueOnce(createMockCursor([1]));
       await queryService.linkQueryToMessage('query-1', 'msg-1');
       expect(queryService.chatHistoryService.linkQueryToConversation).toHaveBeenCalledWith(
         'query-1',
@@ -1756,12 +1762,26 @@ describe('QueryService', () => {
       // Ownership of a conversation is the userConversations edge, not a
       // userId field on the conversation document (which createConversation
       // never writes) — the gate must read the edge.
-      mockDb.query.mockResolvedValueOnce(createMockCursor([{ _key: 'msg-1', conversationId: 'conv-1' }]));
+      mockDb
+        .query
+        .mockResolvedValueOnce(createMockCursor([{ _key: 'msg-1', conversationId: 'conv-1' }]))
+        .mockResolvedValueOnce(createMockCursor([1]));
       await queryService.linkQueryToMessage('query-1', 'msg-1', {}, 'owner-key');
-      const [aqlQuery, bindVars] = mockDb.query.mock.calls[0];
-      expect(String(aqlQuery)).toContain('FOR edge IN userConversations');
-      expect(String(aqlQuery)).toContain("edge.role == 'owner'");
-      expect(bindVars).toEqual({ messageId: 'msg-1', userKey: 'owner-key' });
+      const [ownerAql, ownerBindVars] = mockDb.query.mock.calls[1];
+      expect(String(ownerAql)).toContain('FOR edge IN userConversations');
+      expect(String(ownerAql)).toContain("edge.role == 'owner'");
+      expect(ownerBindVars).toEqual({ conversationId: 'conversations/conv-1', userFrom: 'users/owner-key' });
+    });
+
+    it('should refuse a message whose conversation has no owner edge for the caller', async () => {
+      mockDb
+        .query
+        .mockResolvedValueOnce(createMockCursor([{ _key: 'msg-1', conversationId: 'conv-1' }]))
+        .mockResolvedValueOnce(createMockCursor([]));
+      await expect(queryService.linkQueryToMessage('query-1', 'msg-1', {}, 'intruder-key')).rejects.toThrow(
+        'Message not found'
+      );
+      expect(queryService.chatHistoryService.linkQueryToConversation).not.toHaveBeenCalled();
     });
   });
 

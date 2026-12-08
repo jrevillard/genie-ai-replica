@@ -2757,24 +2757,48 @@ class QueryService {
       // one's 404 (existence never revealed) — without it, linking would
       // surface the victim's message through findMessagesForQuery and let
       // the link write into their conversation.
+      //
+      // Two plain single-FOR reads rather than one nested-FOR join: the
+      // arcade translator joins a nested FOR only on `docVar._id ==
+      // edgeVar._to|_from`, and a CONCAT-based join falls back to the core
+      // path as invalid SQL.
       const messageCursor = await this.db.query(
         `
       FOR msg IN messages
         FILTER msg._key == @messageId
-        FOR edge IN userConversations
-          FILTER edge._to == CONCAT('conversations/', msg.conversationId)
-          FILTER edge._from == CONCAT('users/', @userKey) AND edge.role == 'owner'
-          RETURN {
-            _key: msg._key,
-            conversationId: msg.conversationId
-          }
+        RETURN {
+          _key: msg._key,
+          conversationId: msg.conversationId
+        }
     `,
-        { messageId, userKey }
+        { messageId }
       );
 
       const message = await messageCursor.next();
 
-      if (!message) {
+      let owned = false;
+      if (message) {
+        // Normalize like chat-history-service does: addMessage persists the
+        // caller's conversationId verbatim, so a full 'conversations/<key>'
+        // value may be stored.
+        const convKey = String(message.conversationId).includes('/')
+          ? String(message.conversationId).split('/').pop()
+          : String(message.conversationId);
+        const ownerCursor = await this.db.query(
+          `
+        FOR edge IN userConversations
+          FILTER edge._to == @conversationId
+          FILTER edge._from == @userFrom AND edge.role == 'owner'
+          LIMIT 1
+          RETURN 1
+      `,
+          { conversationId: `conversations/${convKey}`, userFrom: `users/${userKey}` }
+        );
+        owned = (await ownerCursor.next()) != null;
+        message.conversationId = convKey;
+      }
+
+      if (!message || !owned) {
         logger.warn('QueryService.message_not_found', { messageId });
         throw new NotFoundError('Message not found');
       }

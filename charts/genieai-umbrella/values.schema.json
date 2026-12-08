@@ -71,7 +71,10 @@
           "type": "object",
           "properties": {
             "bruteForceProtected": {
-              "type": "boolean"
+              "type": [
+                "boolean",
+                "string"
+              ]
             },
             "convergence": {
               "type": "object",
@@ -82,7 +85,10 @@
               }
             },
             "duplicateEmailsAllowed": {
-              "type": "boolean"
+              "type": [
+                "boolean",
+                "string"
+              ]
             },
             "enabled": {
               "type": "boolean"
@@ -107,22 +113,37 @@
               }
             },
             "internationalizationEnabled": {
-              "type": "boolean"
+              "type": [
+                "boolean",
+                "string"
+              ]
             },
             "loginWithEmailAllowed": {
-              "type": "boolean"
+              "type": [
+                "boolean",
+                "string"
+              ]
             },
             "registrationAllowed": {
-              "type": "boolean"
+              "type": [
+                "boolean",
+                "string"
+              ]
             },
             "resetPasswordAllowed": {
-              "type": "boolean"
+              "type": [
+                "boolean",
+                "string"
+              ]
             },
             "startOptimized": {
               "type": "boolean"
             },
             "verifyEmail": {
-              "type": "boolean"
+              "type": [
+                "boolean",
+                "string"
+              ]
             },
             "instances": {
               "type": [
@@ -450,10 +471,16 @@
           "type": "object",
           "properties": {
             "chatqnaEnforceAbstention": {
-              "type": "boolean"
+              "type": [
+                "boolean",
+                "string"
+              ]
             },
             "retrieverArangoTraversalEnabled": {
-              "type": "boolean"
+              "type": [
+                "boolean",
+                "string"
+              ]
             }
           }
         },
@@ -461,10 +488,16 @@
           "type": "object",
           "properties": {
             "contextualRetrievalEnabled": {
-              "type": "boolean"
+              "type": [
+                "boolean",
+                "string"
+              ]
             },
             "contextualLabelRaw": {
-              "type": "boolean"
+              "type": [
+                "boolean",
+                "string"
+              ]
             }
           }
         },
@@ -504,19 +537,34 @@
           "type": "object",
           "properties": {
             "retrieverArangoTraversalEnabled": {
-              "type": "boolean"
+              "type": [
+                "boolean",
+                "string"
+              ]
             },
             "retrieverHybridRetrievalEnabled": {
-              "type": "boolean"
+              "type": [
+                "boolean",
+                "string"
+              ]
             },
             "retrieverFanoutEnabled": {
-              "type": "boolean"
+              "type": [
+                "boolean",
+                "string"
+              ]
             },
             "retrieverRouteEnabled": {
-              "type": "boolean"
+              "type": [
+                "boolean",
+                "string"
+              ]
             },
             "retrieverRouteHeadsSupersede": {
-              "type": "boolean"
+              "type": [
+                "boolean",
+                "string"
+              ]
             }
           }
         },

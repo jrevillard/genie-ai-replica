@@ -1156,6 +1156,96 @@ expect_fail "the legacy-query gate on with an empty components list" \
 # 37. The documented valid configuration must still render: a guard that
 #     rejects a good deployment is a defect too.
 expect_ok "the documented values render" $(valid_flags)
+
+# expect_env_value <label> <deployment-name> <env-name> <expected-value> [flags...]
+#   The render must SUCCEED and the named Deployment must carry the env
+#   row <env-name> with <expected-value>. Per-deployment env assertions
+#   are the contract the env-row helpers serve: a knob routed to the
+#   wrong lane renders a correct-looking value in the WRONG document,
+#   which a render-global needle cannot see. The awk reads the WHOLE
+#   render (the result prints at END) — an early exit under pipefail
+#   SIGPIPEs the 700 KB render's writer, the same trap expect_fail
+#   documents for grep -q.
+expect_env_value() {
+  local label="$1" deploy="$2" env_name="$3" expected="$4"
+  shift 4
+  render_capture "$@"
+  if [ "${GUARD_RC}" -ne 0 ]; then
+    echo "FAIL: ${label} — the render FAILED:"
+    printf '%s\n' "${GUARD_OUTPUT}" | head -6
+    fails=$((fails + 1))
+    return
+  fi
+  local found
+  found="$(printf '%s\n' "${GUARD_OUTPUT}" | awk -v want="${deploy}" -v env="${env_name}" -v expected_val="${expected}" '
+    /^kind: /           { kind = $2; name = "" }
+    kind == "Deployment" && name == "" && /^  name: / { name = $2 }
+    name == want && $0 ~ "- name: " env "$" && !done {
+      getline v
+      sub(/^[[:space:]]*value: ?/, "", v)
+      gsub(/"/, "", v)
+      result = (v == expected_val) ? "" : v
+      done = 1
+    }
+    END { print (done && result == "") ? "OK" : (done ? result : "<absent>") }
+  ')"
+  if [ "${found}" != "OK" ]; then
+    echo "FAIL: ${label} — ${deploy} carries ${env_name}=${found}, expected ${expected}"
+    fails=$((fails + 1))
+    return
+  fi
+  echo "PASS: ${label} — ${deploy} renders ${env_name}=${expected}"
+}
+
+# 38. The knob-contract renders (#2427, #2433): ONE values key routes
+#     RERANKING_STRATEGY to every lane that reads it, and the boolean
+#     env knobs accept the spellings the compose lane accepts (a quoted
+#     capitalized "true" is ON; "1" is OFF — every consumer parses
+#     `.lower() == "true"`). The tier flags below are the smallest set
+#     that renders all three lanes at once: chatqna is a legacy-query
+#     component (#2359), the retriever follows opea.enabled, and the
+#     agent tier needs its budget rows (render-agent-flags).
+tier_flags() {
+  valid_flags
+  printf '%s\n' --set opea.enabled=true --set opea.legacyQuery.enabled=true \
+    --set agent.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
+  cat "$(dirname "${CHART}")/ci/render-agent-flags"
+}
+#     a) the retrieval tier's key is the single home: one override moves
+#        chatqna, the retriever and the agent together (compose parity —
+#        one .env line tunes every lane);
+expect_env_value "the RERANKING_STRATEGY override reaches chatqna" \
+  test-genieai-umbrella-chatqna RERANKING_STRATEGY threshold \
+  $(tier_flags) --set opea.retriever.rerankingStrategy=threshold
+expect_env_value "the RERANKING_STRATEGY override reaches the retriever" \
+  test-genieai-umbrella-retriever RERANKING_STRATEGY threshold \
+  $(tier_flags) --set opea.retriever.rerankingStrategy=threshold
+expect_env_value "the RERANKING_STRATEGY override reaches the agent" \
+  test-genieai-umbrella-agentservice RERANKING_STRATEGY threshold \
+  $(tier_flags) --set opea.retriever.rerankingStrategy=threshold
+#     b) the legacy chatqna key stays effective for its deprecation
+#        window: an existing overlay must keep tuning its lane;
+expect_env_value "the deprecated chatqna key still routes chatqna" \
+  test-genieai-umbrella-chatqna RERANKING_STRATEGY adaptive \
+  $(tier_flags) --set opea.chatqna.rerankingStrategy=adaptive
+#     c) the boolean spellings: quoted "True" is ON on both lanes that
+#        render the knob;
+expect_env_value "a quoted capitalized boolean renders ON (retriever)" \
+  test-genieai-umbrella-retriever RETRIEVER_HYBRID_RETRIEVAL_ENABLED "true" \
+  $(tier_flags) --set-string opea.retriever.retrieverHybridRetrievalEnabled=True
+expect_env_value "a quoted capitalized boolean renders ON (agent)" \
+  test-genieai-umbrella-agentservice RETRIEVER_HYBRID_RETRIEVAL_ENABLED "true" \
+  $(tier_flags) --set-string opea.retriever.retrieverHybridRetrievalEnabled=True
+#     d) "1" is OFF — accepting it would CREATE a divergence: compose
+#        reads `=1` as OFF (`.lower() == "true"` never matches), and the
+#        schema must keep refusing numbers outright;
+expect_env_value "the \"1\" spelling stays OFF" \
+  test-genieai-umbrella-retriever RETRIEVER_HYBRID_RETRIEVAL_ENABLED "false" \
+  $(tier_flags) --set-string opea.retriever.retrieverHybridRetrievalEnabled=1
+expect_fail "a numeric boolean knob is still refused" \
+  "want boolean" \
+  $(tier_flags) --set opea.retriever.retrieverHybridRetrievalEnabled=1
+
 if [ "${fails}" -ne 0 ]; then
   echo
   echo "${fails} render guard(s) did not behave as documented."

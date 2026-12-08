@@ -47,6 +47,7 @@ stops at the stages above).
 
 import asyncio
 import logging
+from functools import cache
 
 from ..retrieval import RetrievedChunk
 from .env_config import ArangoConfig, HybridConfig
@@ -59,6 +60,18 @@ ARANGO_FILE_ID_FIELD = "file_id"
 OKF_CONCEPTS_META_COLLECTION = "okf_concepts_meta"
 # ArangoDB's "collection or view not found" (ERROR_ARANGO_DATA_SOURCE_NOT_FOUND).
 ARANGO_ERROR_DATA_SOURCE_NOT_FOUND = 1203
+
+
+@cache
+def _report_fence_skipped(graph_name: str) -> None:
+    """Warn ONCE per graph per process that the interim fence did not apply.
+
+    The fence runs per leg per request, so an undeduped warning would be log
+    noise rather than signal (the retriever's discipline for its degraded
+    channels). ``cache`` is the dedup: the key is the graph, the cached
+    answer is "already reported". Bounded by the deployment's graph count.
+    """
+    logger.warning(f"OKF graph '{graph_name}' queried with OKF_ENABLED off: the interim content fence is NOT applied")
 
 
 def _is_missing_okf_collection(error) -> bool:
@@ -148,32 +161,42 @@ def build_aql_repo_fence_clause() -> str:
       here);
     * the live-doc rule: ``deleted_at == null``.
 
-    A chunk with no meta identity row (or whose repository doc fails a
-    gate) is excluded: the fence is fail-closed by construction, and a
-    chunk the control plane cannot attribute is treated as not readable.
-    EVERY meta row naming the chunk must pass, not just one: the
-    ``(graph_name, concept_id)`` pair is not repository-unique, and a first
-    match could be a permitted twin's row while another names a restricted
-    repository.
+    Fail-closed by construction, in two clauses:
+
+    * a chunk with NO meta identity row is excluded (the first clause
+      requires one), and a chunk the control plane cannot attribute is
+      treated as not readable;
+    * EVERY meta row naming the chunk must pass, not just one: the
+      ``(graph_name, concept_id)`` pair is not repository-unique, so a
+      first match could be a permitted twin's row while another names a
+      restricted repository (the second clause counts rows with no
+      permitted repository doc and requires zero).
 
     It is a query-side predicate placed BEFORE the ``LIMIT`` so a fenced
     row never consumes a top-k slot, and it binds ``@fence_graph`` (the
     leg's graph name). DELETED BY SLICE 11, not kept: nothing may build on
     it.
     """
-    return f"""FILTER LENGTH(
-                    FOR m IN {OKF_CONCEPTS_META_COLLECTION}
-                        FILTER m.graph_name == @fence_graph
-                        FILTER m.concept_id == doc.file_id
-                        FILTER LENGTH(
-                            FOR fence IN okf_repositories
+    permitted_repo = f"""FOR fence IN okf_repositories
                                 FILTER fence._key == m.repo_id
                                 FILTER fence.lifecycle_state == 'publish'
                                 FILTER fence.ingested_at != null
                                 FILTER fence.deleted_at == null
                                 FILTER fence.acl.restricted != true
                                 LIMIT 1
-                                RETURN 1
+                                RETURN 1"""
+    return f"""FILTER LENGTH(
+                    FOR m IN {OKF_CONCEPTS_META_COLLECTION}
+                        FILTER m.graph_name == @fence_graph
+                        FILTER m.concept_id == doc.file_id
+                        LIMIT 1
+                        RETURN 1
+                ) > 0 AND LENGTH(
+                    FOR m IN {OKF_CONCEPTS_META_COLLECTION}
+                        FILTER m.graph_name == @fence_graph
+                        FILTER m.concept_id == doc.file_id
+                        FILTER LENGTH(
+                            {permitted_repo}
                         ) == 0
                         LIMIT 1
                         RETURN 1
@@ -287,21 +310,23 @@ class ArangoRetrievalAdapter:
         the clause and its bind, or no clause.
 
         ``graph_name`` is the graph the query actually reads (the dense leg's
-        collection and the BM25 leg's view both derive from it) — the fence
+        collection and the BM25 leg's view both derive from it) - the fence
         binds the same one, so it can never fence against another graph's
         meta rows.
 
-        Applies only when the deployment runs the OKF pillar
-        (``OKF_ENABLED=1``, the same gate the CAP-1 join reads) AND the leg
-        is an OKF graph (``OKF_`` prefix) and the deployment runs the OKF
-        pillar (``OKF_ENABLED=1``) — the legacy ``GRAPH`` corpus is not a
-        repository, so no repository doc names it and a fence there would
-        empty it, and an OKF leg with the pillar flag off is a
-        misconfiguration whose fence could not resolve anything either
-        (the CAP-1 join skips under the same flag). Deleted by slice 11,
-        not kept.
+        Applies only to an OKF graph (``OKF_`` prefix) on a deployment that
+        runs the OKF pillar (``OKF_ENABLED=1``, the same flag the CAP-1 join
+        reads): the legacy ``GRAPH`` corpus is not a repository, so no
+        repository doc names it and a fence there would empty it. On an OKF
+        leg with the pillar flag off the fence is a content control that
+        cannot apply - the flag stays the gate, but the skip is made loud
+        (once per graph per process, ``_report_fence_skipped``) instead of
+        silently serving restricted content. Deleted by slice 11, not kept.
         """
-        if not graph_name.startswith("OKF_") or not self._config.okf_identity_enabled:
+        if not graph_name.startswith("OKF_"):
+            return "", {}
+        if not self._config.okf_identity_enabled:
+            _report_fence_skipped(graph_name)
             return "", {}
         return build_aql_repo_fence_clause(), {"fence_graph": graph_name}
 

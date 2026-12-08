@@ -36,7 +36,7 @@ function buildSpec() {
   const swaggerJsdoc = backendRequire('swagger-jsdoc');
   const spec = swaggerJsdoc({
     definition: backendRequire('./swagger-definition'),
-    apis: [path.join(BACKEND_DIR, 'routes', '*.js'), OKF_ROUTES_FILE]
+    apis: [path.join(BACKEND_DIR, 'src', 'host', 'http', 'routers', '*.js'), OKF_ROUTES_FILE]
   });
   // Sanity checks: a broken apis glob yields a spec with zero paths, and a
   // pin assignment dropped from the env -i line shows up as an 'undefined'

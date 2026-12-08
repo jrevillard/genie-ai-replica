@@ -56,7 +56,7 @@ try {
 // Swagger options (stays at module level for swagger-config.test.js compatibility)
 const swaggerOptions = {
   definition: require('../../swagger-definition'),
-  apis: [path.join(__dirname, '..', '..', 'routes', '*.js')]
+  apis: [path.join(__dirname, 'http', 'routers', '*.js')]
 };
 
 // Generate swagger spec at module level (for swagger-config.test.js compatibility)

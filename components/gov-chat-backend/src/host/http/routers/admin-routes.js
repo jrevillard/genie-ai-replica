@@ -1,4 +1,3 @@
-// src/routes/admin-routes.js
 const express = require('express');
 const router = express.Router();
 const { keycloakAuthMiddleware } = require('../../../../middleware/keycloak-auth-middleware');

@@ -6,7 +6,8 @@
   given during the study are held as constraints; the operator ratified the nine rulings the
   study left open on 2026-12-08 (*Rulings*) and ruled R6 and R11 the same day. Not enforced
   until the implementation slices land. Revised the same day, before any slice built on it: R2
-  states why the trace leaves the store, and T10 gives every per-run collection a retention.
+  states why the trace leaves the store, T10 gives every per-run collection a retention, and the
+  build order names its goal line.
 - **Date**: 2026-12-08
 - **Decision owners**: GENIE.AI engineering (unchanged from ADR agentic-017)
 - **Binds**: ADR agentic-004 (the runtime port), agentic-005 (tool sources and the catalog),
@@ -118,7 +119,7 @@ log sink today, so this is new emission, not a saving. Four conditions:
 **When the line that answers through it has its own answering leg.** The study's answer missed
 two facts: the A/B/C verdict has been recorded since 2026-12-02
 (`docs/baselines/s4-exit-checklist.md:47`), and `release/el-salvador` answers through `chatqna`
-alone (see *Context*). The family leaves `main` only after step 12 names what answers there,
+alone (see *Context*). The family leaves `main` only after step 13 names what answers there,
 judged through the UI in that line's languages — the run API's prompt says "Answer in English"
 (`agent/prompt.py:38`) and the BFF translates — and each "roll back per §4" trigger of
 `docs/rollouts/v08-rollout.md:76-79` has a written answer. The retirement slice lands the render
@@ -458,13 +459,14 @@ decision kernels. They are listed once, by slice, so none is lost.
   the usage ledger their retention; the audit's reader; the audit's integrity against whoever
   holds the store credential — a row MAC, a per-run rank and a MAC'd call count under the audit
   key.
-- **Step 12 — the retirement.** Render defaults that keep the chart installable without the
-  legacy family; what answers on `release/el-salvador`, through the path the citizen reads; a
-  written answer to each "roll back per §4" trigger; the verdict's measurement — the eight
-  security lines skipped on arm A
+- **Step 12 — the Testing Lab on the run API.** The RAGAS suite's default serve URL follows
+  (`ragas-suite-service.js:555`): the migration is accepted on the path the UI takes.
+- **Step 13 — the retirement, after the merge to `main`.** Render defaults that keep the chart
+  installable without the legacy family; what answers on `release/el-salvador`, through the
+  path the citizen reads; a written answer to each "roll back per §4" trigger; the legacy arm's
+  own measurement — the eight security lines skipped on it
   (`_bmad-output/implementation-artifacts/e01-rerun-2026-12-01/config-a.captured.json`) sent to
-  chatqna before the freeze, since nothing can measure them after the deletion; the
-  `ragas-suite-service.js:555` default repointed.
+  chatqna before the freeze, since nothing can measure them after the deletion.
 - **The runtime slice (R5).** `tests/test_runtimes.py:64` flipped; the row in compose, the
   chart and `scripts/acceptance/rotate_pass.sh:49`; the remedy sites — the `env` template,
   `deploy/ansible/templates/env.j2`, `site/content/en/docs/operate/agent-runtime.md:17` — and
@@ -489,6 +491,12 @@ ADR agentic-017's slices 1, 1b, 3, 4 and 12 are merged (#2401, #2402, #2403, #24
 #2378/#2380/#2389) and are not in this table. Each step lands alone except where a dependency
 is named.
 
+**The goal line (operator, 2026-12-08):** the migration is complete when every step up to 12
+is accepted on this branch — each behind its gate, and the A/B/C verdict re-rendered on the
+code that stays (R3). The branch then merges to `main` on the operator's GO. Nothing is asked
+of a deployment line before that merge: what answers on `release/el-salvador`, and the legacy
+retirement R3 conditions on it, are step 13 and come after.
+
 | Step | Content | Slice |
 |---|---|---|
 | 0 | This ADR, validated | — |
@@ -505,7 +513,8 @@ is named.
 | 9 | Least privilege for every service | new |
 | 10 | `kernel_contracts`, the pipeline registry, the non-RAG pilot pack. The kernel/pack ratchet lands here. | new |
 | 11 | ANN recall measurement, then the flip | new |
-| 12 | Testing Lab answers through the agent run API; `release/el-salvador` has its own answering leg; then the legacy retirement per R3. Needs 10. | new |
+| 12 | The Testing Lab answers through the agent run API, and the RAGAS suite's default follows (`ragas-suite-service.js:555` names chatqna today). Needs 10. The last step before the merge to `main`. | new |
+| 13 | After the merge to `main`: `release/el-salvador` has its own answering leg; then the legacy retirement per R3. | new, not filed |
 
 ## Ratchets
 

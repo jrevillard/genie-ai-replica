@@ -323,7 +323,7 @@ class UserProfileService {
       if (createdDir) {
         logger.info('UserProfileService.created_user_directory', {
           userKey,
-          path: path.join(this.uploadDir, path.dirname(key))
+          path: path.resolve(this.uploadDir, path.dirname(key))
         });
       }
       const fileUrl = `/Uploads/${key}`;

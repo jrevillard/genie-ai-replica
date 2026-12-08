@@ -19,11 +19,6 @@ jest.mock('fs', () => ({
   readdirSync: jest.fn().mockReturnValue([]),
   promises: {
     mkdir: jest.fn().mockResolvedValue(undefined),
-    access: jest
-      .fn()
-      .mockImplementation(() =>
-        mockFsTracker.existsResults ? Promise.resolve() : Promise.reject(new Error('ENOENT'))
-      ),
     writeFile: jest.fn().mockResolvedValue(undefined),
     readFile: jest.fn().mockResolvedValue(Buffer.from('filecontent')),
     rm: jest.fn().mockImplementation((...args) => {

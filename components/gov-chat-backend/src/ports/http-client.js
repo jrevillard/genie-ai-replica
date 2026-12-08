@@ -12,6 +12,7 @@
 //   tolerateStatus, on non-2xx statuses (the caller classifies them); with
 //   tolerateStatus any answered status resolves.
 //
-// Implemented by the axios connector; injected by the caller (today the
-// security-scan service's constructor, later the host composition root).
+// Implemented by the self-probe connector. Today the security-scan service
+// requires that connector directly at module load; injection arrives with the
+// host composition root.
 module.exports = {};

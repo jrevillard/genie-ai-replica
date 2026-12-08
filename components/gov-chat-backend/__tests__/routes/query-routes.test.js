@@ -7,7 +7,7 @@ process.env.CHATQNA_STREAM_TIMEOUT = '5000';
 
 const { Readable } = require('stream');
 const translationService = require('../../services/translation-service');
-const { NotFoundError } = require('../../middleware/errors');
+const { AppError, NotFoundError } = require('../../middleware/errors');
 
 // Mock shared-lib — virtual because it only exists after Docker packaging
 jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });
@@ -3420,6 +3420,14 @@ describe('V05 §9 — the client contract dispositions', () => {
 
       expect(response.status).toBe(404);
       expect(response.body.message).toBe('Query not found');
+    });
+
+    it('answers a 5xx AppError as the fault class (500), never as a client answer with its own status', async () => {
+      queryService.getQuery.mockRejectedValue(new AppError('upstream exploded', 503));
+
+      const response = await authGet('/api/queries/q1');
+
+      expect(response.status).toBe(500);
     });
 
     it('still answers 500 on an ArangoError that is NOT the driver not-found — the boundary the 1202 check guards', async () => {

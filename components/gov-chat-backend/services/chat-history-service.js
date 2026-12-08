@@ -1378,6 +1378,15 @@ class ChatHistoryService {
         throw new NotFoundError('Query not found');
       }
 
+      // Ownership gate before the read-derived write: the caller may only
+      // materialize THEIR OWN query into a conversation. A foreign query
+      // shares the missing one's 404 — existence is never revealed, and the
+      // victim's text never lands in the caller's conversation.
+      if (query.userId !== userId) {
+        logger.warn(`User ${userId} attempted to create a conversation from a query they do not own`);
+        throw new NotFoundError('Query not found');
+      }
+
       // Extract conversationTitle from options or use the query text (truncated if needed)
       const conversationTitle =
         options.title || (query.text.length > 50 ? `${query.text.substring(0, 47)}...` : query.text);

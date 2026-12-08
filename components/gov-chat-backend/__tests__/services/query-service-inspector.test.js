@@ -279,6 +279,55 @@ describe('QueryService — Inspector methods', () => {
       expect(result.data.text).toBe('What is the tax rate?');
     });
 
+    it('should strip the pause block server-side pair from the details payload', async () => {
+      mockQueriesCollection.document.mockResolvedValueOnce({
+        _key: 'q1',
+        userId: 'user-1',
+        text: 'Approve this transfer?',
+        metadata: {
+          agent_run: {
+            pause: {
+              pause_id: 'p1',
+              continuation: 'signed-blob',
+              decided: true,
+              prompt: 'Approve?',
+              tool_name: 'transfer'
+            }
+          }
+        }
+      });
+
+      mockDb.query.mockResolvedValueOnce(createMockCursor([{ fullName: 'John Doe', email: 'john@example.com' }]));
+
+      const result = await queryService.getQueryInspectorDetails('q1');
+
+      expect(result.data.metadata.agent_run.pause).toEqual({
+        pause_id: 'p1',
+        prompt: 'Approve?',
+        tool_name: 'transfer'
+      });
+      expect(JSON.stringify(result)).not.toContain('signed-blob');
+    });
+
+    it('should strip the pause block server-side pair from every listed row', async () => {
+      const pause = { pause_id: 'p1', continuation: 'signed-blob', decided: false, prompt: 'Approve?' };
+      mockDb
+        .query
+        .mockResolvedValueOnce(
+          createMockCursor([
+            { _key: 'q1', metadata: { agent_run: { pause } } },
+            { _key: 'q2', metadata: { confidence_score: 0.5 } }
+          ])
+        )
+        .mockResolvedValueOnce(createMockCursor([2]));
+
+      const result = await queryService.getQueriesForInspector();
+
+      expect(result.data.queries[0].metadata.agent_run.pause).toEqual({ pause_id: 'p1', prompt: 'Approve?' });
+      expect(result.data.queries[1].metadata).toEqual({ confidence_score: 0.5 });
+      expect(JSON.stringify(result)).not.toContain('signed-blob');
+    });
+
     it('should fall back to email when fullName is null', async () => {
       mockQueriesCollection.document.mockResolvedValueOnce({
         _key: 'q2',

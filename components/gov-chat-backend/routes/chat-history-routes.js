@@ -4,6 +4,7 @@ const { keycloakAuthMiddleware } = require('../middleware/keycloak-auth-middlewa
 const { clientFacingMetadata } = require('../services/agent-run-contract');
 const { logger } = require('../shared-lib');
 const { parsePositiveInt } = require('../shared-lib');
+const { AppError } = require('../middleware/errors');
 
 module.exports = (chatHistoryService) => {
   // Helper function to extract user ID from the JWT-authenticated request
@@ -756,10 +757,7 @@ module.exports = (chatHistoryService) => {
 
       if (!userId) {
         logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
+        return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
       }
 
       const userKey = req.user._key;
@@ -777,6 +775,14 @@ module.exports = (chatHistoryService) => {
 
       res.status(201).json(result);
     } catch (error) {
+      // The service's ownership gate answers a foreign query and a missing one
+      // with the SAME typed 404 (existence never revealed).
+      if (error instanceof AppError) {
+        logger.warn(`ChatHistoryService.query_conversation_typed_error ${error.statusCode}`, {
+          queryId: req.params.queryId
+        });
+        return res.status(error.statusCode).json({ message: error.message });
+      }
       logger.error(`Error creating conversation from query ${req.params.queryId}: ${error.message}`, {
         stack: error.stack
       });

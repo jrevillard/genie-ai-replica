@@ -1618,15 +1618,14 @@ describe('QueryService', () => {
       expect(queryService.chatHistoryService.findMessagesForQuery).toHaveBeenCalledWith('query-1', 'user-1');
     });
 
-    it('should return empty array when query not found', async () => {
+    it('should throw the typed 404 when query not found', async () => {
       queryService.chatHistoryService.findMessagesForQuery.mockResolvedValue(null);
-      const result = await queryService.getConversationsForQuery('missing', 'user-1');
-      expect(result).toEqual([]);
+      await expect(queryService.getConversationsForQuery('missing', 'user-1')).rejects.toThrow('Query not found');
     });
 
-    it('should throw Access denied when caller does not own the query', async () => {
+    it('should throw the same typed 404 when caller does not own the query', async () => {
       queryService.chatHistoryService.findMessagesForQuery.mockResolvedValue({ forbidden: true });
-      await expect(queryService.getConversationsForQuery('query-1', 'other-user')).rejects.toThrow('Access denied');
+      await expect(queryService.getConversationsForQuery('query-1', 'other-user')).rejects.toThrow('Query not found');
     });
 
     it('should throw when chatHistoryService is not set', async () => {
@@ -1751,6 +1750,14 @@ describe('QueryService', () => {
     it('should throw NotFoundError when message does not exist', async () => {
       mockDb.query.mockResolvedValueOnce(createMockCursor([]));
       await expect(queryService.linkQueryToMessage('query-1', 'invalid')).rejects.toThrow('Message not found');
+    });
+
+    it('should scope the message lookup to the caller-owned conversation', async () => {
+      mockDb.query.mockResolvedValueOnce(createMockCursor([{ _key: 'msg-1', conversationId: 'conv-1' }]));
+      await queryService.linkQueryToMessage('query-1', 'msg-1', {}, 'owner-1');
+      const [aqlQuery, bindVars] = mockDb.query.mock.calls[0];
+      expect(String(aqlQuery)).toContain('conv.userId == @userId');
+      expect(bindVars).toEqual({ messageId: 'msg-1', userId: 'owner-1' });
     });
   });
 

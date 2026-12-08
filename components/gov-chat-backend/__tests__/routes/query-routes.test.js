@@ -2287,16 +2287,16 @@ describe('GET /:queryId/conversations', () => {
     );
   });
 
-  it('should return 403 when caller does not own the query', async () => {
-    queryService.getConversationsForQuery.mockRejectedValue(new Error('Access denied'));
+  it('should answer a foreign query with the same 404 a missing one gets (no existence oracle)', async () => {
+    queryService.getConversationsForQuery.mockRejectedValue(new NotFoundError('Query not found'));
 
     const response = await authGet('/api/queries/q-other/conversations');
 
-    expect(response.status).toBe(403);
-    expect(response.body).toEqual({ success: false, message: 'Access denied' });
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({ message: 'Query not found' });
   });
 
-  it('should return 400 when userId is missing', async () => {
+  it('should return 401 when userId is missing', async () => {
     keycloakAuthMiddleware.authenticate.mockImplementation((req, res, next) => {
       req.user = { iss_sub: undefined, _key: 'user-123' };
       next();
@@ -2304,11 +2304,8 @@ describe('GET /:queryId/conversations', () => {
 
     const response = await authGet('/api/queries/q1/conversations');
 
-    expect(response.status).toBe(400);
-    expect(response.body).toEqual({
-      success: false,
-      message: 'User ID is required'
-    });
+    expect(response.status).toBe(401);
+    expect(response.body).toEqual({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
     expect(queryService.getConversationsForQuery).not.toHaveBeenCalled();
   });
 
@@ -2325,7 +2322,12 @@ describe('GET /:queryId/conversations', () => {
 // AC1.10: POST /:queryId/conversation
 // ============================================================
 describe('POST /:queryId/conversation', () => {
+  afterEach(() => {
+    queryService.getQuery.mockReset();
+  });
+
   it('should return 201 on success', async () => {
+    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: 'http://localhost:8080/realms/genie#user-123' });
     const result = { conversation: { _key: 'c1' } };
     queryService.createConversationFromQuery.mockResolvedValue(result);
 
@@ -2335,7 +2337,40 @@ describe('POST /:queryId/conversation', () => {
     expect(response.body).toEqual(result);
   });
 
+  it('should refuse a foreign query with the shared 404 and never create', async () => {
+    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: 'http://localhost:8080/realms/genie#other' });
+
+    const response = await authPost('/api/queries/q1/conversation', {});
+
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({ message: 'Query not found' });
+    expect(queryService.createConversationFromQuery).not.toHaveBeenCalled();
+  });
+
+  it('should answer a missing query with the same 404 as a foreign one', async () => {
+    queryService.getQuery.mockRejectedValue(new NotFoundError('Query not found'));
+
+    const response = await authPost('/api/queries/q1/conversation', {});
+
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({ message: 'Query not found' });
+    expect(queryService.createConversationFromQuery).not.toHaveBeenCalled();
+  });
+
+  it('should return 401 when userId is missing', async () => {
+    keycloakAuthMiddleware.authenticate.mockImplementation((req, res, next) => {
+      req.user = { iss_sub: undefined, _key: 'user-123' };
+      next();
+    });
+
+    const response = await authPost('/api/queries/q1/conversation', {});
+
+    expect(response.status).toBe(401);
+    expect(queryService.createConversationFromQuery).not.toHaveBeenCalled();
+  });
+
   it('should return 500 via next(error) on service failure', async () => {
+    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: 'http://localhost:8080/realms/genie#user-123' });
     queryService.createConversationFromQuery.mockRejectedValue(new Error('Create failed'));
 
     const response = await authPost('/api/queries/q1/conversation', {});
@@ -2348,7 +2383,12 @@ describe('POST /:queryId/conversation', () => {
 // AC1.11: POST /:queryId/link/:messageId
 // ============================================================
 describe('POST /:queryId/link/:messageId', () => {
+  afterEach(() => {
+    queryService.getQuery.mockReset();
+  });
+
   it('should return 200 on success', async () => {
+    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: 'http://localhost:8080/realms/genie#user-123' });
     const result = { success: true };
     queryService.linkQueryToMessage.mockResolvedValue(result);
 
@@ -2356,10 +2396,36 @@ describe('POST /:queryId/link/:messageId', () => {
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual(result);
-    expect(queryService.linkQueryToMessage).toHaveBeenCalledWith('q1', 'm1', { responseType: 'primary' });
+    expect(queryService.linkQueryToMessage).toHaveBeenCalledWith(
+      'q1',
+      'm1',
+      { responseType: 'primary' },
+      'http://localhost:8080/realms/genie#user-123'
+    );
+  });
+
+  it('should refuse a foreign query with the shared 404 and never link', async () => {
+    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: 'http://localhost:8080/realms/genie#other' });
+
+    const response = await authPost('/api/queries/q1/link/m1', {});
+
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({ message: 'Query not found' });
+    expect(queryService.linkQueryToMessage).not.toHaveBeenCalled();
+  });
+
+  it('should answer a missing query with the same 404 as a foreign one', async () => {
+    queryService.getQuery.mockRejectedValue(new NotFoundError('Query not found'));
+
+    const response = await authPost('/api/queries/q1/link/m1', {});
+
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({ message: 'Query not found' });
+    expect(queryService.linkQueryToMessage).not.toHaveBeenCalled();
   });
 
   it('should return 500 via next(error) on service failure', async () => {
+    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: 'http://localhost:8080/realms/genie#user-123' });
     queryService.linkQueryToMessage.mockRejectedValue(new Error('Link failed'));
 
     const response = await authPost('/api/queries/q1/link/m1', {});

@@ -2642,12 +2642,11 @@ class QueryService {
 
       const relatedMessages = await this.chatHistoryService.findMessagesForQuery(queryId, userId);
 
-      // Handle ownership check returns
-      if (relatedMessages === null) {
-        return []; // Query not found
-      }
-      if (relatedMessages && relatedMessages.forbidden) {
-        throw new Error('Access denied');
+      // Ownership gate: a foreign query and a missing one share ONE typed 404
+      // (the #2401/#2416 idiom) — a 403 for the foreign one would confirm the
+      // id exists and belongs to someone else.
+      if (relatedMessages === null || (relatedMessages && relatedMessages.forbidden)) {
+        throw new NotFoundError('Query not found');
       }
 
       const conversationMap = new Map();
@@ -2737,9 +2736,10 @@ class QueryService {
    * @param {String} queryId - Query ID
    * @param {String} messageId - Message ID
    * @param {Object} options - Additional options
+   * @param {String} userId - Caller identity (`req.user.iss_sub`): the message's conversation must be the caller's own
    * @returns {Promise<Object>} Link details
    */
-  async linkQueryToMessage(queryId, messageId, options = {}) {
+  async linkQueryToMessage(queryId, messageId, options = {}, userId) {
     const startTime = Date.now();
     try {
       logger.info('QueryService.link_query_to_message_start', { queryId, messageId });
@@ -2749,16 +2749,23 @@ class QueryService {
         throw new Error('Chat history service is not set');
       }
 
+      // The message half of the ownership gate: the addressed message is
+      // reachable only through a conversation the caller owns. A foreign
+      // message shares the missing one's 404 (existence never revealed) —
+      // without it, linking would surface the victim's message through
+      // findMessagesForQuery and let the link write into their conversation.
       const messageCursor = await this.db.query(
         `
       FOR msg IN messages
         FILTER msg._key == @messageId
+        LET conv = DOCUMENT(conversations, msg.conversationId)
+        FILTER conv != null AND conv.userId == @userId
         RETURN {
           _key: msg._key,
           conversationId: msg.conversationId
         }
     `,
-        { messageId }
+        { messageId, userId }
       );
 
       const message = await messageCursor.next();
@@ -2873,7 +2880,11 @@ class QueryService {
       `;
 
       const cursor = await this.db.query(query);
-      const queries = await cursor.all();
+      const rawQueries = await cursor.all();
+      // The client-facing strip on every listed row: the pause block's
+      // server-side pair never leaves the server (the same projection every
+      // other `queries` carrier applies).
+      const queries = rawQueries.map((q) => ({ ...q, metadata: clientFacingMetadata(q.metadata) }));
 
       const countQuery = aql`
         FOR q IN queries
@@ -2946,6 +2957,11 @@ class QueryService {
         success: true,
         data: {
           ...queryDoc,
+          // The client-facing strip: the pause block's server-side pair (the
+          // signed continuation and the decided single-use fact) never leaves
+          // the server, even to an admin session (ADR-015 D3) — the inspector
+          // stays functional, it just carries the display-safe projection.
+          metadata: clientFacingMetadata(queryDoc.metadata),
           userName
         }
       };

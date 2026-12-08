@@ -60,7 +60,7 @@ jest.mock('../../services/security-scan-service', () => ({}));
 jest.mock('../../services/translation-service', () => ({}));
 
 // Mock analytics controller (required by analytics-routes factory)
-jest.mock('../../controllers/analyticsController', () => {
+jest.mock('../../src/host/http/controllers/analyticsController', () => {
   return function () {
     return {};
   };

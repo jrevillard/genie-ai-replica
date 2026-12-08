@@ -11,7 +11,7 @@ jest.mock('arangojs', () => ({
   aql: (strings, ...values) => ({ _aql: true, strings, values })
 }));
 
-const adminController = require('../../controllers/adminController');
+const adminController = require('../../src/host/http/controllers/adminController');
 
 // Mock the services
 jest.mock('../../services/admin-dashboard-service', () => {

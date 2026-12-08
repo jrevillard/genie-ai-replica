@@ -64,7 +64,7 @@ jest.mock('../services/translation-service', () => ({}));
 jest.mock('../services/user-provisioning-service', () => ({ initialize: jest.fn() }));
 
 // Mock analytics controller (required by analytics-routes factory)
-jest.mock('../controllers/analyticsController', () => {
+jest.mock('../src/host/http/controllers/analyticsController', () => {
   return function () {
     return {};
   };

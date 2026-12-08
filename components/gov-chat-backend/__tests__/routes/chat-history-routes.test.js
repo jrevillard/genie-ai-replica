@@ -88,7 +88,7 @@ jest.mock('../../services/security-scan-service', () => ({}));
 jest.mock('../../services/translation-service', () => ({}));
 
 jest.mock(
-  '../../controllers/analyticsController',
+  '../../src/host/http/controllers/analyticsController',
   () =>
     function () {
       return {};

@@ -1,5 +1,5 @@
-const { logger } = require('../shared-lib');
-const sessionService = require('../services/session-service');
+const { logger } = require('../../../../shared-lib');
+const sessionService = require('../../../../services/session-service');
 
 const authController = {
   /**

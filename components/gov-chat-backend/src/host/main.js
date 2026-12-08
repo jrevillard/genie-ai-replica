@@ -597,7 +597,7 @@ function registerRoutes(app, services) {
     try {
       logger.debug(`Instantiating route ${config.file} with service: ${service ? service.constructor.name : 'null'}`);
       if (config.file === 'analytics-routes') {
-        const AnalyticsController = require('../../controllers/analyticsController');
+        const AnalyticsController = require('./http/controllers/analyticsController');
         const analyticsController = new AnalyticsController(service);
         routeInstance = routeModule(service, analyticsController);
       } else if (config.file === 'admin-routes') {

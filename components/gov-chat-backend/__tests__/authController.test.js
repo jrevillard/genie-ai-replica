@@ -23,7 +23,7 @@ jest.mock('../services/session-service', () => ({
 }));
 
 const { logger } = require('../shared-lib');
-const authController = require('../controllers/authController');
+const authController = require('../src/host/http/controllers/authController');
 
 function createMockReq(overrides = {}) {
   return {

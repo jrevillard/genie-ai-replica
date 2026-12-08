@@ -1,4 +1,4 @@
-const { logger } = require('../shared-lib');
+const { logger } = require('../../../../shared-lib');
 
 /**
  * Controller for analytics-related API endpoints

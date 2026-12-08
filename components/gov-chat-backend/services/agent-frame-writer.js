@@ -164,7 +164,7 @@ async function proxyAgentRun({
   // The close path consults it: a resumed run whose stream dies before any
   // terminal, with no refusal marker seen, leaves the decision consumed with
   // nobody to un-consume it (issue #2419 half a).
-  let resumeInFlight = Boolean(resume);
+  const resumeInFlight = Boolean(resume);
   // The refusal marker, captured when the `resume_refused` seam event
   // arrives: the run_error right behind it is the refusal's terminal, and
   // the clients need it distinguishable from an ordinary run failure
@@ -886,24 +886,18 @@ async function proxyAgentRun({
         // `resume_refused` marker is the refusal's own terminal, and the
         // clients need to tell it from an ordinary failure to re-open the
         // pause card (#2419 half b) — the code names it, the message is the
-        // marker's reason (never the generic run failure text).
-        if (resumeRefusedSeen) {
-          // A marker without text still names the refusal: the code carries
-          // the re-decide signal, the message only the reason.
-          finishWithErrorFrame(
-            resumeRefusalReason ?? 'the resume was refused',
-            'AGENT_RESUME_REFUSED',
-            seamRunOutcome(event, usageRecord)
-          );
-        } else {
-          finishWithErrorFrame(
-            typeof event.payload?.message === 'string' && event.payload.message
+        // marker's reason (never the generic run failure text; a marker
+        // without text still names the refusal, the code carries the
+        // re-decide signal).
+        finishWithErrorFrame(
+          resumeRefusedSeen
+            ? (resumeRefusalReason ?? 'the resume was refused')
+            : typeof event.payload?.message === 'string' && event.payload.message
               ? event.payload.message
               : 'the agent run failed',
-            'AGENT_RUN_ERROR',
-            seamRunOutcome(event, usageRecord)
-          );
-        }
+          resumeRefusedSeen ? 'AGENT_RESUME_REFUSED' : 'AGENT_RUN_ERROR',
+          seamRunOutcome(event, usageRecord)
+        );
         break;
       }
       default:

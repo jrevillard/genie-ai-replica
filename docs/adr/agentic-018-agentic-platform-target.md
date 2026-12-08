@@ -5,7 +5,8 @@
   reviewers in five rounds; code-anchored on the prd tip `f1170eea2`. The operator's rulings
   given during the study are held as constraints; the operator ratified the nine rulings the
   study left open on 2026-12-08 (*Rulings*) and ruled R6 and R11 the same day. Not enforced
-  until the implementation slices land.
+  until the implementation slices land. Revised the same day, before any slice built on it: R2
+  states why the trace leaves the store, and T10 gives every per-run collection a retention.
 - **Date**: 2026-12-08
 - **Decision owners**: GENIE.AI engineering (unchanged from ADR agentic-017)
 - **Binds**: ADR agentic-004 (the runtime port), agentic-005 (tool sources and the catalog),
@@ -96,8 +97,11 @@ rollout lets the current turn finish, and the PDB gate reads the arithmetic —
 
 **R2 — Run-event trace** (T10; ADR agentic-017 D2, D6). *Keep the store-backed collection D6
 specifies, or carry the trace as `run_id`-tagged structured logs?*
-**Logs.** The agent emits no run event to the log sink today, so this is new emission, not a
-saving. Four conditions:
+**Logs.** The trace leaves the store for one reason: it is the only run datum emitted once per
+text chunk (`agent/events.py:85`), and the store keeps only what is evidence or state — each
+bounded per run: one record per run, per model call, per pause or per tool call. The log sink
+is where volume is cheap and bounded by retention alone. The agent emits no run event to the
+log sink today, so this is new emission, not a saving. Four conditions:
 
 1. The logged event is a closed model — `run_id`, `seq`, `kind`, `call_id`, tool name — and
    never `payload`. The stream frames already carry the tool arguments
@@ -332,8 +336,12 @@ not an OR, and it stays as it is.
 **T10 — The run store follows ADR agentic-017.** Dedicated Arango database and least-privilege
 user, provisioned by a migrate hook Job in the `templates/migrate/` tier; run record, usage
 ledger, pause state with atomic single-use, insert-only tool audit, lane leases. The agent fails
-fast on a missing store. The run-event log is **not** in the store (ruling R2): the agent emits
-no run event to the log sink today, so this is new emission with a gate, not a saving.
+fast on a missing store. The run-event log is **not** in the store (ruling R2): it is emitted
+once per text chunk, and the store holds only what is evidence or state. The agent emits no
+run event to the log sink today, so the emission is new work with a gate, not a saving. **Every
+per-run collection expires**: the audit at 90 days (R9), the run record with it, the pause state
+with its pause (T9), and the usage ledger at the same figure by default — a deployment that
+reports cost over a longer window raises it. The leases are a constant set.
 
 **T11 — Capacity is a slot count, and the slots are sized from the model pool (ruling R1).**
 The lane is the global bound (ADR agentic-017 D7). `agent.laneSlots ≈ model capacity ÷ per-run
@@ -445,8 +453,11 @@ decision kernels. They are listed once, by slice, so none is lost.
   today with one replica; the fix waits for neither R1 nor #2406.
 - **#2409 — run events and the audit.** `run_id` and `seq` as attributes in both copies of the
   collector transform; the run record's last `seq`, so a lost trace does not read as an empty
-  one; the audit's reader; the audit's integrity against whoever holds the store credential — a
-  row MAC, a per-run rank and a MAC'd call count under the audit key.
+  one; the trace carries every event kind but the per-chunk one (`text_message_content`), which
+  says nothing once its payload is left out; the TTL that gives the audit, the run record and
+  the usage ledger their retention; the audit's reader; the audit's integrity against whoever
+  holds the store credential — a row MAC, a per-run rank and a MAC'd call count under the audit
+  key.
 - **Step 12 — the retirement.** Render defaults that keep the chart installable without the
   legacy family; what answers on `release/el-salvador`, through the path the citizen reads; a
   written answer to each "roll back per §4" trigger; the verdict's measurement — the eight
@@ -552,6 +563,7 @@ passes.
 | `closed` as a government profile's default | Overturned from the code by the room (R4): a self-registering citizen would read no repository. |
 | Hash and size for every audited call | Replaced (R9): a bare hash is an enumeration oracle on a low-entropy argument. |
 | `azp` as the tenant claim | It names the calling application, not the tenant (R8). |
+| The bounded run-event log in the store, as ADR agentic-017 D6 files it | Amended by R2: the trace is emitted once per text chunk, so the store would need a cap rule to stay small, and a reader. The log sink is bounded by retention alone, and the admin logs page already searches it in free text (`components/gov-chat-backend/services/logs-service.js:419-423`). What is lost is named in R2: best-effort delivery, and the sink's retention. |
 | A repository born `acl.restricted` (R11) | Ruled against by the operator (2026-12-08): a repository is born open, as today. |
 | An acknowledgement knob for the inbound-PII risk | The dated activation of the switch is the acknowledgement; a knob family guards only the `helm --set` path (R7). |
 | A dedicated log instance for the trace, or a chained row MAC anchored in it | Both withdrawn in the lean pass: with the audit's integrity carried by its own rows, the trace is a diagnostic whose retention is the sink's one value (R2). |
@@ -584,6 +596,8 @@ passes.
 - One retrieval implementation, one knob surface, one credential holder.
 - agent-service shrinks by its corpus adapters and grows by its run store.
 - One more service to operate (retrieval-service) and one more migrate Job.
+- The store holds only evidence and state, each bounded per run and by retention; the trace's
+  volume stays in the log sink.
 - Three of the study's recommendations were overturned from the code (R4, R8, R9); the record
   carries the room's position, not its author's.
 - Retiring the legacy family is a migration for `release/el-salvador`, not a reorder.

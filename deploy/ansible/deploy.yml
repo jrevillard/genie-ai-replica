@@ -754,7 +754,6 @@
           - retriever_arango_search_start | default('chunk', true) == 'chunk'
           - retriever_arango_distance_strategy | default('COSINE', true) == 'COSINE'
           - retriever_arango_filter_strategy | default('OR', true) | upper in ['AND', 'OR']
-      when: agent_enabled | default('0') == '1'
         fail_msg: >-
           The agent tier is enabled (agent_enabled=1) with a retrieval knob the
           agent lane cannot serve. The agent's recorded retrieval surface serves
@@ -768,6 +767,7 @@
           agent lane already runs hybrid retrieval by default while
           RETRIEVER_HYBRID_RETRIEVAL_ENABLED is on — or switch the agent tier off.
         quiet: true
+      when: agent_enabled | default('0') == '1'
 
     - name: Generate .env file from template
       ansible.builtin.template:

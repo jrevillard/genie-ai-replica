@@ -29,6 +29,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const yaml = require('js-yaml');
 const { stripCommentLines } = require('../validators/parse-env-template');
 const { parseAdapterSurface, ENV_CONFIG_FILE, REFUSED_KNOBS } = require('../validators/validate-agent-retrieval-knobs');
 
@@ -36,12 +37,30 @@ const ROOT = path.resolve(__dirname, '../../..');
 const PLAYBOOK = path.join(ROOT, 'deploy', 'ansible', 'deploy.yml');
 
 describe('the Ansible agent-tier contract', () => {
+  let playbook;
   let code;
   let surface;
 
   beforeAll(() => {
+    // The playbook must be VALID YAML before any text-level contract is
+    // read off it: these gates grep the file's text, and a structural
+    // break (a key at the wrong indent) passes every grep while the play
+    // itself fails the pipeline's syntax check. Parsing here is the
+    // cheapest local guard for that class.
+    playbook = yaml.load(fs.readFileSync(PLAYBOOK, 'utf8'));
     code = stripCommentLines(fs.readFileSync(PLAYBOOK, 'utf8'));
     surface = parseAdapterSurface(fs.readFileSync(path.join(ROOT, ENV_CONFIG_FILE), 'utf8')).surface;
+  });
+
+  it('the playbook parses as YAML (a text gate cannot see a structural break)', () => {
+    // Proven in the negative: the break this guards (a task key placed
+    // between `that:` and its list, at the list's own indent) passes every
+    // grep in this file while ansible-playbook rejects the file.
+    expect(Array.isArray(playbook)).toBe(true);
+    const refusalPlay = playbook.find((play) => (play.name || '').includes('Generate .env and deploy stack'));
+    expect(refusalPlay).toBeDefined();
+    const names = refusalPlay.tasks.map((task) => task.name || '');
+    expect(names.some((name) => name.includes('Refuse the retrieval knobs'))).toBe(true);
   });
 
   it('builds the compose profile list with the agent profile gated on agent_enabled', () => {

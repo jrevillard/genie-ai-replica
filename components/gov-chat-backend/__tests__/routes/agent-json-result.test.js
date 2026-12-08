@@ -1390,7 +1390,7 @@ describe('POST /api/queries — the paused turn (the JSON consumer, plan-3 Task 
     // One projection per carrier: the producer's return (runAgentJsonTurn)
     // carries the persisted block verbatim — the same producer-full shape
     // its metadata field follows — and the CLIENT-facing strip lives at
-    // query-service's tail (clientFacingPause beside clientFacingMetadata).
+    // query-service's tail (clientFacingMetadata, re-read by the pause render).
     // The no-continuation sweeps above stay the proof that the egress
     // protects; this pin is the proof the strip is where the projection
     // happens, not a second copy inside the producer.

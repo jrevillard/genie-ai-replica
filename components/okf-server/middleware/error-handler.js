@@ -32,21 +32,35 @@ function errorHandler(err, req, res, next) {
       details: { tier: 'blocked', ...(err.details || {}) }
     });
   }
+  const status = err.status || 500;
   // Interpolate into the message — the shared log format drops the meta object,
   // which hid a live 500's root cause ("db.query(...).all is not a function")
   // behind a bare "Unhandled OKF error" line for over an hour (2026-09-12).
-  logger.error(
-    'Unhandled OKF error: ' +
-      (err && err.stack ? err.stack : String(err)) +
-      ' path=' +
-      req.path +
-      ' method=' +
-      req.method
-  );
+  // #2173 — a 4xx is the CALLER's fault or an expected precondition (the
+  // advisor auto-load's designed explain 404 probes a suite that may not
+  // exist): WARN with the structured fields, NO stack, never error-level.
+  // 5xx keeps the error-level stack — the root-cause hunt this file serves.
+  if (status < 500) {
+    logger.warn('OKF client error', {
+      code: (err && err.code) || null,
+      status,
+      path: req.path,
+      method: req.method,
+      message: (err && err.message) || ''
+    });
+  } else {
+    logger.error(
+      'Unhandled OKF error: ' +
+        (err && err.stack ? err.stack : String(err)) +
+        ' path=' +
+        req.path +
+        ' method=' +
+        req.method
+    );
+  }
   if (res.headersSent) {
     return next(err);
   }
-  const status = err.status || 500;
   // Don't leak internal error detail on 500-class errors; only echo messages
   // for client errors. Exception: structured service errors (ExportError,
   // LifecycleError, ProducerError etc.) carry an explicit `code` and a

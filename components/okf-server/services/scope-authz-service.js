@@ -10,11 +10,15 @@
 // (middleware → authority); until the 2026-10-16 review the grammar lived in
 // the middleware, forcing a load-order-dependent lazy require the other way.
 //
-// Semantics (byte-identical to the original inline callerAuthz, 2026-08-16
-// review hardening preserved): `tools-admin` ⇒ unrestricted; a grammar-valid
-// scope whose repo segment is `*` ⇒ unrestricted; exact repo segments
-// accumulate; the LEVEL must be grammar-valid ('read'|'admin') — typo levels
-// grant nothing; the tenant segment is currently ignored (6.1 consistency).
+// Semantics (the original inline callerAuthz hardening preserved; #2124
+// 2026-12-07 narrowed the wildcard): `tools-admin` ⇒ superadmin; a
+// grammar-valid scope whose repo segment is `*` is level-aware — an ADMIN
+// wildcard (`okf:*:*:admin`) ⇒ superadmin, a READ wildcard
+// (`okf:*:*:read`) ⇒ unrestricted READ (authorizedRepoIds null) but NOT
+// superadmin (no restricted traversal, no steward class); exact repo
+// segments accumulate; the LEVEL must be grammar-valid ('read'|'admin') —
+// typo levels grant nothing; the tenant segment is currently ignored
+// (6.1 consistency).
 //
 // DEFAULT-OPEN (product decision 2026-10-16, David): OKF_SCOPE_MODE governs
 // the READ side only — 'open' (the default when unset) means a caller whose
@@ -81,23 +85,57 @@ function currentScopeMode() {
 }
 
 /**
+ * The wildcard's LEVEL is what it grants (#2124, 2026-12-07). The old
+ * level-blind `wildcard` flag made a READ wildcard byte-identical to the
+ * admin wildcard, and every `authorizedRepoIds === null` consumer treated
+ * it as superadmin — privilege escalation through a scope nobody's tooling
+ * was supposed to mint. Now: admin wildcard ⇒ isSuperAdmin (unchanged);
+ * read wildcard ⇒ unrestricted READ base (null set) with isSuperAdmin
+ * false — the restricted fence, the steward class and the write surface
+ * all key on isSuperAdmin, so a read wildcard never crosses them.
  * @param {string[]} okfScopes
  * @param {boolean} isSuperAdmin
- * @returns {{isSuperAdmin: boolean, authorizedRepoIds: Set<string>|null}} null = unrestricted
+ * @returns {{isSuperAdmin: boolean, authorizedRepoIds: Set<string>|null}} null = unrestricted (read wildcard OR superadmin)
  */
 function deriveScopeAuthz(okfScopes, isSuperAdmin) {
   if (isSuperAdmin) return { isSuperAdmin: true, authorizedRepoIds: null };
   const scopes = Array.isArray(okfScopes) ? okfScopes : [];
   const repos = new Set();
-  let wildcard = false;
+  let wildcardAdmin = false;
+  let wildcardRead = false;
   for (const scope of scopes) {
     const p = parseOkfScope(scope);
     if (!p) continue; // malformed or typo level — grants nothing
-    if (p.repo === '*') wildcard = true;
-    else if (p.repo) repos.add(p.repo);
+    if (p.repo === '*') {
+      if (p.level === 'admin') wildcardAdmin = true;
+      else wildcardRead = true;
+    } else if (p.repo) repos.add(p.repo);
   }
-  if (wildcard) return { isSuperAdmin: true, authorizedRepoIds: null };
+  if (wildcardAdmin) return { isSuperAdmin: true, authorizedRepoIds: null };
+  if (wildcardRead) return { isSuperAdmin: false, authorizedRepoIds: null };
   return { isSuperAdmin: false, authorizedRepoIds: repos };
+}
+
+/**
+ * The BASE-SET selector shared by the three read views (resolver,
+ * retrieval-config, evaluation-context): which universe does this caller's
+ * base come from? Open mode bases EVERY caller on all rows (grants add on
+ * top, they never remove); closed mode keeps the Story-6.1 exact list; the
+ * null set (superadmin OR a read wildcard — unrestricted READ) sees all rows
+ * in both modes, with the restricted fence applied by the caller afterwards.
+ * ONE copy — the 2026-10-16 review collapsed the read-side rule into this
+ * module for exactly this reason; the wildcard era hand-mirrored its base
+ * predicate again (code review of !1308) and this selector re-collapses it.
+ * NOT the same question as deriveReadAuthz's `unrestricted` (which folds in
+ * open-mode scopelessness) — do not substitute that flag here.
+ * @param {Set<string>|null} authorizedRepoIds
+ * @param {'open'|'closed'} scopeMode
+ * @param {Array<{repo_id: string}>} rows
+ */
+function baseWithinMode(authorizedRepoIds, scopeMode, rows) {
+  return scopeMode === 'open' || authorizedRepoIds === null
+    ? rows
+    : rows.filter((r) => authorizedRepoIds.has(r.repo_id));
 }
 
 /**
@@ -141,6 +179,7 @@ module.exports = {
   LEVEL_SATISFIES,
   deriveScopeAuthz,
   deriveReadAuthz,
+  baseWithinMode,
   currentScopeMode,
   hasAnyScopeEntry
 };

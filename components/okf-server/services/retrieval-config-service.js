@@ -41,7 +41,7 @@ const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
 const { isArangoNotFound, isArangoConflict } = require('./arango-errors');
-const { deriveReadAuthz } = require('./scope-authz-service');
+const { deriveReadAuthz, baseWithinMode } = require('./scope-authz-service');
 const { filterServingByAcl } = require('./access-control-service');
 const config = require('../config');
 const { workingGraphName } = require('./graph-lifecycle-service');
@@ -185,7 +185,7 @@ function _resetServingCache() {
  */
 async function getRetrievalConfig(caller = {}) {
   return withSpan('okf.retrieval_config.get', async (span) => {
-    const { authorizedRepoIds, scopeMode } = deriveReadAuthz(caller.okfScopes, caller.isSuperAdmin);
+    const { isSuperAdmin, authorizedRepoIds, scopeMode } = deriveReadAuthz(caller.okfScopes, caller.isSuperAdmin);
     const { config: cfg, source } = await getEffectiveConfig();
     // DEFAULT-OPEN exposure control (2026-10-16): the GET is reachable by
     // scopeless callers now, and `updated_by` is the governing admin's
@@ -202,12 +202,13 @@ async function getRetrievalConfig(caller = {}) {
     // repos, they never remove them): OPEN mode bases every caller on ALL
     // serving repos and lets the 6-1c restriction gate decide the restricted
     // ones; CLOSED mode keeps the Story-6.1 exact list. Privileged callers
-    // (role/wildcard) get everything in both modes. Mirrored EXACTLY in
+    // (role or ADMIN wildcard — isSuperAdmin) get everything in both modes;
+    // a READ wildcard (#2124) keeps the unrestricted READ base but never the
+    // privilege. Mirrored EXACTLY in
     // resolveGraphSet — this serving view and the carrier can never disagree
     // about what a caller may reach.
-    const privileged = authorizedRepoIds === null;
-    const base =
-      scopeMode === 'open' || privileged ? allServing : allServing.filter((r) => authorizedRepoIds.has(r.repo_id));
+    const privileged = isSuperAdmin;
+    const base = baseWithinMode(authorizedRepoIds, scopeMode, allServing);
     const serving = filterServingByAcl(base, caller.okfScopes, privileged);
     const servingCount = serving.length;
     // WHITELIST, not negation: only a known non-legacy mode engages (a

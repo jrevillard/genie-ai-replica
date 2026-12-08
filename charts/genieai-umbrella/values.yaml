@@ -1601,12 +1601,24 @@ opea:
     retrieverHybridLexicalWeight: "1.0"   # RETRIEVER_HYBRID_LEXICAL_WEIGHT
     retrieverHybridBm25Analyzer: "text_en"      # RETRIEVER_HYBRID_BM25_ANALYZER
     retrieverSummarizerEnabled: "false"   # RETRIEVER_SUMMARIZER_ENABLED (env string)
+    # Identity-join credential wiring (#2412, ADR-017 D12, #2435): all three
+    # unset by default — the enrichment stays fail-soft-skipped (one warn,
+    # citations without repo_id/bundle_version) until an operator opts in by
+    # naming the okf-server identity-join endpoint and the Keycloak
+    # client-credentials principal. The SECRET half is NOT a value:
+    # OKF_IDENTITY_CLIENT_SECRET reaches the pod through the
+    # `okf-identity-secret` Secret (key OKF_IDENTITY_CLIENT_SECRET),
+    # optional — overlays that enable the enrichment materialize it as a
+    # SealedSecret; deployments that never set it run exactly as before.
     # Boolean knobs the template exports as env strings (typed by the
     # bools gate — see the chatqna note).
     retrieverArangoTraversalEnabled: true
     retrieverHybridRetrievalEnabled: true
     # `env` carries the variables the chart must configure the way Compose
     # configures them (see the parity gate).
+    okfIdentityJoinUrl: ""                # OKF_IDENTITY_JOIN_URL
+    okfIdentityClientId: ""               # OKF_IDENTITY_CLIENT_ID
+    okfKeycloakTokenUrl: ""               # OKF_KEYCLOAK_TOKEN_URL
     env:
       MODEL_EMBEDDING_TIMEOUT_SECONDS: "600"
       MODEL_LLM_MAX_RETRIES: "2"

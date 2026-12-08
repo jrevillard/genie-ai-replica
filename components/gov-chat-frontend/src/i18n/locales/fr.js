@@ -3880,6 +3880,7 @@ export default {
           when: 'When',
           passRate: 'Pass rate',
           universe: 'Univers',
+          status: 'Statut',
           headVersion: 'Head',
           tags: 'Tags',
           actions: 'Modifier',
@@ -3927,7 +3928,40 @@ export default {
         positiveFailuresTitle: 'Pourquoi les positifs ne passent plus',
         classification:
           'Positifs perdus : {steal} volés par un rival, {veto} vetos par nos propres tags, {margin} tués par la marge, {nowin} sans répondant.',
+        classes: {
+          rivalLexicalEcho: '{n} question(s) gagnée(s) par un dépôt voisin car ses mots se ressemblent',
+          rivalLexicalEchoAction:
+            'Apprenez au rival vainqueur à s’écarter — ajoutez des tags distinctifs à sa liste interdite.',
+          outOfFamilyAdvertising:
+            '{n} question(s) revendiquée(s) par ce dépôt bien qu’elles soient hors de ce qu’il devrait répondre',
+          outOfFamilyAdvertisingAction:
+            'Retirez ou reformulez les tags trop larges qui font revendiquer au dépôt ce qu’il ne devrait pas.',
+          victimForbiddenSelfSabotage: '{n} question(s) du dépôt bloquée(s) par ses propres tags interdits',
+          victimForbiddenSelfSabotageAction: 'Reformulez le tag interdit en collision — l’évidence ci-dessus le nomme.',
+          aspirationalFrontmatter: '{n} question(s) sur un sujet qu’aucun dépôt du périmètre évalué ne couvre',
+          aspirationalFrontmatterAction:
+            'Corrigez les sujets déclarés ou scindez le corpus — ces questions ont rejoint l’ensemble frontière de la suite.',
+          carrierAccessLeak: '{n} question(s) obtenue(s) bien qu’appartenant hors du périmètre évalué',
+          carrierAccessLeakAction:
+            'Corrigez l’accès — accordez ou délimitez le périmètre dans le panneau Access. Aucun réglage de tags ne s’applique ici.',
+          marginNoise: '{n} question(s) perdue(s) de justesse — aucune cause systématique',
+          marginNoiseAction:
+            'Si elles se regroupent autour d’un même sujet, envisagez de scinder le périmètre du dépôt.',
+          evidenceStolen: 'gagnée par {name}',
+          evidenceMargin: 'marge {m}',
+          evidenceBelongsTo: 'appartient à {repo}',
+          evidenceVeto: 'bloquée par le tag « {tag} »',
+          evidenceCosine: 'proximité du tag {c}',
+          evidenceOutOfScope: 'hors du périmètre évalué'
+        },
         pairAdviceTitle: 'Positifs volés — classés par échecs récupérables',
+        impactRecovers: 'récupère {n}',
+        impactSilences: 'réduit au silence {m}',
+        silenceConfirmTitle: 'Appliquer un tag qui réduit des positifs au silence ?',
+        silenceConfirmBody:
+          'Cette proposition supprime des positifs mesurés sur le dépôt cible tout en récupérant les volés. L’appliquer est un compromis délibéré que l’administration assume.',
+        silenceCancel: 'Annuler',
+        silenceApply: 'Appliquer quand même',
         pairRecovers: 'Corriger cette paire récupère {n} des {m} positifs perdus',
         sharpeningTitle: 'Affûtage additif — tags de claim et termes de head pour ce dépôt',
         sharpeningRejected: 'Écarté — un terme ne doit ni supprimer les positifs de ce dépôt ni voler ceux du rival.',
@@ -3939,6 +3973,10 @@ export default {
         removeTip: 'Retirer « {tag} » — il a mis un veto sur {n} test(s) positif(s)',
         tripwire: 'Ce cycle a cassé {n} tests positifs — les tags ajoutés sur-suppriment. Revenir en arrière ?',
         tripwireRevert: 'Options de retour arrière',
+        generationShortfall:
+          '{got} positifs générés sur {want} — le générateur est tombé court. Régénérez si la couverture compte.',
+        generationShortfallStalled:
+          '{got} positifs générés sur {want} — le générateur s’est arrêté en cours de génération. Régénérez si la couverture compte.',
         staleSnapshot:
           'Les tags ont changé depuis la génération de cette suite — régénérez pour des lignes interdites à jour.',
         ledger: {

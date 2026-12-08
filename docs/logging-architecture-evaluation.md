@@ -144,9 +144,9 @@ Winston → Shared Volume → OTel Collector (filelog receiver) → OpenSearch �
 
 **Your GitLab issue (#354) takes a different approach** — direct-to-OpenSearch via Winston transport, bypassing the shared volume and OTel Collector. This is architecturally cleaner for Kubernetes (no volume dependencies) but creates tighter coupling between Winston and OpenSearch.
 
-### 3.2 Candidate B: VictoriaMetrics Stack (Jerome's Recommendation)
+### 3.2 Candidate B: VictoriaMetrics Stack (adopted recommendation)
 
-**Jerome proposes the MELT approach:**
+**The adopted proposal — the MELT approach:**
 
 ```
 All Services → stdout/stderr → OTel Collector DaemonSet → VictoriaLogs + VictoriaMetrics + VictoriaTraces → Grafana
@@ -687,7 +687,7 @@ The `vmcluster` architecture separates concerns into three component types:
 
 #### Pros
 
-1. **True MELT architecture** — Metrics, Events (via logs), Logs, and Traces all flow through a single OTel Collector pipeline. Jerome is correct that this is architecturally superior.
+1. **True MELT architecture** — Metrics, Events (via logs), Logs, and Traces all flow through a single OTel Collector pipeline. This is architecturally superior.
 
 2. **Extremely resource-efficient** — 3-5x less RAM than OpenSearch. Go-based binaries with no JVM overhead. More resources for AI inference on GPU-constrained infrastructure.
 

@@ -10,7 +10,22 @@ egress; the spaCy model is downloaded at BUILD time only. CPU-only.
 
 Per-jurisdiction national-ID recognizers are CONFIG (NATIONAL_ID_PATTERNS
 below) — adding a jurisdiction is a config entry, not a code change. The
-shipped patterns are conservative placeholders validated per deployment.
+shipped patterns are conservative CONTEXT-GATED placeholders (#2252,
+2026-12-07): they sit BELOW the default threshold with identity context
+words, so a bare number never fires (the crawl-job-id false-positive class)
+while a number under identity context does — presidio's
+LemmaContextAwareEnhancer lifts a match by CONTEXT_SIMILARITY_FACTOR when a
+context lemma appears among the words before it. Per-deployment ACTIVATION
+(OKF_PII_NATIONAL_ID_PATTERNS at score >= threshold) fires bare, with no
+context needed. The activation checklist lives at
+site/content/en/docs/knowledge-base/pii-national-id-activation.md.
+
+ONLINE_HANDLE (#2253) ships as a placeholder-tier recognizer under the same
+rule: @handles and username:-forms fire only near identity context; the
+residual (a bare handle) is a documented steward-review duty.
+
+OKF_PII_EXTRA_ENTITIES activates presidio's built-in jurisdiction
+recognizers (US_SSN, ES_NIF, ...) by name, per deployment.
 """
 
 import json
@@ -21,6 +36,7 @@ import threading
 
 from fastapi import FastAPI, HTTPException
 from presidio_analyzer import AnalyzerEngine, Pattern, PatternRecognizer
+from presidio_analyzer.context_aware_enhancers import LemmaContextAwareEnhancer
 from presidio_analyzer.nlp_engine import NlpEngineProvider
 from presidio_anonymizer import AnonymizerEngine
 from presidio_anonymizer.entities import OperatorConfig
@@ -32,6 +48,13 @@ from pydantic import BaseModel, Field
 
 SPACY_MODEL = "en_core_web_md"  # NER-capable, ~50MB; lg is a config swap
 DEFAULT_SCORE_THRESHOLD = 0.35  # presidio default; tunable per request
+
+# presidio's LemmaContextAwareEnhancer default factor — what a configured
+# context list adds to a matched score (max(result.score + factor, 0.4),
+# capped at 1.0). A context-gated pattern's EFFECTIVE score is its base plus
+# this factor; the registration-time alarm and the pytest invariant both
+# track it.
+CONTEXT_SIMILARITY_FACTOR = 0.35
 
 # The scanned entity set — GDPR Article 4(1) "personal data": any information
 # relating to an identified or identifiable natural person. NAME (PERSON),
@@ -59,22 +82,92 @@ DEFAULT_ENTITIES = [
 # Per-jurisdiction national-ID recognizers — CONFIG, not code (AC 3).
 # Overridable per deployment via OKF_PII_NATIONAL_ID_PATTERNS (JSON):
 #   {"BD_NATIONAL_ID": [{"name": "bd-nid", "regex": "...", "score": 0.4}]}
-# Defaults are conservative placeholders — confirm each format with the
-# deployment before enabling beyond flag-score. CRITICAL: every shipped score
-# must be >= DEFAULT_SCORE_THRESHOLD or the recognizer silently never fires
-# (presidio filters score >= threshold) — a false-negative on the authoritative
-# gate. The pytest suite asserts this invariant.
+# The SHIPPED defaults are context-gated placeholders (#2252): base score
+# below the threshold + identity context words — they fire only under
+# identity context (the enhancer's bonus carries them over the threshold),
+# never on a bare number. AN ACTIVATION (the operator's override) should sit
+# at/above DEFAULT_SCORE_THRESHOLD with NO context needed: it then fires
+# bare, which is what a validated, deployment-specific recognizer is for.
+# A pattern whose EFFECTIVE score (base, + the context bonus when context is
+# configured) cannot cross the threshold can never fire — a silent
+# false-negative on the authoritative gate; registration alarms on it and
+# the pytest suite asserts the invariant (test_placeholder_precision.py).
 _DEFAULT_NATIONAL_ID_PATTERNS: dict[str, list[dict]] = {
-    # Lesotho national ID (placeholder — confirm format per deployment)
-    "LS_NATIONAL_ID": [{"name": "ls-nid", "regex": r"\b\d{8}\b", "score": 0.4}],
+    # Lesotho national ID (placeholder — confirm format per deployment).
+    # Context-gated (see the module docstring): fires only under identity
+    # context, never on a bare 8-digit number (the crawl-job-id FP class).
+    "LS_NATIONAL_ID": [
+        {
+            "name": "ls-nid",
+            "regex": r"\b\d{8}\b",
+            "score": 0.3,
+            "context": ["identity", "national", "passport"],
+        }
+    ],
     # Bangladesh NID: legacy 13-digit, current 10-digit, smart-card 17-digit
     "BD_NATIONAL_ID": [
-        {"name": "bd-nid-10", "regex": r"\b\d{10}\b", "score": 0.4},
-        {"name": "bd-nid-13", "regex": r"\b\d{13}\b", "score": 0.4},
-        {"name": "bd-nid-17", "regex": r"\b\d{17}\b", "score": 0.4},
+        {
+            "name": "bd-nid-10",
+            "regex": r"\b\d{10}\b",
+            "score": 0.3,
+            "context": ["nid", "voter", "national", "identity"],
+        },
+        {
+            "name": "bd-nid-13",
+            "regex": r"\b\d{13}\b",
+            "score": 0.3,
+            "context": ["nid", "voter", "national", "identity"],
+        },
+        {
+            "name": "bd-nid-17",
+            "regex": r"\b\d{17}\b",
+            "score": 0.3,
+            "context": ["nid", "voter", "national", "identity"],
+        },
     ],
     # Gambia (placeholder — confirm format per deployment)
-    "GM_NATIONAL_ID": [{"name": "gm-nid", "regex": r"\b\d{9}\b", "score": 0.4}],
+    "GM_NATIONAL_ID": [
+        {
+            "name": "gm-nid",
+            "regex": r"\b\d{9}\b",
+            "score": 0.3,
+            "context": ["identity", "national", "passport"],
+        }
+    ],
+}
+
+# ONLINE_HANDLE (#2253): pseudonymous handles — @mentions and the
+# user:/username:/login: colon forms — as a CODE-defined placeholder-tier
+# registry (no env override: tuning happens through threshold/entities).
+# Context-gated like the national-ID placeholders: a bare @mention in prose
+# (credits, citations) stays silent; a handle under an identity label fires.
+# The residual — a handle with NO identity context around it — is a
+# documented steward-review duty (the activation checklist).
+HANDLE_PATTERNS: dict[str, list[dict]] = {
+    "ONLINE_HANDLE": [
+        {
+            # The lookbehind keeps the pattern OFF email local parts: the
+            # char before "@" inside an address is always a local-part char,
+            # before a bare handle it never is. Without it, identity context
+            # before an address ("account owner john.smith@example.org")
+            # boosted the "@example" fragment over the email's own score and
+            # redaction masked only the fragment, leaking the local part on
+            # the authoritative gate (altitude review of !1308).
+            "name": "handle-at",
+            "regex": r"(?<![A-Za-z0-9._%+-])@[A-Za-z0-9_]{3,}",
+            "score": 0.3,
+            "context": ["user", "username", "handle", "member", "account", "profile", "login"],
+        },
+        {
+            # No '@' in the value class: an address after "user:" is the
+            # email recognizer's catch (handle-at no longer fragments it);
+            # '@' here would swallow the whole address into the handle span.
+            "name": "handle-colon",
+            "regex": r"\b(?:user|username|login|handle)\s*[:=]\s*[A-Za-z0-9_.-]{3,}",
+            "score": 0.3,
+            "context": ["user", "username", "handle", "account", "login", "member"],
+        },
+    ],
 }
 
 
@@ -163,6 +256,36 @@ def _load_national_id_overrides() -> dict[str, list[dict]]:
     return valid
 
 
+def _load_extra_entities() -> list[str]:
+    """OKF_PII_EXTRA_ENTITIES — comma-separated presidio built-in entity
+    names (e.g. US_SSN,ES_NIF) a deployment activates. Parsed defensively
+    like its sibling override: a malformed name is dropped LOUDLY (a
+    silently-ignored entity name is a false negative on the gate), and the
+    valid names still load."""
+    raw = os.getenv("OKF_PII_EXTRA_ENTITIES")
+    if not raw:
+        return []
+    valid: list[str] = []
+    for entry in (e.strip() for e in raw.split(",")):
+        if not entry:
+            continue
+        name = entry.upper()
+        if re.fullmatch(r"[A-Z][A-Z0-9_]*", name):
+            valid.append(name)
+        else:
+            # The alarm quotes the entry AS WRITTEN, not the upper-cased
+            # validation form — the operator greps their own env value.
+            print(
+                f"CRITICAL: OKF_PII_EXTRA_ENTITIES entry {entry!r} is not a "
+                "presidio entity name (letters/digits/underscore) — dropping "
+                "it. Fix the env value to activate the recognizer.",
+                flush=True,
+            )
+    return valid
+
+
+EXTRA_ENTITIES: list[str] = _load_extra_entities()
+
 NATIONAL_ID_PATTERNS: dict[str, list[dict]] = {
     **_DEFAULT_NATIONAL_ID_PATTERNS,
     # Round 11 (!622): the env override used to json.loads() bare at module
@@ -173,6 +296,53 @@ NATIONAL_ID_PATTERNS: dict[str, list[dict]] = {
     # (fail-open-with-alarm — the overrides are gone, never silently wrong).
     **_load_national_id_overrides(),
 }
+
+def effective_recognizer_score(pattern: dict) -> float:
+    """The score a pattern can reach: its base, plus the context bonus when
+    context words are configured (presidio's LemmaContextAwareEnhancer lifts
+    a matched score by CONTEXT_SIMILARITY_FACTOR when a context lemma sits
+    among the words before the match)."""
+    base = float(pattern["score"])
+    if pattern.get("context"):
+        return base + CONTEXT_SIMILARITY_FACTOR
+    return base
+
+
+def warn_sub_threshold_patterns(entity: str, patterns: list[dict]) -> None:
+    """CRITICAL on any entry whose EFFECTIVE score cannot cross the default
+    threshold — a recognizer that can never fire is a silent false-negative
+    on the authoritative gate. The pytest invariant guards the SHIPPED
+    registry; this guards operator overrides at registration time."""
+    for p in patterns:
+        eff = effective_recognizer_score(p)
+        if eff < DEFAULT_SCORE_THRESHOLD:
+            print(
+                f"CRITICAL: national-ID/placeholder registry [{entity}] entry "
+                f"'{p.get('name')}' cannot cross the default score threshold "
+                f"(effective {eff:.2f} < {DEFAULT_SCORE_THRESHOLD}) — it will "
+                "never fire. Raise the score above the threshold (activation) "
+                "or configure context words so the context bonus carries it "
+                "over.",
+                flush=True,
+            )
+
+
+def resolve_default_entities() -> list[str]:
+    """The entity list a scan runs when the request names none. ONE copy of
+    the resolution rule — the corpus harness goes through the endpoint
+    precisely so it cannot fork this rule (see corpus/run_corpus.py)."""
+    # Deduped, order-preserving: an operator may name an entity the defaults
+    # already carry; presidio treats a duplicated name as inert, but the
+    # resolved list should still say each entity once.
+    resolved = DEFAULT_ENTITIES + list(NATIONAL_ID_PATTERNS) + list(HANDLE_PATTERNS) + list(EXTRA_ENTITIES)
+    return list(dict.fromkeys(resolved))
+
+
+# Frozen at import (every input is an import-time constant — the env override
+# is read once above), so the scan path pays nothing per request. Recomputed
+# on importlib.reload, which is how the tests re-read it.
+_RESOLVED_DEFAULT_ENTITIES: list[str] = resolve_default_entities()
+
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 logger = logging.getLogger("okf-pii-service")
@@ -190,15 +360,55 @@ def create_analyzer() -> AnalyzerEngine:
             "models": [{"lang_code": "en", "model_name": SPACY_MODEL}],
         }
     )
-    analyzer = AnalyzerEngine(nlp_engine=provider.create_engine(), supported_languages=["en"])
-    for entity, patterns in NATIONAL_ID_PATTERNS.items():
-        analyzer.registry.add_recognizer(
-            PatternRecognizer(
-                supported_entity=entity,
-                patterns=[Pattern(name=p["name"], regex=p["regex"], score=p["score"]) for p in patterns],
-                supported_language="en",
+    # Context matching must be WHOLE-WORD: the default "substring" mode
+    # matches a context word inside ANY surrounding lemma — "national" sits
+    # inside "international" (one of the most common adjectives in this
+    # corpus), "member" inside "remember" — and the +0.35 boost would fire
+    # the placeholders on bare numbers near such words, resurrecting exactly
+    # the crawl-job-id false-positive class the context gate exists to kill
+    # (code review of !1308). With whole_word, "national ID number: 12345678"
+    # still boosts (lemma equality) while "international ..." does not.
+    analyzer = AnalyzerEngine(
+        nlp_engine=provider.create_engine(),
+        supported_languages=["en"],
+        # The factor is PINNED to the module constant, not left at presidio's
+        # default: effective_recognizer_score, the registration alarm and the
+        # pytest invariants all compute with CONTEXT_SIMILARITY_FACTOR — if
+        # presidio ever changes its enhancer default, this construction keeps
+        # the engine producing exactly the scores those certify.
+        context_aware_enhancer=LemmaContextAwareEnhancer(
+            context_similarity_factor=CONTEXT_SIMILARITY_FACTOR,
+            context_matching_mode="whole_word",
+        ),
+    )
+    for registry in (NATIONAL_ID_PATTERNS, HANDLE_PATTERNS):
+        for entity, patterns in registry.items():
+            warn_sub_threshold_patterns(entity, patterns)
+            # The recognizer carries the UNION of its patterns' context words
+            # (presidio's context support is per-recognizer); the shipped
+            # registries keep one context list per entity, but an operator
+            # override may mix.
+            context = sorted({w for p in patterns for w in (p.get("context") or [])})
+            analyzer.registry.add_recognizer(
+                PatternRecognizer(
+                    supported_entity=entity,
+                    patterns=[Pattern(name=p["name"], regex=p["regex"], score=p["score"]) for p in patterns],
+                    context=context,
+                    supported_language="en",
+                )
             )
-        )
+    # OKF_PII_EXTRA_ENTITIES: name validation against the loaded registry —
+    # a name presidio does not know would silently scan nothing (a false
+    # negative on the gate), so it alarms here.
+    known = set(analyzer.get_supported_entities())
+    for entity in EXTRA_ENTITIES:
+        if entity not in known:
+            logger.error(
+                "OKF_PII_EXTRA_ENTITIES names %s, which presidio does not "
+                "recognize — the scan will never emit it. Check the spelling "
+                "against analyzer.get_supported_entities().",
+                entity,
+            )
     return analyzer
 
 
@@ -400,7 +610,7 @@ def scan(req: ScanRequest):
     positions, so the response contract is identical to a single-pass scan.
     """
     engine = get_analyzer()
-    entities = req.entities if req.entities is not None else DEFAULT_ENTITIES + list(NATIONAL_ID_PATTERNS.keys())
+    entities = req.entities if req.entities is not None else _RESOLVED_DEFAULT_ENTITIES
     out: list[ScanResult] = []
     for item in req.texts:
         regions = split_regions(item.text)

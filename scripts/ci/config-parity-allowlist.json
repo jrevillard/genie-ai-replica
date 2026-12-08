@@ -261,6 +261,13 @@
         "EMBEDDING_BACKEND": "the ROCm GPU-tier backend switch (dataprep + retriever move together — a split would mix vector spaces in one collection): it only points somewhere on a deployment that runs the compose profile-pooled vLLM embedding instance (docker-compose.yaml `rocm-models`, vllm-embedding); on the chart the TEI service is the serving backend. The ROCm k8s profile is deferred by docs/helm-k8s-rocm-handoff.md (§Task-14 addendum)",
         "EMBEDDING_VLLM_ENDPOINT": "the address of the compose-overlay vLLM embedding instance; no in-cluster Service of that name exists until the deferred ROCm chart profile lands (docs/helm-k8s-rocm-handoff.md §Task-14 addendum)",
         "VLLM_EMBEDDING_MODEL_ID": "the model name the compose-overlay embedding instance serves (paired with its --served-model-name); meaningless until that instance exists in-cluster — deferred with the ROCm chart profile (docs/helm-k8s-rocm-handoff.md §Task-14 addendum)"
+      },
+      "secretProvided": {
+        "OKF_IDENTITY_CLIENT_SECRET": {
+          "why": "the identity-join client secret (#2412): an operator-provided credential, NOT a shipped value — the chart asks for it through the okf-identity-secret Secret (optional, the fail-soft opt-in default), the overlays materialize it as a SealedSecret when they enable the enrichment. The parity gate now ASSERTS the secretKeyRef wiring exists in the render.",
+          "secret": "okf-identity-secret",
+          "via": "secretKeyRef"
+        }
       }
     },
     "reranker": {
@@ -436,7 +443,10 @@
           "via": "secretKeyRef"
         }
       },
-      "composeOnly": {},
+      "composeOnly": {
+        "PII_SCAN_HIT_RATIO_CLAMP": "the #2430 tally guard's clamp: a repo-wide PII concept rescan pass that flags MORE than this share of the scanned concepts fails PII_SCAN_FAILED instead of stamping the repo scanned. Opt-in tuning — unset = the code default (0.5), which is the shipped behaviour on both surfaces; the chart adds no K8s value path yet because the default is correct for every current deployment",
+        "PII_SCAN_CLAMP_MIN_SCANNED": "the #2430 tally guard's small-repository floor: below this many scanned concepts the clamp stays silent (a 10-concept repo with 8 genuine hits is a verdict, not a pathology). Unset = the code default (20), identical behaviour on both surfaces; same no-chart-value-path reasoning as the clamp above"
+      },
       "notRead": {},
       "codeDefault": {
         "KEYCLOAK_DISCOVERY_TIMEOUT_MS": "the shared OIDC verifier applies its own 5000ms discovery budget when the variable is unset, and Compose leaves it unset too — both surfaces run the same default",

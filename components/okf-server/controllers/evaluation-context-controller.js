@@ -13,7 +13,7 @@
 // name, never by editing one.
 
 const evalCtxService = require('../services/evaluation-context-service');
-const { parseOkfScope, LEVEL_SATISFIES } = require('../services/scope-authz-service');
+const { deriveScopeAuthz } = require('../services/scope-authz-service');
 const { actorFrom } = require('./actor-from');
 
 /**
@@ -26,22 +26,48 @@ const { actorFrom } = require('./actor-from');
  * same place: the cross-context experiment is a deployment-wide power too.
  */
 function isSuperadminCaller(req) {
-  if (req.okfIsSuperAdmin) return true;
-  const wildcardAdmin = (Array.isArray(req.okfScopes) ? req.okfScopes : []).some((s) => {
-    const p = parseOkfScope(s);
-    return !!p && p.repo === '*' && LEVEL_SATISFIES.admin(p.level);
-  });
-  return wildcardAdmin;
+  // The authority's answer (deriveScopeAuthz): the tools-admin role OR an
+  // ADMIN-level wildcard is superadmin — a read wildcard is NOT (#2124).
+  // This used to hand-parse the wildcard inline; two copies of "who is
+  // superadmin" drift (altitude review of !1308).
+  return deriveScopeAuthz(req.okfScopes, req.okfIsSuperAdmin).isSuperAdmin;
 }
 
-function requireSuperadmin(req, res, next) {
-  if (isSuperadminCaller(req)) return next();
-  return res.status(403).json({
-    error: 'FORBIDDEN_SCOPE',
-    message:
-      'an evaluation context may be created and refreshed only by a superadmin (the tools-admin role or a wildcard okf:*:*:admin scope)'
-  });
+/**
+ * #2342 — ONE gate factory for the superadmin authority rule (#2335
+ * /simplify: four copies of the rule had drifted into four shapes — two
+ * middlewares and two inline throws). The PREDICATE above decides; the
+ * factory wraps the REFUSAL, and the refusal MESSAGE stays per-surface
+ * (the ledger refusal speaks for the ledger, the context refusal for the
+ * context UI).
+ *
+ *   requireSuperadminGate(handlerName, message) → express middleware —
+ *     handlerName keeps the route-stack handler name the stack pins read.
+ *   requireSuperadminGate.throw(req, message) → for flows that are NOT
+ *     middleware: throws FORBIDDEN_SCOPE/403 when the caller is not
+ *     superadmin, returns otherwise (the #2061 experiment and bind legs).
+ */
+function requireSuperadminGate(handlerName, message) {
+  return {
+    [handlerName]: function (req, res, next) {
+      if (isSuperadminCaller(req)) return next();
+      return res.status(403).json({ error: 'FORBIDDEN_SCOPE', message });
+    }
+  }[handlerName];
 }
+
+requireSuperadminGate.throw = function throwUnlessSuperadmin(req, message) {
+  if (isSuperadminCaller(req)) return;
+  const err = new Error(message);
+  err.code = 'FORBIDDEN_SCOPE';
+  err.status = 403;
+  throw err;
+};
+
+const requireSuperadmin = requireSuperadminGate(
+  'requireSuperadmin',
+  'an evaluation context may be created and refreshed only by a superadmin (the tools-admin role or a wildcard okf:*:*:admin scope)'
+);
 
 /** The service-call opts: the actor shape (the principal who did it). */
 const opts = (req) => ({ actor: actorFrom(req) });
@@ -149,6 +175,7 @@ async function deleteContext(req, res, next) {
 
 module.exports = {
   requireSuperadmin,
+  requireSuperadminGate,
   isSuperadminCaller,
   createContext,
   listContexts,

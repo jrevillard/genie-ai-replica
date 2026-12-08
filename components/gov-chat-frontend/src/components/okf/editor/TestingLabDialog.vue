@@ -332,13 +332,20 @@
                 <DsTag
                   v-for="t in suggestedTags"
                   :key="t"
-                  :variant="isTaught(t) ? 'success' : 'accent'"
+                  :variant="chipSilenced(suggestionImpacts, t) ? 'warning' : isTaught(t) ? 'success' : 'accent'"
                   class="okf-headtest__add-chip"
                   role="button"
+                  :data-test-id="'okf-lab-suggest-chip-' + t"
                   :title="translate('okf.testingLab.teach.addTag', 'Add to forbidden tags')"
-                  @click="onTeachTag(t)"
+                  @click="onTeachTag(t, suggestionImpacts)"
                 >
                   {{ isTaught(t) ? '✓' : '+' }} {{ t }}
+                  <span
+                    v-if="impactBadge(suggestionImpacts, t)"
+                    class="okf-headtest__chip-impact"
+                    :data-test-id="'okf-lab-chip-impact-' + t"
+                    >{{ impactBadge(suggestionImpacts, t) }}</span
+                  >
                 </DsTag>
               </div>
               <p v-else-if="!suggestedRejected.length" class="okf-headtest__teach-text okf-headtest__empty">
@@ -752,6 +759,25 @@
                   'okf.testingLab.suites.staleSnapshot',
                   'Tags changed since this suite was generated — regenerate for fresh forbidden rows.'
                 )
+              }}
+            </span>
+            <!-- #2173: the suite record says the generator came up SHORT of
+                 the requested positives (that class has no deterministic
+                 fallback) — say it, don't overstate the coverage. -->
+            <span v-if="suiteShortfall" class="okf-headtest__stale-suite">
+              {{
+                (suiteShortfall.stalled
+                  ? translate(
+                      'okf.testingLab.suites.generationShortfallStalled',
+                      'Generated {got} of {want} positives — the generator stalled mid-generation. Regenerate if the coverage matters.'
+                    )
+                  : translate(
+                      'okf.testingLab.suites.generationShortfall',
+                      'Generated {got} of {want} positives — the generator came up short. Regenerate if the coverage matters.'
+                    )
+                )
+                  .replace('{got}', String(suiteShortfall.got))
+                  .replace('{want}', String(suiteShortfall.want))
               }}
             </span>
             <!-- 2026-10-10 (live 409): say WHY the corpus column cannot fill
@@ -1306,13 +1332,20 @@
                 <DsTag
                   v-for="t in batchTags"
                   :key="t"
-                  :variant="isTaught(t) ? 'success' : 'accent'"
+                  :variant="chipSilenced(batchImpacts, t) ? 'warning' : isTaught(t) ? 'success' : 'accent'"
                   class="okf-headtest__add-chip"
                   role="button"
+                  :data-test-id="'okf-lab-batch-chip-' + t"
                   :title="translate('okf.testingLab.teach.addTag', 'Add to forbidden tags')"
-                  @click="onTeachTag(t)"
+                  @click="onTeachTag(t, batchImpacts)"
                 >
                   {{ isTaught(t) ? '✓' : '+' }} {{ t }}
+                  <span
+                    v-if="impactBadge(batchImpacts, t)"
+                    class="okf-headtest__chip-impact"
+                    :data-test-id="'okf-lab-chip-impact-' + t"
+                    >{{ impactBadge(batchImpacts, t) }}</span
+                  >
                 </DsTag>
               </div>
               <div class="okf-headtest__pane-actions">
@@ -1436,6 +1469,28 @@
                 }}
               </p>
             </div>
+            <!-- #2338 WI-7 — the six-class failure grouping: every failing
+                 row lands in exactly ONE class; each card names the class in
+                 plain words, shows its evidence, and points at the action
+                 that fixes it. Class 5 (access) carries NO tag affordances
+                 by law — its remedy is not tag tuning. -->
+            <div v-if="failureClassCards.length" class="okf-headtest__classes">
+              <div
+                v-for="card in failureClassCards"
+                :key="'fclass-' + card.key"
+                class="okf-headtest__class-card"
+                :data-test-id="'failure-class-card-' + card.key"
+              >
+                <p class="okf-headtest__teach-text okf-headtest__class-head">{{ card.headline }}</p>
+                <p class="okf-headtest__class-action">{{ card.action }}</p>
+                <p v-if="card.histogramText" class="okf-headtest__class-histogram">{{ card.histogramText }}</p>
+                <ul class="okf-headtest__class-evidence">
+                  <li v-for="ev in card.evidence" :key="'fcev-' + ev.query">
+                    “{{ ev.query }}”<span v-if="ev.line"> — {{ ev.line }}</span>
+                  </li>
+                </ul>
+              </div>
+            </div>
             <div v-if="pairAdvice.length" class="okf-headtest__pairs">
               <p class="okf-headtest__teach-text okf-headtest__empty">
                 {{
@@ -1462,9 +1517,12 @@
                   <DsTag
                     v-for="t in pair.proposed_tags"
                     :key="'rival-' + pair.by_repo + '-' + t"
-                    :variant="isRivalTaught(pair.by_repo, t) ? 'success' : 'accent'"
+                    :variant="
+                      chipSilenced(pair.impacts, t) ? 'warning' : isRivalTaught(pair.by_repo, t) ? 'success' : 'accent'
+                    "
                     class="okf-headtest__rival-chip"
                     role="button"
+                    :data-test-id="'okf-lab-rival-chip-' + t"
                     :title="
                       translate(
                         'okf.testingLab.tips.rivalApply',
@@ -1474,6 +1532,12 @@
                     @click="onTeachRivalTag(t, pair)"
                   >
                     {{ isRivalTaught(pair.by_repo, t) ? '✓' : '+' }} {{ t }}
+                    <span
+                      v-if="impactBadge(pair.impacts, t)"
+                      class="okf-headtest__chip-impact"
+                      :data-test-id="'okf-lab-chip-impact-' + t"
+                      >{{ impactBadge(pair.impacts, t) }}</span
+                    >
                   </DsTag>
                 </div>
                 <div v-if="pair.rejected && pair.rejected.length" class="okf-headtest__chips">
@@ -1753,6 +1817,11 @@
             <tr>
               <th>{{ translate('okf.testingLab.suites.col.run', 'Run') }}</th>
               <th>{{ translate('okf.testingLab.suites.col.when', 'When') }}</th>
+              <!-- #2345 — the explicit terminal badge: the poll contract is
+                   literal (done/failed/running stamped on every run doc),
+                   and the column makes the contract visible to the curator
+                   (the same pill the RAGAS history renders). -->
+              <th>{{ translate('okf.testingLab.suites.col.status', 'Status') }}</th>
               <th>{{ translate('okf.testingLab.suites.col.passRate', 'Pass rate') }}</th>
               <th>{{ translate('okf.testingLab.suites.col.universe', 'Universe') }}</th>
               <th>{{ translate('okf.testingLab.suites.col.headVersion', 'Head') }}</th>
@@ -1765,6 +1834,13 @@
                 <code>{{ r._key }}</code>
               </td>
               <td>{{ shortDate(r.created_at) }}</td>
+              <td>
+                <DsPill
+                  :variant="r.status === 'done' ? 'success' : r.status === 'failed' ? 'danger' : 'warning'"
+                  :data-state="r.status || undefined"
+                  >{{ r.status || '—' }}</DsPill
+                >
+              </td>
               <td>{{ pct(r.summary ? r.summary.pass_rate : null) }}</td>
               <!-- #2061 phase 1d: the universe the score was measured
                    over. A pass rate without its denominator is the trap —
@@ -1951,6 +2027,40 @@
           — {{ deleteConfirm.name || translate('okf.testingLab.suites.unnamedFallback', 'unnamed suite') }}
         </p>
       </DsDialog>
+      <!-- #2337 WI-6: a chip that suppresses measured positives applies
+           ONLY through this dialog — Cancel / close drops the pending chip;
+           Apply anyway performs the write the chip carried. -->
+      <DsDialog
+        class="genie-living-intelligence"
+        :visible="silenceConfirm !== null"
+        :title="translate('okf.testingLab.suites.silenceConfirmTitle', 'Apply a tag that silences positives?')"
+        size="sm"
+        data-test-id="okf-lab-silence-confirm"
+        :actions="[
+          { key: 'cancel', label: translate('okf.testingLab.suites.silenceCancel', 'Cancel'), variant: 'secondary' },
+          {
+            key: 'confirm',
+            label: translate('okf.testingLab.suites.silenceApply', 'Apply anyway'),
+            variant: 'primary',
+            disabled: busy !== null
+          }
+        ]"
+        @close="silenceConfirm = null"
+        @action="onSilenceConfirm"
+      >
+        <p class="okf-headtest__teach-text">
+          {{
+            translate(
+              'okf.testingLab.suites.silenceConfirmBody',
+              'This proposal suppresses measured positives on the target repository while recovering the stolen ones. Applying it is a deliberate trade-off the admin owns.'
+            )
+          }}
+        </p>
+        <p v-if="silenceConfirm" class="okf-headtest__teach-text okf-headtest__empty">
+          <code>{{ silenceConfirm.tag }}</code> —
+          {{ impactBadge(silenceConfirm.impacts, silenceConfirm.tag) }}
+        </p>
+      </DsDialog>
     </DsTabs>
 
     <!-- #2276 Req2: the embedded Lab guide (the RagasGuideDialog idiom —
@@ -2074,6 +2184,9 @@ export default {
       savedSuites: [],
       savedRagasSuites: [],
       deleteConfirm: null,
+      // #2337 WI-6: the pending dangerous-chip application — a silences>0
+      // chip holds here until the admin confirms (Cancel / Apply anyway)
+      silenceConfirm: null,
       // 1-8g: the click-test's full result (head verdict + corpus verdict +
       // reason + reference files + rerank-ranked chunks) — rendered as the
       // summary panel at the top of the Suites tab.
@@ -2613,6 +2726,16 @@ export default {
       const s = this.explanation && this.explanation.suggestion;
       return s && Array.isArray(s.tags) ? s.tags : [];
     },
+    /** #2337 WI-6: the measured recovers/silences map for the batch
+     * suggestions (absent on legacy advice — the chips render no badge). */
+    batchImpacts() {
+      return (this.batchAdvice && this.batchAdvice.impacts) || null;
+    },
+    /** #2337 WI-6: the measured map for the per-query explain's chips. */
+    suggestionImpacts() {
+      const s = this.explanation && this.explanation.suggestion;
+      return (s && s.impacts) || null;
+    },
     /** 1-8c: the consolidated forbidden tags the batch explain proposed. */
     batchTags() {
       return this.batchAdvice && Array.isArray(this.batchAdvice.suggested_tags) ? this.batchAdvice.suggested_tags : [];
@@ -2670,6 +2793,156 @@ export default {
       return this.batchAdvice && this.batchAdvice.failure_classification
         ? this.batchAdvice.failure_classification
         : null;
+    },
+    /** #2338 WI-7 — the six-class failure cards: one card per MEASURED
+     * class (count > 0), canonical order (the BE FAILURE_CLASSES order),
+     * ONE table per class (key, copy, evidence formatter together), and
+     * the interpolation through translate's NAMED params (the file's own
+     * idiom — null-safe, multi-token safe). The BE caps card rows at 5;
+     * class 5's action is the access pointer ONLY — no tag affordance is
+     * minted for it (the law the FE tests pin). */
+    failureClassCards() {
+      const fc = this.batchAdvice && this.batchAdvice.failure_classes;
+      if (!fc) return [];
+      const defs = [
+        {
+          key: 'rival_lexical_echo',
+          headline: this.translate(
+            'okf.testingLab.suites.classes.rivalLexicalEcho',
+            '{n} question(s) a neighbouring repository wins because its words look alike',
+            { n: fc.rival_lexical_echo.count }
+          ),
+          action: this.translate(
+            'okf.testingLab.suites.classes.rivalLexicalEchoAction',
+            'Teach the winning rival to step aside — add distinguishing tags to its forbidden list.'
+          ),
+          evidence: (r) => {
+            const parts = [];
+            if (r.winner_name) {
+              parts.push(
+                this.translate('okf.testingLab.suites.classes.evidenceStolen', 'won by {name}', { name: r.winner_name })
+              );
+            }
+            if (typeof r.margin === 'number') {
+              parts.push(this.translate('okf.testingLab.suites.classes.evidenceMargin', 'margin {m}', { m: r.margin }));
+            }
+            return parts.join(' · ');
+          }
+        },
+        {
+          key: 'out_of_family_advertising',
+          headline: this.translate(
+            'okf.testingLab.suites.classes.outOfFamilyAdvertising',
+            '{n} question(s) this repository claimed although they sit outside what it should answer',
+            { n: fc.out_of_family_advertising.count }
+          ),
+          action: this.translate(
+            'okf.testingLab.suites.classes.outOfFamilyAdvertisingAction',
+            'Remove or reword the over-broad tags that make this repository claim what it should not.'
+          ),
+          evidence: (r) =>
+            r.expected_repo
+              ? this.translate('okf.testingLab.suites.classes.evidenceBelongsTo', 'belongs to {repo}', {
+                  repo: r.expected_repo
+                })
+              : ''
+        },
+        {
+          key: 'victim_forbidden_self_sabotage',
+          headline: this.translate(
+            'okf.testingLab.suites.classes.victimForbiddenSelfSabotage',
+            '{n} of the repository’s own questions blocked by its own forbidden tags',
+            { n: fc.victim_forbidden_self_sabotage.count }
+          ),
+          action: this.translate(
+            'okf.testingLab.suites.classes.victimForbiddenSelfSabotageAction',
+            'Reword the colliding forbidden tag — the evidence above names it.'
+          ),
+          evidence: (r) => {
+            const parts = [];
+            if (r.tag_veto) {
+              parts.push(
+                this.translate('okf.testingLab.suites.classes.evidenceVeto', 'blocked by the tag "{tag}"', {
+                  tag: r.tag_veto
+                })
+              );
+            }
+            if (typeof r.forbidden_cosine === 'number') {
+              parts.push(
+                this.translate('okf.testingLab.suites.classes.evidenceCosine', 'tag closeness {c}', {
+                  c: r.forbidden_cosine
+                })
+              );
+            }
+            return parts.join(' · ');
+          }
+        },
+        {
+          key: 'aspirational_frontmatter',
+          headline: this.translate(
+            'okf.testingLab.suites.classes.aspirationalFrontmatter',
+            '{n} question(s) about a subject no repository in the evaluated scope covers',
+            { n: fc.aspirational_frontmatter.count }
+          ),
+          action: this.translate(
+            'okf.testingLab.suites.classes.aspirationalFrontmatterAction',
+            'Fix the declared topics or split the corpus — these questions moved to the suite’s boundary set.'
+          ),
+          evidence: (r) => (r && r.subject_class ? r.subject_class : '')
+        },
+        {
+          key: 'carrier_access_leak',
+          headline: this.translate(
+            'okf.testingLab.suites.classes.carrierAccessLeak',
+            '{n} question(s) answered although they belong outside the evaluated scope',
+            { n: fc.carrier_access_leak.count }
+          ),
+          action: this.translate(
+            'okf.testingLab.suites.classes.carrierAccessLeakAction',
+            'Fix access — grant or scope the evaluated set in the Access panel. No tag tuning applies here.'
+          ),
+          evidence: () =>
+            this.translate('okf.testingLab.suites.classes.evidenceOutOfScope', 'outside the evaluated scope')
+        },
+        {
+          key: 'margin_noise',
+          headline: this.translate(
+            'okf.testingLab.suites.classes.marginNoise',
+            '{n} question(s) lost by a hair — no systematic cause',
+            { n: fc.margin_noise.count }
+          ),
+          action: this.translate(
+            'okf.testingLab.suites.classes.marginNoiseAction',
+            'If these cluster around one subject, consider splitting the repository’s scope.'
+          ),
+          evidence: (r) => {
+            const parts = [];
+            if (typeof r.margin === 'number') {
+              parts.push(this.translate('okf.testingLab.suites.classes.evidenceMargin', 'margin {m}', { m: r.margin }));
+            }
+            if (typeof r.head_margin === 'number') {
+              parts.push(
+                this.translate('okf.testingLab.suites.classes.evidenceMargin', 'margin {m}', { m: r.head_margin })
+              );
+            }
+            return parts.join(' · ');
+          }
+        }
+      ];
+      return defs
+        .filter((d) => fc[d.key] && fc[d.key].count > 0)
+        .map((d) => ({
+          key: d.key,
+          headline: d.headline,
+          action: d.action,
+          evidence: (fc[d.key].rows || []).map((r) => ({ query: r.query, line: d.evidence(r) })),
+          histogramText:
+            fc[d.key].by_subject_class && typeof fc[d.key].by_subject_class === 'object'
+              ? Object.keys(fc[d.key].by_subject_class)
+                  .map((k) => k + ' × ' + fc[d.key].by_subject_class[k])
+                  .join(', ')
+              : ''
+        }));
     },
     /** #2303: the ranked steal-pair advisory — every pair names the rival,
      * the recoverable mass, its carrier state and (when minted) the
@@ -2800,6 +3073,18 @@ export default {
       const a = norm(snap);
       const b = norm(fm);
       return a.length !== b.length || a.some((x, i) => x !== b[i]);
+    },
+    /** #2173: the generation tally's shortfall — the suite record says
+     * requested vs kept; a silent shortfall overstated coverage (live
+     * 2026-11-25: 24 of 25, no signal). Null when satisfied or absent
+     * (legacy suites carry no tally). */
+    suiteShortfall() {
+      const g = this.suite && this.suite.payload && this.suite.payload.generation;
+      if (!g || !g.requested || !g.kept) return null;
+      const want = g.requested.positive || 0;
+      const got = g.kept.positive || 0;
+      if (!(want > 0) || got >= want) return null;
+      return { want, got, stalled: !!g.stalled };
     },
     /** 1-8d: the Revert panel's entries, display-capped at 10 (the server
      * already bounds its history at 10 — the slice is belt and braces). */
@@ -3251,10 +3536,24 @@ export default {
       console.debug('[okf-lab-timing]', { repo: this.repo && this.repo.repo_id, leg, ms, ...extra });
       return ms;
     },
-    /** 1-8c: add ONE suggested tag to the repo's forbidden tags (the
-     * shared two-write save), then offer the rebuild + re-run. */
-    async onTeachTag(tag) {
+    /** 1-8c: add ONE suggested tag to the repo's forbidden tags, then
+     * offer the rebuild + re-run. #2337 WI-6: the silences gate lives IN
+     * this write primitive, not in a click wrapper — "Add all" and every
+     * other caller route through the same fence, so the gate cannot be
+     * walked around one click away. A silenced chip opens the confirm;
+     * the confirm applies through the same primitives. */
+    async onTeachTag(tag, impacts) {
       if (!tag || this.isTaught(tag) || this.busy !== null) return;
+      if (this.chipSilenced(impacts, tag)) {
+        this.silenceConfirm = { tag, tags: [tag], impacts, pair: null };
+        return;
+      }
+      await this._writeSelfTags([tag], 'teach-tag');
+    },
+    /** The ONE self-frontmatter write primitive — the single chip and the
+     * bulk path land here (one error path, one ledger row shape). */
+    async _writeSelfTags(tags, rationale) {
+      if (!tags.length || this.busy !== null) return;
       this.busy = 'save-tag';
       this.error = '';
       const res = await timedDispatch(
@@ -3262,11 +3561,12 @@ export default {
         'okf/saveFrontmatter',
         {
           repoId: this.repo.repo_id,
-          shape: this.buildFrontmatterShape([tag]),
-          ledgerMeta: { rationale: 'teach-tag', run_key: this.ledgerRunKey() }
+          shape: this.buildFrontmatterShape(tags),
+          ledgerMeta: { rationale, run_key: this.ledgerRunKey() }
         },
-        'teach-tag-save',
-        this.legTiming
+        rationale + '-save',
+        this.legTiming,
+        tags.length > 1 ? { tags: tags.length } : undefined
       );
       if (res && res.ok) this.loadFrontmatterHistory(); // the ledger shows the row it just minted
       this.busy = null;
@@ -3275,41 +3575,33 @@ export default {
           (res && res.message) || this.translate('okf.testingLab.error.saveTag', 'Could not save the forbidden tag');
         return;
       }
-      if (!this.taughtTags.includes(tag)) this.taughtTags.push(tag);
+      for (const t of tags) if (!this.taughtTags.includes(t)) this.taughtTags.push(t);
       this.$emit('changed', { frontmatter: true });
     },
-    /** 1-8c: add every remaining batch tag in ONE save. */
+    /** 1-8c: add every remaining batch tag — split at the silences gate
+     * (#2337 WI-6): the safe subset bulk-writes now, the dangerous subset
+     * waits for its confirm (the same gate the single chips go through). */
     async onTeachAllTags() {
       const pending = this.batchTags.filter((t) => !this.isTaught(t));
       if (!pending.length || this.busy !== null) return;
-      this.busy = 'save-tag';
-      this.error = '';
-      const res = await timedDispatch(
-        this.$store,
-        'okf/saveFrontmatter',
-        {
-          repoId: this.repo.repo_id,
-          shape: this.buildFrontmatterShape(pending),
-          ledgerMeta: { rationale: 'teach-all', run_key: this.ledgerRunKey() }
-        },
-        'teach-all-save',
-        this.legTiming,
-        { tags: pending.length }
-      );
-      if (res && res.ok) this.loadFrontmatterHistory(); // the ledger shows the row it just minted
-      this.busy = null;
-      if (!res || !res.ok) {
-        this.error =
-          (res && res.message) || this.translate('okf.testingLab.error.saveTag', 'Could not save the forbidden tag');
+      const impacts = this.batchImpacts;
+      const safe = pending.filter((t) => !this.chipSilenced(impacts, t));
+      const dangerous = pending.filter((t) => this.chipSilenced(impacts, t));
+      if (safe.length) await this._writeSelfTags(safe, 'teach-all');
+      if (dangerous.length) this.silenceConfirm = { tag: dangerous[0], tags: dangerous, impacts, pair: null };
+    },
+    /** #2303: the rival chip's write entry — the silences gate lives here
+     * (the primitive the chips call), the same fence as the self side. */
+    async onTeachRivalTag(tag, pair) {
+      if (this.chipSilenced(pair && pair.impacts, tag)) {
+        this.silenceConfirm = { tag, tags: [tag], impacts: pair && pair.impacts, pair };
         return;
       }
-      for (const t of pending) if (!this.taughtTags.includes(t)) this.taughtTags.push(t);
-      this.$emit('changed', { frontmatter: true });
+      await this._writeRivalTag(tag, pair);
     },
-    /** #2303: ONE CLICK adds the rival-proposed tag to THAT rival's
-     * forbidden list — applyForbiddenToRepo builds the shape from the
-     * rival's own frontmatter, never from this repo's. */
-    async onTeachRivalTag(tag, pair) {
+    /** #2303: ONE rival write — applyForbiddenToRepo builds the shape from
+     * the rival's own frontmatter, never from this repo's. */
+    async _writeRivalTag(tag, pair) {
       if (!tag || !pair || !pair.by_repo || this.isRivalTaught(pair.by_repo, tag) || this.busy !== null) return;
       this.busy = 'advisor-apply';
       this.error = '';
@@ -3336,6 +3628,40 @@ export default {
     /** #2303: a rival chip counts as applied when clicked this session. */
     isRivalTaught(repoId, tag) {
       return this.taughtRivalTags.includes(repoId + ':' + tag);
+    },
+    /** #2337 WI-6: the chip's measured trade-off badge — only the sides
+     * that were actually MEASURED render (a missing side shows nothing). */
+    impactBadge(impacts, tag) {
+      const i = impacts && impacts[tag];
+      if (!i) return '';
+      const parts = [];
+      if (i.recovers !== undefined) {
+        parts.push(this.translate('okf.testingLab.suites.impactRecovers', 'recovers {n}', { n: i.recovers }));
+      }
+      if (i.silences !== undefined) {
+        parts.push(this.translate('okf.testingLab.suites.impactSilences', 'silences {m}', { m: i.silences }));
+      }
+      return parts.join(' · ');
+    },
+    /** #2337 WI-6: a chip that suppresses measured positives is DANGEROUS —
+     * it renders in the warning variant and must be confirmed. */
+    chipSilenced(impacts, tag) {
+      const i = impacts && impacts[tag];
+      return !!(i && i.silences > 0);
+    },
+    /** #2337 WI-6: the confirm dialog's action — Cancel (or close) drops
+     * the pending chip(s); Apply anyway performs the writes they carried,
+     * through the SAME write primitives the gated entry would have used. */
+    async onSilenceConfirm(action) {
+      const c = this.silenceConfirm;
+      this.silenceConfirm = null;
+      // the DsDialog contract emits the action KEY STRING ($emit('action', a.key))
+      if (!c || action !== 'confirm') return;
+      if (c.pair) {
+        for (const t of c.tags) await this._writeRivalTag(t, c.pair);
+      } else {
+        await this._writeSelfTags(c.tags, c.tags.length > 1 ? 'teach-all' : 'teach-tag');
+      }
     },
     /** 1-8d: the COMPREHENSIVE advisor — one call aggregates every query
      * class across the last N runs, simulates tag-set configurations
@@ -4719,6 +5045,14 @@ export default {
 .okf-headtest__add-chip {
   cursor: pointer;
 }
+/* #2337 WI-6 — the measured recovers/silences badge sits inside the tag,
+   visually secondary to the tag name itself */
+.okf-headtest__chip-impact {
+  margin-left: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0.85;
+}
 .okf-headtest__failing {
   margin: 0;
   padding-left: var(--space-md);
@@ -4730,6 +5064,43 @@ export default {
 .okf-headtest__failing li {
   display: flex;
   align-items: center;
+  gap: var(--space-xs);
+}
+/* #2338 WI-7 — the six-class failure cards: one quiet surface per
+   measured class; the evidence list inherits the failing-list rhythm. */
+.okf-headtest__classes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+.okf-headtest__class-card {
+  padding: var(--space-sm) var(--space-md);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+.okf-headtest__class-head {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+.okf-headtest__class-action {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.okf-headtest__class-histogram {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.okf-headtest__class-evidence {
+  margin: 0;
+  padding-left: var(--space-md);
+  font-size: var(--text-sm);
+  display: flex;
+  flex-direction: column;
   gap: var(--space-xs);
 }
 /* 1-8d: the guardrail's rejected proposals — muted, non-interactive

@@ -51,6 +51,29 @@ false`) so docker never silently creates a root-owned source.
 - **Rollout records have a canonical home (`docs/rollouts/`)** — one record per delivered stage of the agentic path, committed in the repository, carrying every rollback-accountability field: selected consumers and capabilities, artifact/configuration versions, activation and rollback procedures, in-flight treatment, rollback triggers with a NAMED responsible operator, and rehearsal evidence. The V08 rehearsal (routing rollback agentic↔legacy on a real deployment, including the BFF-upstream-timeout/agent-deadline pair validated from the deployed values) is documented as a re-runnable runbook (`docs/rollouts/v08-rehearsal-runbook.md`) re-executed per stage, and its first evidence record is `docs/rollouts/v08-rollout.md`. The stage-gate instrument (`docs/baselines/s3-exit-checklist.md`) now carries the FR-21 review check explicitly: no new OPEA coupling that makes the deferred OPEA exit harder, gate green over the named agent-path package scope on every stage gate.
 - **The chat query path has one activation flag for both request paths** (`AGENT_ENABLED` — Epic 1's existing knob). Both BFF request entries — streaming (`/api/queries/stream`) and non-streaming (`/api/queries`) — take their agentic-vs-legacy decision from the ONE shared routing module (the component's single `AGENT_ENABLED` read), so a deployment can never be half-agentic: the two entries cannot disagree about the flag. With the flag off (the default) every request is served exactly as before — the streaming entry's legacy chatqna relay and the non-streaming entry's chatqna call are untouched. With the flag on, BOTH entries serve the agentic branch: the streaming entry's SSE frames are projected from the agent-service seam by the BFF frame writer, and the non-streaming entry's JSON is served by the consumer that aggregates the same seam into the legacy `{queryId, response, metadata, responseTime}` result (translation, metadata and persistence behaving as before) — the agentic serving path exists on both entries, so the old no-JSON-path refusal and its `AGENTIC_PATH_NOT_SERVED` marker are gone (their premise is gone); and neither agentic branch ever resolves to the chatqna/OPEA URL (asserted behaviorally, since no grep can see the BFF call graph). The ansible deployment channel now carries the routing pair too (`AGENT_SERVICE_URL`/`agent_service_url`, default `http://agent-service:8010`, the compose service name + documented port — retargets the agentic branch on non-compose topologies).
 - **A Testing Lab suite can now be minted FOR a principal, and it can say whether that principal's scope held** (#2061). The Lab could already be *measured* against an Evaluation Context; what it could not do was *generate* for one — so the suite it scored was always minted against the whole deployment, and the numbers answered "does routing work here", never "does this group's scope hold". A suite may now name a context: the confusable rivals it cites are the **carrier's** repositories (the context's set, narrowed to the caller), the abstention probes are minted from the **excluded** set (what the caller may read but the context does not name), and every row carries `intended_carrier` — `in` when it was minted from the carrier's pool, `out` when it was minted from the excluded one. That stamp is PROVENANCE, not a subject label: one rule, no per-class table. Minting a suite for a repository the context does not name is REFUSED (`409 UNDER_TEST_OUT_OF_CARRIER`), synchronously, so the operator sees it now rather than in a failed poll — and the excluded set is EMPTY for a caller who may not read the excluded repositories, because a probe that leaks a repository the caller cannot see is worse than no probe. The RAGAS benchmark follows: its pool is the carrier's (the caller's list REPLACES it, never widens it) and every question carries the repository it was minted from, recovered from the chunk metadata — and in a context-bound suite a question whose ground truth cannot be tied to a repository in that context is NOT minted at all, because it could never be scored over the carrier: "not measured" is null and never a guess, and a question that was never measurable is never generated. A suite and a run are now **paired**: a bound suite may only be measured over the context it was minted for (a cross-context run is refused, and a superadmin may record a deliberate cross-context EXPERIMENT — audited, and rendered as NOT comparable), a pool that no longer holds SHRINKS the measurement rather than voiding it: the rows that depend on what left are SKIPPED WITH A REASON and counted in the coverage (never silently dropped — a suite that quietly loses its hardest negatives reports a better pass rate than it earned), the rest of the measurement stands, and the run is stamped NOT comparable with the share of the original corpus it covered. Only two things refuse a run outright: the repository UNDER TEST being absent (there is no measurement), and more than half the suite's pool being gone (past that line it is a different experiment, not the same one with holes — the refusal names the coverage it lost). A carrier that GREW is flagged the same way a shrunken one is: grow and shrink are the same failure of comparability, seen from opposite directions. The context's scope binds the GENERATION too, so an invalid suite is never minted in the first place: the competing repositories and the excluded repositories are closed sets in the prompt, a row citing anything outside them is discarded at mint time (the generation asks again for the shortfall), and a benchmark question whose ground truth is not in the evaluated corpus is never generated into a context-bound suite — it would have been judged as a failure that was an artefact of the corpus, not of the system. Comparability rests on TWO hashes, never the context version alone: the serving set's repo-set hash and the **head vectors'** hash — the serving set refreshes on the 30s TTL and a re-built head moves the measurement without moving the graph. The new **boundary verdict** is the evidence a scoped evaluation exists to produce: `held` when the repository under test did not claim a probe about an excluded repository, `breached` when it did — the group saw content it must not. Suites minted before contexts existed are labelled **diagnostic** (they run, they are not comparable), and a superadmin may bind one EXPLICITLY to the OPEN context — the honest binding for a suite minted against the whole deployment; it is never bound automatically. The Lab's chunk probe now also mirrors the retriever: when a head claims, the probe is SKIPPED and the claimed graphs ARE the selection (`ROUTE_HEADS_SUPERSEDE`), so the Lab stops measuring a leg production never runs — a fidelity gap that made every scoped run describe a system that does not exist.
+- **Added** the identity-join credential wiring to the Kubernetes surface (#2435): the
+  genieai-umbrella chart's retriever now carries OKF_IDENTITY_JOIN_URL / OKF_IDENTITY_CLIENT_ID /
+  OKF_KEYCLOAK_TOKEN_URL (values, unset by default) and OKF_IDENTITY_CLIENT_SECRET through the
+  optional `okf-identity-secret` Secret — the fail-soft opt-in compose had since !1314. A K8s
+  deployment without the values runs exactly as before (enrichment skipped, one warn). Overlays
+  that enable the enrichment set the three values and materialize the Secret as a SealedSecret.
+  Chart 0.2.191; every overlay's version label re-pointed to it (the old 0.2.205 labels named
+  versions that never existed on the chart's main — the label is informational for a
+  GitRepository source, the branch tip is what installs).
+
+- **Pseudonymous handles are screened for personal data** (#2253). The PII scanner gained an
+  `ONLINE_HANDLE` recognizer: `@name` mentions and the `user:` / `username:` / `login:` colon
+  forms are flagged as online identifiers — but only under identity context. A bare @mention in
+  prose (credits, citations) deliberately stays silent: flagging every mention was the
+  false-positive flood that teaches a reviewer to stop reading findings. The residual — a handle
+  with no identity context around it — stays a documented steward-review duty.
+- **Jurisdiction PII recognizers can be activated by name** (#2252). A new
+  `OKF_PII_EXTRA_ENTITIES` setting turns on presidio's built-in jurisdiction recognizers
+  (`US_SSN`, `ES_NIF`, ...) for a deployment, without a code change. Malformed names are dropped
+  loudly; a well-formed name presidio does not know alarms at model load — a silently ignored
+  entity would be a coverage hole. The per-deployment activation procedure (confirm the official
+  ID format, validate against the corpus harness, override, verify live) now has a page:
+  `site/content/en/docs/knowledge-base/pii-national-id-activation.md`.
 - **The Testing Lab finds the thieves: a carrier-wide Steal Matrix** (#2332).
   Explain Failures is per-repository; with dozens of siblings nobody finds which rival won
   the stolen positives. One endpoint — `GET /okf/repos/:id/routing-steal-matrix?run_key=`
@@ -109,6 +132,59 @@ false`) so docker never silently creates a root-owned source.
 ### Changed
 - **Agent answers say when they carry no evidence-based content (#2363).** A dedicated caption — "No evidence-based answer was drafted — verification not applicable." — replaces the generic "verification could not be completed" note on every agent answer that carries no served evidence (the mechanical insufficiency, and the no-evidence turns above), in all 14 locales on web and mobile.
 - **"Related sources" on agent answers now lists the answer's basis, not everything the searches happened to serve (#2366).** The panel reads as "what this answer rests on": an insufficiency answer (which cites nothing) carries an EMPTY sources list even when the run's diagnostics hold served passages (those stay on the verdict's `citations` diagnostic field), and an ungrounded answer keeps its rows collapsed by default behind the "AI-generated" warning — the rows stay one click away as diagnostics (web; the mobile bar already collapsed by default). The client metadata contract documents the verdict fields additively: `grounding_status`, `insufficient_evidence`, the agentic `confidence_score: null` and the `source_documents` basis semantics (`site/content/en/docs/reference/api-contracts.md`).
+- **The CAP-1 identity join reads through okf-server** (#2412, ADR-017 D12). The
+  retriever's raw `okf_concepts_meta` AQL join — which ran on the database ROOT
+  credential by default — is replaced by the new batched cross-repo identity
+  endpoint (`POST /api/okf/concepts/resolve-repos`): 1..500 (graph_name,
+  concept_id) pairs in, order-aligned identity rows out, every row through the
+  same per-row gate stack the concept-card path runs (read authz, the 6-1c
+  restricted fence, the publication gate). A pair the caller cannot read
+  contributes no row and no distinguishable signal. The retriever lane
+  authenticates with a dedicated Keycloak service client (`OKF_IDENTITY_JOIN_URL`
+  + `OKF_IDENTITY_CLIENT_ID`/`OKF_IDENTITY_CLIENT_SECRET`/`OKF_KEYCLOAK_TOKEN_URL`;
+  all four unset = the enrichment skips with one warn, retrieval itself
+  unaffected) whose service account carries the okf read scope — never issuable
+  to a user. okf-server is now the only reader of its control plane in the
+  system; the unitary #1817 resolver and the batch endpoint share one
+  candidate-loop implementation. Chunk-citation behavior is unchanged once the
+  credential is wired. Kubernetes chart wiring follows in a separate change;
+  compose and ansible ship the knobs.
+- **The PII concept rescan refuses a pathological tally instead of attesting compliance** (#2430): a completed repo-wide rescan that flags more than half the scanned concepts (`PII_SCAN_HIT_RATIO_CLAMP`, default 0.5, applied past a 20-concept floor `PII_SCAN_CLAMP_MIN_SCANNED` — wired into compose, the env template and the Ansible env template, both unset = the code defaults) fails the pass with `PII_SCAN_FAILED` — the run doc lands `failed` carrying the tally (the poll surface shows the code and counts), the repository is NOT stamped `pii_scan_status: complete`, and the publish gate stays on its prior marker. The per-concept verdicts stay on the rows; the guard questions the pass, not the scanner. A normal mixed-verdict pass and a small repository (below the floor) are never refused.
+- **The OKF fan-out carrier is hardened at three layers** (#2081). The sticky
+  conversation-continuity set is scoped to the session AND the user (a session id is
+  client-supplied; a set persisted by another user can no longer route this caller's
+  query). The carrier handed to chatqna is capped at `OKF_CARRIER_MAX_GRAPHS` graphs —
+  default 4096, env-tunable, one structured warning per query when the cap bites —
+  enforced at the BFF, chatqna and the retriever (the retriever bounds its sticky span
+  echo to a count + head and names the COUNT of server-side graphs on a missing-graph
+  error instead of the full inventory). And in `okf_only` mode the legacy
+  graph can no longer ride the sticky set: the retriever searches sticky graphs
+  unconditionally, so a sticky legacy name would defeat the mode's own
+  `exclude_legacy` signal.
+- **okf-server's OpenTelemetry stack is aligned with its siblings** (#2082):
+  `sdk-node` ^0.222.0, `auto-instrumentations-node` ^0.80.0,
+  `exporter-trace-otlp-http` ^0.222.0, `propagator-jaeger` 2.11.0 (pinned exactly —
+  the nested 2.7.1 copy is gone), core/sdk-metrics/resources ^2.11.0,
+  semantic-conventions ^1.43.0. Dependency-only: no source change; the nested
+  `sdk-node` copy no longer survives dedupe.
+- **A read-level wildcard scope no longer confers privilege** (#2124). `okf:*:*:read` still grants
+  unrestricted reading of every unrestricted repository, but it no longer behaves as the admin
+  wildcard: restricted repositories refuse it, draft repositories' content is not served to it, the
+  management surface lists nothing for it, and it is not a steward. The admin wildcard
+  (`okf:*:*:admin`) is unchanged, and exact per-repository grants are unchanged. Nothing shipped
+  mints read-level wildcards (the Access panel grants per repository; the realm provisions only
+  `okf:*:*:admin`), so a deployment that never hand-set an `okf_scopes` attribute sees no
+  difference; a deployment that DID hand-set one must move those users to per-repo grants or the
+  admin wildcard.
+- **The shipped national-ID PII placeholders fire only under identity context** (#2252). The
+  Lesotho/Bangladesh/Gambia placeholder patterns were bare digit-count regexes that flagged every
+  8/9/10/13/17-digit number — crawl job ids, survey references, statistics — which is precisely the
+  false-positive noise that desensitises reviewers. They now require identity context words nearby
+  ("identity", "passport", "national", "nid", "voter"): a bare number is no longer flagged, a
+  number under identity context still is. **Activating a jurisdiction is unchanged and now the
+  supported path**: an `OKF_PII_NATIONAL_ID_PATTERNS` override at score >= 0.35 needs no context
+  and fires bare. A pattern that cannot reach the scan threshold (with or without its context
+  bonus) raises a CRITICAL alarm at sidecar startup instead of failing silently.
 - **Redis is pinned to `redis:7.2-alpine`** (was the floating `redis:7-alpine`) in the compose file, the chart's template default and the chart values. The floating tag now resolves to 7.4.x, whose licence changed to RSALv2/SSPLv1 (source-available, not OSI-approved) — the pin restores the BSD-3-Clause line (7.2.17) the deployment always assumed. No data migration: same server, older line.
 - **ArangoDB runs the maintained Docker Official Image `library/arangodb:3.12.14`** (was `arangodb/arangodb:3.12.4`, unpatched since April 2025). Deployers must also know: ArangoDB 3.12+ ships under **BSL 1.1 + the ArangoDB Community License** — a **< 100 GB aggregated dataset** cap in production, internal-business-purposes-only use, and no redistribution or embedding of the image (the terms are now documented in THIRD_PARTY.md). A deployment that may exceed the 100 GB cap needs the ArangoDB Enterprise edition — evaluate before scaling, not after.
 - **PyMuPDF (AGPL-3.0) no longer ships in the dataprep or retriever images** — the PDF extraction path runs on pypdf (BSD-3-Clause). Ingestion behaviour is preserved; a scanned PDF whose embedded images cannot be decoded (CCITT/JBIG2 raw streams, which PyMuPDF used to re-encode transparently) now skips that image's OCR with a warning instead of failing the whole document.
@@ -151,6 +227,26 @@ false`) so docker never silently creates a root-owned source.
 - **RAGAS generation orphaned from the UI on refresh (8-6):** an in-flight suite generation has no document in the database until it completes, so after a page refresh the suite list could not contain it — the panel reloaded the previous suite, showed no progress, and a second Generate attempt dead-ended on "a benchmark-suite generation is already running" while the first generation kept executing server-side. The suite listing now surfaces the live generation as a synthetic newest row carrying its live phase and counts, the panel re-attaches on refresh/reopen, and a Generate attempt that lands on the in-flight rejection attaches to the running generation (progress bar + Cancel) instead of erroring.
 - **RAGAS Benchmarks progress UI (8-6):** the suite-generation progress bar sat dead at zero during count-less phases — the knowledge-graph rebuild, ~10–15 min on a fresh judge cache — instead of animating as work-in-progress, and generation phases showed raw machine keys (`building-knowledge-graph`) instead of translated labels. The benchmark/generation tracking loops also abandoned the UI's connection to a job on a **single transient gateway failure**: one 502 from a proxy restart mid-poll made the panel report an error while the generation or run kept executing server-side. The four poll loops (generate, run, and both refresh-adoption paths) now ride out transient failures and give up only after ~2 minutes of consecutive misses, with per-phase progress bars showing counts where the engine reports them and an indeterminate working bar where it cannot.
 
+- **Fixed** the sticky graph lookup full-scanning the `queries` collection on every engaged chat
+  query (#2434, found by the !1313 efficiency review). The lookup had no supporting index and
+  nothing prunes `queries`, so the scan grew with the collection forever. A compound persistent
+  index on `(sessionId, userId, timestamp)` now ships on three surfaces — ensured at boot by the
+  QueryService (existing deployments pick it up with no ops step; a failed ensure warns and
+  degrades, never crashes the boot), in the `002-create-indexes` migration, and in the schema
+  snapshot for fresh databases; all three carry the identical definition (ensureIndex-by-name
+  silently keeps a mismatch otherwise). EXPLAIN on a 412-row collection: estimated cost 4097
+  unindexed vs 14 indexed, with no SortNode on the indexed plan — the index serves the equality
+  filter AND the timestamp sort. Deliberately NOT sparse: the lookup binds `userId || null`, and
+  a sparse index can be skipped where the optimizer cannot prove the bound non-null. The
+  collection-growth half (nothing prunes `queries`) is a separate retention decision, filed as
+  its own issue.
+- **Fixed** the OKF publish banner reading a RUNNING repo-wide PII rescan as its opposite (#2432).
+  While a concept scan is in flight the banner now renders **Checking…**: the scan's mid-flight rows
+  were being read as a verdict — 'Not scanned' on a first scan, and on a rescan of a
+  previously-clean repository a false 'scanned — nothing found'. The store arms an in-flight flag
+  where every scan starter passes through, settles it when the run reaches a terminal state (or the
+  row's completion lands) and expires it at the same 15-minute horizon the pollers use, so a wedged
+  run cannot hold the banner at Checking… forever.
 - **Fixed** the OKF Studio frontmatter tags vanishing between surfaces (#2240).
 - **Fixed** a whole-concept "Accept all" permanently suppressing personal data ADDED AFTER the acceptance
   (#2245). The blanket acceptance is now **content-pinned**: it suppresses every finding of the content
@@ -225,6 +321,19 @@ false`) so docker never silently creates a root-owned source.
 
 ### Security
 - **Two query-read routes no longer hand other users' questions, answers and signed pause continuations to any signed-in caller** (#2401). `GET /api/queries/:queryId` and `GET /api/chat/messages/:messageId/query` returned the stored query document with no ownership check and no strip: any authenticated caller who knew (or guessed) an id read another user's question and answer, and on a paused agentic turn the signed pause continuation with its raw pending tool arguments — a live credential that resumes the approved tool call outside the single-use gate. Both routes now refuse a foreign document with the same 404 a missing one answers (existence is never revealed), and the owner's own response carries the pause block's display-safe fields only — the signed continuation and the single-use fact never leave the server. No client in the repository (web or mobile) calls these two routes today.
+### Security
+
+- **The per-repository restriction fence can no longer be crossed by a read-level wildcard through
+  the hand-set path** (#2124). The fence's `required_scopes` satisfaction checked a wildcard holder
+  only against the REQUIRED scope's level, so a read wildcard satisfied a read-level required entry
+  and traversed a RESTRICTED repository — re-opening the fence the direct wildcard bypass gate had
+  closed, reachable by a steward PATCHing a read-level (or `*`) entry onto a restricted repo's
+  `acl.required_scopes`. Wildcard holders now cross that path at admin level only; exact-repo
+  grants keep their documented level-blind reading. The document-repository
+  fence copy carries the same gate, and the access-panel reads (a restricted
+  repository's posture and holder lists) go through the same
+  `callerMayTraverseRepo` verdict as the serving reads, so every fence
+  answers identically.
 
 ## [3.1.2] - 2026-11-26
 

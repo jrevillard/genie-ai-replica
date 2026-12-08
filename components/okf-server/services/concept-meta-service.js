@@ -55,6 +55,26 @@ const DRAIN_CLAIM_RESET = {
   last_error: null
 };
 
+// The conformance-relevant frontmatter slice (title/type): a change here
+// counts as a content change (it feeds the embedding context AND the
+// conformance gate reads it — see applyUpdate's amendment history).
+function conformanceFm(fm) {
+  return JSON.stringify(fm ? { title: fm.title, type: fm.type } : null);
+}
+
+// #1859 — the ONE content-changed predicate: body-hash OR conformance-
+// frontmatter change. BOTH update paths (applyUpdate for the upsert family,
+// patchConceptMeta for the editor) drive DRAIN_CLAIM_RESET from THIS
+// predicate — a title-only editor patch of a parked/dead-lettered concept
+// resets the claim exactly like a re-import (the dead-letter-never-tried
+// hazard closes on both paths, not one).
+function contentChangedSince(existing, newer) {
+  const hashChanged =
+    newer.content_hash != null && existing.content_hash != null && newer.content_hash !== existing.content_hash;
+  const fmChanged = conformanceFm(existing.frontmatter) !== conformanceFm(newer.frontmatter);
+  return hashChanged || fmChanged;
+}
+
 const meter = getMeter();
 const opsCounter = meter.createCounter('okf_concepts_meta_operations_total', {
   description: 'OKF concepts-meta UPSERT operations (create/update)'
@@ -229,10 +249,10 @@ async function applyUpdate(col, existing, repo_id, conceptId, parsed, opts, mini
     // A conformance-relevant frontmatter change (title/type) therefore counts
     // as a content change too (it also feeds the embedding context, so
     // re-indexing is correct, not wasteful).
-    const conformanceFm = (fm) => JSON.stringify(fm ? { title: fm.title, type: fm.type } : null);
-    const contentChanged =
-      (patch.content_hash != null && existing.content_hash != null && patch.content_hash !== existing.content_hash) ||
-      conformanceFm(existing.frontmatter) !== conformanceFm(parsed.frontmatter);
+    const contentChanged = contentChangedSince(existing, {
+      content_hash: patch.content_hash,
+      frontmatter: parsed.frontmatter
+    });
     if (existing.pii_state && existing.pii_state !== 'unknown' && patch.pii_state === 'unknown') {
       delete patch.pii_state;
     }
@@ -301,6 +321,19 @@ async function upsertConceptMeta(repo_id, parsed, opts = {}) {
 
     const existing = await findConceptDoc(col, repo_id, p.concept_id);
     if (existing) {
+      // #1857 — createOnly (the split's parts 2..N): the row exists, so this
+      // call REFUSES instead of taking the update path. A concurrent import
+      // or editor create that landed between the split's pre-check and this
+      // write fails LOUDLY (409 PART_ID_CONFLICT) — the unrelated row is
+      // never silently overwritten by the upsert's update-on-match.
+      if (opts.createOnly) {
+        const err = new Error(
+          `createOnly: concept ${p.concept_id} already exists in repo ${repo_id} — the create-only write refuses`
+        );
+        err.code = 'PART_ID_CONFLICT';
+        err.status = 409;
+        throw err;
+      }
       try {
         return await applyUpdate(col, existing, repo_id, p.concept_id, p, opts, minimal, span);
       } catch (err) {
@@ -327,10 +360,20 @@ async function upsertConceptMeta(repo_id, parsed, opts = {}) {
       return { action: 'created', doc: { ...merged, ...(saved || {}) } }; // keep save's _key/_id/_rev
     } catch (err) {
       if (isArangoUniqueViolation(err)) {
-        // Concurrent create lost the race → retry as update (unique index guard).
+        // Concurrent create lost the race → retry as update (unique index
+        // guard). #1857: under createOnly the race is a REFUSAL, not an
+        // update — the row that won the race must not be overwritten.
         const again = await findConceptDoc(col, repo_id, p.concept_id);
-        if (again) {
+        if (again && !opts.createOnly) {
           return applyUpdate(col, again, repo_id, p.concept_id, p, opts, minimal, span);
+        }
+        if (again && opts.createOnly) {
+          const cerr = new Error(
+            `createOnly: concept ${p.concept_id} already exists in repo ${repo_id} — the create-only write refuses`
+          );
+          cerr.code = 'PART_ID_CONFLICT';
+          cerr.status = 409;
+          throw cerr;
         }
       }
       recordOp('create', 'error');
@@ -1233,7 +1276,13 @@ async function patchConceptMeta(repo_id, concept_id, parsed) {
     // the OLD drain cycle — the reaper keys on ingest_attempts >= 8, so a
     // hash-changing edit that left the budget spent would dead-letter content
     // that was never tried in its new form. See DRAIN_CLAIM_RESET.
-    ...(hashChanged ? DRAIN_CLAIM_RESET : {}),
+    // #1859: keyed on the ONE shared predicate — a conformance-frontmatter
+    // (title/type) change counts too, matching applyUpdate. index_status
+    // above stays keyed on hashChanged alone: a title-only patch must not
+    // force a re-embed.
+    ...(contentChangedSince(existing, { content_hash: newHash, frontmatter: parsed.frontmatter || {} })
+      ? DRAIN_CLAIM_RESET
+      : {}),
     updated_at: nowIso()
   };
 

@@ -1220,6 +1220,21 @@ KC_OKF_SERVER_CLIENT_SECRET=
 # OKF_INGEST_WORKER_REAP_GRACE_MS=3600000
 # OKF_INGEST_WORKER_MAX_CLAIMS=8
 
+# --- OKF identity-join service credential (ADR-017 D12; retriever lane) ---
+# The CAP-1 identity join the retriever runs per chunk batch resolves through
+# the okf-server batch endpoint (POST /api/okf/concepts/resolve-repos) with a
+# DEDICATED Keycloak service client (client-credentials grant). All four unset
+# (shipped default) = chunk citations carry no repo_id/bundle_version (one
+# warn; retrieval itself unaffected). Provision: realm client
+# okf-identity-join (or your own name) with service-account okf scopes
+# (okf:*:*:read, or an explicit repo list); the endpoint's per-row gate stack
+# is the real fence — the credential never widens the row set, and it must
+# never be issued to a user.
+# OKF_IDENTITY_JOIN_URL=http://okf-server:3002/api/okf/concepts/resolve-repos
+# OKF_IDENTITY_CLIENT_ID=okf-identity-join
+# OKF_IDENTITY_CLIENT_SECRET=
+# OKF_KEYCLOAK_TOKEN_URL=http://keycloak:8080/realms/genie/protocol/openid-connect/token
+
 # --- OKF retrieval mode governance (Story 1.7; ADR-okf-039 D3) ---
 # BOOT DEFAULTS only — the governed row in okf_system_config (_key='retrieval')
 # overrides field-by-field once a steward PUTs /api/okf/retrieval-config
@@ -2224,6 +2239,15 @@ GENIE_AI_TEMPO_PROXY_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-late
 # PII_RETRIES=2
 #   Default: 2. Used by: okf-server. Compose: no.
 # PII_CONCEPT_RETRY_PAUSE_MS=8000
+# PII_SCAN_HIT_RATIO_CLAMP — the tally guard (#2430): a repo-wide PII concept
+# rescan pass that flags MORE than this share of the scanned concepts fails
+# PII_SCAN_FAILED instead of stamping the repo scanned. Default 0.5; unset in
+# a deployment = the code default. Set >1 to effectively disable the guard.
+# PII_SCAN_HIT_RATIO_CLAMP=0.5
+# PII_SCAN_CLAMP_MIN_SCANNED — the guard's small-repository floor: below this
+# many scanned concepts the clamp stays silent (a 10-concept repo with 8
+# genuine hits is a verdict, not a pathology). Default 20.
+# PII_SCAN_CLAMP_MIN_SCANNED=20
 #   Default: 8000. Pause between retries when a concept's PII scan comes back
 #   'error' during a bulk repo rescan (retries at 8s/16s/24s). Must outlast a
 #   sidecar worker respawn — one was observed taking ~10-20s, and recording a

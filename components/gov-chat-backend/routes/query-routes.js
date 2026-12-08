@@ -22,7 +22,7 @@ const {
 } = require('../services/translation/language-request');
 const { writeSSEFrame } = require('../services/sse-frame');
 const { parsePositiveInt } = require('../shared-lib');
-const { AppError, NotFoundError, isClientError } = require('../middleware/errors');
+const { NotFoundError, isClientError } = require('../middleware/errors');
 
 /**
  * @description The language the caller asked for, normalized.
@@ -1402,13 +1402,11 @@ module.exports = (queryService) => {
       const query = await ownedQueryOr404(req.params.queryId, userId);
       res.json(clientFacingQuery(query));
     } catch (error) {
-      // A typed error (the service's own NotFoundError for a genuine
-      // miss) renders its own statusCode and message — the same mapping
-      // the POST route applies; anything else stays the 500
-      // unexpected-fault class.
-      if (error instanceof AppError) {
-        logger.warn(`QueryService.query_get_typed_error ${error.statusCode}`, { queryId: req.params.queryId });
-        return res.status(error.statusCode).json({ message: error.message });
+      // A typed client outcome (the service's own NotFoundError for a
+      // genuine miss) renders its own statusCode and message; anything
+      // else stays the 500 unexpected-fault class.
+      if (respondTypedError(res, error, 'QueryService.query_get_typed_error', req.params.queryId)) {
+        return;
       }
       logger.error(`Error getting query ${req.params.queryId}: ${error.message}`, { stack: error.stack });
       res.status(500).json({ message: error.message });

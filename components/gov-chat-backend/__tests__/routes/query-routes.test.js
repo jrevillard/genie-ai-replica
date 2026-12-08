@@ -159,9 +159,9 @@ beforeAll(() => {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  // clearAllMocks keeps implementations; the ownership gate's read resets so
+  // clearAllMocks keeps implementations; every queryService mock resets so
   // no test inherits a previous stub.
-  queryService.getQuery.mockReset();
+  Object.values(queryService).forEach((fn) => fn.mockReset());
   keycloakAuthMiddleware.authenticate.mockImplementation((req, res, next) => {
     req.user = { iss_sub: CALLER_ID, _key: 'user-123' };
     next();
@@ -296,6 +296,25 @@ describe('PATCH /:queryId/responsetime', () => {
     expect(response.status).toBe(200);
     expect(response.body).toEqual(updated);
     expect(queryService.updateQueryResponseTime).toHaveBeenCalledWith('q1', 250);
+  });
+
+  it('should strip the pause block from the returned document', async () => {
+    queryService.getQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
+    queryService.updateQueryResponseTime.mockResolvedValue({
+      _key: 'q1',
+      metadata: { agent_run: { pause: STORED_PAUSE } }
+    });
+
+    const response = await authPatch('/api/queries/q1/responsetime', { responseTime: 250 });
+
+    expect(response.status).toBe(200);
+    // toEqual treats an undefined-valued key as absent: the strip removed
+    // exactly the server-side pair.
+    expect(response.body.metadata.agent_run.pause).toEqual({
+      ...STORED_PAUSE,
+      continuation: undefined,
+      decided: undefined
+    });
   });
 
   it('should answer a foreign query exactly as a missing one (404) and never write either', async () => {

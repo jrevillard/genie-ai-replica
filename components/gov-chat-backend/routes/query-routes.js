@@ -1857,7 +1857,7 @@ module.exports = (queryService) => {
         throw new NotFoundError('Query not found');
       }
 
-      const result = await queryService.linkQueryToMessage(queryId, messageId, options, userId);
+      const result = await queryService.linkQueryToMessage(queryId, messageId, options, req.user._key);
       res.json(result);
     } catch (error) {
       if (error instanceof AppError) {

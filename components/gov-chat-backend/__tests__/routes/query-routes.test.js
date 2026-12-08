@@ -2396,12 +2396,7 @@ describe('POST /:queryId/link/:messageId', () => {
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual(result);
-    expect(queryService.linkQueryToMessage).toHaveBeenCalledWith(
-      'q1',
-      'm1',
-      { responseType: 'primary' },
-      'http://localhost:8080/realms/genie#user-123'
-    );
+    expect(queryService.linkQueryToMessage).toHaveBeenCalledWith('q1', 'm1', { responseType: 'primary' }, 'user-123');
   });
 
   it('should refuse a foreign query with the shared 404 and never link', async () => {

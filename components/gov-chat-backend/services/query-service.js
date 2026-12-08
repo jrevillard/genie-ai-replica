@@ -2736,10 +2736,10 @@ class QueryService {
    * @param {String} queryId - Query ID
    * @param {String} messageId - Message ID
    * @param {Object} options - Additional options
-   * @param {String} userId - Caller identity (`req.user.iss_sub`): the message's conversation must be the caller's own
+   * @param {String} userKey - Caller's ArangoDB user key (`req.user._key`): the message's conversation must be the caller's own
    * @returns {Promise<Object>} Link details
    */
-  async linkQueryToMessage(queryId, messageId, options = {}, userId) {
+  async linkQueryToMessage(queryId, messageId, options = {}, userKey) {
     const startTime = Date.now();
     try {
       logger.info('QueryService.link_query_to_message_start', { queryId, messageId });
@@ -2750,22 +2750,26 @@ class QueryService {
       }
 
       // The message half of the ownership gate: the addressed message is
-      // reachable only through a conversation the caller owns. A foreign
-      // message shares the missing one's 404 (existence never revealed) —
-      // without it, linking would surface the victim's message through
-      // findMessagesForQuery and let the link write into their conversation.
+      // reachable only through a conversation the caller owns. Ownership of
+      // a conversation is the userConversations edge (the conversation
+      // document carries no userId) — the same record getConversationOwnerId
+      // and deleteConversation read. A foreign message shares the missing
+      // one's 404 (existence never revealed) — without it, linking would
+      // surface the victim's message through findMessagesForQuery and let
+      // the link write into their conversation.
       const messageCursor = await this.db.query(
         `
       FOR msg IN messages
         FILTER msg._key == @messageId
-        LET conv = DOCUMENT(conversations, msg.conversationId)
-        FILTER conv != null AND conv.userId == @userId
-        RETURN {
-          _key: msg._key,
-          conversationId: msg.conversationId
-        }
+        FOR edge IN userConversations
+          FILTER edge._to == CONCAT('conversations/', msg.conversationId)
+          FILTER edge._from == CONCAT('users/', @userKey) AND edge.role == 'owner'
+          RETURN {
+            _key: msg._key,
+            conversationId: msg.conversationId
+          }
     `,
-        { messageId, userId }
+        { messageId, userKey }
       );
 
       const message = await messageCursor.next();

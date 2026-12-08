@@ -1753,11 +1753,15 @@ describe('QueryService', () => {
     });
 
     it('should scope the message lookup to the caller-owned conversation', async () => {
+      // Ownership of a conversation is the userConversations edge, not a
+      // userId field on the conversation document (which createConversation
+      // never writes) — the gate must read the edge.
       mockDb.query.mockResolvedValueOnce(createMockCursor([{ _key: 'msg-1', conversationId: 'conv-1' }]));
-      await queryService.linkQueryToMessage('query-1', 'msg-1', {}, 'owner-1');
+      await queryService.linkQueryToMessage('query-1', 'msg-1', {}, 'owner-key');
       const [aqlQuery, bindVars] = mockDb.query.mock.calls[0];
-      expect(String(aqlQuery)).toContain('conv.userId == @userId');
-      expect(bindVars).toEqual({ messageId: 'msg-1', userId: 'owner-1' });
+      expect(String(aqlQuery)).toContain('FOR edge IN userConversations');
+      expect(String(aqlQuery)).toContain("edge.role == 'owner'");
+      expect(bindVars).toEqual({ messageId: 'msg-1', userKey: 'owner-key' });
     });
   });
 

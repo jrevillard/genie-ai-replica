@@ -1244,7 +1244,7 @@ def _language_display(raw_language) -> str:
     embedded newline. The value is trimmed before it is cut, so a language
     the caller padded with spaces still names itself in the log. The backend
     applies the same rule to the value it logs
-    (services/translation/language-log.js) — including the sentinel it uses
+    (src/domain/translation/language-log.js) — including the sentinel it uses
     for a value that is not a string at all, so a log query written against
     one service finds the lines of the other.
     """

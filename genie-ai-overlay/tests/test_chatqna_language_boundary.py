@@ -572,7 +572,7 @@ class TestLanguageDisplay:
 
     def test_the_sentinel_matches_the_backend(self):
         """The backend writes the same sentinel
-        (components/gov-chat-backend/services/translation/language-log.js):
+        (components/gov-chat-backend/src/domain/translation/language-log.js):
         the two must not drift apart, or a query over one service misses the
         lines of the other.
 
@@ -585,7 +585,8 @@ class TestLanguageDisplay:
             "..",
             "components",
             "gov-chat-backend",
-            "services",
+            "src",
+            "domain",
             "translation",
             "language-log.js",
         )

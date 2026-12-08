@@ -62,9 +62,10 @@ only the ports. The code that DECIDES never imports the code that REACHES
 - **Module docstring states the layer role** first: "Host infrastructure:
   …", "Driven ports of the hexagonal design: …", "The … capability". This
   is how a reader knows which layer they are in without reading imports.
-- **ADR references in docstrings** name the decision that shaped the module
-  (`ADR agentic-009`, `ADR agentic-006`, `ADR agentic-012`) instead of
-  re-explaining it.
+- **ADR references in docstrings** only when the WHY is not derivable from
+  the code (`ADR agentic-009, F2` on an injection rule, `ADR agentic-006` on
+  the pipeline/runtime direction) — never as decoration. The ref names the
+  decision; the docstring still states the invariant in its own words.
 - **Ports** are named by the datum they expose: `retrieval.py`, `model.py`,
   `memory.py`, `sources.py`, `contract.py`, `identifiers.py`,
   `citations.py`, `executor.py`.

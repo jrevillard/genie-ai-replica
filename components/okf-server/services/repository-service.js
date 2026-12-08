@@ -189,6 +189,15 @@ const SUMMARY_FIELDS = [
   'conversion',
   'rag_ingestion',
   'rag_drain_active',
+  // #2438: the publish banner's repository inputs. PiiReviewSummary reads
+  // them off the STORE row (#2227 prefers the store row over the prop) and
+  // the #2227 scanKey watcher keys on pii_scan_status/pii_scanned_at — a
+  // list row without them computed !scanned from undefined and rendered
+  // 'Not scanned' over a clean scan. The ack is small ({by, at,
+  // flagged_concepts}); project it whole.
+  'pii_scan_status',
+  'pii_scanned_at',
+  'pii_ack',
   'source_document',
   'source_documents',
   'metrics',

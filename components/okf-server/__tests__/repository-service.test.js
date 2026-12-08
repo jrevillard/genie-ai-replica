@@ -1124,6 +1124,11 @@ describe('list summary projection (#2191 — 5.2 MB → KB)', () => {
     cloned_from: null,
     frontmatter: { tags: ['x'] },
     head: { version: 'v3', computed_at: 't' },
+    // #2438: the store doc carries the PII markers live — they survived
+    // only behind GET /:id before the fix.
+    pii_scan_status: 'clean',
+    pii_scanned_at: '2026-11-04T00:00:00Z',
+    pii_ack: { by: 'steward@itu', at: '2026-11-04T01:00:00Z', flagged_concepts: 1 },
     ...HEAVY,
     _key: id
   });
@@ -1164,6 +1169,9 @@ describe('list summary projection (#2191 — 5.2 MB → KB)', () => {
       'conversion',
       'rag_ingestion',
       'rag_drain_active',
+      'pii_scan_status',
+      'pii_scanned_at',
+      'pii_ack',
       'source_document',
       'source_documents',
       'metrics',
@@ -1659,5 +1667,56 @@ describe('head-tuning ledger (#2335 review round — the regressions)', () => {
     );
     expect(out.frontmatter.topic).toEqual(['a']); // the doc untouched
     expect(Object.values(db._stores.okf_head_tuning_ledger || {})).toHaveLength(before); // no rows minted
+  });
+});
+
+describe('summary projection carries the PII banner inputs (#2438 — every scanned repo showed Not scanned)', () => {
+  beforeEach(() => db._reset());
+
+  // PiiReviewSummary.liveRepo reads the repository PII markers off the
+  // STORE row (#2227 prefers the store row over the prop), and the #2227
+  // scanKey watcher keys on pii_scan_status/pii_scanned_at. The #2191
+  // allowlist omitted all three: the store row said clean while the
+  // banner computed !scanned from undefined and claimed every page
+  // "never scanned". These are GATE INPUTS — pinned into the contract.
+  const seed = (id, pii) => ({
+    repo_id: id,
+    name: `N-${id}`,
+    domain: 'social',
+    version: 'v2',
+    lifecycle_state: 'draft',
+    created_at: '2026-12-01T00:00:00Z',
+    updated_at: '2026-12-02T00:00:00Z',
+    pii_scan_status: pii.status,
+    pii_scanned_at: pii.at,
+    pii_ack: pii.ack,
+    documents: [{ file_id: 'f1' }],
+    _key: id
+  });
+
+  test('projection:summary ships pii_scan_status/pii_scanned_at/pii_ack — the banner inputs survive', async () => {
+    db.query.mockResolvedValue({
+      all: async () => [
+        seed('r1', {
+          status: 'clean',
+          at: '2026-12-07T10:00:00.000Z',
+          ack: { by: 'steward@itu', at: '2026-12-07T11:00:00.000Z', flagged_concepts: 2 }
+        })
+      ]
+    });
+    const result = await repoService.list({ projection: 'summary' });
+    const item = result.items[0];
+    expect(item.pii_scan_status).toBe('clean');
+    expect(item.pii_scanned_at).toBe('2026-12-07T10:00:00.000Z');
+    expect(item.pii_ack).toMatchObject({ by: 'steward@itu', flagged_concepts: 2 });
+    // the heavy payload still never ships:
+    expect(item).not.toHaveProperty('documents');
+  });
+
+  test('a repo with no PII state yet omits the fields (undefined stays undefined, not fabricated)', async () => {
+    db.query.mockResolvedValue({ all: async () => [seed('r2', { status: undefined, at: undefined, ack: undefined })] });
+    const result = await repoService.list({ projection: 'summary' });
+    expect(result.items[0]).not.toHaveProperty('pii_scan_status');
+    expect(result.items[0]).not.toHaveProperty('pii_ack');
   });
 });

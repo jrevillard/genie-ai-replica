@@ -452,7 +452,11 @@ describe('publish — mint + bundle export + serving cleared', () => {
     mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate
     const res = await lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' });
 
-    expect(mintVersion).toHaveBeenCalledWith(REPO, { trigger: 'publish', acknowledgePii: false, piiAck: null }, { sub: 'steward-1' });
+    expect(mintVersion).toHaveBeenCalledWith(
+      REPO,
+      { trigger: 'publish', acknowledgePii: false, piiAck: null },
+      { sub: 'steward-1' }
+    );
     expect(exportBundle).toHaveBeenCalledTimes(1);
     expect(res).toMatchObject({ ok: true, action: 'publish', lifecycle_state: 'publish', bundle_version: 1 });
 
@@ -660,9 +664,20 @@ describe('publish — mint + bundle export + serving cleared', () => {
       lifecycle_state: 'approve',
       pii_ack: { by: 'steward-1', at: '2026-08-30T00:00:00Z', flagged_concepts: 5 }
     });
-    mockDb.query.mockResolvedValueOnce({ all: async () => [3] });
+    // 1st query: the concept-count gate. 2nd: the #2431 seam's live hit count
+    // (5 === the ack's flagged_concepts, no pii_scanned_at → no time check →
+    // the ack is CURRENT and waives the gate).
+    mockDb.query.mockResolvedValueOnce({ all: async () => [3] }).mockResolvedValueOnce({ all: async () => [5] });
     await lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' });
-    expect(mintVersion).toHaveBeenCalledWith(REPO, { trigger: 'publish', acknowledgePii: true }, { sub: 'steward-1' });
+    expect(mintVersion).toHaveBeenCalledWith(
+      REPO,
+      {
+        trigger: 'publish',
+        acknowledgePii: true,
+        piiAck: { by: 'steward-1', at: '2026-08-30T00:00:00Z', flagged_concepts: 5 }
+      },
+      { sub: 'steward-1' }
+    );
   });
 
   test('publish from review is REFUSED — approve first', async () => {

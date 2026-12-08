@@ -836,13 +836,23 @@ describe('#2431 — the PII gate names an existing-but-stale acknowledgement', (
     const col = mockDb.collection('okf_concepts_meta');
     await col.update(REPO + '_k1', { pii_state: 'hit', pii_hits_summary: { EMAIL_ADDRESS: 1 } });
     await col.update(REPO + '_k2', { pii_state: 'hit', pii_hits_summary: { PHONE_NUMBER: 2 } });
+    // mintVersion reads its concept rows through a FILTER query the mock
+    // refuses — program it from the stores, exactly like the gate tests above.
+    mockDb.query.mockImplementation(async (q) => {
+      const text = String(typeof q === 'string' ? q : (q && q.query) || '');
+      if (text.includes('okf_concepts_meta FILTER')) {
+        const rows = Object.values(mockDb._stores.okf_concepts_meta).filter((d) => d.repo_id === REPO);
+        return { all: async () => rows };
+      }
+      return { all: async () => [] };
+    });
   }
 
   test('with a stale piiAck in opts the 409 names it', async () => {
     await seedTwoHits();
     await expect(
       versionService.mintVersion(REPO, {
-        trigger: 'test',
+        trigger: 'manual',
         acknowledgePii: false,
         piiAck: { by: 'steward-9', at: '2026-12-01T00:00:00Z', flagged_concepts: 2 }
       })
@@ -854,8 +864,8 @@ describe('#2431 — the PII gate names an existing-but-stale acknowledgement', (
     await expect(versionService.mintVersion(REPO, { trigger: 'manual', acknowledgePii: false })).rejects.toThrow(
       /review required/
     );
-    await expect(
-      versionService.mintVersion(REPO, { trigger: 'manual', acknowledgePii: false })
-    ).rejects.not.toThrow(/predates the last scan/);
+    await expect(versionService.mintVersion(REPO, { trigger: 'manual', acknowledgePii: false })).rejects.not.toThrow(
+      /predates the last scan/
+    );
   });
 });

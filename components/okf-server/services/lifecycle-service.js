@@ -792,7 +792,11 @@ async function transition(repoId, action, actor, opts = {}) {
           pii_acknowledged: !!repo.pii_ack,
           pii_ack_current: ackCurrent
         });
-        await versionService.mintVersion(repoId, { trigger: 'publish', acknowledgePii: ackCurrent, piiAck: repo.pii_ack || null }, actor);
+        await versionService.mintVersion(
+          repoId,
+          { trigger: 'publish', acknowledgePii: ackCurrent, piiAck: repo.pii_ack || null },
+          actor
+        );
         logger.info('[OKF-PUBLISH] step=minted', { repo_id: repoId });
       }
       // Re-read the registry (post-mint version bump — or unchanged when

@@ -415,7 +415,11 @@ async function mintVersion(repo_id, opts = {}, actor) {
         // stayed shut instead of a bare review-required wall.
         const staleAckNote =
           opts.piiAck && opts.piiAck.by
-            ? ' Your existing acknowledgement (by ' + opts.piiAck.by + ' at ' + opts.piiAck.at + ') predates the last scan or no longer covers the current rows — re-scan and re-acknowledge.'
+            ? ' Your existing acknowledgement (by ' +
+              opts.piiAck.by +
+              ' at ' +
+              opts.piiAck.at +
+              ') predates the last scan or no longer covers the current rows — re-scan and re-acknowledge.'
             : '';
         throw new VersionError(
           'PII_GATE_BLOCKED',

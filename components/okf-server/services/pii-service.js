@@ -1278,8 +1278,9 @@ async function maybeStampRepoPiiAck(repo_id, actor, provenance) {
       repo_id,
       flagged_concepts: 0,
       description:
-        'PII acknowledgement stamped automatically — ' + provenance +
-          ' resolved the last flagged concept; the review decision converges on the repo-level ack (#2431)'
+        'PII acknowledgement stamped automatically — ' +
+        provenance +
+        ' resolved the last flagged concept; the review decision converges on the repo-level ack (#2431)'
     })
     .catch(() => {});
   logger.info('PII repo ack stamped by convergence', {

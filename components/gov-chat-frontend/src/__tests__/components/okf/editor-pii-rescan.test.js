@@ -49,9 +49,12 @@ const settle = async (w, ticks = 5) => {
 /** Records every dispatch; answers only what the caller asked it to answer. */
 function mountRescan(props = {}, handlers = {}) {
   const dispatched = [];
+  const commits = [];
   const store = {
     dispatched,
-    commit: () => {},
+    commit(type, payload) {
+      commits.push([type, payload]);
+    },
     dispatch(type, payload) {
       dispatched.push({ type, payload });
       if (handlers[type]) return Promise.resolve(handlers[type](payload));
@@ -62,7 +65,7 @@ function mountRescan(props = {}, handlers = {}) {
     propsData: { repoId: 'r1', ...props },
     global: { mocks: { $store: store } }
   });
-  return { w, dispatched };
+  return { w, dispatched, commits };
 }
 
 const TYPES = (dispatched) => dispatched.map((d) => d.type);
@@ -414,5 +417,57 @@ describe('OkfPiiRepoRescan — progress and partial outcomes', () => {
     expect(w.vm.tally).toMatchObject({ scanned: 0, clean: 0, hit: 0, error: 0, missing: 0, results: [] });
     expect(w.text()).not.toContain('undefined');
     expect(w.text()).not.toContain('NaN');
+  });
+});
+
+// ─── #2432 — the follow settles the store's in-flight flag ─────────────────
+//
+// Terminal observation (done/failed) settles; a follow that did NOT reach a
+// terminal state (poll error) must NOT — fail closed until the horizon.
+describe('OkfPiiRepoRescan — the follow settles the store run flag (#2432)', () => {
+  it('a DONE run settles the flag', async () => {
+    const { w, commits } = mountRescan(
+      {},
+      {
+        'okf/startRepoPiiScan': () => ({ ok: true, result: { repo_id: 'r1', scan_key: 'sk1', status: 'running' } }),
+        'okf/getRepoPiiScan': () => ({ ok: true, result: RUN_DONE })
+      }
+    );
+    await settle(w);
+    await w.vm.onRescan();
+    await settle(w);
+    expect(commits).toContainEqual(['okf/repoPiiScanSettled', { repoId: 'r1' }]);
+  });
+
+  it('a FAILED run settles the flag — as final as done (the server reaps orphans)', async () => {
+    const { w, commits } = mountRescan(
+      {},
+      {
+        'okf/startRepoPiiScan': () => ({ ok: true, result: { repo_id: 'r1', scan_key: 'sk1', status: 'running' } }),
+        'okf/getRepoPiiScan': () => ({
+          ok: true,
+          result: { status: 'failed', error: { message: 'no concepts scanned' } }
+        })
+      }
+    );
+    await settle(w);
+    await w.vm.onRescan();
+    await settle(w);
+    expect(commits).toContainEqual(['okf/repoPiiScanSettled', { repoId: 'r1' }]);
+  });
+
+  it('a follow that did NOT reach terminal (poll error) does NOT settle — fail closed until the horizon', async () => {
+    const { w, commits } = mountRescan(
+      {},
+      {
+        'okf/startRepoPiiScan': () => ({ ok: true, result: { repo_id: 'r1', scan_key: 'sk1', status: 'running' } }),
+        'okf/getRepoPiiScan': () => ({ ok: false, status: 503, code: 'UPSTREAM' })
+      }
+    );
+    await settle(w);
+    await w.vm.onRescan();
+    await settle(w);
+    expect(w.vm.busy).toBe(false); // the follow stopped, visibly
+    expect(commits.filter((c) => c[0] === 'okf/repoPiiScanSettled')).toHaveLength(0);
   });
 });

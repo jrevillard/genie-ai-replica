@@ -58,6 +58,22 @@ export const PII_VARIANT = {
  * pollJob PII actions (15 min).
  */
 export const PII_RESCAN_MAX_MS = 15 * 60 * 1000;
+/**
+ * Is an ARMED scan-run flag still live? (#2432) The store arms a run when a
+ * repo-wide concept scan starts; a run that never reaches a terminal
+ * observation self-expires at the SAME horizon the pollers stop following at
+ * (PII_RESCAN_MAX_MS) — a wedged server run must not hold the banner at
+ * "Checking…" forever.
+ *
+ * @param {{armed_at: number}|null} run
+ * @returns {boolean}
+ */
+export function isPiiScanRunLive(run) {
+  if (!run || typeof run !== 'object') return false;
+  const armed = Number(run.armed_at);
+  if (!Number.isFinite(armed)) return false;
+  return Date.now() - armed < PII_RESCAN_MAX_MS;
+}
 
 /** The PII vocabulary the concept projection actually carries. */
 function bucket(state) {
@@ -147,12 +163,19 @@ export function isAckCurrent(ack, hitCount, scannedAt) {
  * @param {object|null} input.repo  the repository row (pii_scan_status, pii_ack…)
  * @param {Array<object>} input.concepts  concept meta rows for this repo
  * @param {boolean} input.loaded  false while the concept list is in flight
- * @param {boolean} [input.readFailed]  true when the concept read failed
+ * @param {boolean} [input.readFailed]  true when the concept read failed * @param {boolean} [input.scanning]  true while a concept scan is IN FLIGHT — the rows are the scan's
+ * input being rewritten, so no verdict may be computed from them
  * @returns {{verdict:string, variant:string, hits:number, errors:number,
  *            unscanned:number, clean:number, total:number,
  *            ack:object|null, ackCurrent:boolean, scanned:boolean}}
  */
-export function computePiiReview({ repo = null, concepts = null, loaded = true, readFailed = false } = {}) {
+export function computePiiReview({
+  repo = null,
+  concepts = null,
+  loaded = true,
+  readFailed = false,
+  scanning = false
+} = {}) {
   const counts = tallyPiiStates(concepts);
   const scanned = !!(repo && repo.pii_scan_status === 'complete');
   const ack = (repo && repo.pii_ack) || null;
@@ -166,13 +189,18 @@ export function computePiiReview({ repo = null, concepts = null, loaded = true, 
     total: counts.total,
     ack,
     ackCurrent,
-    scanned
+    scanned,
+    scanning: !!scanning
   };
 
   // ORDER IS THE CONTRACT. Blocking / unknown states are decided BEFORE the
   // clean state, so an unknown verdict can never fall through to "all clear".
   let verdict;
-  if (!loaded) verdict = PII_CHECKING;
+  // #2432 — a scan IN FLIGHT overrides every row-derived verdict: the rows are
+  // the scan's INPUT being rewritten (pending/null mid-run states on a first
+  // scan; on a rescan of a previously-clean repository the cached rows would
+  // read a false all-clear). The explicit unknown is the only honest answer.
+  if (!loaded || scanning) verdict = PII_CHECKING;
   else if (readFailed) verdict = PII_UNREADABLE;
   else if (counts.error > 0) verdict = PII_ERROR;
   else if (counts.unscanned > 0 || !scanned) verdict = PII_UNSCANNED;

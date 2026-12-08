@@ -365,3 +365,45 @@ describe('OkfPiiReviewSummary — reads, and never renders a stale answer', () =
     ]);
   });
 });
+
+// ─── #2432 — the banner must not read a RUNNING rescan as 'Not scanned' ─────
+//
+// The store arms a run when a scan starts (repoPiiScanArmed) and the banner
+// renders Checking… for as long as the run is armed — the rows on screen are
+// the scan's input being rewritten, so no verdict may be computed from them.
+describe('OkfPiiReviewSummary — a rescan in flight is CHECKING (#2432)', () => {
+  it('renders Checking while a run is armed, over rows that would read clean', async () => {
+    const rows = Array.from({ length: 5 }, (_, i) => ({ concept_id: 'c' + i, pii_state: 'clean' }));
+    const { w, store } = mountSummary({ rows });
+    await settle(w);
+    // Without the armed run this repository reads CLEAN — the false all-clear
+    // a rescan must never mask.
+    expect(w.vm.review.verdict).toBe(PII_CLEAN);
+
+    store.commit('okf/repoPiiScanArmed', { repoId: 'r1', scanKey: 'sk9' });
+    await settle(w);
+    expect(w.vm.review.verdict).toBe(PII_CHECKING);
+    expect(w.find('.okf-pii-review--clean').exists()).toBe(false);
+
+    // The run settles: the rows are the truth again.
+    store.commit('okf/repoPiiScanSettled', { repoId: 'r1' });
+    await settle(w);
+    expect(w.vm.review.verdict).toBe(PII_CLEAN);
+  });
+
+  it('renders Checking, not Not-scanned, over mid-scan rows (the filed symptom)', async () => {
+    const rows = [
+      { concept_id: 'c1', pii_state: 'clean' },
+      { concept_id: 'p1', pii_state: 'pending' },
+      { concept_id: 'p2', pii_state: null }
+    ];
+    const { w, store } = mountSummary({ rows });
+    await settle(w);
+    expect(w.vm.review.verdict).toBe(PII_UNSCANNED); // the wrong verdict the curator saw
+
+    store.commit('okf/repoPiiScanArmed', { repoId: 'r1', scanKey: 'sk9' });
+    await settle(w);
+    expect(w.vm.review.verdict).toBe(PII_CHECKING);
+    expect(w.find('.okf-pii-review--unscanned').exists()).toBe(false);
+  });
+});

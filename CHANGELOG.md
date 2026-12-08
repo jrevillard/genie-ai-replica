@@ -139,6 +139,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Fixed** the OKF publish banner reading a RUNNING repo-wide PII rescan as its opposite (#2432).
+  While a concept scan is in flight the banner now renders **Checking…**: the scan's mid-flight rows
+  were being read as a verdict — 'Not scanned' on a first scan, and on a rescan of a
+  previously-clean repository a false 'scanned — nothing found'. The store arms an in-flight flag
+  where every scan starter passes through, settles it when the run reaches a terminal state (or the
+  row's completion lands) and expires it at the same 15-minute horizon the pollers use, so a wedged
+  run cannot hold the banner at Checking… forever.
+### Fixed
+
 - **Fixed** the OKF Studio frontmatter tags vanishing between surfaces (#2240).
 - **Fixed** a whole-concept "Accept all" permanently suppressing personal data ADDED AFTER the acceptance
   (#2245). The blanket acceptance is now **content-pinned**: it suppresses every finding of the content

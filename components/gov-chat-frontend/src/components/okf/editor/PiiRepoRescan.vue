@@ -229,6 +229,12 @@ export default {
       // orphaned runs), so neither may leave the button spinning.
       this.busy = false;
       this._timer = null;
+      // #2432 — a terminal observation settles the store's in-flight flag so
+      // the publish banner stops rendering Checking… once the fresh rows are
+      // readable. A follow that did NOT reach terminal (poll error, the
+      // timeout above) does NOT settle: the run is still going server-side,
+      // and the flag fails closed until the horizon expires it.
+      this.$store.commit('okf/repoPiiScanSettled', { repoId });
       if (run.status === 'failed') {
         const err = run.error || {};
         this.error =

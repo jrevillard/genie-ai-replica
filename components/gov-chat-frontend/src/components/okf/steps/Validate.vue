@@ -1062,6 +1062,10 @@ export default {
       // orphaned runs), so neither may leave the button spinning.
       this.piiRescanBusy = false;
       this._piiRescanTimer = null;
+      // #2432 — settle the store's in-flight flag at a terminal observation
+      // (same contract as PiiRepoRescan). A follow that did not reach
+      // terminal does NOT settle — fail closed until the horizon.
+      this.$store.commit('okf/repoPiiScanSettled', { repoId });
       if (run.status === 'failed') {
         const err = run.error || {};
         this.piiRescanError =

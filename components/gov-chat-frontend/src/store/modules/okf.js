@@ -28,6 +28,10 @@
  *   literal at an emission site.
  */
 
+// #2432 — pure PII-verdict helpers. The scan-run horizon lives beside
+// PII_RESCAN_MAX_MS (one ceiling, one home); the getter consumes it.
+const { isPiiScanRunLive } = require('@/components/okf/piiReview');
+
 const initialState = () => ({
   drafts: {},
   // Flips true when the studio-drafts endpoint proves genuinely ABSENT on
@@ -47,6 +51,14 @@ const initialState = () => ({
   // status bars; survives dialog close (store-scoped, poller-driven).
   crawlConversions: {},
   conversionPollTimer: null,
+  // #2432 — repo_id → { scan_key, armed_at } while a repo-wide PII concept
+  // scan is in flight. Armed by startRepoPiiScan (the ONE place every starter
+  // passes through); settled at a terminal observation (the poller follow, or
+  // the scanCompleted transition in upsertRepo); expired by isPiiScanRunLive's
+  // horizon. The publish banner renders Checking… for as long as it is live —
+  // the concept rows on screen are the scan's INPUT being rewritten, so no
+  // verdict may be computed from them.
+  piiScanRuns: {},
   gates: {
     okfRepoButton: { visible: false, reasonKey: null, reasonParams: {} }
   },
@@ -269,6 +281,8 @@ const getters = {
   // #2240 — the shared routing-tags entry for a repo (or null when the
   // repo has not been loaded into the shared state yet).
   frontmatterState: (state) => (repoId) => state.frontmatterByRepo[repoId] || null,
+  // #2432 — is a repo-wide PII concept scan in flight for this repository?
+  piiScanRunning: (state) => (repoId) => isPiiScanRunLive(state.piiScanRuns[repoId]),
   editorLoading: (state) => state.editor.loading,
   // W9 — the citizen concept-tree browser's whole state slice.
   browser: (state) => state.browser,
@@ -311,6 +325,21 @@ const mutations = {
   clearDraftsUnavailable(state) {
     state.draftsUnavailable = false;
   },
+  // #2432 — arm/settle the in-flight scan-run flag (see piiScanRuns).
+  // armedAt is a parameter so tests can pin the horizon; callers omit it.
+  repoPiiScanArmed(state, { repoId, scanKey, armedAt } = {}) {
+    if (!repoId) return;
+    state.piiScanRuns = {
+      ...state.piiScanRuns,
+      [repoId]: { scan_key: scanKey || null, armed_at: Number(armedAt) || Date.now() }
+    };
+  },
+  repoPiiScanSettled(state, { repoId } = {}) {
+    if (!repoId || !state.piiScanRuns[repoId]) return;
+    const next = { ...state.piiScanRuns };
+    delete next[repoId];
+    state.piiScanRuns = next;
+  },
   upsertRepo(state, repo) {
     if (!repo || !repo.repo_id) return;
     const prev = state.reposById[repo.repo_id];
@@ -329,6 +358,17 @@ const mutations = {
       const next = { ...state.editor.conceptsByRepo };
       delete next[repo.repo_id];
       state.editor = { ...state.editor, conceptsByRepo: next };
+    }
+    // #2432 — a completion observed on the row settles the in-flight run flag:
+    // the scan rewrote the rows server-side, so the flag must not keep the
+    // banner at Checking… once the truth is readable again. A rescan of an
+    // already-complete repo never TRANSITIONS, so its flag stays armed until
+    // the follow settles it (or the horizon expires it) — correct, because
+    // that run's rows are still being rewritten.
+    if (scanCompleted && state.piiScanRuns[repo.repo_id]) {
+      const nextRuns = { ...state.piiScanRuns };
+      delete nextRuns[repo.repo_id];
+      state.piiScanRuns = nextRuns;
     }
   },
   setCrawlConversion(state, { repo_id, name, conversion, file_id }) {
@@ -1759,10 +1799,17 @@ const actions = {
   },
 
   /** ARM the repository-wide concept rescan (async — 202 + poll). */
-  async startRepoPiiScan(_ctx, { repoId } = {}) {
+  async startRepoPiiScan(ctx, { repoId } = {}) {
     if (!repoId) return { ok: false, code: 'VALIDATION_ERROR', error: 'repoId required' };
     try {
       const result = await repoOkfService.startRepoPiiScan(repoId);
+      // #2432 — arm the in-flight flag HERE: the one place every starter
+      // (editor control, Validate step, AutocorrectPanel post-apply) passes
+      // through. The run is in flight server-side from this moment — even a
+      // response with no scan_key (an un-followable run on an older server)
+      // leaves the banner at Checking… until the row flip or the horizon
+      // resolves it.
+      ctx.commit('repoPiiScanArmed', { repoId, scanKey: result && result.scan_key });
       return { ok: true, result };
     } catch (err) {
       return {

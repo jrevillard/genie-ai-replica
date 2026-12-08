@@ -196,14 +196,6 @@ describe('PATCH /api/chat/conversations/:conversationId', () => {
     );
   });
 
-  it('should return 400 when userId is missing', async () => {
-    userProvisioningService.provisionUser.mockResolvedValue({ ...mockUser, iss_sub: undefined });
-
-    const response = await authPatch('/api/chat/conversations/conv-1', { title: 'X' });
-    expect(response.status).toBe(401);
-    expect(response.body).toEqual({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
-  });
-
   it('should pass next on service error', async () => {
     chatHistoryService.updateConversation.mockRejectedValue(new Error('DB error'));
 
@@ -223,14 +215,6 @@ describe('DELETE /api/chat/conversations/:conversationId', () => {
 
     expect(response.status).toBe(200);
     expect(chatHistoryService.deleteConversation).toHaveBeenCalledWith('conv-1', mockUser.iss_sub, mockUser._key);
-  });
-
-  it('should return 400 when userId is missing', async () => {
-    userProvisioningService.provisionUser.mockResolvedValue({ ...mockUser, iss_sub: undefined });
-
-    const response = await authDelete('/api/chat/conversations/conv-1');
-    expect(response.status).toBe(401);
-    expect(response.body).toEqual({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
   });
 });
 
@@ -277,14 +261,6 @@ describe('GET /api/chat/folders', () => {
       mockUser.iss_sub,
       expect.objectContaining({ includeArchived: true, parentFolderId: 'pf-1' })
     );
-  });
-
-  it('should return 400 when userId is missing', async () => {
-    userProvisioningService.provisionUser.mockResolvedValue({ ...mockUser, iss_sub: undefined });
-
-    const response = await authGet('/api/chat/folders');
-    expect(response.status).toBe(401);
-    expect(response.body).toEqual({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
   });
 });
 
@@ -338,14 +314,6 @@ describe('POST /api/chat/folders', () => {
 
     expect(response.status).toBe(404);
     expect(response.body.message).toBe('Parent folder not found');
-  });
-
-  it('should return 400 when userId is missing', async () => {
-    userProvisioningService.provisionUser.mockResolvedValue({ ...mockUser, iss_sub: undefined });
-
-    const response = await authPost('/api/chat/folders', { name: 'Test' });
-    expect(response.status).toBe(401);
-    expect(response.body).toEqual({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
   });
 });
 
@@ -408,14 +376,6 @@ describe('PATCH /api/chat/folders/:folderId', () => {
     expect(response.status).toBe(404);
     expect(response.body.message).toBe('Target parent folder not found');
   });
-
-  it('should return 400 when userId is missing', async () => {
-    userProvisioningService.provisionUser.mockResolvedValue({ ...mockUser, iss_sub: undefined });
-
-    const response = await authPatch('/api/chat/folders/f-1', { name: 'X' });
-    expect(response.status).toBe(401);
-    expect(response.body).toEqual({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
-  });
 });
 
 // ============================================================
@@ -437,14 +397,6 @@ describe('DELETE /api/chat/folders/:folderId', () => {
     await authDelete('/api/chat/folders/f-1?deleteContents=true');
 
     expect(chatHistoryService.deleteFolder).toHaveBeenCalledWith('f-1', mockUser.iss_sub, true, mockUser._key);
-  });
-
-  it('should return 400 when userId is missing', async () => {
-    userProvisioningService.provisionUser.mockResolvedValue({ ...mockUser, iss_sub: undefined });
-
-    const response = await authDelete('/api/chat/folders/f-1');
-    expect(response.status).toBe(401);
-    expect(response.body).toEqual({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
   });
 });
 
@@ -471,14 +423,6 @@ describe('GET /api/chat/folders/search', () => {
     const response = await authGet('/api/chat/folders/search');
     expect(response.status).toBe(400);
     expect(response.body.message).toBe('Search term is required');
-  });
-
-  it('should return 400 when userId is missing', async () => {
-    userProvisioningService.provisionUser.mockResolvedValue({ ...mockUser, iss_sub: undefined });
-
-    const response = await authGet('/api/chat/folders/search?q=test');
-    expect(response.status).toBe(401);
-    expect(response.body).toEqual({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
   });
 });
 
@@ -519,16 +463,6 @@ describe('POST /api/chat/folders/reorder', () => {
     const response = await authPost('/api/chat/folders/reorder', { folderOrders: [] });
     expect(response.status).toBe(400);
     expect(response.body.message).toBe('Invalid folder orders data');
-  });
-
-  it('should return 400 when userId is missing', async () => {
-    userProvisioningService.provisionUser.mockResolvedValue({ ...mockUser, iss_sub: undefined });
-
-    const response = await authPost('/api/chat/folders/reorder', {
-      folderOrders: [{ folderId: 'f-1', order: 1 }]
-    });
-    expect(response.status).toBe(401);
-    expect(response.body).toEqual({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
   });
 });
 
@@ -571,14 +505,6 @@ describe('POST /api/chat/folders/:folderId/conversations/:conversationId', () =>
       mockUser._key
     );
   });
-
-  it('should return 400 when userId is missing', async () => {
-    userProvisioningService.provisionUser.mockResolvedValue({ ...mockUser, iss_sub: undefined });
-
-    const response = await authPost('/api/chat/folders/f-1/conversations/conv-1');
-    expect(response.status).toBe(401);
-    expect(response.body).toEqual({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
-  });
 });
 
 // ============================================================
@@ -597,14 +523,6 @@ describe('DELETE /api/chat/folders/:folderId/conversations/:conversationId', () 
       mockUser.iss_sub,
       mockUser._key
     );
-  });
-
-  it('should return 400 when userId is missing', async () => {
-    userProvisioningService.provisionUser.mockResolvedValue({ ...mockUser, iss_sub: undefined });
-
-    const response = await authDelete('/api/chat/folders/f-1/conversations/conv-1');
-    expect(response.status).toBe(401);
-    expect(response.body).toEqual({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
   });
 });
 
@@ -653,17 +571,6 @@ describe('POST /api/chat/conversations/:conversationId/move', () => {
       mockUser.iss_sub,
       mockUser._key
     );
-  });
-
-  it('should return 400 when userId is missing', async () => {
-    userProvisioningService.provisionUser.mockResolvedValue({ ...mockUser, iss_sub: undefined });
-
-    const response = await authPost('/api/chat/conversations/conv-1/move', {
-      sourceFolderId: 'f-1',
-      targetFolderId: 'f-2'
-    });
-    expect(response.status).toBe(401);
-    expect(response.body).toEqual({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
   });
 });
 
@@ -819,8 +726,8 @@ describe('Input validation edge cases', () => {
 // authenticated user whose provisioned document carries no `iss_sub` —
 // and ONE answer. A route that answered 400 for it while its siblings
 // answered 401 told a client two different things about one situation.
-// This table pins the policy across every guarded route, including the
-// four the per-route blocks above do not carry, so a route cannot grow
+// This table is the policy's pin: it covers every guarded route — the
+// per-route identity tests were folded into it — so a route cannot grow
 // back a private answer unnoticed.
 // ============================================================
 describe('The identity guard answers the same 401 on every guarded route (#2426)', () => {

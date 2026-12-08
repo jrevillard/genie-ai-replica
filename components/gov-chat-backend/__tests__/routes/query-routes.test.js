@@ -232,11 +232,12 @@ function authPatch(path, body) {
 
 // The ownership contract, once: the gate asks for the CALLER'S OWN doc, so
 // the ownership comparison happens inside the read (a foreign doc never
-// reaches the route) and the addressed write never runs. The three routes
-// that share the ownedQueryOr404 gate — responsetime, feedback, answered —
-// pin it through this helper, so none can drift to a different refusal
-// shape unnoticed; GET /:queryId and the link route pin the same contract
-// inline, and the conversation/agent-pause gates pin it at service level.
+// reaches the route) and the addressed write never runs. All five queryId
+// routes share the ownedQueryOr404 gate; three of them — responsetime,
+// feedback, answered — pin it through this helper, so none can drift to a
+// different refusal shape unnoticed; GET /:queryId and the link route pin
+// the same contract inline, and the conversation/agent-pause gates pin it
+// at service level.
 async function expectOwnershipRefusal(request, writeMock) {
   // A missing doc and a foreign doc are the same empty result, so the route
   // sees one refusal shape and the two 404 paths cost the same (#2423).
@@ -2500,17 +2501,7 @@ describe('POST /:queryId/link/:messageId', () => {
     expect(queryService.linkQueryToMessage).toHaveBeenCalledWith('q1', 'm1', { responseType: 'primary' }, 'user-123');
   });
 
-  it('should refuse a foreign query with the shared 404 and never link', async () => {
-    queryService.getOwnedQuery.mockResolvedValue(null);
-
-    const response = await authPost('/api/queries/q1/link/m1', {});
-
-    expect(response.status).toBe(404);
-    expect(response.body).toEqual({ message: 'Query not found' });
-    expect(queryService.linkQueryToMessage).not.toHaveBeenCalled();
-  });
-
-  it('should answer a missing query with the same 404 as a foreign one', async () => {
+  it('refuses the shared 404 — a foreign query and a missing one are the same empty owned read — and never links', async () => {
     queryService.getOwnedQuery.mockResolvedValue(null);
 
     const response = await authPost('/api/queries/q1/link/m1', {});

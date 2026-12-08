@@ -36,7 +36,7 @@ if (!logger || !dbService || !SecurityMiddleware) {
 }
 
 // Create uploads directory if it doesn't exist
-const uploadsDir = path.join(__dirname, process.env.UPLOAD_DIR || 'Uploads');
+const uploadsDir = path.join(__dirname, '..', '..', process.env.UPLOAD_DIR || 'Uploads');
 try {
   if (!fs.existsSync(uploadsDir)) {
     fs.mkdirSync(uploadsDir, { recursive: true });
@@ -56,7 +56,7 @@ try {
 // Swagger options (stays at module level for swagger-config.test.js compatibility)
 const swaggerOptions = {
   definition: require('../../swagger-definition'),
-  apis: ['./routes/*.js']
+  apis: [path.join(__dirname, '..', '..', 'routes', '*.js')]
 };
 
 // Generate swagger spec at module level (for swagger-config.test.js compatibility)
@@ -792,7 +792,7 @@ async function initializeServices() {
     logsService = await importService('LogsService', '../../services/logs-service');
     databaseOperationsService = await importService(
       'DatabaseOperationsService',
-      './services/database-operations-service'
+      '../../services/database-operations-service'
     );
     weatherService = await importService('WeatherService', '../../services/weather-service');
     securityScanService = await importService('SecurityScanService', '../../services/security-scan-service');
@@ -999,15 +999,7 @@ process.on('unhandledRejection', (reason, promise) => {
 
 // Auto-start only when run directly
 if (require.main === module) {
-  startApp().catch((error) => {
-    logger.error('Application startup failed:', {
-      error: error.message,
-      stack: error.stack,
-      rawError: JSON.stringify(error, Object.getOwnPropertyNames(error)),
-      errorType: error?.constructor?.name || 'Unknown'
-    });
-    process.exit(1);
-  });
+  start();
 }
 
 function start() {

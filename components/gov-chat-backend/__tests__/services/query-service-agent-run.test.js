@@ -154,11 +154,15 @@ function pauseDoc(overrides = {}) {
 }
 
 describe('resolveAgentPause', () => {
-  let documentFn;
+  // The ownership-filtered read (#2423): the database answers with the
+  // CALLER'S OWN doc, or with nothing at all — a foreign doc and a missing
+  // one are the same empty result, so both cost the same behind the same
+  // 404.
+  let ownedRow;
 
   beforeEach(() => {
-    documentFn = jest.fn().mockResolvedValue(pauseDoc());
-    queryService.queries = { document: documentFn };
+    ownedRow = pauseDoc();
+    queryService.db = { query: jest.fn().mockResolvedValue({ next: async () => ownedRow }) };
   });
 
   it('returns the pause and the facts the resumed run needs — including the persisted request messages', async () => {
@@ -180,26 +184,18 @@ describe('resolveAgentPause', () => {
   });
 
   it('a doc that predates the persisted messages resolves with messages null (the resume falls back to the question alone)', async () => {
-    documentFn.mockResolvedValue(pauseDoc({ messages: undefined }));
+    ownedRow = pauseDoc({ messages: undefined });
 
     const resolved = await queryService.resolveAgentPause('q1', 'user-1', 'pause-123');
     expect(resolved.messages).toBeNull();
   });
 
-  it('answers a foreign caller with the SAME 404 a missing query gets (existence never revealed)', async () => {
-    documentFn.mockResolvedValue(pauseDoc({ userId: 'someone-else' }));
+  it('answers an empty owned read with the SAME 404 a missing query gets (existence never revealed)', async () => {
+    // The read asks the database for the CALLER'S OWN doc: a foreign doc
+    // and a missing one both come back empty, so the route cannot tell
+    // them apart.
+    ownedRow = null;
 
-    await expect(queryService.resolveAgentPause('q1', 'user-1', 'pause-123')).rejects.toMatchObject({
-      statusCode: 404,
-      code: 'QUERY_NOT_FOUND'
-    });
-
-    // The driver's own not-found — the ONLY read failure that is a
-    // genuine miss — shares the same 404.
-    const notFound = new Error('document not found');
-    notFound.name = 'ArangoError';
-    notFound.errorNum = 1202;
-    documentFn.mockRejectedValue(notFound);
     await expect(queryService.resolveAgentPause('q1', 'user-1', 'pause-123')).rejects.toMatchObject({
       statusCode: 404,
       code: 'QUERY_NOT_FOUND'
@@ -214,13 +210,13 @@ describe('resolveAgentPause', () => {
     // error mapping answers 5xx); the 404 stays reserved for a genuine
     // not-found.
     const outage = new Error('connection refused');
-    documentFn.mockRejectedValue(outage);
+    queryService.db = { query: jest.fn().mockRejectedValue(outage) };
 
     await expect(queryService.resolveAgentPause('q1', 'user-1', 'pause-123')).rejects.toBe(outage);
   });
 
   it('answers a turn without a pause block 404 PAUSE_NOT_FOUND', async () => {
-    documentFn.mockResolvedValue(pauseDoc({ metadata: { agent_run: { outcome: 'answered' } } }));
+    ownedRow = pauseDoc({ metadata: { agent_run: { outcome: 'answered' } } });
 
     await expect(queryService.resolveAgentPause('q1', 'user-1', 'pause-123')).rejects.toMatchObject({
       statusCode: 404,

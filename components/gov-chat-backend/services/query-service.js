@@ -1482,24 +1482,14 @@ class QueryService {
    *   messages.
    */
   async resolveAgentPause(queryId, userId, pauseId) {
-    let doc;
-    try {
-      doc = await this.queries.document(queryId);
-    } catch (error) {
-      // The driver's own not-found (ARANGO_DOCUMENT_NOT_FOUND, errorNum
-      // 1202) is the ONLY read failure that is a genuine miss — it shares
-      // the 404 with the ownership refusal below, existence never revealed.
-      // Anything else is a transport-class failure (an ArangoDB outage): it
-      // propagates unchanged (the route's error mapping answers 5xx), never
-      // disguised as a query that does not exist — an outage is not a
-      // not-found.
-      if (error.name === 'ArangoError' && error.errorNum === 1202) {
-        logger.warn('QueryService.agent_pause_query_unreadable', { queryId });
-        throw agentPauseError(404, 'QUERY_NOT_FOUND', 'query not found');
-      }
-      throw error;
-    }
-    if (!doc || doc.userId !== userId) {
+    // The ownership-filtered read: the comparison runs INSIDE the database,
+    // so a foreign query and a missing one both arrive as null and share
+    // ONE answer (#2423) — the read does the same work for both, so the
+    // 404 does not tell them apart. A transport-class failure (an ArangoDB
+    // outage) propagates unchanged (the route's error mapping answers
+    // 5xx), never disguised as a query that does not exist.
+    const doc = await this.getOwnedQuery(queryId, userId);
+    if (!doc) {
       logger.warn('QueryService.agent_pause_not_owned', { queryId });
       throw agentPauseError(404, 'QUERY_NOT_FOUND', 'query not found');
     }
@@ -2054,6 +2044,60 @@ class QueryService {
         throw new NotFoundError('Query not found');
       }
       logger.error('QueryService.get_query_failed', {
+        queryId,
+        error: error.message,
+        stack: error.stack,
+        durationMs: Date.now() - startTime
+      });
+      throw error;
+    }
+  }
+
+  /**
+   * The caller's OWN `queries` doc, or null.
+   *
+   * ONE ownership-filtered read: the comparison runs INSIDE the database, so
+   * a foreign doc and a missing one arrive as the SAME empty answer — and
+   * the work behind the two 404 paths is the same. The resolve-then-compare
+   * shape (#2423) fetched the whole document before the ownership
+   * comparison: the answers were byte-identical, the work was not, and the
+   * difference was observable in the response time.
+   *
+   * `getQuery` stays the plain read — it has callers that need the document
+   * whatever its owner — so this is a dedicated slice, not an inline edit.
+   *
+   * @param {String} queryId - The `queries` doc key the caller addresses.
+   * @param {String} userId - The authenticated caller (`req.user.iss_sub`).
+   * @returns {Promise<Object|null>} The caller's own doc, or null when the
+   *   doc does not exist or belongs to somebody else.
+   */
+  async getOwnedQuery(queryId, userId) {
+    const startTime = Date.now();
+    try {
+      logger.info('QueryService.get_owned_query_start', { queryId });
+      const cursor = await this.db.query(
+        // ONE FILTER clause: the arcade translator renders every FILTER as
+        // its own WHERE clause, and ArcadeDB rejects a second WHERE — the
+        // single-FILTER-with-AND form the ownership edges use.
+        `
+        FOR q IN queries
+          FILTER q._key == @queryId AND q.userId == @userId
+          RETURN q
+      `,
+        { queryId, userId }
+      );
+      const query = await cursor.next();
+      logger.info('QueryService.owned_query_retrieved', {
+        queryId,
+        found: Boolean(query),
+        durationMs: Date.now() - startTime
+      });
+      return query || null;
+    } catch (error) {
+      // A transport-class failure (an ArangoDB outage) propagates
+      // unchanged, never disguised as a query that does not exist — an
+      // outage is not a not-found.
+      logger.error('QueryService.get_owned_query_failed', {
         queryId,
         error: error.message,
         stack: error.stack,
@@ -2705,7 +2749,10 @@ class QueryService {
         throw new Error('caller userId is required');
       }
 
-      const query = await this.getQuery(queryId);
+      // The ownership-filtered read: a foreign query and a missing one both
+      // arrive as null and share ONE 404 (#2423) — the read does the same
+      // work for both, so the 404 does not tell them apart.
+      const query = await this.getOwnedQuery(queryId, userId);
 
       if (!query) {
         logger.warn('QueryService.query_not_found', { queryId });

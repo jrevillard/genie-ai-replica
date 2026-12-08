@@ -253,10 +253,10 @@ describe('GET /api/chat/conversations (AC1, AC2)', () => {
 
     const response = await authGet('/api/chat/conversations');
 
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(401);
     expect(response.body).toEqual({
-      success: false,
-      message: 'User ID is required but not found in request'
+      error: 'UNAUTHENTICATED',
+      message: 'User not authenticated'
     });
   });
 });
@@ -309,10 +309,10 @@ describe('POST /api/chat/conversations (AC3)', () => {
 
     const response = await authPost('/api/chat/conversations', { title: 'Test' });
 
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(401);
     expect(response.body).toEqual({
-      success: false,
-      message: 'User ID is required but not found in request'
+      error: 'UNAUTHENTICATED',
+      message: 'User not authenticated'
     });
   });
 });
@@ -519,10 +519,10 @@ describe('GET /api/chat/search', () => {
 
     const response = await authGet('/api/chat/search?q=test');
 
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(401);
     expect(response.body).toEqual({
-      success: false,
-      message: 'User ID is required but not found in request'
+      error: 'UNAUTHENTICATED',
+      message: 'User not authenticated'
     });
   });
 });
@@ -555,10 +555,10 @@ describe('GET /api/chat/recent', () => {
 
     const response = await authGet('/api/chat/recent');
 
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(401);
     expect(response.body).toEqual({
-      success: false,
-      message: 'User ID is required but not found in request'
+      error: 'UNAUTHENTICATED',
+      message: 'User not authenticated'
     });
   });
 });
@@ -589,10 +589,10 @@ describe('GET /api/chat/stats', () => {
 
     const response = await authGet('/api/chat/stats');
 
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(401);
     expect(response.body).toEqual({
-      success: false,
-      message: 'User ID is required but not found in request'
+      error: 'UNAUTHENTICATED',
+      message: 'User not authenticated'
     });
   });
 });

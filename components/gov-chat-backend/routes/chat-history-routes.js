@@ -8,6 +8,13 @@ const { AppError } = require('../middleware/errors');
 
 module.exports = (chatHistoryService) => {
   // Helper function to extract user ID from the JWT-authenticated request
+  //
+  // ONE status for ONE request state: a request whose authenticated user
+  // carries no `iss_sub` is UNAUTHENTICATED, and every guarded route in
+  // this router answers the same 401 `{error:'UNAUTHENTICATED'}` body
+  // (#2426). The three routes that already answered that shape set the
+  // convention; the others answered 400 for the same state, and the two
+  // answers told a client two different things about one situation.
   const extractUserId = (req) => {
     if (!req.user?.iss_sub) {
       logger.warn('No user context — JWT middleware should have populated req.user.iss_sub');
@@ -70,10 +77,7 @@ module.exports = (chatHistoryService) => {
 
       if (!userId) {
         logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
+        return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
       }
 
       const userKey = req.user._key;
@@ -192,10 +196,7 @@ module.exports = (chatHistoryService) => {
 
       if (!userId) {
         logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
+        return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
       }
 
       const userKey = req.user._key;
@@ -291,10 +292,7 @@ module.exports = (chatHistoryService) => {
 
       if (!userId) {
         logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
+        return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
       }
 
       const updateData = { ...req.body, userId: userId };
@@ -345,10 +343,7 @@ module.exports = (chatHistoryService) => {
 
       if (!userId) {
         logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
+        return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
       }
 
       const userKey = req.user._key;
@@ -484,10 +479,7 @@ module.exports = (chatHistoryService) => {
 
       if (!userId) {
         logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
+        return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
       }
 
       const { content, sender, queryId, metadata } = req.body || {};
@@ -832,10 +824,7 @@ module.exports = (chatHistoryService) => {
 
       if (!userId) {
         logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
+        return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
       }
 
       const userKey = req.user._key;
@@ -892,10 +881,7 @@ module.exports = (chatHistoryService) => {
 
       if (!userId) {
         logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
+        return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
       }
 
       const userKey = req.user._key;
@@ -933,10 +919,7 @@ module.exports = (chatHistoryService) => {
 
       if (!userId) {
         logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
+        return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
       }
 
       const userKey = req.user._key;
@@ -984,10 +967,7 @@ module.exports = (chatHistoryService) => {
 
       if (!userId) {
         logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
+        return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
       }
 
       const userKey = req.user._key;
@@ -1058,10 +1038,7 @@ module.exports = (chatHistoryService) => {
 
       if (!userId) {
         logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
+        return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
       }
 
       const userKey = req.user._key;
@@ -1153,10 +1130,7 @@ module.exports = (chatHistoryService) => {
 
       if (!userId) {
         logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
+        return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
       }
 
       const userKey = req.user._key;
@@ -1235,10 +1209,7 @@ module.exports = (chatHistoryService) => {
 
       if (!userId) {
         logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
+        return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
       }
 
       const userKey = req.user._key;
@@ -1355,10 +1326,7 @@ module.exports = (chatHistoryService) => {
 
       if (!userId) {
         logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
+        return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
       }
 
       const updateData = { ...req.body, userId: userId };
@@ -1435,10 +1403,7 @@ module.exports = (chatHistoryService) => {
 
       if (!userId) {
         logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
+        return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
       }
 
       const userKey = req.user._key;
@@ -1530,10 +1495,7 @@ module.exports = (chatHistoryService) => {
 
       if (!userId) {
         logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
+        return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
       }
 
       const userKey = req.user._key;
@@ -1588,10 +1550,7 @@ module.exports = (chatHistoryService) => {
 
       if (!userId) {
         logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
+        return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
       }
 
       const userKey = req.user._key;
@@ -1702,10 +1661,7 @@ module.exports = (chatHistoryService) => {
 
       if (!userId) {
         logger.warn('No userId available in request');
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required but not found in request'
-        });
+        return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
       }
 
       const userKey = req.user._key;

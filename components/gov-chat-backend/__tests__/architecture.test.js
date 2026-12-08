@@ -47,6 +47,17 @@ const KNOWN_ADAPTER_IMPORTERS = [
 // C4 ratchet: host -> legacy edges that exist today, one per line, each
 // removed by the MR that migrates the target. Equality-pinned like C3.
 const KNOWN_HOST_LEGACY_IMPORTS = [
+  'src/host/main.js -> routes/admin-routes',
+  'src/host/main.js -> routes/analytics-routes',
+  'src/host/main.js -> routes/auth-routes',
+  'src/host/main.js -> routes/chat-history-routes',
+  'src/host/main.js -> routes/database-operations-routes',
+  'src/host/main.js -> routes/query-routes',
+  'src/host/main.js -> routes/service-category-routes',
+  'src/host/main.js -> routes/service-routes',
+  'src/host/main.js -> routes/translation-routes',
+  'src/host/main.js -> routes/user-routes',
+  'src/host/main.js -> routes/weather-routes',
   'src/host/main.js -> controllers/analyticsController',
   'src/host/main.js -> middleware/keycloak-auth-middleware',
   'src/host/main.js -> services/admin-dashboard-service',
@@ -66,7 +77,7 @@ const KNOWN_HOST_LEGACY_IMPORTS = [
 // Non-literal requires (deliberate plugin-style loading of routes and
 // services by name) that exist under src today, one file per line. Shrinks
 // only: convert a loader to a static map and remove its line.
-const KNOWN_DYNAMIC_REQUIRES = ['src/host/main.js'];
+const KNOWN_DYNAMIC_REQUIRES = [];
 
 const SKIP = new Set(['node_modules', 'coverage', 'coverage-json', 'logs', 'reports']);
 

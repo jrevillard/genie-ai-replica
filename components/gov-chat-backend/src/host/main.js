@@ -561,6 +561,20 @@ function registerRoutes(app, services) {
   // Load and mount routes
   for (const config of ROUTE_CONFIGS) {
     const routeFilePath = path.join(__dirname, '..', '..', 'routes', `${config.file}.js`);
+    // Literal specs in one map: the import-boundary gate sees every edge.
+    const routeModulePath = {
+      'user-routes': require('../../routes/user-routes'),
+      'query-routes': require('../../routes/query-routes'),
+      'service-routes': require('../../routes/service-routes'),
+      'chat-history-routes': require('../../routes/chat-history-routes'),
+      'analytics-routes': require('../../routes/analytics-routes'),
+      'service-category-routes': require('../../routes/service-category-routes'),
+      'auth-routes': require('../../routes/auth-routes'),
+      'database-operations-routes': require('../../routes/database-operations-routes'),
+      'admin-routes': require('../../routes/admin-routes'),
+      'translation-routes': require('../../routes/translation-routes'),
+      'weather-routes': require('../../routes/weather-routes')
+    }[config.file];
     logger.info(`Processing route file: ${config.file}`);
 
     // Check if route file exists
@@ -585,7 +599,7 @@ function registerRoutes(app, services) {
     try {
       logger.debug(`Attempting to require route file: ${routeFilePath}`);
       console.log(`[DEBUG] Attempting to require route file: ${routeFilePath}`);
-      routeModule = require(routeFilePath);
+      routeModule = routeModulePath;
       logger.info(`Route module ${config.file} loaded successfully`);
       console.log(`[INFO] Route module ${config.file} loaded successfully`);
     } catch (error) {

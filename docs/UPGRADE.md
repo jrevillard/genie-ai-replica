@@ -8,25 +8,21 @@ change requires manual action from deployers.
 
 ## Unreleased
 
-### The agent service's run surface now authenticates the caller as the user
+### The agent service's run surface now authenticates the caller
 
 `POST /v1/runs` on the agent service refuses every caller that cannot
-present the caller's OWN Keycloak token, and refuses a run whose asserted
-caller is not that token's subject (#2369, ADR agentic-015). The token
-rides the run body — the value the backend already forwards for the tool
-adapters' egress — so no new client, secret or grant is provisioned.
+present a valid Keycloak user token on the run body's `bearer` field
+(#2369, ADR agentic-015). The token is the caller's own, the value the
+backend already forwards for the tool adapters' egress, so no new
+client, secret or grant is provisioned.
 
 **Manual step required.** Only for a caller that drives the agent
 surface DIRECTLY, outside the backend:
 
 - Present a real user token on the run body, in the `bearer` field, as
   `Bearer <jwt>` (the same value the backend forwards).
-- Assert the caller in `context.user_id` as that token's subject: the
-  bare `sub`, or the `${iss}#${sub}` form the backend stamps
-  (`iss_sub`). A run whose asserted caller is not the bearer's subject
-  is refused.
 
-Without both, the run is refused with `401 {"error":"unauthorized"}`. An
+Without it, the run is refused with `401 {"error":"unauthorized"}`. An
 unreachable identity provider answers `503
 {"error":"identity_provider_unavailable"}` — never a 401 that reads as
 a bad token.
@@ -34,7 +30,7 @@ a bad token.
 No deployment step is needed for the realm configuration: the shipped
 Compose file carries `KEYCLOAK_URL` (the public issuer), the
 container-reachable `KEYCLOAK_INTERNAL_URL` and `KC_REALM`, and the
-chart (0.2.219+) renders the same three rows for the agent service.
+chart (0.2.234+) renders the same three rows for the agent service.
 A deployment that reaches the agent only through the backend sees no
 change; the web and mobile clients are unaffected.
 

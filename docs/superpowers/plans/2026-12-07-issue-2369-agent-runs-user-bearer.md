@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** `POST /v1/runs` on the agent service refuses every caller that cannot present the CALLER'S OWN Keycloak user bearer, and refuses a run whose asserted `context.user_id` does not identify the token's subject.
+**Goal:** `POST /v1/runs` on the agent service refuses every caller that cannot present the CALLER'S OWN Keycloak user bearer. The run body carries no identity beyond that bearer (the operator's ruling of 2026-12-08).
 
 **Architecture:** ADR agentic-015 Decision 2 (revised 2026-12-07) — the delegation pattern, not a service credential. The BFF already forwards the user's bearer on the run body (`agent-frame-writer.js:107`, `agent-json-result.js:158`); the ingress reads the SAME value — nothing new travels the wire. The agent service validates it with the Python fleet's existing JWKS shape (`genie-ai-overlay/chatqna/keycloak_token_validator.py`: issuer SET, cached keys, single-flight fetch, typed IdP outage) and adds the operator's new refusal: the asserted `context.user_id` must equal the token's subject.
 
@@ -16,6 +16,7 @@
 - Branch: `fix/issue-2369-agent-runs-user-bearer` (created from the target tip `a690432ec`).
 - **NO new Keycloak client, NO secret, NO client_credentials wiring.** The `backend-agent-client` realm block, `KC_AGENT_CLIENT_SECRET`, the `kc-agent-client-secret` Secret, the `clientSecrets.agentClient` row, the convergence-Job/render-flag additions, the BFF `agent-service-token.js` minter and its header attachment at both POST sites, the driver's client_credentials identity, the Breaking changelog entry and the `docs/UPGRADE.md` section that document a mandatory secret — ALL DROPPED (they were on the closed !1289 branch; nothing of that shape lands here).
 - KISS/LEAN: the smallest change that satisfies the re-scoped contract. No new auth framework, no token-stack refactor, no new config flag beyond the issuer/realm config the operator named.
+- The operator's rulings of 2026-12-08 (the final contract): the run body carries NO identity (the asserted-caller comparison is REMOVED); NO audience check (the validator keeps the fleet's checks); the realm file has NO diff.
 - E2E never in CI: unit + contract tests only.
 - Chart version: every chart-touching commit carries its bump, strictly above the tip (the tip carries 0.2.218 → this branch starts at **0.2.219**).
 - English artifacts. Mobile twin: none (server-to-server).

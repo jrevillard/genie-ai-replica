@@ -774,7 +774,7 @@
                 translate(
                   'okf.testingLab.suites.generationFailed',
                   'Generation FAILED — the model call did not complete ({error}).'
-                ).replace('{error}', suiteGenerationFailure.error)
+                ).replace('{error}', () => suiteGenerationFailure.error)
               }}
               {{ suiteGenerationFailure.guidance }}
             </span>
@@ -1927,6 +1927,15 @@
               <tr v-for="s in allSavedSuites" :key="s._key">
                 <td>
                   <DsPill v-if="s.__ragas" variant="accent" label="RAGAS" class="okf-headtest__suite-kind" />
+                  <!-- #2476 review round: a suite whose generation FAILED
+                       (the hollow 0-positive case) cannot read as a valid
+                       row — the list badges it. -->
+                  <DsPill
+                    v-if="!s.__ragas && s.generation_status === 'failed'"
+                    variant="danger"
+                    class="okf-headtest__suite-kind"
+                    >FAILED</DsPill
+                  >
                   <!-- 1-8f: inline rename — commit on blur/Enter when changed. -->
                   <input
                     v-if="!s.__ragas"
@@ -3105,7 +3114,7 @@ export default {
     suiteGenerationFailure() {
       const g = this.suite && this.suite.payload && this.suite.payload.generation;
       if (!g || !g.aborted) return null;
-      return { error: g.error || '', guidance: g.guidance || '', failed: g.status === 'failed' };
+      return { error: g.error || '', guidance: g.guidance || '' };
     },
     /** 1-8d: the Revert panel's entries, display-capped at 10 (the server
      * already bounds its history at 10 — the slice is belt and braces). */

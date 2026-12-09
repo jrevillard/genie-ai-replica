@@ -3445,6 +3445,11 @@ async function listRuns(repoId, payload = {}, opts = {}) {
       // summary — derive done for it, and only for run-kind docs.
       '{ status: d.status ? d.status : (d.kind == "run" && HAS(d.payload, "summary") ? "done" : null), ' +
       'error: HAS(d, "error") ? d.error : null, ' +
+      // #2476 review round: the generation's own status rides the row so the
+      // Saved-suites list can badge a FAILED generation — the hollow
+      // 0-positive suite must not read as a valid one. Null for runs (they
+      // carry no generation block) and for legacy suites.
+      'generation_status: HAS(d.payload, "generation") ? d.payload.generation.status : null, ' +
       'summary: HAS(d.payload, "summary") ? d.payload.summary : null, ' +
       'positives: HAS(d.payload, "positive") ? LENGTH(d.payload.positive) : null, ' +
       'negatives: HAS(d.payload, "negative") ? LENGTH(d.payload.negative) : null })',

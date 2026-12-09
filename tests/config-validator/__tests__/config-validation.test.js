@@ -1327,6 +1327,23 @@ describe('Configuration Validation Suite', () => {
       expect(ansibleVars.OKF_MAX_CONCEPT_DOC_CHARS).toBeDefined();
       expect(ansibleVars.OKF_MAX_CONCEPT_DOC_CHARS.default).toBe('');
     });
+
+    test('the suite-generation call budget is deployment-reachable: compose ships it EMPTY and env.j2 emits a named pin', () => {
+      // #2476 review round: head-suite generation multiplies the DEFAULT LLM
+      // call budget (OKF_LLM_CALL_BUDGET_MS, code default 60000) x5 for its
+      // big asks. The knob was real in code but UNREACHABLE in deployments —
+      // compose never listed it (an operator's .env value never reached the
+      // container) and env.j2 did not emit it (cloud could not raise it).
+      // Same derived shape as the ceiling above: compose ships '' (unset =
+      // the code default applies), env.j2 emits an EMPTY default the
+      // operator pins via group_vars.
+      const full = fs.readFileSync(COMPOSE_FILE, 'utf8');
+      const okfBlock = full.slice(full.indexOf('  okf-server:'), full.indexOf('  pii-service:'));
+      const m = okfBlock.match(/- OKF_LLM_CALL_BUDGET_MS=\$\{OKF_LLM_CALL_BUDGET_MS:-\}/);
+      expect(m).not.toBeNull(); // empty default — the code default applies
+      expect(ansibleVars.OKF_LLM_CALL_BUDGET_MS).toBeDefined();
+      expect(ansibleVars.OKF_LLM_CALL_BUDGET_MS.default).toBe('');
+    });
   });
 
   // --- Review #1350 closeout: the retriever fan-out/route knobs are now

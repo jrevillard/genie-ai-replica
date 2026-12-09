@@ -1226,6 +1226,11 @@ services:
       - OKF_TOPIC_LINK_SNIPPET_CHARS=${OKF_TOPIC_LINK_SNIPPET_CHARS:-}
       - OKF_TOPIC_LINK_NEIGHBORS=${OKF_TOPIC_LINK_NEIGHBORS:-}
       - OKF_TOPIC_LINK_CATALOG_CAP=${OKF_TOPIC_LINK_CATALOG_CAP:-}
+      # #2476 review round — the DEFAULT per-call LLM budget (60000 ms) every
+      # okf-server model call falls back to; suite generation multiplies the
+      # effective default x5 for its head-suite asks. Empty passthrough: unset,
+      # the code default applies.
+      - OKF_LLM_CALL_BUDGET_MS=${OKF_LLM_CALL_BUDGET_MS:-}
 
       # #2196 — the topic-link LEASE: the run leaves a lease on the repository
       # so a second instance cannot resume a live run. The refresh interval is

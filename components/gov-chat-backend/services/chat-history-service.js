@@ -1382,20 +1382,21 @@ class ChatHistoryService {
     try {
       logger.info(`Creating conversation from query ${queryId} for user ${userId}`);
 
-      // Get the query
-      const query = await this.db.collection('queries').document(queryId);
+      // Ownership-filtered read (the #2423 idiom): the comparison runs
+      // INSIDE the database, so a foreign query and a missing one arrive as
+      // the same empty answer after the same work — the shared 404 cannot
+      // tell them apart. Resolving the whole document first and comparing
+      // afterwards did visibly more work for a foreign id (the partial
+      // existence oracle #2468 closes).
+      const queryCursor = await this.db.query(aql`
+        FOR q IN queries
+          FILTER q._key == ${queryId} AND q.userId == ${userId}
+          RETURN q
+      `);
+      const query = await queryCursor.next();
 
       if (!query) {
-        logger.warn(`Query ${queryId} not found`);
-        throw new NotFoundError('Query not found');
-      }
-
-      // Ownership gate before the read-derived write: the caller may only
-      // materialize THEIR OWN query into a conversation. A foreign query
-      // shares the missing one's 404 — existence is never revealed, and the
-      // victim's text never lands in the caller's conversation.
-      if (query.userId !== userId) {
-        logger.warn(`User ${userId} attempted to create a conversation from a query they do not own`);
+        logger.warn(`Query ${queryId} not found for user ${userId}`);
         throw new NotFoundError('Query not found');
       }
 

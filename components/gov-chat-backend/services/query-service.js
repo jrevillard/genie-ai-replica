@@ -2019,6 +2019,15 @@ class QueryService {
         stack: error.stack,
         durationMs: Date.now() - startTime
       });
+
+      // The write re-fetches the doc the route's ownership gate already read:
+      // if it vanished in between (concurrent purge/cleanup) the driver
+      // answers 1202. That is the missing query, not a server fault, so it
+      // shares markQueryAsAnswered's typed 404 instead of a bare 500.
+      if (error.name === 'ArangoError' && error.errorNum === 1202) {
+        throw new NotFoundError('Query not found');
+      }
+
       throw error;
     }
   }
@@ -2148,6 +2157,15 @@ class QueryService {
         stack: error.stack,
         durationMs: Date.now() - startTime
       });
+
+      // The write re-fetches the doc the route's ownership gate already read:
+      // if it vanished in between (concurrent purge/cleanup) the driver
+      // answers 1202. That is the missing query, not a server fault, so it
+      // shares markQueryAsAnswered's typed 404 instead of a bare 500.
+      if (error.name === 'ArangoError' && error.errorNum === 1202) {
+        throw new NotFoundError('Query not found');
+      }
+
       throw error;
     }
   }

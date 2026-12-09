@@ -340,6 +340,27 @@ describe('QueryService', () => {
       const result = await queryService.addFeedback('query-1', { rating: 3 });
       expect(result).toBeDefined();
     });
+
+    it('maps the driver 1202 to a typed NotFoundError (#2446)', async () => {
+      // The route's ownership gate read the doc; the write re-fetches it.
+      // A doc purged in between surfaces as the driver's 1202 — the missing
+      // query, not a server fault. Shape, not class identity (the isolated
+      // module registry loads a second copy of errors.js).
+      const error = new Error('document not found');
+      error.name = 'ArangoError';
+      error.errorNum = 1202;
+      mockQueriesCollection.update.mockRejectedValueOnce(error);
+      await expect(queryService.addFeedback('query-1', { rating: 3 })).rejects.toMatchObject({
+        name: 'NotFoundError',
+        statusCode: 404,
+        message: 'Query not found'
+      });
+    });
+
+    it('propagates other write errors unchanged', async () => {
+      mockQueriesCollection.update.mockRejectedValueOnce(new Error('DB error'));
+      await expect(queryService.addFeedback('query-1', { rating: 3 })).rejects.toThrow('DB error');
+    });
   });
 
   describe('markAsAnswered', () => {
@@ -423,6 +444,25 @@ describe('QueryService', () => {
         { responseTime: 1200, updatedAt: expect.any(String) }, // EXACT — no isAnswered key
         { returnNew: true }
       );
+    });
+
+    it('maps the driver 1202 to a typed NotFoundError (#2444)', async () => {
+      // Same TOCTOU as addFeedback: the ownership gate read the doc, the
+      // write re-fetches it, and a doc purged in between is a 404, not a 500.
+      const error = new Error('document not found');
+      error.name = 'ArangoError';
+      error.errorNum = 1202;
+      mockQueriesCollection.update.mockRejectedValueOnce(error);
+      await expect(queryService.updateQueryResponseTime('query-1', 1200)).rejects.toMatchObject({
+        name: 'NotFoundError',
+        statusCode: 404,
+        message: 'Query not found'
+      });
+    });
+
+    it('propagates other write errors unchanged', async () => {
+      mockQueriesCollection.update.mockRejectedValueOnce(new Error('DB error'));
+      await expect(queryService.updateQueryResponseTime('query-1', 1200)).rejects.toThrow('DB error');
     });
   });
 

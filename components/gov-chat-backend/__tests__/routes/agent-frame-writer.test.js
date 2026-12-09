@@ -63,7 +63,6 @@ jest.mock('../../services/query-service', () => ({
   turnsBounds: jest.fn(),
   agentRunTurns: jest.fn(),
   createQuery: jest.fn(),
-  getQuery: jest.fn(),
   addFeedback: jest.fn(),
   markQueryAsAnswered: jest.fn(),
   updateQueryResponseTime: jest.fn(),

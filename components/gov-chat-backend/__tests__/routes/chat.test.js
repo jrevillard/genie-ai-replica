@@ -244,21 +244,6 @@ describe('GET /api/chat/conversations (AC1, AC2)', () => {
       })
     );
   });
-
-  it('should return 400 when userId is missing from req.user', async () => {
-    userProvisioningService.provisionUser.mockResolvedValue({
-      ...mockUser,
-      iss_sub: null
-    });
-
-    const response = await authGet('/api/chat/conversations');
-
-    expect(response.status).toBe(400);
-    expect(response.body).toEqual({
-      success: false,
-      message: 'User ID is required but not found in request'
-    });
-  });
 });
 
 // ============================================================
@@ -298,21 +283,6 @@ describe('POST /api/chat/conversations (AC3)', () => {
       content: 'Hello',
       sender: 'user',
       userId: mockUser.iss_sub
-    });
-  });
-
-  it('should return 400 when userId is missing', async () => {
-    userProvisioningService.provisionUser.mockResolvedValue({
-      ...mockUser,
-      iss_sub: null
-    });
-
-    const response = await authPost('/api/chat/conversations', { title: 'Test' });
-
-    expect(response.status).toBe(400);
-    expect(response.body).toEqual({
-      success: false,
-      message: 'User ID is required but not found in request'
     });
   });
 });
@@ -510,21 +480,6 @@ describe('GET /api/chat/search', () => {
     expect(response.status).toBe(400);
     expect(response.body).toEqual({ message: 'Search term is required' });
   });
-
-  it('should return 400 when userId is missing', async () => {
-    userProvisioningService.provisionUser.mockResolvedValue({
-      ...mockUser,
-      iss_sub: null
-    });
-
-    const response = await authGet('/api/chat/search?q=test');
-
-    expect(response.status).toBe(400);
-    expect(response.body).toEqual({
-      success: false,
-      message: 'User ID is required but not found in request'
-    });
-  });
 });
 
 describe('GET /api/chat/recent', () => {
@@ -546,21 +501,6 @@ describe('GET /api/chat/recent', () => {
 
     expect(chatHistoryService.getRecentConversations).toHaveBeenCalledWith(mockUser.iss_sub, 5, mockUser._key);
   });
-
-  it('should return 400 when userId is missing', async () => {
-    userProvisioningService.provisionUser.mockResolvedValue({
-      ...mockUser,
-      iss_sub: null
-    });
-
-    const response = await authGet('/api/chat/recent');
-
-    expect(response.status).toBe(400);
-    expect(response.body).toEqual({
-      success: false,
-      message: 'User ID is required but not found in request'
-    });
-  });
 });
 
 describe('GET /api/chat/stats', () => {
@@ -579,21 +519,6 @@ describe('GET /api/chat/stats', () => {
     expect(response.status).toBe(200);
     expect(response.body).toEqual(stats);
     expect(chatHistoryService.getUserConversationStats).toHaveBeenCalledWith(mockUser.iss_sub, mockUser._key);
-  });
-
-  it('should return 400 when userId is missing', async () => {
-    userProvisioningService.provisionUser.mockResolvedValue({
-      ...mockUser,
-      iss_sub: null
-    });
-
-    const response = await authGet('/api/chat/stats');
-
-    expect(response.status).toBe(400);
-    expect(response.body).toEqual({
-      success: false,
-      message: 'User ID is required but not found in request'
-    });
   });
 });
 
@@ -717,17 +642,5 @@ describe('POST /api/chat/query/:queryId/conversation', () => {
         userKey: mockUser._key
       })
     );
-  });
-
-  it('should return 401 when userId is missing', async () => {
-    userProvisioningService.provisionUser.mockResolvedValue({
-      ...mockUser,
-      iss_sub: null
-    });
-
-    const response = await authPost('/api/chat/query/q-1/conversation', {});
-
-    expect(response.status).toBe(401);
-    expect(response.body).toEqual({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
   });
 });

@@ -509,10 +509,17 @@ describe('ChatHistoryService', () => {
   });
 
   describe('getUserConversationStats', () => {
-    it('should return user stats', async () => {
-      mockDb.query.mockResolvedValue(createMockCursor([{ count: 5 }]));
+    it('returns the store stats', async () => {
+      const stats = { total: 3, active: 2, archived: 1, messageCount: 5 };
+      mockDb.query.mockResolvedValue(createMockCursor([stats]));
       const result = await chatHistoryService.getUserConversationStats('user-1', 'user-1');
-      expect(result).toBeDefined();
+      expect(result).toEqual(stats);
+    });
+
+    it('falls back to zeroed stats when the store yields nothing', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([]));
+      const result = await chatHistoryService.getUserConversationStats('user-1', 'user-1');
+      expect(result).toMatchObject({ total: 0, active: 0, messageCount: 0, categoryDistribution: [] });
     });
   });
 

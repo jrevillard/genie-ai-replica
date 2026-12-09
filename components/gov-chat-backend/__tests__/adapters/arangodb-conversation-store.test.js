@@ -420,13 +420,17 @@ describe('adapters/arangodb conversation-store', () => {
 
   it('finds the query a message answers, null when none', async () => {
     const db = fakeDb();
-    db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue({ query: { _key: 'q1' } }) });
+    const row = { query: { _key: 'q1' }, relationship: { responseType: 'answer', createdAt: 't' } };
+    db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(row) });
     const store = createConversationStore({ getDb: () => db });
 
-    await expect(store.findOriginatingQuery('messages/m1')).resolves.toEqual({ query: { _key: 'q1' } });
+    await expect(store.findOriginatingQuery('messages/m1')).resolves.toEqual(row);
     const [template] = db.query.mock.calls[0];
     expect(template.query).toMatch(/IN queryMessages\b/);
     expect(template.query).toMatch(/IN queries\b/);
+    // The edge filter runs in the right direction: the message is edge._to.
+    expect(template.query).toContain('edge._to == @');
+    expect(template.query).toContain('createdAt: edge.createdAt');
     expect(Object.values(template.bindVars)).toContain('messages/m1');
 
     db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(null) });

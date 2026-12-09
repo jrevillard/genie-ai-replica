@@ -5,10 +5,11 @@ const { aql } = require('arangojs');
 const { documentKey } = require('./document-key');
 
 // How a message links to the query that produced it. One copy: the predicate
-// is the part that must not drift between the readers below.
-const QUERY_LINK_TRAVERSAL = aql`
+// is the part that must not drift between the readers. `messageRef` is an AQL
+// fragment naming the message document id (a loop variable or a bound value).
+const queryLinkTraversal = (messageRef) => aql`
   FOR edge IN queryMessages
-    FILTER edge._to == CONCAT('messages/', msg._key)
+    FILTER edge._to == ${messageRef}
     FOR q IN queries
       FILTER q._id == edge._from
 `;
@@ -40,7 +41,7 @@ function createConversationStore({ getDb }) {
             FILTER msg.conversationId == ${convKey}
             SORT msg.sequence ASC
             LET queryLink = (
-              ${QUERY_LINK_TRAVERSAL}
+              ${queryLinkTraversal(aql`CONCAT('messages/', msg._key)`)}
               RETURN q._key
             )[0]
             RETURN MERGE(msg, { queryId: queryLink })
@@ -107,7 +108,7 @@ function createConversationStore({ getDb }) {
             ${sort}
             LIMIT ${offset}, ${limit}
             LET queryInfo = (
-              ${QUERY_LINK_TRAVERSAL}
+              ${queryLinkTraversal(aql`CONCAT('messages/', msg._key)`)}
               RETURN {
                 _id: q._id,
                 _key: q._key,
@@ -364,13 +365,9 @@ function createConversationStore({ getDb }) {
 
     async findOriginatingQuery(messageId) {
       const cursor = await getDb().query(aql`
-        FOR edge IN queryMessages
-          FILTER edge._to == ${'messages/' + documentKey(messageId)}
+        ${queryLinkTraversal(aql`${'messages/' + documentKey(messageId)}`)}
 
-          FOR q IN queries
-            FILTER q._id == edge._from
-
-            RETURN {
+        RETURN {
               query: q,
               relationship: {
                 responseType: edge.responseType,
@@ -383,10 +380,11 @@ function createConversationStore({ getDb }) {
     },
 
     async getConversationStats(userKey) {
+      const userDoc = userDocId(documentKey(userKey));
       const cursor = await getDb().query(aql`
         LET userConvs = (
           FOR edge IN userConversations
-            FILTER edge._from == ${'users/' + userKey}
+            FILTER edge._from == ${userDoc}
             FOR conv IN conversations
               FILTER conv._id == edge._to
               RETURN conv
@@ -439,7 +437,7 @@ function createConversationStore({ getDb }) {
           lastUpdated: DATE_ISO8601(DATE_NOW())
         }
       `);
-      return await cursor.next();
+      return (await cursor.next()) || null;
     }
   };
 }

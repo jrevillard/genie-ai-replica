@@ -2,8 +2,8 @@ require('dotenv').config();
 const { aql } = require('arangojs');
 const { logger, dbService } = require('../shared-lib');
 const { NotFoundError } = require('../middleware/errors');
-const { normalizeRequestedLanguage } = require('../src/domain/translation/language-request');
 const { pickUserText } = require('../src/domain/chat/pick-user-text');
+const { pickLanguage } = require('../src/domain/chat/pick-language');
 const api = require('@opentelemetry/api');
 const { parsePositiveInt } = require('../shared-lib');
 const retrievalConfigClient = require('./retrieval-config-client');
@@ -20,28 +20,6 @@ const DEFAULT_OPEA_PORT = '8888';
 
 function opeaChatQnaUrl() {
   return `http://${process.env.OPEA_HOST || DEFAULT_OPEA_HOST}:${process.env.OPEA_PORT || DEFAULT_OPEA_PORT}/v1/chatqna`;
-}
-
-// The target language the client asked for. It travels to OPEA, which
-// validates it against its own language map before it is used, so only a
-// string is forwarded: anything else is dropped rather than handed to the
-// request model as something it has to reject.
-//
-// The normalization is the shared one (src/domain/translation/language-request):
-// the query routes normalize the same field for the translation path, and two
-// spellings of one language is how a request ends up refused by one path and
-// accepted by the other.
-function pickLanguage(context) {
-  const language = context ? context.language : undefined;
-  if (language != null && typeof language !== 'string') {
-    logger.warn('pickLanguage.ignored_non_string_language', {
-      type: typeof language,
-      isArray: Array.isArray(language)
-    });
-  }
-  // An empty language means "no language asked for", which is a normal
-  // request and not something to warn about.
-  return normalizeRequestedLanguage(language) || undefined;
 }
 
 class QueryService {
@@ -585,7 +563,7 @@ class QueryService {
           // request declared must never die at this boundary.
           categoryLabels: queryData.context.categoryLabels,
           serviceLabels: queryData.context.serviceLabels,
-          language: pickLanguage(queryData.context)
+          language: pickLanguage(queryData.context, logger)
         },
         stream: true
       };
@@ -1007,7 +985,7 @@ class QueryService {
             messages: queryText,
             stream: false,
             context: {
-              language: pickLanguage(queryData.context)
+              language: pickLanguage(queryData.context, logger)
             }
           };
         } else {
@@ -1020,7 +998,7 @@ class QueryService {
               // along when the caller used it.
               categoryLabels: queryData.context.categoryLabels,
               serviceLabels: queryData.context.serviceLabels,
-              language: pickLanguage(queryData.context)
+              language: pickLanguage(queryData.context, logger)
             },
             stream: false
           };

@@ -318,6 +318,48 @@ function createConversationStore({ getDb }) {
             lastAccessedAt: edge.lastAccessedAt || null
           }
       `);
+    },
+
+    async findConversationFolder(conversationId) {
+      const rows = await all(aql`
+        FOR edge IN folderConversations
+          FILTER edge._to == ${'conversations/' + documentKey(conversationId)}
+
+          LET folder = DOCUMENT(edge._from)
+          // A dangling edge (folder deleted, edge survived) is "no folder",
+          // never an all-null phantom.
+          FILTER folder != null
+
+          RETURN {
+            _id: folder._id,
+            _key: folder._key,
+            name: folder.name,
+            parentFolderId: folder.parentFolderId,
+            relationship: {
+              addedAt: edge.addedAt,
+              addedBy: edge.addedBy
+            }
+          }
+      `);
+      return rows[0] || null;
+    },
+
+    async findFolderPath(folderId) {
+      const folders = getDb().collection('folders');
+      const path = [];
+      const seen = new Set();
+      let currentId = documentKey(folderId);
+      while (currentId) {
+        // A cyclic parent chain in the data must not hang the request.
+        if (seen.has(currentId)) {
+          throw new Error(`folder hierarchy cycle at ${currentId}`);
+        }
+        seen.add(currentId);
+        const folder = await folders.document(currentId);
+        path.unshift(folder);
+        currentId = folder.parentFolderId;
+      }
+      return path;
     }
   };
 }

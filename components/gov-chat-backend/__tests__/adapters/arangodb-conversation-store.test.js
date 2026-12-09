@@ -14,10 +14,18 @@ function markerOf(queryText) {
 const conversations = { document: jest.fn() };
 
 function fakeDb() {
-  const query = jest.fn((template) =>
-    Promise.resolve({ all: jest.fn().mockResolvedValue([markerOf(template.query)]) })
-  );
-  return { query, collection: jest.fn(() => conversations) };
+  // The cursor answers one row per next(), like the real one.
+  const cursors = [];
+  const query = jest.fn((template) => {
+    const rows = [markerOf(template.query)];
+    const cursor = {
+      all: jest.fn().mockResolvedValue(rows),
+      next: jest.fn().mockResolvedValueOnce(rows[0])
+    };
+    cursors.push(cursor);
+    return Promise.resolve(cursor);
+  });
+  return { query, cursors, collection: jest.fn(() => conversations) };
 }
 
 describe('adapters/arangodb conversation-store', () => {
@@ -68,6 +76,73 @@ describe('adapters/arangodb conversation-store', () => {
     ]) {
       expect(joined).toMatch(new RegExp(`IN ${collection}\\b`));
     }
+  });
+
+  it('pages messages with a literal sort direction', async () => {
+    const db = fakeDb();
+
+    await createConversationStore({ getDb: () => db }).findConversationMessages('abc', { limit: 10, offset: 20 });
+
+    const texts = db.query.mock.calls.map(([template]) => template.query);
+    expect(texts[0]).toContain('SORT msg.sequence ASC');
+    // Pinned in position: LIMIT is (offset, limit), the classic swap.
+    expect(Object.values(db.query.mock.calls[0][0].bindVars)).toEqual(['abc', 20, 10]);
+    // The second query is the total count over the same collection, filtered
+    // on the same key -- an unfiltered count would total the whole collection.
+    expect(db.query).toHaveBeenCalledTimes(2);
+    expect(texts[1]).toContain('FOR msg IN messages');
+    expect(texts[1]).toContain('FILTER msg.conversationId == @');
+    expect(texts[1]).toContain('COLLECT WITH COUNT INTO total');
+    expect(Object.values(db.query.mock.calls[1][0].bindVars)).toContain('abc');
+  });
+
+  it('returns the count as the numeric total, consuming its cursor once', async () => {
+    const db = fakeDb();
+    const cursors = [];
+    db.query.mockImplementation((template) => {
+      const cursor = {
+        all: jest.fn().mockResolvedValue([markerOf(template.query)]),
+        next: jest.fn().mockResolvedValueOnce(42)
+      };
+      cursors.push(cursor);
+      return Promise.resolve(cursor);
+    });
+
+    const { totalCount } = await createConversationStore({ getDb: () => db }).findConversationMessages('abc', {
+      limit: 10,
+      offset: 0
+    });
+
+    expect(totalCount).toBe(42);
+    // The count cursor is read exactly once: a second next() would yield
+    // undefined and turn the total into 0.
+    expect(cursors[1].next).toHaveBeenCalledTimes(1);
+  });
+
+  it('accepts a full document id, like the detail read', async () => {
+    const db = fakeDb();
+
+    await createConversationStore({ getDb: () => db }).findConversationMessages('conversations/abc', {
+      limit: 10,
+      offset: 0
+    });
+
+    // Both the page and the count filter on the bare key.
+    for (const [template] of db.query.mock.calls) {
+      expect(Object.values(template.bindVars)).toContain('abc');
+    }
+  });
+
+  it('sorts newest first when asked', async () => {
+    const db = fakeDb();
+
+    await createConversationStore({ getDb: () => db }).findConversationMessages('abc', {
+      limit: 10,
+      offset: 0,
+      newestFirst: true
+    });
+
+    expect(db.query.mock.calls[0][0].query).toContain('SORT msg.sequence DESC');
   });
 
   it('binds each query the identifier it filters on', async () => {

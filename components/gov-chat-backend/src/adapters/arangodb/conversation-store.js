@@ -4,6 +4,15 @@
 const { aql } = require('arangojs');
 const { documentKey } = require('./document-key');
 
+// How a message links to the query that produced it. One copy: the predicate
+// is the part that must not drift between the readers below.
+const QUERY_LINK_TRAVERSAL = aql`
+  FOR edge IN queryMessages
+    FILTER edge._to == CONCAT('messages/', msg._key)
+    FOR q IN queries
+      FILTER q._id == edge._from
+`;
+
 /**
  * @param {{getDb: () => Object}} deps - resolves the live Arango handle on
  *   each call (the service may reconnect)
@@ -30,11 +39,8 @@ function createConversationStore({ getDb }) {
             FILTER msg.conversationId == ${convKey}
             SORT msg.sequence ASC
             LET queryLink = (
-              FOR edge IN queryMessages
-                FILTER edge._to == CONCAT('messages/', msg._key)
-                FOR q IN queries
-                  FILTER q._id == edge._from
-                  RETURN q._key
+              ${QUERY_LINK_TRAVERSAL}
+              RETURN q._key
             )[0]
             RETURN MERGE(msg, { queryId: queryLink })
         `),
@@ -83,6 +89,44 @@ function createConversationStore({ getDb }) {
       ]);
 
       return { ...conversation, messages, categories, owners, files };
+    },
+
+    async findConversationMessages(conversationId, { limit = 50, offset = 0, newestFirst = false } = {}) {
+      // Messages are stored under the bare key; accept a full document id the
+      // way the detail read does.
+      const convKey = documentKey(conversationId);
+      // SORT direction must be a literal: ArangoDB does not accept bind vars
+      // there, hence the two branches. Everything else is shared.
+      const sort = newestFirst ? aql`SORT msg.sequence DESC` : aql`SORT msg.sequence ASC`;
+      // Page and count are independent: one latency unit, not two.
+      const [page, countCursor] = await Promise.all([
+        all(aql`
+          FOR msg IN messages
+            FILTER msg.conversationId == ${convKey}
+            ${sort}
+            LIMIT ${offset}, ${limit}
+            LET queryInfo = (
+              ${QUERY_LINK_TRAVERSAL}
+              RETURN {
+                _id: q._id,
+                _key: q._key,
+                text: q.text,
+                responseType: edge.responseType,
+                confidenceScore: edge.confidenceScore
+              }
+            )[0]
+            RETURN MERGE(msg, { queryInfo: queryInfo })
+        `),
+        getDb().query(aql`
+          FOR msg IN messages
+            FILTER msg.conversationId == ${convKey}
+            COLLECT WITH COUNT INTO total
+            RETURN total
+        `)
+      ]);
+      const totalCount = (await countCursor.next()) || 0;
+
+      return { messages: page, totalCount };
     }
   };
 }

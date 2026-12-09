@@ -52,10 +52,10 @@ class ChatHistoryService {
       // The conversation-store port's connector, shape-checked at wiring: a
       // connector missing a method must fail here, naming it, not 500 later.
       this.conversationStore = createConversationStore({ getDb: () => this.db });
-      if (typeof this.conversationStore.findConversationDetail !== 'function') {
-        throw new TypeError(
-          'conversationStore does not implement the conversation-store port (findConversationDetail)'
-        );
+      for (const method of ['findConversationDetail', 'findConversationMessages']) {
+        if (typeof this.conversationStore[method] !== 'function') {
+          throw new TypeError(`conversationStore does not implement the conversation-store port (${method})`);
+        }
       }
 
       this.initialized = true;
@@ -177,10 +177,15 @@ class ChatHistoryService {
         throw new Error('conversationId, content, and sender are required');
       }
 
+      // Messages are stored under the bare key (the read port normalizes the
+      // same way); a full document id from a client must not create rows the
+      // reader can never find.
+      const convKey = documentKey(messageData.conversationId);
+
       // Get the latest sequence number for this conversation
       const sequenceCursor = await this.db.query(aql`
         FOR msg IN messages
-          FILTER msg.conversationId == ${messageData.conversationId}
+          FILTER msg.conversationId == ${convKey}
           SORT msg.sequence DESC
           LIMIT 1
           RETURN msg.sequence
@@ -191,7 +196,7 @@ class ChatHistoryService {
 
       // Prepare message document
       const messageDoc = {
-        conversationId: messageData.conversationId,
+        conversationId: convKey,
         content: messageData.content,
         timestamp: messageData.timestamp || new Date().toISOString(),
         sender: messageData.sender,
@@ -495,7 +500,7 @@ class ChatHistoryService {
   /**
    * Get conversation messages
    * @param {String} conversationId - Conversation ID
-   * @param {Object} options - Query options (limit, offset)
+   * @param {Object} options - Query options (limit, offset, newestFirst)
    * @returns {Promise<Object>} Messages with pagination
    */
   async getConversationMessages(conversationId, options = {}) {
@@ -505,65 +510,11 @@ class ChatHistoryService {
       const limit = options.limit || 50;
       const offset = options.offset || 0;
 
-      // SORT direction must be a literal — ArangoDB does not accept bind vars in SORT
-      let messageQuery;
-      if (options.newestFirst) {
-        messageQuery = aql`
-          FOR msg IN messages
-            FILTER msg.conversationId == ${conversationId}
-            SORT msg.sequence DESC
-            LIMIT ${offset}, ${limit}
-            LET queryInfo = (
-              FOR edge IN queryMessages
-                FILTER edge._to == CONCAT('messages/', msg._key)
-                FOR q IN queries
-                  FILTER q._id == edge._from
-                  RETURN {
-                    _id: q._id,
-                    _key: q._key,
-                    text: q.text,
-                    responseType: edge.responseType,
-                    confidenceScore: edge.confidenceScore
-                  }
-            )[0]
-            RETURN MERGE(msg, { queryInfo: queryInfo })
-        `;
-      } else {
-        messageQuery = aql`
-          FOR msg IN messages
-            FILTER msg.conversationId == ${conversationId}
-            SORT msg.sequence ASC
-            LIMIT ${offset}, ${limit}
-            LET queryInfo = (
-              FOR edge IN queryMessages
-                FILTER edge._to == CONCAT('messages/', msg._key)
-                FOR q IN queries
-                  FILTER q._id == edge._from
-                  RETURN {
-                    _id: q._id,
-                    _key: q._key,
-                    text: q.text,
-                    responseType: edge.responseType,
-                    confidenceScore: edge.confidenceScore
-                  }
-            )[0]
-            RETURN MERGE(msg, { queryInfo: queryInfo })
-        `;
-      }
-
-      const messageCursor = await this.db.query(messageQuery);
-      const messages = await messageCursor.all();
-
-      // Count total messages
-      const countQuery = aql`
-        FOR msg IN messages
-          FILTER msg.conversationId == ${conversationId}
-          COLLECT WITH COUNT INTO total
-          RETURN total
-      `;
-
-      const countCursor = await this.db.query(countQuery);
-      const totalCount = (await countCursor.next()) || 0;
+      const { messages, totalCount } = await this.conversationStore.findConversationMessages(conversationId, {
+        limit,
+        offset,
+        newestFirst: options.newestFirst
+      });
 
       logger.info(`Found ${messages.length} messages for conversation ${conversationId}`);
 

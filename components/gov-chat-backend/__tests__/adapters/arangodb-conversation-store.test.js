@@ -206,7 +206,7 @@ describe('adapters/arangodb conversation-store', () => {
 
       const { conversations, totalCount } = await createConversationStore({ getDb: () => db }).findUserConversations(
         'u1',
-        { limit: 10, offset: 20, includeArchived: false, filterStarred: false, searchTerm: '' }
+        { limit: 10, offset: 20, includeArchived: false, filterStarred: true, searchTerm: '' }
       );
 
       expect(conversations).toEqual(['userConversations']);
@@ -220,7 +220,11 @@ describe('adapters/arangodb conversation-store', () => {
       }
       expect(page).toContain('LIMIT @');
       expect(count).toContain('RETURN LENGTH(');
-      expect(Object.values(db.query.mock.calls[0][0].bindVars)).toContain('users/u1');
+      // Positional: the user path, includeArchived, filterStarred, then the
+      // page window -- a swap of the two filters changes this tuple.
+      expect(Object.values(db.query.mock.calls[0][0].bindVars)).toEqual(['users/u1', false, true, 20, 10]);
+      // The count leg carries the same filters, without the page window.
+      expect(Object.values(db.query.mock.calls[1][0].bindVars)).toEqual(['users/u1', false, true]);
     });
 
     it('filters on the search term in both legs', async () => {
@@ -230,13 +234,16 @@ describe('adapters/arangodb conversation-store', () => {
         limit: 10,
         offset: 0,
         includeArchived: true,
-        filterStarred: true,
+        filterStarred: false,
         searchTerm: 'tax'
       });
 
       for (const [template] of db.query.mock.calls) {
+        expect(template.query).toMatch(/IN userConversations\b/);
         expect(template.query).toContain('LIKE(LOWER(conversation.title)');
-        expect(Object.values(template.bindVars)).toContain('tax');
+        // Positional: user path, includeArchived, filterStarred, search term,
+        // then the page window (page leg only) -- a swap of any two changes it.
+        expect(Object.values(template.bindVars).slice(0, 4)).toEqual(['users/u1', true, false, 'tax']);
       }
     });
   });

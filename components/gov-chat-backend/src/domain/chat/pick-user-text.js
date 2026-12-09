@@ -14,12 +14,12 @@ function pickUserText(messages, explicit, logger) {
     if (typeof explicit === 'string' && explicit.trim()) {
       return explicit.trim();
     }
-    if (typeof explicit !== 'undefined') {
-      logger.warn('pickUserText.ignored_non_string_userQuestion', {
-        type: typeof explicit,
-        isArray: Array.isArray(explicit)
-      });
-    }
+    // Reached only for a non-null, non-empty-string explicit: null and
+    // undefined never enter this branch.
+    logger.warn('pickUserText.ignored_non_string_userQuestion', {
+      type: typeof explicit,
+      isArray: Array.isArray(explicit)
+    });
   }
   if (Array.isArray(messages)) {
     for (let i = messages.length - 1; i >= 0; i--) {

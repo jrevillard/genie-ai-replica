@@ -2,7 +2,7 @@
 // from the query-service suite with the helper itself.
 const { pickUserText } = require('../../src/domain/chat/pick-user-text');
 
-const logger = { warn: jest.fn(), info: jest.fn(), error: jest.fn(), debug: jest.fn() };
+const logger = { warn: jest.fn() };
 
 describe('pickUserText', () => {
   it('prefers the explicit userQuestion field over the messages tail', () => {
@@ -54,21 +54,11 @@ describe('pickUserText', () => {
     expect(pickUserText(undefined, undefined, logger)).toBe('');
   });
 
-  it('rejects non-string userQuestion (object) and falls back to messages', () => {
-    // Silent-failure-hunter finding: a non-string explicit would coerce to
-    // "[object Object]" without the type guard. Reject and fall through.
+  // A non-string explicit would coerce to "[object Object]" without the type
+  // guard; null/undefined take the absent branch, already covered above.
+  it.each([{ foo: 'bar' }, 42])('rejects non-string userQuestion %p and falls back to messages', (explicit) => {
     const messages = [{ role: 'user', content: 'real question' }];
-    expect(pickUserText(messages, { foo: 'bar' }, logger)).toBe('real question');
-  });
-
-  it('rejects non-string userQuestion (number) and falls back to messages', () => {
-    const messages = [{ role: 'user', content: 'real question' }];
-    expect(pickUserText(messages, 42, logger)).toBe('real question');
-  });
-
-  it('rejects null userQuestion and falls back to messages', () => {
-    const messages = [{ role: 'user', content: 'real question' }];
-    expect(pickUserText(messages, null, logger)).toBe('real question');
+    expect(pickUserText(messages, explicit, logger)).toBe('real question');
   });
 
   it('trims leading/trailing whitespace from the returned userQuestion', () => {

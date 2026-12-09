@@ -1158,6 +1158,41 @@ class TestCheckBm25View:
             assert retriever._check_bm25_view("GRAPH") is False  # drifted: re-warned
         assert mock_logger.warning.call_count == 2
         assert "does not exist" in mock_logger.warning.call_args_list[0][0][0]
+
+    def test_same_kind_recurrence_after_recovery_re_warns(self):
+        # !1344 fix review chain 2 — a recovery closes the episode: missing at
+        # boot (warned) -> view created -> view dropped AGAIN must warn again,
+        # not be suppressed by the stale first-episode memory.
+        db = MagicMock()
+        db.view.side_effect = [
+            _missing_view_error(),
+            _linked_properties(),  # dataprep created it — good, cached
+            _missing_view_error(),  # dropped again
+        ]
+        retriever = create_retriever(db_mock=db)
+        with patch("retriever.genieai_retriever_arangodb.logger") as mock_logger:
+            assert retriever._check_bm25_view("GRAPH") is False  # missing: warned
+            assert retriever._check_bm25_view("GRAPH") is True  # recovered: episode closed
+            retriever._bm25_views_ensured["GRAPH"] = 0  # much later: TTL elapsed
+            assert retriever._check_bm25_view("GRAPH") is False  # missing again: re-warned
+        assert mock_logger.warning.call_count == 2
+
+    def test_changed_drift_reason_re_fires_without_recovery(self):
+        # !1344 fix review chain 2 — a changed drift REASON under the same
+        # 'drift' kind (wrong analyzer, then missing field) is a different
+        # diagnosis for the operator: it must re-fire.
+        db = MagicMock()
+        db.view.side_effect = [
+            _linked_properties(analyzers=["text_fr"]),
+            _linked_properties(fields=("text",)),
+        ]
+        retriever = create_retriever(db_mock=db)
+        with patch("retriever.genieai_retriever_arangodb.logger") as mock_logger:
+            assert retriever._check_bm25_view("GRAPH") is False  # analyzer drift: warned
+            assert retriever._check_bm25_view("GRAPH") is False  # fields drift: re-warned
+        assert mock_logger.warning.call_count == 2
+        assert "analyzer" in mock_logger.warning.call_args_list[0][0][0]
+        assert "missing fields" in mock_logger.warning.call_args_list[1][0][0]
         assert "drifted spec" in mock_logger.warning.call_args_list[1][0][0]
 
     def test_includefields_link_satisfies_the_fields_requirement(self):

@@ -1006,10 +1006,10 @@ class GenieaiArangoRetriever(OpeaComponent):
 
         The view has ONE creator — dataprep, at ingest (see ADR-017, D13);
         the retriever never writes schema. A missing view degrades the BM25
-        channel fail-soft to dense-only, reported once per graph per process.
-        Missing views are re-checked on every request (no negative caching),
-        so a view dataprep creates at its next ingest is picked up without a
-        restart. Returns True when the view is available. Never raises.
+        channel fail-soft to dense-only. Missing views are re-checked on
+        every request (no negative caching), so a view dataprep creates at
+        its next ingest is picked up without a restart. Returns True when
+        the view is available. Never raises.
 
         Availability is the LINK SPEC, not just the name (#2420): a view
         linked without the configured analyzer, missing fields (unless
@@ -1031,8 +1031,9 @@ class GenieaiArangoRetriever(OpeaComponent):
         re-read after that: drift landing AFTER a graph was cached good
         surfaces within one TTL, not silently until a restart. Each verdict
         KIND ('missing' / 'drift' / 'check_error') is reported once per
-        graph per process — a verdict CHANGE re-fires (a view that comes
-        back drifted after the missing warning announces the drift), an
+        EPISODE — a good check closes the episode, so a same-kind failure
+        after a recovery re-announces — and a changed drift reason re-fires
+        within an episode (a different diagnosis for the operator); an
         unchanged state never spams per request.
         """
         verified_at = self._bm25_views_ensured.get(graph_name)
@@ -1065,8 +1066,12 @@ class GenieaiArangoRetriever(OpeaComponent):
                 if _missing_fields:
                     drift = f"missing fields {_missing_fields}"
             if drift:
-                if self._bm25_views_warned.get(graph_name) != "drift":
-                    self._bm25_views_warned[graph_name] = "drift"
+                # The memory holds the reported SIGNATURE (kind + drift
+                # reason): a changed reason is a different diagnosis for the
+                # operator and re-fires.
+                _signature = f"drift: {drift}"
+                if self._bm25_views_warned.get(graph_name) != _signature:
+                    self._bm25_views_warned[graph_name] = _signature
                     logger.warning(
                         f"BM25 view '{view_name}' is linked with a drifted spec ({drift}) — "
                         f"degrading to dense-only for '{collection}'. Dataprep skips an existing "
@@ -1078,11 +1083,14 @@ class GenieaiArangoRetriever(OpeaComponent):
             # failure leaves the graph uncached so the next request retries
             # instead of dying silently.
             self._bm25_views_ensured[graph_name] = time.monotonic()
+            # A recovery closes the episode: the next failure re-announces
+            # instead of being suppressed by the stale first-episode memory.
+            self._bm25_views_warned.pop(graph_name, None)
             return True
         except Exception as e:
             # ViewGetError (HTTP 404) = the view is absent — the "missing"
             # verdict (dataprep creates it at ingest), not a check failure:
-            # same once-per-kind WARNING as before, re-checked per request.
+            # same once-per-episode WARNING as before, re-checked per request.
             if getattr(getattr(e, "response", None), "status_code", None) == 404:
                 if self._bm25_views_warned.get(graph_name) != "missing":
                     self._bm25_views_warned[graph_name] = "missing"
@@ -1091,7 +1099,7 @@ class GenieaiArangoRetriever(OpeaComponent):
                         f"degrading to dense-only for '{collection}'."
                     )
                 return False
-            # Same once-per-kind reporting discipline as the missing-view
+            # Same once-per-episode reporting discipline as the missing-view
             # warning: an ArangoDB outage must not log one ERROR per hybrid
             # request. The check itself keeps re-running (not cached).
             if self._bm25_views_warned.get(graph_name) != "check_error":

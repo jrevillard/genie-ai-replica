@@ -191,6 +191,19 @@ function validateAgentRetrievalKnobs({
       continue; // the drift error above already names it
     }
     const composeDefault = agentRowDefault(agentBlock, knob.name);
+    if (composeDefault === undefined) {
+      // A row this gate cannot read is not a row to fall back past: the
+      // parity gate (a) would also refuse a missing forward, but the
+      // silence here would let a reshaped row (mapping form, re-indent,
+      // inline comment) swap the enforced default for the adapter's
+      // without a word. Name it, the way the adapter-parse misses do.
+      errors.push(
+        `gate drift: the agent-service compose block carries no readable row for ${knob.name} ` +
+          '(- NAME=${NAME:-default}, the list form) - the gate resolves its default from that row; ' +
+          'reshape the row or extend the parser, never weaken it'
+      );
+      continue;
+    }
     const value = resolveValue(envRows.get(knob.name)) ?? resolveValue(composeDefault) ?? parsed.fallback;
     const accepted = knob.caseInsensitive ? parsed.accepted.map((a) => a.toUpperCase()) : parsed.accepted;
     const candidate = knob.caseInsensitive ? value.toUpperCase() : value;

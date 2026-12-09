@@ -753,7 +753,7 @@
           - retriever_arango_search_mode | default('vector', true) == 'vector'
           - retriever_arango_search_start | default('chunk', true) == 'chunk'
           - retriever_arango_distance_strategy | default('COSINE', true) == 'COSINE'
-          - retriever_arango_filter_strategy | default('OR', true) | upper in ['AND', 'OR']
+          - retriever_arango_filter_strategy | default('OR', true) | trim | upper in ['AND', 'OR']
         fail_msg: >-
           The agent tier is enabled (agent_enabled=1) with a retrieval knob the
           agent lane cannot serve. The agent's recorded retrieval surface serves
@@ -930,6 +930,13 @@
       # replicas (" 0/1"), anchored to the replicas column: a bare '0/'
       # substring also lives inside "10/10" or "20/30", which would wedge
       # the gate on any stack scaled to 10+ replicas.
+      # The agent's run-store one-shot (#2437) is exempted BY NAME below: it
+      # completes and sits at 0/1 forever, which this gate reads as an
+      # unhealthy service. The comments live HERE, outside the `until:`
+      # block scalar - YAML has no comments inside a scalar, so a comment
+      # line inside it becomes expression text, and a bare '#' is a Jinja
+      # syntax error at run time (the file still parses, and a syntax
+      # check still passes - only a real deploy reaches the break).
       until: >
         replica_check.stdout_lines
         | reject('search', 'kong-config')
@@ -943,8 +950,6 @@
         | reject('search', 'document-repository-init')
         | reject('search', 'backend-init')
         | reject('search', 'secrets-ssl-init')
-        # The agent's run-store one-shot (#2437): it completes and sits at
-        # 0/1 forever, which this gate reads as an unhealthy service.
         | reject('search', 'agent-run-store-migrations')
         | reject('search', '0/0')
         | select('search', '(^|\s)0/\d')

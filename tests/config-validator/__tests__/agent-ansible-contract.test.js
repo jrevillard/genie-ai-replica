@@ -87,6 +87,21 @@ describe('the Ansible agent-tier contract', () => {
     expect(code).toContain("reject('search', 'agent-run-store-migrations')");
   });
 
+  it('keeps comment text out of the replica gate until expression', () => {
+    // YAML has no comments inside a block scalar: a comment line inside
+    // `until: >` becomes EXPRESSION TEXT, and a bare '#' in a Jinja
+    // conditional is a TemplateSyntaxError at run time - the file still
+    // parses, the syntax check still passes, and only a real deploy
+    // reaches the break (proven in the negative on this MR: the exact
+    // break CI's parse gate could not see). The parsed until value must
+    // therefore carry no '#' at all.
+    const healthTask = playbook
+      .flatMap((play) => play.tasks || [])
+      .find((task) => (task.name || '').startsWith('Verify all running services are healthy'));
+    expect(healthTask).toBeDefined();
+    expect({ untilHasHash: (healthTask.until || '').includes('#') }).toEqual({ untilHasHash: false });
+  });
+
   it('checks the one-shot COMPLETED, so a failed provisioning cannot pass the deploy', () => {
     // The name-based exemption above cannot tell a completed one-shot
     // from a failed one (both read 0/1); the completion is checked on the

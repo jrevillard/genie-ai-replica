@@ -165,4 +165,20 @@ describe('#2425 — the compose surface refuses the combinations the agent lane 
     const result = check(['AGENT_ENABLED=1'], drifted);
     expect(result.errors).toEqual([]);
   });
+
+  test('an unreadable agent-service row is a named drift, not a silent fallback to the adapter default', () => {
+    // A row reshaped past the parser (mapping form, re-indent, inline
+    // comment) must not swap the enforced default for the adapter's
+    // without a word: the drift is named, the way the adapter-parse
+    // misses are.
+    const reshaped = rewriteAgentRow(
+      compose(),
+      'RETRIEVER_ARANGO_SEARCH_MODE=${RETRIEVER_ARANGO_SEARCH_MODE:-vector}',
+      'RETRIEVER_ARANGO_SEARCH_MODE: ${RETRIEVER_ARANGO_SEARCH_MODE:-hybrid} # reshaped'
+    );
+    const result = check(['AGENT_ENABLED=1'], reshaped);
+    expect(
+      result.errors.some((error) => error.includes('gate drift') && error.includes('RETRIEVER_ARANGO_SEARCH_MODE'))
+    ).toBe(true);
+  });
 });

@@ -4,6 +4,9 @@ const { aql } = require('arangojs');
 const { logger, dbService } = require('../shared-lib');
 const { NotFoundError, ForbiddenError } = require('../middleware/errors');
 const { traceQuery } = require('../src/adapters/arangodb/tracing');
+const { pickAllowedFields } = require('../src/domain/chat/history/conversation-fields');
+const { documentKey } = require('../src/adapters/arangodb/document-key');
+const { paginationOf } = require('../src/domain/pagination');
 
 //const initDB = dbService.getConnection();
 
@@ -196,9 +199,7 @@ class ChatHistoryService {
         const docs = messageData.metadata.source_documents;
 
         // Clean the ID just in case
-        const convKey = messageData.conversationId.includes('/')
-          ? messageData.conversationId.split('/').pop()
-          : messageData.conversationId;
+        const convKey = documentKey(messageData.conversationId);
 
         for (const doc of docs) {
           const rawId = doc.document_id || doc.id;
@@ -286,7 +287,7 @@ class ChatHistoryService {
     try {
       logger.info(`Getting conversation with ID: ${conversationId}`);
 
-      const convKey = conversationId.includes('/') ? conversationId.split('/').pop() : conversationId;
+      const convKey = documentKey(conversationId);
       const conversationIdFull = `conversations/${convKey}`;
 
       // Get conversation main document
@@ -540,13 +541,7 @@ class ChatHistoryService {
 
       return {
         conversations,
-        pagination: {
-          total: totalCount,
-          limit,
-          offset,
-          pages: Math.ceil(totalCount / limit),
-          currentPage: Math.floor(offset / limit) + 1
-        }
+        pagination: paginationOf(totalCount, limit, offset)
       };
     } catch (error) {
       logger.error(`Error getting conversations for user ${userId}:`, error);
@@ -662,13 +657,7 @@ class ChatHistoryService {
 
       return {
         messages,
-        pagination: {
-          total: totalCount,
-          limit,
-          offset,
-          pages: Math.ceil(totalCount / limit),
-          currentPage: Math.floor(offset / limit) + 1
-        }
+        pagination: paginationOf(totalCount, limit, offset)
       };
     } catch (error) {
       logger.error(`Error getting messages for conversation ${conversationId}:`, error);
@@ -688,30 +677,19 @@ class ChatHistoryService {
 
       const allowedFields = ['title', 'isStarred', 'isArchived', 'tags', 'category'];
 
-      // Filter out non-allowed fields, and treat null exactly like absent.
-      //
-      // Several clients serialise *every* optional field, writing null for the
-      // ones the caller did not set (the Flutter OpenAPI client's generated
-      // toJson() does this — see api_chat_conversations_conversation_id_patch_request.dart
-      // which emits "isArchived": null on a body that only meant to set a title).
-      // Letting null through wrote `isArchived: null` over a stored `false`, and
-      // the list queries filter on `isArchived == false` — in AQL `null == false`
-      // is false, so the record vanished from the user's own list. A partial
-      // update must never erase a field the caller did not intend to set.
-      const filteredData = {};
-      for (const field of allowedFields) {
-        if (updateData[field] !== undefined && updateData[field] !== null) {
-          filteredData[field] = updateData[field];
-        }
-      }
+      // Filter out non-allowed fields, and treat null exactly like absent
+      // (conversation-fields.pickAllowedFields states why).
+      const filteredData = pickAllowedFields(updateData, allowedFields);
 
-      // Always update the 'updated' timestamp
-      filteredData.updated = new Date().toISOString();
-
+      // The guard tests the PICKED fields: stamped first, `updated` would
+      // always make the object non-empty and the guard could never fire.
       if (Object.keys(filteredData).length === 0) {
         logger.warn('No valid fields to update');
         throw new Error('No valid fields to update');
       }
+
+      // Always update the 'updated' timestamp
+      filteredData.updated = new Date().toISOString();
 
       // Update the conversation
       const updatedConv = await this.conversations.update(conversationId, filteredData, { returnNew: true });
@@ -848,7 +826,7 @@ class ChatHistoryService {
     try {
       logger.info(`Deleting conversation ${conversationId} for user ${userId}`);
 
-      const convKey = conversationId.includes('/') ? conversationId.split('/').pop() : conversationId;
+      const convKey = documentKey(conversationId);
       const conversationIdFull = `conversations/${convKey}`;
 
       // Verify permission
@@ -1730,30 +1708,19 @@ class ChatHistoryService {
 
       const allowedFields = ['name', 'description', 'isArchived', 'color', 'icon', 'parentFolderId', 'order'];
 
-      // Filter out non-allowed fields, and treat null exactly like absent.
-      //
-      // Several clients serialise *every* optional field, writing null for the
-      // ones the caller did not set (the Flutter OpenAPI client's generated
-      // toJson() does this — see api_chat_conversations_conversation_id_patch_request.dart
-      // which emits "isArchived": null on a body that only meant to set a title).
-      // Letting null through wrote `isArchived: null` over a stored `false`, and
-      // the list queries filter on `isArchived == false` — in AQL `null == false`
-      // is false, so the record vanished from the user's own list. A partial
-      // update must never erase a field the caller did not intend to set.
-      const filteredData = {};
-      for (const field of allowedFields) {
-        if (updateData[field] !== undefined && updateData[field] !== null) {
-          filteredData[field] = updateData[field];
-        }
-      }
+      // Filter out non-allowed fields, and treat null exactly like absent
+      // (conversation-fields.pickAllowedFields states why).
+      const filteredData = pickAllowedFields(updateData, allowedFields);
 
-      // Always update the 'updated' timestamp
-      filteredData.updated = new Date().toISOString();
-
+      // The guard tests the PICKED fields: stamped first, `updated` would
+      // always make the object non-empty and the guard could never fire.
       if (Object.keys(filteredData).length === 0) {
         logger.warn('No valid fields to update');
         throw new Error('No valid fields to update');
       }
+
+      // Always update the 'updated' timestamp
+      filteredData.updated = new Date().toISOString();
 
       // Update the folder
       const updatedFolder = await this.db.collection('folders').update(folderId, filteredData, { returnNew: true });

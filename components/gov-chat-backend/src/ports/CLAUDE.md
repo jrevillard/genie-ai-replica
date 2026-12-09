@@ -11,17 +11,17 @@ view. JSDoc typedefs only; the module exports nothing (`module.exports = {}`).
 
 ## Existing ports
 
-| Port                 | Capability                                                       | Connector(s)                           |
-| -------------------- | ---------------------------------------------------------------- | -------------------------------------- |
-| `llm-chat`           | ask the assistant, get the answer                                | `adapters/opea`                        |
-| `chat-history`       | a query becomes a conversation                                   | legacy `services/chat-history-service` |
-| `session-store`      | persist/read sessions                                            | `adapters/arangodb/session-store`      |
-| `file-store`         | store user uploads                                               | `adapters/local-fs`                    |
-| `log-reader`         | read the log store                                               | `adapters/victorialogs`                |
-| `retrieval-config`   | ask OKF what may be retrieved                                    | `adapters/okf`                         |
-| `weather-provider`   | forecast for a point                                             | `adapters/open-meteo`                  |
-| `http-client`        | probe the deployment's own URLs                                  | `adapters/self-probe`                  |
-| `conversation-store` | read a conversation with its messages, categories, owners, files | `adapters/arangodb/conversation-store` |
+| Port                 | Capability                                                                    | Connector(s)                           |
+| -------------------- | ----------------------------------------------------------------------------- | -------------------------------------- |
+| `llm-chat`           | ask the assistant, get the answer                                             | `adapters/opea`                        |
+| `chat-history`       | a query becomes a conversation                                                | legacy `services/chat-history-service` |
+| `session-store`      | persist/read sessions                                                         | `adapters/arangodb/session-store`      |
+| `file-store`         | store user uploads                                                            | `adapters/local-fs`                    |
+| `log-reader`         | read the log store                                                            | `adapters/victorialogs`                |
+| `retrieval-config`   | ask OKF what may be retrieved                                                 | `adapters/okf`                         |
+| `weather-provider`   | forecast for a point                                                          | `adapters/open-meteo`                  |
+| `http-client`        | probe the deployment's own URLs                                               | `adapters/self-probe`                  |
+| `conversation-store` | read a conversation (messages, categories, owners, files) and a folder detail | `adapters/arangodb/conversation-store` |
 
 ## Adding a port
 

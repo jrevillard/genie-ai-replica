@@ -147,6 +147,13 @@ describe('the Ansible agent-tier contract', () => {
       // silently mismatch here.
       const fallbackEscaped = parsed.fallback.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       expect(condition).toMatch(new RegExp(`${ansibleVar} \\| default\\('${fallbackEscaped}', true\\)`));
+      // The condition must mirror the adapter's own normalization: a knob
+      // the adapter case-folds (the filter strategy) is trimmed and
+      // uppercased by the condition too, or a served lowercase/whitespace
+      // spelling would be falsely refused at deploy time.
+      if (knob.caseInsensitive) {
+        expect(condition).toMatch(new RegExp(`${ansibleVar} \\| default\\('[^']*', true\\) \\| trim \\| upper in`));
+      }
     }
     expect(refusal).toContain('RETRIEVER_ARANGO_SEARCH_MODE');
   });

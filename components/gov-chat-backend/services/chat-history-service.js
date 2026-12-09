@@ -335,131 +335,25 @@ class ChatHistoryService {
       const userIdWithPrefix = `users/${userKey}`;
       logger.info(`Using complete user path: ${userIdWithPrefix}`);
 
-      // Parse options
       const limit = options.limit || 20;
       const offset = options.offset || 0;
       const includeArchived = options.includeArchived || false;
       const filterStarred = options.filterStarred || false;
       const searchTerm = options.searchTerm || '';
 
-      // Build query with conditional search filter — cannot use ternary with aql
-      // templates because a falsy '' value becomes a bind var that breaks AQL syntax
-      let query;
-      if (searchTerm) {
-        query = aql`
-          FOR edge IN userConversations
-            FILTER edge._from == ${userIdWithPrefix}
-            LET conversation = DOCUMENT(edge._to)
-            FILTER ${includeArchived} ? true : conversation.isArchived == false
-            FILTER ${filterStarred} ? conversation.isStarred == true : true
-            FILTER (
-              LIKE(LOWER(conversation.title), CONCAT("%", LOWER(${searchTerm}), "%")) OR
-              LIKE(LOWER(conversation.lastMessage), CONCAT("%", LOWER(${searchTerm}), "%")) OR
-              LIKE(LOWER(conversation.category), CONCAT("%", LOWER(${searchTerm}), "%"))
-            )
-            SORT conversation.updated DESC
-            LIMIT ${offset}, ${limit}
-            LET messagePreview = (
-              FOR msg IN messages
-                FILTER msg.conversationId == PARSE_IDENTIFIER(conversation._id).key
-                SORT msg.sequence DESC
-                LIMIT 1
-                RETURN msg
-            )[0]
-            RETURN {
-              _id: conversation._id,
-              _key: conversation._key,
-              title: conversation.title,
-              lastMessage: conversation.lastMessage,
-              created: conversation.created,
-              updated: conversation.updated,
-              messageCount: conversation.messageCount,
-              isStarred: conversation.isStarred,
-              isArchived: conversation.isArchived,
-              category: conversation.category,
-              tags: conversation.tags,
-              userRole: edge.role,
-              lastViewedAt: edge.lastViewedAt,
-              lastMessagePreview: messagePreview
-            }
-        `;
-      } else {
-        query = aql`
-          FOR edge IN userConversations
-            FILTER edge._from == ${userIdWithPrefix}
-            LET conversation = DOCUMENT(edge._to)
-            FILTER ${includeArchived} ? true : conversation.isArchived == false
-            FILTER ${filterStarred} ? conversation.isStarred == true : true
-            SORT conversation.updated DESC
-            LIMIT ${offset}, ${limit}
-            LET messagePreview = (
-              FOR msg IN messages
-                FILTER msg.conversationId == PARSE_IDENTIFIER(conversation._id).key
-                SORT msg.sequence DESC
-                LIMIT 1
-                RETURN msg
-            )[0]
-            RETURN {
-              _id: conversation._id,
-              _key: conversation._key,
-              title: conversation.title,
-              lastMessage: conversation.lastMessage,
-              created: conversation.created,
-              updated: conversation.updated,
-              messageCount: conversation.messageCount,
-              isStarred: conversation.isStarred,
-              isArchived: conversation.isArchived,
-              category: conversation.category,
-              tags: conversation.tags,
-              userRole: edge.role,
-              lastViewedAt: edge.lastViewedAt,
-              lastMessagePreview: messagePreview
-            }
-        `;
-      }
-
-      // Log and execute the query
       logger.info(`Executing simplified query for user path: ${userIdWithPrefix}`);
-      const cursor = await traceQuery(() => this.db.query(query), {
-        collection: 'conversations',
-        operation: 'FOR'
-      });
-      const conversations = await cursor.all();
+      const { conversations, totalCount } = await traceQuery(
+        () =>
+          this.conversationStore.findUserConversations(userKey, {
+            limit,
+            offset,
+            includeArchived,
+            filterStarred,
+            searchTerm
+          }),
+        { collection: 'conversations', operation: 'FOR' }
+      );
       logger.info(`Found ${conversations.length} conversations for user ${userIdWithPrefix}`);
-
-      // Simplified count query (same conditional approach)
-      let countQuery;
-      if (searchTerm) {
-        countQuery = aql`
-          RETURN LENGTH(
-            FOR edge IN userConversations
-              FILTER edge._from == ${userIdWithPrefix}
-              LET conversation = DOCUMENT(edge._to)
-              FILTER ${includeArchived} ? true : conversation.isArchived == false
-              FILTER ${filterStarred} ? conversation.isStarred == true : true
-              FILTER (
-                LIKE(LOWER(conversation.title), CONCAT("%", LOWER(${searchTerm}), "%")) OR
-                LIKE(LOWER(conversation.lastMessage), CONCAT("%", LOWER(${searchTerm}), "%")) OR
-                LIKE(LOWER(conversation.category), CONCAT("%", LOWER(${searchTerm}), "%"))
-              )
-              RETURN 1
-          )
-        `;
-      } else {
-        countQuery = aql`
-          RETURN LENGTH(
-            FOR edge IN userConversations
-              FILTER edge._from == ${userIdWithPrefix}
-              LET conversation = DOCUMENT(edge._to)
-              FILTER ${includeArchived} ? true : conversation.isArchived == false
-              FILTER ${filterStarred} ? conversation.isStarred == true : true
-              RETURN 1
-          )
-        `;
-      }
-
-      const countCursor = await this.db.query(countQuery);
-      const totalCount = (await countCursor.next()) || 0;
 
       return {
         conversations,

@@ -20,6 +20,10 @@
 // @property {(queryId: string) => Promise<Array<Object>>} findMessagesForQuery
 //   The messages a query produced, each with its conversation and the
 //   relationship (response type, confidence, created at) that links them.
+// @property {(userKey: string, page: {limit: number, offset: number, includeArchived: boolean, filterStarred: boolean, searchTerm: string}) => Promise<{conversations: Array<Object>, totalCount: number}>} findUserConversations
+//   One page of a user's conversations (each with its message preview and
+//   the caller's role on the edge), filtered and counted with the same
+//   criteria.
 //
 // Implemented by adapters/arangodb/conversation-store. Wired by the legacy
 // chat-history service during the migration; the host injects it once that

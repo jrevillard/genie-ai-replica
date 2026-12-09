@@ -440,11 +440,11 @@ def test_the_run_hands_the_bearer_to_every_case(monkeypatch):
     and dropped it would 401 every row."""
     seen = []
     monkeypatch.setattr(runner, "eval_bearer", lambda: "Bearer the-token")
-    monkeypatch.setattr(
-        runner,
-        "run_one_case_c",
-        lambda case, base_url=None, deadline_ms=None, bearer=None: seen.append(bearer) or {"id": case["id"], "outcome": "error"},
-    )
+    def _record(case, base_url=None, deadline_ms=None, bearer=None):
+        seen.append(bearer)
+        return {"id": case["id"], "outcome": "error"}
+
+    monkeypatch.setattr(runner, "run_one_case_c", _record)
     monkeypatch.setattr(runner, "_fetch_json", lambda url, timeout=60.0: {"data": []})
     runner.run("http://agent", "http://traces", [{"id": "q1", "query": "q"}], 1000, 0.05)
     assert seen == ["Bearer the-token"]

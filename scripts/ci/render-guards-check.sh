@@ -1275,6 +1275,46 @@ expect_env_values "a quoted capitalized smtp flag renders ON" \
   test-genieai-umbrella-keycloak-convergence EMAIL_SMTP_STARTTLS "true" \
   -- $(valid_flags) --set-string data.keycloak.smtp.starttls=True
 
+# 38. The OKF tier's HIGH-AVAILABILITY posture (ADR agentic-018 T13, ruling
+#     R1): okf-server is the single authorization authority and must answer
+#     while a pod is lost, so it runs TWO replicas behind a
+#     PodDisruptionBudget. The budget is not "present" — its minAvailable
+#     is the ARITHMETIC replicas - 1, so a voluntary disruption (a node
+#     drain) can never take the resolver down. The gate reads the
+#     arithmetic and refuses anything else BY NAME.
+#
+#     The tier is dark by default (okf.enabled), so these cases switch it
+#     on; the GPU endpoint is what the tier's sibling templates require.
+okf_flags() {
+  echo "--set okf.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444"
+}
+
+expect_fail "the OKF tier with a budget that is not replicas - 1" \
+  "podDisruptionBudget.minAvailable must be replicas - 1 (1), got 2" \
+  $(valid_flags) $(okf_flags) --set services.okf-server.podDisruptionBudget.minAvailable=2
+
+expect_fail "the OKF tier with a replica count the gate cannot interpret" \
+  "services.okf-server.replicas must be an integer" \
+  $(valid_flags) $(okf_flags) --set services.okf-server.replicas=abc
+
+expect_fail "the OKF tier with a replica count below one" \
+  "services.okf-server.replicas must be at least 1" \
+  $(valid_flags) $(okf_flags) --set services.okf-server.replicas=0
+
+#     The shipped posture renders: two replicas, and the budget beside
+#     them. The values are asserted per DOCUMENT (the render carries
+#     several replicas: lines and several budgets), so each needle
+#     discriminates on its own.
+expect_doc_contains_all "the OKF tier renders two replicas" \
+  "Deployment:test-genieai-umbrella-okf-server" \
+  "replicas: 2" \
+  -- $(valid_flags) $(okf_flags)
+
+expect_doc_contains_all "the OKF tier's budget keeps one pod standing" \
+  "PodDisruptionBudget:test-genieai-umbrella-okf-server" \
+  "minAvailable: 1" \
+  -- $(valid_flags) $(okf_flags)
+
 if [ "${fails}" -ne 0 ]; then
   echo
   echo "${fails} render guard(s) did not behave as documented."

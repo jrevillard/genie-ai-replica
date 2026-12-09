@@ -1209,6 +1209,29 @@ services:
       storageClassName: ""      # "" = inherit pluggable.storageClassName ("" itself = cluster default)
     podDisruptionBudget: null
 
+  # The OKF tier's server — its HIGH-AVAILABILITY posture (ADR agentic-018
+  # T13: okf-server becomes highly available BEFORE it joins the admission
+  # critical path, where it is the single authorization authority).
+  #
+  # Two replicas: the resolver must answer while a pod is lost. The drain
+  # that runs beside it claims rows through a LEASE in the database (the
+  # owner token on the claim), so the replicas drain the same queue without
+  # claiming each other's rows.
+  #
+  # The PodDisruptionBudget is ARITHMETIC, not decorative: its
+  # minAvailable must be replicas - 1 — the budget exists to keep ONE pod
+  # standing through a voluntary disruption (a node drain must never take
+  # the authorization resolver down). The chart REFUSES a budget that is
+  # not replicas - 1, and refuses a replica count it cannot interpret.
+  #
+  # PREREQUISITE: the tier is DARK by default (okf.enabled), and the
+  # Studio's detached async jobs (suggest tags, dedup analysis, bulk PII)
+  # keep their state in the pod that started them — they must move to a
+  # shared store before the OKF tier is enabled on a fleet.
+  okf-server:
+    replicas: 2
+    podDisruptionBudget: { minAvailable: 1 }
+
 # OKF tier (the knowledge-frame server and its PII / RAGAS sidecars).
 # Disabled by default — the same dark default the Compose file ships
 # (`OKF_ENABLED=0`, replicas 0): the deployment wiring below (the

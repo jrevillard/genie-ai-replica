@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Authorization-QPS probe — the okf-server resolver under fleet-scale concurrency.
+
+WHY (ADR agentic-018 T13): okf-server is the single authorization authority.
+The scope is derived ONCE per agent run through its resolver, so the resolver
+sits on the admission critical path: a slow or failing resolver costs every
+concurrent run (a failure degrades to the BFF's fail-closed default — the run
+refuses, it does not proceed unguarded). The platform needs a MEASURED
+ceiling under fleet-scale concurrency and an SLO to hold it to; this probe is
+how the number is taken.
+
+WHAT IT MEASURES: GET /api/okf/authz/graphs — the derivation every agent run
+performs — driven by N concurrent workers for DURATION seconds. It reports the
+achieved QPS, the latency percentiles, and the status/error census. The
+SLO (no 5xx, p99 within the run's latency budget) is judged against the
+census, not against a throughput number the venue happens to reach.
+
+PROCEDURE (the venue run is the orchestrator's to schedule — this probe never
+repoints or deploys the shared stack):
+
+  1. Point OKF_SERVER at the okf-server address under test
+     (in-cluster: http://okf-server:3002; through the edge: the public URL).
+  2. Provide a realm token: OKF_TOKEN, or leave it unset and let the probe
+     mint one through the venue's temp-ROPC dance (scripts/acceptance/_venue.py).
+  3. Run it at the fleet's concurrency:
+       N=64 DURATION=60 python3 scripts/acceptance/probe_okf_authz_qps.py
+     N is the number of CONCURRENT agent runs the fleet can hold (the
+     admission lane's slots x the agent replicas); DURATION covers the
+     derivation burst of a full run cycle.
+  4. Read the JSON summary: `qps`, the latency percentiles, and
+     `status_counts`. A 5xx in the census FAILS the objective (the resolver
+     degraded the runs to the fail-closed default); a p99 above the budget
+     FAILS the latency objective.
+  5. Record the measured ceiling in docs/adr/agentic-018-agentic-platform-target.md
+     (T13) and the ADR-017 NOT-settled line.
+
+Env:
+  OKF_SERVER  base URL (default http://okf-server:3002)
+  OKF_TOKEN   the caller's bearer (unset = mint one through the venue helper)
+  N           concurrent workers (default 16)
+  DURATION    seconds (default 30)
+  TIMEOUT     per-request timeout, seconds (default 10)
+  OKF_PATH    the derivation endpoint (default /api/okf/authz/graphs)
+"""
+import json
+import os
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+
+OKF_SERVER = os.environ.get("OKF_SERVER", "http://okf-server:3002").rstrip("/")
+OKF_PATH = os.environ.get("OKF_PATH", "/api/okf/authz/graphs")
+N = int(os.environ.get("N", "16"))
+DURATION = float(os.environ.get("DURATION", "30"))
+TIMEOUT = float(os.environ.get("TIMEOUT", "10"))
+
+
+def bearer():
+    token = os.environ.get("OKF_TOKEN", "").strip()
+    if token:
+        return token
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from _venue import mint  # noqa: E402  (the venue's temp-ROPC dance)
+
+    return mint()
+
+
+def one_worker(token, deadline, latencies, statuses, errors, lock):
+    """One concurrent caller: hammer the derivation until the deadline."""
+    url = OKF_SERVER + OKF_PATH
+    while time.time() < deadline:
+        t0 = time.time()
+        req = urllib.request.Request(url, headers={"Authorization": "Bearer " + token, "Accept": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+                r.read()
+                status = r.status
+        except urllib.error.HTTPError as e:
+            status = e.code
+            try:
+                e.read()
+            except Exception:
+                pass
+        except Exception as e:  # transport / timeout — a FAILED derivation
+            status = "error"
+            with lock:
+                errors.append(f"{type(e).__name__}: {str(e)[:120]}")
+        elapsed = time.time() - t0
+        with lock:
+            statuses[str(status)] = statuses.get(str(status), 0) + 1
+            latencies.append(elapsed)
+
+
+def percentile(values, p):
+    if not values:
+        return None
+    ordered = sorted(values)
+    idx = min(len(ordered) - 1, max(0, int(round((p / 100.0) * (len(ordered) - 1)))))
+    return round(ordered[idx] * 1000, 1)
+
+
+def main():
+    token = bearer()
+    latencies = []
+    statuses = {}
+    errors = []
+    lock = threading.Lock()
+    deadline = time.time() + DURATION
+    threads = [threading.Thread(target=one_worker, args=(token, deadline, latencies, statuses, errors, lock)) for _ in range(N)]
+    t0 = time.time()
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    elapsed = time.time() - t0
+
+    calls = len(latencies)
+    summary = {
+        "target": OKF_SERVER + OKF_PATH,
+        "concurrency": N,
+        "duration_s": round(elapsed, 1),
+        "calls": calls,
+        "qps": round(calls / elapsed, 1) if elapsed > 0 else 0,
+        "latency_ms": {
+            "p50": percentile(latencies, 50),
+            "p90": percentile(latencies, 90),
+            "p99": percentile(latencies, 99),
+            "max": round(max(latencies) * 1000, 1) if latencies else None,
+        },
+        "status_counts": statuses,
+        "errors": len(errors),
+        "error_samples": errors[:5],
+        # The objective, judged from the census: a 5xx means the resolver
+        # degraded the runs to the fail-closed default — the ceiling is not
+        # met, whatever the throughput says.
+        "objective": {
+            "no_5xx": not any(s.startswith("5") for s in statuses),
+            "no_transport_error": not errors,
+        },
+    }
+    print(json.dumps(summary, indent=2))
+    return 0 if summary["objective"]["no_5xx"] and summary["objective"]["no_transport_error"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

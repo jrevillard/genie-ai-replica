@@ -212,6 +212,41 @@ variant suffix (this image has no slim build). */ -}}
 {{- $valsServices := $vals.services | default dict -}}
 {{- $_ := set $valsServices "okf-server" (mergeOverwrite $svcVals (index $valsServices "okf-server" | default dict)) -}}
 {{- $_ := set $vals "services" $valsServices -}}
+{{- /* THE HA GATE (ADR agentic-018 T13, ruling R1). Two replicas is the
+posture: okf-server is the single authorization authority and must answer
+while a pod is lost. The PodDisruptionBudget is not "present" — its
+minAvailable is the ARITHMETIC replicas - 1, so a voluntary disruption
+(a node drain) can never take the resolver down, and the render REFUSES a
+value it cannot interpret.
+
+The gate reads the EFFECTIVE service block (the operator's
+services.okf-server merged over the derived one), which is the same block
+the Deployment and the budget read — one source, one reading. */ -}}
+{{- $okfSvc := index $valsServices "okf-server" -}}
+{{- $replicasRaw := $okfSvc.replicas -}}
+{{- if kindIs "invalid" $replicasRaw -}}
+{{- fail "okf-server: services.okf-server.replicas is not declared — the HA posture needs a replica count (2 keeps the authorization resolver answering while a pod is lost)" -}}
+{{- end -}}
+{{- if not (or (kindIs "float64" $replicasRaw) (kindIs "int64" $replicasRaw)) -}}
+{{- fail (printf "okf-server: services.okf-server.replicas must be an integer, got %T (%v)" $replicasRaw $replicasRaw) -}}
+{{- end -}}
+{{- $replicas := int $replicasRaw -}}
+{{- if lt $replicas 1 -}}
+{{- fail (printf "okf-server: services.okf-server.replicas must be at least 1, got %d" $replicas) -}}
+{{- end -}}
+{{- if ge $replicas 2 -}}
+{{- $pdb := $okfSvc.podDisruptionBudget | default dict -}}
+{{- if not (hasKey $pdb "minAvailable") -}}
+{{- fail (printf "okf-server: services.okf-server.podDisruptionBudget.minAvailable is required at %d replicas — the budget is what keeps ONE pod standing through a voluntary disruption" $replicas) -}}
+{{- end -}}
+{{- $minRaw := $pdb.minAvailable -}}
+{{- if not (or (kindIs "float64" $minRaw) (kindIs "int64" $minRaw)) -}}
+{{- fail (printf "okf-server: services.okf-server.podDisruptionBudget.minAvailable must be an integer, got %T (%v)" $minRaw $minRaw) -}}
+{{- end -}}
+{{- if ne (int $minRaw) (sub $replicas 1) -}}
+{{- fail (printf "okf-server: services.okf-server.podDisruptionBudget.minAvailable must be replicas - 1 (%d), got %d" (sub $replicas 1) (int $minRaw)) -}}
+{{- end -}}
+{{- end -}}
 {{- $ctx := dict "name" "okf-server" "component" "okf-server" "Values" $vals "Chart" .Chart "Release" .Release -}}
 {{- include "genieai-umbrella.serviceDeployment" $ctx }}
 ---
@@ -229,4 +264,10 @@ spec:
       targetPort: 3002
   selector:
     {{- include "genieai-common.serviceSelector" (dict "Chart" .Chart "Release" .Release "Values" .Values "component" "okf-server") | nindent 4 }}
+---
+{{- /* The budget rides with the workload it protects: the shared pdb-bundler
+covers the five core services, and okf-server is not one of them — the
+tier's own template carries its budget (the same minAvailable the gate
+above checked against replicas - 1). */ -}}
+{{- include "genieai-umbrella.pdbForService" $ctx -}}
 {{- end -}}

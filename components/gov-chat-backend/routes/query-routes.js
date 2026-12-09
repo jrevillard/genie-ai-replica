@@ -177,13 +177,17 @@ module.exports = (queryService) => {
    * revealed. The doc read back is the caller's own, so a route may answer
    * from it without a second fetch.
    *
+   * The read is ownership-FILTERED (one AQL, the comparison inside the
+   * database): a foreign doc and a missing one then do the same work behind
+   * the same answer, and the response time cannot tell them apart (#2423).
+   *
    * @param {string} queryId - The `queries` doc key the caller addresses.
    * @param {string} userId - The authenticated caller (`req.user.iss_sub`).
    * @returns {Promise<Object>} The caller's own query doc.
    */
   async function ownedQueryOr404(queryId, userId) {
-    const query = await queryService.getQuery(queryId);
-    if (query?.userId !== userId) {
+    const query = await queryService.getOwnedQuery(queryId, userId);
+    if (!query) {
       throw new NotFoundError('Query not found');
     }
     return query;
@@ -1858,10 +1862,11 @@ module.exports = (queryService) => {
 
       logger.info(`Creating conversation from query ${queryId} with options: ${JSON.stringify(options)}`);
 
-      // The ownership gate lives in the service chain: the caller's id travels
-      // down to ChatHistoryService's gate, where a foreign query and a missing
-      // one share ONE 404 (the #2401/#2416 idiom) — the victim's text never
-      // reaches the caller's conversation.
+      // The ownership gate lives in the service chain: the caller's id
+      // travels down and the FIRST gate is the ownership-filtered read in
+      // QueryService.createConversationFromQuery (#2423), where a foreign
+      // query and a missing one share ONE 404 (the #2401/#2416 idiom) — the
+      // victim's text never reaches the caller's conversation.
       const result = await queryService.createConversationFromQuery(queryId, options, userId);
       res.status(201).json(result);
     } catch (error) {
@@ -1935,11 +1940,10 @@ module.exports = (queryService) => {
       logger.info(`Linking query ${queryId} to message ${messageId} with options: ${JSON.stringify(options)}`);
 
       // The ownership gate before the link write: a foreign query and a
-      // missing one share ONE 404 (the #2401/#2416 idiom).
-      const query = await queryService.getQuery(queryId);
-      if (query?.userId !== userId) {
-        throw new NotFoundError('Query not found');
-      }
+      // missing one share ONE 404 (the #2401/#2416 idiom), behind the same
+      // work — the gate is the router's shared one, so the link route does
+      // not resolve-then-compare on its own (#2423).
+      await ownedQueryOr404(queryId, userId);
 
       const result = await queryService.linkQueryToMessage(queryId, messageId, options, req.user._key);
       res.json(result);

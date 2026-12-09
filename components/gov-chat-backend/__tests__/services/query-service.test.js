@@ -292,20 +292,6 @@ describe('QueryService', () => {
     });
   });
 
-  describe('getQuery', () => {
-    it('should return query document by ID', async () => {
-      const result = await queryService.getQuery('query-1');
-      expect(mockQueriesCollection.document).toHaveBeenCalledWith('query-1');
-      expect(result).toBeDefined();
-      expect(result._key).toBe('query-1');
-    });
-
-    it('should propagate DB errors', async () => {
-      mockQueriesCollection.document.mockRejectedValueOnce(new Error('Not found'));
-      await expect(queryService.getQuery('invalid')).rejects.toThrow('Not found');
-    });
-  });
-
   describe('deleteQuery', () => {
     it('should delete query and its edges', async () => {
       mockDb.query.mockResolvedValue(createMockCursor([]));
@@ -375,24 +361,34 @@ describe('QueryService', () => {
     });
   });
 
-  describe('getQuery', () => {
-    it('maps the driver not-found (1202) to the typed NotFoundError — one rule home with markQueryAsAnswered', async () => {
-      const error = new Error('document not found');
-      error.name = 'ArangoError';
-      error.errorNum = 1202;
-      mockQueriesCollection.document.mockRejectedValueOnce(error);
-      await expect(queryService.getQuery('invalid')).rejects.toThrow('Query not found');
+  // The ownership-filtered read (#2423): the comparison happens INSIDE the
+  // database, so a foreign doc and a missing one are the SAME empty answer
+  // and the work behind the two 404 paths is the same.
+  describe('getOwnedQuery', () => {
+    it("asks the database for the CALLER'S OWN doc — the owner is in the query, not in a comparison afterwards", async () => {
+      mockDb.query.mockResolvedValueOnce(createMockCursor([{ _key: 'q1', userId: 'user-1' }]));
+
+      const result = await queryService.getOwnedQuery('q1', 'user-1');
+
+      expect(result).toEqual({ _key: 'q1', userId: 'user-1' });
+      expect(mockDb.query).toHaveBeenCalledTimes(1);
+      const [statement, params] = mockDb.query.mock.calls[0];
+      // ONE filter clause, the owner among its predicates: the database
+      // refuses a foreign doc, the service never sees it.
+      expect(statement).toContain('q._key == @queryId AND q.userId == @userId');
+      expect(params).toEqual({ queryId: 'q1', userId: 'user-1' });
+    });
+
+    it('answers the SAME empty result for a foreign doc and for a missing one', async () => {
+      mockDb.query.mockResolvedValueOnce(createMockCursor([]));
+
+      await expect(queryService.getOwnedQuery('q1', 'user-1')).resolves.toBeNull();
     });
 
     it('propagates a transport-class failure unchanged — an outage is not a not-found', async () => {
-      mockQueriesCollection.document.mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
-      await expect(queryService.getQuery('query-1')).rejects.toThrow('connect ECONNREFUSED');
-    });
+      mockDb.query.mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
 
-    it('returns the query', async () => {
-      mockQueriesCollection.document.mockResolvedValueOnce({ _key: 'q1', text: 'test' });
-      const result = await queryService.getQuery('query-1');
-      expect(result.text).toBe('test');
+      await expect(queryService.getOwnedQuery('q1', 'user-1')).rejects.toThrow('connect ECONNREFUSED');
     });
   });
 
@@ -1601,11 +1597,9 @@ describe('QueryService', () => {
     });
 
     it('should create conversation from query and forward the CALLER id to the gate', async () => {
-      mockQueriesCollection.document.mockResolvedValueOnce({
-        _key: 'query-1',
-        text: 'test query',
-        userId: 'user-1'
-      });
+      // The ownership-filtered read: the database answers with the caller's
+      // OWN doc, or with nothing (#2423).
+      mockDb.query.mockResolvedValueOnce(createMockCursor([{ _key: 'query-1', text: 'test query', userId: 'user-1' }]));
       const result = await queryService.createConversationFromQuery(
         'query-1',
         {
@@ -1628,11 +1622,7 @@ describe('QueryService', () => {
     });
 
     it('should use query text as default title', async () => {
-      mockQueriesCollection.document.mockResolvedValueOnce({
-        _key: 'query-1',
-        text: 'test query',
-        userId: 'user-1'
-      });
+      mockDb.query.mockResolvedValueOnce(createMockCursor([{ _key: 'query-1', text: 'test query', userId: 'user-1' }]));
       await queryService.createConversationFromQuery('query-1', {}, 'caller-1');
       expect(queryService.chatHistoryService.createConversationFromQuery).toHaveBeenCalledWith(
         'query-1',
@@ -1671,7 +1661,8 @@ describe('QueryService', () => {
     });
 
     it('should throw NotFoundError when query does not exist', async () => {
-      mockQueriesCollection.document.mockResolvedValueOnce(null);
+      // The owned read is empty for a missing doc AND for a foreign one.
+      mockDb.query.mockResolvedValueOnce(createMockCursor([]));
       await expect(queryService.createConversationFromQuery('invalid', {}, 'caller-1')).rejects.toThrow(
         'Query not found'
       );

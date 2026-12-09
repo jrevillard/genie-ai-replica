@@ -17,6 +17,7 @@
 - **NO new Keycloak client, NO secret, NO client_credentials wiring.** The `backend-agent-client` realm block, `KC_AGENT_CLIENT_SECRET`, the `kc-agent-client-secret` Secret, the `clientSecrets.agentClient` row, the convergence-Job/render-flag additions, the BFF `agent-service-token.js` minter and its header attachment at both POST sites, the driver's client_credentials identity, the Breaking changelog entry and the `docs/UPGRADE.md` section that document a mandatory secret — ALL DROPPED (they were on the closed !1289 branch; nothing of that shape lands here).
 - KISS/LEAN: the smallest change that satisfies the re-scoped contract. No new auth framework, no token-stack refactor, no new config flag beyond the issuer/realm config the operator named.
 - The operator's rulings of 2026-12-08 (the final contract): the run body carries NO identity (the asserted-caller comparison is REMOVED); NO audience check (the validator keeps the fleet's checks); the realm file has NO diff.
+- **Superseded below**: every later mention of the subject binding (`subject_matches`, `require_run_caller(..., asserted_user_id)`, the cross-client replay risk) describes the 2026-12-07 shape the 2026-12-08 rulings replaced. Kept as the historic record of this plan, not as the contract.
 - E2E never in CI: unit + contract tests only.
 - Chart version: every chart-touching commit carries its bump, strictly above the tip (the tip carries 0.2.218 → this branch starts at **0.2.219**).
 - English artifacts. Mobile twin: none (server-to-server).

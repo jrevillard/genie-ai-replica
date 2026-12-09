@@ -15,9 +15,9 @@ value: nothing new travels the wire (ADR agentic-015, Decision 2 revised
 
 Acceptance criterion (b) of issue #2369 lives here: a continuation minted
 by the shipped mint code — the pre-change format, untouched by this change —
-resumes over an authenticated leg, and the SAME continuation presented by
-another caller is refused with a clean client-facing 401. Never a hang,
-never a silent failure.
+resumes over an authenticated leg (it reaches the orchestrator's own
+resume validation), and the same continuation without a bearer is refused
+with a clean client-facing 401. Never a hang, never a silent failure.
 """
 
 from fastapi.testclient import TestClient

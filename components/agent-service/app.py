@@ -739,10 +739,10 @@ async def runs(body: RunRequestBody):
     usage record.
 
     Authentication precedes every stream byte: the ingress proves the
-    CALLER'S OWN user bearer (#2369, ADR agentic-015 Decision 2 revised)
-    and that the asserted caller IS that bearer's subject. An
-    unauthenticated caller answers ``401`` and never reaches the
-    admission lane, so it never consumes a slot.
+    CALLER'S OWN user bearer (#2369, ADR agentic-015 Decision 2). The
+    body carries no identity beyond that bearer. An unauthenticated
+    caller answers ``401`` and never reaches the admission lane, so it
+    never consumes a slot.
 
     Admission precedes every stream byte: the claim is taken HERE, so a
     saturated lane answers ``429`` before any stage runs, and unconfigured

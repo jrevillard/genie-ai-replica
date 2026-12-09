@@ -181,3 +181,14 @@ def test_the_gate_has_no_subject_parameter(service_auth):
 
     params = list(inspect.signature(auth.require_run_caller).parameters)
     assert params == ["bearer_header"]
+
+
+def test_a_foreign_audience_is_accepted(service_auth):
+    """The operator's 2026-12-08 ruling: no audience check. The validator
+    keeps the fleet's checks (signature, issuer set, freshness) with
+    ``verify_aud`` disabled, so a token carrying an audience this
+    deployment never serves is validated like any other."""
+    claims = service_auth.claims(aud="some-other-service")
+    payload = _validate(service_auth.mint(claims))
+    assert payload["sub"] == service_auth.subject()
+    assert payload["aud"] == "some-other-service"

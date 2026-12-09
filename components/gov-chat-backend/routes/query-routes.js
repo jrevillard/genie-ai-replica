@@ -1769,8 +1769,10 @@ module.exports = (queryService) => {
    *               type: array
    *               items:
    *                 type: object
+   *       401:
+   *         description: Unauthorized - missing identity
    *       404:
-   *         description: Query not found
+   *         description: Query not found (a foreign query answers the same 404 as a missing one)
    *       500:
    *         description: Server error
    */
@@ -1779,16 +1781,16 @@ module.exports = (queryService) => {
       logger.info(`Getting conversations for query ${req.params.queryId}`);
       const userId = req.user?.iss_sub;
       if (!userId) {
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required'
-        });
+        return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
       }
       const conversations = await queryService.getConversationsForQuery(req.params.queryId, userId);
       res.json(conversations);
     } catch (error) {
-      if (error.message === 'Access denied') {
-        return res.status(403).json({ success: false, message: 'Access denied' });
+      // The service answers a foreign query and a missing one with the SAME
+      // typed 404 (existence is never revealed) and a transport fault with
+      // its own error class.
+      if (respondTypedError(res, error, 'QueryService.query_conversations_typed_error', req.params.queryId)) {
+        return;
       }
       logger.error(`Error getting conversations for query ${req.params.queryId}: ${error.message}`, {
         stack: error.stack
@@ -1847,14 +1849,25 @@ module.exports = (queryService) => {
    */
   router.post('/:queryId/conversation', async (req, res, next) => {
     try {
+      const userId = req.user?.iss_sub;
+      if (!userId) {
+        return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
+      }
       const { queryId } = req.params;
       const options = req.body;
 
       logger.info(`Creating conversation from query ${queryId} with options: ${JSON.stringify(options)}`);
 
-      const result = await queryService.createConversationFromQuery(queryId, options);
+      // The ownership gate lives in the service chain: the caller's id travels
+      // down to ChatHistoryService's gate, where a foreign query and a missing
+      // one share ONE 404 (the #2401/#2416 idiom) — the victim's text never
+      // reaches the caller's conversation.
+      const result = await queryService.createConversationFromQuery(queryId, options, userId);
       res.status(201).json(result);
     } catch (error) {
+      if (respondTypedError(res, error, 'QueryService.conversation_create_typed_error', req.params.queryId)) {
+        return;
+      }
       logger.error(`Error creating conversation from query ${req.params.queryId}: ${error.message}`, {
         stack: error.stack
       });
@@ -1912,14 +1925,28 @@ module.exports = (queryService) => {
    */
   router.post('/:queryId/link/:messageId', async (req, res, next) => {
     try {
+      const userId = req.user?.iss_sub;
+      if (!userId) {
+        return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
+      }
       const { queryId, messageId } = req.params;
       const options = req.body;
 
       logger.info(`Linking query ${queryId} to message ${messageId} with options: ${JSON.stringify(options)}`);
 
-      const result = await queryService.linkQueryToMessage(queryId, messageId, options);
+      // The ownership gate before the link write: a foreign query and a
+      // missing one share ONE 404 (the #2401/#2416 idiom).
+      const query = await queryService.getQuery(queryId);
+      if (query?.userId !== userId) {
+        throw new NotFoundError('Query not found');
+      }
+
+      const result = await queryService.linkQueryToMessage(queryId, messageId, options, req.user._key);
       res.json(result);
     } catch (error) {
+      if (respondTypedError(res, error, 'QueryService.query_link_typed_error', req.params.queryId)) {
+        return;
+      }
       logger.error(`Error linking query ${req.params.queryId} to message ${req.params.messageId}: ${error.message}`, {
         stack: error.stack
       });

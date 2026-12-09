@@ -156,6 +156,7 @@ describe('adapters/arangodb conversation-store', () => {
     const [template] = db.query.mock.calls[0];
     expect(template.query).toMatch(/IN queries\b/);
     expect(template.query).toContain('q._key == @');
+    expect(template.query).toContain('RETURN q.userId');
     expect(Object.values(template.bindVars)).toContain('q1');
 
     db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue([]) });
@@ -164,11 +165,12 @@ describe('adapters/arangodb conversation-store', () => {
       ownerId: undefined
     });
 
-    // A document that exists but has no userId: found, no owner.
-    db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue([undefined]) });
+    // A document that exists but has no userId: found, no owner (AQL yields
+    // null for a missing attribute).
+    db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue([null]) });
     await expect(createConversationStore({ getDb: () => db }).findQueryOwner('partial')).resolves.toEqual({
       found: true,
-      ownerId: undefined
+      ownerId: null
     });
   });
 
@@ -182,6 +184,8 @@ describe('adapters/arangodb conversation-store', () => {
     expect(template.query).toMatch(/IN queryMessages\b/);
     expect(template.query).toMatch(/IN messages\b/);
     expect(template.query).toMatch(/IN conversations\b/);
+    expect(template.query).toContain('createdAt: edge.createdAt');
+    expect(template.query).toContain('responseType: edge.responseType');
     expect(Object.values(template.bindVars)).toContain('queries/q1');
   });
 

@@ -137,7 +137,7 @@ function createConversationStore({ getDb }) {
       return { found: ownerIds.length > 0, ownerId: ownerIds[0] };
     },
 
-    findMessagesForQuery(queryId) {
+    async findMessagesForQuery(queryId) {
       const queryKey = documentKey(queryId);
       return all(aql`
         FOR edge IN queryMessages

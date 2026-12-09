@@ -813,7 +813,11 @@ class ChatHistoryService {
         return null;
       }
       if (ownerId !== userId) {
-        logger.warn(`User ${userId} attempted to access query ${queryId} owned by ${ownerId}`);
+        logger.warn(
+          ownerId == null
+            ? `User ${userId} attempted to access query ${queryId}, which has no owner`
+            : `User ${userId} attempted to access query ${queryId} owned by ${ownerId}`
+        );
         return { forbidden: true };
       }
 

@@ -23,13 +23,15 @@
 #
 # Scope: the playbook's plays (pre_tasks, tasks, post_tasks, handlers, play
 # vars), the task files its imports/includes reach under deploy/ansible/
-# (string-form and dict-form, FQCN or short module name), and the tasks of
-# the roles it invokes. A gate that compares a variable against 0/1 but is
-# not a deployment flag (an rc check, a counter) is listed in NOT_A_FLAG
-# below — adding one there is a reviewed decision, because it removes that
-# comparison from the coverage check. A gate that reads a NORMALISED flag
-# against an UNQUOTED integer literal (`== 1`) is dead in both spellings
-# and fails the run outright.
+# (string-form and dict-form `{file: ...}`, FQCN or short module name), and
+# the tasks of the roles it invokes. KNOWN BLIND SPOTS: a templated import
+# target and an include_role/import_role target are not walked — a gate
+# behind either is invisible to this gate. A gate that compares a variable
+# against 0/1 but is not a deployment flag (an rc check, a counter) is
+# listed in NOT_A_FLAG below — adding one there is a reviewed decision,
+# because it removes that comparison from the coverage check. A gate that
+# reads a NORMALISED flag against an UNQUOTED integer literal (`== 1`) is
+# dead in both spellings and fails the run outright.
 
 set -euo pipefail
 cd "$(dirname "$0")/../.." # repo root
@@ -114,6 +116,16 @@ def subject_of(left):
     return None
 
 
+def operand_of(expr, op_end):
+    """The comparison operand: the text after the operator, cut at the next
+    comparison and at the Jinja keywords that end the clause — so a quoted
+    literal belonging to a LATER leg of the same expression is never read
+    as this comparison's operand."""
+    tail = expr[op_end:]
+    cut = re.search(r"==|!=|\bnot\s+in\b|\b(?:if|else|or|and)\b", tail)
+    return tail[:cut.start()] if cut else tail
+
+
 def flag_subjects(expr):
     """The flag variables this expression gates on, and any of them a
     comparison reads against an UNQUOTED integer literal. After the
@@ -123,8 +135,9 @@ def flag_subjects(expr):
     out = []
     dead = []
     for m in OP_RE.finditer(expr):
-        left, right = expr[:m.start()], expr[m.end():]
-        if not VALUE_RE.search(right[:32]):
+        left = expr[:m.start()]
+        operand = operand_of(expr, m.end())
+        if not VALUE_RE.search(operand[:32]):
             continue
         chain = CHAIN_RE.search(left.rstrip().rstrip(")").rstrip())
         if chain and re.search(r"\|\s*(length|count)\b", chain.group(0)):
@@ -135,7 +148,7 @@ def flag_subjects(expr):
         if subject in STOP:
             continue
         out.append(subject)
-        if not re.search(r"(?<![\w.])['\"][01]['\"]", right[:32]):
+        if not re.search(r"(?<![\w.])['\"][01]['\"]", operand[:32]):
             dead.append(subject)
     return out, dead
 
@@ -168,7 +181,12 @@ def load_tasks(path, visited):
     if path in visited or not os.path.exists(path):
         return []
     visited.add(path)
-    return yaml.safe_load(open(path)) or []
+    try:
+        return yaml.safe_load(open(path)) or []
+    except yaml.composer.ComposerError:
+        sys.exit("task file %s carries more than one YAML document — this gate "
+                 "reads a single document; split the file or select the "
+                 "document explicitly" % path)
 
 
 def walk(tasks, visited):
@@ -203,7 +221,7 @@ def walk(tasks, visited):
                         globals()["profile_block"] = value
                     take_jinja(deploy, 0, value)
             if name.split(".")[-1] in ("import_tasks", "include_tasks"):
-                target = params.get(name.split(".")[-1])
+                target = params.get("file")
                 if isinstance(target, str) and "{{" not in target:
                     walk(load_tasks(target, visited), visited)
         for key_name, value in (task.get("vars") or {}).items():
@@ -265,7 +283,10 @@ for entry in found:
             dead.append("%s (%s)" % (subject, entry["expr"][:80]))
 if dead:
     sys.exit("a gate compares a NORMALISED flag against an unquoted integer literal "
-             "— dead in both spellings: %s. Quote the literal." % "; ".join(dead))
+             "— dead in both spellings: %s. Quote the literal. (A gate that "
+             "normalises with `| int` is live with an unquoted literal — do not "
+             "convert it to this spelling; refactor the gate or document an "
+             "exception.)" % "; ".join(dead))
 
 with open(tmp + "/expressions.json", "w") as fh:
     json.dump(found, fh, indent=1)

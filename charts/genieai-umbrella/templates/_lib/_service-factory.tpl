@@ -84,6 +84,15 @@ spec:
       volumes:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- /* The pod spread constraint (a per-service knob): a tier that
+      runs several replicas declares it so the replicas land on DIFFERENT
+      nodes — without it, a second replica buys nothing against a node
+      loss. Absent for every other service (the knob is optional, and the
+      render is byte-identical when it is). */}}
+      {{- with $svc.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       {{- with $global.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}

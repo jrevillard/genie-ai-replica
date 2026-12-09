@@ -545,6 +545,22 @@ async function _stampClaim(db, repoId, conceptId, priorClaimedAt, owner) {
  * two replicas then ingested the same concept. The write now matches only
  * the row that still carries THIS lane's token.
  *
+ * WHY THE RAW AQL AND NOT conceptMetaService.upsertConceptMeta: the upsert
+ * is a read-then-update (find the doc, then patch it) and cannot express
+ * the ownership condition — the check and the write would be two steps with
+ * a window between them. The one protection the upsert carries that this
+ * write needs is the "never demote an INDEXED row to parsed" rule; the only
+ * release that touches index_status is the re-index retry, and it states the
+ * status it demotes (requireIndexStatus) — a row that was re-ingested in the
+ * meantime is left alone.
+ *
+ * The patch rides as a BIND PARAMETER (not an inlined literal): the values
+ * are the caller's fields (an upstream error message among them), and one
+ * query text per distinct message would fill the plan cache with one-off
+ * statements. The fixed fields — and updated_at, which the DB clock stamps
+ * (the FIFO queue's sort key must never depend on the app host's clock) —
+ * are MERGED in as an AQL expression.
+ *
  * @param {object} db
  * @param {string} repoId
  * @param {string} conceptId
@@ -569,19 +585,13 @@ async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}
     return false;
   }
   const requiredStatus = opts.requireIndexStatus == null ? null : opts.requireIndexStatus;
-  const update = {
-    ...patch,
-    worker_claimed_at: null,
-    worker_claimed_by: null,
-    updated_at: new Date().toISOString()
-  };
   const rows = await (
     await db.query(aql`
     FOR m IN okf_concepts_meta
       FILTER m.repo_id == ${repoId} AND m.concept_id == ${conceptId}
       FILTER m.worker_claimed_by != null AND m.worker_claimed_by.nonce == ${nonce}
       FILTER ${requiredStatus} == null OR m.index_status == ${requiredStatus}
-      UPDATE m WITH ${literal(JSON.stringify(update))} IN okf_concepts_meta
+      UPDATE m WITH MERGE({ worker_claimed_at: null, worker_claimed_by: null, updated_at: DATE_ISO8601(DATE_NOW()) }, ${patch}) IN okf_concepts_meta
       RETURN OLD._key
   `)
   ).all();
@@ -1173,19 +1183,29 @@ async function _processOneJob() {
   if (job.next_attempt_after && !graphMissing) {
     if (await dataprepTaskAlive(job.concept_id)) {
       const extendMs = jobWindowMs(job);
+      let extended = false;
       try {
-        await _releaseClaim(db, job.repo_id, job.concept_id, job.worker_claimed_by, {
+        extended = await _releaseClaim(db, job.repo_id, job.concept_id, job.worker_claimed_by, {
           next_attempt_after: new Date(Date.now() + extendMs).toISOString()
         });
       } catch {
         /* best-effort */
       }
       recordJob('deferred', job.repo_id);
-      logger.info('Ingest worker: expired park re-probed ALIVE — extending defer (no retract/re-kick)', {
-        repo_id: job.repo_id,
-        concept_id: job.concept_id,
-        extend_ms: extendMs
-      });
+      // The log states what HAPPENED: a refused release (the lease was lost
+      // — another replica owns the row) did not extend the park, and saying
+      // it did would hide the loss behind a defer that never landed.
+      logger.info(
+        extended
+          ? 'Ingest worker: expired park re-probed ALIVE — extending defer (no retract/re-kick)'
+          : 'Ingest worker: expired park re-probed ALIVE — the defer did NOT land (the lease was lost)',
+        {
+          repo_id: job.repo_id,
+          concept_id: job.concept_id,
+          extend_ms: extendMs,
+          extended
+        }
+      );
       return { outcome: 'deferred', concept_id: job.concept_id };
     }
   }
@@ -1217,17 +1237,21 @@ async function _processOneJob() {
     if (job.was_stale_reclaim) {
       const alive = await dataprepTaskAlive(fileId);
       if (alive) {
+        let parked = false;
         try {
-          await _releaseClaim(db, job.repo_id, conceptId, job.worker_claimed_by, {
+          parked = await _releaseClaim(db, job.repo_id, conceptId, job.worker_claimed_by, {
             last_worker_error: 'stale-reclaim probe: dataprep task still alive — deferred',
             next_attempt_after: new Date(Date.now() + 60000).toISOString()
           });
         } catch {
           /* best-effort */
         }
-        logger.info('Ingest worker: stale-reclaim probe found a LIVE dataprep task — deferring', {
-          concept_id: conceptId
-        });
+        logger.info(
+          parked
+            ? 'Ingest worker: stale-reclaim probe found a LIVE dataprep task — deferring'
+            : 'Ingest worker: stale-reclaim probe found a LIVE dataprep task — the defer did NOT land (the lease was lost)',
+          { concept_id: conceptId, parked }
+        );
         recordJob('deferred_live', job.repo_id);
         return { outcome: 'deferred_live', concept_id: conceptId };
       }
@@ -1462,19 +1486,28 @@ async function _processOneJob() {
           // while the park holds, so no live work is destroyed. If the task
           // dies anyway, the park expires after one window and the drain
           // resumes — the reaper's attempt ceiling still bounds total churn.
+          let parked = false;
           try {
-            await _releaseClaim(db, job.repo_id, conceptId, job.worker_claimed_by, {
+            parked = await _releaseClaim(db, job.repo_id, conceptId, job.worker_claimed_by, {
               next_attempt_after: new Date(Date.now() + window).toISOString()
             });
           } catch {
             /* best-effort */
           }
           recordJob('deferred', job.repo_id);
-          logger.info('Ingest worker: window expired but dataprep task ALIVE — deferred, no retract/re-kick', {
-            repo_id: job.repo_id,
-            concept_id: conceptId,
-            window_ms: window
-          });
+          // The log states what HAPPENED: a refused release (the lease was
+          // lost — another replica owns the row) did not park the row.
+          logger.info(
+            parked
+              ? 'Ingest worker: window expired but dataprep task ALIVE — deferred, no retract/re-kick'
+              : 'Ingest worker: window expired but dataprep task ALIVE — the defer did NOT land (the lease was lost)',
+            {
+              repo_id: job.repo_id,
+              concept_id: conceptId,
+              window_ms: window,
+              parked
+            }
+          );
           return { outcome: 'deferred', concept_id: conceptId };
         }
         // Dead/unknown task (or adaptive off) — release the claim so the row
@@ -1498,7 +1531,7 @@ async function _processOneJob() {
     // poison-concept loop — a second consecutive failure dead-letters.
     if (outcome === 'failed' && job.last_good_index_at && !job.reindex_retry) {
       try {
-        await _releaseClaim(
+        const reset = await _releaseClaim(
           db,
           job.repo_id,
           conceptId,
@@ -1506,10 +1539,21 @@ async function _processOneJob() {
           { index_status: 'parsed', reindex_retry: true },
           { requireIndexStatus: 'failed' }
         );
-        logger.warn('Ingest worker: re-index failed after retract — reset to parsed for ONE retry', {
-          concept_id: conceptId,
-          repo_id: job.repo_id
-        });
+        // The log states what HAPPENED: a refused release (the lease was
+        // lost, or the row was re-ingested meanwhile) did NOT reset the
+        // concept — and saying it did would hide a self-heal that never
+        // ran behind a concept that still carries no chunks.
+        if (reset) {
+          logger.warn('Ingest worker: re-index failed after retract — reset to parsed for ONE retry', {
+            concept_id: conceptId,
+            repo_id: job.repo_id
+          });
+        } else {
+          logger.warn('Ingest worker: re-index failed after retract — the reset did NOT land (the lease was lost)', {
+            concept_id: conceptId,
+            repo_id: job.repo_id
+          });
+        }
       } catch (err) {
         logger.error('Ingest worker: re-index retry reset failed', { concept_id: conceptId, error: err.message });
       }
@@ -1689,16 +1733,28 @@ async function _reapStuckParsed() {
   const victims = [];
   for (const m of stuck) {
     try {
-      // CAS on the claim value the reaper READ: a row that was re-claimed
-      // between the read and this write belongs to a live lane now, and
-      // dead-lettering it would destroy that lane's work (ADR agentic-017
-      // D7 — a lease is only reaped once it is lost, never while it is held).
+      // TWO conditions, and both are load-bearing:
+      //   - the CAS on the claim value the reaper READ: a row that was
+      //     re-claimed between the read and this write moved under the
+      //     reaper;
+      //   - the lease must NOT be held: a row whose claim is still inside
+      //     its own window belongs to a live lane RIGHT NOW (the SELECT's
+      //     attempts branch admits a row on its attempt count alone, so a
+      //     row being ingested on its ninth attempt was selected while
+      //     its lane was still working on it). A lease is only reaped once
+      //     it is LOST, never while it is held (ADR agentic-017 D7).
+      // The read value is normalized: a row whose claim attribute is
+      // ABSENT binds undefined, and the aql tag DROPS an undefined bind —
+      // the placeholder vanishes and the server rejects the query, so the
+      // dead-letter would never land (the trap _stampClaim guards against).
+      const claim = m.worker_claimed_at == null ? null : m.worker_claimed_at;
       const dead = await (
         await db.query(aql`
         FOR row IN okf_concepts_meta
           FILTER row.repo_id == ${m.repo_id} AND row.concept_id == ${m.concept_id}
           FILTER row.index_status == 'parsed'
-          FILTER row.worker_claimed_at == ${m.worker_claimed_at}
+          FILTER row.worker_claimed_at == ${claim}
+          FILTER row.worker_claimed_at == null OR DATE_TIMESTAMP(row.worker_claimed_at) < ${rowStaleCutoffAql('row')}
           UPDATE row WITH {
             index_status: 'failed',
             last_error: 'ingest drain stuck — no terminal callback within the grace window (reaper dead-letter; recovery = re-ingest)',
@@ -1710,12 +1766,16 @@ async function _reapStuckParsed() {
       `)
       ).all();
       if (!dead.length) {
-        // The row moved under the reaper (re-claimed by a live lane) — it is
-        // not stuck, it is in flight.
-        logger.info('Ingest worker reaper: skipped a row that was re-claimed while the reaper was reading', {
-          repo_id: m.repo_id,
-          concept_id: m.concept_id
-        });
+        // The row is not reapable: it was re-claimed under the reaper, or
+        // its lease is still held by a live lane. It is not stuck — it is
+        // in flight.
+        logger.info(
+          'Ingest worker reaper: skipped a row that is not reapable (re-claimed, or its lease is still held)',
+          {
+            repo_id: m.repo_id,
+            concept_id: m.concept_id
+          }
+        );
         continue;
       }
       victims.push(`${m.repo_id}/${m.concept_id}`);

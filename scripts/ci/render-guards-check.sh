@@ -1291,15 +1291,20 @@ okf_flags() {
 
 expect_fail "the OKF tier with a budget that is not replicas - 1" \
   "podDisruptionBudget.minAvailable must be replicas - 1 (1), got 2" \
-  $(valid_flags) $(okf_flags) --set services.okf-server.podDisruptionBudget.minAvailable=2
+  $(valid_flags) $(okf_flags) --set okf.server.podDisruptionBudget.minAvailable=2
 
-expect_fail "the OKF tier with a replica count the gate cannot interpret" \
-  "services.okf-server.replicas must be an integer" \
-  $(valid_flags) $(okf_flags) --set services.okf-server.replicas=abc
+# The schema types the replica count (integer|null, minimum 1), so a value
+# it cannot interpret is refused BEFORE the template reads it - with the
+# path that names it. The template's own check stays as the second line of
+# defence (the chart's other count guards work the same way: the schema
+# refuses the nonsense, the template refuses the wrong arithmetic).
+expect_fail "the OKF tier with a replica count the schema cannot interpret" \
+  "at '/okf/server/replicas': got string, want null or integer" \
+  $(valid_flags) $(okf_flags) --set okf.server.replicas=abc
 
 expect_fail "the OKF tier with a replica count below one" \
-  "services.okf-server.replicas must be at least 1" \
-  $(valid_flags) $(okf_flags) --set services.okf-server.replicas=0
+  "at '/okf/server/replicas': minimum: got 0, want 1" \
+  $(valid_flags) $(okf_flags) --set okf.server.replicas=0
 
 #     The shipped posture renders: two replicas, and the budget beside
 #     them. The values are asserted per DOCUMENT (the render carries
@@ -1314,6 +1319,24 @@ expect_doc_contains_all "the OKF tier's budget keeps one pod standing" \
   "PodDisruptionBudget:test-genieai-umbrella-okf-server" \
   "minAvailable: 1" \
   -- $(valid_flags) $(okf_flags)
+
+#     The replicas are APART: without a spread constraint both pods can
+#     land on one node, and the second replica then buys nothing against a
+#     node loss - the whole point of the HA posture.
+expect_doc_contains_all "the OKF tier's replicas are spread apart" \
+  "Deployment:test-genieai-umbrella-okf-server" \
+  "topologySpreadConstraints:" \
+  "maxSkew: 1" \
+  "topologyKey: kubernetes.io/hostname" \
+  "whenUnsatisfiable: ScheduleAnyway" \
+  -- $(valid_flags) $(okf_flags)
+
+#     The chart's own "unset lets the cluster profile apply" spelling stays
+#     legal for this service too: a null count resolves to the profile's
+#     (one, with no profile entry) and the tier renders without a budget -
+#     the render must not refuse the pattern every other service uses.
+expect_ok "the OKF tier with an unset replica count renders" \
+  $(valid_flags) $(okf_flags) --set services.okf-server.replicas=null
 
 if [ "${fails}" -ne 0 ]; then
   echo

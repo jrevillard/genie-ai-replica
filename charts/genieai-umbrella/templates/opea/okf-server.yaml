@@ -209,8 +209,31 @@ variant suffix (this image has no slim build). */ -}}
       "liveness"  (dict "httpGet" (dict "path" "/health" "port" 3002) "initialDelaySeconds" 30 "periodSeconds" 10 "failureThreshold" 5)
     )
 -}}
+{{- /* The HA posture rides on the EFFECTIVE service entry, so the
+Deployment, the budget and the gate all read ONE value: the tier's block
+(okf.server.*) is the default, and an operator's services.okf-server entry
+overrides it field by field (the mergeOverwrite below). */ -}}
+{{- /* The spread constraint's label selector is FILLED IN here: it names
+the pods' labels, which carry the release name — a selector written in the
+values would pin one release's name. The constraint keeps the tier's own
+fields (maxSkew, topologyKey, whenUnsatisfiable) and gets the selector
+attached; an operator's own selector in the constraint wins (mergeOverwrite). */ -}}
+{{- $spreadLabels := dict
+    "app.kubernetes.io/name" (include "genieai-common.name" .)
+    "app.kubernetes.io/instance" .Release.Name
+    "app.kubernetes.io/component" "okf-server"
+-}}
+{{- $spreadOut := list -}}
+{{- range ($okfServer.topologySpreadConstraints | default list) -}}
+{{- $spreadOut = append $spreadOut (mergeOverwrite (dict "labelSelector" (dict "matchLabels" $spreadLabels)) .) -}}
+{{- end -}}
+{{- $okfSvcDefaults := dict
+    "replicas" ($okfServer.replicas | default 2)
+    "podDisruptionBudget" ($okfServer.podDisruptionBudget | default dict)
+    "topologySpreadConstraints" $spreadOut
+-}}
 {{- $valsServices := $vals.services | default dict -}}
-{{- $_ := set $valsServices "okf-server" (mergeOverwrite $svcVals (index $valsServices "okf-server" | default dict)) -}}
+{{- $_ := set $valsServices "okf-server" (mergeOverwrite (mergeOverwrite $svcVals $okfSvcDefaults) (index $valsServices "okf-server" | default dict)) -}}
 {{- $_ := set $vals "services" $valsServices -}}
 {{- /* THE HA GATE (ADR agentic-018 T13, ruling R1). Two replicas is the
 posture: okf-server is the single authorization authority and must answer
@@ -223,28 +246,32 @@ The gate reads the EFFECTIVE service block (the operator's
 services.okf-server merged over the derived one), which is the same block
 the Deployment and the budget read — one source, one reading. */ -}}
 {{- $okfSvc := index $valsServices "okf-server" -}}
+{{- /* The replica count: the EFFECTIVE one (the operator's entry over the
+tier's default), and the count the Deployment and the budget actually
+resolve (resolveReplicas: the explicit value, then the cluster profile,
+then 1). A null count is NOT an error — it is the chart's own "unset, the
+profile applies" spelling. */ -}}
 {{- $replicasRaw := $okfSvc.replicas -}}
-{{- if kindIs "invalid" $replicasRaw -}}
-{{- fail "okf-server: services.okf-server.replicas is not declared — the HA posture needs a replica count (2 keeps the authorization resolver answering while a pod is lost)" -}}
-{{- end -}}
+{{- if not (kindIs "invalid" $replicasRaw) -}}
 {{- if not (or (kindIs "float64" $replicasRaw) (kindIs "int64" $replicasRaw)) -}}
-{{- fail (printf "okf-server: services.okf-server.replicas must be an integer, got %T (%v)" $replicasRaw $replicasRaw) -}}
+{{- fail (printf "okf-server: the replica count must be an integer, got %T (%v) — set okf.server.replicas (or services.okf-server.replicas)" $replicasRaw $replicasRaw) -}}
 {{- end -}}
-{{- $replicas := int $replicasRaw -}}
-{{- if lt $replicas 1 -}}
-{{- fail (printf "okf-server: services.okf-server.replicas must be at least 1, got %d" $replicas) -}}
+{{- if lt (int $replicasRaw) 1 -}}
+{{- fail (printf "okf-server: the replica count must be at least 1, got %d" (int $replicasRaw)) -}}
 {{- end -}}
+{{- end -}}
+{{- $replicas := include "genieai-umbrella.resolveReplicas" (dict "Values" $vals "service" "okf-server") | int -}}
 {{- if ge $replicas 2 -}}
 {{- $pdb := $okfSvc.podDisruptionBudget | default dict -}}
 {{- if not (hasKey $pdb "minAvailable") -}}
-{{- fail (printf "okf-server: services.okf-server.podDisruptionBudget.minAvailable is required at %d replicas — the budget is what keeps ONE pod standing through a voluntary disruption" $replicas) -}}
+{{- fail (printf "okf-server: podDisruptionBudget.minAvailable is required at %d replicas — the budget is what keeps ONE pod standing through a voluntary disruption" $replicas) -}}
 {{- end -}}
 {{- $minRaw := $pdb.minAvailable -}}
 {{- if not (or (kindIs "float64" $minRaw) (kindIs "int64" $minRaw)) -}}
-{{- fail (printf "okf-server: services.okf-server.podDisruptionBudget.minAvailable must be an integer, got %T (%v)" $minRaw $minRaw) -}}
+{{- fail (printf "okf-server: podDisruptionBudget.minAvailable must be an integer, got %T (%v)" $minRaw $minRaw) -}}
 {{- end -}}
 {{- if ne (int $minRaw) (sub $replicas 1) -}}
-{{- fail (printf "okf-server: services.okf-server.podDisruptionBudget.minAvailable must be replicas - 1 (%d), got %d" (sub $replicas 1) (int $minRaw)) -}}
+{{- fail (printf "okf-server: podDisruptionBudget.minAvailable must be replicas - 1 (%d), got %d" (sub $replicas 1) (int $minRaw)) -}}
 {{- end -}}
 {{- end -}}
 {{- $ctx := dict "name" "okf-server" "component" "okf-server" "Values" $vals "Chart" .Chart "Release" .Release -}}

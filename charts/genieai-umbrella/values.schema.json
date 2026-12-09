@@ -830,6 +830,24 @@
             },
             "env": {
               "type": "object"
+            },
+            "replicas": {
+              "type": ["integer", "null"],
+              "minimum": 1,
+              "description": "Pod count for the OKF tier's server. The HA posture (ADR agentic-018 T13): two replicas, so the authorization resolver answers while a pod is lost. null (the default) = the cluster profile's count (clusterProfileReplicas), or 1 when the profile has no entry."
+            },
+            "podDisruptionBudget": {
+              "type": ["object", "null"],
+              "properties": {
+                "minAvailable": {
+                  "type": ["integer", "null"]
+                }
+              },
+              "description": "The disruption budget. At two replicas or more its minAvailable must be replicas - 1 (the render refuses any other value): the budget keeps ONE pod standing through a voluntary disruption, which is the whole point of the second replica."
+            },
+            "topologySpreadConstraints": {
+              "type": ["array", "null"],
+              "description": "The pods' spread constraints. The HA posture needs the replicas APART: without a spread constraint both can land on one node, and the second replica buys nothing against a node loss. The template fills in the label selector (it names the release)."
             }
           }
         },

@@ -142,20 +142,23 @@ function programQueries(...results) {
  * lease token sits in the FILTER (ADR agentic-017 D7) and the patch travels
  * as a JSON literal in the UPDATE — so the test reads the patch back out of
  * the query text. */
+/** The lease-conditional release queries (the ownership filter is in
+ * them — the release is a CAS on the lane's token). */
+function releaseQueries() {
+  return mockDb.query.mock.calls.map((c) => c[0]).filter((q) => String((q && q.query) || '').includes('nonce =='));
+}
+
+/** The release CLEARS the claim in the AQL — the fixed fields are MERGED in
+ * beside the caller's patch, so the patch itself does not carry them. */
+function releaseClearsClaim() {
+  return releaseQueries().some((q) => String(q.query).includes('worker_claimed_at: null'));
+}
+
 function releasePatches() {
   return mockDb.query.mock.calls
     .map((c) => c[0])
-    .map((q) => String((q && q.query) || ''))
-    .filter((t) => t.includes('nonce =='))
-    .map((t) => {
-      const m = t.match(/UPDATE m WITH (\{.*\}) IN okf_concepts_meta/);
-      if (!m) return null;
-      try {
-        return JSON.parse(m[1]);
-      } catch {
-        return null;
-      }
-    })
+    .filter((q) => String((q && q.query) || '').includes('nonce =='))
+    .map((q) => Object.values(q.bindVars || {}).find((v) => v && typeof v === 'object' && !Array.isArray(v)))
     .filter(Boolean);
 }
 
@@ -682,7 +685,8 @@ describe('ingestWorker._processOneJob (content-only — claim a parsed meta row 
     const release = patches.find((p) => p && p.last_worker_error);
     expect(release).toBeDefined();
     expect(release.last_worker_error).toBe('dataprep POST failed: dataprep down');
-    expect(release.worker_claimed_at).toBeNull(); // claim cleared — the retry must not wait behind the reaper
+    // claim cleared — the retry must not wait behind the reaper
+    expect(releaseClearsClaim()).toBe(true);
     expect(patches.every((p) => p.index_status === undefined)).toBe(true);
   });
 
@@ -695,7 +699,8 @@ describe('ingestWorker._processOneJob (content-only — claim a parsed meta row 
     authedAxios.post.mockRejectedValue(new Error('ECONNREFUSED'));
     await worker._processOneJob();
     const patch = releasePatches().find((p) => p && p.last_worker_error);
-    expect(patch.worker_claimed_at).toBeNull();
+    expect(patch).toBeDefined();
+    expect(releaseClearsClaim()).toBe(true);
   });
 
   test('non-200 dataprep kick → outcome error with status', async () => {
@@ -1174,7 +1179,7 @@ describe('size-adaptive job windows (spec #1020 §5.9 — OKF_JOB_WINDOW_ADAPTIV
     // in-flight run's callback owns the transition (dedupe guard accepts it).
     const patch = releasePatches().find((p) => p && p.next_attempt_after);
     expect(patch).toBeDefined();
-    expect(patch.worker_claimed_at).toBeNull();
+    expect(releaseClearsClaim()).toBe(true);
     const parkedMs = new Date(patch.next_attempt_after).getTime() - t0;
     expect(parkedMs).toBeGreaterThanOrEqual(50);
     expect(parkedMs).toBeLessThanOrEqual(2000);
@@ -1196,9 +1201,11 @@ describe('size-adaptive job windows (spec #1020 §5.9 — OKF_JOB_WINDOW_ADAPTIV
     });
     const res = await worker._processOneJob();
     expect(res.outcome).toBe('timeout');
-    const patch = releasePatches().find((p) => p && p.worker_claimed_at === null);
+    const patches = releasePatches();
+    const patch = patches[patches.length - 1];
     expect(patch).toBeDefined();
     expect(patch.next_attempt_after).toBeUndefined(); // reclaimable NOW
+    expect(releaseClearsClaim()).toBe(true);
   });
 
   test('probe transport failure → treated as dead (the kick path re-parks under §5.5 if enabled)', async () => {
@@ -1217,7 +1224,8 @@ describe('size-adaptive job windows (spec #1020 §5.9 — OKF_JOB_WINDOW_ADAPTIV
     });
     const res = await worker._processOneJob();
     expect(res.outcome).toBe('timeout');
-    const patch = releasePatches().find((p) => p && p.worker_claimed_at === null);
+    const patches = releasePatches();
+    const patch = patches[patches.length - 1];
     expect(patch).toBeDefined();
     expect(patch.next_attempt_after).toBeUndefined();
   });
@@ -1276,7 +1284,7 @@ describe('claim-time park re-probe (review fix #8 — expired park must not retr
     // The row is re-parked one window (flat mode: JOB_TIMEOUT_MS = 5000).
     const patch = releasePatches().find((p) => p && p.next_attempt_after);
     expect(patch).toBeDefined();
-    expect(patch.worker_claimed_at).toBeNull();
+    expect(releaseClearsClaim()).toBe(true);
     const extendMs = new Date(patch.next_attempt_after).getTime() - t0;
     expect(extendMs).toBeGreaterThanOrEqual(4900);
     expect(extendMs).toBeLessThanOrEqual(5200);
@@ -1399,6 +1407,40 @@ describe('ingestWorker._reapStuckParsed (2-9-5 atomicity — claim-stamp reaping
     const res = await worker._reapStuckParsed();
     expect(res.reaped).toBe(1); // 'b' dead-lettered; 'a' failed isolation-logged
     expect(res.victims).toEqual([`${REPO}/b`]);
+  });
+
+  test('the dead-letter CAS binds a NORMALIZED claim (an absent attribute is null, not undefined)', async () => {
+    // The aql tag DROPS an undefined bind — the placeholder vanishes and the
+    // server rejects the query. A row whose claim attribute is ABSENT (the
+    // pre-upgrade release removed the null attribute instead of storing it)
+    // reads as undefined, so an un-normalized bind made the dead-letter
+    // never land: the row stayed 'parsed' and the mint's all-indexed gate
+    // never opened.
+    programQueries([{ repo_id: REPO, concept_id: 'no-claim', ingest_attempts: 8 }], []);
+    await worker._reapStuckParsed();
+    const dead = mockDb.query.mock.calls
+      .map((c) => c[0])
+      .find((q) => String((q && q.query) || '').includes('UPDATE row WITH'));
+    expect(dead).toBeDefined();
+    // The placeholder is PRESENT (a dropped bind would leave '== ' behind).
+    expect(dead.query).toContain('row.worker_claimed_at == @');
+    // ...and it binds null, not undefined.
+    const bound = Object.values(dead.bindVars || {});
+    expect(bound).toContain(null);
+  });
+
+  test('a row whose lease is STILL HELD is not dead-lettered', async () => {
+    // The SELECT admits a row on its attempt count alone, so a concept being
+    // ingested on its ninth attempt was selected while its lane was still
+    // working on it. A lease is only reaped once it is LOST (ADR
+    // agentic-017 D7): the write requires the row's lease to be expired.
+    programQueries([{ repo_id: REPO, concept_id: 'held', worker_claimed_at: '2026-09-01T00:00:00.000Z' }], []);
+    await worker._reapStuckParsed();
+    const dead = mockDb.query.mock.calls
+      .map((c) => c[0])
+      .find((q) => String((q && q.query) || '').includes('UPDATE row WITH'));
+    expect(dead).toBeDefined();
+    expect(dead.query).toContain('row.worker_claimed_at == null OR DATE_TIMESTAMP');
   });
 
   test('a row that was RE-CLAIMED under the reaper is not dead-lettered', async () => {
@@ -1845,8 +1887,7 @@ describe('settle reconciliation (2026-09-13 wedge fix: www-gov-uk-full-crawl 31h
     programQueries(job, { index_status: 'parsed', last_error: null, chunk_count: 0 });
     const out = await worker._processOneJob();
     expect(out.outcome).toBe('timeout');
-    const cleared = releasePatches().find((p) => p && 'worker_claimed_at' in p);
-    expect(cleared).toBeTruthy(); // the claim was returned to the unclaimed pool
+    expect(releaseClearsClaim()).toBe(true); // the claim was returned to the unclaimed pool
     delete process.env.OKF_INGEST_WORKER_JOB_TIMEOUT_MS;
   });
 });
@@ -1927,6 +1968,59 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     expect(res.outcome).toBe('error'); // the drain still reports its outcome
     const warned = logger.warn.mock.calls.map((c) => String(c[0]));
     expect(warned.some((m) => m.includes('the lease was lost'))).toBe(true);
+  });
+
+  test('the patch rides as a BIND and updated_at is the DB clock', async () => {
+    // The release inlines nothing: the caller's fields (an upstream error
+    // message among them) ride as a bind parameter, so one distinct error
+    // message does not become one distinct query statement; and updated_at
+    // — the FIFO queue's sort key — is stamped by the DB clock, never by
+    // the app host's.
+    programQueries([JOB]);
+    authedAxios.post.mockResolvedValueOnce({ status: 200 });
+    authedAxios.post.mockRejectedValue(new Error('dataprep down'));
+    await worker._processOneJob();
+    const release = releaseQueries()[0];
+    expect(release).toBeDefined();
+    expect(release.query).toContain('DATE_ISO8601(DATE_NOW())');
+    expect(release.query).toContain('worker_claimed_at: null');
+    // The patch is a bind value (an object), not text in the statement.
+    const patch = Object.values(release.bindVars || {}).find((v) => v && typeof v === 'object');
+    expect(patch).toBeDefined();
+    expect(patch.last_worker_error).toContain('dataprep POST failed');
+    expect(release.query).not.toContain('dataprep POST failed');
+  });
+
+  test('a refused re-index reset does NOT claim the concept was reset', async () => {
+    // The D4-b self-heal resets a FAILED re-index back to 'parsed' so the
+    // next cycle restores its chunks. When the lease was lost, that write
+    // does NOT land — and a log that says "reset to parsed for ONE retry"
+    // anyway hides a self-heal that never ran behind a concept that still
+    // carries no chunks.
+    programQueries(
+      [
+        {
+          repo_id: REPO,
+          concept_id: 'reindexed',
+          graph_name: `OKF_${REPO}`,
+          frontmatter: {},
+          body: '# r',
+          last_good_index_at: '2026-09-01T00:00:00.000Z'
+        }
+      ],
+      [{ index_status: 'failed', chunk_count: 0 }]
+    );
+    const programmed = mockDb.query.getMockImplementation();
+    mockDb.query.mockImplementation(async (q) => {
+      // The CAS matched nothing: another replica owns the row now.
+      if (String((q && q.query) || '').includes('nonce ==')) return { all: async () => [] };
+      return programmed(q);
+    });
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('failed');
+    const warned = logger.warn.mock.calls.map((c) => String(c[0]));
+    expect(warned.some((m) => m.includes('the reset did NOT land'))).toBe(true);
+    expect(warned.some((m) => m.includes('reset to parsed for ONE retry'))).toBe(false);
   });
 
   test('the 429 un-count is conditional on the lease token too', async () => {
